@@ -598,6 +598,7 @@ mod tests {
                     username: Some(voter),
                     allowed_votes: 1,
                     vitrine: None,
+                    head_note: None,
                 })
                 .await?;
             assert!(matches!(outcome, AcceptOutcome::Accepted { .. }));

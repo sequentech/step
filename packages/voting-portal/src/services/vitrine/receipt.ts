@@ -10,9 +10,9 @@
 
 import type {BallotStage, ChainResult, Expect, TierName, TierStatus} from "@vitrine/verify"
 import type {blocks} from "@vitrine/verify/pure"
-import {buildBallotEntryV2} from "./entryV2"
+import {buildBallotEntry} from "./entryV3"
 import type {IVitrineSdk} from "./sdk"
-import type {ITrackingTail} from "./trackingV3"
+import {trackingTail, type ITrackingTail} from "./trackingV3"
 import {EVitrineLog} from "./types"
 
 /** The ballot the voter cast, as the portal itself knows it. */
@@ -25,15 +25,13 @@ export interface IReceiptTarget {
     /** The ballot's Tracking ID digest as 64 lowercase hex digits: what the
      * Tracking ID the voter reads is made of, and the entry's `ballot_id`. */
     ballotId: string
-    /** Whether the ballots log writes `vitrine/election/ballots/v2` entries
-     * (Tracking ID v3); the receipt run sets it from the pinned policy. */
-    v2?: boolean
-    /** A v2 `received` entry's own fields: suite, c, head0 and the VRF proof. */
+    /** A `received` entry's own fields (suite, c, head0 and the VRF proof)
+     * and head0's signed note. A ballots/v3 `received` entry needs them. */
     tail?: ITrackingTail
 }
 
-const v2Tail = (target: IReceiptTarget) =>
-    target.v2 && target.stage === "received" && target.tail ? {tail: target.tail} : {}
+const v3Tail = (target: IReceiptTarget) =>
+    target.stage === "received" && target.tail ? {tail: trackingTail(target.tail)} : {}
 
 /** The voter's entry, and the `accepted_at` it was built with. */
 export interface IOwnEntry {
@@ -65,16 +63,14 @@ const HUB_BLOCKS = new Set([
 const BROKEN: readonly TierStatus[] = ["invalid", "failed"]
 
 /** What the entry must be, from the portal's own IDs and, once known, the
- * entry's `accepted_at` (specs/receipt.md, section 1.1). A ballots/v2 entry
- * whose `accepted_at` is known is expected byte for byte: its 13th field,
- * `head_log_sig`, is one the vendored SDK's field expectations may not know
- * yet (services/vitrine/entryV2.ts). */
+ * entry's `accepted_at` (specs/receipt.md, section 1.1): then the whole
+ * ballots/v3 entry, byte for byte. */
 export const receiptExpect = (
     sdk: IVitrineSdk,
     target: IReceiptTarget,
     acceptedAt?: number
 ): Expect => {
-    if (target.v2 && acceptedAt !== undefined) {
+    if (acceptedAt !== undefined) {
         const entry = ownEntry(sdk, target, acceptedAt)
         if (entry) return {entry}
     }
@@ -85,11 +81,7 @@ export const receiptExpect = (
         ballotId: target.ballotId.toLowerCase(),
         ...(acceptedAt === undefined ? {} : {acceptedAt}),
     }
-    return target.v2
-        ? sdk.verify.ballotExpectV2({...fields, ...v2Tail(target)} as Parameters<
-              IVitrineSdk["verify"]["ballotExpectV2"]
-          >[0])
-        : sdk.verify.ballotExpect(fields)
+    return sdk.verify.ballotExpect({...fields, ...v3Tail(target)})
 }
 
 /** The voter's entry as the ballot box accepted it at `acceptedAt`. */
@@ -106,9 +98,7 @@ export const ownEntry = (
             ballotId: target.ballotId.toLowerCase(),
             acceptedAt,
         }
-        return target.v2
-            ? buildBallotEntryV2(sdk, fields, v2Tail(target).tail)
-            : sdk.verify.buildElectionEntry(fields)
+        return buildBallotEntry(sdk, fields, v3Tail(target).tail)
     } catch {
         return undefined
     }
@@ -200,6 +190,8 @@ export const promisedEntry = (
 export interface IChainBlocks {
     policyAck?: string
     promise?: string
+    /** head0's checkpoint note, as this device verified it (receipt-chain/v2). */
+    head0?: string
     issued?: string
 }
 
@@ -214,6 +206,7 @@ export const chainDocument = (sdk: IVitrineSdk, policyId: string, b: IChainBlock
             unknown: [],
             ...(b.policyAck ? {policyAck: utf8(b.policyAck)} : {}),
             ...(b.promise ? {promise: utf8(b.promise)} : {}),
+            ...(b.head0 ? {head0: utf8(b.head0)} : {}),
             ...(b.issued ? {issued: utf8(b.issued)} : {}),
         })
     )

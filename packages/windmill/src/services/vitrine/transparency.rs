@@ -30,7 +30,7 @@ use crate::types::vitrine::TransparencyOutput;
 use anyhow::{anyhow, Context};
 use deadpool_postgres::{Client as DbClient, Transaction};
 use electoral_log::adapters::postgres::{PostgresConnection, VITRINE_QUEUE_ROLE_ENV};
-use electoral_log::vitrine::{ELECTION_TAG_V2, EVENTS_TAG};
+use electoral_log::vitrine::{ELECTION_TAG, EVENTS_TAG};
 use sequent_core::ballot::{
     TransparencyMode, VitrineLogPresentation, VitrineLogsPresentation, VitrinePresentation,
 };
@@ -167,7 +167,6 @@ async fn draft_policy(
         logs.iter().find(|l| l.name == name).map(|l| DraftLog {
             origin: l.origin.clone(),
             vkey: l.vkey.clone(),
-            log_time_vkey: l.log_time_vkey.clone(),
             blinded_vkey: None,
             url: l.url.clone(),
             path: l.sidecar_name.clone(),
@@ -377,7 +376,7 @@ pub fn log_request<'a>(
 ) -> anyhow::Result<CreateLog<'a>> {
     let (profile, submission, app_role) = match name {
         LogName::Ballots => (
-            ELECTION_TAG_V2,
+            ELECTION_TAG,
             Submission::Queue,
             Some(queue_role.ok_or_else(|| anyhow!("{VITRINE_QUEUE_ROLE_ENV} isn't set"))?),
         ),
@@ -438,7 +437,6 @@ async fn create_log(
             origin,
             url: created.url,
             vkey: created.vkey,
-            log_time_vkey: created.log_time_vkey,
             visibility: mode,
             submission_token: created.token.filter(|_| name == LogName::Events),
             policy_ack: None,
@@ -694,7 +692,6 @@ mod tests {
             origin: format!("vote.localhost/t/{EVENT}/{name}"),
             url: format!("http://localhost:8094/t/{EVENT}/{name}/"),
             vkey: "k".into(),
-            log_time_vkey: "kt".into(),
             visibility: TransparencyMode::PUBLIC,
             submission_token: (name == LogName::Events).then(|| "secret".into()),
             policy_ack: None,
@@ -751,7 +748,7 @@ mod tests {
                 "name": "t/e/ballots",
                 "origin": "vote.localhost/t/e/ballots",
                 "database": "electoral_log_e",
-                "profile": "vitrine/election/ballots/v2",
+                "profile": "vitrine/election/ballots/v3",
                 "visibility": "public",
                 "submission": "queue",
                 "app_role": "vitrine_queue",

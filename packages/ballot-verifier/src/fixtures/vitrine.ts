@@ -2,14 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Vitrine objects for the receipt screen's tests: keys from fixed seeds,
+// Vitrine objects for the receipt screen's tests (format v2): ML-DSA-44 keys
+// from fixed seeds, signed deterministically,
 // signed trust policies, a `ballots` log with cosigned checkpoints, its
 // receipts and receipt chains, the links the voting portal opens, and a fake
 // network. Everything is encoded with @vitrine/verify's own formatters, so
 // the screen checks real objects.
 
-import {Buffer} from "buffer"
-import {createPrivateKey, createPublicKey, sign as signEd25519} from "crypto"
+import type {BallotTrackingV3} from "@vitrine/verify"
+import {ml_dsa44} from "@noble/post-quantum/ml-dsa.js"
 import {
     bytes,
     encoding,
@@ -26,9 +27,12 @@ import {
 import type {THttpInit} from "../services/vitrine/http"
 import {ETransparencyMode} from "../services/vitrine/presentation"
 
-const PKCS8_ED25519_PREFIX = "302e020100300506032b657004220420"
 const EVENTS_TAG = "vitrine/election/events/v1"
-const MEANING_HASH = "sha256:b77e087d44cf4621cb2ca2cdf982abb5c46f3b964ce79f9ff2b04ef645624ab1"
+/** The meaning hash of `vitrine/election/ballots/v3` (format v2). */
+const MEANING_HASH = "sha256:b2862934e825cae982318f043a689df43f08dcc2327764fc1850e38d8b4d7d02"
+/** The VRF public key of Vitrine's vectors-v3.json (BLS12-381, base64):
+ * every ballots/v3 log names one. */
+export const VRF_PUBLIC_KEY_B64 = "jgNsBbt3DgevK1fEpllYQwAnk5CUszJXQgjEMHUKVglVTkrbaD93FYHaFSBOC5Zt"
 const EVENTS_MEANING_HASH =
     "sha256:a76f20437d3846a9cb930a379fe545c218e9e80f35c186fff6dd79e870b5ba51"
 
@@ -53,20 +57,41 @@ export interface ITestKey {
     sign(message: Uint8Array): Uint8Array
 }
 
-export const testKey = (name: string, seed: number, type: number = notes.SIG_ED25519): ITestKey => {
-    const der = Buffer.concat([Buffer.from(PKCS8_ED25519_PREFIX, "hex"), Buffer.alloc(32, seed)])
-    const privateKey = createPrivateKey({key: der, format: "der", type: "pkcs8"})
-    const spki = createPublicKey(privateKey).export({format: "der", type: "spki"})
-    const key = new Uint8Array(spki.subarray(spki.length - 32))
+const keyPairs = new Map<number, {publicKey: Uint8Array; secretKey: Uint8Array}>()
+
+const keyPair = (seed: number) => {
+    let pair = keyPairs.get(seed)
+    if (!pair) {
+        pair = ml_dsa44.keygen(new Uint8Array(32).fill(seed))
+        keyPairs.set(seed, pair)
+    }
+    return pair
+}
+
+/** An ML-DSA-44 key from a fixed seed: a note key (type T, context
+ * `vitrine/note/v1`) by default, or a 0x06 cosigner key (empty context).
+ * Signatures are deterministic. */
+export const testKey = (
+    name: string,
+    seed: number,
+    type: number = notes.SIG_MLDSA44_NOTE
+): ITestKey => {
+    const {publicKey, secretKey} = keyPair(seed)
+    const context =
+        type === notes.SIG_MLDSA44_NOTE ? bytes.utf8(notes.NOTE_CONTEXT) : new Uint8Array(0)
     return {
         name,
         type,
-        key,
-        keyId: notes.keyId(name, type, key),
-        vkey: notes.formatVkey(name, type, key),
-        sign: (message) => new Uint8Array(signEd25519(null, Buffer.from(message), privateKey)),
+        key: publicKey,
+        keyId: notes.keyId(name, type, publicKey),
+        vkey: notes.formatVkey(name, type, publicKey),
+        sign: (message) => ml_dsa44.sign(message, secretKey, {context, extraEntropy: false}),
     }
 }
+
+/** A log's, hub's or witness's key: a 0x06 key. */
+export const logKey = (name: string, seed: number): ITestKey =>
+    testKey(name, seed, notes.SIG_MLDSA44_COSIG)
 
 /** `text` as a note signed by each of `keys`. */
 export const signNote = (text: string, keys: readonly ITestKey[]): string =>
@@ -80,7 +105,7 @@ const cosignature = (witness: ITestKey, time: number, checkpointText: string) =>
     keyId: witness.keyId,
     sig: bytes.concat(
         bytes.u64be(time),
-        witness.sign(notes.cosignatureMessage(BigInt(time), checkpointText))
+        witness.sign(notes.cosignatureMessage(witness.name, BigInt(time), checkpointText)!)
     ),
 })
 
@@ -90,12 +115,12 @@ const PRIVATE_PSEUDO = encoding.hexEncode(
 
 export const KEYS = {
     board: testKey("board.acme.example", 1),
-    ballots: testKey("logs.acme.example/e/ballots", 3),
-    events: testKey("logs.acme.example/e/events", 4),
+    ballots: logKey("logs.acme.example/e/ballots", 3),
+    events: logKey("logs.acme.example/e/events", 4),
     witnesses: [
-        testKey("witness-1.example", 5, notes.SIG_COSIGNATURE_V1),
-        testKey("witness-2.example", 6, notes.SIG_COSIGNATURE_V1),
-        testKey("witness-3.example", 7, notes.SIG_COSIGNATURE_V1),
+        logKey("witness-1.example", 5),
+        logKey("witness-2.example", 6),
+        logKey("witness-3.example", 7),
     ],
     blinded: testKey(PRIVATE_PSEUDO, 17),
     blindedEvents: testKey(
@@ -110,14 +135,15 @@ export const KEYS = {
     ),
     monitor: testKey("monitor.example", 8),
     monitor2: testKey("monitor2.example", 12),
-    hub1: testKey("hub1.example", 13),
-    hub2: testKey("hub2.example", 14),
-    hubWitness1: testKey("hub-witness1.example", 15, notes.SIG_COSIGNATURE_V1),
-    hubWitness2: testKey("hub-witness2.example", 16, notes.SIG_COSIGNATURE_V1),
+    hub1: logKey("hub1.example", 13),
+    hub2: logKey("hub2.example", 14),
+    hubWitness1: logKey("hub-witness1.example", 15),
+    hubWitness2: logKey("hub-witness2.example", 16),
     auditor: testKey("auditor.example", 9),
-    // The logs' log-time keys: cosigner keys named by each log's origin.
-    ballotsTime: testKey("logs.acme.example/e/ballots", 10, notes.SIG_COSIGNATURE_V1),
-    eventsTime: testKey("logs.acme.example/e/events", 11, notes.SIG_COSIGNATURE_V1),
+    // The logs' note keys: the type-T keys derived from their 0x06 keys
+    // (same name and key), for the notes a log signs that aren't checkpoints.
+    ballotsNote: testKey("logs.acme.example/e/ballots", 3),
+    eventsNote: testKey("logs.acme.example/e/events", 4),
 }
 
 /** The witnesses that cosign the test checkpoints: the policy's quorum. */
@@ -162,7 +188,7 @@ export class TestLog {
 
     constructor(
         readonly key: ITestKey,
-        readonly logTime: ITestKey,
+        readonly noteKey: ITestKey,
         readonly url: string
     ) {}
 
@@ -183,20 +209,20 @@ export class TestLog {
         return `${this.origin}\n${size}\n${encoding.b64encode(merkle.treeRoot(this.leaves(size)))}\n`
     }
 
-    /** The checkpoint at `size`, signed by the log, dated by its log-time key
-     * and cosigned at `time`. */
+    /** The checkpoint at `size`, signed by the log's 0x06 line dated `time`
+     * (its log-time) and cosigned at `time`. */
     checkpoint(size: number, witnesses: readonly ITestKey[], time: number = NOW - 10): string {
         const text = this.checkpointText(size)
-        const logSig = {
-            name: this.key.name,
-            keyId: this.key.keyId,
-            sig: this.key.sign(bytes.utf8(text)),
-        }
         return notes.formatNote(text, [
-            logSig,
-            cosignature(this.logTime, time, text),
+            cosignature(this.key, time, text),
             ...witnesses.map((w) => cosignature(w, time, text)),
         ])
+    }
+
+    /** `text` as a note with the log's 0x06 line dated `time` alone: a
+     * pinned head's note (head0). */
+    signText(text: string, time: number): string {
+        return notes.formatNote(text, [cosignature(this.key, time, text)])
     }
 
     /** The consistency proof from `from` to `to` leaves, as the log serves it:
@@ -241,12 +267,10 @@ export interface IPolicyOptions {
     electionIds?: readonly string[]
     /** Leave out the profile parameters that name the event and elections. */
     noParams?: boolean
-    /** A ballots/v2 log with this VRF public key (base64, 48 bytes). */
-    ballotsV2Vrf?: string
+    /** The ballots log's VRF public key (base64, 48 bytes); the vectors'
+     * by default. */
+    vrf?: string
 }
-
-/** The ballots/v2 profile's meaning hash: the core one the vendored SDK knows. */
-const V2_MEANING_HASH = "sha256:41cf1e780f3a2bfa1682ff03be2d22cadb9af70b9504b74f0d2ad3e9913df132"
 
 /** The policy's lines without the seal: the draft the board seals. */
 const policyLines = (o: IPolicyOptions): string[] => {
@@ -254,7 +278,7 @@ const policyLines = (o: IPolicyOptions): string[] => {
     const isPrivate = visibility === ETransparencyMode.PRIVATE
     const electionIds = o.electionIds ?? [ELECTION_ID, OTHER_ELECTION_ID]
     return [
-        "vitrine/policy/v1",
+        "vitrine/policy/v2",
         `name ${o.name ?? "acme-2026"}`,
         `visibility ${visibility}`,
         ...(isPrivate ? [`policy-salt ${"5a".repeat(32)}`] : []),
@@ -265,13 +289,10 @@ const policyLines = (o: IPolicyOptions): string[] => {
         "mmd 60",
         "required on",
         `log ballots ${KEYS.ballots.vkey} ${LOG_URLS.ballots}`,
-        `log-time ballots ${KEYS.ballotsTime.vkey}`,
-        ...(o.ballotsV2Vrf ? [`vrf ballots bls12-381 ${o.ballotsV2Vrf}`] : []),
+        `vrf ballots bls12-381 ${o.vrf ?? VRF_PUBLIC_KEY_B64}`,
         `mirror ballots ${MIRROR_URL}`,
         `mirror-party ballots ${MIRROR_URL} mirror-co`,
-        o.ballotsV2Vrf
-            ? `profile ballots vitrine/election/ballots/v2 ${V2_MEANING_HASH}`
-            : `profile ballots vitrine/election/ballots/v1 ${MEANING_HASH}`,
+        `profile ballots vitrine/election/ballots/v3 ${MEANING_HASH}`,
         ...(visibility === ETransparencyMode.PRIVATE
             ? [`blinded ballots ${PRIVATE_PSEUDO} ${KEYS.blinded.vkey}`]
             : []),
@@ -285,7 +306,6 @@ const policyLines = (o: IPolicyOptions): string[] => {
                   `param ballots election-ids ${electionIds.join(" ")}`,
               ]),
         `log events ${KEYS.events.vkey} ${LOG_URLS.events}`,
-        `log-time events ${KEYS.eventsTime.vkey}`,
         `profile events ${EVENTS_TAG} ${EVENTS_MEANING_HASH}`,
         ...(visibility === ETransparencyMode.PRIVATE
             ? [`blinded events ${KEYS.blindedEvents.vkey.split("+")[0]} ${KEYS.blindedEvents.vkey}`]
@@ -330,13 +350,33 @@ export const policyIdOf = (note: string): string => {
 
 // -- Receipts -----------------------------------------------------------------
 
+/** A `received` entry's tail that no tracking answer makes: for tests
+ * that only need the entry to be there. */
+export const PLACEHOLDER_TAIL: entries.BallotTail = {
+    suite: 1,
+    commit: "00".repeat(32),
+    headSize: 0,
+    headRoot: "00".repeat(32),
+    headTime: NOW - 100,
+    vrfProof: new Uint8Array(96),
+}
+
+/** A ballots/v3 entry; a `received` one with `tail`, or the placeholder. */
 export const ballotEntry = (
     ballotId: string = BALLOT_ID,
     electionId: string = ELECTION_ID,
     acceptedAt: number = ACCEPTED_AT,
-    stage: "received" | "cast" | "audited" = "cast"
+    stage: "received" | "cast" | "audited" = "cast",
+    tail: entries.BallotTail = PLACEHOLDER_TAIL
 ): Uint8Array =>
-    entries.buildElectionEntry({eventId: EVENT_ID, electionId, stage, ballotId, acceptedAt})
+    entries.buildElectionEntry({
+        eventId: EVENT_ID,
+        electionId,
+        stage,
+        ballotId,
+        acceptedAt,
+        ...(stage === "received" ? {tail} : {}),
+    })
 
 export interface IReceiptScenario {
     /** The signed policy note. */
@@ -358,7 +398,7 @@ export interface IReceiptScenario {
 export const receiptScenario = (o: IPolicyOptions = {}): IReceiptScenario => {
     const policy = policyText(o)
     const policyId = policyIdOf(policy)
-    const ballots = new TestLog(KEYS.ballots, KEYS.ballotsTime, LOG_URLS.ballots)
+    const ballots = new TestLog(KEYS.ballots, KEYS.ballotsNote, LOG_URLS.ballots)
     const entry = ballotEntry()
     const index = ballots.add(entry)
     ballots.add(ballotEntry(OTHER_BALLOT_ID))
@@ -408,27 +448,61 @@ export interface IAuditedScenario {
     index: number
     /** The log's receipt for it. */
     receipt: string
+    /** The ballot box's answer, as the public part carries it. */
+    answer: BallotTrackingV3
+    /** The `received` entry the answer makes, its index and receipt. */
+    received: Uint8Array
+    receivedIndex: number
+    receivedReceipt: string
 }
 
 /** A `ballots` log where the voter's ballot was received, then audited (or
- * cast, with `stage`), with another ballot cast between them. */
+ * cast, with `stage`), with another ballot cast between them. The received
+ * entry pins the empty log as head0, with the log's signed note; its commit
+ * and VRF proof are zeros, for tests whose SDK takes any answer (the real
+ * answer is fixtures/vitrineV3Log.ts's). */
 export const auditedScenario = (
     o: IPolicyOptions = {},
     stage: "cast" | "audited" = "audited"
 ): IAuditedScenario => {
     const policy = policyText(o)
-    const ballots = new TestLog(KEYS.ballots, KEYS.ballotsTime, LOG_URLS.ballots)
-    ballots.add(ballotEntry(BALLOT_ID, ELECTION_ID, ACCEPTED_AT, "received"))
+    const ballots = new TestLog(KEYS.ballots, KEYS.ballotsNote, LOG_URLS.ballots)
+    const headTime = NOW - 100
+    const answer: BallotTrackingV3 = {
+        suite: 1,
+        tracking_id: TRACKING_ID.replace(/-/g, ""),
+        commit: "00".repeat(32),
+        head_size: "0",
+        head_root: encoding.hexEncode(merkle.treeRoot([])),
+        head_time: String(headTime),
+        head_note: ballots.signText(ballots.checkpointText(0), headTime),
+        vrf_proof: "00".repeat(96),
+        short_len: 8,
+    }
+    const received = ballotEntry(BALLOT_ID, ELECTION_ID, ACCEPTED_AT, "received", {
+        suite: 1,
+        commit: answer.commit,
+        headSize: answer.head_size,
+        headRoot: answer.head_root,
+        headTime: answer.head_time,
+        vrfProof: answer.vrf_proof,
+    })
+    const receivedIndex = ballots.add(received)
     ballots.add(ballotEntry(OTHER_BALLOT_ID))
     const entry = ballotEntry(BALLOT_ID, ELECTION_ID, AUDITED_AT, stage)
     const index = ballots.add(entry)
+    const size = ballots.entries.length
     return {
         policy,
         policyId: policyIdOf(policy),
         ballots,
         entry,
         index,
-        receipt: ballots.receipt(index, ballots.entries.length, WITNESSES),
+        receipt: ballots.receipt(index, size, WITNESSES),
+        answer,
+        received,
+        receivedIndex,
+        receivedReceipt: ballots.receipt(receivedIndex, size, WITNESSES),
     }
 }
 

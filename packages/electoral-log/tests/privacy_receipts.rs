@@ -217,6 +217,7 @@ async fn audit_is_owned_idempotent_and_excludes_concurrent_cast() -> Result<()> 
         username: Some(&f.pseudonym),
         allowed_votes: 1,
         vitrine: None,
+        head_note: None,
     };
     let cast_receipt = AcceptReceived {
         ballot_id: &received.ballot_id,
@@ -402,6 +403,7 @@ async fn cast_attribution_failure_rolls_back_receipt_and_vote_side_effects() -> 
         username: Some(&f.pseudonym),
         allowed_votes: 1,
         vitrine: None,
+        head_note: None,
     };
     let receipt = AcceptReceived {
         ballot_id: "ABCD-1234",
@@ -549,6 +551,7 @@ async fn matched_receipt_and_cast_storage_cost() -> Result<()> {
                     username: Some(&f.pseudonym),
                     allowed_votes: 0,
                     vitrine: None,
+                    head_note: None,
                 };
                 let receipt = AcceptReceived {
                     ballot_id: &received.ballot_id,
@@ -624,11 +627,13 @@ fn tracking(seed: u8) -> StoredTracking {
                 size: 1234,
                 root: [3; 32],
                 time: 1_793_001_700,
-                sig: [4; 64],
-                log_sig: [6; 64],
             },
             vrf_proof: [5; 96],
         },
+        head_note: format!(
+            "example.org/ballots\n1234\nAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=\n\n\u{2014} example.org/ballots {}\n",
+            "A".repeat(3244)
+        ),
     }
 }
 
@@ -832,6 +837,7 @@ async fn an_audited_ballot_shows_its_public_part_and_a_cast_one_nothing() -> Res
         username: Some(&f.pseudonym),
         allowed_votes: 1,
         vitrine: None,
+        head_note: None,
     };
     let receipt = AcceptReceived {
         ballot_id: &received.ballot_id,
@@ -909,6 +915,7 @@ async fn the_received_limit_counts_only_ballots_not_cast() -> Result<()> {
         username: Some(&f.pseudonym),
         allowed_votes: 5,
         vitrine: None,
+        head_note: None,
     };
     let receipt = AcceptReceived {
         ballot_id: &first.ballot_id,
@@ -1106,7 +1113,7 @@ async fn a_ballot_without_its_tracking_id_is_not_stored_and_an_old_one_gets_it()
     assert_eq!(repaired.tracked_at, Some(at));
     let entry = repaired.vitrine.clone().expect("the received entry");
     assert_eq!(queued_entries(&f.store, &live).await?, 1);
-    let decoded = electoral_log::vitrine::ElectionEntryV2::decode(&entry.entry)?;
+    let decoded = electoral_log::vitrine::ElectionEntry::decode(&entry.entry)?;
     assert_eq!(decoded.accepted_at, u64::try_from(at)?);
     assert_eq!(decoded.ballot_id, [7; 32]);
     // A later retry answers the same ID and the same entry.

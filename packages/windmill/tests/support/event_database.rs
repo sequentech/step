@@ -117,6 +117,7 @@ impl EventDatabase {
                 username: Some(vote.voter),
                 allowed_votes: 0,
                 vitrine: None,
+                head_note: None,
             })
             .await
             .unwrap()

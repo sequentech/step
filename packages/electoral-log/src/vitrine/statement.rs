@@ -268,7 +268,7 @@ mod tests {
             assert!(normalize_policy_id(value).is_err());
         }
         let signer = super::super::NoteSigner::from_seed("board.example", &[19; 32]).unwrap();
-        let text = "vitrine/policy/v1\nname test\n";
+        let text = "vitrine/policy/v2\nname test\n";
         let note = signer.sign(text).unwrap();
         assert_eq!(
             policy_note_id(&note).unwrap(),

@@ -85,8 +85,8 @@ pub struct CreateLog<'a> {
 pub struct CreatedLog {
     pub id: i64,
     pub instance_id: String,
+    /// The log's one key: an ML-DSA-44 `0x06` vkey named by its origin.
     pub vkey: String,
-    pub log_time_vkey: String,
     pub url: String,
     pub token: Option<String>,
 }
@@ -252,9 +252,9 @@ impl SidecarClient {
             serde_json::from_str(&body).map_err(|e| SidecarError::BadResponse(e.to_string()))?;
         let key = electoral_log::vitrine::Vkey::parse(&answer.vkey)
             .map_err(|e| SidecarError::BadResponse(e.to_string()))?;
-        if key.alg != 1 || key.name != pseudo {
+        if key.kind != electoral_log::vitrine::KeyKind::Note || key.name != pseudo {
             return Err(SidecarError::BadResponse(
-                "the blinded Ed25519 key must be named by the pseudo-origin".into(),
+                "the blinded key must be an ML-DSA-44 note key named by the pseudo-origin".into(),
             ));
         }
         Ok(answer.vkey)
@@ -457,7 +457,7 @@ mod tests {
     #[test]
     fn installed_policy_ids_are_canonical_and_bound_to_note_text() {
         let signer = NoteSigner::from_seed("board.example", &[71; 32]).unwrap();
-        let policy = signer.sign("vitrine/policy/v1\nname event\n").unwrap();
+        let policy = signer.sign("vitrine/policy/v2\nname event\n").unwrap();
         let expected = policy_note_id(&policy).unwrap();
         for id in [expected.clone(), expected[7..].to_uppercase()] {
             let body = serde_json::json!({"policy_id": id, "ack": "ack"}).to_string();

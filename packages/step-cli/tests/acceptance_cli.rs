@@ -301,6 +301,7 @@ fn cast_vote(event: &str, content: &str) {
                 username: None,
                 allowed_votes: 0,
                 vitrine: None,
+                head_note: None,
             })
             .await
             .unwrap();

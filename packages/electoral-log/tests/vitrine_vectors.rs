@@ -3,25 +3,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Step's encoders against Vitrine's vectors, copied from Vitrine's
-//! `profiles/election/ballots/v1/vectors`, `profiles/election/events/v1/vectors` and
+//! `profiles/election/ballots/v3/vectors`, `profiles/election/events/v1/vectors` and
 //! `testdata/styles`.
 //!
-//! All of them are Vitrine's own, unchanged (fc03a78). Its `testdata/tracking-id`
+//! All of them are Vitrine's own, unchanged (fb1ece7, format v2: ML-DSA-44). Its `testdata/tracking-id`
 //! vectors are in `sequent-core`'s tests, where the Tracking ID is computed.
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use electoral_log::vitrine::note::split_note;
 use electoral_log::vitrine::{
     leaf_hash, style_digest, style_list, styles_hash, ConfigStatement, Demo, ElectionEntry,
-    EventKind, EventsEntry, Hash, MilestoneKind, MilestoneStatement, NoteSigner, Release, Subject,
-    Visibility,
+    EventKind, EventsEntry, Hash, HeadZero, MilestoneKind, MilestoneStatement, NoteSigner,
+    ReceivedProof, Release, Subject, Visibility,
 };
 use serde_json::Value;
 use std::path::PathBuf;
 use std::str::FromStr;
 
-/// The vectors' authority: `board.example`, with the Ed25519 seed of 32
-/// bytes 7.
+/// The vectors' authority: `board.example`, an ML-DSA-44 note key from the
+/// seed of 32 bytes 7.
 const BOARD: &str = "board.example";
 const BOARD_SEED: [u8; 32] = [7; 32];
 
@@ -97,23 +97,65 @@ fn signed_with(signature: &str, vkey: &str) -> bool {
         .is_some_and(|bytes| bytes.get(..4).map(hex::encode).as_deref() == Some(id))
 }
 
+fn opt_text<'a>(fields: &'a [(String, Value)], name: &str) -> Option<&'a str> {
+    fields.iter().find(|(n, _)| n == name)?.1.as_str()
+}
+
+fn hex_hash(fields: &[(String, Value)], name: &str) -> Option<Hash> {
+    hex::decode(opt_text(fields, name)?).ok()?.try_into().ok()
+}
+
+/// A ballots/v3 entry from its vector fields; the VRF tail when `suite` is set.
+fn election_entry(fields: &[(String, Value)]) -> Option<ElectionEntry> {
+    let received = match opt_text(fields, "suite") {
+        None => None,
+        Some(suite) => Some(ReceivedProof {
+            suite: suite.parse().ok()?,
+            commit: hex_hash(fields, "commit")?,
+            head: HeadZero {
+                size: opt_text(fields, "head_size")?.parse().ok()?,
+                root: hex_hash(fields, "head_root")?,
+                time: opt_text(fields, "head_time")?.parse().ok()?,
+            },
+            vrf_proof: STANDARD
+                .decode(opt_text(fields, "vrf_proof")?)
+                .ok()?
+                .try_into()
+                .ok()?,
+        }),
+    };
+    Some(ElectionEntry {
+        event_id: opt_text(fields, "event_id")?.into(),
+        election_id: opt_text(fields, "election_id")?.into(),
+        stage: opt_text(fields, "stage")?.parse().ok()?,
+        ballot_id: hex_hash(fields, "ballot_id")?,
+        accepted_at: opt_text(fields, "accepted_at")?.parse().ok()?,
+        received,
+    })
+}
+
 #[test]
 fn election_entries_match_the_vectors() {
     let mut checked = 0;
-    for (name, vector) in vectors("election-ballots-v1") {
+    for (name, vector) in vectors("election-ballots-v3") {
         for (bytes, fields) in entries(&vector) {
             let Some(fields) = fields else {
                 assert!(ElectionEntry::decode(&bytes).is_err(), "{name}: parsed");
                 continue;
             };
-            let entry = ElectionEntry {
-                event_id: text(field(&fields, "event_id")).into(),
-                election_id: text(field(&fields, "election_id")).into(),
-                stage: text(field(&fields, "stage")).parse().unwrap(),
-                ballot_id: hash(text(field(&fields, "ballot_id"))),
-                accepted_at: text(field(&fields, "accepted_at")).parse().unwrap(),
+            // Fields the type can't hold (a tail of the wrong size, say) are
+            // a vector of an entry that must not parse.
+            let Some(entry) = election_entry(&fields) else {
+                assert!(ElectionEntry::decode(&bytes).is_err(), "{name}: parsed");
+                continue;
             };
-            assert_eq!(entry.encode().unwrap(), bytes, "{name}");
+            let Ok(encoded) = entry.encode() else {
+                // Fields that parse but break the profile's rules (a vector of
+                // the profile's failing checks, not of its encoding).
+                assert!(ElectionEntry::decode(&bytes).is_err(), "{name}: parsed");
+                continue;
+            };
+            assert_eq!(encoded, bytes, "{name}");
             assert_eq!(ElectionEntry::decode(&bytes).unwrap(), entry, "{name}");
             checked += 1;
         }
@@ -253,8 +295,10 @@ fn events_entries_and_statements_match_the_vectors() {
 
             let Some(note) = statement else { continue };
             let (body, signatures) = split_note(&note).unwrap();
-            if signatures.len() == 1 && signed_with(signatures[0], &vkey) {
-                assert_eq!(board.sign(body).unwrap(), note, "{name}: signature");
+            if signatures.len() == 1 && signed_with(signatures[0].line, &vkey) {
+                // Vitrine's vectors sign deterministically (FIPS 204's
+                // deterministic variant), so the note is reproduced exactly.
+                assert_eq!(board.sign_deterministic(body).unwrap(), note, "{name}: signature");
                 statements_signed += 1;
             }
             if let Some(rebuilt) = rebuild(body) {

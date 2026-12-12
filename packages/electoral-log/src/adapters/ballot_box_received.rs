@@ -88,11 +88,14 @@ pub struct ReceivedLimit {
 }
 
 /// A ballot's Tracking ID v3 and what proves it: the device's commitment,
-/// head0 and the ballot box's VRF proof, as stored and logged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// head0 and the ballot box's VRF proof, as stored and logged, and head0's
+/// checkpoint note reduced to the log's own `0x06` line (Vitrine format v2,
+/// F12), which the ballot box answers with and the device keeps.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredTracking {
     pub tracking_id: Hash,
     pub proof: ReceivedProof,
+    pub head_note: String,
 }
 
 /// What an audited ballot shows anyone, by its Tracking ID: never the voter's
@@ -188,11 +191,11 @@ pub(crate) const RECEIVED_COLUMNS: &str = "id::text, election_event_id::text, el
      area_id::text, voter_id, ballot_id, ballot_hash, content, voter_signing_pk, \
      voter_ballot_signature, received_at, key_id, received_signature, status, cast_at, \
      cast_signature, cast_receipt_signature, suite, tracking_id, vrf_commit, head_size, \
-     head_root, head_time, head_sig, vrf_proof, head_log_sig, tracked_at";
+     head_root, head_time, head_note, vrf_proof, tracked_at";
 
 /// How many columns `RECEIVED_COLUMNS` has: the columns a caller selects after
 /// them start at this index.
-pub(crate) const RECEIVED_COLUMN_COUNT: usize = 27;
+pub(crate) const RECEIVED_COLUMN_COUNT: usize = 26;
 
 fn fixed<const N: usize>(row: &Row, index: usize) -> Result<Option<[u8; N]>> {
     row.try_get::<_, Option<Vec<u8>>>(index)?
@@ -204,8 +207,7 @@ fn fixed<const N: usize>(row: &Row, index: usize) -> Result<Option<[u8; N]>> {
 }
 
 /// The Tracking ID v3 columns of a row, from `first` on: suite, tracking_id,
-/// vrf_commit, head_size, head_root, head_time, head_sig, vrf_proof,
-/// head_log_sig.
+/// vrf_commit, head_size, head_root, head_time, head_note, vrf_proof.
 pub(crate) fn stored_tracking(row: &Row, first: usize) -> Result<Option<StoredTracking>> {
     let suite: Option<i16> = row.try_get(first)?;
     let Some(suite) = suite else {
@@ -224,11 +226,12 @@ pub(crate) fn stored_tracking(row: &Row, first: usize) -> Result<Option<StoredTr
                 size: u64::try_from(head_size)?,
                 root: fixed(row, column(4))?.ok_or_else(missing)?,
                 time: u64::try_from(head_time)?,
-                sig: fixed(row, column(6))?.ok_or_else(missing)?,
-                log_sig: fixed(row, column(8))?.ok_or_else(missing)?,
             },
             vrf_proof: fixed(row, column(7))?.ok_or_else(missing)?,
         },
+        head_note: row
+            .try_get::<_, Option<String>>(column(6))?
+            .ok_or_else(missing)?,
     }))
 }
 
@@ -258,7 +261,7 @@ pub(crate) fn received_ballot(row: &Row) -> Result<ReceivedBallot> {
         cast_signature: row.try_get(15)?,
         cast_receipt_signature: row.try_get(16)?,
         tracking: stored_tracking(row, 17)?,
-        tracked_at: row.try_get(26)?,
+        tracked_at: row.try_get(25)?,
         vitrine: None,
     })
 }
@@ -275,7 +278,7 @@ fn received_entry_at(stored: &ReceivedBallot) -> i64 {
 /// with the stored Tracking ID and proof, not the ones of this request.
 fn received_entry(ballot: &ReceiveBallot<'_>, stored: &ReceivedBallot) -> Option<VitrineEntry> {
     let mut queue = ballot.vitrine?;
-    let Some(tracking) = stored.tracking else {
+    let Some(tracking) = &stored.tracking else {
         warn!(
             "Received ballot {} has no Tracking ID v3: no Vitrine entry",
             stored.ballot_id
@@ -322,7 +325,7 @@ fn replay_of(ballot: &ReceiveBallot<'_>, row: &Row) -> Result<Replay> {
     let untracked = row.try_get::<_, Option<Vec<u8>>>("tracking_id")?.is_none();
     let waiting = row.try_get::<_, String>("status")? == ReceivedStatus::Received.to_string();
     Ok(
-        match (untracked && waiting && ballot.tracking_required, ballot.tracking, ballot.vitrine) {
+        match (untracked && waiting && ballot.tracking_required, ballot.tracking.as_ref(), ballot.vitrine) {
             (false, _, _) => Replay::Answer,
             (true, Some(_), Some(_)) => Replay::Repair,
             (true, _, _) => Replay::Unavailable,
@@ -353,7 +356,7 @@ async fn repair_tracking(
     row: &Row,
     by_hash: &tokio_postgres::Statement,
 ) -> Result<ReceiveOutcome> {
-    let (Some(tracking), Some(mut queue)) = (ballot.tracking, ballot.vitrine) else {
+    let (Some(tracking), Some(mut queue)) = (ballot.tracking.clone(), ballot.vitrine) else {
         return Ok(ReceiveOutcome::TrackingUnavailable);
     };
     // This request's ID commits to its voter key; the stored receipt signs
@@ -376,10 +379,10 @@ async fn repair_tracking(
         .query_opt(
             &format!(
                 "UPDATE ballot_box_received SET suite = $3, tracking_id = $4, vrf_commit = $5, \
-                     head_size = $6, head_root = $7, head_time = $8, head_sig = $9, \
-                     vrf_proof = $10, head_log_sig = $11, tracked_at = $12 \
+                     head_size = $6, head_root = $7, head_time = $8, head_note = $9, \
+                     vrf_proof = $10, tracked_at = $11 \
                  WHERE election_event_id = $1::text::uuid AND id = $2::text::uuid \
-                   AND tracking_id IS NULL AND status = 'received' AND voter_signing_pk = $13 \
+                   AND tracking_id IS NULL AND status = 'received' AND voter_signing_pk = $12 \
                  RETURNING {RECEIVED_COLUMNS}"
             ),
             &[
@@ -391,9 +394,8 @@ async fn repair_tracking(
                 &head_size,
                 &tracking.proof.head.root.as_slice(),
                 &head_time,
-                &tracking.proof.head.sig.as_slice(),
+                &tracking.head_note,
                 &tracking.proof.vrf_proof.as_slice(),
-                &tracking.proof.head.log_sig.as_slice(),
                 &queue.accepted_at,
                 &ballot.voter_signing_pk,
             ],
@@ -531,10 +533,9 @@ impl PostgresStore {
                  INSERT INTO ballot_box_received (election_event_id, election_id, area_id,
                  voter_id, ballot_id, ballot_hash, content, voter_signing_pk,
                  voter_ballot_signature, received_at, key_id, received_signature, suite,
-                 tracking_id, vrf_commit, head_size, head_root, head_time, head_sig, vrf_proof,
-                 head_log_sig)
+                 tracking_id, vrf_commit, head_size, head_root, head_time, head_note, vrf_proof)
                  VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4, $5, $6, $7, $8,
-                 $9, $10, $11, $12, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+                 $9, $10, $11, $12, $16, $17, $18, $19, $20, $21, $22, $23)
                  ON CONFLICT DO NOTHING RETURNING *
                  ), forensic AS (
                     INSERT INTO sequent_backend.forensic_network_record
@@ -550,16 +551,15 @@ impl PostgresStore {
             ))
             .await
             .context("Error preparing the statement that stores received ballots")?;
-        let tracking = ballot.tracking;
+        let tracking = ballot.tracking.as_ref();
         let suite = tracking.map(|t| i16::try_from(t.proof.suite)).transpose()?;
         let tracking_id = tracking.map(|t| t.tracking_id.to_vec());
         let commit = tracking.map(|t| t.proof.commit.to_vec());
         let head_size = tracking.map(|t| i64::try_from(t.proof.head.size)).transpose()?;
         let head_root = tracking.map(|t| t.proof.head.root.to_vec());
         let head_time = tracking.map(|t| i64::try_from(t.proof.head.time)).transpose()?;
-        let head_sig = tracking.map(|t| t.proof.head.sig.to_vec());
+        let head_note = tracking.map(|t| t.head_note.clone());
         let vrf_proof = tracking.map(|t| t.proof.vrf_proof.to_vec());
-        let head_log_sig = tracking.map(|t| t.proof.head.log_sig.to_vec());
         for attempt in 0..RECEIVE_ATTEMPTS {
             let received_at = first_received_at + Duration::milliseconds(attempt);
             let signature = sign(received_at)?;
@@ -646,9 +646,8 @@ impl PostgresStore {
                         &head_size,
                         &head_root,
                         &head_time,
-                        &head_sig,
+                        &head_note,
                         &vrf_proof,
-                        &head_log_sig,
                     ],
                 )
                 .await
@@ -823,7 +822,7 @@ impl PostgresStore {
         let select = format!(
             "SELECT ballot_hash, content, voter_signing_pk, area_id::text, \
                     COALESCE(audited_at, received_at), suite, tracking_id, vrf_commit, \
-                    head_size, head_root, head_time, head_sig, vrf_proof, head_log_sig \
+                    head_size, head_root, head_time, head_note, vrf_proof \
              FROM ballot_box_received \
              WHERE election_event_id = $1::text::uuid AND election_id = $2::text::uuid \
                AND status = 'audited' AND tracking_id IS NOT NULL AND {} \

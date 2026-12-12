@@ -226,13 +226,13 @@ const galegoTranslation: TranslationType = {
                 },
                 witnessed: {
                     head: "Confirmado por testemuñas",
-                    sub: "Testemuñas independentes confirmaron o rexistro. A continuación consúltanse os hubs públicos, na próxima media hora.",
+                    sub: "As testemuñas confirmaron o rexistro. A continuación consúltanse os hubs públicos, na próxima media hora.",
                     subLater:
-                        "Testemuñas independentes confirmaron o rexistro. As ancoraxes públicas chegan en menos de 10 minutos; non fai falta esperar.",
+                        "As testemuñas confirmaron o rexistro. As ancoraxes públicas chegan en menos de 10 minutos; non fai falta esperar.",
                 },
                 verified: {
                     head: "Verificada",
-                    sub: "A túa papeleta está no rexistro público, confirmada por testemuñas independentes e ancorada publicamente.",
+                    sub: "A túa papeleta está no rexistro público, confirmada por testemuñas e ancorada publicamente.",
                 },
                 late: {
                     head: "Tarda máis do esperado",
@@ -266,8 +266,8 @@ const galegoTranslation: TranslationType = {
                     recordDone: "Entrada n.º {{index}}. O teu navegador comprobou a súa proba.",
                     recordDoneNoIndex: "O teu navegador comprobou a súa proba.",
                     witnessesDone:
-                        "{{signed}} de {{total}} testemuñas independentes asinárona; a política esixe {{needed}}.",
-                    witnessesDoneAny: "Testemuñas independentes asinárona.",
+                        "{{signed}} de {{total}} testemuñas asinárona; a política esixe {{needed}}.",
+                    witnessesDoneAny: "As testemuñas asinárona.",
                     hubs_one: "En {{count}} hub público",
                     hubs_many: "En {{count}} hubs públicos",
                     hubs_other: "En {{count}} hubs públicos",

@@ -472,7 +472,8 @@ describe("Tracking ID v3", () => {
             shortLen: 8,
             digest: V43.idHex,
         })
-        // The log's received entry is looked up by the v3 ID, with the v2 tail.
+        // The log's received entry is looked up by the v3 ID, with the
+        // ballots/v3 tail and head0's signed note for the chain.
         expect(mockRunCastReceipt.mock.calls[0][0].target).toMatchObject({
             stage: "received",
             ballotId: V43.idHex,
@@ -480,7 +481,7 @@ describe("Tracking ID v3", () => {
                 commit: V43.commitHex,
                 vrfProof: V43.proofHex,
                 headSize: "1234",
-                headLogSig: V43_ANSWER.head_log_sig,
+                headNote: V43.headNote,
             },
         })
         await waitFor(() => expect(result.current.trackingId).toBe(V43.trackingId))

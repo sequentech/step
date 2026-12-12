@@ -15,24 +15,28 @@ import type {ITransparency} from "./presentation"
 import type {IVitrineSdk} from "./sdk"
 import {ETransparencyMode, EVitrineLog} from "./types"
 
-/** The ballot box's answer, with `head_log_sig` (the log's own signature of
- * head0, base64), which the vendored SDK's type may not name yet. */
-export type TTrackingAnswer = BallotTrackingV3 & {head_log_sig?: string}
+/** The ballot box's answer (format v2): head0's checkpoint note with the
+ * log's own dated ML-DSA-44 line in `head_note`. */
+export type TTrackingAnswer = BallotTrackingV3
 
-/** The fields of a ballots/v2 `received` entry that only it has, as strings
- * (they ride in the session with the received ballot). */
+/** The fields of a ballots/v3 `received` entry that only it has, as strings
+ * (they ride in the session with the received ballot), and head0's signed
+ * checkpoint note, which the entry doesn't carry: the device keeps it with
+ * its receipt (the chain's `head0` block), as signed evidence if the log's
+ * prefix ever differs. */
 export interface ITrackingTail {
     suite: 1
     commit: string
     headSize: string
     headRoot: string
     headTime: string
-    headSig: string
     vrfProof: string
-    /** The log's own signature of head0's checkpoint body, base64 (field 12
-     * of the entry). */
-    headLogSig?: string
+    /** head0's checkpoint note, reduced to the log's own line (about 3.4 KB). */
+    headNote: string
 }
+
+/** The entry's tail fields of a tracked ballot (without the note). */
+export const trackingTail = ({headNote: _, ...tail}: ITrackingTail) => tail
 
 /** A Tracking ID this device has checked. */
 export interface IVerifiedTracking {
@@ -95,17 +99,11 @@ export const voterKeyDer = (voterSigningPk: string | null | undefined): Uint8Arr
     throw new TypeError("the voter key is neither raw Ed25519 nor its SPKI")
 }
 
-/** Whether the policy's ballots log has a `vrf` key: then its entries are
- * ballots/v2 and the ballot box answers with a v3 Tracking ID. */
+/** Whether the policy's ballots log has a `vrf` key: then the ballot box
+ * answers with a v3 Tracking ID (every policy/v2 with a ballots/v3 log has
+ * one). */
 export const hasVrfKey = (policy: Policy | undefined): boolean =>
     !!policy?.logs.get(EVitrineLog.BALLOTS)?.vrf
-
-/** Whether the policy's ballots log writes ballots/v2 entries now. */
-export const isBallotsV2 = (sdk: IVitrineSdk, policy: Policy | undefined): boolean => {
-    const profiles = policy?.logs.get(EVitrineLog.BALLOTS)?.profiles ?? []
-    const last = profiles[profiles.length - 1]
-    return last?.tag === sdk.verify.ELECTION_TAG_V2
-}
 
 export interface ICheckTrackingInput {
     policy: Policy
@@ -157,9 +155,8 @@ export const checkTrackingAnswer = (sdk: IVitrineSdk, i: ICheckTrackingInput): T
                 headSize: result.headSize.toString(),
                 headRoot: hex(result.headRoot),
                 headTime: result.headTime.toString(),
-                headSig: i.answer.head_sig,
                 vrfProof: i.answer.vrf_proof.toLowerCase(),
-                ...(i.answer.head_log_sig ? {headLogSig: i.answer.head_log_sig} : {}),
+                headNote: result.headNote,
             },
         },
     }
@@ -169,7 +166,8 @@ export const checkTrackingAnswer = (sdk: IVitrineSdk, i: ICheckTrackingInput): T
  * sent (the box may use its own, newer checkpoint), the log must prove that
  * the answered head extends the sent one (a consistency proof), or the answer
  * is refused: this limits the box's freedom to pick head0. The answered head
- * is signed by the log (verifyTrackingAnswer checked head_log_sig). An
+ * is signed by the log (verifyTrackingAnswer checked the log's own 0x06 line
+ * in head_note). An
  * unchanged head needs no proof. */
 export const proveAnsweredHead = async (
     sdk: IVitrineSdk,
@@ -196,7 +194,7 @@ export const proveAnsweredHead = async (
     }
     let answer: "ok" | "split" | "unavailable"
     try {
-        answer = await sdk.verify.proveHead0Extends({
+        answer = await sdk.verify.provePinnedHeadExtends({
             policy: i.policy,
             log: EVitrineLog.BALLOTS,
             head: {size: i.sentHead.size, root: i.sentHead.root},
@@ -295,9 +293,9 @@ export const checkTrackingWithoutKey = (
                     headSize: headSize.toString(),
                     headRoot: hex(headRoot),
                     headTime: BigInt(a.head_time).toString(),
-                    headSig: a.head_sig,
                     vrfProof: a.vrf_proof.toLowerCase(),
-                    ...(a.head_log_sig ? {headLogSig: a.head_log_sig} : {}),
+                    // Unchecked without a policy: kept only as the box sent it.
+                    headNote: typeof a.head_note === "string" ? a.head_note : "",
                 },
             },
         }

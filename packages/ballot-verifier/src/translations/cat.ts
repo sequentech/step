@@ -239,13 +239,13 @@ const catalanTranslation: TranslationType = {
                 },
                 witnessed: {
                     head: "Confirmat per testimonis",
-                    sub: "Testimonis independents han confirmat el registre. A continuació es consulta els hubs públics, durant la mitja hora següent.",
+                    sub: "Els testimonis han confirmat el registre. A continuació es consulta els hubs públics, durant la mitja hora següent.",
                     subLater:
-                        "Testimonis independents han confirmat el registre. Els ancoratges públics arriben en menys de 10 minuts; no cal esperar.",
+                        "Els testimonis han confirmat el registre. Els ancoratges públics arriben en menys de 10 minuts; no cal esperar.",
                 },
                 verified: {
                     head: "Verificada",
-                    sub: "La vostra papereta és al registre públic, confirmada per testimonis independents i ancorada públicament.",
+                    sub: "La vostra papereta és al registre públic, confirmada per testimonis i ancorada públicament.",
                 },
                 late: {
                     head: "Triga més del previst",
@@ -280,8 +280,8 @@ const catalanTranslation: TranslationType = {
                         "Entrada núm. {{index}}. El vostre navegador n'ha comprovat la prova.",
                     recordDoneNoIndex: "El vostre navegador n'ha comprovat la prova.",
                     witnessesDone:
-                        "{{signed}} de {{total}} testimonis independents l'han signat; la política en demana {{needed}}.",
-                    witnessesDoneAny: "Testimonis independents l'han signat.",
+                        "{{signed}} de {{total}} testimonis l'han signat; la política en demana {{needed}}.",
+                    witnessesDoneAny: "Els testimonis l'han signat.",
                     hubs_one: "A {{count}} hub públic",
                     hubs_many: "A {{count}} hubs públics",
                     hubs_other: "A {{count}} hubs públics",

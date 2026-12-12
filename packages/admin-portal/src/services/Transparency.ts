@@ -69,8 +69,9 @@ const POLICY_HEX = /^[0-9a-f]{64}$/
 const BALLOTS_LOG = "ballots"
 const EVENT_ID_PARAM = "event-id"
 
-/** The sidecar's limit for a note, which a signed policy is. */
-export const MAX_POLICY_CHARS = 64 * 1024
+/** Policy v2's limit for a signed policy: 256 KiB (ML-DSA-44 keys and
+ * signatures make policies larger than format 1's 64 KiB). */
+export const MAX_POLICY_CHARS = 256 * 1024
 
 export enum EPolicyState {
     /** Sealed and signed: a policy the logs can operate under. */

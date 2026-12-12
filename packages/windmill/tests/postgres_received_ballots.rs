@@ -366,6 +366,7 @@ async fn cast(
                 username: None,
                 allowed_votes: 0,
                 vitrine: None,
+                head_note: None,
             },
             &AcceptReceived {
                 ballot_id: &received.ballot_id,

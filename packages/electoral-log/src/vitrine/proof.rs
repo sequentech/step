@@ -16,12 +16,15 @@ use super::statement::check_policy_id;
 
 pub const RECEIPT_TYPE: &str = "c2sp.org/tlog-proof@v1";
 pub const PROMISE_TYPE: &str = "vitrine/promise/v1";
-pub const CHAIN_TYPE: &str = "vitrine/receipt-chain/v1";
+pub const CHAIN_TYPE: &str = "vitrine/receipt-chain/v2";
 pub const MAX_BLOCK_SIZE: usize = 1 << 20;
 pub const MAX_CHAIN_SIZE: usize = 4 << 20;
 
 pub const BLOCK_POLICY_ACK: &str = "policy-ack";
 pub const BLOCK_PROMISE: &str = "promise";
+/// The head0 checkpoint note a device verified (format v2, F12): for a
+/// `received` ballot, kept with its receipt.
+pub const BLOCK_HEAD0: &str = "head0";
 pub const BLOCK_ISSUED: &str = "issued";
 pub const BLOCK_RECORD: &str = "record";
 
@@ -85,7 +88,7 @@ pub struct ChainBlock<'a> {
     pub data: &'a str,
 }
 
-/// A `vitrine/receipt-chain/v1` document for the log named `log` in the
+/// A `vitrine/receipt-chain/v2` document for the log named `log` in the
 /// policy `policy_id`.
 pub fn receipt_chain(policy_id: &str, log: &str, blocks: &[ChainBlock]) -> Result<String> {
     check_policy_id(policy_id)?;
@@ -140,6 +143,7 @@ mod tests {
             stage: crate::vitrine::Stage::Cast,
             ballot_id: [ballot; 32],
             accepted_at: 10,
+            received: None,
         }
         .encode()
         .unwrap()
@@ -180,7 +184,7 @@ mod tests {
 
     #[test]
     fn other_documents_are_refused() {
-        assert!(Submitted::parse("vitrine/receipt-chain/v1\npolicy x\n").is_err());
+        assert!(Submitted::parse("vitrine/receipt-chain/v2\npolicy x\n").is_err());
         assert!(Submitted::parse(&format!("{RECEIPT_TYPE}\nindex 3\n")).is_err());
         assert!(Submitted::parse(&format!("{PROMISE_TYPE}\nleaf AAAA\n")).is_err());
         assert!(Submitted::parse("").is_err());

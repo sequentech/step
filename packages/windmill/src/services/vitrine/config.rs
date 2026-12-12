@@ -9,9 +9,7 @@
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use electoral_log::vitrine::entry::check_id;
-use electoral_log::vitrine::{
-    Vkey, ELECTION_MEANING_HASH, ELECTION_V2_MEANING_HASH, EVENTS_MEANING_HASH,
-};
+use electoral_log::vitrine::{KeyKind, Vkey, ELECTION_MEANING_HASH, EVENTS_MEANING_HASH};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
@@ -24,16 +22,16 @@ use super::quorum::{party_split_cost, split_cost, Node, QuorumTree};
 pub const CONFIG_FILE_ENV: &str = "HARVEST_VITRINE_CONFIG_FILE";
 
 /// Key types of signed-note verifier keys.
-const ALG_ED25519: u8 = 0x01;
-const ALG_COSIGNATURE: u8 = 0x04;
 const MAX_NAME: usize = 64;
 const MAX_URL: usize = 512;
 const HTTPS: &str = "https";
 const HTTP: &str = "http";
 const LOCAL_HOSTS: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
 const MAX_MMD: u64 = 3600;
-/// A hub refuses a declaration with more witnesses (policy.md, rule 16).
-const MAX_HUB_WITNESSES: usize = 31;
+/// Policy v2, rule 16: a log has at most 16 witnesses and a hub at most 16
+/// hub witnesses (a checkpoint with 16 ML-DSA-44 cosignatures, about 56 KB,
+/// must fit one 65,535-byte hub entry).
+const MAX_WITNESSES: usize = 16;
 const PROFILE_HASH_PREFIX: &str = "sha256:";
 const POLICY_ID_PLACEHOLDER: &str = "{policy_id}";
 /// The place of a log's path (`<tenant id>/<event id>/<log>`) in a mirror URL.
@@ -316,15 +314,16 @@ pub fn check_url(what: &str, url: &str) -> Result<()> {
     }
 }
 
-fn check_vkey(what: &str, vkey: &str, alg: u8) -> Result<Vkey> {
+/// Format v2 keys are ML-DSA-44: `0x06` cosigner keys (witnesses, hubs) or
+/// note keys of type T (authorities, auditors, monitors).
+fn check_vkey(what: &str, vkey: &str, kind: KeyKind) -> Result<Vkey> {
     let parsed = Vkey::parse(vkey).with_context(|| format!("{what}'s vkey"))?;
     ensure!(
-        parsed.alg == alg && parsed.key.len() == 32,
+        parsed.kind == kind,
         "{what}'s vkey isn't {}",
-        if alg == ALG_ED25519 {
-            "an Ed25519 key"
-        } else {
-            "a cosignature/v1 key"
+        match kind {
+            KeyKind::Note => "an ML-DSA-44 note key (type T)",
+            KeyKind::Cosignature => "an ML-DSA-44 cosigner key (type 0x06)",
         }
     );
     Ok(parsed)
@@ -492,8 +491,7 @@ impl DeploymentConfig {
         check_meaning_hash("profiles.election", &self.profiles.election)?;
         check_meaning_hash("profiles.events", &self.profiles.events)?;
         ensure!(
-            (self.profiles.election == ELECTION_MEANING_HASH
-                || self.profiles.election == ELECTION_V2_MEANING_HASH)
+            self.profiles.election == ELECTION_MEANING_HASH
                 && self.profiles.events == EVENTS_MEANING_HASH,
             "Step requires the reviewed election ballots and election events meaning hashes"
         );
@@ -526,7 +524,7 @@ impl DeploymentConfig {
                 "authority {} is defined twice",
                 a.name
             );
-            let key = check_vkey(&format!("authority {}", a.name), &a.vkey, ALG_ED25519)?;
+            let key = check_vkey(&format!("authority {}", a.name), &a.vkey, KeyKind::Note)?;
             claim(format!("authority {}", a.name), &key)?;
         }
         ensure!(
@@ -582,7 +580,7 @@ impl DeploymentConfig {
                 "auditor {} is defined twice",
                 a.name
             );
-            let key = check_vkey(&format!("auditor {}", a.name), &a.vkey, ALG_ED25519)?;
+            let key = check_vkey(&format!("auditor {}", a.name), &a.vkey, KeyKind::Note)?;
             claim(format!("auditor {}", a.name), &key)?;
         }
 
@@ -597,7 +595,7 @@ impl DeploymentConfig {
         )?;
         let mut witness_key_names = BTreeSet::new();
         for w in &self.witnesses {
-            let key = check_vkey(&format!("witness {}", w.name), &w.vkey, ALG_COSIGNATURE)?;
+            let key = check_vkey(&format!("witness {}", w.name), &w.vkey, KeyKind::Cosignature)?;
             claim(format!("witness {}", w.name), &key)?;
             if self.app_hubs().next().is_some() {
                 ensure!(
@@ -606,12 +604,10 @@ impl DeploymentConfig {
                 );
             }
         }
-        if self.app_hubs().next().is_some() {
-            ensure!(
-                self.witnesses.len() <= MAX_HUB_WITNESSES,
-                "with app hubs, a log has at most {MAX_HUB_WITNESSES} witnesses"
-            );
-        }
+        ensure!(
+            self.witnesses.len() <= MAX_WITNESSES,
+            "a log has at most {MAX_WITNESSES} witnesses"
+        );
         let min_faults = self.min_faults.unwrap_or(0);
         check_quorum_safety("the app quorum", &tree, &self.faulty_parties(), min_faults)?;
 
@@ -627,7 +623,7 @@ impl DeploymentConfig {
             if let Some(party) = &m.party {
                 check_name("a party", party)?;
             }
-            let key = check_vkey(&format!("monitor {}", m.name), &m.vkey, ALG_ED25519)?;
+            let key = check_vkey(&format!("monitor {}", m.name), &m.vkey, KeyKind::Note)?;
             claim(format!("monitor {}", m.name), &key)?;
         }
         if let Some(k) = self.monitor_quorum {
@@ -676,7 +672,7 @@ impl DeploymentConfig {
                 check_url(&format!("hub {}'s ballot verifier", h.name), url)?;
             }
             check_name("a party", &h.operator)?;
-            let key = check_vkey(&format!("hub {}", h.name), &h.vkey, ALG_ED25519)?;
+            let key = check_vkey(&format!("hub {}", h.name), &h.vkey, KeyKind::Cosignature)?;
             ensure!(
                 !key.name.starts_with("vitrine/") && !key.name.starts_with("cosignature/"),
                 "hub {}'s origin can't start with vitrine/ or cosignature/",
@@ -691,12 +687,17 @@ impl DeploymentConfig {
             claim(format!("hub {}", h.name), &key)?;
             let what = format!("hub {}'s quorum", h.name);
             let hub_tree = h.quorum_tree()?;
+            ensure!(
+                h.witnesses.len() <= MAX_WITNESSES,
+                "hub {} has at most {MAX_WITNESSES} hub witnesses",
+                h.name
+            );
             let mut hub_key_names = BTreeSet::new();
             for w in &h.witnesses {
                 let key = check_vkey(
                     &format!("hub {} witness {}", h.name, w.name),
                     &w.vkey,
-                    ALG_COSIGNATURE,
+                    KeyKind::Cosignature,
                 )?;
                 claim(format!("hub {} witness {}", h.name, w.name), &key)?;
                 ensure!(
@@ -1065,7 +1066,7 @@ pub(crate) mod tests {
                 .insert("vkey".into(), board);
         })
         .unwrap_err();
-        assert!(format!("{err:#}").contains("cosignature"), "{err:#}");
+        assert!(format!("{err:#}").contains("cosigner key"), "{err:#}");
     }
 
     #[test]

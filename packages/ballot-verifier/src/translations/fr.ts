@@ -226,13 +226,13 @@ const frenchTranslation: TranslationType = {
                 },
                 witnessed: {
                     head: "Confirmé par des témoins",
-                    sub: "Des témoins indépendants ont confirmé le registre. Les hubs publics sont interrogés ensuite, dans la demi-heure.",
+                    sub: "Les témoins ont confirmé le registre. Les hubs publics sont interrogés ensuite, dans la demi-heure.",
                     subLater:
-                        "Des témoins indépendants ont confirmé le registre. Les ancrages publics suivent dans les 10 minutes ; inutile d'attendre.",
+                        "Les témoins ont confirmé le registre. Les ancrages publics suivent dans les 10 minutes ; inutile d'attendre.",
                 },
                 verified: {
                     head: "Vérifié",
-                    sub: "Votre bulletin figure dans le registre public, confirmé par des témoins indépendants et ancré publiquement.",
+                    sub: "Votre bulletin figure dans le registre public, confirmé par des témoins et ancré publiquement.",
                 },
                 late: {
                     head: "Plus long que prévu",
@@ -266,8 +266,8 @@ const frenchTranslation: TranslationType = {
                     recordDone: "Entrée n° {{index}}. Votre navigateur en a vérifié la preuve.",
                     recordDoneNoIndex: "Votre navigateur en a vérifié la preuve.",
                     witnessesDone:
-                        "{{signed}} témoins indépendants sur {{total}} l'ont signé ; la politique en exige {{needed}}.",
-                    witnessesDoneAny: "Des témoins indépendants l'ont signé.",
+                        "{{signed}} témoins sur {{total}} l'ont signé ; la politique en exige {{needed}}.",
+                    witnessesDoneAny: "Les témoins l'ont signé.",
                     hubs_one: "Dans {{count}} hub public",
                     hubs_many: "Dans {{count}} de hubs publics",
                     hubs_other: "Dans {{count}} hubs publics",

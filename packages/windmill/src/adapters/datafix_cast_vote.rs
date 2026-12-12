@@ -361,6 +361,7 @@ mod postgres_wiring_tests {
                 username: None,
                 allowed_votes: 0,
                 vitrine: None,
+                head_note: None,
             })
             .await
             .unwrap()

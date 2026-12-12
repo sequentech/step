@@ -228,8 +228,8 @@ impl PostgresStore {
                    FROM ballot_box_received r, (VALUES ('received'), ('audited')) AS st(stage)
                   WHERE r.election_event_id = $1::text::uuid AND r.voter_id = $2
                     AND (st.stage = 'received' OR (r.status = 'audited' AND r.audited_at IS NOT NULL))",
-                    ballot_tracking = "CASE WHEN rr.tracking_id IS NULL THEN b.suite ELSE rr.suite END, CASE WHEN rr.tracking_id IS NULL THEN b.tracking_id ELSE rr.tracking_id END, CASE WHEN rr.tracking_id IS NULL THEN b.vrf_commit ELSE rr.vrf_commit END, CASE WHEN rr.tracking_id IS NULL THEN b.head_size ELSE rr.head_size END, CASE WHEN rr.tracking_id IS NULL THEN b.head_root ELSE rr.head_root END, CASE WHEN rr.tracking_id IS NULL THEN b.head_time ELSE rr.head_time END, CASE WHEN rr.tracking_id IS NULL THEN b.head_sig ELSE rr.head_sig END, CASE WHEN rr.tracking_id IS NULL THEN b.vrf_proof ELSE rr.vrf_proof END, CASE WHEN rr.tracking_id IS NULL THEN b.head_log_sig ELSE rr.head_log_sig END",
-                    received_tracking = "r.suite, r.tracking_id, r.vrf_commit, r.head_size, r.head_root, r.head_time, r.head_sig, r.vrf_proof, r.head_log_sig",
+                    ballot_tracking = "CASE WHEN rr.tracking_id IS NULL THEN b.suite ELSE rr.suite END, CASE WHEN rr.tracking_id IS NULL THEN b.tracking_id ELSE rr.tracking_id END, CASE WHEN rr.tracking_id IS NULL THEN b.vrf_commit ELSE rr.vrf_commit END, CASE WHEN rr.tracking_id IS NULL THEN b.head_size ELSE rr.head_size END, CASE WHEN rr.tracking_id IS NULL THEN b.head_root ELSE rr.head_root END, CASE WHEN rr.tracking_id IS NULL THEN b.head_time ELSE rr.head_time END, CASE WHEN rr.tracking_id IS NULL THEN b.head_note ELSE rr.head_note END, CASE WHEN rr.tracking_id IS NULL THEN b.vrf_proof ELSE rr.vrf_proof END",
+                    received_tracking = "r.suite, r.tracking_id, r.vrf_commit, r.head_size, r.head_root, r.head_time, r.head_note, r.vrf_proof",
                 ),
                 &[&election_event_id, &voter_id],
             )

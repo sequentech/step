@@ -1,0 +1,404 @@
+{
+  "description": "Ballot stages: entry 1 receives ballot 100 a second time, entry 3 casts ballot 101 in an election other than the one that received it, entry 4 casts ballot 102 that was never received, and entry 6 audits ballot 100 that entry 5 cast. (Each received entry has an honest tail; cast and audited ones keep their received entry's ID.)",
+  "params": {
+    "election-ids": [
+      "mayor",
+      "council"
+    ],
+    "event-id": "muni-2026"
+  },
+  "policy": {
+    "opens": 1793001600,
+    "closes": 1793044800,
+    "vrf": "jgNsBbt3DgevK1fEpllYQwAnk5CUszJXQgjEMHUKVglVTkrbaD93FYHaFSBOC5Zt"
+  },
+  "entries": [
+    "G3ZpdHJpbmUvZWxlY3Rpb24vYmFsbG90cy92MwEXAAAJbXVuaS0yMDI2AAAFbWF5b3IAAAhyZWNlaXZlZAAAIJSioAT137Ajm7I3R3z5kIQtndF7oPdZsp1IK9P59sc9AAAIAAAAAGrfCLwAAAgAAAAAAAAAAQAAINqTUS5w305XdQCZOZGjKDI8oECew9uGnH4bwUC4CqtlAAAIAAAAAAAAAAAAACBngjuts1xJHb9gJBn8xWVsordboBVuU+INX6N676wtrQAACAAAAABq3wi3AABgrA3NGYcXg47y6mEDx9ONZMaG9J37u7ozQXr2x9T/NwXijkppeK3t8jHpAmIoajP+EpsZ02BhDf0DhpAGKXmDN/UJziM4t4zVFm72duDQuTDu3XbPwmMd5v4giX3asu3r",
+    "G3ZpdHJpbmUvZWxlY3Rpb24vYmFsbG90cy92MwEXAAAJbXVuaS0yMDI2AAAFbWF5b3IAAAhyZWNlaXZlZAAAIJSioAT137Ajm7I3R3z5kIQtndF7oPdZsp1IK9P59sc9AAAIAAAAAGrfCL0AAAgAAAAAAAAAAQAAINqTUS5w305XdQCZOZGjKDI8oECew9uGnH4bwUC4CqtlAAAIAAAAAAAAAAAAACBngjuts1xJHb9gJBn8xWVsordboBVuU+INX6N676wtrQAACAAAAABq3wi4AABgrA3NGYcXg47y6mEDx9ONZMaG9J37u7ozQXr2x9T/NwXijkppeK3t8jHpAmIoajP+EpsZ02BhDf0DhpAGKXmDN/UJziM4t4zVFm72duDQuTDu3XbPwmMd5v4giX3asu3r",
+    "G3ZpdHJpbmUvZWxlY3Rpb24vYmFsbG90cy92MwEZAAAJbXVuaS0yMDI2AAAHY291bmNpbAAACHJlY2VpdmVkAAAga0qcGw0zYHbsb6VBku/gC8WRs2nnNye/oxo5DIAexx8AAAgAAAAAat8IvgAACAAAAAAAAAABAAAgMs3U+ORjpEma7As8xZZ5SaTgGQQVqyW5a6t7IlT9X1cAAAgAAAAAAAAAAAAAIGeCO62zXEkdv2AkGfzFZWyit1ugFW5T4g1fo3rvrC2tAAAIAAAAAGrfCLkAAGCNAFQiv4klnOgGi6fx5SbctIE+npAcRJXo9PBLkjG6qf3iHGeezPvIZ9OB4AD+X6IF4QNLdGmrAampFIksJ1+gf0NDBHguiv6YXBNApQLmPJGkzo+9Bc9V/X9dG7jqWmg=",
+    "G3ZpdHJpbmUvZWxlY3Rpb24vYmFsbG90cy92MwBbAAAJbXVuaS0yMDI2AAAFbWF5b3IAAARjYXN0AAAga0qcGw0zYHbsb6VBku/gC8WRs2nnNye/oxo5DIAexx8AAAgAAAAAat8IvwAAAAAAAAAAAAAAAAAAAAAAAA==",
+    "G3ZpdHJpbmUvZWxlY3Rpb24vYmFsbG90cy92MwBbAAAJbXVuaS0yMDI2AAAFbWF5b3IAAARjYXN0AAAg7b6rhYGoUm5RcGeXoAlgARONvUGH7HwhIcsbZ4MiFlUAAAgAAAAAat8IwAAAAAAAAAAAAAAAAAAAAAAAAA==",
+    "G3ZpdHJpbmUvZWxlY3Rpb24vYmFsbG90cy92MwBbAAAJbXVuaS0yMDI2AAAFbWF5b3IAAARjYXN0AAAglKKgBPXfsCObsjdHfPmQhC2d0Xug91mynUgr0/n2xz0AAAgAAAAAat8IwQAAAAAAAAAAAAAAAAAAAAAAAA==",
+    "G3ZpdHJpbmUvZWxlY3Rpb24vYmFsbG90cy92MwBeAAAJbXVuaS0yMDI2AAAFbWF5b3IAAAdhdWRpdGVkAAAglKKgBPXfsCObsjdHfPmQhC2d0Xug91mynUgr0/n2xz0AAAgAAAAAat8IwgAAAAAAAAAAAAAAAAAAAAAAAA=="
+  ],
+  "sequenced": [
+    1793001661,
+    1793001662,
+    1793001663,
+    1793001664,
+    1793001665,
+    1793001666,
+    1793001667
+  ],
+  "checkpoints": [
+    [
+      7,
+      1793001670
+    ]
+  ],
+  "context": {
+    "events": {
+      "entries": [
+        "GnZpdHJpbmUvZWxlY3Rpb24vZXZlbnRzL3YxDhoAAAZjb25maWcAAAgAAAAAat7sYAAAAQAADfx2aXRyaW5lL2NvbmZpZy92MQpldmVudCBtdW5pLTIwMjYKZWxlY3Rpb24gbWF5b3IKa2V5IEQwOXdGRWN2cjYxSjRuMEtidXNiQzJ2SldUR0pMdSsxS093RUtPTUtMZ2s9CnN0eWxlcyAwSm1sWkszSG9GYTJaUWhWVTkycW1hb2JCeFBuMUlSRTBSckY4WEhYc09nPQpvcGVucyAxNzkzMDAxNjAwCmNsb3NlcyAxNzkzMDQ0ODAwCnBvbGljeSBzaGEyNTY6ODIzNDEyZDFlYWNiNjc5NTYyMjBlNTMyOTU5ZjAxMDQ2MDMwNTdjODg3MDQ4NjNjYTM4ZTdjZDE4OGZkYTgxMgpyZWxlYXNlIGJvb3RoIDEuMC4wCnRyYW5zcGFyZW5jeSBwdWJsaWMKZGVtbyBubwp0aW1lIDE3OTI5OTQ0MDAKCuKAlCBib2FyZC5leGFtcGxlIEtpdFhoa29YbzA4OFVKclV1aW9ibnNQMmZRQlhwTGRXWnptZjJDQzVzWVBQaVBEaEJlT2tLUVFPbTZnK1lUUktrQnlHeS9rT2locUpXVGNuRUlhak5US1BTbjRSeTdmQ1FPTmczTkNLYnF2UlZBamx6UytZejhNNEJ3MzlsSS9MOG9DYURBUWN4ekU1QU9ja3p1RkZ6WktGWHFCWG8yZnV4QUJidzhnS01OVFdrUzFPa0NKRVFuODYrWDRxdG5XQTM4Mi8vcmkwTVpES05iK1FFa1RnKzdVa3dJUjRuWi9WZmpUTjNzS2xmdGU4V3U3WTNoSFgyYUxUQTU0OTVjdTFWYVpIUFUrRjNSUGRWdldHOTZUUTAxYzRPZWRza1NZNjZhSkk5VlB1MEdySEZOQ3VneGhFWGhlMkxBQ2w5dmdENkVuN01JL0YydElpRnJMWVFTeHgrRmhwQnBmVEFnaVNCWG42VjJtb0RtNEVCNXdBaU4rT3pidTBVQlhoU3diMzRJZ3puNEl6MG1vQ1VCZWpjbXVBK0FnSEdySU9aYlFXMFl1Z2ZGblpDejZuVUZYMVh1RSs3NkJWaWhjMFVUb0lyaWh5c3kvVXpkNkNLaDFaYTFjRXl0RGJvR0ZqSEVwOEVKbXNxSGkzV2VyRUI4d0llSEx1ZG1KNG4wQnYwMGFzZDV4M045RFJpU1l6d2h5cmJsbGc3STJCS2Z0MHBXZW9OTHpia0VBOXhpZy9ZUUMwZkNMNnhjVkhpTU1kYWxKLzdQaXJIUUpKUEJFUXJ4bVp5TVlrdUcyTjBoQ3MrcUJYVnF2MGxncGYrak1YbU93V0J6ckJ6VjExcHMrMFJIZTFFcEFxUTVSb2dEOGdZeGZmNDh1YzJnTk5LSmQ1azNxN1doYUZreWl5YUQxRWZNUHhLcXFqV2dhZlRQUEEyMlpzMnFaZUZTUWgzQXpEeHFhbVpqZi9mQzVYVWNZZ1NGT0JGY05HNEVWbktzWm1VRG5GNGE3bnVHdm5TS2RSclQrMVFUajcwTkd5eXBVY1piVnRvNVNSU2NpM1lxWjdMeVRPZll1T2lSUmQvdFVTOHIrZzlqdHZ6OVpTVGlBQXBuSUt5dmlnb0FxUzN2RDFuUDJRVWtNK2ZkS3ZNY1lxY05rU2lFUWhlY29zSCtobzFNbmhaR2dhMFFvTFJEdnpJd3hvR1VjbzhaWThVdEpNZjF6bTRyekVEMUpRNTJZS1c2ajg5cGZ5RnBMbWhBTjVXZGprZmpTbm5zdmpDTEo3SmV3Nk50Y0pNRHVCNzVKVDBsUzJzYW1RSWhvUkZHODN0bFNQNUl0dnA4a1l4Y1FLQ3RrOUZvb1FmSkMzOW1wcHdCemxWNVErb0cydHZtcHROdDVITHcwbEJRdkRUd3pyd2YyaGN3clo4d0RxZThpdFE5NUhtR3VMdUNxWTRtV3JLWTdKa213blNReC90eGV6RmxHR3FkTnRya2tKL3VEOE1GL2xIV2JKNU4wZWlIYVp2MUp4L3JoS2ZLTFZ5bU9DdkU2Y3dsUW0vT1ZwMmpObkFHWjQrWDN0TVh5bWc0R1NtV1ZCQmRJWnhhRFVEYTV4dHZhQ2ZXMzUzVGRZT3VINkllbWtmaUtGOExSRFZTZC9ISVZtajAwQnh1c1FINjdNTkJmYVU1YlcxN2dMbWxTVkY4RGhMN2FpOUQybDJxS2xaVm9VdisrdDI2bndheWo1bjZIeVN1SGVzamc3Q0l5RHpUVDVYMloxWlJIYzZMdmFsOFV4R3czZXk3NVE1VmJEN0NGQUlCMXR3R1ExdW1sUmo1VzN5UmVSUVd2NlRsamxIU0k3NnpwVDkvcXo4bjNnakNOMUUyb25lOWZZTVBBMGdhNlJRNGxjeUFPTkRabi9aeFNodFJuZ3Z4YmdaeHVJeVBoY1JaWXIwdXNRRkpQcFJacmNrSUZOV1JVV2N6VEdBQWlGbXZaTUM3SytFaEdoWEp0WXRHbXVYMUthUFFwb042Q1pSR0hxREUwcGhpSWQ3ZmovMFVJUTMrVi9FRFFFYk1XckRDY1hQVEliRFdTOE5oRDl6ZTI3RUZPTklBUS94MGlSL09HOThwU0lQQ01nS1RTdEJwU0hZTm1WUmtYWDI4d1NLUzhPTHZNTTd4dUpBaGswNjQ1aE10Vld1QXBDdjgveFhxK29CVUgxRk1Wam5QNmpuU213enhrczNTVERSUFJlYUcrbG1xUWlmRjhuWHRnU0FCaVYxTVB4bjVxTFh2MWE0V3lLb0hwbXpDdWY2YWlBZ3Y2bEdhdFQxQnF3dDFiM0x6amtsVHd4ZFRsWE1sZnl4NnMzZVBkeVNhMlJQNzVCZklNYXdVQjJReEY5VXl3MHFTVWdJZXYyR0xER01Pdmk4WUp3WURhTlc1clpQWVkvMURIRWNnQVVYRjQrZ0Y2aE9FNFY3ZlBwN1p6eWYxSWhDbk1iK1YvQW5nRHJIeTJ4Q3dEQ01rdzlZZUZlZnRoTXJGMjc1aktzUFN6RDJkU3lzR2VXendsM2NsN3FjUkZ0dTgxRWZHS2xIRWRycTFwR3dxeVpIcHNEV2cwWWxSbW43WVg3c3VpSDZrdHRlL1dmVlc4dGZYVVdySkh1WXFzRkxNRk5kYTFCc2ROdU5URG51M1hrSkkzSkVWVjlpMkg2Q0ZvUjhKOEhZVEJVdnhrZHhWb1RYeEdFRXBXbmE1c0NwZ3BmczVKNnM3TllUNnlzRGcxWXlGT0FZaGtwR1NmTjVETTg2bVgzVEFZRTFUWHdlSTVCMWNYaU9ZU1dRakQ5am1reFVySDd2WVQ0SnEyT040ZVBuR2I5N05MOUQ1ZHUrQXRNTVN2UG9ybE9YSHJhNUdFTzB3VERlSnExMWxZVGdNbXl2Q25PZmxIdHhxdHA5S08ycVVPd0psY0k1eFp2Tlg4d2VFMDl2dG1hYmI4QXg1Y2ZKVUFlV3M0TGVvQ3c4bnBoTXRiTGJRVmdabGU2VjNMUGFuVDF3QkMraWU5ZUNpNjFFcWliSmZjTzduei9mRm9qUnRmK1ZRb0VIcVJZSnkzVFZiNEN2NDRldzZ3V1hiUUt5UG8yS20xVjR5NDVNcDI4Z2cvc2xicCsreEIxUzViVTZNZ0J0aEo0Q2N5SXpuWUg4b2dOTSt5VFQ1TDN3cWRMSjVyNGtJYXQvdmR1T0tQT25RSEpRMTE2dG9VdjNXWDBqZ3FNMzNmRVdxWDBTM250aWJPZzdCYnNEbVZRdnUxay9zMzlGOUxwenQ4U0Y1M3JLQXNVSjNBK3drY2xrZGNhckVJa291RC9XQTZpSnVic0o0aEhFeDE1U1dWUkI2aEVrcFBNbWlIQmVadWpzOHpCdHJyTEpzNUh1QW5XS2hQc0FFUVhRMTRwRU9LSHVCaVh4dXhyK2dIcUgvQnpTRmVIUnRVQTdpRjNVV2hobTh2NkVDQjBIUEhZbTZVUXh3MzJLY0JjZTVVeklWRTQ4MU9aT0szK2Z1Y3hvb0krWGpXam14SGNZVzdwa3ZCMnNIQ2E1ZzFIWWljQm5zR0hnSnNuNzRNS1IydE8ydzFpajdYTmlIWk9GYnNzZUFxVk95WHZ2ZFdpUDI4UVljSWF4L0loWG9RK1dQdnI4SzU1blFmbEsxNFphRTJQbjBNV0tqYi8wc2kwN2RKYnlRVmF0c3RVbWJkWG54a1BTekpCVkt1M1psVVRPMjJYVEhqeVEvdUhXTTc3Unp1V0VpTzNKakZqTmwrK3RscXYwT2cxL0JWSjdYb2NPUjJlY2xJcEJlMmM5N3dMUG85UUpPN2puTlJocnBBcVU2TG1OK1Mvc3h1bkhWc2FLNm5neXQwZWtvOVM5b3c3VkxVL043enlMLys0UGM4dmkycjlhODlFV3dvbFpDNm9NS09rWXdYK3NkS3VweEphWDM2cGZYMENxNzVYVERMNTNYUmJQbE1uYXBzalZveFMxdVBkUThRSldqUk95TDgyY2RRVGpGcmZuSk8vN1BqR29ZY05XMVJGYTJDNUNDaFhaUUNkUjZ3NUZMcDBacEZpODg3V0UrWHljUGZCNWowWXhvR2t4WDUzaTYvTjZ5YlMreU9VRlVGSnh6aURRekU5MXVUNWMzeVFXbXZHOGdOQlVERXU5RW5nbWlwdmRMcVdXSFRmYnRTeUNBa1RKeWdwTFRrN1BFSkRnSUthbThuTDh2ejlDUTVLVDMxL2c2YkN4c2ZKM3VMcjdmWDVLVTVSWG10dGdvV2VxN3JINnUvOS93WWZOVFpNVjFwdmZZS0drcXZwOGZYM0FBQUFBQUFBQUFBVkp6ZEkKAAAA",
+        "GnZpdHJpbmUvZWxlY3Rpb24vZXZlbnRzL3YxDhwAAAZjb25maWcAAAgAAAAAat7sYAAAAQAADf52aXRyaW5lL2NvbmZpZy92MQpldmVudCBtdW5pLTIwMjYKZWxlY3Rpb24gY291bmNpbAprZXkgdjhMdVIrVk9YMndyd1dkcnJZT2FybVM0SnJRUTNpTG12ZGgrdmE4WnhjST0Kc3R5bGVzIEdWV1h1Sjh2cDhmRWNGQ1d3NjduZ3M2N0dhY0RNUjc0NWRNOHB3Mng3S3M9Cm9wZW5zIDE3OTMwMDE2MDAKY2xvc2VzIDE3OTMwNDQ4MDAKcG9saWN5IHNoYTI1Njo4MjM0MTJkMWVhY2I2Nzk1NjIyMGU1MzI5NTlmMDEwNDYwMzA1N2M4ODcwNDg2M2NhMzhlN2NkMTg4ZmRhODEyCnJlbGVhc2UgYm9vdGggMS4wLjAKdHJhbnNwYXJlbmN5IHB1YmxpYwpkZW1vIG5vCnRpbWUgMTc5Mjk5NDQwMAoK4oCUIGJvYXJkLmV4YW1wbGUgS2l0WGh2bUhObEhINWpkWVRBVEJNaWIrVHV2aWdQaDVlZnM2SWRkU2FLRy9WdHZUS1ZXNlcwRmU5dlp4djREcHd3Y0VoWjdvcmRJeUI4SHVZd1JVZWc4VWQyb1BURkhYQ2dmNDJnZlFrV3RZRlF3WkdKcTdhRElnakZzTUtaRGdXQ0xqR0JTN205S2NKTjhIN0p5RFc2ZVc2UTZ1V3hOQWxKclcwZXRhd2lkTjl0OUdVVHhtK0xXMVhMejd0OVpZRmF2a29KZHowSFV3TjFqUTZhaStpSmdjSysrbnpTTmM0UjhQNCtSYVY0T2FnZXllRnlnVkl6bWZET3BlbHZjd0RFdmpvcHVLV2ZrcmRBZ05WeFNVRnRLaFJzdkxucXh1bXZTYnlDZ3ZYZitRbjlXbUNxTmx0VmZkS1hoWHR6aFE2WnIzUmtJangvZVk1djFOZ0graWpUK1RJb24wRjVvVGxaSC84TEZiMStSem1STVI3bXJsUFRvTFhuTERIb0RxM0x1OG10UmNRbDE2Z0VqWHlZSFVqSUo4eGJ3OEFVZkhQdkZTdFV3eldTNlZibHBSUWxuREdyMk9XeER1QjdWUU1wc1hQZkZrSGFHckU5UXpVWGpOM3U2bDRsRGE3RC80WFM2eHdNSzdEcFczM0NOdldXbG4xb3ZHeWlxdlJpdWxWYlIvekw0eFVDc0l3MUNPWk9oTEQ3SnNJRHRKYzVCQUFmVXpxVjBIWktvTWVKWGU1U3pKeCt0U1IvNmppUTNjKzNSK09lWG10U2JjdXFJalNPdFdNQzlraWZRYzI5NVN6SDZMYUlCSWxyMlZ5bTd2SzlWdy9XWnNpZjlXQkJ1aGNmU1YvcjZSMEVXb3ljRks4ckRaSGdscmFGZVlPbmlpUmg4Rmk4YWt6MnhVUDBMdEtVYkgvWlBXNWduMXgyRVkwMUFyT09CVFNGQVIyUTVhZW9JMUhLaVcyM1gyZ1A0MmtBU2RSMS9QVE9OSkE4RVU5anVLZi9yMW5WOUhnT0dvQ0NydHJQQnNGaUxuK0JwVEJuZXY3R3NDdUJXUGZLUGpkdWdVUHpnNC9jZWw3OGhYL2U1WDE2WlhUTlhTMjNQL3dSVThYMzhNQ2tLa1UxTmNlaml2enFUaFZDVnRVeUJCQVJjbFQ5VzMzU0RSbGdIT0N3RTFuSWRPdkpKMUZ2bDROK0xRMXRyd3BuNVFqVGVaOWxxbll4UDJwalQyR2I0YXlIUnh2Sk0zVW1IRHZEL3RleURGK3lyNkVGeW93MTJML3lQZnRoTEF1OHpaRG5BK1lJaWIwdVgvWlZjTVJhRDRsU04vZlJ4SzZPMXRFRmc4dWdKcWY1cnpMdHBKblJmT3hKNGRRY0c0NmpLc1daVWZpWXh4a296dmgwNDFMcU45RUxvT0NnL2xkZ2tDVFdhaERCaGpENWZobzhBZnVNdGZkd0ZjMkkwdzg5WUU2ME5UelIzU2w1SE9DMEtmY2g5ZlQ0WG4veFRLMTVVYXdYWjRXY1ZJODM0RHVDU3Nzc1JrSFB3M0RqOUsxa2hSM3k1cmU0YkJuOWJJdWRGWkRCdENDUVhuRkNMcGVtc2wwS0hXOVR0WkZwenlTZUMwTFBwdnpiT3NDdDA0di8rS0tuQy8xbFJNNC94WDFjRjcxVXUxVmx5REVwd3pxeWNjRk5pVmgxTFhRL0RrZVB6VFhRS0tiMy9EczJ1QmxFdHd2cE5tcWlXYWhHU3BRRFo4QXFlRDJNWTYySnZaY0xiTjEvWFNTaDA5RTJUUW1zcU11dHl3dWlwbUdtZWF0ZlRYR0dRQXo5VHBVQ1dvWkhmbkI0NjA5NnBpK1pCSjBzdUZ3SlFVME9rMmRkdEt5V1docWMyekFLM1UwYzMyZXdMcyt1K1o0dUk1c1QwcytrSksvR2FqVU9LOWtYYlhwU0k0cXl6ZlpjUnQ4dWU1d25IOUxON3djVXpLa3duV3FQRWhlSCsydFRzWGQxNHZ6VkJ0clRhYU14aXplU0ZieXlwOTk0MFlOR2pYRGdmb0Q2bWpobFE3aHdPOHFoRnUwdnQxT1VBYXpNaFI2NHVmaCtCdVlMWXZtcklMUnR1bnBBZFkvNzNMUm05RnhlZDEwT3RNSmZkSUhLcGtac0JuUXZ5S3dOcm1XTjY5V3NWd0dtdXAyOE1jdG9pVWk4UGZOMm5ORTV4QlFZWW0xVmNVNWVsc0szSkFLREd3Q3A1TzdsVUVLVDQ1VGVHaGF6ZWE2WVpyTDNZcE00QWF6UGZlaC92SXRoejVvclNUTngxRk1rVFhwQ3h6SVJhb09FRnRsejVtVi85a3RXejRybUxnNkRsUEhIZGNNR2RNVnpub1pRYXYwaGQxbWNDNUdTRFFhSFJuNlUydjBtQzhhZFRLOUhLeFNYUzg4TnpUNmxoeXZBY0tKM25TSXNGR2VKbzFoZG1yWUZiRWpJNFpQc05zenhIaWc0dFFFN1QvcFcvZUtudnFBemdwaFhUYnZZU3JrTUVTTUZjZWhXVy9kREFjZis1UHdvbm1veldIc3pkVTFtMGJLbXFTWXgyVVIvczJtb0dNMlJxYUlUSkErU1FvaEJHREtxMS9hSGpvNnpvL2VSN1IyZ3VBbER5V0R1MjNsOGZzMXpObU1tV05RcEpKNTlaRytrcUU2eUJMOFRia3pYSU9vK3Q5eTA0M2tKeHN6TzRMVU9NRHNUME83b01pU0JDdE10T1ZKY1JhWDRLQTZZR09VSXFyYnFVWkl6eXRsVEtLQXpDQ3ZEYzJGWERXYUhKZ1lkTWRBVWxnTjNnVTJPS2tZajBjMVZZMXVqTWdLNk5yOWRIblBHY21zNE1UKzRWcjNBdU8yZUtMR1hPUjhzSDJFM2t2UHN2OGNaaExkdGplSEpCRllkdExNbHF4NGMrbGVrQ1FJTWVHd050SGg1dU1rT0lrMmpLcEpIMUl1OUd5Y0RRY3NsK2l5NDZKdkZpVWZrZC9WZ1Q0bTdOdU14b1I0eGJrWFI1cDFLdVA0WGFpL05lbWVSRGhkMml1bmJ3SGoyMUZUaDMrNmo3OU5BRSttZ1VhWHdOc2xIMGJFeHNlZGg3bDlXNVBPOUI3RS9STG5TeHdIb3ZsNXZhbE9GdW0zbERtREtQTHdRTmova282ZlU0clJiVEJjS2ZjbFZENG1wYmtycjd0ei9uUHJHMVJWSGZnOS9WeXFMTFFXNzlJcGNCTm05NWNlVWFDOEZGNjlmZlB3UXBVQktabnpEVjI5cERVMi9rU08wNzB4SFNsVjZsOThXWVU4Vm1YTzJLaTFuekMrdk9STkcwOTc4T0s1RzRvZnkzQ0p0Sk5OM3NQSFQ2Q0NacnJjQURyYWMzTVdGQ3FXaHJrWTNJVHNNMjRqMk4yakQ3U1RsdDdrdDV1TDVwZkNqTkxhUVdlNUw4ZDRJTE5uSEh5blk1d1AyUmdkVjdXdGNUV1JMWVN1NFhOY1ZBcFVPL1dJUjNTWGxya0xLWHZHZ1pIemExbXZMQXhWaTRHd08rNUFmTS9MUFJFdXQxY0R1Ujgyc3h5enYwQ21QWFVrWGZNOXlobUppWVdEcnZvRnBzR2VFalRoWmNVbEUwdXkyQkZEWWVzSkdGRkF0a0NhZ0hzUEVWN3AvZVB3RGkzck92UGFsSW1ONFJvY1BjdDVYNDRhbkk2cDdLOUw1SlE0STRPRHFBaVhDOEFuWStZQmVlcXh6K0FwWjRNS1NsSTdsamVNUVB0bGNYaVRxbEN0blV4RVBMTHNuOFpvcDJ0eU5KWWtOQ09udEczcGVtRGJHRmlvT2U2S1NiTzRvQkRsZW9ISmlxRitKQ2h4ekxaL0VYK1NvTnBqdHFxY2lJT1Z2K2pkeFl3MHRyV0U1elRtNDJ4dzBDSmtCOGZGVXZ0VDR5VEM1UnVRcG9QRWJYMURkb1dQeDM2dk9kYWNJYVdtcS9kMjYrMU5DZ1AvNFhHMUtzdEJ2Q2xaZEN1eXRQdkdHb0tuZlJZbm9tQlA1cXRHYVVNS3ZiVEc2Z3g5QXdVa094dFc1VnRLZmpsd2hLRWFpZmg2ZVEwRUZjcm00cHBIdkxOR1pybjdBcEZHSzFPMXF0QWlIMktINWgyeXk4d2ttUkhGRHU0MmFPOTBqTWR4Rlc2emZja2ZxYUFzSmwzQVFjS0N4eEhjSW1odnN6YStRdzJOMjUzZjVDVHNyblU1dTBQUUVWU1pHdVhtN1MydU5QaTVPNzYvdjhWSENORFNsbGlqSnFqcXNIbDZPdi9BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFOR2l3OAoAAAA=",
+        "GnZpdHJpbmUvZWxlY3Rpb24vZXZlbnRzL3YxDZcAAA12b3Rpbmctb3BlbmVkAAAIAAAAAGrfCIAAAAEAAA1ydml0cmluZS9taWxlc3RvbmUvdjEKZXZlbnQgbXVuaS0yMDI2CmtpbmQgdm90aW5nLW9wZW5lZAp0aW1lIDE3OTMwMDE2MDAKY29uZmlnIG1heW9yIGFzK3krVXlnWU9vcVFqYkxtRG5NUzczY1BHVUJ5aXZvVzB6R1ZhL1U1a289CmNvbmZpZyBjb3VuY2lsIDNWR2E1bDNKU0FYS3EvbXNFTmNld24rZEx4MFFsOGpPc0ZNL09raHR5cFk9CgrigJQgYm9hcmQuZXhhbXBsZSBLaXRYaG93UU5qN2NDQ004aHBQeVhZeE5JUkdXQk53NU8vQnJJVFZ3Y20vV2lPSTBXVC9melpLRjU4UDVYdDduWjhPNzVpUHoyRE9ZdEFuWjdTeGRWQWVBNkJ5Y3p3V3FyR1NTQkloeHJaTDVsbTdqSU5majVGWFdVVHVYR1Y5eW9Dd0g1c2wyUXBuOTZRTXNjV1dKc09kMHZMY1hEbzhDdmM5R2pOMVlRS2xQSHppcCt3WFNjWXZneDQ4bXl3NnhIQlhReVEwR0pGM1MwVU14S0hWeUVUQVJQb3J5TE12VE0wUFphR0hwQ3dTc3ZjUHgzdVZtbk1icW9HOHpLcUsvR0FIWXYwM0VNZWw0MTdmNVpnYTZUbE1acFJnUUZwc2hXLzRwOFp2NDM5dGIzNUFnRTNHZExJYjlFbE05bjRvTm1kVFJWS0RBdmkranYwaWNvY1hHejBNd1VMa25zTDFkRElrcEIycGM0SVo5TlRUTXRBTHlib2JjR25zcVA2NExUUmUvT0gwTGdtbjQzVjVVVHBBUnYzNXU0dk1ya1piMmFIK2k3UnZtQzVaQk1XZno3U1VVVGZsOWc3a0J2bFpGUVU5a0JMZ09Zb25Eb1owd0FmbGU5bkpXSUUxNWYzY2VBMGdWT2ZKL1VWdEptL21lYUkxYjYwK3ZPTWRDeVduUzRXR3U3WThkUS9rMmszT3J4cGlnQnRtQ0NmUjlxZVh2VTdJTCtWTHg3MHU4ZFRlYU9veDFKTHpJSnNJZUlqSzRoMEFaR0ZBM2gvR3cvdDVXR1hWelNJYlBOdDZiaFJkaC9mZDFyMU9yUVZyV3dwQ0d5QUthdm5jK3QxTEdYYjZSeGZoREdWdFBWdTVkUnUydHBwWmVlSy9NNlpZVmJVRXJyTTlzQklSSWpzMWh3YnBxRmpaYWpveDJwS2ZpaTF2aGdmdVBxNWRsT1NHWVRJWGM4Z1Q3TjlVOEJremo0S2RNMngvdUNPYVUrU0s0czlLVVpiaG9BT3pVTm8vZjlOQ2Z3N0o3aS91UkxvRWZyWVBBTUM1QWIvWFdUR3ZuUVlZZUdLZlo2L1dHUnF0Mm91WlNmczhCNEVGcXVxMjAwMGI0bG5IekVtYitJZlZCV011ZnFWQlpmYUJKWHdrVk52K2xlbFAvOHFkY2FsSkhMWDVXMnJseWJROVhxbUJ2WHcvRXJtaWkwZGVSM3JLRGtCaGgzKzhOQmZjMHJWRzdYTSswSFZIZnVCRHYvMFY5NHNCZW0xTEZGWVdiNnFlNkg1MEF5MHpCb1kyV0cySnBLQVJXWHZ2V3FYeVZDOStWNGc4RkhydlNEaExVaGdzeHRuZ2d3Q28wdGVJL2tUeEFIRVZlMXBCUkFFRXF1ZjF3UHdzV3hKcmJ1emNIOTVlY3VOem91RnBzSjQweDJDcVl3RGFUN3VIUVpuNlBYU2plTlNjdWZJMU9uMGRvTzBqdnJDelhMaDhLZEVHTnk1ZlF1SWVaaDQ2VWJ6RzE4djlLOTByTGZCZVBsb20rUnhDTitBaElzem1HaDB1YUNoWTZUM013d0szZHFITjREK3FwMXNFeGJLMnVySTBQZWxOMjVYT1E3Zm93bVlTSjlRTnVDZURURjY2ZTREb1VpL2ZXMndEM2FBYnJYcVptN2pXVC9ZdjhxeU9GaU9zM0V0NkRWT1dmWUhJVWpNVTVkd1VjT0w0WGlYN3JOMy9JZ002ZWIwY1JybE40S0cwcEdadXU0ZTREU2tUeVpUQmtOTllhTktZNEV5eXFJb1ZQNWtvNXFsZHVrd2dSVkV6MlFZRU94RlhZeCtUaUxCb2FDbURsWmIyd3F1M2laR1hTRDh6UW1VZW40dHVmYTJqclRXMklYZytuV2pScStyT2RBNERNRUZld2NFSk8wOXNWOUIrNkZhU29UdHZVNGtoR2NSang3V2ppQ0U2dkdmMGFiL25LY1lzc1VNejh1VGxGWFRSZjI2ajVDSWE0dlMwdnhkUkVqMEF6NExaMDdnL2kzTEwxRHJadHpvRXR4NGl5WFVSYm1zUUlwL2FPNUtFSGlKblVHK2tsNGh0T2pjOW12L2xRU1c2eXE4WW9yd2RCQ2toTWlHZW8ycmF3bU1vWjhiTkJwa0Z0b1N6ekVrM0FoSVJhQnBDZmlGc3pad0pQTzV2SGpwdGFUT0ZLZEs0UnlpY0ttdTFiTVhWSHEyS2RXWVFYUGpEc2xaMlhxbDhXd2s2Tnltb3oxY0RtaFM0ZTAzNE9zUWxxSzQwYk52czZGL0w0eFZRU1hFeE5NTXMwcFdHNGk0bng1V2FxaUhEa1JWM1pBNHZlYXBsUXFTZUJNdTJQU0pqVlBGeFN6TjcxenhzRC9JU0VzS0p6YlVSbEVWaGZJajJQSEFnc3NjS3pidlpnQStsZzhnbWczZEJ2bXZIRjBOQ01CbHR5ZDAwYkJvSTFFOFR0QzRIam1sV2kwNTJqb0RHVEV0RDlNS0RLZUlsNUhYY2pDVEcyNHAyTlZjSWc1VkRMNkZvM0FaSGZ0MDVlaU9yYmFHcjM2MHRGQXAyTTNSWkZ2Zk5zNkhad0QrQTROZTNCR09JZncraEZVQldyMHdVV0lWRC9aZDJOTWdaaEI0OGN3MnRIZDRsbkFReDBSbGFqK24xSEhYVFFBRUE5dTk3cGpPMWdzUUoxWElRbGMyTGRWT1dYdFdXMHdZakNNYU4yMElBLzV0OC9QUzk5T09TYWdwcmZacGVKbUY2UEh6UThMay91SUovMHpVNXdtSDRscDBITkNSTWJPODdlemRDZ3Z0c2xWV0NIUGRsV2I5MXVhb1FlRmJtaVNHTTl2Mis3cnpoRlZEaGVHZXRVWW9oM21XY2lVYjd2YWdybzF4cTdtYVpHMUFlbW9veUNzcnpoVGM0UGdhNUJ3SU11bDBURVpTMkVkM20yMTA4NjlXdnluUmJiUWV1ZjBIV21Zb1NUUDJ3SHV4UnFOTWMyMUVleFM5N25rSTFEQWZEcEE3Q1YwTCtTR1dVVEEyWDFzZW9wQTNmOE9WMzEzZU8xcFVnejFTb1NVYTh0K2ZkY0x0SmNVd3BQRm1xdGpEYmV6Y2ppYXQvRDByN0JWQU1xTjZsY3Y3THVQNjdmcDROUGVWdlMydmpKMWlXaEhtRHdXTkdjcnpSc1JKS1FaZEc4QldtL3hWaUFCVFBaRlJVVE0rQ1BnRm9acmZCbUc0SnB6eHdFWXBYRlZURTlKTnArSVRHQUwxMEo1YlpjTVVva094Q2hGSERscjNXUmJna2VzQXQ5YnZreTY5YnUyelBSN0g2dUFuR0w0UDBPdWZqVkNlL2VvdW1kMDAyalFJYnEzYkJJbStGZm5Db293YUJEcG9Na3ByaXFhNURSaFZqLzcvY3NrQ3dlMkxnODYzbS81aEk3cjBDWXcrRDhtaytISUNqYUpDZ0RqSU1TTDV3MFZNRDYzeVJFMkRvZ0dJUmVzVzM5ZW9GZEJZVFVNUEd6UytyTm8ycm16ckxkdUkxalZSVVdWa3lBWWY5clNWQzNVeHl0TktOQ2F1UWdyamI2R2hyL0lGaUt0QWV5WmI1STRUYWIzUjhvU2tlRWVOWEpPck1NVTZqMitTR3hMZzNvRzltUjJvUk4zY1NFNE9FbGEyMTkzNlBOK2puTjRZY1ord2w3RERza0pnaHJZNlArYU05WCt1ZENoc2NMbW5KV1B1ejNHek51NzNSWHdWdGFkUGtSRlBFNXpmUGVUYU54RnZha0RqeUtLcS9HajM1QzJ6dklLdEFrSWtTRU5INjlpNGR1aDNnUHE5RGhHREZ1ejJDckRRSmxHdU5YdWxsdVVFNG5yV1dGYk9LMzBtZ3k5N2JoYnBhZWJSRzVVdGZ4WWtHUGwxU2hjMXBEcmdoNG44MnIvY1lmSDgwK1Mzcy9aTkxFc0RoVVJ0bVRzWmViZ1Fzc0dpaEJkY2hhNFdLdHhLandaV2crcUdpOFkrUmJ4OFQ3M2krZ294a3UyaDlvUFNWMG5IaGxSSHQ2SjhINHNYUkNhOEQ3MjQxZnR0dHZ0R1d6VDRaallabjVQQ3kxMDhrdCt6eTJuZ3lmcndXRDJzSzUxSGF2NEp6d0ZHRUpPU01ZTXVNa1g1Z0Z6Mnl5TEdHRTRzWTAwYXNtVHhDYVloYndCQXc1WDJDTmtwUEJ4OURSQmdjTEtHNXlrSlcxdnRUWEFRNG5LVGhKWkgyRGthSG9Bd3NuT2tCR1hXWnFhMzZzek0vWjkvNEFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU1HQ1ExCgAAAA=="
+      ],
+      "sequenced": [
+        1792994600,
+        1792994610,
+        1793001595
+      ],
+      "checkpoints": [
+        [
+          3,
+          1793001595
+        ]
+      ]
+    }
+  },
+  "heads": [
+    [
+      0,
+      "Z4I7rbNcSR2/YCQZ/MVlbKK3W6AVblPiDV+jeu+sLa0=",
+      1793001652
+    ]
+  ],
+  "fields": [
+    [
+      {
+        "name": "event_id",
+        "value": "muni-2026"
+      },
+      {
+        "name": "election_id",
+        "value": "mayor"
+      },
+      {
+        "name": "stage",
+        "value": "received"
+      },
+      {
+        "name": "ballot_id",
+        "value": "94a2a004f5dfb0239bb237477cf990842d9dd17ba0f759b29d482bd3f9f6c73d"
+      },
+      {
+        "name": "accepted_at",
+        "value": "1793001660"
+      },
+      {
+        "name": "suite",
+        "value": "1"
+      },
+      {
+        "name": "commit",
+        "value": "da93512e70df4e577500993991a328323ca0409ec3db869c7e1bc140b80aab65"
+      },
+      {
+        "name": "head_size",
+        "value": "0"
+      },
+      {
+        "name": "head_root",
+        "value": "67823badb35c491dbf602419fcc5656ca2b75ba0156e53e20d5fa37aefac2dad"
+      },
+      {
+        "name": "head_time",
+        "value": "1793001655"
+      },
+      {
+        "name": "vrf_proof",
+        "value": "rA3NGYcXg47y6mEDx9ONZMaG9J37u7ozQXr2x9T/NwXijkppeK3t8jHpAmIoajP+EpsZ02BhDf0DhpAGKXmDN/UJziM4t4zVFm72duDQuTDu3XbPwmMd5v4giX3asu3r"
+      }
+    ],
+    [
+      {
+        "name": "event_id",
+        "value": "muni-2026"
+      },
+      {
+        "name": "election_id",
+        "value": "mayor"
+      },
+      {
+        "name": "stage",
+        "value": "received"
+      },
+      {
+        "name": "ballot_id",
+        "value": "94a2a004f5dfb0239bb237477cf990842d9dd17ba0f759b29d482bd3f9f6c73d"
+      },
+      {
+        "name": "accepted_at",
+        "value": "1793001661"
+      },
+      {
+        "name": "suite",
+        "value": "1"
+      },
+      {
+        "name": "commit",
+        "value": "da93512e70df4e577500993991a328323ca0409ec3db869c7e1bc140b80aab65"
+      },
+      {
+        "name": "head_size",
+        "value": "0"
+      },
+      {
+        "name": "head_root",
+        "value": "67823badb35c491dbf602419fcc5656ca2b75ba0156e53e20d5fa37aefac2dad"
+      },
+      {
+        "name": "head_time",
+        "value": "1793001656"
+      },
+      {
+        "name": "vrf_proof",
+        "value": "rA3NGYcXg47y6mEDx9ONZMaG9J37u7ozQXr2x9T/NwXijkppeK3t8jHpAmIoajP+EpsZ02BhDf0DhpAGKXmDN/UJziM4t4zVFm72duDQuTDu3XbPwmMd5v4giX3asu3r"
+      }
+    ],
+    [
+      {
+        "name": "event_id",
+        "value": "muni-2026"
+      },
+      {
+        "name": "election_id",
+        "value": "council"
+      },
+      {
+        "name": "stage",
+        "value": "received"
+      },
+      {
+        "name": "ballot_id",
+        "value": "6b4a9c1b0d336076ec6fa54192efe00bc591b369e73727bfa31a390c801ec71f"
+      },
+      {
+        "name": "accepted_at",
+        "value": "1793001662"
+      },
+      {
+        "name": "suite",
+        "value": "1"
+      },
+      {
+        "name": "commit",
+        "value": "32cdd4f8e463a4499aec0b3cc5967949a4e0190415ab25b96bab7b2254fd5f57"
+      },
+      {
+        "name": "head_size",
+        "value": "0"
+      },
+      {
+        "name": "head_root",
+        "value": "67823badb35c491dbf602419fcc5656ca2b75ba0156e53e20d5fa37aefac2dad"
+      },
+      {
+        "name": "head_time",
+        "value": "1793001657"
+      },
+      {
+        "name": "vrf_proof",
+        "value": "jQBUIr+JJZzoBoun8eUm3LSBPp6QHESV6PTwS5Ixuqn94hxnnsz7yGfTgeAA/l+iBeEDS3RpqwGpqRSJLCdfoH9DQwR4Lor+mFwTQKUC5jyRpM6PvQXPVf1/XRu46lpo"
+      }
+    ],
+    [
+      {
+        "name": "event_id",
+        "value": "muni-2026"
+      },
+      {
+        "name": "election_id",
+        "value": "mayor"
+      },
+      {
+        "name": "stage",
+        "value": "cast"
+      },
+      {
+        "name": "ballot_id",
+        "value": "6b4a9c1b0d336076ec6fa54192efe00bc591b369e73727bfa31a390c801ec71f"
+      },
+      {
+        "name": "accepted_at",
+        "value": "1793001663"
+      },
+      {
+        "name": "suite",
+        "value": null
+      },
+      {
+        "name": "commit",
+        "value": null
+      },
+      {
+        "name": "head_size",
+        "value": null
+      },
+      {
+        "name": "head_root",
+        "value": null
+      },
+      {
+        "name": "head_time",
+        "value": null
+      },
+      {
+        "name": "vrf_proof",
+        "value": null
+      }
+    ],
+    [
+      {
+        "name": "event_id",
+        "value": "muni-2026"
+      },
+      {
+        "name": "election_id",
+        "value": "mayor"
+      },
+      {
+        "name": "stage",
+        "value": "cast"
+      },
+      {
+        "name": "ballot_id",
+        "value": "edbeab8581a8526e51706797a0096001138dbd4187ec7c2121cb1b6783221655"
+      },
+      {
+        "name": "accepted_at",
+        "value": "1793001664"
+      },
+      {
+        "name": "suite",
+        "value": null
+      },
+      {
+        "name": "commit",
+        "value": null
+      },
+      {
+        "name": "head_size",
+        "value": null
+      },
+      {
+        "name": "head_root",
+        "value": null
+      },
+      {
+        "name": "head_time",
+        "value": null
+      },
+      {
+        "name": "vrf_proof",
+        "value": null
+      }
+    ],
+    [
+      {
+        "name": "event_id",
+        "value": "muni-2026"
+      },
+      {
+        "name": "election_id",
+        "value": "mayor"
+      },
+      {
+        "name": "stage",
+        "value": "cast"
+      },
+      {
+        "name": "ballot_id",
+        "value": "94a2a004f5dfb0239bb237477cf990842d9dd17ba0f759b29d482bd3f9f6c73d"
+      },
+      {
+        "name": "accepted_at",
+        "value": "1793001665"
+      },
+      {
+        "name": "suite",
+        "value": null
+      },
+      {
+        "name": "commit",
+        "value": null
+      },
+      {
+        "name": "head_size",
+        "value": null
+      },
+      {
+        "name": "head_root",
+        "value": null
+      },
+      {
+        "name": "head_time",
+        "value": null
+      },
+      {
+        "name": "vrf_proof",
+        "value": null
+      }
+    ],
+    [
+      {
+        "name": "event_id",
+        "value": "muni-2026"
+      },
+      {
+        "name": "election_id",
+        "value": "mayor"
+      },
+      {
+        "name": "stage",
+        "value": "audited"
+      },
+      {
+        "name": "ballot_id",
+        "value": "94a2a004f5dfb0239bb237477cf990842d9dd17ba0f759b29d482bd3f9f6c73d"
+      },
+      {
+        "name": "accepted_at",
+        "value": "1793001666"
+      },
+      {
+        "name": "suite",
+        "value": null
+      },
+      {
+        "name": "commit",
+        "value": null
+      },
+      {
+        "name": "head_size",
+        "value": null
+      },
+      {
+        "name": "head_root",
+        "value": null
+      },
+      {
+        "name": "head_time",
+        "value": null
+      },
+      {
+        "name": "vrf_proof",
+        "value": null
+      }
+    ]
+  ],
+  "rules": {
+    "after-close": "waiting",
+    "count": "waiting",
+    "election": "passing",
+    "event": "passing",
+    "in-window": "passing",
+    "log-head": "passing",
+    "on-time": "passing",
+    "one-outcome": "failing",
+    "one-stage": "failing",
+    "received-first": "failing",
+    "tracking-id": "passing",
+    "vitrine/parse": "passing"
+  }
+}

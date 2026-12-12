@@ -268,6 +268,7 @@ async fn client_loop(
             username: Some(voter.as_str()),
             allowed_votes: plan.allowed_votes,
             vitrine: None,
+            head_note: None,
         };
         let started = Instant::now();
         match store.accept_ballot(&ballot).await {

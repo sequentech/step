@@ -8,13 +8,15 @@
 // event's logs. Policies are encoded with @vitrine/verify's own formatters,
 // so the tab checks real ones.
 
-import {Buffer} from "buffer"
-import {createPrivateKey, createPublicKey, sign as signEd25519} from "crypto"
+import {ml_dsa44} from "@noble/post-quantum/ml-dsa.js"
 import {bytes, encoding, hashes, notes} from "@vitrine/verify/pure"
 
-const PKCS8_ED25519_PREFIX = "302e020100300506032b657004220420"
 const EVENTS_TAG = "vitrine/election/events/v1"
-const MEANING_HASH = "sha256:b77e087d44cf4621cb2ca2cdf982abb5c46f3b964ce79f9ff2b04ef645624ab1"
+/** The meaning hash of `vitrine/election/ballots/v3` (Vitrine format v2). */
+const MEANING_HASH = "sha256:b2862934e825cae982318f043a689df43f08dcc2327764fc1850e38d8b4d7d02"
+/** The ballots log's VRF key (the Tracking ID v3 vectors' key): policy/v2
+ * requires a `vrf` line for a ballots/v3 log. */
+const VRF_PUBLIC_KEY_B64 = "jgNsBbt3DgevK1fEpllYQwAnk5CUszJXQgjEMHUKVglVTkrbaD93FYHaFSBOC5Zt"
 const EVENTS_MEANING_HASH =
     "sha256:a76f20437d3846a9cb930a379fe545c218e9e80f35c186fff6dd79e870b5ba51"
 
@@ -39,18 +41,21 @@ interface ITestKey {
     sign(message: Uint8Array): Uint8Array
 }
 
-const testKey = (name: string, seed: number, type: number = notes.SIG_ED25519): ITestKey => {
-    const der = Buffer.concat([Buffer.from(PKCS8_ED25519_PREFIX, "hex"), Buffer.alloc(32, seed)])
-    const privateKey = createPrivateKey({key: der, format: "der", type: "pkcs8"})
-    const spki = createPublicKey(privateKey).export({format: "der", type: "spki"})
-    const key = new Uint8Array(spki.subarray(spki.length - 32))
+/** An ML-DSA-44 key from a fixed seed: a note key (type T) by default, or a
+ * 0x06 cosigner key. Signatures are deterministic. */
+const testKey = (name: string, seed: number, type: number = notes.SIG_MLDSA44_NOTE): ITestKey => {
+    const {publicKey, secretKey} = ml_dsa44.keygen(new Uint8Array(32).fill(seed))
+    const context =
+        type === notes.SIG_MLDSA44_NOTE ? bytes.utf8(notes.NOTE_CONTEXT) : new Uint8Array(0)
     return {
         name,
-        vkey: notes.formatVkey(name, type, key),
-        keyId: notes.keyId(name, type, key),
-        sign: (message) => new Uint8Array(signEd25519(null, Buffer.from(message), privateKey)),
+        vkey: notes.formatVkey(name, type, publicKey),
+        keyId: notes.keyId(name, type, publicKey),
+        sign: (message) => ml_dsa44.sign(message, secretKey, {context, extraEntropy: false}),
     }
 }
+
+const COSIG = notes.SIG_MLDSA44_COSIG
 
 const PRIVATE_PSEUDO = encoding.hexEncode(
     hashes.sha256("vitrine/origin/v1", "logs.acme.example/e/ballots", new Uint8Array(32).fill(0x5a))
@@ -58,12 +63,12 @@ const PRIVATE_PSEUDO = encoding.hexEncode(
 
 const KEYS = {
     board: testKey("board.acme.example", 1),
-    ballots: testKey("logs.acme.example/e/ballots", 3),
-    events: testKey("logs.acme.example/e/events", 4),
+    ballots: testKey("logs.acme.example/e/ballots", 3, COSIG),
+    events: testKey("logs.acme.example/e/events", 4, COSIG),
     witnesses: [
-        testKey("witness-1.example", 5, notes.SIG_COSIGNATURE_V1),
-        testKey("witness-2.example", 6, notes.SIG_COSIGNATURE_V1),
-        testKey("witness-3.example", 7, notes.SIG_COSIGNATURE_V1),
+        testKey("witness-1.example", 5, COSIG),
+        testKey("witness-2.example", 6, COSIG),
+        testKey("witness-3.example", 7, COSIG),
     ],
     blinded: testKey(PRIVATE_PSEUDO, 17),
     blindedEvents: testKey(
@@ -78,15 +83,13 @@ const KEYS = {
     ),
     monitor: testKey("monitor.example", 8),
     monitor2: testKey("monitor2.example", 12),
-    hub1: testKey("hub1.example", 13),
-    hub2: testKey("hub2.example", 14),
-    hub3: testKey("hub3.example", 19),
-    hubWitness1: testKey("hub-witness1.example", 15, notes.SIG_COSIGNATURE_V1),
-    hubWitness2: testKey("hub-witness2.example", 16, notes.SIG_COSIGNATURE_V1),
-    hubWitness3: testKey("hub-witness3.example", 20, notes.SIG_COSIGNATURE_V1),
+    hub1: testKey("hub1.example", 13, COSIG),
+    hub2: testKey("hub2.example", 14, COSIG),
+    hub3: testKey("hub3.example", 19, COSIG),
+    hubWitness1: testKey("hub-witness1.example", 15, COSIG),
+    hubWitness2: testKey("hub-witness2.example", 16, COSIG),
+    hubWitness3: testKey("hub-witness3.example", 20, COSIG),
     auditor: testKey("auditor.example", 9),
-    ballotsTime: testKey("logs.acme.example/e/ballots", 10, notes.SIG_COSIGNATURE_V1),
-    eventsTime: testKey("logs.acme.example/e/events", 11, notes.SIG_COSIGNATURE_V1),
 }
 
 export type TVisibility = "public" | "private"
@@ -111,7 +114,7 @@ export interface IPolicyOptions {
 const policyLines = (o: IPolicyOptions): string[] => {
     const isPrivate = o.visibility === "private"
     return [
-        "vitrine/policy/v1",
+        "vitrine/policy/v2",
         `name ${o.name ?? "acme-2026"}`,
         `visibility ${o.visibility ?? "public"}`,
         ...(isPrivate ? [`policy-salt ${"5a".repeat(32)}`] : []),
@@ -123,16 +126,15 @@ const policyLines = (o: IPolicyOptions): string[] => {
         "mmd 60",
         "required on",
         `log ballots ${KEYS.ballots.vkey} ${LOG_URLS.ballots}`,
-        `log-time ballots ${KEYS.ballotsTime.vkey}`,
+        `vrf ballots bls12-381 ${VRF_PUBLIC_KEY_B64}`,
         `mirror ballots ${MIRROR_URL}`,
         `mirror-party ballots ${MIRROR_URL} mirror-co`,
-        `profile ballots vitrine/election/ballots/v1 ${MEANING_HASH}`,
+        `profile ballots vitrine/election/ballots/v3 ${MEANING_HASH}`,
         ...(isPrivate ? [`blinded ballots ${PRIVATE_PSEUDO} ${KEYS.blinded.vkey}`] : []),
         ...(isPrivate ? [`opens ${NOW - 3600}`, `closes ${NOW + 3600}`] : []),
         `param ballots event-id ${o.eventId ?? EVENT_ID}`,
         `param ballots election-ids ${ELECTION_IDS.join(" ")}`,
         `log events ${KEYS.events.vkey} ${LOG_URLS.events}`,
-        `log-time events ${KEYS.eventsTime.vkey}`,
         `profile events ${EVENTS_TAG} ${EVENTS_MEANING_HASH}`,
         ...(isPrivate
             ? [`blinded events ${KEYS.blindedEvents.vkey.split("+")[0]} ${KEYS.blindedEvents.vkey}`]

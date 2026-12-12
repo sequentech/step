@@ -270,7 +270,9 @@ mod tracking_v3 {
     use crate::services::insert_cast_vote::{device_head, stored_tracking, tracking_answer};
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     use electoral_log::adapters::ballot_box_received::AuditedPublic;
+    use electoral_log::vitrine::mldsa::{SecretKey, COSIG_CTX};
     use electoral_log::vitrine::note::key_hash;
+    use electoral_log::vitrine::{checkpoint_body, cosignature_message, KeyKind, NoteSigner, Vkey};
     use sequent_core::ballot::{AuditableBallot, HashableBallot, SignedHashableBallot};
     use sequent_core::encrypt::{
         encrypt_decoded_contest, encrypt_decoded_multi_contest, hash_ballot, hash_multi_ballot,
@@ -284,124 +286,109 @@ mod tracking_v3 {
     use sequent_core::vrf::VrfSecretKey;
     use voting_crypto::RistrettoCtx;
 
-    // spike/vectors-v43.json
     const ORIGIN: &str = "example.org/ballots";
-    const LOG_TIME_KEY: &str = "fd1724385aa0c75b64fb78cd602fa1d991fdebf76b13c58ed702eac835e9f618";
     const ROOT: &str = "95f23ff119d0dd0ad4f0201aa43cd2fe9de892e214e45f6ab2a4cd7f3655b3fd";
-    const HEAD_SIG: &str = "1e41cba010d81d9b0b9134d778e6fdcc74256b42d9535f3988c87d80d42b37e03f261f613ebbbfce611628cc9fd6f1ba3d69ae0a669362ef470566196a6fc60d";
-    const LOG_KEY: &str = "66be7e332c7a453332bd9d0a7f7db055f5c5ef1a06ada66d98b39fb6810c473a";
-    const HEAD_LOG_SIG: &str = "71004a90daac5d0b586f4689931bd68cf189968f4c5adb14dd93bc316678f74af4f660a60a9edd54067bfa13c8672e27139f96bd291121a0574e33a621879101";
     const HEAD_TIME: u64 = 1_793_001_700;
+    // spike/vectors-v43.json
     const VRF_SECRET: &str = "0643cee9d93b438a2882ec6b92d602fb6477319a5b9ce83bde6db68511dc0246";
+    const LOG_SEED: [u8; 32] = [0x0b; 32];
 
-    fn vkey_text(alg: u8, key: &str) -> String {
-        let key = hex::decode(key).unwrap();
-        let mut data = vec![alg];
-        data.extend_from_slice(&key);
-        format!(
-            "{ORIGIN}+{}+{}",
-            hex::encode(key_hash(ORIGIN, alg, &key)),
-            STANDARD.encode(data)
-        )
-    }
-
-    fn log_time_vkey() -> String {
-        vkey_text(0x04, LOG_TIME_KEY)
-    }
-
+    /// The log's one key: ML-DSA-44, type `0x06`, named by its origin.
     fn log_vkey() -> String {
-        vkey_text(0x01, LOG_KEY)
+        Vkey::parse(&NoteSigner::from_seed(ORIGIN, &LOG_SEED).unwrap().vkey())
+            .unwrap()
+            .twin()
+            .text()
     }
 
-    /// The vector's head0, as the device sends the checkpoint note.
+    fn root() -> [u8; 32] {
+        hex::decode(ROOT).unwrap().try_into().unwrap()
+    }
+
+    /// A C2SP `0x06` cosignature line of `name`'s key over the checkpoint.
+    fn cosig_line(seed: [u8; 32], name: &str, time: u64) -> String {
+        let key = SecretKey::from_seed(&seed);
+        let msg = cosignature_message(name, time, ORIGIN, 1234, &root()).unwrap();
+        let mut sig = key_hash(name, KeyKind::Cosignature, key.public_key()).to_vec();
+        sig.extend_from_slice(&time.to_be_bytes());
+        sig.extend_from_slice(&key.sign_deterministic(&msg, COSIG_CTX).unwrap());
+        format!("\u{2014} {name} {}\n", STANDARD.encode(sig))
+    }
+
+    /// head0 as the device sends the checkpoint note: a witness's line and
+    /// the log's own line, dated HEAD_TIME.
     fn head0_note() -> String {
-        let key = hex::decode(LOG_TIME_KEY).unwrap();
-        let mut line = key_hash(ORIGIN, 0x04, &key).to_vec();
-        line.extend_from_slice(&HEAD_TIME.to_be_bytes());
-        line.extend_from_slice(&hex::decode(HEAD_SIG).unwrap());
-        let log_key = hex::decode(LOG_KEY).unwrap();
-        let mut log_line = key_hash(ORIGIN, 0x01, &log_key).to_vec();
-        log_line.extend_from_slice(&hex::decode(HEAD_LOG_SIG).unwrap());
         format!(
-            "{ORIGIN}\n1234\n{}\n\n\u{2014} {ORIGIN} {}\n\u{2014} {ORIGIN} {}\n",
-            STANDARD.encode(hex::decode(ROOT).unwrap()),
-            STANDARD.encode(log_line),
-            STANDARD.encode(line)
+            "{}\n{}{}",
+            checkpoint_body(ORIGIN, 1234, &root()),
+            cosig_line([0x21; 32], "witness.example", HEAD_TIME + 1),
+            cosig_line(LOG_SEED, ORIGIN, HEAD_TIME),
         )
     }
 
     #[test]
     fn a_fresh_head0_is_the_devices_and_a_stale_one_falls_back_to_the_box() {
-        let vkey = log_time_vkey();
         let log = log_vkey();
         let note = head0_note();
-        let device_head = |note: Option<&str>, origin: &str, vkey: &str, at: u64| {
-            device_head(note, origin, &log, vkey, None, at).map(|(head, _)| head)
+        let device_head = |note: Option<&str>, origin: &str, at: u64| {
+            device_head(note, origin, &log, None, at).map(|(head, _)| head)
         };
-        let fresh = device_head(Some(&note), ORIGIN, &vkey, HEAD_TIME + 600).unwrap();
-        assert_eq!((fresh.size, fresh.time), (1234, HEAD_TIME));
-        assert_eq!(hex::encode(fresh.root), ROOT);
-        assert_eq!(hex::encode(fresh.log_sig), HEAD_LOG_SIG);
+        let fresh = device_head(Some(&note), ORIGIN, HEAD_TIME + 600).unwrap();
+        assert_eq!((fresh.head.size, fresh.head.time), (1234, HEAD_TIME));
+        assert_eq!(hex::encode(fresh.head.root), ROOT);
+        // The device keeps the note with the log's own line only.
+        assert_eq!(
+            fresh.note,
+            format!(
+                "{}\n{}",
+                checkpoint_body(ORIGIN, 1234, &root()),
+                cosig_line(LOG_SEED, ORIGIN, HEAD_TIME)
+            )
+        );
         // A head0 the log itself did not sign is not the log's.
-        let unsigned: String = note
-            .lines()
-            .enumerate()
-            .filter(|(i, _)| *i != 4)
-            .map(|(_, line)| format!("{line}\n"))
-            .collect();
-        assert_eq!(device_head(Some(&unsigned), ORIGIN, &vkey, HEAD_TIME), None);
+        let witness_only: String = note.lines().take(5).map(|line| format!("{line}\n")).collect();
+        assert_eq!(device_head(Some(&witness_only), ORIGIN, HEAD_TIME), None);
         // Older than 600 s, more than 60 s in the future, of another log or
         // changed: the ballot box uses its own latest checkpoint.
-        assert_eq!(device_head(Some(&note), ORIGIN, &vkey, HEAD_TIME + 601), None);
-        assert_eq!(device_head(Some(&note), ORIGIN, &vkey, HEAD_TIME - 61), None);
-        assert_eq!(device_head(Some(&note), "example.org/events", &vkey, HEAD_TIME), None);
+        assert_eq!(device_head(Some(&note), ORIGIN, HEAD_TIME + 601), None);
+        assert_eq!(device_head(Some(&note), ORIGIN, HEAD_TIME - 61), None);
+        assert_eq!(device_head(Some(&note), "example.org/events", HEAD_TIME), None);
         let changed = note.replace("\n1234\n", "\n1235\n");
-        assert_eq!(device_head(Some(&changed), ORIGIN, &vkey, HEAD_TIME), None);
-        assert_eq!(device_head(None, ORIGIN, &vkey, HEAD_TIME), None);
-        assert_eq!(device_head(Some(""), ORIGIN, &vkey, HEAD_TIME), None);
+        assert_eq!(device_head(Some(&changed), ORIGIN, HEAD_TIME), None);
+        assert_eq!(device_head(None, ORIGIN, HEAD_TIME), None);
+        assert_eq!(device_head(Some(""), ORIGIN, HEAD_TIME), None);
     }
 
     #[test]
     fn a_head0_from_the_logs_clock_ahead_or_frozen_in_a_quiet_period_is_used() {
-        let (vkey, log, note) = (log_time_vkey(), log_vkey(), head0_note());
+        let (log, note) = (log_vkey(), head0_note());
         // Up to 60 s ahead of the box: accepted at head0's own time, so the
         // entry's head is never after its accepted_at.
-        let (head, at) =
-            device_head(Some(&note), ORIGIN, &log, &vkey, None, HEAD_TIME - 60).unwrap();
-        assert_eq!((head.time, at), (HEAD_TIME, HEAD_TIME));
-        let (_, at) = device_head(Some(&note), ORIGIN, &log, &vkey, None, HEAD_TIME + 5).unwrap();
+        let (head, at) = device_head(Some(&note), ORIGIN, &log, None, HEAD_TIME - 60).unwrap();
+        assert_eq!((head.head.time, at), (HEAD_TIME, HEAD_TIME));
+        let (_, at) = device_head(Some(&note), ORIGIN, &log, None, HEAD_TIME + 5).unwrap();
         assert_eq!(at, HEAD_TIME + 5);
         // Long stale, but the policy's quiet period started at or before
         // head_time + 600: the log's frozen head.
         let late = HEAD_TIME + 7_200;
-        assert!(device_head(Some(&note), ORIGIN, &log, &vkey, None, late).is_none());
-        let (_, at) =
-            device_head(Some(&note), ORIGIN, &log, &vkey, Some(HEAD_TIME + 600), late).unwrap();
+        assert!(device_head(Some(&note), ORIGIN, &log, None, late).is_none());
+        let (_, at) = device_head(Some(&note), ORIGIN, &log, Some(HEAD_TIME + 600), late).unwrap();
         assert_eq!(at, late);
-        assert!(device_head(Some(&note), ORIGIN, &log, &vkey, Some(HEAD_TIME + 601), late).is_none());
+        assert!(device_head(Some(&note), ORIGIN, &log, Some(HEAD_TIME + 601), late).is_none());
         // A quiet period that starts later doesn't freeze anything yet.
-        assert!(device_head(Some(&note), ORIGIN, &log, &vkey, Some(late + 1), late).is_none());
+        assert!(device_head(Some(&note), ORIGIN, &log, Some(late + 1), late).is_none());
     }
 
     #[test]
     fn a_retry_with_the_same_ballot_and_head0_gets_the_same_tracking() {
         let key = VrfSecretKey::from_hex(VRF_SECRET).unwrap();
-        let head = device_head(
-            Some(&head0_note()),
-            ORIGIN,
-            &log_vkey(),
-            &log_time_vkey(),
-            None,
-            HEAD_TIME,
-        )
-        .unwrap()
-        .0;
+        let head0 = device_head(Some(&head0_note()), ORIGIN, &log_vkey(), None, HEAD_TIME)
+            .unwrap()
+            .0;
         let head = sequent_core::ballot_receipt::HeadZero {
-            size: head.size,
-            root: head.root,
-            time: head.time,
-            sig: head.sig,
-            log_sig: head.log_sig,
+            size: head0.head.size,
+            root: head0.head.root,
+            time: head0.head.time,
         };
         let pk = voter_key();
         let track = || {
@@ -418,13 +405,16 @@ mod tracking_v3 {
         let (first, second) = (track(), track());
         assert_eq!(first, second);
         assert!(first.verify(&key.public_key()));
-        // What is stored answers the same as what was computed.
-        assert_eq!(tracking_answer(&stored_tracking(&first)), first.answer());
-        let answer = first.answer();
+        // What is stored answers the same as what was computed, with head0's
+        // reduced note.
+        let answer = first.answer(&head0.note);
+        assert_eq!(tracking_answer(&stored_tracking(&first, &head0.note)), answer);
         assert_eq!(answer.tracking_id.len(), 52);
         assert!(!answer.tracking_id.contains('-'));
         assert_eq!(answer.head_size, "1234");
         assert_eq!(answer.head_time, HEAD_TIME.to_string());
+        assert_eq!(answer.head_note, head0.note);
+        assert!(answer.head_note.len() < 4_000);
         assert_eq!(answer.short_len, 8);
     }
 
@@ -478,8 +468,6 @@ mod tracking_v3 {
             size: 1234,
             root: [1; 32],
             time: HEAD_TIME,
-            sig: [2; 64],
-            log_sig: [3; 64],
         };
         let tracking = sequent_core::ballot_receipt::tracking_v3(
             &key,
@@ -496,7 +484,7 @@ mod tracking_v3 {
             voter_signing_pk: voter_signing_pk.into(),
             area_id: Uuid::new_v4().to_string(),
             audited_at: Utc::now(),
-            tracking: stored_tracking(&tracking),
+            tracking: stored_tracking(&tracking, "a head note\n"),
         }
     }
 

@@ -1,0 +1,144 @@
+{
+  "description": "No events log is followed: after-close and count report not-run, and the rules on the ballots log alone still run. (Each received entry has an honest tail; cast and audited ones keep their received entry's ID.)",
+  "params": {
+    "election-ids": [
+      "mayor",
+      "council"
+    ],
+    "event-id": "muni-2026"
+  },
+  "policy": {
+    "opens": 1793001600,
+    "closes": 1793044800,
+    "vrf": "jgNsBbt3DgevK1fEpllYQwAnk5CUszJXQgjEMHUKVglVTkrbaD93FYHaFSBOC5Zt"
+  },
+  "entries": [
+    "G3ZpdHJpbmUvZWxlY3Rpb24vYmFsbG90cy92MwEXAAAJbXVuaS0yMDI2AAAFbWF5b3IAAAhyZWNlaXZlZAAAIENRxoA0h+1MRNJigXUHHcIkMjVjojXeh3BIM4PwU1njAAAIAAAAAGrfCLwAAAgAAAAAAAAAAQAAIGw+XOppBzPrpJiDAP8NRasGKSxoRCctN9RfPkRi7UXVAAAIAAAAAAAAAAAAACBngjuts1xJHb9gJBn8xWVsordboBVuU+INX6N676wtrQAACAAAAABq3wi3AABgoWpRkh2iRd7wCn5ukzN9guTqczFj9b1ByhjamZfq2VmPNQ9efi/oSOen57KzFErWGEZAcb58bVHqCcVxWcQB9ugUj6IZDJyutZBZwpNbN48ZaZKDzvq968wTlZPdj7HE",
+    "G3ZpdHJpbmUvZWxlY3Rpb24vYmFsbG90cy92MwEZAAAJbXVuaS0yMDI2AAAHY291bmNpbAAACHJlY2VpdmVkAAAg/jBaIaHGe+xDRmn+gIDYVVyTnkL630LRhscsIOytQwwAAAgAAAAAat8IwQAACAAAAAAAAAABAAAgMSGM3Qv7QjyeFGsbMGI/dk9UINidw6I1/0wU1BOPC+gAAAgAAAAAAAAAAAAAIGeCO62zXEkdv2AkGfzFZWyit1ugFW5T4g1fo3rvrC2tAAAIAAAAAGrfCLwAAGCxhrM3ujBfwJFDk02sWUVEOnPu1pY6Nxcs41vaacaWjT4Utzov5n9A5MvhHcpHHKUEbx15w4x0wQkzMSiva2UAV7tVVUk1xF+H8XSryplfyS7ohfSCyLS/5vXi8mGzzMc="
+  ],
+  "sequenced": [
+    1793001661,
+    1793001666
+  ],
+  "checkpoints": [
+    [
+      2,
+      1793045500
+    ]
+  ],
+  "heads": [
+    [
+      0,
+      "Z4I7rbNcSR2/YCQZ/MVlbKK3W6AVblPiDV+jeu+sLa0=",
+      1793001652
+    ]
+  ],
+  "fields": [
+    [
+      {
+        "name": "event_id",
+        "value": "muni-2026"
+      },
+      {
+        "name": "election_id",
+        "value": "mayor"
+      },
+      {
+        "name": "stage",
+        "value": "received"
+      },
+      {
+        "name": "ballot_id",
+        "value": "4351c6803487ed4c44d2628175071dc224323563a235de8770483383f05359e3"
+      },
+      {
+        "name": "accepted_at",
+        "value": "1793001660"
+      },
+      {
+        "name": "suite",
+        "value": "1"
+      },
+      {
+        "name": "commit",
+        "value": "6c3e5cea690733eba4988300ff0d45ab06292c6844272d37d45f3e4462ed45d5"
+      },
+      {
+        "name": "head_size",
+        "value": "0"
+      },
+      {
+        "name": "head_root",
+        "value": "67823badb35c491dbf602419fcc5656ca2b75ba0156e53e20d5fa37aefac2dad"
+      },
+      {
+        "name": "head_time",
+        "value": "1793001655"
+      },
+      {
+        "name": "vrf_proof",
+        "value": "oWpRkh2iRd7wCn5ukzN9guTqczFj9b1ByhjamZfq2VmPNQ9efi/oSOen57KzFErWGEZAcb58bVHqCcVxWcQB9ugUj6IZDJyutZBZwpNbN48ZaZKDzvq968wTlZPdj7HE"
+      }
+    ],
+    [
+      {
+        "name": "event_id",
+        "value": "muni-2026"
+      },
+      {
+        "name": "election_id",
+        "value": "council"
+      },
+      {
+        "name": "stage",
+        "value": "received"
+      },
+      {
+        "name": "ballot_id",
+        "value": "fe305a21a1c67bec434669fe8080d8555c939e42fadf42d186c72c20ecad430c"
+      },
+      {
+        "name": "accepted_at",
+        "value": "1793001665"
+      },
+      {
+        "name": "suite",
+        "value": "1"
+      },
+      {
+        "name": "commit",
+        "value": "31218cdd0bfb423c9e146b1b30623f764f5420d89dc3a235ff4c14d4138f0be8"
+      },
+      {
+        "name": "head_size",
+        "value": "0"
+      },
+      {
+        "name": "head_root",
+        "value": "67823badb35c491dbf602419fcc5656ca2b75ba0156e53e20d5fa37aefac2dad"
+      },
+      {
+        "name": "head_time",
+        "value": "1793001660"
+      },
+      {
+        "name": "vrf_proof",
+        "value": "sYazN7owX8CRQ5NNrFlFRDpz7taWOjcXLONb2mnGlo0+FLc6L+Z/QOTL4R3KRxylBG8decOMdMEJMzEor2tlAFe7VVVJNcRfh/F0q8qZX8ku6IX0gsi0v+b14vJhs8zH"
+      }
+    ]
+  ],
+  "rules": {
+    "after-close": "not-run",
+    "count": "not-run",
+    "election": "passing",
+    "event": "passing",
+    "in-window": "passing",
+    "log-head": "passing",
+    "on-time": "passing",
+    "one-outcome": "passing",
+    "one-stage": "passing",
+    "received-first": "passing",
+    "tracking-id": "passing",
+    "vitrine/parse": "passing"
+  }
+}

@@ -4270,22 +4270,30 @@
     rimraf "^3.0.2"
     vite-plugin-nightwatch "^0.4.6"
 
-"@noble/curves@^2.4.0":
-  version "2.4.0"
-  resolved "https://registry.yarnpkg.com/@noble/curves/-/curves-2.4.0.tgz#367c869bfd790c3a2248152562f255b5f8898b74"
-  integrity sha512-P4/62zrgfH33CneE3Dn4WhJVA22YUU0eR51wKIan4NVRvwsA0YnPTwWGpNbpuacSujmSFLvyzpyuR30+fbq2Ew==
+"@noble/curves@2.5.0", "@noble/curves@^2.5.0":
+  version "2.5.0"
+  resolved "https://registry.yarnpkg.com/@noble/curves/-/curves-2.5.0.tgz#ce6cc6fb66e846f7093632fac8428e692004c33f"
+  integrity sha512-5PmvPl+TYtKIANX9oGbLxmwjRI2LDwO4jtu5KdHZxm+jVKpRcs8BGlBj3kZjIPkYnVMyEzEzdSXHtsuhcMuidQ==
   dependencies:
-    "@noble/hashes" "2.4.0"
+    "@noble/hashes" "2.5.0"
 
 "@noble/hashes@1.4.0":
   version "1.4.0"
   resolved "https://registry.yarnpkg.com/@noble/hashes/-/hashes-1.4.0.tgz#45814aa329f30e4fe0ba49426f49dfccdd066426"
   integrity sha512-V1JJ1WTRUqHHrOSh597hURcMqVKVGL/ea3kv0gSnEdsEZ0/+VyPghM1lMNGc00z7CIQorSvbKpuJkxvuHbvdbg==
 
-"@noble/hashes@2.4.0", "@noble/hashes@^2.4.0":
-  version "2.4.0"
-  resolved "https://registry.yarnpkg.com/@noble/hashes/-/hashes-2.4.0.tgz#e6a3e98edbed3c8659b28bb8f9b18ca02ec8ea4b"
-  integrity sha512-X5XaVWZIBCT7HHZGm5I7ZQXDwLG+bGXuSrMQAW+7Zvl87h1kmc1ZB1VSRJcpUfoUrGQp4Fkoxm5kZ+Ms+aW+eA==
+"@noble/hashes@2.5.0", "@noble/hashes@^2.5.0":
+  version "2.5.0"
+  resolved "https://registry.yarnpkg.com/@noble/hashes/-/hashes-2.5.0.tgz#c427384e9fd0a766ae8861c7576efeb565dc75a2"
+  integrity sha512-SJV8dKyHXdSX3YveupF9LGoP5fzCZVsB0uC9m30zc0b3/K6yElQq4VKAaCnw06yr2/sznoE7FrBBFRVtiUi7nA==
+
+"@noble/post-quantum@0.8.0":
+  version "0.8.0"
+  resolved "https://registry.yarnpkg.com/@noble/post-quantum/-/post-quantum-0.8.0.tgz#531187af573dc2f6e6429bbb7a7c2513d97e7146"
+  integrity sha512-9ce7fJde2iItyW7zUS4GH3d3xhOshmLs9+a7Lv1nKyNELuLs0ylq9+wT6ASuERGjac0wH0MqaNlMcCAJRDYAtw==
+  dependencies:
+    "@noble/curves" "2.5.0"
+    "@noble/hashes" "2.5.0"
 
 "@nodelib/fs.scandir@2.1.5":
   version "2.1.5"
@@ -6478,17 +6486,19 @@
 
 "@vitrine/ui@file:vendor-npm/vitrine-ui.tgz":
   version "0.1.0"
-  resolved "file:vendor-npm/vitrine-ui.tgz#622792bef82542fc1d5e398698e938c9ca07389b"
+  uid a377b34400b1b87a2cec2679988db32b5d451ecb
+  resolved "file:vendor-npm/vitrine-ui.tgz#a377b34400b1b87a2cec2679988db32b5d451ecb"
   dependencies:
     "@fluent/bundle" "^0.19.1"
     "@vitrine/verify" "0.1.0"
 
 "@vitrine/verify@0.1.0", "@vitrine/verify@file:./vendor-npm/vitrine-verify.tgz", "@vitrine/verify@file:vendor-npm/vitrine-verify.tgz":
   version "0.1.0"
-  resolved "file:./vendor-npm/vitrine-verify.tgz#25c174ebd5f77e5bceff7c225dddfa954415fbf6"
+  resolved "file:./vendor-npm/vitrine-verify.tgz#dd16b6963bf92b4e1a8f1d10b4c6d538200f7229"
   dependencies:
-    "@noble/curves" "^2.4.0"
-    "@noble/hashes" "^2.4.0"
+    "@noble/curves" "^2.5.0"
+    "@noble/hashes" "^2.5.0"
+    "@noble/post-quantum" "0.8.0"
 
 "@vue/test-utils@^2.3.2":
   version "2.4.6"

@@ -68,6 +68,7 @@ pub async fn accept(store: &PostgresStore, ballot: Ballot<'_>) -> String {
             username: None,
             allowed_votes: 0,
             vitrine: None,
+            head_note: None,
         })
         .await
         .expect("accepted ballot");

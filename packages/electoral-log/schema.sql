@@ -172,7 +172,7 @@ DROP INDEX IF EXISTS ballot_box_received_published;
 ALTER TABLE ballot_box_received DROP COLUMN IF EXISTS audited_content;
 ALTER TABLE ballot_box_received DROP COLUMN IF EXISTS audited_tracking_id;
 -- Tracking ID v3: the ID, the device's commitment c, head0 (the `ballots` checkpoint
--- the device committed to, with its log-time cosignature) and the ballot box's VRF
+-- the device committed to: its size, root and log-time) and the ballot box's VRF
 -- proof over c. A retry answers with these, never new ones. Null on rows from before v3.
 ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS suite SMALLINT;
 ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS tracking_id BYTEA
@@ -183,12 +183,16 @@ ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS head_size BIGINT CHECK 
 ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS head_root BYTEA
     CHECK (octet_length(head_root) = 32);
 ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS head_time BIGINT CHECK (head_time >= 0);
-ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS head_sig BYTEA
-    CHECK (octet_length(head_sig) = 64);
 ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS vrf_proof BYTEA
     CHECK (octet_length(vrf_proof) = 96);
-ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS head_log_sig BYTEA
-    CHECK (octet_length(head_log_sig) = 64);
+-- Vitrine format v2 (ML-DSA-44, ballots/v3): no signatures in the entry, so the
+-- Ed25519 head signatures go; the ballot box keeps head0's checkpoint note reduced to
+-- the log's own 0x06 line (about 3.4 KB, under 16 KiB with any origin name) and
+-- answers a retry with it.
+ALTER TABLE ballot_box_received DROP COLUMN IF EXISTS head_sig;
+ALTER TABLE ballot_box_received DROP COLUMN IF EXISTS head_log_sig;
+ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS head_note TEXT
+    CHECK (octet_length(head_note) <= 16384);
 -- A row stored without its Tracking ID v3 gets it on the voter's retry: its `received`
 -- entry is logged then, at this POSIX time, and not at received_at (which its receipt
 -- signs). Null: the entry's accepted_at is received_at.
@@ -205,12 +209,16 @@ ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS head_size BIGINT CHECK (h
 ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS head_root BYTEA
     CHECK (octet_length(head_root) = 32);
 ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS head_time BIGINT CHECK (head_time >= 0);
-ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS head_sig BYTEA
-    CHECK (octet_length(head_sig) = 64);
 ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS vrf_proof BYTEA
     CHECK (octet_length(vrf_proof) = 96);
-ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS head_log_sig BYTEA
-    CHECK (octet_length(head_log_sig) = 64);
+-- Vitrine format v2 (ML-DSA-44, ballots/v3): no signatures in the entry, so the
+-- Ed25519 head signatures go; the ballot box keeps head0's checkpoint note reduced to
+-- the log's own 0x06 line (about 3.4 KB, under 16 KiB with any origin name) and
+-- answers a retry with it.
+ALTER TABLE ballot_box_ballot DROP COLUMN IF EXISTS head_sig;
+ALTER TABLE ballot_box_ballot DROP COLUMN IF EXISTS head_log_sig;
+ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS head_note TEXT
+    CHECK (octet_length(head_note) <= 16384);
 -- Seals of ballot boxes, the ballots of one election's area. A box with a seal, sealed
 -- or failed, takes no more writes. A seal is stored with its record on the event's board
 -- in one transaction, and never changes.
