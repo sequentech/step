@@ -1463,6 +1463,7 @@ impl Received {
             vitrine: None,
             tracking: None,
             max_received: None,
+            tracking_required: false,
         }
     }
 

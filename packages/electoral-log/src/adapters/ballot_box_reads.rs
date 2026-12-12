@@ -220,8 +220,11 @@ impl PostgresStore {
                     AND (st.stage = 'cast' OR rr.id IS NULL)
                  UNION ALL
                  SELECT r.election_id::text, r.ballot_hash, r.content, st.stage,
-                        floor(extract(epoch FROM CASE st.stage WHEN 'received' THEN r.received_at
-                                                  ELSE r.audited_at END))::bigint, {received_tracking}
+                        CASE st.stage
+                            WHEN 'received' THEN COALESCE(r.tracked_at,
+                                floor(extract(epoch FROM r.received_at))::bigint)
+                            ELSE floor(extract(epoch FROM r.audited_at))::bigint END,
+                        {received_tracking}
                    FROM ballot_box_received r, (VALUES ('received'), ('audited')) AS st(stage)
                   WHERE r.election_event_id = $1::text::uuid AND r.voter_id = $2
                     AND (st.stage = 'received' OR (r.status = 'audited' AND r.audited_at IS NOT NULL))",

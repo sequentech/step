@@ -189,6 +189,11 @@ ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS vrf_proof BYTEA
     CHECK (octet_length(vrf_proof) = 96);
 ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS head_log_sig BYTEA
     CHECK (octet_length(head_log_sig) = 64);
+-- A row stored without its Tracking ID v3 gets it on the voter's retry: its `received`
+-- entry is logged then, at this POSIX time, and not at received_at (which its receipt
+-- signs). Null: the entry's accepted_at is received_at.
+ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS tracked_at BIGINT
+    CHECK (tracked_at >= 0);
 -- The same for a vote cast with no receipt (its `received` entry is logged with the
 -- cast); a cast received ballot keeps them on its received row.
 ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS suite SMALLINT;

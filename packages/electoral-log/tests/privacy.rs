@@ -96,6 +96,7 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
             vitrine: None,
             tracking: None,
             max_received: None,
+            tracking_required: false,
         };
     let now = Utc::now();
     let mut attempts = 0;

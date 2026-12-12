@@ -794,6 +794,7 @@ async fn upgrading_an_event_database_completes_its_ballot_box() -> Result<()> {
             vitrine: None,
             tracking: None,
             max_received: None,
+            tracking_required: false,
         },
             chrono::DateTime::from_timestamp_millis(1_841_396_472_000).unwrap(),
             |_| {

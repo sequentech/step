@@ -5,7 +5,7 @@
 use anyhow::Result;
 use chrono::Utc;
 use electoral_log::adapters::ballot_box::{
-    AcceptBallot, AcceptOutcome, AcceptReceived, BallotStatus,
+    AcceptBallot, AcceptOutcome, AcceptReceived, BallotStatus, VitrineQueue,
 };
 use electoral_log::adapters::ballot_box_received::{
     AuditOutcome, AuditedMatch, ReceiveBallot, ReceiveOutcome, ReceivedNetwork,
@@ -65,6 +65,7 @@ impl Fixture {
             vitrine: None,
             tracking: None,
             max_received: None,
+            tracking_required: false,
         }
     }
     async fn cleanup(self) -> Result<()> {
@@ -851,5 +852,213 @@ async fn an_audited_ballot_shows_its_public_part_and_a_cast_one_nothing() -> Res
         .stored_tracking_ids(&f.event, &["synthetic-hash".to_string()])
         .await?;
     assert_eq!(ids.get("synthetic-hash"), Some(&[7; 32]));
+    f.cleanup().await
+}
+
+/// Review item 4: only ballots not cast count, so revoting is never blocked.
+#[tokio::test]
+#[ignore = "needs isolated ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn the_received_limit_counts_only_ballots_not_cast() -> Result<()> {
+    let f = Fixture::new().await?;
+    let hashes: Vec<String> = (0..23).map(|i| format!("synthetic-hash-{i}")).collect();
+    let ballot = |i: usize| ReceiveBallot {
+        ballot_hash: &hashes[i],
+        tracking: Some(tracking(i as u8)),
+        max_received: Some(20),
+        ..f.ballot()
+    };
+    let mut first = None;
+    for i in 0..20 {
+        let ReceiveOutcome::Received(stored) =
+            f.store.receive_ballot(&ballot(i), Utc::now(), fresh_signature).await?
+        else {
+            panic!("ballot {i} should be received");
+        };
+        if i == 0 {
+            first = Some(stored);
+        }
+    }
+    assert_eq!(
+        f.store.receive_ballot(&ballot(20), Utc::now(), fresh_signature).await?,
+        ReceiveOutcome::TooManyReceived
+    );
+    // Casting one frees a place: a cast ballot never counts.
+    let first = first.unwrap();
+    let hash = [1; 64];
+    let cast = AcceptBallot {
+        election_event_id: &f.event,
+        election_id: &f.election,
+        area_id: &f.area,
+        voter_id: &f.pseudonym,
+        ballot_id: &hashes[0],
+        format: "hashable-ballot",
+        content: "encrypted",
+        voter_signature: None,
+        pseudonym_hash: &hash,
+        ballot_hash: &hash,
+        voting_channel: "ONLINE",
+        status: BallotStatus::Valid,
+        voter_ip: None,
+        voter_country: None,
+        username: Some(&f.pseudonym),
+        allowed_votes: 5,
+        vitrine: None,
+    };
+    let receipt = AcceptReceived {
+        ballot_id: &first.ballot_id,
+        cast_at: Utc::now(),
+        cast_signature: "cast",
+        cast_receipt_signature: "receipt",
+    };
+    assert!(matches!(
+        f.store.accept_received_ballot(&cast, &receipt).await?,
+        AcceptOutcome::Accepted { .. }
+    ));
+    assert!(matches!(
+        f.store.receive_ballot(&ballot(20), Utc::now(), fresh_signature).await?,
+        ReceiveOutcome::Received(_)
+    ));
+    // The ballots not cast fill the limit again.
+    assert_eq!(
+        f.store.receive_ballot(&ballot(21), Utc::now(), fresh_signature).await?,
+        ReceiveOutcome::TooManyReceived
+    );
+    // A retry of a held ballot is still answered, over the limit or not.
+    assert!(matches!(
+        f.store.receive_ballot(&ballot(5), Utc::now(), fresh_signature).await?,
+        ReceiveOutcome::AlreadyReceived(_)
+    ));
+    f.cleanup().await
+}
+
+/// Many ballots of one voter at once: exactly the limit is received.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs isolated ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn concurrent_ballots_never_pass_the_received_limit() -> Result<()> {
+    let f = Fixture::new().await?;
+    let hashes: Vec<String> = (0..32).map(|i| format!("concurrent-hash-{i}")).collect();
+    let ballots: Vec<ReceiveBallot<'_>> = hashes
+        .iter()
+        .enumerate()
+        .map(|(i, hash)| ReceiveBallot {
+            ballot_hash: hash,
+            tracking: Some(tracking(i as u8)),
+            max_received: Some(20),
+            ..f.ballot()
+        })
+        .collect();
+    let outcomes = futures_util::future::join_all(
+        ballots
+            .iter()
+            .map(|ballot| f.store.receive_ballot(ballot, Utc::now(), fresh_signature)),
+    )
+    .await;
+    let mut received = 0;
+    let mut refused = 0;
+    for outcome in outcomes {
+        match outcome? {
+            ReceiveOutcome::Received(_) => received += 1,
+            ReceiveOutcome::TooManyReceived => refused += 1,
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+    assert_eq!((received, refused), (20, 12));
+    f.cleanup().await
+}
+
+fn queue(accepted_at: i64) -> VitrineQueue {
+    VitrineQueue {
+        // No such queue: the entry is built but not queued.
+        log_id: 987_654_321,
+        accepted_at,
+        tracking_id: [0; 32],
+        received: None,
+    }
+}
+
+/// Review item 1: on an event that logs `received` entries, a ballot is never
+/// stored without its Tracking ID v3, and one stored without it gets it on a
+/// retry, with its entry.
+#[tokio::test]
+#[ignore = "needs isolated ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn a_ballot_without_its_tracking_id_is_not_stored_and_an_old_one_gets_it() -> Result<()> {
+    let f = Fixture::new().await?;
+    let required = ReceiveBallot {
+        tracking_required: true,
+        ..f.ballot()
+    };
+    assert_eq!(
+        f.store.receive_ballot(&required, Utc::now(), signature).await?,
+        ReceiveOutcome::TrackingUnavailable
+    );
+    assert!(f
+        .store
+        .stored_tracking_ids(&f.event, &["synthetic-hash".to_string()])
+        .await?
+        .is_empty());
+    assert!(f
+        .store
+        .received_ballot_for_owner(
+            &f.event,
+            &f.election,
+            &f.area,
+            &f.pseudonym,
+            "ABCD-1234",
+            BallotIdentity::Pseudonym
+        )
+        .await?
+        .is_none());
+
+    // A row stored without one (before this check).
+    let ReceiveOutcome::Received(old) = f
+        .store
+        .receive_ballot(&f.ballot(), Utc::now(), signature)
+        .await?
+    else {
+        panic!("new receipt expected")
+    };
+    assert_eq!(old.tracking, None);
+    // A retry that still has no ID is not answered without one.
+    assert_eq!(
+        f.store.receive_ballot(&required, Utc::now(), signature).await?,
+        ReceiveOutcome::TrackingUnavailable
+    );
+    // A retry with one gives it to the row, with its entry at the retry's time.
+    let at = old.received_at.timestamp() + 3_600;
+    let retry = ReceiveBallot {
+        tracking: Some(tracking(7)),
+        vitrine: Some(queue(at)),
+        ..required.clone()
+    };
+    let ReceiveOutcome::AlreadyReceived(repaired) =
+        f.store.receive_ballot(&retry, Utc::now(), signature).await?
+    else {
+        panic!("the stored receipt expected")
+    };
+    assert_eq!(repaired.ballot_id, old.ballot_id);
+    assert_eq!(repaired.received_at, old.received_at);
+    assert_eq!(repaired.tracking, Some(tracking(7)));
+    assert_eq!(repaired.tracked_at, Some(at));
+    let entry = repaired.vitrine.clone().expect("the received entry");
+    let decoded = electoral_log::vitrine::ElectionEntryV2::decode(&entry.entry)?;
+    assert_eq!(decoded.accepted_at, u64::try_from(at)?);
+    assert_eq!(decoded.ballot_id, [7; 32]);
+    // A later retry answers the same ID and the same entry.
+    let again = ReceiveBallot {
+        tracking: Some(tracking(9)),
+        vitrine: Some(queue(at + 60)),
+        ..required.clone()
+    };
+    let ReceiveOutcome::AlreadyReceived(answered) =
+        f.store.receive_ballot(&again, Utc::now(), signature).await?
+    else {
+        panic!("the stored receipt expected")
+    };
+    assert_eq!(answered.tracking, Some(tracking(7)));
+    assert_eq!(answered.vitrine.map(|e| e.leaf_hash), Some(entry.leaf_hash));
+    // The voter's stages rebuild the entry at the same time.
+    let stages = f.store.voter_ballot_stages(&f.event, &f.pseudonym).await?;
+    let received = stages.iter().find(|s| s.stage == "received").unwrap();
+    assert_eq!(received.accepted_at, at);
     f.cleanup().await
 }

@@ -17,6 +17,13 @@ use super::note::{split_note, Vkey};
 
 /// The profile's default `max-age` of head0, in seconds.
 pub const HEAD_MAX_AGE: u64 = 600;
+/// How far head0's log time may be ahead of the ballot box's clock, in
+/// seconds (the SDK's `HEAD_SKEW`). The entry is then accepted at head0's
+/// time, so that the `log-head` rule (head_time <= accepted_at) holds.
+pub const HEAD_SKEW: u64 = 60;
+/// The longest checkpoint note read as head0: a checkpoint with dozens of
+/// witness cosignatures fits; anything longer is not parsed.
+pub const MAX_HEAD0_BYTES: usize = 8 * 1024;
 /// A log-time (timestamped Ed25519 cosignature) vkey's type byte.
 const ALG_COSIGNATURE_V1: u8 = 0x04;
 /// A log's own (Ed25519) vkey's type byte.
@@ -93,6 +100,10 @@ pub fn parse_head0(
     log_vkey: &Vkey,
     log_time_vkey: &Vkey,
 ) -> Result<HeadZero> {
+    ensure!(
+        note.len() <= MAX_HEAD0_BYTES,
+        "a checkpoint note has at most {MAX_HEAD0_BYTES} bytes"
+    );
     let (text, signatures) = split_note(note)?;
     let mut lines = text.lines();
     let (Some(first), Some(size), Some(root)) = (lines.next(), lines.next(), lines.next()) else {
@@ -125,20 +136,33 @@ pub fn parse_head0(
     Ok(head)
 }
 
-/// Whether head0 is fresh for a ballot accepted at `accepted_at`: at most
-/// `max_age` seconds old (and not from the future), or the log is frozen in a
-/// quiet period that started at or before `head_time + max_age`.
-pub fn head_is_fresh(
+/// When the ballot box accepts a ballot committed to head0 at `now` (its
+/// own clock): `now`, or head0's time when the log's clock is ahead by at most
+/// `HEAD_SKEW` seconds; `None` when head0 is not fresh. Fresh means what the
+/// profile's `log-head` rule checks against the entry's `accepted_at`: at
+/// most `max_age` seconds old, or the frozen head of a quiet period that
+/// started at `quiet_since` (at or before `head_time + max_age`, and not
+/// after the ballot is accepted).
+pub fn head_accepted_at(
     head_time: u64,
-    accepted_at: u64,
+    now: u64,
     max_age: u64,
     quiet_since: Option<u64>,
-) -> bool {
-    if head_time > accepted_at {
-        return false;
+) -> Option<u64> {
+    if head_time > now.saturating_add(HEAD_SKEW) {
+        return None;
     }
-    accepted_at - head_time <= max_age
-        || quiet_since.is_some_and(|since| since <= head_time.saturating_add(max_age))
+    let accepted_at = now.max(head_time);
+    let age = accepted_at - head_time;
+    let frozen = quiet_since
+        .is_some_and(|since| since <= head_time.saturating_add(max_age) && accepted_at >= since);
+    (age <= max_age || frozen).then_some(accepted_at)
+}
+
+/// Whether head0 is fresh for a ballot accepted at `now`: see
+/// `head_accepted_at`.
+pub fn head_is_fresh(head_time: u64, now: u64, max_age: u64, quiet_since: Option<u64>) -> bool {
+    head_accepted_at(head_time, now, max_age, quiet_since).is_some()
 }
 
 #[cfg(test)]
@@ -245,8 +269,32 @@ mod tests {
     fn freshness_allows_ten_minutes_or_a_quiet_log() {
         assert!(head_is_fresh(1_000, 1_600, HEAD_MAX_AGE, None));
         assert!(!head_is_fresh(1_000, 1_601, HEAD_MAX_AGE, None));
-        assert!(!head_is_fresh(1_001, 1_000, HEAD_MAX_AGE, None));
         assert!(head_is_fresh(1_000, 9_000, HEAD_MAX_AGE, Some(1_600)));
         assert!(!head_is_fresh(1_000, 9_000, HEAD_MAX_AGE, Some(1_601)));
+        // A quiet period that hasn't started yet doesn't freeze anything.
+        assert!(!head_is_fresh(1_000, 1_700, HEAD_MAX_AGE, Some(1_800)));
+        assert!(head_is_fresh(1_000, 1_800, HEAD_MAX_AGE, Some(1_550)));
+    }
+
+    #[test]
+    fn a_head_up_to_a_minute_ahead_is_accepted_at_its_own_time() {
+        assert_eq!(head_accepted_at(1_000, 1_000, HEAD_MAX_AGE, None), Some(1_000));
+        assert_eq!(head_accepted_at(1_030, 1_000, HEAD_MAX_AGE, None), Some(1_030));
+        assert_eq!(head_accepted_at(1_060, 1_000, HEAD_MAX_AGE, None), Some(1_060));
+        assert_eq!(head_accepted_at(1_061, 1_000, HEAD_MAX_AGE, None), None);
+        assert_eq!(head_accepted_at(1_000, 1_600, HEAD_MAX_AGE, None), Some(1_600));
+        assert!(!head_is_fresh(1_061, 1_000, HEAD_MAX_AGE, Some(0)));
+    }
+
+    #[test]
+    fn an_oversized_note_is_not_parsed() {
+        let (sig, log_sig) = sigs();
+        let mut long = note(1_793_001_700, &sig, &log_sig);
+        assert!(parse_head0(&long, ORIGIN, &log_vkey(), &vkey()).is_ok());
+        while long.len() <= MAX_HEAD0_BYTES {
+            long.push_str("\u{2014} other.example/w AAAAAAAAAAAAAAAA\n");
+        }
+        let err = parse_head0(&long, ORIGIN, &log_vkey(), &vkey()).unwrap_err();
+        assert!(err.to_string().contains("at most"), "{err}");
     }
 }
