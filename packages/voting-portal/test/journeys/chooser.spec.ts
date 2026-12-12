@@ -149,7 +149,42 @@ test("no eligible elections explains the empty chooser", async ({page, portal}) 
     // Without published ballots the public event config still sets the languages.
     await page.getByTestId("lang-button-test").click()
     await expect(page.getByRole("menuitemradio", {name: "English"})).toBeVisible()
-    await expect(page.getByRole("menuitemradio", {name: "Tagalog"})).toBeVisible()
+    const tagalog = page.getByRole("menuitemradio", {name: "Tagalog"})
+    await expect(tagalog).toBeVisible()
+    await tagalog.click()
+    await expect(page.getByText(/Wala pang halalan na maaari/)).toBeVisible()
+})
+
+test("a published ballot keeps its languages when the public menu differs", async ({
+    page,
+    portal,
+}) => {
+    // The published event offers English and Spanish. Only the public config offers Tagalog.
+    Object.assign(portal.data.election.presentation.i18n, {
+        es: {name: "Consejo comunitario", description: "Elija a su representante."},
+    })
+    portal.publish()
+    portal.s3.putJson(
+        "public",
+        `tenant-${IDS.tenant}/event-${IDS.event}/election_event_config.json`,
+        {
+            id: IDS.event,
+            tenant_id: IDS.tenant,
+            election_event_id: IDS.event,
+            election_event_presentation: {
+                ...portal.data.event.presentation,
+                language_conf: {default_language_code: "en", enabled_language_codes: ["en", "tl"]},
+            },
+        }
+    )
+    await page.goto(`${portal.origin}${eventPath}?lang=en`)
+    await expect(page.getByRole("heading", {name: "Community Council"})).toBeVisible()
+    await page.getByTestId("lang-button-test").click()
+    const spanish = page.getByRole("menuitemradio", {name: "Español"})
+    await expect(spanish).toBeVisible()
+    await expect(page.getByRole("menuitemradio", {name: "Tagalog"})).toHaveCount(0)
+    await spanish.click()
+    await expect(page.getByRole("heading", {name: "Consejo comunitario"})).toBeVisible()
 })
 
 test("closed event exposes scoped results links", async ({page, portal}) => {
