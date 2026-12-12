@@ -229,7 +229,7 @@ Finally, you can start the Docker Compose stack with the Nginx reverse proxy.
       --rm --entrypoint="" -T -i configure-minio sh -c "
         mc alias set myminio http://minio:9000 minio $AWS_S3_ACCESS_SECRET > /dev/null 2>&1 && \
         cat > /tmp/certs.json && \
-        mc cp --attr Cache-Control=max-age=30 /tmp/certs.json myminio/public/certs.json && \
+        mc cp --attr Cache-Control=max-age=1 /tmp/certs.json myminio/public/certs.json && \
         echo '✓ JWKS uploaded successfully'
       "
     
