@@ -12,9 +12,9 @@ Documentation    An administrator who imports an event file with a value OVCS do
 ...              check_bundle, called from harvest src/routes/insert_election_event.rs), and step-cli
 ...              prints its answer ("Error checking import: ..."). A value that passes that check is
 ...              refused by the import task when windmill writes the event and its candidates through
-...              the typed structs (sequent-core types/hasura/extra.rs:34-110). OVCS keeps the whole
-...              error chain: the task wraps the failure with context, not Display
-...              (services/import/import_election_event.rs:2993-2999), and logs it with {:#}
+...              the typed structs (sequent-core types/hasura/extra.rs:34-110). The transaction returns
+...              the original cause after rollback. The import adds context
+...              (services/import/import_election_event.rs:2994) and the task logs the chain with {:#}
 ...              (windmill tasks/import_election_event.rs:253). So the task log names the step that
 ...              failed, "Error inserting election event" (:1983-1985) or "Error inserting candidates"
 ...              (:2071-2078), and serde's own reason, and these cases check both. The control case

@@ -76,7 +76,7 @@ Kiosk voting has no private dependency: it is the OVCS voting portal signed in t
 `voting-portal-kiosk` client (`voting-portal/src/providers/AuthContextProvider.tsx:14-15,61-63`). The
 voter-browser lane drives it in `portal/ballot-layout.robot`: K1a (election kiosk flag `true`, a voter
 signing in at the kiosk entry casts and the stored cast vote carries voting channel `KIOSK`) and K1b
-(flag `false`, the same sign-in finds the election closed and nothing is stored). `portal/evidence.json`
+(flag `false`, the same sign-in sees “Not started” with no vote button and nothing is stored). `portal/evidence.json`
 maps them as `portal-behaviour` for `voting_channels.kiosk`.
 
 ## Why an import refuses a value
@@ -87,8 +87,9 @@ import"): unknown election orders, cast vote log policies, electoral log signers
 policies, receipts and their check period, ballot identity and its pseudonym combinations, and an
 event with no way of voting open. step-cli prints that answer, so those cases check the reason.
 Other values pass that check and are refused by the import task, when windmill writes the event and
-its candidates through the typed structs. OVCS keeps the error chain
-(`services/import/import_election_event.rs:2993-2999`) and the task logs it with `{:#}`
+its candidates through the typed structs. A successful database rollback returns the original
+error (`services/providers/transactions_provider.rs`). The import adds context
+(`services/import/import_election_event.rs:2994`) and the task logs the chain with `{:#}`
 (`tasks/import_election_event.rs:253`), so those cases check the failing step ("Error inserting
 election event" or "Error inserting candidates") and serde's own reason, step-cli's answer and that
 no election with the case file's external id was stored; the suite's first case imports the

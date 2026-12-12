@@ -2991,12 +2991,7 @@ pub async fn process_document(
         localized_display_suffixes,
     )
     .await
-    .map_err(|err| {
-        // `context`, not `anyhow!`, so a rejection further down stays in the
-        // chain for whoever reports the failure.
-        let message = format!("Error processing election event file: {err}");
-        err.context(message)
-    })?;
+    .context("Error processing election event file")?;
 
     // Exports that carry the electoral logs with their identities replace the activity
     // logs file, which older exports carry alone.

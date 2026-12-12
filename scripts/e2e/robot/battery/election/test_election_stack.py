@@ -114,7 +114,7 @@ class RedactionTests(unittest.TestCase):
 
 
 class FailedImportStepTests(unittest.TestCase):
-    """windmill keeps the cause under the failed step (services/import/import_election_event.rs:2994-2999)."""
+    """windmill keeps the cause under the failed step (services/import/import_election_event.rs:2994)."""
 
     def stack(self, message, code="import-refused"):
         stack = ElectionStack.ElectionStack()
@@ -126,7 +126,7 @@ class FailedImportStepTests(unittest.TestCase):
         return stack
 
     CHAIN = ("Error processing election event document: Error processing election event file: "
-             "Error inserting election: Error inserting election: unknown variant `sometimes`")  # fmt: skip
+             "Error inserting election: unknown variant `sometimes`")  # fmt: skip
 
     def test_the_step_is_found_with_its_cause_after_it(self):
         self.stack(self.CHAIN).failed_step("Error inserting election")
