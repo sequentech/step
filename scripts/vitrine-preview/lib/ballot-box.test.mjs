@@ -223,3 +223,11 @@ test("one voter may have at most max_received_ballots received; a retry doesn't 
   const results = await Promise.allSettled([other.receive(signedBallot("2026-12-04").args, VOTER), other.receive(signedBallot("2026-12-05").args, VOTER)]);
   assert.deepEqual(results.map((r) => r.status).sort(), ["fulfilled", "rejected"]);
 });
+
+test("cast ballots don't count toward max_received_ballots, so revoting is never blocked", async () => {
+  const { box } = setup(ELECTION, { maxReceived: 1 });
+  await box.insert(signedBallot("2026-12-06").args, VOTER);
+  await box.insert(signedBallot("2026-12-07").args, VOTER);
+  await box.receive(signedBallot("2026-12-08").args, VOTER);
+  await assert.rejects(box.receive(signedBallot("2026-12-09").args, VOTER), (e) => e.code === "too-many-received");
+});

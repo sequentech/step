@@ -144,10 +144,20 @@ export function createVrf(bls, secretKey) {
   return { publicKey, prove, verify: (c, proof) => verify(publicKey, c, proof), verifyWith: verify };
 }
 
-/** Reads the ballot box's VRF key (`VITRINE_VRF_KEY_FILE` or `file`) and checks
- * it is the one the policy seals for the log. */
+/** The VRF key file: `VITRINE_VRF_KEY_FILE` with `VITRINE_DEV_PREVIEW=1`,
+ * else `file`. As Step's ballot box, the override without the flag is an
+ * error (there every VRF key read fails), not a silent fallback. */
+export function vrfKeyPath(file, env = process.env) {
+  const override = env.VITRINE_VRF_KEY_FILE;
+  if (!override) return file;
+  if (env.VITRINE_DEV_PREVIEW !== "1") throw new Error("VITRINE_VRF_KEY_FILE is honoured only with VITRINE_DEV_PREVIEW=1 (as in Step's ballot box); set both");
+  return override;
+}
+
+/** Reads the ballot box's VRF key (see `vrfKeyPath`) and checks it is the one
+ * the policy seals for the log. */
 export function readVrf(bls, file, policyKey) {
-  const where = process.env.VITRINE_VRF_KEY_FILE || file;
+  const where = vrfKeyPath(file);
   if (!fs.existsSync(where)) throw new Error(`no VRF secret key at ${where} (vitrine-log keygen-vrf writes it; VITRINE_VRF_KEY_FILE overrides the path)`);
   const vrf = createVrf(bls, parseVrfSecretKey(fs.readFileSync(where, "utf8")));
   if (policyKey && !vrf.publicKey.equals(policyKey)) throw new Error(`the VRF key at ${where} isn't the one the policy's vrf line seals`);

@@ -145,7 +145,9 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, rows, log
     };
   }
 
-  const receivedBy = (voter) => [...byBallot.values()].filter((r) => r.voter === voter).length + (receiving.get(voter) ?? 0);
+  // As Step: only ballots not cast count (received or audited), so revoting
+  // is never blocked.
+  const receivedBy = (voter) => [...byBallot.values()].filter((r) => r.voter === voter && r.state !== "cast").length + (receiving.get(voter) ?? 0);
 
   /** Verifies and stores a voter-signed ballot, signs the Received statement and
    * writes the `received` entry. Receiving the same ballot again returns the
@@ -200,11 +202,10 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, rows, log
         const { vitrine } = await submit("received", digest, acceptedAt, { ...options, tail: v3.tail });
         record = { tracking: formatTrackingId(v3.id), digest, trackingAnswer: v3.answer, receivedVitrine: vitrine };
       } else {
-        // As Step: with no usable head the ballot is still received, with no
-        // Tracking ID v3 and no entry (transparency never fails a ballot).
-        log("ballot box: no head0 and no checkpoint of the ballots log; received with no tracking and no entry");
-        const tracking = trackingId(hash, voterPk);
-        record = { tracking, digest: digestOfTrackingId(tracking), trackingAnswer: null, receivedVitrine: unavailable(null, "no-checkpoint") };
+        // As Step: with no usable head there is no Tracking ID v3, so nothing
+        // is stored and the device may send the same ballot again.
+        log("ballot box: no head0 and no checkpoint of the ballots log; tracking-unavailable, nothing stored");
+        throw new GraphQLError("No Tracking ID for this ballot yet; try again", "tracking-unavailable");
       }
     } else {
       const tracking = trackingId(hash, voterPk);
@@ -255,6 +256,9 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, rows, log
       voter_id_string: record.voter,
       status: "valid",
       vitrine: record.cast.vitrine,
+      // As Step's insert_cast_vote: the Tracking ID v3 the device checks
+      // before it shows the code of a vote cast with no receipt.
+      tracking: record.trackingAnswer ?? null,
     };
   }
 

@@ -5,8 +5,8 @@
 // Tracking ID v3 (v43 plan, section 3) in the stand-in's ballot box:
 //   node --test scripts/vitrine-preview/test/
 // BLS12-381 comes from @noble/curves in a Step checkout's packages/node_modules
-// (STEP_NODE_MODULES points elsewhere); the tests that need it are skipped,
-// saying so, when it isn't installed.
+// (STEP_NODE_MODULES points elsewhere). Without it these tests FAIL, saying
+// where it was looked for; VITRINE_PREVIEW_SKIP_BLS=1 skips them instead.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -15,7 +15,7 @@ import { createBallotBox } from "../lib/ballot-box.mjs";
 import { createBallotBox as createSigner, formatTrackingId, hashableBallotBytes, shortTrackingId, signCastStatement } from "../lib/receipts.mjs";
 import { ELECTION_TAG_V2, decodeEntry, electionEntry, leafHash } from "../lib/vitrine.mjs";
 import { vrfKeyOf } from "../lib/stack.mjs";
-import { commitV3, commitV3Input, createVrf, head0FromNote, headCosignatureMessage, loadBls, shortLength, trackingIdV3, vrfOutput } from "../lib/vrf.mjs";
+import { commitV3, commitV3Input, createVrf, vrfKeyPath, head0FromNote, headCosignatureMessage, loadBls, shortLength, trackingIdV3, vrfOutput } from "../lib/vrf.mjs";
 
 const V = JSON.parse(readFileSync(new URL("./vectors-v43.json", import.meta.url), "utf8"));
 const hex = (s) => Buffer.from(s, "hex");
@@ -27,7 +27,11 @@ try {
 } catch (e) {
   missing = e.message;
 }
-const needsBls = missing ? { skip: `no BLS12-381: ${missing}` } : {};
+const needsBls = missing && process.env.VITRINE_PREVIEW_SKIP_BLS === "1" ? { skip: `no BLS12-381: ${missing}` } : {};
+
+test("BLS12-381 (@noble/curves) is installed", () => {
+  if (missing && !needsBls.skip) assert.fail(`no BLS12-381: ${missing} (VITRINE_PREVIEW_SKIP_BLS=1 skips the tests that need it)`);
+});
 
 // -- The vectors ------------------------------------------------------------------------
 
@@ -277,14 +281,22 @@ test("a stale, future, foreign or missing head0 is replaced by the log's latest 
   }
 });
 
-test("with no head at all the ballot is received with no tracking and no entry", needsBls, async () => {
+test("with no head at all the ballot is refused tracking-unavailable and nothing is stored", needsBls, async () => {
   const { box, added } = setup({ latest: null });
   const { args } = signedBallot("2026-12-20");
-  const received = await box.receive(args, VOTER);
-  assert.equal(received.tracking, null);
-  assert.equal(received.vitrine.kind, "unavailable");
-  assert.equal(received.vitrine.reason, "no-checkpoint");
+  for (let i = 0; i < 2; i++) await assert.rejects(box.receive(args, VOTER), (e) => e.code === "tracking-unavailable");
+  await assert.rejects(box.insert(args, VOTER), (e) => e.code === "tracking-unavailable");
   assert.equal(added.length, 0);
+  assert.equal(box.stats().received, 0);
+});
+
+test("insert_cast_vote answers the Tracking ID v3 the device checks", needsBls, async () => {
+  const { box, vrf } = setup();
+  const { args, hash } = signedBallot("2026-12-22");
+  const row = await box.insert(args, VOTER);
+  assert.equal(row.tracking.head_size, "40");
+  deviceCheck(vrf, hash, row.tracking);
+  assert.deepEqual((await box.receive(args, VOTER)).tracking, row.tracking);
 });
 
 test("an audited v3 ballot is found by its v3 ID, as its public part with its tracking", needsBls, async () => {
@@ -314,4 +326,10 @@ test("the policy's vrf line gives the ballots log's 48-byte key", () => {
   assert.equal(vrfKeyOf(lines, "events"), undefined);
   assert.throws(() => vrfKeyOf(new Map([["vrf", [["ballots", "ecvrf", V.vrf.public_key_b64]]]]), "ballots"));
   assert.throws(() => vrfKeyOf(new Map([["vrf", [["ballots", "bls12-381", "AAAA"]]]]), "ballots"));
+});
+
+test("VITRINE_VRF_KEY_FILE is honoured only with VITRINE_DEV_PREVIEW=1, as in Step's ballot box", () => {
+  assert.equal(vrfKeyPath("/state/ballots.vrf.key", {}), "/state/ballots.vrf.key");
+  assert.equal(vrfKeyPath("/state/ballots.vrf.key", { VITRINE_VRF_KEY_FILE: "/k", VITRINE_DEV_PREVIEW: "1" }), "/k");
+  assert.throws(() => vrfKeyPath("/state/ballots.vrf.key", { VITRINE_VRF_KEY_FILE: "/k" }), /VITRINE_DEV_PREVIEW=1/);
 });
