@@ -292,18 +292,18 @@ count the events left to the relay.
 
 | Variable | Default | Read by | Meaning |
 |-|-|-|-|
-| `HARVEST_ELECTORAL_LOG_DELIVERY_PERMITS` | 512 | Harvest | Most deliveries in flight per process |
-| `HARVEST_ELECTORAL_LOG_DELIVERY_TIMEOUT_MS` | 5000 | Harvest | Longest a delivery waits for RabbitMQ |
-| `HARVEST_ELECTORAL_LOG_DELETE_FLUSH_MS` | 100 | Harvest | Longest a confirmed row waits for its batch delete |
-| `HARVEST_ELECTORAL_LOG_DELETE_FLUSH_MAX` | 512 | Harvest | Most rows per delete |
-| `HARVEST_ELECTORAL_LOG_DELETE_QUEUE` | 4096 | Harvest | Most confirmed rows waiting to be deleted |
-| `WINDMILL_ELECTORAL_LOG_RELAY_DELAY_SECS` | 15 | Windmill | Age before the relay publishes an event |
+| `HARVEST_ELECTORAL_LOG_DELIVERY_PERMITS` | 512 | Harvest, Windmill | Most deliveries in flight per process (at most 65,536) |
+| `HARVEST_ELECTORAL_LOG_DELIVERY_TIMEOUT_MS` | 5000 | Harvest, Windmill | Longest a delivery waits for RabbitMQ |
+| `HARVEST_ELECTORAL_LOG_DELETE_FLUSH_MS` | 100 | Harvest, Windmill | Longest a confirmed row waits for its batch delete |
+| `HARVEST_ELECTORAL_LOG_DELETE_FLUSH_MAX` | 512 | Harvest, Windmill | Most rows per delete |
+| `HARVEST_ELECTORAL_LOG_DELETE_QUEUE` | 4096 | Harvest, Windmill | Most confirmed rows waiting to be deleted (at most 1,048,576) |
+| `WINDMILL_ELECTORAL_LOG_RELAY_DELAY_SECS` | 15 | Windmill | Age before the relay publishes an event (at most 3,600) |
 | `WINDMILL_ELECTORAL_LOG_RELAY_BATCH` | 1024 | Windmill | Most rows per relay transaction |
-| `WINDMILL_ELECTORAL_LOG_RELAY_CONFIRM_WINDOW` | 512 | Windmill | Most relayed events waiting for their confirmation |
-| `WINDMILL_ELECTORAL_LOG_RELAY_BUDGET_SECS` | 30 | Windmill | Longest a relay run publishes |
+| `WINDMILL_ELECTORAL_LOG_RELAY_CONFIRM_WINDOW` | 512 | Windmill | Most relayed events waiting for their confirmation (at most 65,536) |
+| `WINDMILL_ELECTORAL_LOG_RELAY_BUDGET_SECS` | 30 | Windmill | Longest a relay run publishes (at most 600) |
 
-Values must be positive integers, and Harvest and Windmill refuse to start
-otherwise. The delivery timeout plus the delete flush interval must not exceed
+Values must be positive integers within the limits shown, and Harvest and
+Windmill refuse to start otherwise. The delivery timeout plus the delete flush interval must not exceed
 7.5 seconds, and the relay delay must be at least 15 seconds, so the relay
 rarely publishes an event that is still being delivered.
 

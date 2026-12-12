@@ -9,7 +9,6 @@ use crate::tasks::electoral_log::{LogEventBody, LogMessageType};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::Mutex as StdMutex;
-use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Broker {
@@ -23,6 +22,7 @@ enum Broker {
 struct FakePublisher {
     broker: StdMutex<Broker>,
     published: StdMutex<Vec<Uuid>>,
+    attempts: AtomicUsize,
 }
 
 impl FakePublisher {
@@ -30,6 +30,7 @@ impl FakePublisher {
         Arc::new(FakePublisher {
             broker: StdMutex::new(broker),
             published: StdMutex::new(Vec::new()),
+            attempts: AtomicUsize::new(0),
         })
     }
 
@@ -40,11 +41,16 @@ impl FakePublisher {
     fn published(&self) -> usize {
         self.published.lock().unwrap().len()
     }
+
+    fn attempts(&self) -> usize {
+        self.attempts.load(Ordering::SeqCst)
+    }
 }
 
 #[async_trait]
 impl LogEventPublisher for FakePublisher {
     async fn publish(&self, event: &PendingLogEvent) -> Result<Confirm> {
+        self.attempts.fetch_add(1, Ordering::SeqCst);
         let broker = *self.broker.lock().unwrap();
         match broker {
             Broker::Refuse => return Err(anyhow!("channel closed")),
@@ -132,6 +138,18 @@ async fn settle(duration: Duration) {
     tokio::time::sleep(duration).await;
 }
 
+/// Waits until `done`, failing the test if that takes longer than a
+/// watchdog far above any expected wait.
+async fn until(mut done: impl FnMut() -> bool) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !done() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("watchdog expired");
+}
+
 #[tokio::test]
 async fn dispatch_returns_at_once_when_rabbitmq_never_confirms() {
     let publisher = FakePublisher::new(Broker::Silent);
@@ -139,18 +157,17 @@ async fn dispatch_returns_at_once_when_rabbitmq_never_confirms() {
     let settings = settings();
     let delivery = delivery(publisher.clone(), outbox.clone(), &settings);
 
-    let started = Instant::now();
+    // On this single-threaded runtime the background task cannot run before
+    // the test yields: an attempt seen here would mean dispatch published
+    // inline.
     let dispatched = delivery.dispatch(event());
-    let elapsed = started.elapsed();
-    settle(Duration::from_millis(50)).await;
+    let attempts_on_return = publisher.attempts();
+    until(|| publisher.attempts() == 1).await;
     let in_flight = settings.permits - delivery.permits.available_permits();
-    settle(settings.timeout + Duration::from_millis(100)).await;
+    until(|| count(&delivery.stats().publish_failed) == 1).await;
 
     assert_eq!(dispatched, Dispatch::Started);
-    assert!(
-        elapsed < Duration::from_millis(5),
-        "dispatch took {elapsed:?}"
-    );
+    assert_eq!(attempts_on_return, 0);
     assert_eq!(in_flight, 1);
     assert_eq!(delivery.permits.available_permits(), settings.permits);
     assert_eq!(count(&delivery.stats().publish_failed), 1);
@@ -217,13 +234,21 @@ async fn refused_or_rejected_events_are_not_removed() {
     let settings = settings();
     let delivery = delivery(publisher.clone(), outbox.clone(), &settings);
 
-    delivery.dispatch(event());
+    let refused = delivery.dispatch(event());
+    until(|| count(&delivery.stats().publish_failed) == 1).await;
+    let published_while_refusing = publisher.published();
     publisher.set(Broker::Reject);
-    delivery.dispatch(event());
-    settle(Duration::from_millis(150)).await;
+    let rejected = delivery.dispatch(event());
+    until(|| count(&delivery.stats().publish_failed) == 2).await;
+    settle(settings.delete_flush_interval * 2).await;
 
+    assert_eq!(refused, Dispatch::Started);
+    assert_eq!(rejected, Dispatch::Started);
+    // The refused publish never reached the broker; the rejected one did.
+    assert_eq!(published_while_refusing, 0);
+    assert_eq!(publisher.attempts(), 2);
+    assert_eq!(publisher.published(), 1);
     assert!(outbox.batches().is_empty());
-    assert_eq!(count(&delivery.stats().publish_failed), 2);
     assert_eq!(count(&delivery.stats().delivered), 0);
     assert_eq!(delivery.permits.available_permits(), settings.permits);
 }
@@ -281,17 +306,14 @@ async fn a_full_delete_queue_drops_ids_without_blocking() {
     deleter.remove(Uuid::new_v4());
     settle(Duration::from_millis(20)).await;
 
-    let started = Instant::now();
+    // Counted before the test yields: the removes neither waited for room
+    // nor for the database.
     for _ in 0..10 {
         deleter.remove(Uuid::new_v4());
     }
-    let elapsed = started.elapsed();
+    let dropped_on_return = count(&stats.delete_dropped);
 
-    assert!(
-        elapsed < Duration::from_millis(5),
-        "remove took {elapsed:?}"
-    );
-    assert_eq!(count(&stats.delete_dropped), 8);
+    assert_eq!(dropped_on_return, 8);
 }
 
 #[tokio::test]
@@ -474,4 +496,53 @@ fn a_relay_delay_shorter_than_two_deliveries_is_refused() {
         .to_string();
     assert!(err.contains(RELAY_DELAY_ENV_VAR), "{err}");
     assert!(RelaySettings::from_lookup(lookup(&[(RELAY_DELAY_ENV_VAR, "15")])).is_ok());
+}
+
+#[test]
+fn capacities_beyond_their_limits_are_refused() {
+    // Values that parse but that a semaphore or a channel cannot hold.
+    for value in ["65537", "2305843009213693952", "18446744073709551615"] {
+        let err = DeliverySettings::from_lookup(lookup(&[(DELIVERY_PERMITS_ENV_VAR, value)]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(DELIVERY_PERMITS_ENV_VAR), "{value:?}: {err}");
+        let err = RelaySettings::from_lookup(lookup(&[(RELAY_CONFIRM_WINDOW_ENV_VAR, value)]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains(RELAY_CONFIRM_WINDOW_ENV_VAR),
+            "{value:?}: {err}"
+        );
+    }
+    for value in ["1048577", "2305843009213693952"] {
+        let err = DeliverySettings::from_lookup(lookup(&[(DELETE_QUEUE_ENV_VAR, value)]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(DELETE_QUEUE_ENV_VAR), "{value:?}: {err}");
+    }
+    assert!(DeliverySettings::from_lookup(lookup(&[
+        (DELIVERY_PERMITS_ENV_VAR, "65536"),
+        (DELETE_QUEUE_ENV_VAR, "1048576"),
+    ]))
+    .is_ok());
+}
+
+#[test]
+fn relay_durations_beyond_their_limits_are_refused() {
+    for (name, value) in [
+        (RELAY_BUDGET_ENV_VAR, "601"),
+        (RELAY_BUDGET_ENV_VAR, "18446744073709551615"),
+        (RELAY_DELAY_ENV_VAR, "3601"),
+        (RELAY_DELAY_ENV_VAR, "18446744073709551615"),
+    ] {
+        let err = RelaySettings::from_lookup(lookup(&[(name, value)]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(name), "{name}={value}: {err}");
+    }
+    assert!(RelaySettings::from_lookup(lookup(&[
+        (RELAY_BUDGET_ENV_VAR, "600"),
+        (RELAY_DELAY_ENV_VAR, "3600"),
+    ]))
+    .is_ok());
 }
