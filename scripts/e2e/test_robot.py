@@ -968,6 +968,8 @@ class WorkflowShardTests(unittest.TestCase):
         self.assertIn("if: ${{ always() }}", header)
         self.assertIn("needs: [plan, checks, build, battery]", header)
         aggregate = self.workflow().split("\n  coverage:\n", 1)[1]
+        # After the dependency check fails, GitHub skips steps with the default success condition.
+        self.assertLess(aggregate.index("actions/checkout@"), aggregate.index("RESULTS: plan="))
         for job in ("plan", "checks", "build", "battery"):
             self.assertIn(job + "=${{ needs." + job + ".result }}", aggregate)
         self.assertIn("${entry#*=} != success", aggregate)

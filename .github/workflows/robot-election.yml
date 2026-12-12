@@ -359,7 +359,13 @@ jobs:
       ROBOT_SHARDS: ${{ needs.plan.outputs.shards }}
       FULL: ${{ needs.plan.outputs.full }}
     steps:
+      # Check out the reporting scripts before a failed shard turns the job red.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
       - name: Require the plan, the checks, the build and every shard to have succeeded
+        if: always()
         env:
           RESULTS: plan=${{ needs.plan.result }} checks=${{ needs.checks.result }} build=${{ needs.build.result }} battery=${{ needs.battery.result }}
         run: |
@@ -368,10 +374,6 @@ jobs:
             if [[ ${entry#*=} != success ]]; then echo "::error::${entry%%=*} ended with: ${entry#*=}"; status=1; fi
           done
           exit "$status"
-
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
 
       - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
         if: always()
