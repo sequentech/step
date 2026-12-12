@@ -423,7 +423,7 @@ class GraphqlTraffic:
         self._handlers = {}
 
 
-def leave_for_event_list(page, link, content):
+def leave_for_event_list(page, link, node):
     """Follow `link` to the Election Events list and see the edited content itself go.
 
     The release list sends the administrator straight on to the newest event
@@ -432,7 +432,6 @@ def leave_for_event_list(page, link, content):
     navigation to the list route, and the departure by the edited DOM node
     being disconnected: a form drawn afresh is another node.
     """
-    node = content.element_handle(timeout=session.TRANSITION_MS)
     with page.expect_event(
         "framenavigated",
         predicate=lambda frame: frame == page.main_frame and is_event_list(frame.url),
@@ -492,6 +491,7 @@ class AdminPortal:
         self.form = None
         self.owner = None
         self.edited = None
+        self._area_node = None
 
     @property
     def election(self):
@@ -587,6 +587,9 @@ class AdminPortal:
         edit.click(timeout=session.TRANSITION_MS)
         self._save_offered(f"{AREA_DRAWER} ", "area")
         self.form, self.owner = "area", f"area {name}" if name else "area"
+        # FormContent.tsx closes the drawer after saving. By the time the
+        # request settles, the edited form may already have left the DOM.
+        self._area_node = self._form().element_handle(timeout=session.TRANSITION_MS)
 
     def _save_offered(self, scope, form):
         """The form's toolbar is drawn; its Save button only for an administrator allowed to save."""
@@ -998,9 +1001,13 @@ class AdminPortal:
         The record is read again from the server while the form opens: a GraphQL query
         naming its table and id must answer, so the form shown is not the one left behind.
         """
-        content = self.page.locator(LANGUAGE_SWITCH).first if self.owner == "languages" else self._form()
+        if self.form == "area":
+            node = self._area_node
+        else:
+            content = self.page.locator(LANGUAGE_SWITCH).first if self.owner == "languages" else self._form()
+            node = content.element_handle(timeout=session.TRANSITION_MS)
         link = self.page.locator(SIDEBAR).locator(EVENTS_MENU).first
-        leave_for_event_list(self.page, link, content)
+        leave_for_event_list(self.page, link, node)
         logger.info("The portal reached the Election Events list and the edited form was gone.")
         table, record = self._record_of_form()
         with self.page.expect_response(

@@ -429,6 +429,22 @@ class LeaveForTheEventListTests(unittest.TestCase):
         self.assertFalse(admin.is_event_list(self.LIST + "/e-1"))
         self.assertFalse(admin.is_event_list("http://localhost:3002/settings"))
 
+    def test_reopen_checks_the_original_area_even_if_save_already_closed_the_drawer(self):
+        portal = admin.AdminPortal()
+        portal.page = mock.MagicMock()
+        portal._follow_tree = mock.Mock()
+        portal._save_offered = mock.Mock()
+        portal._record_of_form = mock.Mock(return_value=("sequent_backend_area", "area-2"))
+        first, second = mock.Mock(), mock.Mock()
+        # The drawer exists on the two visits. There is no form between them.
+        portal._form = mock.Mock(side_effect=[first, second])
+        portal.open_named_area("South")
+        with mock.patch.object(admin, "leave_for_event_list") as leave:
+            portal.reopen()
+        self.assertIs(leave.call_args.args[2], first.element_handle.return_value)
+        second.element_handle.assert_called_once()
+        self.assertEqual(portal.owner, "area South")
+
     def test_leaving_waits_for_the_list_and_for_the_edited_node_itself_to_go(self):
         calls = []
 
@@ -456,11 +472,7 @@ class LeaveForTheEventListTests(unittest.TestCase):
             def click(self, timeout):
                 calls.append(("click",))
 
-        class Content:
-            def element_handle(self, timeout):
-                return "edited-node"
-
-        admin.leave_for_event_list(Page(), Link(), Content())
+        admin.leave_for_event_list(Page(), Link(), "edited-node")
         self.assertEqual(calls[0], ("expect", "framenavigated"))
         self.assertEqual(calls[1], ("click",))
         self.assertEqual(calls[2], ("list reached", True))
