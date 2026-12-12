@@ -1,0 +1,166 @@
+{
+  "style_id": "7b1c0000-0000-4000-8000-000000000005",
+  "area": {
+    "id": "7b1c0000-0000-4000-8000-000000000004",
+    "tenant_id": "7b1c0000-0000-4000-8000-000000000001",
+    "election_event_id": "7b1c0000-0000-4000-8000-000000000002",
+    "name": "Riverside"
+  },
+  "election_event": {
+    "id": "7b1c0000-0000-4000-8000-000000000002",
+    "tenant_id": "7b1c0000-0000-4000-8000-000000000001",
+    "is_archived": false,
+    "encryption_protocol": "RSA256",
+    "presentation": {
+      "i18n": {
+        "en": {
+          "name": "Town elections"
+        }
+      },
+      "contest_encryption_policy": "multiple-contests"
+    }
+  },
+  "election": {
+    "id": "7b1c0000-0000-4000-8000-000000000003",
+    "tenant_id": "7b1c0000-0000-4000-8000-000000000001",
+    "election_event_id": "7b1c0000-0000-4000-8000-000000000002",
+    "keys_ceremony_id": "7b1c0000-0000-4000-8000-0000000000e1",
+    "presentation": {
+      "i18n": {
+        "en": {
+          "name": "Town hall"
+        }
+      },
+      "decline_to_vote_policy": "enabled",
+      "blank_ballots_policy": "enabled"
+    }
+  },
+  "contests": [
+    {
+      "id": "7b1c0000-0000-4000-8000-0000000000a1",
+      "tenant_id": "7b1c0000-0000-4000-8000-000000000001",
+      "election_event_id": "7b1c0000-0000-4000-8000-000000000002",
+      "election_id": "7b1c0000-0000-4000-8000-000000000003",
+      "min_votes": 0,
+      "max_votes": 1,
+      "winning_candidates_num": 1,
+      "counting_algorithm": "plurality-at-large",
+      "is_encrypted": true,
+      "presentation": {
+        "i18n": {
+          "en": {
+            "name": "Mayor"
+          }
+        },
+        "blank_vote_policy": "allowed",
+        "invalid_vote_policy": "allowed",
+        "under_vote_policy": "allowed",
+        "over_vote_policy": "allowed"
+      }
+    },
+    {
+      "id": "7b1c0000-0000-4000-8000-0000000000c1",
+      "tenant_id": "7b1c0000-0000-4000-8000-000000000001",
+      "election_event_id": "7b1c0000-0000-4000-8000-000000000002",
+      "election_id": "7b1c0000-0000-4000-8000-000000000003",
+      "min_votes": 0,
+      "max_votes": 1,
+      "winning_candidates_num": 1,
+      "counting_algorithm": "plurality-at-large",
+      "is_encrypted": true,
+      "presentation": {
+        "i18n": {
+          "en": {
+            "name": "Council"
+          }
+        },
+        "blank_vote_policy": "allowed",
+        "invalid_vote_policy": "allowed",
+        "under_vote_policy": "allowed",
+        "over_vote_policy": "allowed"
+      }
+    }
+  ],
+  "candidates": [
+    {
+      "id": "7b1c0000-0000-4000-8000-0000000000a2",
+      "tenant_id": "7b1c0000-0000-4000-8000-000000000001",
+      "election_event_id": "7b1c0000-0000-4000-8000-000000000002",
+      "contest_id": "7b1c0000-0000-4000-8000-0000000000a1",
+      "presentation": {
+        "i18n": {
+          "en": {
+            "name": "A"
+          }
+        }
+      }
+    },
+    {
+      "id": "7b1c0000-0000-4000-8000-0000000000a3",
+      "tenant_id": "7b1c0000-0000-4000-8000-000000000001",
+      "election_event_id": "7b1c0000-0000-4000-8000-000000000002",
+      "contest_id": "7b1c0000-0000-4000-8000-0000000000a1",
+      "presentation": {
+        "i18n": {
+          "en": {
+            "name": "B"
+          }
+        }
+      }
+    },
+    {
+      "id": "7b1c0000-0000-4000-8000-0000000000a4",
+      "tenant_id": "7b1c0000-0000-4000-8000-000000000001",
+      "election_event_id": "7b1c0000-0000-4000-8000-000000000002",
+      "contest_id": "7b1c0000-0000-4000-8000-0000000000a1",
+      "presentation": {
+        "i18n": {
+          "en": {
+            "name": "Blank vote"
+          }
+        },
+        "is_explicit_blank": true
+      }
+    },
+    {
+      "id": "7b1c0000-0000-4000-8000-0000000000a5",
+      "tenant_id": "7b1c0000-0000-4000-8000-000000000001",
+      "election_event_id": "7b1c0000-0000-4000-8000-000000000002",
+      "contest_id": "7b1c0000-0000-4000-8000-0000000000a1",
+      "presentation": {
+        "i18n": {
+          "en": {
+            "name": "Invalid vote"
+          }
+        },
+        "is_explicit_invalid": true
+      }
+    },
+    {
+      "id": "7b1c0000-0000-4000-8000-0000000000c2",
+      "tenant_id": "7b1c0000-0000-4000-8000-000000000001",
+      "election_event_id": "7b1c0000-0000-4000-8000-000000000002",
+      "contest_id": "7b1c0000-0000-4000-8000-0000000000c1",
+      "presentation": {
+        "i18n": {
+          "en": {
+            "name": "X"
+          }
+        }
+      }
+    },
+    {
+      "id": "7b1c0000-0000-4000-8000-0000000000c3",
+      "tenant_id": "7b1c0000-0000-4000-8000-000000000001",
+      "election_event_id": "7b1c0000-0000-4000-8000-000000000002",
+      "contest_id": "7b1c0000-0000-4000-8000-0000000000c1",
+      "presentation": {
+        "i18n": {
+          "en": {
+            "name": "Y"
+          }
+        }
+      }
+    }
+  ]
+}

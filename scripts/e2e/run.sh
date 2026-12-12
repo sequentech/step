@@ -5,6 +5,7 @@
 # Run the backend E2E journeys on a fresh, isolated compose stack.
 #
 #   scripts/e2e/run.sh [--suite journeys|robot|all] [--keep] [--skip-images] [--skip-build] [--build-only] [-k PATTERN]
+#   scripts/e2e/run.sh --suite battery ARGS...   runs scripts/e2e/run-battery.sh ARGS
 #
 #   --keep          leave the stack running (tear it down with --down)
 #   --down          remove the explicitly named STEP_E2E_PROJECT and its volumes
@@ -23,7 +24,8 @@
 #   STEP_E2E_BIN_DIR       binaries (default .cache/backend-e2e/bin)
 #   STEP_E2E_IMAGES        space-separated service images to build (default: all the
 #                          stack needs; "harvest" is the image the binaries build in)
-#   STEP_E2E_COMPOSE_OVERLAY optional existing Compose file, applied last
+#   STEP_E2E_COMPOSE_OVERLAY optional existing Compose files, separated by ":",
+#                          applied last, in order
 #   STEP_E2E_BUILD_CACHE   registry repository for image layer caches (needs a
 #                          buildx builder that exports caches, e.g. docker-container);
 #                          tags are <image>-<scope>
@@ -65,6 +67,19 @@ fi
 INSTRUMENTED=(harvest messaging-webhooks windmill beat b4v6 trustee1 trustee2)
 
 original_args=("$@")
+# The configuration battery has its own runner; every other argument goes to it.
+battery_args=() battery_suite=false
+for ((index = 0; index < $#; index++)); do
+    if [[ ${original_args[index]} == --suite && ${original_args[index + 1]:-} == battery ]]; then
+        battery_suite=true
+        index=$((index + 1))
+        continue
+    fi
+    battery_args+=("${original_args[index]}")
+done
+if $battery_suite; then
+    exec "$ROOT/scripts/e2e/run-battery.sh" ${battery_args[@]+"${battery_args[@]}"}
+fi
 keep=false images=true build=true build_only=false down_only=false bootstrap_only=false pattern=()
 suite=journeys
 while (($#)); do
@@ -78,7 +93,7 @@ while (($#)); do
         --suite)
             case "${2:-}" in
                 journeys|robot|all) suite=$2; shift ;;
-                *) echo '--suite requires journeys, robot or all' >&2; exit 2 ;;
+                *) echo '--suite requires journeys, robot, all or battery' >&2; exit 2 ;;
             esac ;;
         -k)
             [[ $# -ge 2 && -n "$2" ]] || { echo '-k requires a pattern' >&2; exit 2; }
@@ -94,12 +109,18 @@ if [[ "$suite" == robot && ${#pattern[@]} -gt 0 ]]; then
 fi
 
 # Resolve caller-relative overrides before builds, ownership checks or cleanup.
+overlays=()
 if [[ -n "${STEP_E2E_COMPOSE_OVERLAY:-}" ]]; then
-    [[ -f "$STEP_E2E_COMPOSE_OVERLAY" && -r "$STEP_E2E_COMPOSE_OVERLAY" ]] || {
-        echo 'STEP_E2E_COMPOSE_OVERLAY must name an existing readable file' >&2
-        exit 2
-    }
-    export STEP_E2E_COMPOSE_OVERLAY="$(cd -- "$(dirname -- "$STEP_E2E_COMPOSE_OVERLAY")" && pwd)/$(basename -- "$STEP_E2E_COMPOSE_OVERLAY")"
+    IFS=: read -r -a named <<< "$STEP_E2E_COMPOSE_OVERLAY"
+    for overlay in "${named[@]}"; do
+        [[ -f "$overlay" && -r "$overlay" ]] || {
+            echo 'STEP_E2E_COMPOSE_OVERLAY must name existing readable files, separated by ":"' >&2
+            exit 2
+        }
+        overlays+=("$(cd -- "$(dirname -- "$overlay")" && pwd)/$(basename -- "$overlay")")
+    done
+    STEP_E2E_COMPOSE_OVERLAY=$(IFS=:; echo "${overlays[*]}")
+    export STEP_E2E_COMPOSE_OVERLAY
 fi
 
 if $coverage && $keep; then
@@ -161,7 +182,7 @@ EOF
 files=(-f "$DEVCONTAINER/docker-compose.yml" -f "$DEVCONTAINER/docker-compose-ci.yml")
 [[ "${STEP_E2E_PORTS:-}" == 1 ]] && files+=(-f "$DEVCONTAINER/docker-compose-ci-ports.yml")
 $coverage && files+=(-f "$DEVCONTAINER/docker-compose-ci-coverage.yml")
-[[ -n "${STEP_E2E_COMPOSE_OVERLAY:-}" ]] && files+=(-f "$STEP_E2E_COMPOSE_OVERLAY")
+for overlay in ${overlays[@]+"${overlays[@]}"}; do files+=(-f "$overlay"); done
 compose() {
     $DOCKER compose --project-name "$PROJECT" \
         --env-file "$DEVCONTAINER/.env.development" --env-file "$OUTPUT/compose.env" \

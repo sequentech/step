@@ -3,7 +3,6 @@
 """Robot keywords for a council election in the isolated backend stack."""
 
 import json
-import shutil
 import uuid
 
 from robot.api import logger
@@ -114,15 +113,25 @@ class PluralityElection:
 
     def _completed(self, table, identifier, description, timeout):
         query = f"query ($id: uuid!) {{ rows: {table}(where: {{id: {{_eq: $id}}}}) {{ execution_status }} }}"
+        last_status = None
 
         def finished():
+            nonlocal last_status
             (row,) = self.admin.query(query, {"id": identifier})["rows"]
             status = row["execution_status"]
+            if last_status != status:
+                logger.info(f"{description} reached {status}.")
+                last_status = status
             if status in ("FAILED", "CANCELLED"):
                 raise AssertionError(f"{description} ended in {status}")
             return status == "SUCCESS"
 
-        self.client.wait_until(description, finished, timeout=timeout, interval=3)
+        try:
+            self.client.wait_until(description, finished, timeout=timeout, interval=3)
+        except TimeoutError as error:
+            raise AssertionError(
+                f"{error}. Last observed status was {last_status!r}."
+            ) from error
 
     @keyword("two trustees complete the automatic key ceremony")
     def generate_keys(self):
@@ -193,7 +202,11 @@ class PluralityElection:
         receipts = set()
         for voter, choices in zip(self.voters, ballots):
             token = self.portal.login(voter.username)
-            (file,) = self.portal.status(token)["get_ballot_files_urls"]["files"]
+            files = self.portal.status(token)["get_ballot_files_urls"]["files"]
+            self._equal(
+                len(files), 1, f"Published ballot styles for voter {len(receipts) + 1}"
+            )
+            (file,) = files
             style, _ = self.portal.ballot_style(file)
             ballot = self.portal.encrypt(style, {self.contest: choices.split(",")})
             receipt, errors = self.portal.cast(token, ballot)
@@ -305,4 +318,4 @@ class PluralityElection:
     @keyword("remove the local voter fixture and CLI session")
     def cleanup(self):
         if hasattr(self, "cli"):
-            shutil.rmtree(self.cli.directory)
+            self.cli.close()

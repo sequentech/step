@@ -517,7 +517,7 @@ class BackendJourneys(unittest.TestCase):
     def test_2_import_election_event(self):
         """Importing an event creates its elections, contests, areas, board and electoral log."""
         self.requires("journey 1")
-        document = fixtures.election_event(ENV["VOTING_PORTAL_URL"], self.tag)
+        document = fixtures.journeys_event(ENV["VOTING_PORTAL_URL"], self.tag)
         self.state.document = document
         started = datetime.now(timezone.utc)
         event_id = self.import_event(document, "event")
@@ -891,7 +891,7 @@ class BackendJourneys(unittest.TestCase):
     def test_5b_publish_event_with_translations(self):
         """An event whose presentation keeps the fixture's translations publishes too."""
         self.requires("journey 2")
-        document = fixtures.election_event(ENV["VOTING_PORTAL_URL"], f"{self.tag}-i18n")
+        document = fixtures.journeys_event(ENV["VOTING_PORTAL_URL"], f"{self.tag}-i18n")
         event_id = self.import_event(document, "translated-event")
         publication_id = StepCli.last_id(
             self.step("publish", "--election-event-id", event_id)
@@ -1688,7 +1688,7 @@ class BackendJourneys(unittest.TestCase):
     def test_a_combined_contest_weighted_voting(self):
         """Native combined ballots pass admission, weight batches and Velvet counting."""
         self.requires("journey 4")
-        document = fixtures.election_event(
+        document = fixtures.journeys_event(
             ENV["VOTING_PORTAL_URL"], self.tag + "-combined"
         )
         document["election_event"]["presentation"].update(
@@ -1862,7 +1862,7 @@ class BackendJourneys(unittest.TestCase):
 
     def test_b_manual_key_ceremony_and_tally(self):
         """Each trustee proves local custody before publication and a manual tally."""
-        document = fixtures.election_event(
+        document = fixtures.journeys_event(
             ENV["VOTING_PORTAL_URL"], self.tag + "-manual"
         )
         document["election_event"]["presentation"].update(
@@ -2479,7 +2479,7 @@ class BackendJourneys(unittest.TestCase):
 
     def test_c_trustee_graphql_board_api(self):
         """The public API scopes board discovery and acknowledges authorized halts."""
-        document = fixtures.election_event(
+        document = fixtures.journeys_event(
             ENV["VOTING_PORTAL_URL"], self.tag + "-graphql-halt"
         )
         document["election_event"]["presentation"].update(
@@ -3279,7 +3279,7 @@ class BackendJourneys(unittest.TestCase):
             "the runners' registrations of sealed keys", sealed_trustees, timeout=180
         )
 
-        document = fixtures.election_event(
+        document = fixtures.journeys_event(
             ENV["VOTING_PORTAL_URL"], self.tag + "-sealed"
         )
         document["election_event"]["presentation"].update(

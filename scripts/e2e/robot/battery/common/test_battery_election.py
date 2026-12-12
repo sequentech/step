@@ -1,0 +1,220 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Offline tests of the OVCS adapters under the shared battery keywords and journeys clients.
+
+python3 -m unittest scripts.e2e.robot.battery.common.test_battery_election
+"""
+
+import csv
+import importlib
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from scripts.e2e.journeys import fixtures
+
+SYNTHETIC_ENV = {
+    "SUPER_ADMIN_TENANT_ID": "tenant",
+    "HASURA_ENDPOINT": "http://hasura.invalid/v1/graphql",
+    "KEYCLOAK_URL": "http://keycloak.invalid",
+    "AWS_S3_PRIVATE_URI": "http://minio.invalid",
+    "AWS_S3_PUBLIC_BUCKET": "public",
+    "AWS_S3_JWKS_CERTS_PATH": "certs.json",
+    "ADMIN_USERNAME": "admin",
+    "ADMIN_PASSWORD": "synthetic-admin-password",
+    "API_KEY_CLIENT_SECRET": "synthetic-api-client-secret",
+}
+
+
+def runtime_modules():
+    """client, bootstrap and voting read their endpoints on import; give them synthetic ones."""
+    patcher = mock.patch.dict(os.environ, SYNTHETIC_ENV)
+    patcher.start()
+    from scripts.e2e.journeys import bootstrap, client, voting
+
+    return patcher, client, bootstrap, voting
+
+
+class FixtureFormsTests(unittest.TestCase):
+    def test_the_release_call_builds_the_council_and_area_specs_the_journeys_event(self):
+        council = fixtures.election_event("http://localhost:3000", "t")
+        self.assertEqual([fixtures.display_name(e) for e in council["elections"]], ["City council"])
+        self.assertEqual([a["name"] for a in council["areas"]], [fixtures.AREA_NAME])
+        journeys = fixtures.election_event(
+            "http://localhost:3000", "t", area_specs=(fixtures.AREA["A"],)
+        )
+        self.assertEqual([a["name"] for a in journeys["areas"]], ["E2E area A"])
+        self.assertEqual(
+            journeys["election_event"]["presentation"]["ballot_box_seal_policy"], "do-not-seal"
+        )
+        self.assertEqual(
+            len(fixtures.journeys_event("http://localhost:3000", "t")["areas"]),
+            len(fixtures.AREAS),
+        )
+
+    def test_both_census_forms_write_the_platform_columns(self):
+        with tempfile.TemporaryDirectory() as directory:
+            council = Path(directory) / "council.csv"
+            names = fixtures.write_census(council, "t", 2, "council-t")
+            journeys = Path(directory) / "journeys.csv"
+            voters = fixtures.census("t", {"B": 1})
+            self.assertIsNone(fixtures.write_census(journeys, voters, {"B": "main"}))
+            with council.open() as one, journeys.open() as two:
+                council_rows, journeys_rows = list(csv.DictReader(one)), list(csv.DictReader(two))
+        self.assertEqual(names, ["e2e-t-a1", "e2e-t-a2"])
+        self.assertEqual({r["area_name"] for r in council_rows}, {fixtures.AREA_NAME})
+        self.assertEqual(
+            [(r["username"], r["area_name"], r["authorized-election-ids"]) for r in journeys_rows],
+            [("e2e-t-b1", "E2E area B", "main")],
+        )
+        with self.assertRaises(TypeError):
+            fixtures.write_census(journeys, voters, {"B": "main"}, "extra")
+
+
+class StoredBallotTests(unittest.TestCase):
+    def setUp(self):
+        from scripts.e2e.robot.battery.common import BatteryElection as module
+
+        self.module = module
+
+    def test_only_accepted_ballots_and_the_id_source_is_named(self):
+        votes = [
+            {"election_id": "e1", "area_id": "a", "ballot_id": "box-id", "status": "valid"},
+            {"election_id": "e1", "area_id": "a", "ballot_id": None, "status": "pending"},
+            {"election_id": "e2", "area_id": "a", "ballot_id": None, "status": "valid"},
+            {"election_id": "e2", "area_id": "a", "ballot_id": None, "status": "valid"},
+        ]
+        rows = self.module.stored_rows(3, votes, ["receipt-1", "receipt-2"])
+        self.assertEqual(
+            [(r["ballot_id"], r["ballot_id_source"], r["election_id"], r["voter"]) for r in rows],
+            [("box-id", "box", "e1", 3), ("receipt-2", "receipt", "e2", 3), (None, "hidden", "e2", 3)],
+        )
+        self.assertTrue(all("voting_channel" not in row for row in rows))
+
+    def test_the_channel_check_compares_stored_voters_with_the_statistics(self):
+        library = self.module.BatteryElection()
+        library.elections = [{"id": "e1"}]
+        stored = [{"voter": 1, "election_id": "e1"}, {"voter": 1, "election_id": "e1"},
+                  {"voter": 2, "election_id": "e1"}]  # fmt: skip
+        library.ballot_box_ballots = lambda election: stored
+        library.voters_by_channel = lambda election: {"ONLINE": 2}
+        library.check_stored_channels("ONLINE")
+        library.voters_by_channel = lambda election: {"ONLINE": 1, "KIOSK": 1}
+        with self.assertRaisesRegex(AssertionError, "Voters per voting channel"):
+            library.check_stored_channels("ONLINE")
+        library.ballot_box_ballots = lambda election: []
+        with self.assertRaisesRegex(AssertionError, "no stored ballot"):
+            library.check_stored_channels("ONLINE")
+
+
+class SealWaitTests(unittest.TestCase):
+    def setUp(self):
+        self.patcher, self.client, _, _ = runtime_modules()
+        self.addCleanup(self.patcher.stop)
+        from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection
+
+        self.library = BatteryElection()
+        self.library.client = self.client
+        self.library.event = "event"
+        self.library.published_styles = lambda: [{"election_id": "e1", "area_id": "a1"}]
+        self.library.admin = mock.Mock()
+
+    def seals(self, *rows):
+        self.library.admin.query.return_value = {"rows": list(rows)}
+
+    def test_an_event_that_does_not_seal_never_waits(self):
+        self.library.seal_policy = lambda: "do-not-seal"
+        self.library.wait_for_ballot_box_seals()
+        self.library.admin.query.assert_not_called()
+
+    def test_seal_at_close_waits_for_every_published_box_on_the_board(self):
+        self.library.seal_policy = lambda: "seal-at-close"
+        self.seals({"election_id": "e1", "area_id": "a1", "status": "published"})
+        self.library.wait_for_ballot_box_seals(timeout=1)
+        self.seals({"election_id": "e1", "area_id": "a1", "status": "sealed"})
+        with self.assertRaisesRegex(AssertionError, "Last observed seals"):
+            with mock.patch("time.sleep"):
+                self.library.wait_for_ballot_box_seals(timeout=0)
+
+    def test_a_failed_seal_fails_the_case(self):
+        self.library.seal_policy = lambda: "seal-at-close"
+        self.seals({"election_id": "e1", "area_id": "a1", "status": "failed",
+                    "failure_reason": "synthetic"})  # fmt: skip
+        with self.assertRaisesRegex(AssertionError, "seal failed: synthetic"):
+            self.library.wait_for_ballot_box_seals(timeout=1)
+
+
+class RuntimeClientTests(unittest.TestCase):
+    def setUp(self):
+        self.patcher, self.client, self.bootstrap, self.voting = runtime_modules()
+        self.addCleanup(self.patcher.stop)
+
+    def response(self, status, body):
+        return self.client.Response(status, {}, body if isinstance(body, bytes) else json.dumps(body).encode(), "u")
+
+    def test_the_voter_status_names_the_ballots_as_both_releases_do(self):
+        portal = object.__new__(self.voting.Portal)
+        portal.election_event_id = "event"
+        rows = [{"id": "v", "election_id": "e1", "status": "valid"}]
+        with mock.patch.object(self.voting.Hasura, "query", return_value={"cast_votes": rows}):
+            status = portal.status("token")
+        self.assertEqual(status["sequent_backend_cast_vote"], rows)
+        self.assertEqual(status["cast_votes"], rows)
+
+    def test_unpublished_or_unreadable_keys_are_not_yet_published(self):
+        for answer in (self.response(404, b"missing"), self.response(200, b"<html>")):
+            with mock.patch.object(self.bootstrap, "http_get", return_value=answer):
+                self.assertEqual(self.bootstrap.published_kids(), set())
+        with mock.patch.object(self.bootstrap, "http_get", return_value=self.response(503, b"")):
+            self.assertEqual(self.bootstrap.realm_signing_kids(), set())
+        keys = {"keys": [{"kid": "k1", "use": "sig"}, {"kid": "k2", "use": "enc"}]}
+        with mock.patch.object(self.bootstrap, "http_get", return_value=self.response(200, keys)):
+            self.assertEqual(self.bootstrap.realm_signing_kids(), {"k1"})
+
+    def test_the_administrator_is_enrolled_only_when_not_set_up(self):
+        not_set_up = self.client.PasswordGrantError(
+            "api-key-client", "admin",
+            {"error": "invalid_grant", "error_description": "Account is not fully set up"},
+        )  # fmt: skip
+        with mock.patch.object(self.bootstrap, "admin_token", return_value="token"), \
+                mock.patch.object(self.bootstrap, "enroll_mfa") as enroll:  # fmt: skip
+            self.assertFalse(self.bootstrap.enroll_admin_mfa(mock.Mock()))
+        enroll.assert_not_called()
+        with mock.patch.object(self.bootstrap, "admin_token", side_effect=not_set_up), \
+                mock.patch.object(self.bootstrap, "enroll_mfa", return_value=True) as enroll:  # fmt: skip
+            self.assertTrue(self.bootstrap.enroll_admin_mfa(mock.Mock()))
+        enroll.assert_called_once()
+        wrong = self.client.PasswordGrantError("api-key-client", "admin", {"error": "invalid_grant"})
+        with mock.patch.object(self.bootstrap, "admin_token", side_effect=wrong):
+            with self.assertRaises(self.client.PasswordGrantError):
+                self.bootstrap.enroll_admin_mfa(mock.Mock())
+
+    def test_a_hasura_that_rejects_tenant_tokens_asks_run_sh_for_a_restart(self):
+        self.assertEqual(self.bootstrap.HASURA_RESTART_NEEDED, 3)
+        steps = dict(
+            tenant_row=mock.DEFAULT, realm_signing_kids=mock.DEFAULT, published_kids=mock.DEFAULT,
+            configure_api_client=mock.DEFAULT, configure_runner_clients=mock.DEFAULT,
+            set_admin_password=mock.DEFAULT, enroll_admin_mfa=mock.DEFAULT,
+            hasura_accepts_admin_token=mock.DEFAULT, Keycloak=mock.DEFAULT,
+        )  # fmt: skip
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(self.bootstrap, "OUTPUT", Path(directory)), \
+                mock.patch.multiple(self.bootstrap, **steps) as mocked, \
+                mock.patch.object(self.bootstrap, "wait_until",
+                                  side_effect=[{"id": "t"}, {"k"}, True, TimeoutError("rejected")]):  # fmt: skip
+            mocked["enroll_admin_mfa"].return_value = False
+            self.assertEqual(self.bootstrap.main(), 3)
+
+
+class ReloadSafetyTests(unittest.TestCase):
+    def test_the_battery_keywords_import_without_a_stack(self):
+        module = importlib.import_module("scripts.e2e.robot.battery.common.BatteryElection")
+        self.assertTrue(hasattr(module.BatteryElection, "stored_ballots"))
+        self.assertTrue(hasattr(module.BatteryElection, "voters_by_channel"))
+
+
+if __name__ == "__main__":
+    unittest.main()

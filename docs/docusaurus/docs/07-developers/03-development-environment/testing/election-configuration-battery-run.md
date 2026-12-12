@@ -1,0 +1,152 @@
+---
+title: Running the election configuration battery
+---
+
+<!-- SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io> -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+
+The configuration battery runs OVCS elections with many configurations and checks what voters,
+services and tallies actually do. The [test plan](./election-configuration-batteries.md) explains what
+counts as a test. The [field index](./election-configuration-fields.md) is the list every run is
+measured against.
+
+## Read one case first
+
+In `portal/cast-dialogs.robot`, PC-05 gives a voter two seats to fill. The voter picks Alice
+and leaves one seat unfilled. The portal permits that choice without an extra confirmation.
+The voter reviews the selection, challenges one encrypted ballot and casts a fresh ballot.
+The opening must identify Alice, only one ballot may reach the box and the tally must give
+Alice one vote, Bob zero and Carol zero.
+
+```sh
+scripts/e2e/run-battery.sh --lanes browser --nightly --paths portal/cast-dialogs.robot --test 'PC-05 *'
+```
+
+Four families change five properties at a time. Each row gives the expected outcome before the
+test runs. The seeded cases change additional settings while keeping that expectation fixed.
+
+| Family | Properties that vary together | What the test checks |
+| --- | --- | --- |
+| Access | Revote limit, online channel, grace period, voting end, initialization report | Whether voting may open or a new ballot can replace an earlier one |
+| Ballot | Blank vote, invalid vote, whole blank ballot, decline to vote, encryption layout | Refusal or acceptance, decoded choices and tally |
+| Review | Selection limit, unfilled seats, confirmation, audit control, candidate order | Visible controls, review, opening and fresh cast |
+| Tally | Area hierarchy, area weight, algorithm, sheet approval, paper or postal channel | Area totals, transfers and winner |
+
+Read the coverage report alongside a green run. It separates observed behaviour from settings
+whose only public contract is storage and from objects checked through their children.
+The four instant-runoff examples with approved sheets record current behaviour while the
+expected rule is unsettled. They cannot establish that a particular policy is correct.
+
+## Lanes
+
+Every Robot case carries exactly one lane tag and one `layer:` tag.
+
+| Lane | Tag | Needs | What runs |
+| --- | --- | --- | --- |
+| core | `lane-core` | The native tools listed in `scripts/e2e/robot/battery/common/core-tools.txt` | OVCS crates (`sequent-core`, `velvet`) without services |
+| plurality | none (`scripts/e2e/robot/plurality.robot`) | The backend E2E stack | The five-ballot plurality election |
+| stack | `lane-stack` | The backend E2E stack | Import, key ceremony, publication, casts and tally through `step-cli`, Hasura and harvest |
+| browser | `lane-browser` | The stack and `.devcontainer/docker-compose-robot-portal.yml` | The OVCS voting and admin portals in headless Chromium |
+
+`scripts/e2e/run-battery.sh` (also `scripts/e2e/run.sh --suite battery`) builds what the selected
+lanes need and runs them in order. The core lane needs no services. The other lanes share one stack
+that `scripts/e2e/run.sh --keep --bootstrap-only` starts in a Compose project of the run's own, under
+its project lock, and that `scripts/e2e/run.sh --down` removes. A run never touches a developer stack
+or another run's project.
+
+## First start
+
+1. Build the native tools of the core lane once: `STEP_E2E_BINARIES=battery scripts/e2e/build.sh`.
+   It builds only the examples and binaries in `core-tools.txt` into `.cache/backend-e2e/bin`.
+2. Check the suites without Docker: `scripts/e2e/run-battery.sh --dry-run-only`. It runs Robot's
+   dry run per lane, `check_harness.py` and a coverage report, and fails when the selection picks
+   no case.
+3. Run the core lane: `scripts/e2e/run-battery.sh --lanes core --skip-build`.
+4. Read `coverage/coverage.md` and each lane's `robot/<lane>/log.html` under the output directory
+   the runner prints at the start (`.cache/backend-e2e/<project>` by default).
+
+A stack run needs free space for Docker's data and the results: below `STEP_E2E_MIN_FREE_GB`
+(20 GB by default) the run stops before the stack starts and before each lane.
+
+## Run it
+
+```bash
+# Every lane; the browser lane runs only the cases tagged pr
+scripts/e2e/run-battery.sh
+
+# All browser cases compatible with a stack without a credential issuer
+scripts/e2e/run-battery.sh --lanes browser --nightly
+
+# The signed-ballot and paper-grid stories use a disposable test issuer
+STEP_E2E_CREDENTIAL_ISSUER=test scripts/e2e/run-battery.sh --lanes browser --nightly --paths portal/voter-options.robot
+
+# One family of the stack lane
+scripts/e2e/run-battery.sh --lanes stack --paths tally
+
+# The plurality election with 1,000 registered voters, as CI runs it; five of them cast
+STEP_ROBOT_ELECTORATE=1000 scripts/e2e/run-battery.sh --lanes plurality
+```
+
+`--paths event,tally` limits the core, stack and browser lanes to those battery directories; an
+entry may also name one suite file, such as `portal/ballot-layout.robot`. `--include TAG`,
+`--exclude TAG` and `--test NAME` narrow every lane. A selection that picks no case fails, in the
+dry run and after the run. `--skip-images` and `--skip-build` reuse what an earlier run built.
+`--build-only` builds and stops. `--keep` leaves the stack running; remove it with
+`STEP_E2E_PROJECT=<name> scripts/e2e/run-battery.sh --down`.
+
+`STEP_E2E_IMAGE_TAG` tags the two portal images: `local` by default, any name, or `tree` for the
+HEAD commit plus a digest of uncommitted changes, so two worktrees never share a portal image.
+`STEP_E2E_BATTERY_COVERAGE=strict` makes the coverage gate fail the run.
+
+Hasura reads the signing keys from `certs.json` in MinIO. `AWS_S3_JWKS_CACHE_POLICY` in
+`.devcontainer/.env.development` is `max-age=1`, so the published key set expires from the cache after one second. An exported value wins over the file.
+
+### Seeded backgrounds
+
+Two suites draw a background of settings from a seed: `ballot/ballot-backgrounds.robot` (tag
+`family:ballot-background`) and the stack case in `tally/background_stack.robot`. The runner takes
+the seed from `--seed N`, else `STEP_ROBOT_BACKGROUND_SEED`, else 1, and writes it with the replay
+commands to `background-seed.json` in the output directory.
+
+The public checks require only STEP. Two CI shards (`stack-tally` and `browser-portal-voter`)
+enable a test credential issuer using mutual TLS. The stack generates test keys for this run.
+An optional, separate Robot case in `scripts/e2e/robot/telephone/` also needs the pinned Beyond
+`ivr-cli` and a dedicated Valkey store. Its simulated calls stay outside public CI and the coverage totals.
+
+## Continuous integration
+
+`.github/workflows/robot-election.yml` runs on pull requests that touch the stack, the packages or
+the harness, and on manual dispatch. **The pull request run is the complete run**: every core,
+plurality and stack case and every browser combination, with strict coverage.
+
+| Job | What it does |
+| --- | --- |
+| `plan` | Reads the shard plan `scripts/e2e/battery-shards.json` and writes the matrix and the expected shards |
+| `checks` | The harness unit tests, the planning tests, the preflight and a dry run |
+| `build` | Builds the native tools, the binaries and the images once and uploads them |
+| `battery` | One job per shard, each with its own stack from the build job's images and binaries |
+| `coverage` | Checks the expected reports and strict coverage across the shards, including when a dependency fails |
+
+The shard plan is the only list of shards: the matrix, the coverage job's expected shards and
+`check_harness.py` all read it. `check_harness.py` fails unless every lane-tagged case runs in
+exactly one shard and every shard selects a case.
+
+| Shard | Lane | Paths |
+| --- | --- | --- |
+| `core` | core | whole battery |
+| `plurality` | plurality | `plurality.robot`, 1,000 registered voters |
+| `stack-access`, `stack-ballot`, `stack-election`, `stack-event`, `stack-tally` | stack | the family directory |
+| `browser-admin`, `browser-event` | browser | the family directory |
+| `browser-portal-layout` | browser | `portal/ballot-layout.robot` |
+| `browser-portal-voter` | browser | the other `portal/` suites |
+
+The coverage job runs `coverage.py --strict --require-integration --require-lanes core,stack,browser`.
+It fails when a planned shard sent no report, when the shards together ran no case, or when the
+plurality shard did not record 1,000 voters. A dispatch may name lanes, paths and filters; it then
+runs only the matching shards, and coverage only reports.
+
+Only image pulls are retried, with five attempts and a jitter seeded by the shard name. Robot runs,
+cases and coverage are never retried, and no shard continues after an error. Each shard uploads
+`robot-election-shard-<name>` with its Robot output, the service states and the seed; the coverage
+job uploads `robot-election-coverage`. A report that might contain a secret or a token is withheld,
+and only a summary of the refusal is uploaded.

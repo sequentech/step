@@ -1,10 +1,18 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""Synthetic election event and census for the journeys.
+"""Synthetic election events and censuses for the journeys and the Robot lanes.
 
-The event starts from the exported fixture that `step-cli load` imports, so it
+Every event starts from the exported fixture that `step-cli load` imports, so it
 carries a real event realm; voters log in with username and password.
+
+`election_event(url, tag)` is the Robot lanes' council event: one election
+"City council", one contest "Council seats" electing one of Alice, Bob and
+Carol, one area "Council district". `write_census(path, tag, count,
+external_id)` writes its census and returns the usernames.
+
+`journeys_event` (or `election_event(..., area_specs=...)`) is the journeys'
+event, and `write_census(path, voters, authorization)` its census:
 
 - The main election has areas A and B, each with its own contest, allows one
   revote and has no grace period. Its voters are authorized by the election's
@@ -25,6 +33,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 TEMPLATE = ROOT / "packages/voting-load/fixtures/election.json"
+
+AREA_NAME = "Council district"
 
 # num_allowed_revotes counts every vote: a first vote and one revote.
 MAIN_ALLOWED_VOTES = 2
@@ -48,7 +58,7 @@ AREAS = (
 AREA = {area.key: area for area in AREAS}
 
 
-def _name(item, name):
+def set_name(item, name):
     """Set the display name in every language; entities keep names in presentation."""
     presentation = item.get("presentation") or {}
     i18n = presentation.setdefault("i18n", {})
@@ -60,14 +70,78 @@ def _name(item, name):
     item["presentation"] = presentation
 
 
+_name = set_name
+
+
 def display_name(item):
-    """Read the English display name the way `_name` wrote it."""
+    """Read the English display name the way `set_name` wrote it."""
     return (
         ((item.get("presentation") or {}).get("i18n") or {}).get("en", {}).get("name")
     )
 
 
-def election_event(voting_portal_url, tag, *, area_specs=AREAS):
+def _prepare(document, items, voting_portal_url):
+    """The simplifications `step-cli load prepare` applies to this fixture.
+
+    The exported template references assets and authenticators of its source event.
+    """
+    for item in items:
+        item["annotations"] = {}
+        for key in list(item):
+            if key.endswith("_document_id"):
+                item[key] = None
+    realm = document["keycloak_event_realm"]
+    for config in realm.get("authenticatorConfig") or []:
+        if "matchAttributes" in config["config"]:
+            config["config"]["matchAttributes"] = "username"
+    for messages in (realm.get("localizationTexts") or {}).values():
+        messages["loginCustomCss"] = ""
+    origin = voting_portal_url.rstrip("/")
+    (portal,) = [c for c in realm["clients"] if c["clientId"] == "voting-portal"]
+    portal.update(
+        rootUrl=origin,
+        baseUrl=origin,
+        redirectUris=[f"{origin}/*"],
+        webOrigins=[origin],
+    )
+    return document
+
+
+def council_event(voting_portal_url, tag):
+    """The Robot lanes' one-contest council election; every other setting is the fixture's."""
+    document = json.loads(TEMPLATE.read_text())
+    event = document["election_event"]
+    (election,) = document["elections"]
+    (contest,) = document["contests"]
+    (area,) = document["areas"]
+    set_name(event, f"Council election {tag}")
+    set_name(election, "City council")
+    set_name(contest, "Council seats")
+    area["name"] = AREA_NAME
+    election["external_id"] = f"council-{tag}"
+    election["presentation"].update(
+        grace_period_policy="no-grace-period", grace_period_secs=0
+    )
+    candidate_template = document["candidates"][0]
+    candidates = []
+    for name in ("Alice", "Bob", "Carol"):
+        candidate = copy.deepcopy(candidate_template)
+        candidate["id"] = str(uuid.uuid4())
+        candidate["contest_id"] = contest["id"]
+        set_name(candidate, name)
+        candidates.append(candidate)
+    document["candidates"] = candidates
+    return _prepare(document, (event, election, contest, *candidates), voting_portal_url)
+
+
+def election_event(voting_portal_url, tag, *, area_specs=None):
+    """The council event, or with `area_specs` the journeys' event (`journeys_event`)."""
+    if area_specs is None:
+        return council_event(voting_portal_url, tag)
+    return journeys_event(voting_portal_url, tag, area_specs=area_specs)
+
+
+def journeys_event(voting_portal_url, tag, *, area_specs=AREAS):
     """Return the import document for a fresh event, with the fixture's translations."""
     area_specs = tuple(area_specs)
     event = json.loads(TEMPLATE.read_text())
@@ -138,28 +212,11 @@ def election_event(voting_portal_url, tag, *, area_specs=AREAS):
         area_contests=links,
     )
 
-    # The same simplifications `step-cli load prepare` applies to this fixture.
-    for item in [event["election_event"], *event["elections"], *contests, *candidates]:
-        item["annotations"] = {}
-        for key in list(item):
-            if key.endswith("_document_id"):
-                item[key] = None
-    realm = event["keycloak_event_realm"]
-    for config in realm.get("authenticatorConfig") or []:
-        if "matchAttributes" in config["config"]:
-            config["config"]["matchAttributes"] = "username"
-    for messages in (realm.get("localizationTexts") or {}).values():
-        messages["loginCustomCss"] = ""
-    origin = voting_portal_url.rstrip("/")
-    for client in realm["clients"]:
-        if client["clientId"] == "voting-portal":
-            client.update(
-                rootUrl=origin,
-                baseUrl=origin,
-                redirectUris=[f"{origin}/*"],
-                webOrigins=[origin],
-            )
-    return event
+    return _prepare(
+        event,
+        [event["election_event"], *event["elections"], *contests, *candidates],
+        voting_portal_url,
+    )
 
 
 def dangling_contest_link(document):
@@ -188,11 +245,37 @@ def census(tag, counts):
     ]
 
 
-def write_census(path, voters, authorization, *, weights=None):
+def write_census(path, voters, authorization, election_external_id=None, *, weights=None):
     """Write the voter CSV `step-cli step import-voters` takes.
 
-    `authorization` maps an area key to its `authorized-election-ids` value.
+    Journeys form: `voters` from `census`, `authorization` mapping an area key to its
+    `authorized-election-ids` value. Council form, as the Robot lanes call it:
+    `write_census(path, tag, count, election_external_id)` enrolls `count` voters of
+    the council district, authorized for `election_external_id` (several ids joined
+    by "|"), and returns their usernames.
     """
+    if isinstance(voters, str):
+        tag, count = voters, int(authorization)
+        usernames = [f"e2e-{tag}-a{i}" for i in range(1, count + 1)]
+        _write_rows(
+            path,
+            [(name, AREA_NAME, election_external_id) for name in usernames],
+            None,
+        )
+        return usernames
+    if election_external_id is not None:
+        raise TypeError("The journeys census takes an authorization map only")
+    _write_rows(
+        path,
+        [
+            (voter.username, AREA[voter.area].name, authorization[voter.area])
+            for voter in voters
+        ],
+        None if weights is None else [weights[voter.username] for voter in voters],
+    )
+
+
+def _write_rows(path, rows, weights):
     with Path(path).open("w", newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(
@@ -206,15 +289,15 @@ def write_census(path, voters, authorization, *, weights=None):
             ]
             + (["vote-weight"] if weights is not None else [])
         )
-        for voter in voters:
+        for index, (username, area_name, authorized) in enumerate(rows):
             writer.writerow(
                 [
-                    voter.username,
-                    AREA[voter.area].name,
-                    f"{voter.username}@example.invalid",
+                    username,
+                    area_name,
+                    f"{username}@example.invalid",
                     "true",
-                    voter.username,
-                    authorization[voter.area],
+                    username,
+                    authorized,
                 ]
-                + ([weights[voter.username]] if weights is not None else [])
+                + ([weights[index]] if weights is not None else [])
             )

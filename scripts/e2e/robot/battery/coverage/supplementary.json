@@ -1,0 +1,237 @@
+[
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A packed challenge ballot verifies and keeps its ballot ID",
+    "reason": "Checks the release challenge-ballot verifier against its own opening; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A per-contest challenge ballot verifies and keeps its ballot ID",
+    "reason": "Checks the release challenge-ballot verifier against its own opening; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A packed challenge ballot with a changed plaintext does not verify",
+    "reason": "Checks the release challenge-ballot verifier against its own opening; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A packed challenge ballot with changed randomness does not verify",
+    "reason": "Checks the release challenge-ballot verifier against its own opening; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A per-contest challenge ballot with a changed plaintext does not verify",
+    "reason": "Checks the release challenge-ballot verifier against its own opening; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A per-contest challenge ballot with changed randomness does not verify",
+    "reason": "Checks the release challenge-ballot verifier against its own opening; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "Another trustee key does not decrypt a packed challenge ballot",
+    "reason": "Checks the release challenge-ballot verifier against its own opening; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "Another trustee key does not decrypt a per-contest challenge ballot",
+    "reason": "Checks the release challenge-ballot verifier against its own opening; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A packed challenge ballot with a ciphertext component swapped does not verify",
+    "reason": "Checks the OVCS challenge-ballot verifier against a ballot whose Naor-Yung ciphertext or proof was changed; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A packed challenge ballot with its second Naor-Yung ciphertext swapped does not verify",
+    "reason": "Checks the OVCS challenge-ballot verifier against a ballot whose Naor-Yung ciphertext or proof was changed; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A packed challenge ballot with its proof commitments swapped does not verify",
+    "reason": "Checks the OVCS challenge-ballot verifier against a ballot whose Naor-Yung ciphertext or proof was changed; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A per-contest challenge ballot with a ciphertext component swapped does not verify",
+    "reason": "Checks the OVCS challenge-ballot verifier against a ballot whose Naor-Yung ciphertext or proof was changed; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A per-contest challenge ballot with its second Naor-Yung ciphertext swapped does not verify",
+    "reason": "Checks the OVCS challenge-ballot verifier against a ballot whose Naor-Yung ciphertext or proof was changed; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A per-contest challenge ballot with its proof commitments swapped does not verify",
+    "reason": "Checks the OVCS challenge-ballot verifier against a ballot whose Naor-Yung ciphertext or proof was changed; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/ballot-stack.robot",
+    "case": "Per-contest encryption with decline enabled: the tally counts Alice 1 and one blank vote",
+    "reason": "Fourth corner of contest encryption by decline on the stack; the evidence names the other three, which already cover each level."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/packed-codec.robot",
+    "case": "Cast confirmation on or off leaves the release packed plaintext of Ada's same selection unchanged",
+    "reason": "Shows a presentation setting leaves the packed plaintext unchanged; the setting's own rows are verified by the cases that observe what it does."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/packed-codec.robot",
+    "case": "Candidate order alphabetical or custom leaves the release packed plaintext of Ada's same selection unchanged",
+    "reason": "Shows a presentation setting leaves the packed plaintext unchanged; the setting's own rows are verified by the cases that observe what it does."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/election/contest_publication.robot",
+    "case": "The release ballot style gives a contest without presentation permissive policies and write-ins",
+    "reason": "Publishes a contest with no presentation at all, a fixture shape rather than a level of one field."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/election/contest_selection_rules.robot",
+    "case": "A malformed selection file is reported as a runner failure, not as a parse error",
+    "reason": "Checks the harness itself: a malformed selection file must fail the runner, not pass as a parse error."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/election/election_publication.robot",
+    "case": "The release ballot style gives an election without presentation the release defaults",
+    "reason": "Publishes an election with no presentation at all, a fixture shape rather than a level of one field."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/event/event-settings-from-newer-versions.robot",
+    "case": "The stored event keeps a setting OVCS does not know and the published ballot leaves it out",
+    "reason": "Keeps a setting from a newer version, which is outside this release's field index."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/event/settings-refused-at-import.robot",
+    "case": "The unchanged event file imports and its election is found by the case's external id",
+    "reason": "Matched control of the import refusals: the unchanged file imports, so each refusal is caused by its one changed setting."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R04 At most 1, unfilled allowed, no confirmation, audit in help, custom order: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R06 At most 1, unfilled allowed, confirmation on, audit beside cast, custom order: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R07 At most 1, unfilled allowed, confirmation on, audit in help, alphabetical: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R08 At most 1, unfilled allowed, confirmation on, audit in help, custom order: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R10 At most 1, confirm unfilled, no confirmation, audit beside cast, custom order: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R11 At most 1, confirm unfilled, no confirmation, audit in help, alphabetical: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R12 At most 1, confirm unfilled, no confirmation, audit in help, custom order: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R13 At most 1, confirm unfilled, confirmation on, audit beside cast, alphabetical: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R14 At most 1, confirm unfilled, confirmation on, audit beside cast, custom order: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R15 At most 1, confirm unfilled, confirmation on, audit in help, alphabetical: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R16 At most 1, confirm unfilled, confirmation on, audit in help, custom order: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R18 At most 2, unfilled allowed, no confirmation, audit beside cast, custom order: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R19 At most 2, unfilled allowed, no confirmation, audit in help, alphabetical: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R20 At most 2, unfilled allowed, no confirmation, audit in help, custom order: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R21 At most 2, unfilled allowed, confirmation on, audit beside cast, alphabetical: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R22 At most 2, unfilled allowed, confirmation on, audit beside cast, custom order: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R23 At most 2, unfilled allowed, confirmation on, audit in help, alphabetical: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R24 At most 2, unfilled allowed, confirmation on, audit in help, custom order: Alice alone is not flagged",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R26 At most 2, confirm unfilled, no confirmation, audit beside cast, custom order: Alice alone is flagged as under-voted",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R27 At most 2, confirm unfilled, no confirmation, audit in help, alphabetical: Alice alone is flagged as under-voted",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R28 At most 2, confirm unfilled, no confirmation, audit in help, custom order: Alice alone is flagged as under-voted",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R29 At most 2, confirm unfilled, confirmation on, audit beside cast, alphabetical: Alice alone is flagged as under-voted",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R30 At most 2, confirm unfilled, confirmation on, audit beside cast, custom order: Alice alone is flagged as under-voted",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R31 At most 2, confirm unfilled, confirmation on, audit in help, alphabetical: Alice alone is flagged as under-voted",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
+    "case": "R32 At most 2, confirm unfilled, confirmation on, audit in help, custom order: Alice alone is flagged as under-voted",
+    "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  }
+]

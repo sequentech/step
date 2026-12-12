@@ -18,8 +18,10 @@
 # STEP_E2E_CARGO_HOME     registry/git cache: a volume name or an absolute host
 #                         path (default volume step-e2e-cargo-home)
 # STEP_E2E_BINARIES       all (default), debug (windmill, beat, harvest,
-#                         messaging-webhooks, step-cli) or release (trustee, b4v6);
-#                         CI builds the two sets on separate runners
+#                         messaging-webhooks, step-cli), release (trustee, b4v6)
+#                         or battery (the configuration battery's native tools
+#                         listed in scripts/e2e/robot/battery/common/core-tools.txt,
+#                         dev profile); CI builds the sets on separate runners
 # CARGO_BUILD_JOBS        parallel rustc jobs (default: all cores)
 set -euo pipefail
 
@@ -27,8 +29,12 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 IMAGE=${STEP_E2E_RUNTIME_IMAGE:-step-backend-e2e-cargo-packages:local}
 COVERAGE=${STEP_E2E_COVERAGE:-0}
 BINARIES=${STEP_E2E_BINARIES:-all}
-case "$BINARIES" in all | debug | release) ;; *) echo 'STEP_E2E_BINARIES must be all, debug or release' >&2; exit 2 ;; esac
+case "$BINARIES" in all | debug | release | battery) ;; *) echo 'STEP_E2E_BINARIES must be all, debug, release or battery' >&2; exit 2 ;; esac
 [[ "$COVERAGE" == [01] ]] || { echo 'STEP_E2E_COVERAGE must be 0 or 1' >&2; exit 2; }
+if [[ "$BINARIES" == battery && "$COVERAGE" == 1 ]]; then
+    echo 'The battery tools are not instrumented; build them with STEP_E2E_COVERAGE=0' >&2
+    exit 2
+fi
 default_bin=$ROOT/.cache/backend-e2e/bin
 [[ "$COVERAGE" == 1 ]] && default_bin+=-coverage
 BIN_DIR=${STEP_E2E_BIN_DIR:-$default_bin}
@@ -96,6 +102,29 @@ $DOCKER run --rm \
             printf "%s\n" "$stamp" > "$CARGO_TARGET_DIR/.wrapper"
         fi
         build() { echo "::group::cargo build $*"; cargo build --locked "$@"; echo "::endgroup::"; }
+        if [[ "$STEP_E2E_BINARIES" == battery ]]; then
+            # One line per package: <package> <features or -> <name>[,<name>...];
+            # bin:<name> is a binary of the package, any other name an example.
+            while read -r package features names; do
+                [[ -z "$package" || "$package" == \#* ]] && continue
+                flags=(-p "$package")
+                [[ "$features" == - ]] || flags+=(--features "$features")
+                IFS=, read -r -a listed <<< "$names"
+                for name in "${listed[@]}"; do
+                    if [[ "$name" == bin:* ]]; then flags+=(--bin "${name#bin:}"); else flags+=(--example "$name"); fi
+                done
+                build "${flags[@]}"
+                for name in "${listed[@]}"; do
+                    if [[ "$name" == bin:* ]]; then
+                        install -m 0755 "$CARGO_TARGET_DIR/debug/${name#bin:}" "/out/${name#bin:}"
+                    else
+                        install -m 0755 "$CARGO_TARGET_DIR/debug/examples/$name" "/out/$name"
+                    fi
+                done
+            done < /workspaces/step/scripts/e2e/robot/battery/common/core-tools.txt
+            chown "$OUT_UID:$OUT_GID" /out/*
+            exit 0
+        fi
         if [[ "$STEP_E2E_BINARIES" != release ]]; then
             # One Cargo call: separate package selections unify features
             # differently and recompile the crates the four share.

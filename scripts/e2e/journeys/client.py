@@ -4,6 +4,7 @@
 """Standard-library clients for the public interfaces the journeys drive."""
 
 import base64
+import errno
 import hashlib
 import html.parser
 import http.cookiejar
@@ -11,15 +12,15 @@ import json
 import os
 import re
 import secrets
-import shutil
 import subprocess
-import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
+
+from . import diagnostics, scratch
 
 ROOT = Path(__file__).resolve().parents[3]
 ENV = os.environ
@@ -28,7 +29,8 @@ TENANT_REALM = f"tenant-{TENANT_ID}"
 HASURA_URL = ENV["HASURA_ENDPOINT"]
 KEYCLOAK_URL = ENV["KEYCLOAK_URL"].rstrip("/")
 S3_URL = ENV["AWS_S3_PRIVATE_URI"].rstrip("/")
-B4_URL = ENV["B4_URL"].rstrip("/")
+# Only the journeys read the B4 board; the battery and plurality lanes never need it.
+B4_URL = ENV.get("B4_URL", "").rstrip("/")
 OUTPUT = Path(ENV.get("STEP_E2E_OUTPUT_DIR", "/tmp/step-e2e"))
 
 
@@ -207,6 +209,15 @@ class LoginError(AssertionError):
     pass
 
 
+class PasswordGrantError(LoginError):
+    def __init__(self, client_id, username, body):
+        self.code = body.get("error")
+        self.description = body.get("error_description")
+        super().__init__(
+            f"{client_id} password grant for {username}: {self.code} ({self.description})"
+        )
+
+
 class Keycloak:
     """Keycloak's OIDC endpoints and its admin REST API (master realm admin)."""
 
@@ -230,7 +241,7 @@ class Keycloak:
         response = Http().post(self.token_url(realm), form=form)
         body = response.json()
         if response.status != 200:
-            raise LoginError(f"{client_id} password grant for {username}: {body}")
+            raise PasswordGrantError(client_id, username, body)
         return body
 
     def admin_token(self):
@@ -368,21 +379,40 @@ class StepCliError(AssertionError):
     pass
 
 
+NO_SPACE = "No space left on device"
+
+
 class StepCli:
-    """step-cli with a private, writable copy (it keeps its session beside the binary)."""
+    """step-cli in a private directory: it keeps its session beside the path it was started from,
+    so each session runs a hard link of the one binary."""
 
     def __init__(self, source=None):
         source = Path(
             source
             or Path(ENV.get("STEP_E2E_BIN_DIR", "/opt/step-e2e/bin")) / "step-cli"
         )
-        self.directory = Path(tempfile.mkdtemp(prefix="step-cli-"))
-        self.binary = self.directory / "step-cli"
-        shutil.copy2(source, self.binary)
+        self.directory = None
+        try:
+            self.directory = scratch.private_directory("step-cli-")
+            self.binary = scratch.link_executable(source, self.directory)
+        except OSError as error:
+            scratch.remove(self.directory)
+            if error.errno != errno.ENOSPC:
+                raise
+            raise StepCliError(
+                f"No space for a step-cli session: {scratch.space_report()}"
+            ) from error
         self.log = OUTPUT / "step-cli.log"
 
+    def close(self):
+        scratch.remove(self.directory)
+
     def run(self, *args, check=True, timeout=900):
-        """Run a command. Legacy commands report failures only as `Error!` lines."""
+        """Run a command. Legacy commands report failures only as `Error!` lines.
+
+        The output is redacted once, before step-cli.log is written; the log, the failure
+        messages and the returned output all use that redacted form.
+        """
         started = time.monotonic()
         process = subprocess.run(
             [str(self.binary), *args],
@@ -393,20 +423,28 @@ class StepCli:
             timeout=timeout,
             check=False,
         )
-        output = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", process.stdout)
+        output = diagnostics.redact(
+            re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", process.stdout)
+        )
         with self.log.open("a") as log:
             secret_flags = {"--keycloak-password", "--keycloak-client-secret"}
             printable = [
-                "<redacted>" if index and args[index - 1] in secret_flags else arg[:200]
+                "<redacted>"
+                if index and args[index - 1] in secret_flags
+                else diagnostics.redact(arg)[:200]
                 for index, arg in enumerate(args)
             ]
             log.write(
                 f"$ step-cli {' '.join(printable)}  # exit {process.returncode}, {time.monotonic() - started:.1f}s\n{output}\n"
             )
         failed = process.returncode != 0 or re.search(r"^Error!", output, re.MULTILINE)
+        if failed and NO_SPACE in output:
+            raise StepCliError(
+                f"step-cli {args[:2]} found no space left on the device: {scratch.space_report()}"
+            )
         if check and failed:
             raise StepCliError(
-                f"step-cli {args[:2]} failed (exit {process.returncode}):\n{output[-2000:]}"
+                f"step-cli {args[:2]} failed (exit {process.returncode}):\n{diagnostics.summary(output)}"
             )
         return process.returncode, output
 
@@ -420,5 +458,7 @@ class StepCli:
             r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", output
         )
         if not ids:
-            raise StepCliError(f"No ID in step-cli output:\n{output[-1000:]}")
+            raise StepCliError(
+                f"No ID in step-cli output:\n{diagnostics.summary(output)}"
+            )
         return ids[-1]
