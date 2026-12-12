@@ -60,7 +60,7 @@ export function adminPermissions(stepPackages) {
   }
 }
 
-/** `vrf` is the ballot box's VRF (lib/vrf.mjs `readVrf`) on a ballots/v2 stack: Tracking ID v3. */
+/** `vrf` is the ballot box's VRF (lib/vrf.mjs `readVrf`) on the ballots/v3 log: Tracking ID v3. */
 export function createStandIn({ live, sidecar, origin, stepPackages, electionId, version, voterOrigin, adminOrigin, verifierOrigin, tamper, dishonest, dishonestBox, splitView, vrf, log }) {
   const schemaFile = path.join(stepPackages, "admin-portal/graphql.schema.json");
   const schema = new Schema(JSON.parse(fs.readFileSync(schemaFile, "utf8")));

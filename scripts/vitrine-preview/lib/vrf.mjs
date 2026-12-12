@@ -17,6 +17,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { ALG_COSIGNATURE, COSIG_CTX, NOTE_TYPE, SIG_BYTES, cosignatureMessage, verify } from "./mldsa.mjs";
 
 export const VRF_DST = "VITRINE-V01-CS01-with-BLS12381G2_XMD:SHA-256_SSWU_RO_";
 export const VRF_SCHEME = "bls12-381";
@@ -166,63 +167,54 @@ export function readVrf(bls, file, policyKey) {
 
 // -- head0 --------------------------------------------------------------------------------
 
-/** The message head0's log-time cosignature signs. */
-export const headCosignatureMessage = (origin, size, root, time) =>
-  Buffer.from(`cosignature/v1\ntime ${BigInt(time)}\n${origin}\n${BigInt(size)}\n${Buffer.from(root).toString("base64")}\n`, "utf8");
-
-/** A note verifier key `name+hexid+base64(type || key)`. */
+/** A note verifier key `name+hexid+base64(type || key)`; `type` is 0x06 or
+ * 0xff (Vitrine's note type T, whose name follows in the key bytes). */
 function parseVkey(vkey) {
   // The base64 may itself hold `+`: only the first two are separators.
   const [name, id, ...rest] = String(vkey).split("+");
   const raw = Buffer.from(rest.join("+"), "base64");
-  return { name, id: Buffer.from(id ?? "", "hex"), type: raw[0], key: raw.subarray(1) };
+  if (raw[0] === ALG_COSIGNATURE) return { name, id: Buffer.from(id ?? "", "hex"), type: ALG_COSIGNATURE, key: raw.subarray(1) };
+  if (raw.subarray(0, NOTE_TYPE.length).equals(NOTE_TYPE)) return { name, id: Buffer.from(id ?? "", "hex"), type: 0xff, key: raw.subarray(NOTE_TYPE.length) };
+  return { name, id: Buffer.from(id ?? "", "hex"), type: raw[0], key: Buffer.alloc(0) };
 }
 
-const SPKI_ED25519_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
-function ed25519Verify(raw, message, signature) {
-  try {
-    const key = crypto.createPublicKey({ key: Buffer.concat([SPKI_ED25519_PREFIX, raw]), format: "der", type: "spki" });
-    return crypto.verify(null, message, key, signature);
-  } catch {
-    return false;
-  }
-}
+/** A checkpoint note at most this long is read as head0 (as Step's MAX_HEAD0_BYTES). */
+export const MAX_HEAD0_BYTES = 64 << 10;
+const COSIG_LINE = 4 + 8 + SIG_BYTES;
 
-/** head0 from a checkpoint note of the log `{origin, vkey, logTime}`: the log's
- * signature and its dated log-time cosignature must verify. Returns
- * `{size, root, time, sig, logSig}` (bigints and Buffers: `sig` the 64-byte
- * log-time cosignature, `logSig` the log's own 64-byte signature of the
- * checkpoint body), or undefined. */
+/** head0 from a checkpoint note of the log `{origin, vkey}` (`vkey` the
+ * policy's `0x06` log key, named by the origin), as Step's `parse_head0`:
+ * the log's own dated cosignature line must verify and the checkpoint has no
+ * extension lines. Returns `{size, root, time, note}` (bigints and a Buffer;
+ * `note` the checkpoint reduced to that one line, what the box answers and the
+ * device keeps), or undefined. */
 export function head0FromNote(note, log) {
   try {
     const text = String(note);
+    if (Buffer.byteLength(text, "utf8") > MAX_HEAD0_BYTES) return undefined;
     const split = text.indexOf("\n\n");
     if (split < 0) return undefined;
     const body = text.slice(0, split + 1);
     const lines = body.split("\n");
+    if (lines.length !== 4) return undefined;
     const [origin, sizeText, rootText] = lines;
     if (origin !== log.origin || !/^(0|[1-9][0-9]*)$/.test(sizeText ?? "")) return undefined;
     const root = Buffer.from(rootText ?? "", "base64");
     if (root.length !== 32 || root.toString("base64") !== rootText) return undefined;
     const size = BigInt(sizeText);
     const signer = parseVkey(log.vkey);
-    const timer = parseVkey(log.logTime);
-    let logSig;
-    let head;
+    if (signer.type !== ALG_COSIGNATURE || signer.name !== origin) return undefined;
     for (const line of text.slice(split + 2).split("\n")) {
       if (!line.startsWith("— ")) continue;
       const [name, b64] = line.slice(2).split(" ");
       const sig = Buffer.from(b64 ?? "", "base64");
-      if (signer.type === 0x01 && name === signer.name && sig.length === 68 && sig.subarray(0, 4).equals(signer.id)) {
-        if (!logSig && ed25519Verify(signer.key, Buffer.from(body, "utf8"), sig.subarray(4))) logSig = Buffer.from(sig.subarray(4));
-      } else if (timer.type === 0x04 && name === timer.name && sig.length === 76 && sig.subarray(0, 4).equals(timer.id)) {
-        const time = sig.readBigUInt64BE(4);
-        const cosig = sig.subarray(12);
-        // The cosignature covers the checkpoint's three lines (no extension lines here).
-        if (time > 0n && ed25519Verify(timer.key, headCosignatureMessage(origin, size, root, time), cosig)) head = { size, root, time, sig: Buffer.from(cosig) };
+      if (name !== signer.name || sig.length !== COSIG_LINE || !sig.subarray(0, 4).equals(signer.id)) continue;
+      const time = sig.readBigUInt64BE(4);
+      if (time > 0n && verify(signer.key, cosignatureMessage(origin, time, origin, size, root), COSIG_CTX, sig.subarray(12))) {
+        return { size, root, time, note: `${body}\n${line}\n` };
       }
     }
-    return logSig && head ? { ...head, logSig } : undefined;
+    return undefined;
   } catch {
     return undefined;
   }

@@ -23,7 +23,8 @@ import { fileURLToPath } from "node:url";
 import { createFront, releaseIdentity } from "./lib/front.mjs";
 import { createStandIn } from "./lib/standin.mjs";
 import { Sidecar } from "./lib/sidecar.mjs";
-import { BALLOTS_V2, pickElection, readStack, vrfKeyFile } from "./lib/stack.mjs";
+import { pickElection, readStack, vrfKeyFile } from "./lib/stack.mjs";
+import { loadMlDsa } from "./lib/mldsa.mjs";
 import { loadBls, readVrf } from "./lib/vrf.mjs";
 import { createTamper } from "./lib/tamper.mjs";
 import { createDishonestPortal } from "./lib/dishonest-portal.mjs";
@@ -209,7 +210,7 @@ async function start(c) {
     throw new Error("the Vitrine stack isn't answering at its policy URL; start it with deploy/up.sh");
   });
   const election = pickElection(live, c.election);
-  // A ballots/v2 stack needs the ballot box's VRF: fail here, before anything starts.
+  // The ballot box needs its VRF: fail here, before anything starts.
   await ballotBoxVrf(c, live);
   startRelay(c);
   const sidecar = new Sidecar(live, c.socket);
@@ -256,12 +257,11 @@ async function start(c) {
 
 // -- serve (the one process hosting the stand-in and the fronts) -------------------------
 
-/** The ballot box's VRF on a ballots/v2 stack (Tracking ID v3), else undefined:
+/** The ballot box's VRF (Tracking ID v3 on the ballots/v3 log):
  * noble's BLS12-381 from the Step checkout's packages/node_modules and the
  * secret key from deploy/.state/log/ballots.vrf.key (`VITRINE_VRF_KEY_FILE`
  * overrides), checked against the policy's `vrf` line. */
 async function ballotBoxVrf(c, live) {
-  if (live.ballots.profile !== BALLOTS_V2) return undefined;
   const bls = await loadBls([c.packages]);
   return readVrf(bls, vrfKeyFile(live.stateDir), live.ballots.vrf);
 }
@@ -274,10 +274,10 @@ async function serve() {
   const sidecar = new Sidecar(live, c.socket);
   const release = releaseOf(c);
   const vrf = await ballotBoxVrf(c, live);
-  log(vrf ? `ballot box: Tracking ID v3, VRF key ${vrf.file}` : "ballot box: a ballots/v1 log, Tracking ID v2");
+  log(`ballot box: Tracking ID v3, VRF key ${vrf.file}`);
   const tamper = createTamper({ live, log });
   const dishonest = createDishonestPortal({ log });
-  const dishonestBox = vrf ? createDishonestBox({ log }) : undefined;
+  const dishonestBox = createDishonestBox({ log });
   const splitView = createSplitView({
     vitrineDir: c.vitrine,
     latest: tamper.latest,
@@ -396,6 +396,10 @@ const command = rest[0];
 const c = config(flags);
 
 try {
+  // Vitrine format v2 keys are ML-DSA-44: @noble/post-quantum from the Step checkout.
+  if (["start", "serve", "provision-events", "settings"].includes(command)) {
+    await loadMlDsa([command === "serve" ? JSON.parse(process.env.PREVIEW_CONFIG).packages : c.packages]);
+  }
   if (command === "start") await start(c);
   else if (command === "stop") await stop(c);
   else if (command === "status") await status(c);

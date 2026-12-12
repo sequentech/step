@@ -16,10 +16,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 const read = (file) => fs.readFileSync(file, "utf8");
 
-export const BALLOTS_V1 = "vitrine/election/ballots/v1";
-/** v43: Tracking ID v3; the policy seals the ballot box's VRF key (`vrf <log> bls12-381 <base64>`). */
-export const BALLOTS_V2 = "vitrine/election/ballots/v2";
-const BALLOTS_PROFILES = [BALLOTS_V1, BALLOTS_V2];
+/** Vitrine format v2: Tracking ID v3; the policy seals the ballot box's VRF
+ * key (`vrf <log> bls12-381 <base64>`) and each log's `0x06` key (no log-time lines). */
+export const BALLOTS_V3 = "vitrine/election/ballots/v3";
+export const POLICY_HEADER = "vitrine/policy/v2";
 
 /** The 48-byte VRF key the policy's `vrf` line gives a log, if any. */
 export function vrfKeyOf(lines, log) {
@@ -80,7 +80,9 @@ export function quietStart(lines) {
 /** A policy's lines, by keyword. */
 export function policyLines(policy) {
   const lines = new Map();
-  for (const line of noteText(policy).split("\n").slice(1)) {
+  const [header, ...rest] = noteText(policy).split("\n");
+  if (header !== POLICY_HEADER) throw new Error(`the policy is ${JSON.stringify(header)}, not ${POLICY_HEADER} (Vitrine format v2)`);
+  for (const line of rest) {
     if (line === "") continue;
     const [key, ...rest] = line.split(" ");
     if (!lines.has(key)) lines.set(key, []);
@@ -124,13 +126,12 @@ export function readStack(vitrineDir) {
       ack: ack && ack.policy_id === id ? ack.ack : undefined,
       enrolment: fs.existsSync(enrolmentFile) ? read(enrolmentFile) : undefined,
       profile: (lines.get("profile") ?? []).find(([log]) => log === name)?.[1],
-      logTime: (lines.get("log-time") ?? []).find(([log]) => log === name)?.[1],
       vrf: vrfKeyOf(lines, name),
     };
   }
-  const ballots = Object.values(logs).find((l) => BALLOTS_PROFILES.includes(l.profile));
+  const ballots = Object.values(logs).find((l) => l.profile === BALLOTS_V3);
   const events = Object.values(logs).find((l) => l.profile === "vitrine/election/events/v1");
-  if (!ballots || !events) throw new Error("the policy has no election ballots and events logs");
+  if (!ballots || !events) throw new Error(`the policy has no ${BALLOTS_V3} and events logs`);
 
   const boothDir = path.join(state, "booth");
   const booth = readToml(read(path.join(boothDir, "config.toml")));
@@ -147,8 +148,7 @@ export function readStack(vitrineDir) {
   const electionIds = params.get(`${ballots.name} election-ids`) ?? [];
   if (!eventId || electionIds.length === 0) throw new Error("the ballots log has no event-id or election-ids");
 
-  if (ballots.profile === BALLOTS_V2 && !ballots.vrf) throw new Error("the ballots log is ballots/v2 but the policy has no vrf line for it");
-  if (ballots.profile === BALLOTS_V2 && !ballots.logTime) throw new Error("the ballots log is ballots/v2 but the policy has no log-time line for it");
+  if (!ballots.vrf) throw new Error("the ballots log is ballots/v3 but the policy has no vrf line for it");
 
   return {
     stateDir: state,

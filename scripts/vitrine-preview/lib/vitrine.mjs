@@ -9,17 +9,15 @@
 
 import crypto from "node:crypto";
 
-const PKCS8_ED25519_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
-const SIG_ED25519 = 0x01;
+import { ALG_COSIGNATURE, COSIG_CTX, NOTE_CTX, NOTE_TYPE, SEED_BYTES, cosignatureMessage, keyFromSeed } from "./mldsa.mjs";
 
-export const ELECTION_TAG = "vitrine/election/ballots/v1";
-/** v43: the `received` entry also holds the commitment c, head0 and the VRF proof. */
-export const ELECTION_TAG_V2 = "vitrine/election/ballots/v2";
-export const ELECTION_TAGS = [ELECTION_TAG, ELECTION_TAG_V2];
-export const isElectionTag = (tag) => ELECTION_TAGS.includes(tag);
+/** Format v2 has one ballots profile: the `received` entry holds the
+ * commitment c, head0's size, root and time, and the VRF proof. */
+export const ELECTION_TAG = "vitrine/election/ballots/v3";
+export const isElectionTag = (tag) => tag === ELECTION_TAG;
 export const EVENTS_TAG = "vitrine/election/events/v1";
 export const CONFIG_TYPE = "vitrine/config/v1";
-export const CHAIN_TYPE = "vitrine/receipt-chain/v1";
+export const CHAIN_TYPE = "vitrine/receipt-chain/v2";
 export const TLOG_PROOF = "c2sp.org/tlog-proof@v1\n";
 export const PROMISE = "vitrine/promise/v1\n";
 export const PORTAL_PACKAGE = "sequent/voting-portal";
@@ -35,7 +33,12 @@ export const leafHash = (entry) => sha256(Buffer.of(0), entry);
 
 // -- Notes ---------------------------------------------------------------------
 
-/** A note signer from a `PRIVATE+KEY+<name>+<id>+<base64>` key file. */
+const keyHash = (name, type, publicKey) => sha256(Buffer.from(`${name}\n`), type, publicKey).subarray(0, 4);
+
+/** A note signer from a `PRIVATE+KEY+<name>+<id>+<base64(type || seed)>`
+ * ML-DSA-44 key file, of Vitrine's note type T or `0x06` (a log's key). It
+ * signs notes with type T (a `0x06` key with its note twin) and, as a log,
+ * cosigns its own checkpoints with `0x06` (`cosign`). */
 export function noteSigner(keyText) {
   // The base64 may itself hold `+`: only the first four are separators.
   const parts = keyText.trim().split("+");
@@ -43,27 +46,35 @@ export function noteSigner(keyText) {
     throw new Error("not a note signing key");
   }
   const [, , name, idHex] = parts;
-  const data = parts.slice(4).join("+");
-  const raw = Buffer.from(data, "base64");
-  if (raw.length !== 33 || raw[0] !== SIG_ED25519) throw new Error("not an Ed25519 note key");
-  const privateKey = crypto.createPrivateKey({
-    key: Buffer.concat([PKCS8_ED25519_PREFIX, raw.subarray(1)]),
-    format: "der",
-    type: "pkcs8",
-  });
-  const spki = crypto.createPublicKey(privateKey).export({ format: "der", type: "spki" });
-  const publicKey = spki.subarray(spki.length - 32);
-  const keyId = sha256(Buffer.from(`${name}\n`), Buffer.of(SIG_ED25519), publicKey).subarray(0, 4);
-  if (keyId.toString("hex") !== idHex.toLowerCase()) throw new Error("the key ID doesn't match the key");
-  const vkey = `${name}+${idHex}+${Buffer.concat([Buffer.of(SIG_ED25519), publicKey]).toString("base64")}`;
+  const raw = Buffer.from(parts.slice(4).join("+"), "base64");
+  let type;
+  if (raw.length === NOTE_TYPE.length + SEED_BYTES && raw.subarray(0, NOTE_TYPE.length).equals(NOTE_TYPE)) type = NOTE_TYPE;
+  else if (raw.length === 1 + SEED_BYTES && raw[0] === ALG_COSIGNATURE) type = Buffer.of(ALG_COSIGNATURE);
+  else throw new Error("not an ML-DSA-44 key (type 0x06 or Vitrine's note type)");
+  const key = keyFromSeed(raw.subarray(type.length));
+  if (keyHash(name, type, key.publicKey).toString("hex") !== idHex.toLowerCase()) throw new Error("the key ID doesn't match the key");
+  const noteId = keyHash(name, NOTE_TYPE, key.publicKey);
+  const cosigId = keyHash(name, Buffer.of(ALG_COSIGNATURE), key.publicKey);
+  const vkeyOf = (t, id) => `${name}+${id.toString("hex")}+${Buffer.concat([t, key.publicKey]).toString("base64")}`;
   return {
     name,
-    vkey,
+    /** The note-type vkey. */
+    vkey: vkeyOf(NOTE_TYPE, noteId),
+    /** The `0x06` vkey (a log's policy key). */
+    cosignerVkey: vkeyOf(Buffer.of(ALG_COSIGNATURE), cosigId),
     /** `text` (ending in a newline) as a signed note. */
     sign(text) {
       if (!text.endsWith("\n")) throw new Error("a note's text ends with a newline");
-      const sig = crypto.sign(null, Buffer.from(text, "utf8"), privateKey);
-      return `${text}\n— ${name} ${Buffer.concat([keyId, sig]).toString("base64")}\n`;
+      const sig = key.sign(Buffer.from(text, "utf8"), NOTE_CTX);
+      return `${text}\n— ${name} ${Buffer.concat([noteId, sig]).toString("base64")}\n`;
+    },
+    /** A checkpoint of the log `name` signed with its dated `0x06` line. */
+    cosign(size, root, time) {
+      const text = `${name}\n${BigInt(size)}\n${Buffer.from(root).toString("base64")}\n`;
+      const ts = Buffer.alloc(8);
+      ts.writeBigUInt64BE(BigInt(time));
+      const sig = key.sign(cosignatureMessage(name, time, name, size, root), COSIG_CTX);
+      return `${text}\n— ${name} ${Buffer.concat([cosigId, ts, sig]).toString("base64")}\n`;
     },
   };
 }
@@ -122,14 +133,12 @@ const u64be = (n) => {
 
 export const STAGES = ["received", "cast", "audited"];
 
-/** A `vitrine/election/ballots/v1` entry, as Step's ballot box encodes it: one
- * stage of a ballot, named by its Tracking ID digest (`ballotId`, in hex).
- * With `version: 2`, a `vitrine/election/ballots/v2` entry (v43 plan, section
- * 3.5 and CONTRACT-CHANGES 07:19): a `received` entry carries `tail` (suite,
- * commit c, head0's size, root, time and log-time cosignature, the VRF proof,
- * and the log's own signature of head0 as field 12); `cast` and `audited`
- * carry the eight tail fields empty. */
-export function electionEntry({ eventId, electionId, stage, ballotId, acceptedAt, version = 1, tail }) {
+/** A `vitrine/election/ballots/v3` entry, as Step's ballot box encodes it
+ * (electoral-log src/vitrine/entry.rs): one stage of a ballot, named by its
+ * Tracking ID (`ballotId`, in hex). A `received` entry carries `tail` (suite,
+ * commit c, head0's size, root and time, and the VRF proof: 11 fields);
+ * `cast` and `audited` carry those six fields empty. */
+export function electionEntry({ eventId, electionId, stage, ballotId, acceptedAt, tail }) {
   if (!STAGES.includes(stage)) throw new Error(`unknown stage ${JSON.stringify(stage)}`);
   const ballot = Buffer.from(ballotId, "hex");
   if (ballot.length !== 32 || ballot.toString("hex") !== ballotId.toLowerCase()) {
@@ -142,28 +151,24 @@ export function electionEntry({ eventId, electionId, stage, ballotId, acceptedAt
     ballot,
     u64be(acceptedAt),
   ];
-  if (version === 1) return encodeEntry(ELECTION_TAG, head);
-  if (version !== 2) throw new Error(`unknown ballots profile version ${version}`);
   if (stage !== "received") {
     if (tail) throw new Error(`a ${stage} entry has no tail`);
-    return encodeEntry(ELECTION_TAG_V2, [...head, ...Array.from({ length: 8 }, () => Buffer.alloc(0))]);
+    return encodeEntry(ELECTION_TAG, [...head, ...Array.from({ length: 6 }, () => Buffer.alloc(0))]);
   }
-  if (!tail) throw new Error("a received ballots/v2 entry needs its tail");
+  if (!tail) throw new Error("a received entry needs its tail");
   const bytes = (b, n, what) => {
     const out = Buffer.from(b);
     if (out.length !== n) throw new Error(`${what} has ${n} bytes`);
     return out;
   };
-  return encodeEntry(ELECTION_TAG_V2, [
+  return encodeEntry(ELECTION_TAG, [
     ...head,
     u64be(tail.suite),
     bytes(tail.commit, 32, "commit"),
     u64be(tail.headSize),
     bytes(tail.headRoot, 32, "head_root"),
     u64be(tail.headTime),
-    bytes(tail.headSig, 64, "head_sig"),
     bytes(tail.vrfProof, 96, "vrf_proof"),
-    bytes(tail.headLogSig, 64, "head_log_sig"),
   ]);
 }
 

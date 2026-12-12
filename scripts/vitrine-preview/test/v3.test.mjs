@@ -13,11 +13,14 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createBallotBox } from "../lib/ballot-box.mjs";
 import { createBallotBox as createSigner, formatTrackingId, hashableBallotBytes, shortTrackingId, signCastStatement } from "../lib/receipts.mjs";
-import { ELECTION_TAG_V2, decodeEntry, electionEntry, leafHash } from "../lib/vitrine.mjs";
+import { ELECTION_TAG, decodeEntry, electionEntry, leafHash, noteSigner } from "../lib/vitrine.mjs";
+import { ALG_COSIGNATURE, NOTE_TYPE, keyFromSeed } from "../lib/mldsa.mjs";
 import { quietStart, vrfKeyOf } from "../lib/stack.mjs";
-import { commitV3, commitV3Input, createVrf, vrfKeyPath, head0FromNote, headCosignatureMessage, loadBls, shortLength, trackingIdV3, vrfOutput } from "../lib/vrf.mjs";
+import { commitV3, commitV3Input, createVrf, vrfKeyPath, head0FromNote, loadBls, nobleCandidates, shortLength, trackingIdV3, vrfOutput } from "../lib/vrf.mjs";
 
 const V = JSON.parse(readFileSync(new URL("./vectors-v43.json", import.meta.url), "utf8"));
+/** Vitrine format v2's ballots/v3 contract entries (same inputs as the v43 vectors), as Step vendors them. */
+const CONTRACT = JSON.parse(readFileSync(new URL("../../../packages/electoral-log/tests/vitrine-vectors/election-ballots-v3/contract.json", import.meta.url), "utf8"));
 const hex = (s) => Buffer.from(s, "hex");
 
 let bls;
@@ -72,74 +75,90 @@ test("the VRF proof reproduces the vectors with the DST", needsBls, () => {
   assert.equal(other.verify(c, hex(V.proof_hex)), V.wrong_key_verifies);
 });
 
-test("the received and cast ballots/v2 entries reproduce the vectors", () => {
-  const common = { eventId: V.inputs.event_id, electionId: V.inputs.election_id, ballotId: V.id_hex, version: 2 };
+test("the received and cast ballots/v3 entries reproduce Vitrine's contract vectors", () => {
+  const common = { eventId: V.inputs.event_id, electionId: V.inputs.election_id, ballotId: V.id_hex };
   const tail = {
     suite: 1,
     commit: hex(V.commit_hex),
     headSize: BigInt(V.inputs.head_size),
     headRoot: hex(V.inputs.head_root_hex),
     headTime: BigInt(V.inputs.head_time),
-    headSig: hex(V.head_sig_hex),
     vrfProof: hex(V.proof_hex),
-    headLogSig: hex(V.head_log_sig_hex),
   };
   const received = electionEntry({ ...common, stage: "received", acceptedAt: 1793001705, tail });
-  assert.equal(received.toString("hex"), V.received_entry_hex);
-  assert.equal(leafHash(received).toString("hex"), V.received_leaf_hex);
+  assert.equal(received.toString("base64"), CONTRACT.entries[0]);
   const cast = electionEntry({ ...common, stage: "cast", acceptedAt: 1793001710 });
-  assert.equal(cast.toString("hex"), V.cast_entry_hex);
-  assert.equal(leafHash(cast).toString("hex"), V.cast_leaf_hex);
-  assert.equal(decodeEntry(received).tag, ELECTION_TAG_V2);
+  assert.equal(cast.toString("base64"), CONTRACT.entries[1]);
+  assert.equal(decodeEntry(received).tag, ELECTION_TAG);
+  assert.equal(decodeEntry(received).fields.length, 11);
   assert.throws(() => electionEntry({ ...common, stage: "received", acceptedAt: 1 }));
   assert.throws(() => electionEntry({ ...common, stage: "audited", acceptedAt: 1, tail }));
-});
-
-test("head0's log signature and log-time cosignature match the vectors", () => {
-  const logKey = crypto.createPublicKey({ key: Buffer.concat([hex("302a300506032b6570032100"), hex(V.inputs.log_vkey_raw_hex)]), format: "der", type: "spki" });
-  assert.equal(crypto.verify(null, Buffer.from(V.head_body), logKey, hex(V.head_log_sig_hex)), true);
-  const msg = headCosignatureMessage(V.inputs.origin, 1234n, hex(V.inputs.head_root_hex), 1793001700n);
-  assert.equal(msg.toString("utf8"), V.head_cosignature_message);
-  const key = crypto.createPublicKey({ key: Buffer.concat([hex("302a300506032b6570032100"), hex(V.inputs.log_time_vkey_raw_hex)]), format: "der", type: "spki" });
-  assert.equal(crypto.verify(null, msg, key, hex(V.head_sig_hex)), true);
 });
 
 // -- A log that signs checkpoints ----------------------------------------------------------
 
 const ORIGIN = "example.org/ballots";
-
-function noteKey(type) {
-  const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
-  const raw = publicKey.export({ format: "der", type: "spki" }).subarray(12);
-  const id = crypto.createHash("sha256").update(Buffer.concat([Buffer.from(`${ORIGIN}\n`), Buffer.of(type), raw])).digest().subarray(0, 4);
-  return { privateKey, id, raw, vkey: `${ORIGIN}+${id.toString("hex")}+${Buffer.concat([Buffer.of(type), raw]).toString("base64")}` };
+const keyId = (name, type, pk) => crypto.createHash("sha256").update(Buffer.concat([Buffer.from(`${name}\n`), type, pk])).digest().subarray(0, 4);
+/** A `PRIVATE+KEY` file of an ML-DSA-44 key from its seed, of type 0x06 (a log's) or T. */
+function privateKey(name, seed, type = Buffer.of(ALG_COSIGNATURE)) {
+  const pk = keyFromSeed(seed).publicKey;
+  return `PRIVATE+KEY+${name}+${keyId(name, type, pk).toString("hex")}+${Buffer.concat([type, seed]).toString("base64")}`;
 }
-const logKey = noteKey(0x01);
-const logTimeKey = noteKey(0x04);
-const LOG = { origin: ORIGIN, vkey: logKey.vkey, logTime: logTimeKey.vkey };
+const logKey = noteSigner(privateKey(ORIGIN, Buffer.alloc(32, 0x0b)));
+const LOG = { origin: ORIGIN, vkey: logKey.cosignerVkey };
 
-/** A checkpoint note of the log, signed by its key and dated by its log-time key. */
-function checkpoint(size, root, time, { timeKey = logTimeKey, signer = logKey } = {}) {
-  const text = `${ORIGIN}\n${size}\n${root.toString("base64")}\n`;
-  const sig = crypto.sign(null, Buffer.from(text), signer.privateKey);
-  const ts = Buffer.alloc(8);
-  ts.writeBigUInt64BE(BigInt(time));
-  const cosig = crypto.sign(null, headCosignatureMessage(ORIGIN, size, root, time), timeKey.privateKey);
-  return `${text}\n— ${ORIGIN} ${Buffer.concat([signer.id, sig]).toString("base64")}\n— ${ORIGIN} ${Buffer.concat([timeKey.id, ts, cosig]).toString("base64")}\n`;
-}
+/** A checkpoint note of the log, signed with its dated 0x06 line. */
+const checkpoint = (size, root, time, { signer = logKey } = {}) => signer.cosign(size, root, time);
 
-test("head0 is read from a checkpoint the log signed and dated", () => {
+test("head0 is read from a checkpoint the log signed with its dated 0x06 line", () => {
   const root = crypto.randomBytes(32);
-  const head = head0FromNote(checkpoint(7, root, 1793001700), LOG);
+  const note = checkpoint(7, root, 1793001700);
+  const head = head0FromNote(note, LOG);
   assert.equal(head.size, 7n);
   assert.ok(head.root.equals(root));
   assert.equal(head.time, 1793001700n);
-  assert.equal(head.sig.length, 64);
-  assert.equal(head.logSig.length, 64);
-  assert.equal(head0FromNote(checkpoint(7, root, 1793001700, { signer: noteKey(0x01) }), LOG), undefined);
-  assert.equal(head0FromNote(checkpoint(7, root, 1793001700, { timeKey: noteKey(0x04) }), LOG), undefined);
-  assert.equal(head0FromNote(checkpoint(7, root, 1793001700).replace("\n7\n", "\n8\n"), LOG), undefined);
+  assert.equal(head.note, note);
+  // A witness's line is dropped from the note the box answers.
+  const witness = noteSigner(privateKey("witness.example", Buffer.alloc(32, 0x21)));
+  const withWitness = `${note}— witness.example ${witness.cosign(7, root, 1793001701).split("— witness.example ")[1]}`;
+  assert.equal(head0FromNote(withWitness, LOG).note, note);
+  const other = noteSigner(privateKey(ORIGIN, Buffer.alloc(32, 0x0c)));
+  assert.equal(head0FromNote(checkpoint(7, root, 1793001700, { signer: other }), LOG), undefined);
+  assert.equal(head0FromNote(checkpoint(7, root, 0), LOG), undefined);
+  assert.equal(head0FromNote(note.replace("\n7\n", "\n8\n"), LOG), undefined);
+  assert.equal(head0FromNote(note.replace("\n\n", "\nextension\n\n"), LOG), undefined);
+  // The log's note key (type T) is not its 0x06 key.
+  assert.equal(head0FromNote(note, { origin: ORIGIN, vkey: logKey.vkey }), undefined);
   assert.equal(head0FromNote("not a note", LOG), undefined);
+});
+
+test("a note key signs with type T; a 0x06 private key signs notes with its note twin", () => {
+  const seed = Buffer.alloc(32, 0x0d);
+  const t = noteSigner(privateKey("auditor.example", seed, NOTE_TYPE));
+  const c = noteSigner(privateKey("auditor.example", seed));
+  assert.equal(t.vkey, c.vkey);
+  assert.equal(Buffer.from(t.vkey.split("+")[2], "base64").subarray(0, NOTE_TYPE.length).toString("hex"), NOTE_TYPE.toString("hex"));
+  assert.equal(Buffer.from(c.cosignerVkey.split("+")[2], "base64")[0], ALG_COSIGNATURE);
+  assert.throws(() => noteSigner(privateKey("auditor.example", seed).replace(/\+[0-9a-f]{8}\+/, "+00000000+")), /key ID/);
+});
+
+// Vitrine's own SDK (Apache-2.0, vendored in Step) reads what the stand-in signs.
+let sdk;
+for (const dir of nobleCandidates()) {
+  try {
+    sdk = await import(new URL(`file://${dir}/@vitrine/verify/dist/pure/index.js`).href);
+    break;
+  } catch {}
+}
+test("Vitrine's SDK reads the stand-in's checkpoints and notes", sdk ? {} : { skip: "no @vitrine/verify in STEP_NODE_MODULES" }, () => {
+  const root = crypto.randomBytes(32);
+  const note = checkpoint(9, root, 1793001700);
+  const pinned = sdk.pinnedHeadFromNote(note, { origin: ORIGIN, vkey: sdk.notes.parseVkey(logKey.cosignerVkey) });
+  assert.equal(pinned.time, 1793001700n);
+  assert.equal(pinned.size, 9n);
+  assert.equal(pinned.note, head0FromNote(note, LOG).note);
+  const signed = logKey.sign("a note text\n");
+  assert.equal(sdk.notes.verifyNote(sdk.notes.parseNote(signed), [sdk.notes.parseVkey(logKey.vkey)]).length, 1);
 });
 
 // -- The ballot box ----------------------------------------------------------------------
@@ -177,7 +196,7 @@ function setup({ latest, quietStart, maxReceived, receivedWindow, clock = { now:
   const added = [];
   const logRoot = crypto.randomBytes(32);
   const box = createBallotBox({
-    live: { eventId: EVENT, quietStart, ballots: { origin: ORIGIN, vkey: logKey.vkey, logTime: logTimeKey.vkey, url: "http://log/" } },
+    live: { eventId: EVENT, quietStart, ballots: { origin: ORIGIN, vkey: logKey.cosignerVkey, url: "http://log/" } },
     sidecar: {
       add: async (_log, entry) => {
         added.push(entry);
@@ -211,10 +230,11 @@ function deviceCheck(vrf, hash, t) {
   const id = trackingIdV3(c, vrfOutput(hex(t.vrf_proof)));
   assert.equal(t.tracking_id, formatTrackingId(id).replaceAll("-", ""));
   assert.equal(t.tracking_id.length, 52);
-  const pk = crypto.createPublicKey({ key: Buffer.concat([hex("302a300506032b6570032100"), logTimeKey.raw]), format: "der", type: "spki" });
-  assert.equal(crypto.verify(null, headCosignatureMessage(ORIGIN, BigInt(t.head_size), hex(t.head_root), BigInt(t.head_time)), pk, Buffer.from(t.head_sig, "base64")), true);
-  const lk = crypto.createPublicKey({ key: Buffer.concat([hex("302a300506032b6570032100"), logKey.raw]), format: "der", type: "spki" });
-  assert.equal(crypto.verify(null, Buffer.from(`${ORIGIN}\n${t.head_size}\n${hex(t.head_root).toString("base64")}\n`), lk, Buffer.from(t.head_log_sig, "base64")), true);
+  const head = head0FromNote(t.head_note, LOG);
+  assert.equal(head.size, BigInt(t.head_size));
+  assert.equal(head.root.toString("hex"), t.head_root);
+  assert.equal(head.time, BigInt(t.head_time));
+  assert.equal(head.note, t.head_note);
   return id;
 }
 
@@ -224,7 +244,7 @@ test("receive answers a tracking the device can check, over the head0 it sent", 
   const { args, hash } = signedBallot("2026-12-01");
   const received = await box.receive({ ...args, head0: checkpoint(33, sentRoot, NOW - 60) }, VOTER);
   const t = received.tracking;
-  assert.deepEqual(Object.keys(t).sort(), ["commit", "head_log_sig", "head_root", "head_sig", "head_size", "head_time", "short_len", "suite", "tracking_id", "vrf_proof"]);
+  assert.deepEqual(Object.keys(t).sort(), ["commit", "head_note", "head_root", "head_size", "head_time", "short_len", "suite", "tracking_id", "vrf_proof"]);
   assert.equal(t.suite, 1);
   assert.equal(t.head_size, "33");
   assert.equal(t.head_root, sentRoot.toString("hex"));
@@ -232,11 +252,11 @@ test("receive answers a tracking the device can check, over the head0 it sent", 
   assert.equal(t.short_len, 8);
   const id = deviceCheck(vrf, hash, t);
 
-  // The received entry: ballots/v2, the ID, and c, head0 and the proof in its tail.
+  // The received entry: ballots/v3, the ID, and c, head0 and the proof in its tail.
   assert.equal(added.length, 1);
   const { tag, fields } = decodeEntry(added[0]);
-  assert.equal(tag, ELECTION_TAG_V2);
-  assert.equal(fields.length, 13);
+  assert.equal(tag, ELECTION_TAG);
+  assert.equal(fields.length, 11);
   assert.equal(fields[2].toString(), "received");
   assert.ok(fields[3].equals(id));
   assert.equal(fields[5].readBigUInt64BE(), 1n);
@@ -244,9 +264,7 @@ test("receive answers a tracking the device can check, over the head0 it sent", 
   assert.equal(fields[7].readBigUInt64BE(), 33n);
   assert.ok(fields[8].equals(sentRoot));
   assert.equal(fields[9].readBigUInt64BE(), BigInt(NOW - 60));
-  assert.equal(fields[10].toString("base64"), t.head_sig);
-  assert.equal(fields[11].toString("hex"), t.vrf_proof);
-  assert.equal(fields[12].toString("base64"), t.head_log_sig);
+  assert.equal(fields[10].toString("hex"), t.vrf_proof);
 
   // A retry, whatever head0 it sends, is the same answer and writes nothing.
   const again = await box.receive({ ...args, head0: checkpoint(39, crypto.randomBytes(32), NOW - 1) }, VOTER);
@@ -259,7 +277,7 @@ test("receive answers a tracking the device can check, over the head0 it sent", 
   const cast = decodeEntry(added[1]);
   assert.equal(cast.fields[2].toString(), "cast");
   assert.ok(cast.fields[3].equals(id));
-  assert.deepEqual(cast.fields.slice(5).map((f) => f.length), [0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(cast.fields.slice(5).map((f) => f.length), [0, 0, 0, 0, 0, 0]);
   const own = box.ownBallots(VOTER, {}).payload.ballots;
   assert.deepEqual(own.map((b) => b.tracking_id), [formatTrackingId(id)]);
   assert.equal(box.locate(VOTER, formatTrackingId(id).slice(0, 9)).status, "found");
@@ -270,7 +288,7 @@ test("a stale, future, foreign or missing head0 is replaced by the log's latest 
   const sent = [
     checkpoint(33, crypto.randomBytes(32), NOW - 601),
     checkpoint(33, crypto.randomBytes(32), NOW + 61),
-    checkpoint(33, crypto.randomBytes(32), NOW - 1, { signer: noteKey(0x01) }),
+    checkpoint(33, crypto.randomBytes(32), NOW - 1, { signer: noteSigner(privateKey(ORIGIN, Buffer.alloc(32, 0x0e))) }),
     "garbage",
     undefined,
   ];
@@ -356,7 +374,7 @@ test("an audited v3 ballot is found by its v3 ID, as its public part with its tr
   assert.equal(audit.publication, undefined);
   const audited = decodeEntry(added[1]);
   assert.equal(audited.fields[2].toString(), "audited");
-  assert.deepEqual(audited.fields.slice(5).map((f) => f.length), [0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.deepEqual(audited.fields.slice(5).map((f) => f.length), [0, 0, 0, 0, 0, 0]);
   const full = formatTrackingId(audited.fields[3]);
   assert.equal(full.replaceAll("-", ""), received.tracking.tracking_id);
   const found = box.locatePublic(full.slice(0, 9));

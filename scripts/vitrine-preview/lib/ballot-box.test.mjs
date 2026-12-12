@@ -3,13 +3,46 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The ballot box against a fake sidecar:  node --test scripts/vitrine-preview/lib/
+// The box is a ballots/v3 one (Tracking ID v3): BLS12-381 and ML-DSA-44 come
+// from a Step checkout's packages/node_modules (STEP_NODE_MODULES), as in
+// test/v3.test.mjs; VITRINE_PREVIEW_SKIP_BLS=1 skips these tests without them.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { readFileSync } from "node:fs";
-import test from "node:test";
+import nodeTest from "node:test";
 import { createBallotBox } from "./ballot-box.mjs";
-import { createBallotBox as createSigner, digestOfTrackingId, hashableBallotBytes, signCastStatement, trackingId } from "./receipts.mjs";
-import { decodeEntry } from "./vitrine.mjs";
+import { createBallotBox as createSigner, hashableBallotBytes, signCastStatement } from "./receipts.mjs";
+import { decodeEntry, noteSigner } from "./vitrine.mjs";
+import { createVrf, loadBls } from "./vrf.mjs";
+import { ALG_COSIGNATURE, keyFromSeed } from "./mldsa.mjs";
+
+let bls;
+let missing;
+try {
+  bls = await loadBls();
+  keyFromSeed(Buffer.alloc(32));
+} catch (e) {
+  missing = e.message;
+}
+const SKIP = Boolean(missing) && process.env.VITRINE_PREVIEW_SKIP_BLS === "1";
+const test = (name, ...rest) => {
+  const body = rest.pop();
+  const options = { ...(rest[0] ?? {}) };
+  if (SKIP && !options.skip) options.skip = `no BLS12-381 or ML-DSA-44: ${missing}`;
+  return nodeTest(name, options, async () => {
+    if (missing) assert.fail(missing);
+    return body();
+  });
+};
+
+const ORIGIN = "example.org/ballots";
+const logSeed = Buffer.alloc(32, 0x0b);
+const logPk = missing ? Buffer.alloc(0) : keyFromSeed(logSeed).publicKey;
+const logKeyId = crypto.createHash("sha256").update(Buffer.concat([Buffer.from(`${ORIGIN}\n`), Buffer.of(ALG_COSIGNATURE), logPk])).digest().subarray(0, 4);
+const logKey = missing ? undefined : noteSigner(`PRIVATE+KEY+${ORIGIN}+${logKeyId.toString("hex")}+${Buffer.concat([Buffer.of(ALG_COSIGNATURE), logSeed]).toString("base64")}`);
+const VRF_SECRET = Buffer.alloc(32, 0x05);
+/** The Tracking ID the box answered, grouped as the portal shows it. */
+const trackingOf = (received) => received.tracking.tracking_id.match(/.{1,4}/g).join("-");
 
 const VOTER = "voter-1";
 const EVENT = "event-1";
@@ -49,11 +82,13 @@ function setup(electionId = ELECTION, options = {}) {
       added.push(entry);
       return { status: 202, body: "queued" };
     },
+    publicGet: async () => ({ status: 200, body: logKey.cosign(40, Buffer.alloc(32, 1), Math.floor(Date.now() / 1000) - 5) }),
   };
   const rows = [];
   const box = createBallotBox({
-    live: { eventId: EVENT, ballots: {} },
+    live: { eventId: EVENT, ballots: { origin: ORIGIN, vkey: logKey.cosignerVkey, url: "http://log/" } },
     sidecar,
+    vrf: createVrf(bls, VRF_SECRET),
     electionId,
     ids: { tenantId: "tenant-1", areaId: "area-1", voterId: VOTER },
     box: signer,
@@ -74,11 +109,11 @@ test("a ballot is received once, then cast on the voter's signed request", async
   assert.equal(signer.verifyReceived(received), received.ballot_id);
   assert.deepEqual(await box.receive(args, VOTER), received);
   assert.deepEqual(added.map(stage), ["received"]);
-  const digest = digestOfTrackingId(trackingId(hash, voterPk));
-  assert.equal(decodeEntry(added[0]).fields[3].toString("hex"), digest);
+  const tracking = trackingOf(received);
+  assert.equal(decodeEntry(added[0]).fields.length, 11);
 
   assert.deepEqual(box.castVotes(VOTER, {}), []);
-  assert.equal(box.locate(VOTER, trackingId(hash, voterPk)).status, "not-found");
+  assert.equal(box.locate(VOTER, tracking).status, "not-found");
 
   const key = received.ballot_id;
   const castSignature = signCastStatement(voterSeed, ELECTION, key);
@@ -103,7 +138,6 @@ test("a ballot is received once, then cast on the voter's signed request", async
   await assert.rejects(box.cast({ election_id: ELECTION, ballot_id: key, cast_signature: other }, VOTER), (e) => e.code === "PokValidationFailed");
   await assert.rejects(box.audit({ election_id: ELECTION, ballot_id: key }, VOTER), (e) => e.code === "Conflict");
 
-  const tracking = trackingId(hash, voterPk);
   assert.equal(box.castVotes(VOTER, { ballot_id_prefix: tracking.slice(0, 9).toLowerCase().replace("-", "") }).length, 1);
   assert.equal(box.locate(VOTER, tracking.slice(0, 9)).status, "found");
   assert.equal(box.locate(VOTER, tracking.slice(0, 9)).ballot_id, tracking);
@@ -168,7 +202,7 @@ test("an audit publishes nothing, and the public locator serves an audited ballo
   const { box } = setup();
   const { args, hash, ballot } = signedBallot("2026-11-04");
   const received = await box.receive(args, VOTER);
-  const tracking = trackingId(hash, voterPk);
+  const tracking = trackingOf(received);
   assert.equal(box.locatePublic(tracking).status, "not-found");
   // The portal's v41 second call with the opened ballot: the input is ignored, nothing is published.
   const answer = await box.audit({ election_id: ELECTION, ballot_id: received.ballot_id, auditable_ballot: JSON.stringify({ ...ballot, plaintext: "x" }) }, VOTER);
@@ -198,9 +232,10 @@ test("an audit publishes nothing, and the public locator serves an audited ballo
 test("the public locator never finds a cast ballot", async () => {
   const { box } = setup();
   const castBallot = signedBallot("2026-11-05");
-  const { ballot_id: castKey } = await box.receive(castBallot.args, VOTER);
+  const castReceived = await box.receive(castBallot.args, VOTER);
+  const castKey = castReceived.ballot_id;
   await box.cast({ election_id: ELECTION, ballot_id: castKey, cast_signature: signCastStatement(voterSeed, ELECTION, castKey) }, VOTER);
-  const castTracking = trackingId(castBallot.hash, voterPk);
+  const castTracking = trackingOf(castReceived);
   assert.equal(box.locate(VOTER, castTracking).status, "found");
   assert.equal(box.locate(VOTER, castTracking).public_part, null);
   assert.equal(box.locatePublic(castTracking).status, "not-found");

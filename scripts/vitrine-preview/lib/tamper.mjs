@@ -55,8 +55,8 @@ export function createTamper({ live, log }) {
     const leaves = entries.slice(0, size).map(leafHash);
     if (!Number.isInteger(index) || index >= size) throw new Error("the receipt has no usable index");
     leaves[index] = leafHash(Buffer.from("a different entry, not the voter's ballot"));
-    const text = `${live.ballots.origin}\n${size}\n${merkleRoot(leaves).toString("base64")}\n`;
-    const note = signer.sign(text);
+    // Format v2: the log signs its checkpoint with its dated 0x06 line.
+    const note = signer.cosign(size, merkleRoot(leaves), Math.floor(Date.now() / 1000));
     log(`tamper: signed a checkpoint of size ${size} without the ballot at index ${index}`);
     forged.set(key, { size, index, note });
     return forged.get(key);
