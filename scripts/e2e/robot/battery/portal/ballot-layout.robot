@@ -468,11 +468,11 @@ K1a With the kiosk channel offered, a voter signing in at the kiosk entry casts 
     And the receipt for "Kiosk offered" should show a ballot ID
     And the ballot stored for "Kiosk offered" should be the receipt's, cast through the KIOSK channel
 
-K1b With the kiosk channel withheld, the same kiosk sign-in lists the election as Closed with no vote button, so the portal offers no way to cast and nothing is stored
+K1b A kiosk voter sees Not started and no vote button for the election that withholds kiosk voting
     [Tags]    scope:voting_channels    shared-event:slates
     Given the "Kiosk withheld" election of the shared slates event
     When the voter signs in through the kiosk entry
-    Then the election "Kiosk withheld" should be listed as Closed with no vote button
+    Then the election "Kiosk withheld" should be listed as Not started with no vote button
     And the election "Kiosk offered" should show the status Open
     And the stored ballots should be    Kiosk withheld holds 0 ballots
 

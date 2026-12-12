@@ -377,6 +377,7 @@ BB8 A gold-level election asks the voter to sign in again before the cast is sto
     And the voter presses Next
     And the voter casts the ballot from the review
     Then casting should lead to the login form
+    And the stored ballots should be    Plain level holds 1 ballot    Gold level holds 0 ballots
     When the voter signs in again to confirm the cast
     Then the receipt for "Gold level" should show a ballot ID
     And the event should store exactly the ballots on the receipts

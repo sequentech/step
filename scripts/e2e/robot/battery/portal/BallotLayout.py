@@ -215,8 +215,7 @@ class BallotLayout:
 
     @keyword('the election "${title}" should be listed as ${state} with ${buttons} vote button')
     def check_listed(self, title, state, buttons):
-        """`.election-open-status` reads Open or Closed (SelectElection.tsx:367-368); the vote
-        button is rendered only when open (:409-417)."""
+        """Check both the status label and the vote button on this election card."""
         exact = re.compile(rf"^\s*{re.escape(title)}\s*$")
         item = session.the_one(
             self.page.locator(ELECTION_ITEM).filter(has=self.page.locator(".election-title", has_text=exact)),

@@ -1342,8 +1342,8 @@
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
-  "case": "K1b With the kiosk channel withheld, the same kiosk sign-in lists the election as Closed with no vote button, so the portal offers no way to cast and nothing is stored",
-  "rationale": "With the event offering kiosk voting but the election not, the same kiosk sign-in lists the election as Closed with no vote button (voting-portal services/VotingAvailability.ts:27-32, ui-essentials SelectElection.tsx:367-417), while the kiosk election beside it reads Open, a status that does not depend on whether K1a has cast. The portal offers no way to cast, so no ballot is stored; the service's own channel check (insert_cast_vote.rs:1297-1302) is not exercised."
+  "case": "K1b A kiosk voter sees Not started and no vote button for the election that withholds kiosk voting",
+  "rationale": "With the event offering kiosk voting but the election not, the same kiosk sign-in lists the election as Not started with no vote button (voting-portal routes/ElectionSelectionScreen.tsx:197-199, ui-essentials SelectElection.tsx:383-395), while the kiosk election beside it reads Open, a status that does not depend on whether K1a has cast. The portal offers no way to cast, so no ballot is stored; the service's own channel check (insert_cast_vote.rs:1297-1302) is not exercised."
  },
  {
   "scope": "contest",

@@ -264,9 +264,7 @@ class BallotBehaviour:
 
     @keyword("the event offers the kiosk channel and opens it with online voting")
     def offer_kiosk(self):
-        """The event's kiosk flag; each election keeps its own. After publication the
-        administrator opens the KIOSK channel as well, which opens it in every election
-        (windmill election_event_status.rs:247-254)."""
+        """Enable the event's kiosk channel. Each election keeps its own channel settings."""
         target = self.election
         target.document["election_event"]["voting_channels"]["kiosk"] = True
         target.overlay.append(("event", "voting_channels.kiosk", True))
@@ -277,10 +275,21 @@ class BallotBehaviour:
             "update-event-voting-status", "--election-event-id", builder.event,
             "--voting-status", "OPEN", "--voting-channel", "KIOSK",
         )  # fmt: skip
-        statuses = [(row["status"] or {}).get("kiosk_voting_status")
-                    for row in builder.stored_rows("election", "status")]
-        if statuses != ["OPEN"] * len(statuses):
-            raise AssertionError(f"Election kiosk statuses {statuses}, expected all OPEN")
+        # With seal at close, an event-wide start only opens channels enabled
+        # by the individual election (windmill election_event_status.rs:1949).
+        # Match by title, since import assigns new IDs and Hasura can reorder rows.
+        expected = sorted(
+            (settings.english_name(e), "OPEN" if (e.get("voting_channels") or {}).get("kiosk") else "NOT_STARTED")
+            for e in builder.document["elections"]
+        )
+        if not any(state == "OPEN" for _, state in expected):
+            raise AssertionError("The kiosk fixture needs an election that offers kiosk voting")
+        actual = sorted(
+            (settings.english_name(row), (row["status"] or {}).get("kiosk_voting_status"))
+            for row in builder.stored_rows("election", "presentation status")
+        )
+        if actual != expected:
+            raise AssertionError(f"Election kiosk statuses {actual}, expected {expected}")
 
     def _build_shared(self, name):
         from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection
@@ -603,6 +612,18 @@ class BallotBehaviour:
         fields = {"username": username} if self.page.locator('input[name="username"]').count() else {}
         # The synthetic census sets each voter's password to the username.
         session.keycloak_login(self.page, fields, username)
+        # With maxAge=0 the realm can run both the basic username form and
+        # the gold password-only step. Never resubmit the same login form.
+        if fields:
+            step = session.first_visible(self.page, {
+                "receipt": RECEIPT,
+                "login error": "#input-error, #kc-error-message",
+                "gold password": 'form:not(:has(input[name="username"])) #kc-login',
+            })
+            if step == "login error":
+                raise AssertionError("The realm refused the voter's sign-in before the gold step")
+            if step == "gold password":
+                session.keycloak_login(self.page, {}, username)
         self.page.locator(RECEIPT).wait_for(timeout=session.TRANSITION_MS)
 
     @keyword('the receipt for "${title}" should show a ballot ID')

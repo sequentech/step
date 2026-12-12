@@ -41,7 +41,7 @@
         "allowed",
         "disallowed"
       ],
-      "reader": "packages/windmill/src/services/election_event_status.rs:1462"
+      "reader": "packages/windmill/src/services/election_event_status.rs:1415-1429,1462-1470"
     },
     {
       "name": "initialization report",
@@ -127,7 +127,7 @@
     },
     {
       "id": "A6",
-      "case": "A6 Initialization report required and missing: voting never opens",
+      "case": "A6 A missing initialization report blocks opening, but the administrator can still close voting",
       "settings": {
         "revote limit": 1,
         "online channel": true,
@@ -135,7 +135,7 @@
         "voting period end": "allowed",
         "initialization report": "required"
       },
-      "expected": "open refused; Alice, Bob and Carol refused, voting not started; close refused; 0 stored",
+      "expected": "open refused; Alice and Bob refused, voting not started; close accepted; Carol refused, voting closed; 0 stored",
       "state": "observed",
       "layer": "service"
     },

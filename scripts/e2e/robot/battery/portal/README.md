@@ -229,7 +229,7 @@ nightly `lane-browser` set.
 | P21a/P21b | `contest.presentation.shuffle_category_list` | candidate order of the north list over 8 visits |
 | P22a/P22b | `types_presentation.name`, `subtypes_presentation.name` (no `name_i18n`) | list and subtype headings: the keys `north`, `south`, `incumbent` with or without a configured name (`AnswersList.tsx:162-172`, `:186`, `:222`; ui-core `translate.ts:9-26`) |
 | S1a/S1b | `election.annotations.sequent.slates.mobile_candidate_lists` | at 390 px, each slate card's list toggle (`aria-expanded`) and list visibility (`SlateCandidateList.tsx:68-90`) |
-| K1a/K1b | `voting_channels.kiosk` (event on; election on / off) | signing in at `login?kiosk` (client `voting-portal-kiosk`, `AuthContextProvider.tsx:276-320`): the kiosk election is Open and casts; one ballot is stored for it and its one voter is counted on the KIOSK channel and no other (`BatteryElection.voters_by_channel`); the withheld election is listed Closed with no vote button (`VotingAvailability.ts:27-32`) and, with no way to cast, stores nothing (the service's own channel check is not exercised) |
+| K1a/K1b | `voting_channels.kiosk` (event on; election on / off) | signing in at `login?kiosk` (client `voting-portal-kiosk`, `AuthContextProvider.tsx:276-320`): the kiosk election is Open and casts; one ballot is stored for it and its one voter is counted on the KIOSK channel and no other (`BatteryElection.voters_by_channel`); the withheld election reads Not started and has no vote button (`ElectionSelectionScreen.tsx:197-199`, `VotingAvailability.ts:27-32`) and, with no way to cast, stores nothing (the service's own channel check is not exercised) |
 | S2 | slate `id`, `name` | each card's `data-slate-id` and `.slate-name` (`SlateChooser.tsx:236-252`); in a French-default election an English reader sees the French name of a slate with no English one (`ui-core services/slates.ts:13-31`); import refuses a slate with no name in its election's default language (`sequent-core election_config/slates/election.rs:85-112`), which `test_shared_fixtures.py` checks offline; choosing the slate selects its member |
 
 The random orders (P16b, P20c, P21a) are unseeded, so no single order is asserted. P16b and P21a
@@ -253,8 +253,11 @@ prepared it and every later case that needs it fail with the same reason; none i
 alone, a case prepares its event itself. The first case of each event carries the preparation,
 so the suite's `Test Timeout` is 25 minutes. Only K1a casts, once, in its own election, so the one voter of a shared event can open
 every other election. The `slates` event offers the kiosk channel and opens it after
-publication (`update-event-voting-status --voting-channel KIOSK`), which opens it in every
-election (windmill `election_event_status.rs:247-254`); the portal and Keycloak kiosk URLs are
+publication (`update-event-voting-status --voting-channel KIOSK`). With seal at close, only
+the election that enables kiosk voting opens that channel (Windmill
+`election_event_status.rs:1949-1965`). The other four keep their initial kiosk status.
+K1b checks that the withheld election reads **Not started** without a vote button, while
+the offered election reads **Open**. The portal and Keycloak kiosk URLs are
 empty in the overlay, so the kiosk entry stays on the same portal and Keycloak
 (`global-settings.json:8-9`, `utils/kioskUrls.ts`). The fixture realm carries the
 `voting-portal-kiosk` client and its browser flow; import points it at the voting portal
@@ -292,7 +295,7 @@ note's message key (`data-warn-id`), and the review must show exactly one note.
 | BB5a-d | `duplicated_rank_policy`, `preference_gaps_policy` | one value each | warning or refusal at Next; decoded ranks and error keys |
 | BB6 | `contest.presentation.over_vote_policy` | all four | third mark kept or not made; warning or refusal; decoded selection |
 | BB7 | `contest.presentation.enable_checkable_lists` | `allow-selecting-lists`, `disabled` | candidate and list checkboxes |
-| BB8 | `election.presentation.cast_vote_gold_level` | both | sign-in again before the receipt |
+| BB8 | `election.presentation.cast_vote_gold_level` | both | plain receipt and an empty gold ballot box at sign-in, then the gold receipt and exactly the two receipt IDs in storage |
 | BB9 | `contest.presentation.blank_vote_policy` | allowed (control), not-allowed | the same empty ballot casts (1 stored) or is blocked at Next with no cast button; with no way to cast, 0 stored follows from the block, not from a server-side refusal |
 
 Positive cases, where the setting changes the decoded ballot: BB2 (`Invalid exclusive` decodes

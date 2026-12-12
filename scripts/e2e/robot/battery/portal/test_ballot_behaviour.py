@@ -12,6 +12,43 @@ from scripts.e2e.robot.battery.portal import observations as seen
 from scripts.e2e.robot.battery.portal import shared_events
 
 
+class GoldSignInTests(unittest.TestCase):
+    def setUp(self):
+        self.page = mock.Mock()
+        self.library = behaviour.BallotBehaviour()
+        election = mock.Mock()
+        election.voter.return_value = "synthetic"
+        for attribute, value in (("page", self.page), ("election", election)):
+            patch = mock.patch.object(behaviour.BallotBehaviour, attribute, new_callable=mock.PropertyMock,
+                                      return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        login = mock.patch.object(behaviour.session, "keycloak_login")
+        self.login = login.start()
+        self.addCleanup(login.stop)
+
+    def test_two_different_forms_precede_the_receipt(self):
+        self.page.locator.return_value.count.return_value = 1
+        with mock.patch.object(behaviour.session, "first_visible", return_value="gold password"):
+            self.library.sign_in_again()
+        self.assertEqual(self.login.call_args_list, [
+            mock.call(self.page, {"username": "synthetic"}, "synthetic"),
+            mock.call(self.page, {}, "synthetic"),
+        ])
+
+    def test_a_password_only_form_is_submitted_once(self):
+        self.page.locator.return_value.count.return_value = 0
+        self.library.sign_in_again()
+        self.login.assert_called_once_with(self.page, {}, "synthetic")
+
+    def test_a_refused_login_is_never_resubmitted(self):
+        self.page.locator.return_value.count.return_value = 1
+        with mock.patch.object(behaviour.session, "first_visible", return_value="login error"):
+            with self.assertRaisesRegex(AssertionError, "realm refused"):
+                self.library.sign_in_again()
+        self.login.assert_called_once()
+
+
 class WriteInEncodingTests(unittest.TestCase):
     def test_the_negative_control_changes_only_the_write_in_alphabet(self):
         for base32 in (True, False):
@@ -41,6 +78,31 @@ class Fixture(unittest.TestCase):
         (election,) = [e for e in self.election.document["elections"] if settings.english_name(e) == title]
         (contest,) = [c for c in self.election.document["contests"] if c["election_id"] == election["id"]]
         return contest
+
+    def test_opening_the_kiosk_matches_each_election_even_if_rows_are_reordered(self):
+        self.library.election_with_setting("Offered", "voting_channels.kiosk", "true")
+        self.library.election_with_setting("Withheld", "voting_channels.kiosk", "false")
+        self.library.offer_kiosk()
+        offered, withheld = self.election.document["elections"]
+        self.election.event = "event"
+        self.election.step = mock.Mock()
+
+        def row(election, status):
+            return {"presentation": election["presentation"], "status": {"kiosk_voting_status": status}}
+
+        rows = [row(withheld, "NOT_STARTED"), row(offered, "OPEN")]
+        self.election.stored_rows = mock.Mock(return_value=rows)
+        self.library._open_kiosk(self.election)
+        self.election.stored_rows.assert_called_with("election", "presentation status")
+        for wrong in (
+            [row(withheld, "OPEN"), row(offered, "NOT_STARTED")],
+            [row(withheld, "OPEN"), row(offered, "OPEN")],
+            [row(offered, "OPEN")],
+            [],
+        ):
+            self.election.stored_rows.return_value = wrong
+            with self.assertRaises(AssertionError):
+                self.library._open_kiosk(self.election)
 
     def test_each_row_is_an_election_with_its_own_contest_value_and_external_ids(self):
         path = "presentation.blank_vote_policy"

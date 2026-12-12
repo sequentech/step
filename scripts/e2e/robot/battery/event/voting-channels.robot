@@ -27,15 +27,20 @@ An election that offers online voting accepts an online ballot
     And the ballot box of the election should hold 1 ballot
 
 An election that does not offer online voting refuses an online ballot
-    [Documentation]    The channel refusal carries its code as its whole message
+    [Documentation]    Open this election directly as in A3. Opening the whole event would skip the
+    ...                disabled channel and leave it NOT_STARTED. With voting OPEN, the refusal can
+    ...                only come from the channel check. It carries its code as its whole message
     ...                (harvest/src/routes/insert_cast_vote.rs:214-218), unlike the status refusals,
     ...                whose messages describe the status (harvest/src/routes/insert_cast_vote.rs:209-213).
     [Tags]    service-behaviour    layer:service-behaviour    expected-refusal
     Given a synthetic election event with 1 eligible voters
     And the election setting "voting_channels" is {"online": false, "kiosk": false, "telephone": false, "paper": false, "early_voting": false}
     When the administrator imports the election event
-    And the administrator prepares the election and opens online voting
-    And voter 1 tries to cast a ballot for Alice
+    And the trustees complete the automatic key ceremony
+    And the administrator publishes the ballot
+    And the administrator sets online voting of the election to OPEN
+    Then the stored online voting status of the election should be OPEN
+    When voter 1 tries to cast a ballot for Alice
     Then the ballot should be refused with "CheckStatusFailed"
     And the refusal message should be exactly "CheckStatusFailed"
     And the ballot box of the election should hold 0 ballots
