@@ -6494,7 +6494,7 @@
 
 "@vitrine/verify@0.1.0", "@vitrine/verify@file:./vendor-npm/vitrine-verify.tgz", "@vitrine/verify@file:vendor-npm/vitrine-verify.tgz":
   version "0.1.0"
-  resolved "file:./vendor-npm/vitrine-verify.tgz#71fc3ea3b6e15d510fcb5257a5c84623ccd8fa2c"
+  resolved "file:./vendor-npm/vitrine-verify.tgz#c31cc63e22bbcfb469ca4198674323d60bae58f0"
   dependencies:
     "@noble/curves" "^2.5.0"
     "@noble/hashes" "^2.5.0"
