@@ -224,7 +224,7 @@ entries together.
 
 ### Vitrine format v2
 
-Step uses Vitrine's format v2 (Vitrine `fb1ece7`, vendored SDK in
+Step uses Vitrine's format v2 (Vitrine `a1befe3`, vendored SDK in
 `packages/vendor-npm/VITRINE_COMMIT`). Every Vitrine signature is ML-DSA-44
 (FIPS 204): checkpoint cosignatures are C2SP `0x06` lines and other notes use
 Vitrine's note type `T`. A log has one key, a `0x06` vkey named by its origin:
@@ -242,8 +242,20 @@ ID is unchanged, and it is not post-quantum.
 Sizes grow with ML-DSA: a public key is 1,312 bytes and a signature 2,420
 bytes, so a checkpoint with 16 witnesses is about 56 KB and a policy up to
 256 KiB. A log has at most 16 witnesses, and a hub at most 16 hub witnesses.
-Windmill reads a head0 note of up to 64 KiB, and the ballot box stores head0
-reduced to the log's own line (about 3.4 KB, `head_note`, at most 16 KiB).
+Windmill reads a head0 note of up to 59,907 bytes (Vitrine's
+`MAX_CHECKPOINT_NOTE`: the log's line and 16 witnesses with the longest names),
+and the ballot box stores head0 reduced to the log's own line (about 3.4 KB,
+`head_note`, at most 16 KiB).
+
+A `vitrine-log` sidecar refuses to start on a database that still holds
+format v1 data ("purge required"), before it applies any migration. Format v2
+is a clean break: in development, drop the sidecar's database (and its keys,
+policy and witness state) and provision again. A log refuses (422) an entry
+whose pinned head is not a checkpoint it signed at that size, has another
+root, or is dated before it signed it; on a `queue` log, Windmill's, the
+monitors check that rule instead. A receipt chain of a `received` entry
+without a `head0` block shows an `entry-head0` step that is not checked
+(`head0-missing`); the voter's device keeps head0 in its own chain.
 
 ### Tracking ID v3
 
