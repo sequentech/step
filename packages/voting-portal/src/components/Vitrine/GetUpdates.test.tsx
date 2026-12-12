@@ -7,7 +7,7 @@
 // PhoneConfirmationUpdates).
 
 import React from "react"
-import {render, screen, within} from "@testing-library/react"
+import {render, screen, waitFor, within} from "@testing-library/react"
 import axe from "axe-core"
 import * as pure from "@vitrine/verify/pure"
 import type {IOfferedHub} from "../../services/vitrine/hubUpdates"
@@ -19,6 +19,12 @@ jest.mock("react-i18next", () => ({
         t: (key: string, values?: Record<string, unknown>) =>
             values ? `${key} ${JSON.stringify(values)}` : key,
     }),
+}))
+
+// The kept receipt: the SDK leaves out the hub layers.
+jest.mock("../../services/vitrine/sdk", () => ({
+    loadVitrineSdk: () =>
+        Promise.resolve({verify: {withoutHubLayers: (chain: string) => `${chain}kept\n`}}),
 }))
 
 const POLICY_ID = `sha256:${"cd".repeat(32)}`
@@ -114,16 +120,19 @@ describe("the hub tiles", () => {
         )
     })
 
-    it("puts the policy ID and the receipt in the link's fragment, never in its path or query", () => {
+    it("puts the policy ID and the kept receipt in the link's fragment, never in its path or query", async () => {
         render(<GetUpdates hubs={[HUB_S]} policyId={POLICY_ID} receipt={RECEIPT} />)
+        await waitFor(() => expect(tiles()[0].getAttribute("href")).toContain("watch="))
         const href = tiles()[0].getAttribute("href") ?? ""
         const url = new URL(href)
         expect(url.origin + url.pathname).toBe("https://hub.sequent.example/")
         expect(url.search).toBe("")
         const params = new URLSearchParams(url.hash.slice(1))
         expect(params.get("policy")).toBe(POLICY_ID)
+        // Without the hub layers: a whole live chain is past what a hub's
+        // site reads from a link.
         expect(pure.bytes.fromUtf8(pure.encoding.b64urlDecode(params.get("watch") ?? ""))).toBe(
-            RECEIPT
+            `${RECEIPT}kept\n`
         )
         expect(href).not.toContain("stale")
     })
@@ -148,7 +157,7 @@ describe("the hub tiles", () => {
         )
     })
 
-    it("takes the receipt into the links once it arrives, without moving the tiles", () => {
+    it("takes the receipt into the links once it arrives, without moving the tiles", async () => {
         const draw = jest.spyOn(Math, "random").mockReturnValue(0)
         const hubs = [HUB_B, HUB_S, HUB_C]
         const {rerender, container} = render(<GetUpdates hubs={hubs} policyId={POLICY_ID} />)
@@ -159,8 +168,10 @@ describe("the hub tiles", () => {
         draw.mockReturnValue(0.99)
         rerender(<GetUpdates hubs={hubs} policyId={POLICY_ID} receipt={RECEIPT} />)
         expect(names()).toEqual(before)
-        expect(tiles().every((tile) => (tile.getAttribute("href") ?? "").includes("watch="))).toBe(
-            true
+        await waitFor(() =>
+            expect(
+                tiles().every((tile) => (tile.getAttribute("href") ?? "").includes("watch="))
+            ).toBe(true)
         )
         expect(container.querySelector(".get-updates-foot")?.textContent).toBe(
             "vitrine.updates.footnote"

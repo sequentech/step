@@ -10,10 +10,11 @@
 // tiles come in a random order on each visit, and none is the default or
 // stands out.
 
-import React, {useId, useState} from "react"
+import React, {useEffect, useId, useState} from "react"
 import {Box} from "@mui/material"
 import {useTranslation} from "react-i18next"
 import {IOfferedHub, shuffled, watchLink} from "../../services/vitrine/hubUpdates"
+import {loadVitrineSdk} from "../../services/vitrine/sdk"
 
 const COLORS = {
     tileBorder: "#D5DBE8",
@@ -91,6 +92,22 @@ export const GetUpdates: React.FC<IGetUpdatesProps> = ({hubs, policyId, receipt}
     const titleId = useId()
     const [order] = useState(() => shuffled(hubs.map((hub) => hub.name)))
     const ordered = order.flatMap((name) => hubs.filter((hub) => hub.name === name))
+    // The link carries the receipt as it is kept, without the hub layers: a
+    // whole chain is mostly hub layers (about 358 KB live), past what a hub's
+    // site reads from a link (96 KiB), and the site fetches them again.
+    const [kept, setKept] = useState<{from: string; text: string} | undefined>(undefined)
+    useEffect(() => {
+        if (!receipt) return
+        let live = true
+        loadVitrineSdk().then(
+            (sdk) => live && setKept({from: receipt, text: sdk.verify.withoutHubLayers(receipt)}),
+            () => live && setKept({from: receipt, text: receipt})
+        )
+        return () => {
+            live = false
+        }
+    }, [receipt])
+    const linked = receipt !== undefined && kept?.from === receipt ? kept.text : undefined
     if (ordered.length === 0) return null
 
     return (
@@ -180,7 +197,7 @@ export const GetUpdates: React.FC<IGetUpdatesProps> = ({hubs, policyId, receipt}
                         <Box
                             component="a"
                             className="get-updates-hub"
-                            href={watchLink(hub.site, policyId, receipt)}
+                            href={watchLink(hub.site, policyId, linked)}
                             target="_blank"
                             rel="noopener noreferrer"
                             aria-label={t(`${KEYS}.hubLabel`, {
