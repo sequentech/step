@@ -63,14 +63,13 @@ export interface IPublicPart {
     ballot_style: Record<string, unknown>
     /** base64 DER, or null for a ballot without a voter key. */
     voter_signing_pk?: string | null
-    /** The ballot box's answer, with the log's signature of head0 (v43,
-     * contract change of 2026-12-12 07:19). */
+    /** The ballot box's answer, with head0's signed checkpoint note
+     * (format v2). */
     tracking: TTrackingAnswer
 }
 
-/** The ballot box's tracking answer with `head_log_sig`, which the vendored
- * SDK's type may not have yet. */
-export type TTrackingAnswer = BallotTrackingV3 & {head_log_sig?: string}
+/** The ballot box's tracking answer (format v2: `head_note`). */
+export type TTrackingAnswer = BallotTrackingV3
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
     typeof value === "object" && value !== null && !Array.isArray(value)
@@ -204,8 +203,6 @@ export const openAuditedBallot = (
     } catch {
         return notVerifiable
     }
-    // The vendored SDK may not take `now` or read head_log_sig yet; a later
-    // one does (SDK-REQUESTS.md).
     const tracking = sdk.verify.verifyTrackingAnswer({
         policy: i.policy,
         eventId: i.eventId,
@@ -215,7 +212,7 @@ export const openAuditedBallot = (
         voterKey,
         answer: part.tracking,
         ...(i.now === undefined ? {} : {now: i.now}),
-    } as Parameters<typeof sdk.verify.verifyTrackingAnswer>[0])
+    })
     if (!tracking.ok) {
         return tracking.reason === "no-vrf-key" ? notVerifiable : mismatch(EAuditFailure.TRACKING)
     }

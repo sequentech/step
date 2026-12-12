@@ -2,14 +2,15 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Vitrine objects for tests: keys from fixed seeds, a signed policy, the
-// `events` and `ballots` logs with cosigned checkpoints, receipts, promises,
-// chains and the voter context Harvest serves. Everything is encoded with
-// @vitrine/verify's own formatters, so the portal checks real objects.
+// Vitrine objects for tests (format v2): ML-DSA-44 keys from fixed seeds,
+// signed deterministically, a signed `vitrine/policy/v2`, the `events` and
+// `ballots` logs with cosigned checkpoints, receipts, promises, chains and the
+// voter context Harvest serves. Everything is encoded with @vitrine/verify's
+// own formatters, so the portal checks real objects.
 
 import {Buffer} from "buffer"
 import type {BallotStage} from "@vitrine/verify/pure"
-import {createPrivateKey, createPublicKey, sign as signEd25519} from "crypto"
+import {ml_dsa44} from "@noble/post-quantum/ml-dsa.js"
 import {
     bytes,
     encoding,
@@ -28,9 +29,10 @@ import {
     VOTING_PORTAL_PACKAGE,
 } from "../services/vitrine/types"
 
-const PKCS8_ED25519_PREFIX = "302e020100300506032b657004220420"
 const EVENTS_TAG = "vitrine/election/events/v1"
-const MEANING_HASH = "sha256:b77e087d44cf4621cb2ca2cdf982abb5c46f3b964ce79f9ff2b04ef645624ab1"
+/** The meaning hash of `vitrine/election/ballots/v3` (format v2). */
+export const MEANING_HASH =
+    "sha256:b2862934e825cae982318f043a689df43f08dcc2327764fc1850e38d8b4d7d02"
 const EVENTS_MEANING_HASH =
     "sha256:a76f20437d3846a9cb930a379fe545c218e9e80f35c186fff6dd79e870b5ba51"
 
@@ -52,20 +54,45 @@ export interface ITestKey {
     sign(message: Uint8Array): Uint8Array
 }
 
-export const testKey = (name: string, seed: number, type: number = notes.SIG_ED25519): ITestKey => {
-    const der = Buffer.concat([Buffer.from(PKCS8_ED25519_PREFIX, "hex"), Buffer.alloc(32, seed)])
-    const privateKey = createPrivateKey({key: der, format: "der", type: "pkcs8"})
-    const spki = createPublicKey(privateKey).export({format: "der", type: "spki"})
-    const key = new Uint8Array(spki.subarray(spki.length - 32))
+const keyPairs = new Map<number, {publicKey: Uint8Array; secretKey: Uint8Array}>()
+
+const keyPair = (seed: number) => {
+    let pair = keyPairs.get(seed)
+    if (!pair) {
+        pair = ml_dsa44.keygen(new Uint8Array(32).fill(seed))
+        keyPairs.set(seed, pair)
+    }
+    return pair
+}
+
+/** An ML-DSA-44 key from a fixed seed: a note key (type T, context
+ * `vitrine/note/v1`) by default, or a 0x06 cosigner key (empty context).
+ * Signatures are deterministic. */
+export const testKey = (
+    name: string,
+    seed: number,
+    type: number = notes.SIG_MLDSA44_NOTE
+): ITestKey => {
+    const {publicKey, secretKey} = keyPair(seed)
+    const context =
+        type === notes.SIG_MLDSA44_NOTE ? bytes.utf8(notes.NOTE_CONTEXT) : new Uint8Array(0)
     return {
         name,
         type,
-        key,
-        keyId: notes.keyId(name, type, key),
-        vkey: notes.formatVkey(name, type, key),
-        sign: (message) => new Uint8Array(signEd25519(null, Buffer.from(message), privateKey)),
+        key: publicKey,
+        keyId: notes.keyId(name, type, publicKey),
+        vkey: notes.formatVkey(name, type, publicKey),
+        sign: (message) => ml_dsa44.sign(message, secretKey, {context, extraEntropy: false}),
     }
 }
+
+/** A log's or hub's key: a 0x06 key named by its origin. */
+export const logKey = (name: string, seed: number): ITestKey =>
+    testKey(name, seed, notes.SIG_MLDSA44_COSIG)
+
+/** The note key derived from a 0x06 key: same name and key, type T. */
+export const noteKeyOf = (key: ITestKey, seed: number): ITestKey =>
+    testKey(key.name, seed, notes.SIG_MLDSA44_NOTE)
 
 /** `text` as a note signed by each of `keys`. */
 export const signNote = (text: string, keys: readonly ITestKey[]): string =>
@@ -79,7 +106,7 @@ const cosignature = (witness: ITestKey, time: number, checkpointText: string) =>
     keyId: witness.keyId,
     sig: bytes.concat(
         bytes.u64be(time),
-        witness.sign(notes.cosignatureMessage(BigInt(time), checkpointText))
+        witness.sign(notes.cosignatureMessage(witness.name, BigInt(time), checkpointText)!)
     ),
 })
 
@@ -90,12 +117,15 @@ const PRIVATE_PSEUDO = encoding.hexEncode(
 export const KEYS = {
     board: testKey("board.acme.example", 1),
     stranger: testKey("stranger.example", 2),
-    ballots: testKey("logs.acme.example/e/ballots", 3),
-    events: testKey("logs.acme.example/e/events", 4),
+    ballots: logKey("logs.acme.example/e/ballots", 3),
+    events: logKey("logs.acme.example/e/events", 4),
+    /** The logs' note keys, derived from their 0x06 keys. */
+    ballotsNote: noteKeyOf(logKey("logs.acme.example/e/ballots", 3), 3),
+    eventsNote: noteKeyOf(logKey("logs.acme.example/e/events", 4), 4),
     witnesses: [
-        testKey("witness-1.example", 5, notes.SIG_COSIGNATURE_V1),
-        testKey("witness-2.example", 6, notes.SIG_COSIGNATURE_V1),
-        testKey("witness-3.example", 7, notes.SIG_COSIGNATURE_V1),
+        logKey("witness-1.example", 5),
+        logKey("witness-2.example", 6),
+        logKey("witness-3.example", 7),
     ],
     blinded: testKey(PRIVATE_PSEUDO, 17),
     blindedEvents: testKey(
@@ -110,15 +140,16 @@ export const KEYS = {
     ),
     monitor: testKey("monitor.example", 8),
     monitor2: testKey("monitor2.example", 12),
-    hub1: testKey("hub1.example", 13),
-    hub2: testKey("hub2.example", 14),
-    hubWitness1: testKey("hub-witness1.example", 15, notes.SIG_COSIGNATURE_V1),
-    hubWitness2: testKey("hub-witness2.example", 16, notes.SIG_COSIGNATURE_V1),
+    hub1: logKey("hub1.example", 13),
+    hub2: logKey("hub2.example", 14),
+    hubWitness1: logKey("hub-witness1.example", 15),
+    hubWitness2: logKey("hub-witness2.example", 16),
     auditor: testKey("auditor.example", 9),
-    // The logs' log-time keys: cosigner keys named by each log's origin.
-    ballotsTime: testKey("logs.acme.example/e/ballots", 10, notes.SIG_COSIGNATURE_V1),
-    eventsTime: testKey("logs.acme.example/e/events", 11, notes.SIG_COSIGNATURE_V1),
 }
+
+/** The VRF public key of the ballots log (the Tracking ID v3 vectors' key):
+ * policy/v2 requires a `vrf` line for a ballots/v3 log. */
+export const VRF_PUBLIC_KEY_B64 = "jgNsBbt3DgevK1fEpllYQwAnk5CUszJXQgjEMHUKVglVTkrbaD93FYHaFSBOC5Zt"
 
 export const LOG_URLS = {
     ballots: "https://logs.acme.example/e/ballots/",
@@ -164,7 +195,7 @@ export class TestLog {
     constructor(
         readonly name: string,
         readonly key: ITestKey,
-        readonly logTime: ITestKey,
+        readonly noteKey: ITestKey,
         readonly url: string
     ) {}
 
@@ -185,22 +216,17 @@ export class TestLog {
         return `${this.origin}\n${size}\n${encoding.b64encode(merkle.treeRoot(this.leaves(size)))}\n`
     }
 
-    /** The checkpoint at `size`, signed by the log, dated by its log-time key
-     * and cosigned at `time`, or by each witness at its own time. */
+    /** The checkpoint at `size`, signed by the log's 0x06 line dated `time`
+     * (its log-time) and cosigned at `time`, or by each witness at its own
+     * time. */
     checkpoint(
         size: number,
         witnesses: readonly (ITestKey | ITestCosigner)[],
         time: number = NOW - 10
     ): string {
         const text = this.checkpointText(size)
-        const logSig = {
-            name: this.key.name,
-            keyId: this.key.keyId,
-            sig: this.key.sign(bytes.utf8(text)),
-        }
         return notes.formatNote(text, [
-            logSig,
-            cosignature(this.logTime, time, text),
+            cosignature(this.key, time, text),
             ...witnesses.map((w) =>
                 "time" in w ? cosignature(w.key, w.time, text) : cosignature(w, time, text)
             ),
@@ -254,7 +280,7 @@ export class TestLog {
             leaf,
             at,
             inclusionPath(batchLeaves, at),
-            signNote(text, [this.key])
+            signNote(text, [this.noteKey])
         )
     }
 }
@@ -274,7 +300,7 @@ export type TVisibility = ETransparencyMode.PUBLIC | ETransparencyMode.PRIVATE
 
 /** The policy's lines without the seal: the draft the board seals. */
 const policyLines = (visibility: TVisibility, extra: readonly string[]): string[] => [
-    "vitrine/policy/v1",
+    "vitrine/policy/v2",
     "name acme-2026",
     `visibility ${visibility}`,
     ...(visibility === ETransparencyMode.PRIVATE ? [`policy-salt ${"5a".repeat(32)}`] : []),
@@ -285,10 +311,10 @@ const policyLines = (visibility: TVisibility, extra: readonly string[]): string[
     "mmd 60",
     ...(!extra.some((line) => line.startsWith("required ")) ? ["required on"] : []),
     `log ballots ${KEYS.ballots.vkey} ${LOG_URLS.ballots}`,
-    `log-time ballots ${KEYS.ballotsTime.vkey}`,
+    `vrf ballots bls12-381 ${VRF_PUBLIC_KEY_B64}`,
     `mirror ballots ${MIRROR_URL}`,
     `mirror-party ballots ${MIRROR_URL} mirror-co`,
-    `profile ballots vitrine/election/ballots/v1 ${MEANING_HASH}`,
+    `profile ballots vitrine/election/ballots/v3 ${MEANING_HASH}`,
     ...(visibility === ETransparencyMode.PRIVATE
         ? [`blinded ballots ${PRIVATE_PSEUDO} ${KEYS.blinded.vkey}`]
         : []),
@@ -300,7 +326,6 @@ const policyLines = (visibility: TVisibility, extra: readonly string[]): string[
         ? [`closes ${NOW + 3600}`]
         : []),
     `log events ${KEYS.events.vkey} ${LOG_URLS.events}`,
-    `log-time events ${KEYS.eventsTime.vkey}`,
     `profile events ${EVENTS_TAG} ${EVENTS_MEANING_HASH}`,
     ...(visibility === ETransparencyMode.PRIVATE
         ? [`blinded events ${KEYS.blindedEvents.vkey.split("+")[0]} ${KEYS.blindedEvents.vkey}`]
@@ -363,7 +388,8 @@ export const eventsEntry = (
 export const ballotEntry = (
     ballotId: string = BALLOT_ID,
     acceptedAt: number = ACCEPTED_AT,
-    stage: BallotStage = "cast"
+    stage: BallotStage = "cast",
+    tail?: entries.BallotTail
 ) =>
     entries.buildElectionEntry({
         eventId: EVENT_ID,
@@ -371,6 +397,7 @@ export const ballotEntry = (
         stage,
         ballotId,
         acceptedAt,
+        ...(tail ? {tail} : {}),
     })
 
 // -- The booth's inputs ---------------------------------------------------------
@@ -474,7 +501,7 @@ export const scenario = (options: IScenarioOptions = {}): IScenario => {
         ...options.config,
     }
     const config = signNote(configStatementText(fields), options.configSigners ?? [KEYS.board])
-    const events = new TestLog("events", KEYS.events, KEYS.eventsTime, LOG_URLS.events)
+    const events = new TestLog("events", KEYS.events, KEYS.eventsNote, LOG_URLS.events)
     events.add(eventsEntry("notice", signNote("vitrine/notice/v1\nhello\n", [KEYS.board])))
     const configIndex = events.add(eventsEntry("config", config))
     const configEntry = events.entries[configIndex]
@@ -496,9 +523,9 @@ export const scenario = (options: IScenarioOptions = {}): IScenario => {
         chainText(policyId, "events", {record: bytes.utf8(events.receipt(index, size, witnesses))})
     const policyAck = signNote(
         `vitrine/policy-ack/v1\norigin ${KEYS.ballots.name}\npolicy ${policyId}\ntime ${NOW - 500}\n`,
-        [KEYS.ballots]
+        [KEYS.ballotsNote]
     )
-    const ballots = new TestLog("ballots", KEYS.ballots, KEYS.ballotsTime, LOG_URLS.ballots)
+    const ballots = new TestLog("ballots", KEYS.ballots, KEYS.ballotsNote, LOG_URLS.ballots)
     return {
         mode,
         policy,

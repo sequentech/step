@@ -18,7 +18,7 @@
 import type {BallotMatch, BallotStageEntry, Policy, ReceiptReference} from "@vitrine/verify"
 import {bytesToHex, IAuditPayload} from "./auditQr"
 import type {TTrackingAnswer} from "./ballotAudit"
-import {buildBallotEntryV2} from "./entryV2"
+import {buildBallotEntry} from "./entryV3"
 import {ballotIdChars, groupBallotId} from "./ballotId"
 import {FetchLike, fetchJson, sdkFetch} from "./http"
 import {examinePolicy, IPolicyView, pinnedPolicies, policyElections} from "./policies"
@@ -287,16 +287,10 @@ export const ballotStage = (match: BallotMatch): TStage => {
     return {kind: EStageKind.AUDITED, entry: last, ...(before ? {received: before} : {})}
 }
 
-/** Whether the policy's ballots log writes ballots/v2 entries. */
-export const isBallotsV2 = (sdk: IVitrineSdk, policy: Policy): boolean => {
-    const profiles = policy.logs.get(BALLOTS_LOG)?.profiles ?? []
-    return profiles[profiles.length - 1]?.tag === sdk.verify.ELECTION_TAG_V2
-}
-
 /** The reference of the ballot's `audited` entry, which the log's receipt
  * route serves the proof of, as for a receipt's reference. The entry is the
- * one the bucket listed, rebuilt from its fields: a ballots/v2 one when the
- * policy's log writes them (an `audited` entry has an empty tail). */
+ * one the bucket listed, rebuilt from its fields (ballots/v3; an `audited`
+ * entry has an empty tail). */
 export const auditedReference = (
     sdk: IVitrineSdk,
     view: IPolicyView,
@@ -316,16 +310,14 @@ export const auditedReference = (
         policyPrefix: sdk.pure.policyPrefix(view.policy.id),
         log: BALLOTS_LOG,
         index: BigInt(entry.index),
-        entry: isBallotsV2(sdk, view.policy)
-            ? buildBallotEntryV2(sdk, fields)
-            : sdk.pure.entries.buildElectionEntry(fields),
+        entry: buildBallotEntry(sdk, fields),
     }
 }
 
-/** The reference of the ballot's `received` entry (ballots/v2), rebuilt from
+/** The reference of the ballot's `received` entry (ballots/v3), rebuilt from
  * the bucket's index and accepted_at and from the public part's tracking
- * answer: commit, head0's size, root, time and signatures, and the VRF proof,
- * with the log's signature of head0. When the log's leaf at that index is
+ * answer: commit, head0's size, root and time, and the VRF proof. head0's
+ * signed note goes in the chain's `head0` block (withHead0). When the log's leaf at that index is
  * this entry, the answer the locator gave is the one the log recorded at
  * receipt, field for field. Throws when the answer can't make an entry. */
 export const receivedReference = (
@@ -340,7 +332,7 @@ export const receivedReference = (
     policyPrefix: sdk.pure.policyPrefix(view.policy.id),
     log: BALLOTS_LOG,
     index: BigInt(received.index),
-    entry: buildBallotEntryV2(
+    entry: buildBallotEntry(
         sdk,
         {
             eventId: match.event,
@@ -355,9 +347,7 @@ export const receivedReference = (
             headSize: tracking.head_size,
             headRoot: tracking.head_root,
             headTime: tracking.head_time,
-            headSig: tracking.head_sig,
             vrfProof: tracking.vrf_proof,
-            ...(tracking.head_log_sig ? {headLogSig: tracking.head_log_sig} : {}),
         }
     ),
 })

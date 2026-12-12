@@ -119,7 +119,9 @@ describe("openAuditedBallot", () => {
 
     it("fails when the ballot box's answer doesn't verify", () => {
         const s = service()
-        const forged = part({tracking: {...V43_ANSWER, head_sig: btoa("x".repeat(64))}})
+        const forged = part({
+            tracking: {...V43_ANSWER, head_note: V43_ANSWER.head_note.replace("\nlfI/", "\nAfI/")},
+        })
         expect(open(s, forged)).toEqual({
             outcome: EAuditOutcome.MISMATCH,
             failure: EAuditFailure.TRACKING,

@@ -223,13 +223,13 @@ const englishTranslation = {
                 },
                 witnessed: {
                     head: "Confirmed by witnesses",
-                    sub: "Independent witnesses confirmed the record. The public hubs are asked next, within half an hour.",
+                    sub: "Witnesses confirmed the record. The public hubs are asked next, within half an hour.",
                     subLater:
-                        "Independent witnesses confirmed the record. Public anchors follow within 10 minutes; no need to wait.",
+                        "Witnesses confirmed the record. Public anchors follow within 10 minutes; no need to wait.",
                 },
                 verified: {
                     head: "Verified",
-                    sub: "Your ballot is in the public record, confirmed by independent witnesses and anchored publicly.",
+                    sub: "Your ballot is in the public record, confirmed by witnesses and anchored publicly.",
                 },
                 late: {
                     head: "Taking longer than expected",
@@ -261,8 +261,8 @@ const englishTranslation = {
                     recordDone: "Entry #{{index}}. Your browser checked its proof.",
                     recordDoneNoIndex: "Your browser checked its proof.",
                     witnessesDone:
-                        "{{signed}} of {{total}} independent witnesses signed; the policy needs {{needed}}.",
-                    witnessesDoneAny: "Independent witnesses signed it.",
+                        "{{signed}} of {{total}} witnesses signed; the policy needs {{needed}}.",
+                    witnessesDoneAny: "Witnesses signed it.",
                     hubs_one: "In {{count}} public hub",
                     hubs_many: "In {{count}} public hubs",
                     hubs_other: "In {{count}} public hubs",

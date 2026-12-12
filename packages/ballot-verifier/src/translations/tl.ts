@@ -221,13 +221,13 @@ const tagalogTranslation = {
                 },
                 witnessed: {
                     head: "Kinumpirma ng mga saksi",
-                    sub: "Kinumpirma ng mga independiyenteng saksi ang talaan. Tatanungin ang mga pampublikong hub sa susunod, sa loob ng kalahating oras.",
+                    sub: "Kinumpirma ng mga saksi ang talaan. Tatanungin ang mga pampublikong hub sa susunod, sa loob ng kalahating oras.",
                     subLater:
-                        "Kinumpirma ng mga independiyenteng saksi ang talaan. Susunod ang mga pampublikong anchor sa loob ng 10 minuto; hindi na kailangang maghintay.",
+                        "Kinumpirma ng mga saksi ang talaan. Susunod ang mga pampublikong anchor sa loob ng 10 minuto; hindi na kailangang maghintay.",
                 },
                 verified: {
                     head: "Na-verify",
-                    sub: "Nasa pampublikong talaan ang iyong balota, kinumpirma ng mga independiyenteng saksi at naka-anchor sa publiko.",
+                    sub: "Nasa pampublikong talaan ang iyong balota, kinumpirma ng mga saksi at naka-anchor sa publiko.",
                 },
                 late: {
                     head: "Mas matagal kaysa inaasahan",
@@ -261,8 +261,8 @@ const tagalogTranslation = {
                     recordDone: "Entry #{{index}}. Sinuri ng iyong browser ang patunay nito.",
                     recordDoneNoIndex: "Sinuri ng iyong browser ang patunay nito.",
                     witnessesDone:
-                        "{{signed}} sa {{total}} independiyenteng saksi ang pumirma; {{needed}} ang kailangan ng patakaran.",
-                    witnessesDoneAny: "Pumirma ang mga independiyenteng saksi.",
+                        "{{signed}} sa {{total}} saksi ang pumirma; {{needed}} ang kailangan ng patakaran.",
+                    witnessesDoneAny: "Pumirma ang mga saksi.",
                     hubs_one: "Sa {{count}} pampublikong hub",
                     hubs_many: "Sa {{count}} pampublikong hub",
                     hubs_other: "Sa {{count}} pampublikong hub",

@@ -128,7 +128,7 @@ const fragment = (href: string | undefined): URLSearchParams =>
 describe("signerTimes", () => {
     const withRecord = (cosigners: readonly {key: (typeof KEYS.witnesses)[0]; time: number}[]) => {
         const policy = parsedPolicy()
-        const log = new TestLog("ballots", KEYS.ballots, KEYS.ballotsTime, LOG_URLS.ballots)
+        const log = new TestLog("ballots", KEYS.ballots, KEYS.ballotsNote, LOG_URLS.ballots)
         const index = log.add(ballotEntry("aa".repeat(32)))
         log.add(ballotEntry("bb".repeat(32)))
         const record = pure.bytes.utf8(log.receipt(index, 2, cosigners))
@@ -163,7 +163,7 @@ describe("signerTimes", () => {
 
     it("reads the receipt issued at the cast as well, until a later record meets the quorum", () => {
         const policy = parsedPolicy()
-        const log = new TestLog("ballots", KEYS.ballots, KEYS.ballotsTime, LOG_URLS.ballots)
+        const log = new TestLog("ballots", KEYS.ballots, KEYS.ballotsNote, LOG_URLS.ballots)
         const index = log.add(ballotEntry("aa".repeat(32)))
         log.add(ballotEntry("bb".repeat(32)))
         log.add(ballotEntry("cc".repeat(32)))

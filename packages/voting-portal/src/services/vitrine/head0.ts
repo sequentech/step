@@ -31,8 +31,8 @@ export interface IHead0Options {
     waitMs?: number
 }
 
-/** The ballots log's latest checkpoint, verified with the log's key, its
- * log-time key and a witness quorum; undefined when there is none in time or
+/** The ballots log's latest checkpoint, verified with the log's one key
+ * (whose dated line is the log-time) and a witness quorum; undefined when there is none in time or
  * it doesn't verify. Never throws. */
 export const fetchHead0 = async (
     sdk: IVitrineSdk,
@@ -50,12 +50,13 @@ export const fetchHead0 = async (
         })
         if (got.status !== 200 || !got.body || controller.signal.aborted) return undefined
         const now = o.now?.() ?? Math.floor(Date.now() / 1000)
+        // The log's own dated ML-DSA-44 (0x06) line is required: its
+        // timestamp is head0's log-time.
         const checked = sdk.pure.checkpoints.verifyCheckpoint(
             got.body,
             log.vkey,
             policy.witnesses,
-            now,
-            {logTime: log.logTime, requireLogTime: true}
+            now
         )
         if (!policy.witnesses.meets(checked.cosigs)) return undefined
         return {note: got.body, checkpoint: checked.cp}

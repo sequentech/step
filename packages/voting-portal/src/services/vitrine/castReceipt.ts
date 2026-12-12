@@ -37,7 +37,6 @@ import {
 } from "./receipt"
 import {IVitrineSdk, loadVitrineSdk} from "./sdk"
 import {ISignerTimes, signerTimes} from "./signers"
-import {isBallotsV2} from "./trackingV3"
 import {
     ETransparencyMode,
     EVitrineCastKind,
@@ -326,6 +325,7 @@ class ReceiptRun {
         const chain = chainDocument(this.sdk, this.policy.id, {
             issued: text,
             policyAck: this.policyAck,
+            ...this.head0,
         })
         if (!this.accept(chain, own)) this.noReceipt(RECEIPT, own, ENoReceiptReason.INVALID)
     }
@@ -372,9 +372,18 @@ class ReceiptRun {
         const chain = chainDocument(this.sdk, this.policy.id, {
             promise: text,
             policyAck: this.policyAck,
+            ...this.head0,
         })
         if (!this.accept(chain, own)) return this.noReceipt(PROMISE, own, ENoReceiptReason.INVALID)
         this.promiseDeadline = promise.deadline
+    }
+
+    /** The `head0` block of a `received` entry's chain: head0's signed note,
+     * kept with the receipt (receipt-chain/v2). Cast and audited entries
+     * have no pinned head. */
+    private get head0(): {head0?: string} {
+        const {stage, tail} = this.o.target
+        return stage === "received" && tail?.headNote ? {head0: tail.headNote} : {}
     }
 
     private get http() {
@@ -404,7 +413,10 @@ class ReceiptRun {
         const got = await httpGet(joinUrl(url, `receipt/${leaf}?near=${own.acceptedAt}`), this.http)
         if (got.status === 425) return false
         if (got.status === 200 && got.body && receiptEntry(this.sdk, this.o.target, got.body)) {
-            this.accept(chainDocument(this.sdk, this.policy.id, {issued: got.body}), own)
+            this.accept(
+                chainDocument(this.sdk, this.policy.id, {issued: got.body, ...this.head0}),
+                own
+            )
         }
         return true
     }
@@ -656,9 +668,7 @@ const start = async (o: IReceiptRunOptions): Promise<ReceiptRun | undefined> => 
         unchecked()
         return undefined
     }
-    // A ballots/v2 log (Tracking ID v3) has another entry layout.
-    const target = {...o.target, v2: isBallotsV2(sdk, pinned.policy)}
-    return new ReceiptRun(sdk, {...o, target}, pinned.policy, text, context)
+    return new ReceiptRun(sdk, o, pinned.policy, text, context)
 }
 
 /** Checks Harvest's answer at cast and upgrades the receipt while the page is

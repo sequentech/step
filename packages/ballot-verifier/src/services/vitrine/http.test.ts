@@ -51,10 +51,10 @@ describe("isUnder", () => {
 
 describe("fetchPolicyText", () => {
     it("fetches with GET, without credentials, referrer or redirects", async () => {
-        const f = answering(fakeResponse({status: 200, body: "vitrine/policy/v1\n"}))
+        const f = answering(fakeResponse({status: 200, body: "vitrine/policy/v2\n"}))
         expect(await fetchPolicyText(POLICY_URL, {fetch: f})).toEqual({
             ok: true,
-            text: "vitrine/policy/v1\n",
+            text: "vitrine/policy/v2\n",
         })
         expect(f).toHaveBeenCalledWith(
             POLICY_URL,

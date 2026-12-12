@@ -3,12 +3,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // The receipt screen's requests: a trust policy, fetched with GET only, no
-// credentials, no referrer and no redirects, at most 64 KiB, from https or
-// the local machine; and the requests @vitrine/verify makes, which can be
+// credentials, no referrer and no redirects, at most 256 KiB (policy/v2's
+// limit), from https or the local machine; and the requests @vitrine/verify makes, which can be
 // held to the policy's own logs.
 
-/** No trust policy is larger. */
-export const MAX_POLICY_BYTES = 64 << 10
+/** No trust policy is larger (vitrine/policy/v2: 256 KiB). */
+export const MAX_POLICY_BYTES = 256 << 10
 
 const DEV_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 
