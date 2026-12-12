@@ -494,6 +494,8 @@ const englishTranslation = {
                     "This device couldn’t check the code the ballot box sent, so it shows none. You can still cast your ballot, or ask for help.",
                 tooManyReceived:
                     "You have prepared the most ballots allowed for this election. Cast one of them or ask for help.",
+                trackingUnavailable:
+                    "The ballot box couldn't give your ballot its code just now, and nothing was saved. Please try again.",
             },
             declineToVote: "Decline to vote",
             blankBallot: "Blank ballot",

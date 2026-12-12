@@ -6,7 +6,7 @@ import {useStore} from "react-redux"
 import type {RootState} from "../store/store"
 import {castVoteErrorMessage} from "../services/CastVoteErrors"
 import {
-    castWithoutReceiptHasCode,
+    castWithoutReceiptCode,
     EHashCode,
     EReceiveBallotStatus,
     useReceiveBallot,
@@ -282,20 +282,36 @@ const useTryInsertCastVote = () => {
             if (!isCurrent()) return {ok: false}
             let newCastVote = result.data?.insert_cast_vote
             if (newCastVote) {
-                const {vitrine, ...castVote} = newCastVote
+                const {vitrine, tracking: _tracking, ...castVote} = newCastVote
                 dispatch(addCastVotes([castVote]))
                 const confirmation = confirmationVitrine(transparency, vitrine ?? null)
                 // The ballot box logs a ballot cast with no receipt under a
-                // Tracking ID v3 its answer doesn't give: no code then.
-                const hasCode = await castWithoutReceiptHasCode(transparency, () =>
-                    voterContextFor(client, castVote.election_event_id, electionId)
-                )
+                // Tracking ID v3 and answers it with the cast: the code shows
+                // only once this device has checked it.
+                const code = await castWithoutReceiptCode({
+                    transparency,
+                    context: () => voterContextFor(client, castVote.election_event_id, electionId),
+                    eventId: castVote.election_event_id,
+                    electionId,
+                    ballotHash: ballotId,
+                    content,
+                    answer: newCastVote.tracking,
+                })
+                if (code.kind === "none") {
+                    console.error("The cast's Tracking ID does not check:", code.reason)
+                }
                 dispatch(
                     setConfirmationScreenData({
                         electionId,
                         confirmationScreenData: {
-                            ballotId: hasCode ? ballotId : "",
-                            ...(hasCode ? {} : {noCode: true}),
+                            ballotId:
+                                code.kind === "tracking"
+                                    ? code.tracking.trackingId
+                                    : code.kind === "hash"
+                                      ? ballotId
+                                      : "",
+                            ...(code.kind === "tracking" ? {shortLen: code.tracking.shortLen} : {}),
+                            ...(code.kind === "none" ? {noCode: true} : {}),
                             isDemo: false,
                             ...(confirmation ? {vitrine: confirmation} : {}),
                         },

@@ -12,6 +12,7 @@ import {
     checkTrackingWithoutKey,
     ETrackingDecision,
     hasVrfKey,
+    proveAnsweredHead,
     trackingDecision,
     voterKeyDer,
 } from "./trackingV3"
@@ -156,5 +157,78 @@ describe("trackingDecision fails closed", () => {
         ],
     ])("%s", (_, transparencyOn, policy, hasAnswer, kind) => {
         expect(trackingDecision({transparencyOn, policy, hasAnswer})).toEqual({kind})
+    })
+})
+
+describe("proveAnsweredHead: the box's head0 must extend the one sent", () => {
+    const verified = () => {
+        const check = checkTrackingAnswer(sdk, {...input, policy: v43Policy()})
+        if (!check.ok) throw new Error(check.reason)
+        return check.tracking
+    }
+    const withUrl = () => {
+        const policy = v43Policy()
+        const log = policy.logs.get("ballots") as unknown as {url?: string}
+        log.url = "https://log.example/ballots/"
+        return policy
+    }
+    const answer = (status: number, body: string) =>
+        ({
+            ok: status >= 200 && status < 300,
+            status,
+            arrayBuffer: async () => new TextEncoder().encode(body).buffer,
+        }) as never
+    const sent = (size: bigint, rootHex: string) =>
+        ({origin: V43.origin, size, root: hexToBytes(rootHex)}) as never
+
+    test("the same head needs no proof", async () => {
+        const fetch = jest.fn()
+        const tracking = verified()
+        await expect(
+            proveAnsweredHead(sdk, {
+                policy: v43Policy(),
+                sentHead: sent(V43.headSize, V43.headRootHex),
+                tracking,
+                fetch: fetch as never,
+            })
+        ).resolves.toEqual({ok: true, tracking})
+        expect(fetch).not.toHaveBeenCalled()
+    })
+
+    test("another root at the same size is a split", async () => {
+        await expect(
+            proveAnsweredHead(sdk, {
+                policy: v43Policy(),
+                sentHead: sent(V43.headSize, "11".repeat(32)),
+                tracking: verified(),
+            })
+        ).resolves.toEqual({ok: false, reason: "head-split"})
+    })
+
+    test("a larger head is asked of the log; no proof, no code", async () => {
+        const fetch = jest.fn(async (_url: string) => answer(404, ""))
+        await expect(
+            proveAnsweredHead(sdk, {
+                policy: withUrl(),
+                sentHead: sent(BigInt(1000), "22".repeat(32)),
+                tracking: verified(),
+                fetch: fetch as never,
+            })
+        ).resolves.toEqual({ok: false, reason: "head-unproven"})
+        expect(fetch.mock.calls[0]?.[0]).toBe(
+            "https://log.example/ballots/proof/consistency/1000/1234"
+        )
+    })
+
+    test("a proof that doesn't connect the heads is a split", async () => {
+        const fetch = jest.fn(async () => answer(200, `${btoa("x".repeat(32))}\n`))
+        await expect(
+            proveAnsweredHead(sdk, {
+                policy: withUrl(),
+                sentHead: sent(BigInt(1000), "22".repeat(32)),
+                tracking: verified(),
+                fetch: fetch as never,
+            })
+        ).resolves.toEqual({ok: false, reason: "head-split"})
     })
 })

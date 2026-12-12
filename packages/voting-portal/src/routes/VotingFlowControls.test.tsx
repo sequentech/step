@@ -942,7 +942,7 @@ describe("ballot received by the ballot box at review", () => {
         const expiry = String(Date.now() + 60_000)
         sessionStorage.setItem(BALLOT_DATA_KEY, serialized)
         sessionStorage.setItem(BALLOT_DATA_EXPIRATION_KEY, expiry)
-        let fail!: (value: boolean) => void
+        let fail!: (value: {ok: boolean; vitrine: null}) => void
         mockCastReceivedBallot.mockImplementationOnce(
             () =>
                 new Promise<{ok: boolean; vitrine: null}>((resolve) => {
@@ -952,7 +952,7 @@ describe("ballot received by the ballot box at review", () => {
         renderRoute(<ReviewScreen />, "review")
         expect(mockCastReceivedBallot).toHaveBeenCalledTimes(1)
         expect(sessionStorage.getItem(BALLOT_DATA_KEY)).toBe(serialized)
-        await act(async () => fail(false))
+        await act(async () => fail({ok: false, vitrine: null}))
         expect(sessionStorage.getItem(BALLOT_DATA_KEY)).toBe(serialized)
         expect(routeAction).not.toHaveBeenCalled()
         await userEvent.setup().click(screen.getByRole("button", {name: "ballotPrivacy.retry"}))

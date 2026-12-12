@@ -376,6 +376,8 @@ const basqueTranslation: TranslationType = {
                     "Gailu honek ezin izan du egiaztatu hautestontziak bidalitako kodea, beraz ez du bat ere erakusten. Hala ere, zure txartela eman dezakezu edo laguntza eskatu.",
                 tooManyReceived:
                     "Hauteskunde honetan onartutako txartel kopuru handiena prestatu duzu. Eman horietako bat edo eskatu laguntza.",
+                trackingUnavailable:
+                    "Hautetontziak ezin izan dio orain zure txartelari kodea eman, eta ez da ezer gorde. Saiatu berriro.",
             },
             declineToVote: "Bozkatzeari uko egin",
             blankBallot: "Boto-txartel zuria",

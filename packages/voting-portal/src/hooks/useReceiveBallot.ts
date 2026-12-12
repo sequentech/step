@@ -15,7 +15,7 @@ import {
 import {ReceiveBallotMutation} from "../gql/graphql"
 import {RECEIVE_BALLOT} from "../queries/ReceiveBallot"
 import {provideBallotService} from "../services/BallotService"
-import {castVoteErrorMessage} from "../services/CastVoteErrors"
+import {castVoteErrorMessage, isTrackingUnavailable} from "../services/CastVoteErrors"
 import {CastBallotsErrorType} from "../services/VotingPortalError"
 import {EStageCheck, IReceiptView, runCastReceipt} from "../services/vitrine/castReceipt"
 import type {ITransparency} from "../services/vitrine/presentation"
@@ -25,12 +25,14 @@ import {IVitrineSdk, loadVitrineSdk} from "../services/vitrine/sdk"
 import {trackingDigestHex, trackingIdOf} from "../services/vitrine/trackingId"
 import {
     checkTrackingAnswer,
+    proveAnsweredHead,
     checkTrackingWithoutKey,
     ETrackingDecision,
     hasVrfKey,
     isTransparencyOn,
     IVerifiedTracking,
     trackingDecision,
+    TTrackingAnswer,
     TTrackingCheck,
 } from "../services/vitrine/trackingV3"
 import {ETransparencyMode} from "../services/vitrine/types"
@@ -102,6 +104,11 @@ interface IReceiveBallotParams {
     skip: boolean
 }
 
+/** Extra sends of a ballot the box answered with `tracking-unavailable`,
+ * and the wait before the first (doubled before the second). */
+const TRACKING_RETRIES = 2
+const TRACKING_RETRY_MS = 1500
+
 export const isReceivedAtReview = (ballotStyle?: IBallotStyle): boolean =>
     ballotStyle?.ballot_eml.election_event_presentation?.receipts?.policy ===
     EReceiptsPolicy.SIGNED_BY_BALLOT_BOX
@@ -139,6 +146,61 @@ export const castWithoutReceiptHasCode = async (
         return !!policy && !hasVrfKey(policy)
     } catch {
         return false
+    }
+}
+
+/** The code the confirmation shows for a ballot cast with no receipt. */
+export type TCastWithoutReceiptCode =
+    | {kind: "hash"}
+    | {kind: "tracking"; tracking: IVerifiedTracking}
+    | {kind: "none"; reason?: string}
+
+/**
+ * The code of a ballot cast with no receipt (receipts DISABLED), from the
+ * cast's answer. With transparency on, the ballot box logs it under a
+ * Tracking ID v3 and `insert_cast_vote` answers its `tracking`, which this
+ * device checks with the pinned policy's VRF key exactly as it checks
+ * `receive_ballot`'s; only then is the code shown (the same verified code the
+ * log holds). Under a policy without a VRF key the hash stays the code; with
+ * no checkable answer, no code. Without transparency, the hash stays.
+ */
+export const castWithoutReceiptCode = async (i: {
+    transparency: ITransparency | undefined
+    context: () => Promise<{policy?: string | null} | undefined>
+    eventId: string
+    electionId: string
+    ballotHash: string
+    /** The cast's `content` (the signed hashable ballot JSON). */
+    content: string
+    answer: TTrackingAnswer | null | undefined
+}): Promise<TCastWithoutReceiptCode> => {
+    if (!isTransparencyOn(i.transparency)) return {kind: "hash"}
+    try {
+        const sdk = await loadVitrineSdk()
+        const policy = await policyFor(sdk, i.transparency, i.context)
+        const decision = trackingDecision({transparencyOn: true, policy, hasAnswer: !!i.answer})
+        if (decision.kind === ETrackingDecision.LEGACY) return {kind: "hash"}
+        if (decision.kind !== ETrackingDecision.CHECK) {
+            return {kind: "none", reason: decision.kind === ETrackingDecision.PROBLEM ? decision.reason : "input"}
+        }
+        let voterSigningPk: string | null = null
+        try {
+            const pk = (JSON.parse(i.content) as {voter_signing_pk?: unknown}).voter_signing_pk
+            voterSigningPk = typeof pk === "string" ? pk : null
+        } catch {
+            return {kind: "none", reason: "input"}
+        }
+        const check = checkTrackingAnswer(sdk, {
+            policy: policy!,
+            eventId: i.eventId,
+            electionId: i.electionId,
+            ballotHash: i.ballotHash,
+            voterSigningPk,
+            answer: i.answer!,
+        })
+        return check.ok ? {kind: "tracking", tracking: check.tracking} : {kind: "none", reason: check.reason}
+    } catch {
+        return {kind: "none", reason: "input"}
     }
 }
 
@@ -253,17 +315,31 @@ export const useReceiveBallot = ({
                 const hashableBallot = isMultiContest
                     ? toHashableMultiBallot(auditableBallot as IAuditableMultiBallot)
                     : toHashableBallot(auditableBallot as IAuditableSingleBallot)
-                const result = await receiveBallot({
-                    variables: {
-                        electionId: ballotStyle.election_id,
-                        ballotId: ballotHash,
-                        content: JSON.stringify(hashableBallot),
-                        ...(head0 ? {head0: head0.note} : {}),
-                    },
-                })
-                const received = result.data?.receive_ballot
-                if (result.error || !received) {
-                    console.log(result.error?.message)
+                const variables = {
+                    electionId: ballotStyle.election_id,
+                    ballotId: ballotHash,
+                    content: JSON.stringify(hashableBallot),
+                    ...(head0 ? {head0: head0.note} : {}),
+                }
+                // `tracking-unavailable`: the box stored nothing and the same
+                // request is idempotent, so it is sent again, twice at most,
+                // before the voter is asked to try again.
+                let result: Awaited<ReturnType<typeof receiveBallot>> | undefined
+                for (let attempt = 0; ; attempt++) {
+                    try {
+                        result = await receiveBallot({variables})
+                        if (!result.error || !isTrackingUnavailable(result.error)) break
+                        if (attempt >= TRACKING_RETRIES) throw result.error
+                    } catch (error) {
+                        if (!isTrackingUnavailable(error) || attempt >= TRACKING_RETRIES) {
+                            throw error
+                        }
+                    }
+                    await new Promise((r) => setTimeout(r, TRACKING_RETRY_MS * (attempt + 1)))
+                }
+                const received = result?.data?.receive_ballot
+                if (result?.error || !received) {
+                    console.log(result?.error?.message)
                     setErrorMsg(
                         t(`reviewScreen.error.${CastBallotsErrorType.UNABLE_TO_FETCH_DATA}`)
                     )
@@ -340,6 +416,13 @@ export const useReceiveBallot = ({
                                   ...(head0 ? {sentHead: head0.checkpoint} : {}),
                               })
                             : checkTrackingWithoutKey(sdk, input)
+                    if (check.ok && decision.kind === ETrackingDecision.CHECK && head0) {
+                        check = await proveAnsweredHead(sdk, {
+                            policy: policy!,
+                            sentHead: head0.checkpoint,
+                            tracking: check.tracking,
+                        })
+                    }
                 } catch {
                     check = {ok: false, reason: "input"}
                 }

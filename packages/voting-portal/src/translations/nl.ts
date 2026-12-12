@@ -378,6 +378,8 @@ const dutchTranslation: TranslationType = {
                     "Dit apparaat kon de code van de stembus niet controleren en toont er daarom geen. U kunt uw stembiljet nog steeds uitbrengen of om hulp vragen.",
                 tooManyReceived:
                     "U hebt het maximale aantal stembiljetten voor deze verkiezing voorbereid. Breng er een van uit of vraag om hulp.",
+                trackingUnavailable:
+                    "De stembus kon uw stembiljet nu geen code geven, en er is niets opgeslagen. Probeer het opnieuw.",
             },
             declineToVote: "Afzien van stemmen",
             blankBallot: "Blanco stembiljet",

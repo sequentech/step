@@ -441,7 +441,10 @@ const ConfirmationScreen: React.FC = () => {
                 ? receivedTrackingIdOf(receivedBallot)
                 : confirmationScreenData?.noCode
                   ? undefined
-                  : ballotHashStored
+                  : // A Tracking ID v3 checked at cast (receipts disabled).
+                    confirmationScreenData?.shortLen && confirmationScreenData.ballotId
+                    ? confirmationScreenData.ballotId
+                    : ballotHashStored
             const noCodeStored = received ? !ballotIdStored : confirmationScreenData?.noCode
             const isDemoStored = oneBallotStyle?.ballot_eml.public_key?.is_demo
             return {ballotIdStored, ballotHashStored, isDemoStored, noCodeStored}

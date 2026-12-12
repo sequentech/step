@@ -57,6 +57,10 @@ export type TTrackingFailure =
     | "missing"
     /** Transparency is on, but no sealed policy is pinned to check with. */
     | "unpinned"
+    /** The answer's head0 is not the one this device sent, and the log does
+     * not prove that it extends the sent one (or can't be asked). */
+    | "head-split"
+    | "head-unproven"
 
 export type TTrackingCheck =
     | {ok: true; tracking: IVerifiedTracking}
@@ -159,6 +163,52 @@ export const checkTrackingAnswer = (sdk: IVitrineSdk, i: ICheckTrackingInput): T
             },
         },
     }
+}
+
+/** When the ballot box answered with a head0 other than the one this device
+ * sent (the box may use its own, newer checkpoint), the log must prove that
+ * the answered head extends the sent one (a consistency proof), or the answer
+ * is refused: this limits the box's freedom to pick head0. The answered head
+ * is signed by the log (verifyTrackingAnswer checked head_log_sig). An
+ * unchanged head needs no proof. */
+export const proveAnsweredHead = async (
+    sdk: IVitrineSdk,
+    i: {
+        policy: Policy
+        sentHead: checkpoints.Checkpoint
+        tracking: IVerifiedTracking
+        fetch?: typeof fetch
+        signal?: AbortSignal
+    }
+): Promise<TTrackingCheck> => {
+    const tail = i.tracking.tail
+    let size: bigint
+    let root: Uint8Array
+    try {
+        size = BigInt(tail.headSize)
+        root = hexToBytes(tail.headRoot, 32)
+    } catch {
+        return {ok: false, reason: "input"}
+    }
+    const hex = sdk.pure.encoding.hexEncode
+    if (size === i.sentHead.size && hex(root) === hex(i.sentHead.root)) {
+        return {ok: true, tracking: i.tracking}
+    }
+    let answer: "ok" | "split" | "unavailable"
+    try {
+        answer = await sdk.verify.proveHead0Extends({
+            policy: i.policy,
+            log: EVitrineLog.BALLOTS,
+            head: {size: i.sentHead.size, root: i.sentHead.root},
+            checkpoint: {...i.sentHead, size, root},
+            ...(i.fetch ? {fetch: i.fetch} : {}),
+            ...(i.signal ? {signal: i.signal} : {}),
+        })
+    } catch {
+        answer = "unavailable"
+    }
+    if (answer === "ok") return {ok: true, tracking: i.tracking}
+    return {ok: false, reason: answer === "split" ? "head-split" : "head-unproven"}
 }
 
 /** Whether the event's transparency is on (public or private). */

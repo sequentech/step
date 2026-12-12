@@ -376,6 +376,8 @@ const galegoTranslation: TranslationType = {
                     "Este dispositivo non puido comprobar o código que enviou a urna, así que non mostra ningún. Aínda pode emitir a súa papeleta ou pedir axuda.",
                 tooManyReceived:
                     "Preparou o máximo de papeletas permitido nesta elección. Emita unha delas ou pida axuda.",
+                trackingUnavailable:
+                    "A urna non puido dar agora o código á súa papeleta e non se gardou nada. Ténteo de novo.",
             },
             declineToVote: "Absterse de votar",
             blankBallot: "Papeleta en branco",

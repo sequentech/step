@@ -378,6 +378,8 @@ const frenchTranslation: TranslationType = {
                     "Cet appareil n’a pas pu vérifier le code envoyé par l’urne ; il n’en affiche donc aucun. Vous pouvez quand même déposer votre bulletin ou demander de l’aide.",
                 tooManyReceived:
                     "Vous avez préparé le nombre maximal de bulletins autorisé pour cette élection. Déposez l’un d’eux ou demandez de l’aide.",
+                trackingUnavailable:
+                    "L’urne n’a pas pu donner son code à votre bulletin pour le moment, et rien n’a été enregistré. Veuillez réessayer.",
             },
             declineToVote: "S’abstenir de voter",
             blankBallot: "Bulletin blanc",

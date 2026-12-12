@@ -767,6 +767,7 @@ export type InsertCastVoteOutput = {
   labels?: Maybe<Scalars['jsonb']['output']>;
   last_updated_at?: Maybe<Scalars['timestamptz']['output']>;
   tenant_id: Scalars['uuid']['output'];
+  tracking?: Maybe<BallotTrackingV3>;
   vitrine?: Maybe<VitrineCast>;
   voter_id_string?: Maybe<Scalars['String']['output']>;
 };
@@ -34909,7 +34910,7 @@ export type InsertCastVoteMutationVariables = Exact<{
 }>;
 
 
-export type InsertCastVoteMutation = { __typename?: 'mutation_root', insert_cast_vote?: { __typename?: 'InsertCastVoteOutput', id: any, ballot_id?: string | null, election_id: any, election_event_id: any, tenant_id: any, area_id: any, created_at?: any | null, last_updated_at?: any | null, labels?: any | null, annotations?: any | null, content?: string | null, cast_ballot_signature?: any | null, voter_id_string?: string | null, vitrine?: { __typename?: 'VitrineCast', kind: string, text?: string | null, reason?: string | null } | null } | null };
+export type InsertCastVoteMutation = { __typename?: 'mutation_root', insert_cast_vote?: { __typename?: 'InsertCastVoteOutput', id: any, ballot_id?: string | null, election_id: any, election_event_id: any, tenant_id: any, area_id: any, created_at?: any | null, last_updated_at?: any | null, labels?: any | null, annotations?: any | null, content?: string | null, cast_ballot_signature?: any | null, voter_id_string?: string | null, vitrine?: { __typename?: 'VitrineCast', kind: string, text?: string | null, reason?: string | null } | null, tracking?: { __typename?: 'BallotTrackingV3', suite: number, tracking_id: string, commit: string, head_size: string, head_root: string, head_time: string, head_sig: string, vrf_proof: string, short_len: number, head_log_sig: string } | null } | null };
 
 export type LocateBallotQueryVariables = Exact<{
   electionEventId: Scalars['uuid']['input'];

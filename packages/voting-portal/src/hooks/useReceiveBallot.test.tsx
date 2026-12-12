@@ -10,6 +10,7 @@ import {setReceivedBallot} from "../store/receivedBallots/receivedBallotsSlice"
 import {EStageCheck} from "../services/vitrine/castReceipt"
 import type {ITransparency} from "../services/vitrine/presentation"
 import {V43, V43_ANSWER, v43Policy} from "../fixtures/vitrineV43"
+import {hexToBytes} from "../services/vitrine/auditQr"
 import {EReceiveBallotStatus, useReceiveBallot} from "./useReceiveBallot"
 
 jest.mock("../providers/AuthContextProvider", () => ({
@@ -415,9 +416,11 @@ describe("with transparency on", () => {
 describe("Tracking ID v3", () => {
     const transparency = {mode: "public"} as ITransparency
     const VITRINE = {kind: "receipt", text: "tlog-proof", reason: null}
+    // The head this device sent is the one the ballot box answered with, so
+    // no consistency proof is needed (see "another head0" below).
     const HEAD0 = {
-        note: "example.org/ballots\n1000\n...\n",
-        checkpoint: {origin: V43.origin, size: BigInt(1000), root: new Uint8Array(32)},
+        note: "example.org/ballots\n1234\n...\n",
+        checkpoint: {origin: V43.origin, size: V43.headSize, root: hexToBytes(V43.headRootHex)},
     }
     const v3 = (answer = V43_ANSWER) =>
         receive({
@@ -482,6 +485,57 @@ describe("Tracking ID v3", () => {
         })
         await waitFor(() => expect(result.current.trackingId).toBe(V43.trackingId))
         expect(result.current.shortLen).toBe(8)
+    })
+
+    it("shows no code when the box answers another head0 the log doesn't prove extends the sent one", async () => {
+        // An older head this device sent; the answer's (1234) is newer, and
+        // the fixture policy names no log URL to ask for the proof.
+        mockHead0.mockReturnValue({
+            note: "example.org/ballots\n1000\n...\n",
+            checkpoint: {origin: V43.origin, size: BigInt(1000), root: new Uint8Array(32)},
+        })
+        const {result} = v3()
+
+        expect(await problemOf(result)).toBe("head-unproven")
+        expect(result.current.trackingId).toBeUndefined()
+        expect(mockRunCastReceipt).not.toHaveBeenCalled()
+    })
+
+    it("sends the same ballot again on tracking-unavailable, then shows the checked code", async () => {
+        const unavailable = Object.assign(new Error("no Tracking ID yet"), {
+            graphQLErrors: [{extensions: {code: "tracking-unavailable"}}],
+        })
+        mockReceiveBallot.mockReset()
+        mockReceiveBallot
+            .mockRejectedValueOnce(unavailable)
+            .mockResolvedValue({
+                data: {receive_ballot: {...ANSWER, vitrine: VITRINE, tracking: V43_ANSWER}},
+            })
+        const {result} = v3()
+
+        await waitFor(() => expect(result.current.trackingId).toBe(V43.trackingId), {
+            timeout: 5000,
+        })
+        expect(mockReceiveBallot).toHaveBeenCalledTimes(2)
+        expect(mockReceiveBallot.mock.calls[1][0].variables).toEqual(
+            mockReceiveBallot.mock.calls[0][0].variables
+        )
+    })
+
+    it("asks the voter to try again when tracking-unavailable persists", async () => {
+        const unavailable = Object.assign(new Error("no Tracking ID yet"), {
+            graphQLErrors: [{extensions: {code: "tracking-unavailable"}}],
+        })
+        mockReceiveBallot.mockReset()
+        mockReceiveBallot.mockRejectedValue(unavailable)
+        const {result} = v3()
+
+        await waitFor(
+            () => expect(result.current.errorMsg).toBe("reviewScreen.error.trackingUnavailable"),
+            {timeout: 8000}
+        )
+        expect(mockReceiveBallot).toHaveBeenCalledTimes(3)
+        expect(result.current.trackingId).toBeUndefined()
     })
 
     it("sends no head0 when the device has none", async () => {

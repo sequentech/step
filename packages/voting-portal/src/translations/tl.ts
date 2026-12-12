@@ -375,6 +375,8 @@ const tagalogTranslation: TranslationType = {
                     "Hindi masuri ng device na ito ang code na ipinadala ng ballot box, kaya wala itong ipinapakita. Maaari mo pa ring iboto ang iyong balota, o humingi ng tulong.",
                 tooManyReceived:
                     "Naihanda mo na ang pinakamaraming balotang pinapayagan sa halalang ito. Iboto ang isa sa mga ito o humingi ng tulong.",
+                trackingUnavailable:
+                    "Hindi pa mabigyan ng ballot box ng code ang iyong balota ngayon, at walang na-save. Pakisubukan muli.",
             },
             declineToVote: "Tumangging bumoto",
             blankBallot: "Blangkong balota",
