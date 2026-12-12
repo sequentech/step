@@ -38,7 +38,7 @@ event has two logs on the sidecar:
 
 | Log | Profile | Entries | How they arrive |
 | --- | --- | --- | --- |
-| `ballots` | `vitrine/election/ballots/v1` | One per accepted ballot and stage: `received` at review, then `cast` or `audited` (a direct cast writes `received` and `cast` together) | The ballot box writes the entry to the log's queue in the event's electoral-log database, in the transaction that stores the ballot or its step. |
+| `ballots` | `vitrine/election/ballots/v2` | One per accepted ballot and stage: `received` at review, then `cast` or `audited` (a direct cast writes `received` and `cast` together) | The ballot box writes the entry to the log's queue in the event's electoral-log database, in the transaction that stores the ballot or its step. |
 | `events` | `vitrine/election/events/v1` | Each election's configuration, `voting-opened`, `voting-closed`, and a milestone when a tally completes and when results are published | Windmill posts signed statements to the sidecar's `POST add`, with the log's submission token. |
 
 Witnesses co-sign the logs' checkpoints. The event's trust policy names the
@@ -182,11 +182,15 @@ has one entry per stage, is cast or audited but not both, and that a `cast` or
 `audited` entry follows a `received` one.
 
 - **Receive** (`POST /receive-ballot`). When the review screen opens, the
-  portal sends the voter-signed ballot. Windmill runs the cast checks, stores
-  it in `ballot_box_received` and queues its `received` entry in the same
+  portal sends the voter-signed ballot and, in a public event, `head0`: the
+  newest checkpoint of the `ballots` log that it verified, as checkpoint note
+  text, sent only when one verifies within 2 seconds. Windmill runs the cast
+  checks and the per-voter limit (below), computes the ballot's Tracking ID
+  v3 (below), stores the ballot and its tracking values in
+  `ballot_box_received` and queues its `received` entry in the same
   transaction, then answers with the ballot box's signature
-  (`step/ballot-received/v1`) and the log's receipt, promise, queued entry or
-  reason, as for a cast. The portal turns **Cast ballot** on once it has
+  (`step/ballot-received/v1`), `tracking`, and the log's receipt, promise,
+  queued entry or reason, as for a cast. The portal turns **Cast ballot** on once it has
   checked the signature and, with transparency on, the log's receipt or
   promise for the `received` entry it computes itself. A queued entry or a
   log it cannot reach leaves the signature, and the portal asks the log
@@ -200,13 +204,15 @@ has one entry per stage, is cast or audited but not both, and that a `cast` or
   (`step/ballot-cast-receipt/v1`). The portal checks the receipt or promise
   for the `cast` entry before it opens the confirmation screen. The same
   signature again is a retry and gets the same receipt.
-- **Audit** (`POST /audit-ballot`). Auditing a received ballot queues its
-  `audited` entry and stops it from ever being cast. Once the ballot box
-  confirms the audit, and the `audited` entry checks, the portal calls
-  `audit_ballot` again with `auditable_ballot`. Windmill checks that it is the
-  audited ballot (hash, voter key, ballot style and ciphertexts) and stores it
-  once; the answer's `publication` says whether it is published, and the audit
-  screen says plainly when it isn't.
+- **Audit** (`POST /audit-ballot`). Auditing a received ballot is one
+  `audit_ballot` call: it queues the ballot's `audited` entry and stops it
+  from ever being cast. Nothing secret goes to the ballot box, and Step
+  publishes no audited ballot. The portal encrypts each ballot with
+  randomness derived from a 32-byte seed that stays in the page:
+  `r_i = Scalar::from_bytes_mod_order_wide(SHA-512("step/ballot-randomness/v1" || seed || u32be(i)))`.
+  Only the audit screen shows the seed, in a QR code for a second device
+  (see the ballot verifier below). The `audited_content`,
+  `audited_tracking_id` and `published_audited_ballots` columns are gone.
 - **A reload** drops the key that casts the ballot. The portal keeps a
   marker (no key and no choices) once the ballot box has the ballot, and after
   a reload the review screen says **Your ballot was not cast** and offers
@@ -215,6 +221,73 @@ has one entry per stage, is cast or audited but not both, and that a `cast` or
 Telephone voting has no voter device to check a receipt, so it keeps casting
 directly through `insert_cast_vote`, which queues the `received` and `cast`
 entries together.
+
+### Tracking ID v3
+
+The `ballots` log's profile is `vitrine/election/ballots/v2`, and its
+Tracking ID is Vitrine's Tracking ID v3 (Vitrine's `specs/entry.md`, section
+4.1.1). The ballot box, not the device alone, fixes it, so a device can't try
+ballots offline until two share a short ID:
+
+1. The device commits to its ballot and to head0:
+   `c = SHA-256("vitrine/ballot-commit/v3" || opaque8(event_id) || opaque8(election_id) || u8(1) || opaque8(ballot hash) || opaque16(voter key DER) || u64(head_size) || head_root)`,
+   where the suite is 1, the ballot hash is `hash_ballot` hex-decoded (32
+   bytes), and the voter key may be empty.
+2. Windmill keeps the device's head0 if the log's signature and the dated
+   log-time cosignature verify and its log-time is at most 600 seconds old,
+   or the frozen pre-quiet checkpoint during a quiet period; otherwise it uses
+   the log's latest checkpoint. It proves `c` with the event's VRF key, a
+   BLS12-381 key in the vault at `boards/{board}/vrf`, created with the
+   policy draft (`VITRINE_VRF_KEY_FILE`, a hex file, overrides it in
+   development, and only together with `VITRINE_DEV_PREVIEW=1`). The
+   draft's `vrf ballots bls12-381 <key>` line seals the public key, and
+   successor policies keep it.
+3. The answer's `tracking` is `{suite, tracking_id, commit, head_size,
+   head_root, head_time, head_sig, vrf_proof, short_len, head_log_sig}`:
+   `tracking_id` is the full ID, 52 Crockford characters without dashes,
+   `ballot_id = SHA-256("vitrine/ballot-id/v3" || c || SHA-256("vitrine/vrf-output/v1" || proof))`.
+   The `received` entry carries the same values as its tail, and
+   `ballot_box_received` and `ballot_box_ballot` store them (`suite`,
+   `tracking_id`, `vrf_commit`, `head_size`, `head_root`, `head_time`,
+   `head_sig`, `vrf_proof`, `head_log_sig`).
+4. A retry of the same ballot gets the stored values, so the same ID.
+
+With no usable head (the device's head0 and the box's own checkpoint both
+missing or stale outside a quiet period) or no readable VRF key, the box
+stores nothing and refuses with the retryable `tracking-unavailable` (harvest
+answers HTTP 409); the portal asks the voter to try again. The same request
+is idempotent. A retry of a ballot stored before this rule without an ID gets
+one: the row is updated and its `received` entry is logged at the retry's
+time (`ballot_box_received.tracked_at`). The receipt-less cast (receipts
+disabled) follows the same rule, and `insert_cast_vote` then answers the
+same `tracking` object, which the portal checks before it shows the code.
+
+**What the review screen shows.** Until the answer checks, the review screen
+says **Getting your code…** where the Tracking ID goes. The portal runs the
+SDK's `verifyTrackingAnswer`: head0's two signatures and age (at most 660
+seconds old and 60 seconds ahead of the device's clock, or the frozen head of
+a quiet period), head0 no smaller than the one it sent, `c` from its own
+ballot, the proof under the policy's `vrf` key and the ID. Only then does it
+show the code. The check fails closed: when the pinned policy has a `vrf`
+key and the answer is missing or doesn't check, the screen shows a problem
+and no code, and the voter can still cast, since transparency never blocks a
+vote. With transparency on but no pinned policy the code is shown as
+unpinned. A policy without a `vrf` key (a `ballots/v1` log) keeps the
+earlier ID, computed before the answer (below). With transparency off the
+portal checks the answer without a key.
+
+**The short ID** is 8 characters (two groups) while head0 has fewer than
+2^20 (1,048,576) entries, and 12 (three groups) from then on. Its length is
+fixed with the ID, and every screen, the locator, the receipt and the
+emails show the same one.
+
+**The per-voter limit.** `max_received_ballots` in the election event's
+presentation, 20 by default, caps the ballots one voter sends to the ballot
+box in one election. Retries of the same ballot don't count, and only
+ballots not cast count (status `received` or `audited`), so revoting is
+never blocked. Over it, `receive_ballot` refuses with `too-many-received`.
+Each new Tracking ID costs a logged `received` entry, and the limit bounds
+how many a device can try.
 
 ### Statements in the `events` log
 
@@ -307,11 +380,12 @@ event's overview. It shows only what `get_transparency` returns, and says
 The voting portal's flow stays as it is, with additions when the event's
 transparency is on: a check mark next to the Tracking ID, the name the voter
 sees for the ballot's ID (`ballot_id` in the API and the database), and a tag
-that says **Not cast** or **Cast**. The Tracking ID is the first 32 bytes of
-SHA-512 over `step/ballot-id/v2`, the ballot's hash and the voter key's DER
-(empty without a key), each length-prefixed, written in Crockford base32 in
-hyphenated groups of four, as in `FTBE-MHRX-71J7-…`. The first two groups are
-the short ID. Voter pseudonyms use a colon instead (`K7QM:2XWD`), so the two
+that says **Not cast** or **Cast**. The Tracking ID is the Tracking ID v3
+above, written in Crockford base32 in hyphenated groups of four, as in
+`FTBE-MHRX-71J7-…`. The short ID is its first two groups, or three once head0
+has 2^20 entries. On a log without a `vrf` key the ID is the earlier one: the
+first 32 bytes of SHA-512 over `step/ballot-id/v2`, the ballot's hash and the
+voter key's DER (empty without a key), each length-prefixed. Voter pseudonyms use a colon instead (`K7QM:2XWD`), so the two
 never read as each other. A lookup ignores case and hyphens, reads `I` and `L`
 as `1` and `O` as `0`, and needs at least 8 characters. A short ID finds
 ballots and never proves one is the voter's: when it fits up to 5 ballots they
@@ -344,29 +418,53 @@ so it says **Ballot cast** with the check mark, which opens the same dialog;
 otherwise it says **Voted**. **Click to Vote** is off once the voter cast every ballot an open election
 allows. The ballot tracker, Ballot Tracking, shows the whole receipt, for a
 ballot found by its short or full Tracking ID, and the ballot's record in a
-viewer that expands, copies and saves it. Step publishes a ballot the voter
-audited, and when the record that the tracker finds for a Tracking ID is an
-audited ballot, the tracker checks it in the voter's browser and shows its
-selections.
+viewer that expands, copies and saves it. The ballot status dialog and the
+tracker let the voter save the receipt chain file; the portal stores none.
+For an audited ballot the tracker says **Opened only on the voter's
+device**: Step publishes no audited ballot, so nobody else can open it.
+
+**The public part.** Without a token, the public ballot locator
+(`locate_ballot`) answers for audited ballots only, and with `public_part`
+only when exactly one ballot matches: `{version: 1, suite, ballot_hash,
+hashable_ballot, ballot_style, voter_signing_pk, tracking}`, with the voter
+key as base64 DER. That is everything needed to recompute the ballot hash,
+`c` and the Tracking ID, and to check the `received` entry; it never
+includes the voter's signature or a plaintext. With the voter's token the
+locator still returns the content of the voter's own cast ballot.
 
 ### A hub's ballot verifier
 
 A hub whose policy line `hub-ballot-verifier <name> <url>` names a ballot
-verifier runs Step's ballot verifier app there. The voting portal links an
-audited ballot into it as
-`<url>tenant/<tenant>/event/<event>/election/<election>/audited#id=<full Tracking ID>&policy=sha256:<hex>`
-(Windmill builds the same link with `hub_sites::audited_ballot_link`). The
-fragment never reaches the hub's server. The page needs no login or upload. It
-uses the election's policy only if it is pinned or in the event's public
-config with the link's ID. It finds the ballot in a bucket of the ballots log,
-proves its `audited` entry with the log's receipt, and reads the events log for
-successor policies. Then it takes the ballot and the secret the portal
-published from the public ballot locator (`locate_ballot` with no token,
-which finds only published audited ballots, at most one lookup every 200 ms
-per address), and checks that they give the
-Tracking ID and reproduce the ciphertext. Only then does it decode the ballot
-in the browser, for the voter to compare with what they chose. It never
-fetches or decodes a cast ballot. The verifier's `global-settings.json` can
+verifier runs Step's ballot verifier app there. An audited ballot reaches it
+from the voter's own device, by QR code. The audit screen alone shows a QR
+code of
+
+`<url>audit#v1.<base64url payload>`
+
+where the payload is 145 bytes: `0x01`, the tenant, event and election UUIDs
+(16 bytes each), the 32-byte ballot ID, the 32-byte seed and the 32-byte
+policy hash. The fragment never reaches the hub's server, and the seed is
+nowhere else: not on the ballot box, in the log, the email or the PDF. The
+screen lists the policy's hubs that have a verifier as tiles, in a random
+order, and choosing one retargets the QR code. **Save file** saves the same
+data as `ballot-audit-<short ID>.json` for a device without a camera, and
+**Open <hub> on this device** is offered as the weaker choice, since a
+dishonest device would also check its own ballot.
+
+The verifier needs no login. It uses the election's policy only if it is
+pinned or in the event's public config with the payload's policy hash. It
+finds the ballot in a bucket of the ballots log, proves its `audited` entry
+with the log's receipt, and reads the events log for successor policies.
+Then it takes the ballot's public part from the public ballot locator (at
+most one lookup every 200 ms per address) and checks, in order, that
+`hashable_ballot` hashes to `ballot_hash`, that `tracking` passes
+`verifyTrackingAnswer` for this ballot, and that the ballot opens with the
+seed. Only then does it decode the ballot in the browser, for the voter to
+compare with what they chose. It never fetches or decodes a cast ballot.
+The old `audited#id=` link no longer opens a ballot: it says to scan the code
+on the voting screen. Nobody can check an audited ballot without the QR code
+or the file, so a voter who wants someone else to check theirs must share
+it. The verifier's `global-settings.json` can
 name the hub (`HUB_NAME`, its name in the policy) for the page's header, and
 the voting portal (`VOTING_PORTAL_URL`) for "Back to the voting site".
 
@@ -389,8 +487,12 @@ payload sits in the fragment, which a browser never sends to the hub's server.
   who runs it. The order is drawn once for each visit. The payload is the receipt chain, once
   the browser has it; before that the link names only the policy.
 - **The ballot receipt** (the `BALLOT_RECEIPT` template) gets two variables.
-  `tracking_id` is the ballot's full Tracking ID, which the default template
-  prints in place of `ballot_id` when it is set. `hubs` is a list of
+  `tracking_id` is the ballot's full Tracking ID, in 13 groups (the stored
+  Tracking ID v3, or the earlier ID when the ballot has none), which the
+  default template prints in place of `ballot_id` when it is set. The PDF
+  carries the full Tracking ID, the hubs' links and a QR code of the
+  tracker's link, which holds no secret; it carries no receipt chain, voter
+  signature or receipt key. `hubs` is a list of
   `{name, operator, url}` in a random order for each receipt, and is empty
   unless the event is transparent and `hub_updates.cast_email` is not `off`.
   Each `url` carries the Tracking ID as `watch-id`. Custom templates keep working
@@ -399,7 +501,8 @@ payload sits in the fragment, which a browser never sends to the hub's server.
   report task with recipients, or a voter ID, sends it), the email's text gets
   a section below the template's own: the ballot's full Tracking ID and one
   link to each hub, in the receipt's random order, one to a line, in plain
-  text. An HTML body gets the same section before `</body>`. The switch is the
+  text. Like the PDF, it carries no receipt chain, voter signature or
+  receipt key. An HTML body gets the same section before `</body>`. The switch is the
   receipt's: with no hubs (not transparent, `hub_updates.cast_email` `off`, or
   no hub with a site) the email is the template's text untouched. If the
   ballot can't be read again when the email goes, it goes without the section
@@ -457,7 +560,7 @@ vkeys: Ed25519 for authorities, auditors, monitors and hubs, and
 
 | Section | Keys | Meaning |
 | --- | --- | --- |
-| `[profiles]` | `election`, `events` | The meaning hashes of the `vitrine/election/ballots/v1` and `vitrine/election/events/v1` profiles that the sidecar runs, each `sha256:` and 64 hex digits. A Vitrine image lists them in `/usr/local/share/vitrine-dev/meaning-hashes`. |
+| `[profiles]` | `election`, `events` | The meaning hashes of the reviewed `vitrine/election/ballots/v1` and `vitrine/election/events/v1` profiles, each `sha256:` and 64 hex digits. A Vitrine image lists them in `/usr/local/share/vitrine-dev/meaning-hashes`. New policies give the `ballots` log `vitrine/election/ballots/v2` with its built-in meaning hash (`sha256:41cf1e78…`), whatever `election` names, and a `vrf` line. |
 | `[sign]` | `threshold`, `authorities` | How many of the listed authorities must sign a policy. It must list the Board, which seals. |
 | `[redaction]` | `threshold`, `authorities` | Optional: who approves redaction notices, in the same shape. Without it, nothing can be redacted. |
 | `[anchor]` | `period`, `max_gap` | Optional: public logs that grew anchor in hubs every `period` seconds (at least 1); private logs send blinded anchors every period even when idle. Monitors report `anchor-late` when a checkpoint waited more than `max_gap` seconds for an anchor. Vitrine's default is 10 and 60. |
@@ -573,6 +676,7 @@ production, leave it unset: the witnesses' operators post the notes.
 | `WINDMILL_VITRINE_ADMIN_TOKEN_FILE` | A file with the sidecar's admin token, to freeze an event's logs before deleting it. |
 | `WINDMILL_VITRINE_AUTHORITY_KEY_FILE` | The operator's `authority` key, which signs the `events` statements, in the `PRIVATE+KEY+<name>+<key ID>+<key>` format of `golang.org/x/mod/sumdb/note`. Its vkey must be the policy's `operator` authority. |
 | `WINDMILL_VITRINE_PORTAL_VERSION` | The voting portal's version, for the config statements' `release` line. The compose files set it from `APP_VERSION`. |
+| `VITRINE_VRF_KEY_FILE` | Development and previews only: a file with the `ballots` log's VRF secret key in hex (`vitrine-log keygen-vrf` writes one), used instead of the vault's `boards/{board}/vrf`. Honoured only with `VITRINE_DEV_PREVIEW=1`; set without it, every VRF key read fails. |
 
 Windmill beat's `--vitrine-statements-interval` (default 15) is the time, in
 seconds, between its scans for statements to log.

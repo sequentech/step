@@ -254,7 +254,7 @@ const catalanTranslation: TranslationType = {
             },
             auditConfirm: {
                 title: "Voleu auditar aquesta papereta en lloc d'emetre-la?",
-                text: "El portal publica com va xifrar <Id>{{id}}</Id>, perquè pugueu comprovar en un node que conté el que vau triar.",
+                text: "Aquest dispositiu guarda el secret amb què va xifrar <Id>{{id}}</Id>, perquè la pugueu obrir en un altre dispositiu i comprovar que conté el que vau triar.",
                 never: "No s'emet ni es compta mai: el seu secret mostraria com vau votar.",
                 again: "Després torneu a votar, amb un nou ID de seguiment.",
                 cancel: "Cancel·la",
@@ -374,6 +374,12 @@ const catalanTranslation: TranslationType = {
                     "Error en convertir a papereta hashable. Si us plau, torneu-ho a provar més tard o contacteu amb el servei d'assistència.",
                 INTERNAL_ERROR:
                     "S'ha produït un error intern en emetre el vot. Si us plau, torneu-ho a provar més tard o contacteu amb el servei d'assistència.",
+                trackingUnchecked:
+                    "Aquest dispositiu no ha pogut comprovar el codi que va enviar l’urna, així que no en mostra cap. Encara podeu emetre la papereta o demanar ajuda.",
+                tooManyReceived:
+                    "Heu preparat el màxim de paperetes permès en aquesta elecció. Emeteu-ne una o demaneu ajuda.",
+                trackingUnavailable:
+                    "L’urna no ha pogut donar ara el codi a la vostra papereta i no s’ha desat res. Torneu-ho a provar.",
             },
             declineToVote: "Declinar votar",
             blankBallot: "Papereta en blanc",
@@ -462,43 +468,32 @@ const catalanTranslation: TranslationType = {
             voteAgain: "Torna a votar",
             check: {
                 title: "Comproveu la vostra papereta auditada",
-                lead: "Aquesta papereta es va obrir en lloc d'emetre's, així que no es comptarà mai. Comproveu en un node que conté el que vau triar i després torneu a votar.",
+                lead: "Aquesta papereta s’ha obert en lloc d’emetre’s, així que mai no es comptarà. Comproveu en un altre dispositiu que conté el que vau triar i torneu a votar.",
                 label: "Comprovació d'una papereta auditada",
                 encrypted: {
                     title: "Xifrada en aquest dispositiu",
                     text: "Amb el seu ID de seguiment, abans que decidíssiu auditar-la.",
                 },
                 opened: {
-                    title: "Oberta al registre públic",
-                    text: "El portal va publicar el secret amb què la va xifrar. El registre marca la papereta com a Auditada.",
-                    publishingText: "El portal està publicant el secret amb què la va xifrar.",
-                    failedTitle: "No oberta al registre públic",
-                    failedText:
-                        "El portal no ha pogut publicar el secret amb què la va xifrar, així que cap node no pot comprovar encara aquesta papereta. La papereta continua auditada i no es comptarà. Torneu-ho a provar o torneu a votar.",
+                    title: "Auditada al registre públic",
+                    text: "El registre marca la papereta com a Auditada. El secret que l’obre es queda en aquest dispositiu.",
                 },
                 compare: {
-                    title: "Compareu-la en un node",
-                    text: "El node la desxifra al vostre navegador i mostra les opcions que conté. Només vosaltres sabeu què vau triar.",
+                    title: "Comproveu-la en un altre dispositiu",
+                    text: "Escanegeu el codi amb el mòbil. Un hub hi obre la papereta i mostra les opcions que conté. Només vós sabeu què vau triar.",
                 },
                 entry: "entrada #{{index}}",
                 hubsLabel: "Nodes que comproven paperetes, segons la política de l'elecció",
                 runBy: "Gestionat per {{party}}",
-                hubLabel:
-                    "{{name}}, gestionat per {{party}}: comproveu aquesta papereta al seu propi lloc (s'obre en una pestanya nova)",
+                hubLabel: "{{name}}, gestionat per {{party}}: mostra el codi per a aquest hub",
                 authorityName: "Verificador de paperetes de l'elecció",
                 runByAuthority: "Gestionat per l'autoritat electoral",
                 authorityLabel:
-                    "Verificador de paperetes de l'elecció, gestionat per l'autoritat electoral: comproveu aquesta papereta al seu propi lloc (s'obre en una pestanya nova)",
+                    "Verificador de paperetes de l’elecció, gestionat per l’autoritat electoral: mostra’n el codi",
                 footnote:
-                    "Tots els nodes de la política de l'elecció que comproven paperetes, en un ordre aleatori cada vegada. Cadascun s'obre al seu propi lloc amb l'ID de seguiment a l'enllaç.",
+                    "Tots els hubs de la política de l’elecció que comproven paperetes, en ordre aleatori cada vegada. Trieu-ne un per veure’n el codi.",
                 footnoteAuthority:
-                    "Encara cap node de la política de l'elecció no comprova paperetes, així que aquest és el verificador de paperetes de la mateixa autoritat electoral. S'obre amb l'ID de seguiment a l'enllaç.",
-                trackerText:
-                    "Encara cap node de la política de l'elecció no comprova paperetes. El seguiment de paperetes la pot mostrar: desxifra la papereta al vostre navegador.",
-                trackerLink: "Obriu-la al seguiment de paperetes",
-                tip: "És més sòlid des d'un altre dispositiu, com el mòbil: obriu el lloc de qualsevol node i enganxeu-hi l'ID de seguiment.",
-                tipTracker:
-                    "És més sòlid des d'un altre dispositiu, com el mòbil: obriu-hi el seguiment de paperetes i enganxeu-hi l'ID de seguiment.",
+                    "Cap hub de la política de l’elecció no comprova paperetes encara, així que el codi obre el verificador de paperetes de la mateixa autoritat electoral.",
                 why: "Per què auditar?",
                 faq: {
                     why: {
@@ -511,19 +506,27 @@ const catalanTranslation: TranslationType = {
                     },
                     spent: {
                         question: "Per què no pot comptar aquesta papereta?",
-                        answer: "Amb el secret publicat, la papereta mostra com vau votar. Per mantenir secret el vostre vot, una papereta auditada no s'emet mai.",
+                        answer: "El seu secret l’obre, així que mostraria com vau votar. Per mantenir el vot secret, una papereta auditada no s’emet mai.",
                     },
                     hub: {
-                        question: "Per què en un node?",
-                        answer: "Un portal que canviés el vostre vot també us podria mostrar una comprovació falsa. Un node és un altre lloc; la papereta i el seu secret surten del registre públic, no d'aquesta pàgina.",
+                        question: "Per què en un altre dispositiu?",
+                        answer: "Un portal que canviés el vostre vot també us podria mostrar una comprovació falsa. En un altre dispositiu, un hub obre la papereta al marge d’aquesta pàgina.",
                     },
                 },
                 helpDialog: {
                     title: "Comproveu la vostra papereta auditada",
                     content:
-                        "<p>Auditar obre una papereta en lloc d'emetre-la. El portal publica el secret amb què va xifrar les vostres opcions, així que qualsevol pot desxifrar la papereta i veure què conté.</p><p>Comproveu en un node que conté el que vau triar. Després torneu a votar: la nova papereta té un nou ID de seguiment, i és la que compta.</p>",
+                        "<p>Auditar obre una papereta en lloc d’emetre-la. Aquest dispositiu guarda el secret amb què va xifrar les vostres opcions, i el codi d’aquesta pantalla el porta a un altre dispositiu, on un hub desxifra la papereta i mostra què conté.</p><p>Comproveu que conté el que vau triar. Després torneu a votar: la nova papereta rep un nou ID de seguiment, i és la que compta.</p>",
                     ok: "D'acord",
                 },
+                qrTitle: "Codi per a {{name}}",
+                qrTip: "Escanegeu-lo amb un altre dispositiu, com el mòbil. El codi conté el secret que obre aquesta papereta, així que no el compartiu.",
+                save: "Desa el fitxer",
+                sameDevice: "Obre {{name}} en aquest dispositiu",
+                weaker: "Aquesta comprovació es fa al mateix dispositiu, així que és més feble.",
+                noCode: "Aquest dispositiu no pot generar el codi d’aquesta papereta, així que cap hub no la pot obrir.",
+                noVerifier:
+                    "Cap hub de la política de l’elecció no comprova paperetes encara, així que no hi ha on obrir aquesta papereta.",
             },
         },
         electionSelectionScreen: {
@@ -675,8 +678,6 @@ const catalanTranslation: TranslationType = {
             title: "Seguiment de la papereta",
             titleResult: "Seguiment de la papereta",
             description: "Confirmeu que la vostra papereta va ser emesa correctament",
-            descriptionAudited:
-                "Aquesta papereta va ser auditada, per la qual cosa no es va emetre mai. Comproveu que les seleccions descodificades a continuació són les que vau fer.",
             descriptionAuditedBrief:
                 "Aquesta papereta va ser auditada, per la qual cosa no es va emetre mai.",
             locate: "Trobeu la vostra papereta",
@@ -748,76 +749,10 @@ const catalanTranslation: TranslationType = {
                     "Els servidors del registre no han pogut fer aquesta cerca sense saber quina papereta busqueu, així que s'ha demanat al servidor de l'elecció aquest ID exacte i l'ha pogut veure.",
             },
             audit: {
-                kicker: "Auditoria de la papereta",
-                title: "Comproveu que la vostra papereta es va xifrar tal com vau triar",
-                note: "Aquesta és la papereta que vau auditar, descodificada pel vostre navegador. Només vosaltres sabeu què vau triar, així que només vosaltres podeu fer aquesta comprovació.",
-                steps: {
-                    label: "Com funciona la comprovació",
-                    encrypted: {
-                        title: "Xifrada al vostre dispositiu",
-                        text: "El portal va xifrar les vostres opcions i va donar a la papereta el seu ID de seguiment, abans que decidíssiu auditar-la.",
-                    },
-                    decoded: {
-                        title: "Descodificada aquí",
-                        text: "En auditar, el portal va revelar el seu secret. El vostre navegador va descodificar la papereta amb ell i la va comparar amb el registre públic.",
-                    },
-                    compare: {
-                        title: "Compareu vosaltres",
-                        text: "Mireu les opcions de sota. Són les que vau triar?",
-                    },
-                },
-                choices: "Opcions descodificades d'aquesta papereta",
-                question: "Coincideixen amb el que vau triar?",
-                yes: "Sí, coincideixen",
-                no: "No, hi ha alguna cosa diferent",
-                change: "Canviar la meva resposta",
-                match: {
-                    title: "La vostra papereta es va xifrar tal com vau triar",
-                    text: "Aquesta papereta auditada ja està gastada: mai es va emetre i mai es comptarà. Torneu enrere i voteu. El vostre vot rebrà un ID de seguiment nou, i si voleu podeu auditar-ne una altra abans.",
-                    vote: "Tornar i votar",
-                },
-                mismatch: {
-                    title: "No voteu en aquest dispositiu",
-                    text: "El que es va xifrar no és el que vau triar, així que aquest dispositiu o el portal de votació poden haver estat manipulats. El vostre navegador ha desat la prova: la papereta xifrada del registre públic, el secret que va revelar el portal i el que descodifica.",
-                    report: "Aviseu l'autoritat electoral",
-                    reportNoContact: "Aviseu l'autoritat electoral.",
-                    fromPolicy: "De la política publicada de l'elecció, no d'aquesta pàgina.",
-                    fromSettings: "De la configuració de l'elecció.",
-                    then: "Després voteu des d'un altre dispositiu.",
-                    save: "Desar la prova",
-                    email: "Escriure a l'autoritat",
-                    emailSubject:
-                        "La meva papereta auditada no es descodifica en les meves opcions",
-                    emailBody:
-                        "He auditat una papereta en aquesta elecció i les opcions que ha descodificat el meu navegador no són les que vaig triar.\n\nID de seguiment: {{id}}\n\nHe desat la prova en un fitxer i la puc enviar.",
-                },
-                how: "Com funciona?",
-                faq: {
-                    why: {
-                        question: "Per què auditar?",
-                        answer: "El vostre vot es xifra al vostre dispositiu, així que ningú pot llegir-lo, ni tan sols vosaltres. Auditar us permet comprovar que el portal va xifrar el que vau triar abans de votar de debò.",
-                    },
-                    catch: {
-                        question: "Per què detecta l'engany?",
-                        answer: "El portal xifra abans que decidiu auditar, així que no pot saber quines paperetes es comprovaran. Si canviés vots, qualsevol votant que auditi ho podria descobrir.",
-                    },
-                    spent: {
-                        question: "Per què no pot comptar aquesta papereta?",
-                        answer: "Amb el secret revelat, la papereta mostra com vau votar. Per mantenir secret el vostre vot, una papereta auditada no s'emet mai.",
-                    },
-                    differ: {
-                        question: "I si no coincideixen?",
-                        answer: "No voteu en aquest dispositiu. Deseu la prova i aviseu l'autoritat electoral, el contacte de la qual surt de la política de l'elecció. Després voteu des d'un altre dispositiu.",
-                    },
-                    tip: "Per a la comprovació més sòlida, obriu aquesta pàgina en un dispositiu diferent d'aquell en què vau votar, per exemple el mòbil. Un dispositiu que canviés la vostra papereta també podria canviar el que us mostra aquí.",
-                },
-                failed: {
-                    title: "Auditoria fallida",
-                    text: "La papereta del registre públic no es desxifra amb la clau que ha revelat el portal. No emeteu el vostre vot des d'aquest dispositiu; aviseu l'autoritat electoral.",
-                },
-                unchecked: {
-                    title: "No s'ha pogut comprovar l'auditoria",
-                    text: "Aquest dispositiu no ha pogut comprovar aquesta papereta auditada, de manera que no es mostra cap selecció. Torneu-ho a provar més tard, o comproveu el contingut de la papereta al verificador de paperetes.",
+                onDevice: {
+                    title: "Oberta només al dispositiu del votant",
+                    text: "Aquesta papereta es va auditar en lloc d’emetre’s, així que no es compta mai. El secret que l’obre no ha sortit mai del dispositiu que la va preparar: només aquell votant la pot obrir, escanejant el codi de la seva pantalla de votació amb un verificador de paperetes.",
+                    link: "Obre el verificador de paperetes",
                 },
             },
             result: {
@@ -829,7 +764,6 @@ const catalanTranslation: TranslationType = {
                 copied: "ID de seguiment copiat",
                 tag: {
                     found: "Trobada",
-                    auditFailed: "Auditoria fallida",
                 },
                 record: {
                     title: "Contingut de la vostra papereta",
@@ -978,6 +912,8 @@ const catalanTranslation: TranslationType = {
                 selected: "Seleccionat. Premeu Ctrl+C, o ⌘C en un Mac, per copiar-lo.",
                 copyByHand:
                     "El navegador no l'ha copiat. Obriu l'ID de seguiment complet per seleccionar-lo.",
+                pending: "Obtenint el vostre codi…",
+                none: "Sense codi per a aquesta papereta",
             },
             elsewhere: {
                 title: "Cerqueu-la en un altre lloc",

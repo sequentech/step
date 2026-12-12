@@ -70,6 +70,7 @@ import type {IReceiptView} from "../services/vitrine/castReceipt"
 import {EHubUpdate, offeredHubs, readHubUpdates} from "../services/vitrine/hubUpdates"
 import {ETransparencyMode} from "../services/vitrine/types"
 import {selectReceivedBallot} from "../store/receivedBallots/receivedBallotsSlice"
+import {receivedTrackingIdOf} from "../services/vitrine/trackingId"
 
 /*
  * The spinner and the Save receipt button were here, with the row they belonged to.
@@ -349,6 +350,7 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
 
 interface ConfirmationBallotStatusProps {
     ballotId: string
+    shortLen?: number
     /** The receipt of the ballot just cast, as far as it has been checked. */
     view?: IReceiptView
     electionName?: string
@@ -360,6 +362,7 @@ interface ConfirmationBallotStatusProps {
  * which its receipt upgrades while this page is open. */
 const ConfirmationBallotStatus: React.FC<ConfirmationBallotStatusProps> = ({
     ballotId,
+    shortLen,
     view,
     electionName,
     castAt,
@@ -368,6 +371,7 @@ const ConfirmationBallotStatus: React.FC<ConfirmationBallotStatusProps> = ({
     <BallotStatus
         view={view}
         ballotId={ballotId}
+        shortLen={shortLen}
         electionName={electionName}
         castAt={castAt}
         trackerUrl={trackerUrl}
@@ -402,6 +406,7 @@ const ConfirmationScreen: React.FC = () => {
         ballotIdStored: string | undefined
         ballotHashStored: string | undefined
         isDemoStored: boolean | undefined
+        noCodeStored?: boolean
     } => {
         if (!auditableBallot) {
             if (!confirmationScreenData) {
@@ -413,9 +418,10 @@ const ConfirmationScreen: React.FC = () => {
                 }
             } else {
                 return {
-                    ballotIdStored: confirmationScreenData.ballotId,
+                    ballotIdStored: confirmationScreenData.ballotId || undefined,
                     ballotHashStored: undefined,
                     isDemoStored: confirmationScreenData.isDemo,
+                    noCodeStored: confirmationScreenData.noCode,
                 }
             }
         } else {
@@ -428,13 +434,20 @@ const ConfirmationScreen: React.FC = () => {
                 : hashBallot(auditableBallot as IAuditableSingleBallot)
             const ballotHashStored = (auditableBallot && hashableBallot) || undefined
             // A ballot the ballot box received at review is known by the
-            // Ballot ID the ballot box signed for it.
-            const ballotIdStored =
-                receivedBallot && receivedBallot.ballot_hash === ballotHashStored
-                    ? receivedBallot.ballot_id
+            // Tracking ID review showed, never by the ballot box's receipt
+            // key; with none, this screen has no code either.
+            const received = receivedBallot && receivedBallot.ballot_hash === ballotHashStored
+            const ballotIdStored = received
+                ? receivedTrackingIdOf(receivedBallot)
+                : confirmationScreenData?.noCode
+                  ? undefined
+                  : // A Tracking ID v3 checked at cast (receipts disabled).
+                    confirmationScreenData?.shortLen && confirmationScreenData.ballotId
+                    ? confirmationScreenData.ballotId
                     : ballotHashStored
+            const noCodeStored = received ? !ballotIdStored : confirmationScreenData?.noCode
             const isDemoStored = oneBallotStyle?.ballot_eml.public_key?.is_demo
-            return {ballotIdStored, ballotHashStored, isDemoStored}
+            return {ballotIdStored, ballotHashStored, isDemoStored, noCodeStored}
         }
     }
 
@@ -445,6 +458,7 @@ const ConfirmationScreen: React.FC = () => {
     const [demoBallotIdHelp, setDemoBallotIdHelp] = useState<boolean>(false)
     const [isDemo, setIsDemo] = useState<boolean>(false)
     const [ballotTrackerUrl, setBallotTrackerUrl] = useState<string | undefined>(undefined)
+    const [noCode, setNoCode] = useState<boolean>(false)
 
     if (
         gotData.current &&
@@ -463,13 +477,19 @@ const ConfirmationScreen: React.FC = () => {
         }
         if (!gotData.current) {
             gotData.current = true
-            const {ballotIdStored, ballotHashStored, isDemoStored} = getBallotId()
+            const {ballotIdStored, ballotHashStored, isDemoStored, noCodeStored} = getBallotId()
+            ballotHash.current = ballotHashStored
+            if (noCodeStored) {
+                // Cast, but this device has no code for it: no tracker link.
+                setNoCode(true)
+                setIsDemo(isDemoStored ?? false)
+                return
+            }
             if (!ballotIdStored) {
                 console.log("No stored ballot found, navigating to the election-chooser page.")
                 navigate(`/tenant/${tenantId}/event/${eventId}/election-chooser`)
             }
             ballotId.current = ballotIdStored
-            ballotHash.current = ballotHashStored
             setIsDemo(isDemoStored ?? false)
             setBallotTrackerUrl(
                 `${window.location.protocol}//${window.location.host}/tenant/${tenantId}/event/${eventId}/election/${electionId}/ballot-locator/${ballotIdStored}${isKiosk() ? "?kiosk" : ""}`
@@ -546,44 +566,60 @@ const ConfirmationScreen: React.FC = () => {
             eventName={eventName}
             castAt={castAt}
             ballotId={ballotId.current ?? ""}
-            {...(vitrine && eventId && electionId
+            {...(noCode
                 ? {
-                      // With transparency: the short ID with the status check and
-                      // the Cast tag, and the full Tracking ID, with its own Copy,
-                      // under it.
-                      shortBallotId: shortBallotId(ballotId.current ?? ""),
-                      ballotIdTag: <BallotTag tag={EBallotTag.CAST} />,
-                      ballotIdStatus: (
-                          <ConfirmationBallotStatus
-                              ballotId={ballotId.current ?? ""}
-                              view={view}
-                              electionName={electionName}
-                              castAt={castAt}
-                              trackerUrl={ballotTrackerUrl}
-                          />
-                      ),
-                      ballotIdDetails: (
-                          <FullTrackingId
-                              ballotId={ballotId.current ?? ""}
-                              surface={EFullTrackingIdSurface.TICKET}
-                          />
-                      ),
+                      // The same "no code" state as review: nothing to copy,
+                      // link or put in the QR code.
+                      shortBallotId: t("vitrine.ballotId.none"),
                   }
-                : {
-                      ballotIdCopyLabels:
-                          auditButtonCfg !== EVotingPortalAuditButtonCfg.NOT_SHOW
-                              ? {
-                                    copy: t("reviewScreen.copyBallotId"),
-                                    copied: t("reviewScreen.ballotIdCopied"),
-                                    error: t("reviewScreen.ballotIdCopyError"),
-                                }
-                              : undefined,
-                  })}
-            ballotIdHref={isDemo ? undefined : ballotTrackerUrl}
+                : vitrine && eventId && electionId
+                  ? {
+                        // With transparency: the short ID with the status check and
+                        // the Cast tag, and the full Tracking ID, with its own Copy,
+                        // under it.
+                        shortBallotId: shortBallotId(
+                            ballotId.current ?? "",
+                            confirmationScreenData?.shortLen
+                        ),
+                        ballotIdTag: <BallotTag tag={EBallotTag.CAST} />,
+                        ballotIdStatus: (
+                            <ConfirmationBallotStatus
+                                ballotId={ballotId.current ?? ""}
+                                shortLen={confirmationScreenData?.shortLen}
+                                view={view}
+                                electionName={electionName}
+                                castAt={castAt}
+                                trackerUrl={ballotTrackerUrl}
+                            />
+                        ),
+                        ballotIdDetails: (
+                            <FullTrackingId
+                                ballotId={ballotId.current ?? ""}
+                                surface={EFullTrackingIdSurface.TICKET}
+                            />
+                        ),
+                    }
+                  : {
+                        ballotIdCopyLabels:
+                            auditButtonCfg !== EVotingPortalAuditButtonCfg.NOT_SHOW
+                                ? {
+                                      copy: t("reviewScreen.copyBallotId"),
+                                      copied: t("reviewScreen.ballotIdCopied"),
+                                      error: t("reviewScreen.ballotIdCopyError"),
+                                  }
+                                : undefined,
+                    })}
+            ballotIdHref={isDemo || noCode ? undefined : ballotTrackerUrl}
             ballotIdTarget={isKiosk() ? null : "_blank"}
-            onBallotIdClick={handleBallotIdLinkClick}
+            onBallotIdClick={noCode ? undefined : handleBallotIdLinkClick}
             onBallotIdHelp={() => (isDemo ? setDemoBallotIdHelp(true) : setOpenBallotIdHelp(true))}
-            qrValue={isDemo ? t("confirmationScreen.demoQRText") : (ballotTrackerUrl ?? "")}
+            qrValue={
+                isDemo
+                    ? t("confirmationScreen.demoQRText")
+                    : noCode
+                      ? undefined
+                      : (ballotTrackerUrl ?? "")
+            }
             actions={
                 <ActionButtons
                     ballotTrackerUrl={ballotTrackerUrl}

@@ -12,6 +12,7 @@ use rocket::http::Status;
 use rocket::serde::json::Json;
 use rocket::State;
 use sequent_core::ballot::VotingStatusChannel;
+use sequent_core::ballot_receipt::BallotTrackingV3;
 use sequent_core::services::connection::UserLocation;
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::types::permissions::VoterPermissions;
@@ -35,6 +36,10 @@ const ROUTE_PHASE_COMPLETED: &str = "cast-vote route phase completed";
 pub struct InsertCastVoteResponse {
     #[serde(flatten)]
     pub cast_vote: InsertCastVoteOutput,
+    /// The ballot's Tracking ID v3 on an event that logs its ballots, as
+    /// `receive_ballot` answers it: a vote cast with no receipt gets it with
+    /// the cast, and the device checks it before it shows the code.
+    pub tracking: Option<BallotTrackingV3>,
     pub vitrine: Option<VitrineCast>,
 }
 
@@ -166,6 +171,7 @@ pub async fn insert_cast_vote(
     );
 
     let vitrine_start = Instant::now();
+    let tracking = vitrine.as_ref().and_then(|cast| cast.tracking.clone());
     let vitrine = receipts.cast(vitrine).await;
     info!(
         phase = "vitrine",
@@ -179,6 +185,7 @@ pub async fn insert_cast_vote(
     );
     Ok(Json(InsertCastVoteResponse {
         cast_vote: inserted_cast_vote,
+        tracking,
         vitrine,
     }))
 }
@@ -358,6 +365,18 @@ pub(crate) fn cast_vote_error_response(
             Status::BadRequest,
             ErrorCode::PokValidationFailed.to_string().as_str(),
             ErrorCode::PokValidationFailed,
+        ),
+        CastVoteError::TooManyReceived => ErrorResponse::new(
+            Status::BadRequest,
+            "too-many-received: the voter has too many ballots received and not cast in this election; cast one of them",
+            ErrorCode::TooManyReceived,
+        ),
+        // A client error, as VoterStateLocked: Hasura passes a 4xx answer's
+        // code on to the portal, and turns a 5xx into "internal error".
+        CastVoteError::TrackingUnavailable(_) => ErrorResponse::new(
+            Status::Conflict,
+            "tracking-unavailable: the ballot box couldn't give the ballot its Tracking ID now and stored nothing; send it again",
+            ErrorCode::TrackingUnavailable,
         ),
         CastVoteError::UuidParseFailed(_, _) => ErrorResponse::new(
             Status::BadRequest,

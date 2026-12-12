@@ -18,6 +18,7 @@ import {setAuditableBallot} from "../store/auditableBallots/auditableBallotsSlic
 import {useAppDispatch} from "../store/hooks"
 import {EEncryptOutcome} from "../services/EncryptOutcome"
 import {useBoothCheck} from "./useBoothCheck"
+import {newAuditSeed} from "../services/auditSeed"
 
 export const useEncryptBallotForReview = () => {
     const dispatch = useAppDispatch()
@@ -46,9 +47,12 @@ export const useEncryptBallotForReview = () => {
                     ballotStyle.ballot_eml.election_event_presentation?.voter_signing_policy ===
                         EVoterSigningPolicy.WITH_SIGNATURE || isReceivedAtReview(ballotStyle)
 
+                // One seed per ballot derives every ciphertext's randomness, so
+                // that it opens the ballot on a second device after an audit.
+                const auditSeed = newAuditSeed()
                 const auditableBallot = isMultiContest
-                    ? encryptMultiBallotSelection(selectionState, ballotStyle.ballot_eml)
-                    : encryptBallotSelection(selectionState, ballotStyle.ballot_eml)
+                    ? encryptMultiBallotSelection(selectionState, ballotStyle.ballot_eml, auditSeed)
+                    : encryptBallotSelection(selectionState, ballotStyle.ballot_eml, auditSeed)
 
                 const ballotId = isMultiContest
                     ? hashMultiBallot(auditableBallot as IAuditableMultiBallot)
@@ -84,6 +88,7 @@ export const useEncryptBallotForReview = () => {
                         electionId: ballotStyle.election_id,
                         auditableBallot,
                         isBlankBallot,
+                        auditSeed,
                     })
                 )
 

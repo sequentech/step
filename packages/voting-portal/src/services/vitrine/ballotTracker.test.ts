@@ -9,7 +9,6 @@ import {
     acceptedAtOf,
     ballotLookupOf,
     classifyRecord,
-    ERecordEncoding,
     ERecordKind,
     ETrackerState,
     ETrackerStep,
@@ -338,20 +337,17 @@ describe("what a record holds", () => {
 
     it("takes an auditable ballot, whose config is an object, for an audited one", () => {
         const ballot = auditableBallot()
-        expect(classifyRecord(JSON.stringify(ballot))).toEqual({
-            kind: ERecordKind.AUDITED,
-            encoding: ERecordEncoding.SINGLE_CONTEST,
-            ballot,
-        })
+        expect(classifyRecord(JSON.stringify(ballot))).toEqual({kind: ERecordKind.AUDITED})
     })
 
     it("tells a multi-contest audited ballot by its contests, one string", () => {
         const ballot = auditableBallot({contests: "EQAAAGNvdW5jaWw"})
-        expect(classifyRecord(JSON.stringify(ballot))).toEqual({
-            kind: ERecordKind.AUDITED,
-            encoding: ERecordEncoding.MULTI_CONTEST,
-            ballot,
-        })
+        expect(classifyRecord(JSON.stringify(ballot))).toEqual({kind: ERecordKind.AUDITED})
+    })
+
+    it("takes an audited ballot's public part (v43) for an audited one", () => {
+        const part = {version: 1, hashable_ballot: "{}", ballot_style: {id: "s"}, ballot_hash: FULL}
+        expect(classifyRecord(JSON.stringify(part))).toEqual({kind: ERecordKind.AUDITED})
     })
 
     it("prefers the config's type to the other fields a record carries", () => {

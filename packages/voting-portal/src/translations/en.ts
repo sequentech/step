@@ -376,7 +376,7 @@ const englishTranslation = {
             },
             auditConfirm: {
                 title: "Audit this ballot instead of casting it?",
-                text: "The portal publishes how it encrypted <Id>{{id}}</Id>, so you can check on a hub that it holds what you chose.",
+                text: "This device keeps the secret it encrypted <Id>{{id}}</Id> with, so you can open it on another device and check that it holds what you chose.",
                 never: "It is never cast or counted: its secret would show how you voted.",
                 again: "Then you vote again, with a new Tracking ID.",
                 cancel: "Cancel",
@@ -490,6 +490,12 @@ const englishTranslation = {
                     "Error converting to hashable ballot. Please try again later or contact support for assistance.",
                 INTERNAL_ERROR:
                     "There was an internal error while casting the vote. Please try again later or contact support for assistance.",
+                trackingUnchecked:
+                    "This device couldn’t check the code the ballot box sent, so it shows none. You can still cast your ballot, or ask for help.",
+                tooManyReceived:
+                    "You have prepared the most ballots allowed for this election. Cast one of them or ask for help.",
+                trackingUnavailable:
+                    "The ballot box couldn't give your ballot its code just now, and nothing was saved. Please try again.",
             },
             declineToVote: "Decline to vote",
             blankBallot: "Blank ballot",
@@ -577,43 +583,32 @@ const englishTranslation = {
             voteAgain: "Vote again",
             check: {
                 title: "Check your audited ballot",
-                lead: "This ballot was opened instead of cast, so it will never be counted. Check on a hub that it holds what you chose, then vote again.",
+                lead: "This ballot was opened instead of cast, so it will never be counted. Check on another device that it holds what you chose, then vote again.",
                 label: "Checking an audited ballot",
                 encrypted: {
                     title: "Encrypted on this device",
                     text: "With its Tracking ID, before you chose to audit it.",
                 },
                 opened: {
-                    title: "Opened in the public record",
-                    text: "The portal published the secret it encrypted with. The record marks the ballot Audited.",
-                    publishingText: "The portal is publishing the secret it encrypted with.",
-                    failedTitle: "Not opened in the public record",
-                    failedText:
-                        "The portal couldn't publish the secret it encrypted with, so no hub can check this ballot yet. The ballot stays audited and won't be counted. Try again, or vote again.",
+                    title: "Audited in the public record",
+                    text: "The record marks the ballot Audited. The secret that opens it stays on this device.",
                 },
                 compare: {
-                    title: "Compare it on a hub",
-                    text: "The hub decodes it in your browser and shows the choices it holds. Only you know what you chose.",
+                    title: "Check it on another device",
+                    text: "Scan the code with your phone. A hub opens the ballot there and shows the choices it holds. Only you know what you chose.",
                 },
                 entry: "entry #{{index}}",
                 hubsLabel: "Hubs that check ballots, from the election’s policy",
                 runBy: "Run by {{party}}",
-                hubLabel:
-                    "{{name}}, run by {{party}}: check this ballot on its own site (opens a new tab)",
+                hubLabel: "{{name}}, run by {{party}}: show the code for this hub",
                 authorityName: "Election ballot verifier",
                 runByAuthority: "Run by the election authority",
                 authorityLabel:
-                    "Election ballot verifier, run by the election authority: check this ballot on its own site (opens a new tab)",
+                    "Election ballot verifier, run by the election authority: show the code for it",
                 footnote:
-                    "Every hub in the election’s policy that checks ballots, in a random order each time. Each opens on its own site with the Tracking ID in the link.",
+                    "Every hub in the election’s policy that checks ballots, in a random order each time. Choose one to show its code.",
                 footnoteAuthority:
-                    "No hub in the election’s policy checks ballots yet, so this is the election authority’s own ballot verifier. It opens with the Tracking ID in the link.",
-                trackerText:
-                    "No hub in the election’s policy checks ballots yet. The ballot tracker can show it: it decodes the ballot in your browser.",
-                trackerLink: "Open it in the ballot tracker",
-                tip: "Strongest on another device, such as your phone: open any hub’s site and paste the Tracking ID.",
-                tipTracker:
-                    "Strongest on another device, such as your phone: open the ballot tracker there and paste the Tracking ID.",
+                    "No hub in the election’s policy checks ballots yet, so the code opens the election authority’s own ballot verifier.",
                 why: "Why audit?",
                 faq: {
                     why: {
@@ -626,19 +621,27 @@ const englishTranslation = {
                     },
                     spent: {
                         question: "Why can’t this ballot count?",
-                        answer: "With its secret published, the ballot shows how you voted. To keep your vote secret, an audited ballot is never cast.",
+                        answer: "Its secret opens it, so it would show how you voted. To keep your vote secret, an audited ballot is never cast.",
                     },
                     hub: {
-                        question: "Why on a hub?",
-                        answer: "A portal that changed your vote could also show you a false check. A hub is another site; the ballot and its secret come from the public record, not from this page.",
+                        question: "Why on another device?",
+                        answer: "A portal that changed your vote could also show you a false check. On another device, a hub opens the ballot apart from this page.",
                     },
                 },
                 helpDialog: {
                     title: "Check your audited ballot",
                     content:
-                        "<p>Auditing opens a ballot instead of casting it. The portal publishes the secret it encrypted your choices with, so anyone can decode the ballot and see what it holds.</p><p>Check on a hub that it holds what you chose. Then vote again: your new ballot gets a new Tracking ID, and that is the one that counts.</p>",
+                        "<p>Auditing opens a ballot instead of casting it. This device keeps the secret it encrypted your choices with, and the code on this screen carries it to another device, where a hub decodes the ballot and shows what it holds.</p><p>Check that it holds what you chose. Then vote again: your new ballot gets a new Tracking ID, and that is the one that counts.</p>",
                     ok: "OK",
                 },
+                qrTitle: "Code for {{name}}",
+                qrTip: "Scan it with another device, such as your phone. The code holds the secret that opens this ballot, so keep it to yourself.",
+                save: "Save file",
+                sameDevice: "Open {{name}} on this device",
+                weaker: "This check runs on the same device, so it is weaker.",
+                noCode: "This device can’t make the code for this ballot, so no hub can open it.",
+                noVerifier:
+                    "No hub in the election’s policy checks ballots yet, so there is nowhere to open this ballot.",
             },
         },
         electionSelectionScreen: {
@@ -789,8 +792,6 @@ const englishTranslation = {
             title: "Ballot Tracking",
             titleResult: "Ballot Tracking",
             description: "Confirm your ballot was cast correctly",
-            descriptionAudited:
-                "This ballot was audited, so it was never cast. Check that the selections decoded below are the ones you made.",
             descriptionAuditedBrief: "This ballot was audited, so it was never cast.",
             locate: "Find your Ballot",
             locateAgain: "Find another Ballot",
@@ -861,75 +862,10 @@ const englishTranslation = {
                     "The record’s servers could not look this up without being told which ballot you want, so the election’s server was asked for this exact ID and could see it.",
             },
             audit: {
-                kicker: "Ballot audit",
-                title: "Check that your ballot was encrypted as you chose",
-                note: "This is the ballot you audited, decoded by your browser. Only you know what you chose, so only you can do this check.",
-                steps: {
-                    label: "How the check works",
-                    encrypted: {
-                        title: "Encrypted on your device",
-                        text: "The portal encrypted your choices and gave the ballot its Tracking ID, before you chose to audit it.",
-                    },
-                    decoded: {
-                        title: "Decoded here",
-                        text: "Auditing made the portal reveal its secret. Your browser decoded the ballot with it and checked it against the public record.",
-                    },
-                    compare: {
-                        title: "You compare",
-                        text: "Look at the choices below. Are they the ones you made?",
-                    },
-                },
-                choices: "Choices decoded from this ballot",
-                question: "Do these match what you chose?",
-                yes: "Yes, they match",
-                no: "No, something’s different",
-                change: "Change my answer",
-                match: {
-                    title: "Your ballot was encrypted as you chose",
-                    text: "This audited ballot is now spent: it was never cast and will never be counted. Go back and vote. Your vote gets a new Tracking ID, and you can audit again first if you like.",
-                    vote: "Go back and vote",
-                },
-                mismatch: {
-                    title: "Don’t vote on this device",
-                    text: "What was encrypted isn’t what you chose, so this device or the voting portal may have been tampered with. Your browser kept the evidence: the encrypted ballot from the public record, the secret the portal revealed, and what it decodes to.",
-                    report: "Report it to the election authority",
-                    reportNoContact: "Report it to the election authority.",
-                    fromPolicy: "From the election’s published policy, not from this page.",
-                    fromSettings: "From the election’s settings.",
-                    then: "Then vote from another device.",
-                    save: "Save evidence",
-                    email: "Email the authority",
-                    emailSubject: "My audited ballot does not decode to my choices",
-                    emailBody:
-                        "I audited a ballot in this election and the choices my browser decoded are not the ones I made.\n\nTracking ID: {{id}}\n\nI have saved the evidence as a file and can send it.",
-                },
-                how: "How does this work?",
-                faq: {
-                    why: {
-                        question: "Why audit?",
-                        answer: "Your vote is encrypted on your device, so no one can read it, not even you. Auditing lets you check that the portal encrypted what you chose before you vote for real.",
-                    },
-                    catch: {
-                        question: "Why does it catch cheating?",
-                        answer: "The portal encrypts before you decide to audit, so it can’t know which ballots will be checked. If it changed votes, every voter who audits could catch it.",
-                    },
-                    spent: {
-                        question: "Why can’t this ballot count?",
-                        answer: "With its secret revealed, the ballot shows how you voted. To keep your vote secret, an audited ballot is never cast.",
-                    },
-                    differ: {
-                        question: "What if they don’t match?",
-                        answer: "Don’t vote on that device. Save the evidence and report it to the election authority, whose contact comes from the election’s policy. Then vote from another device.",
-                    },
-                    tip: "For the strongest check, open this page on a different device from the one you voted on, such as your phone. A device that changed your ballot could also change what it shows you here.",
-                },
-                failed: {
-                    title: "Audit failed",
-                    text: "The ballot in the public record does not decrypt with the key the portal revealed. Do not cast from this device; tell the election authority.",
-                },
-                unchecked: {
-                    title: "The audit could not be checked",
-                    text: "This device could not check this audited ballot, so no selections are shown. Try again later, or check the ballot content in the ballot verifier.",
+                onDevice: {
+                    title: "Opened only on the voter’s device",
+                    text: "This ballot was audited instead of cast, so it is never counted. The secret that opens it never left the device that prepared it: only that voter can open it, by scanning the code on their voting screen with a ballot verifier.",
+                    link: "Open the ballot verifier",
                 },
             },
             result: {
@@ -940,7 +876,6 @@ const englishTranslation = {
                 copied: "Tracking ID copied",
                 tag: {
                     found: "Found",
-                    auditFailed: "Audit failed",
                 },
                 record: {
                     title: "Your ballot content",
@@ -1087,6 +1022,8 @@ const englishTranslation = {
                 selected: "Selected. Press Ctrl+C, or ⌘C on a Mac, to copy it.",
                 copyByHand:
                     "Your browser would not copy it. Open the full Tracking ID to select it.",
+                pending: "Getting your code…",
+                none: "No code for this ballot",
             },
             elsewhere: {
                 title: "Look it up elsewhere",

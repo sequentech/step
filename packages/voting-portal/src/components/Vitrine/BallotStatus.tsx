@@ -201,6 +201,8 @@ export interface IBallotStatusProps {
     /** The dialog's tag, when the status doesn't tell it. */
     tag?: EBallotTag
     ballotId: string
+    /** The short Tracking ID's length: 8, or 12 from about a million ballots. */
+    shortLen?: number
     electionName?: string
     castAt?: string
     trackerUrl?: string
@@ -219,6 +221,7 @@ export const BallotStatus: React.FC<IBallotStatusProps> = ({
     view,
     tag,
     ballotId,
+    shortLen,
     electionName,
     castAt,
     trackerUrl,
@@ -248,6 +251,7 @@ export const BallotStatus: React.FC<IBallotStatusProps> = ({
                 view={view}
                 tag={tag}
                 ballotId={ballotId}
+                shortLen={shortLen}
                 electionName={electionName}
                 castAt={castAt}
                 times={times}

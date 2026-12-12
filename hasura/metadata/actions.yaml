@@ -3484,6 +3484,7 @@ custom_types:
         - name: CustodyProofSignatureStatusOutput
         - name: InsertCastVoteOutput
         - name: ReceiveBallotOutput
+        - name: BallotTrackingV3
         - name: AuditBallotOutput
         - name: CastBallotOutput
         - name: createBallotReceiptOutput

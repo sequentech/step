@@ -6478,7 +6478,6 @@
 
 "@vitrine/ui@file:vendor-npm/vitrine-ui.tgz":
   version "0.1.0"
-  uid "622792bef82542fc1d5e398698e938c9ca07389b"
   resolved "file:vendor-npm/vitrine-ui.tgz#622792bef82542fc1d5e398698e938c9ca07389b"
   dependencies:
     "@fluent/bundle" "^0.19.1"
@@ -6486,7 +6485,7 @@
 
 "@vitrine/verify@0.1.0", "@vitrine/verify@file:./vendor-npm/vitrine-verify.tgz", "@vitrine/verify@file:vendor-npm/vitrine-verify.tgz":
   version "0.1.0"
-  resolved "file:./vendor-npm/vitrine-verify.tgz#7110e0d19a4b38ba82c5076798baa4216e99c263"
+  resolved "file:./vendor-npm/vitrine-verify.tgz#3ef8ff92352c71b408219c3dbf2d13188800eee3"
   dependencies:
     "@noble/curves" "^2.4.0"
     "@noble/hashes" "^2.4.0"
@@ -16116,19 +16115,19 @@ sentence-case@^3.0.4:
 
 "sequent-core@file:./admin-portal/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./admin-portal/rust/sequent-core-0.1.0.tgz#19c59da0eff42dbd69be73e93505033f7ce3595d"
+  resolved "file:./admin-portal/rust/sequent-core-0.1.0.tgz#7ddca9dc4b1a61e2c2ee12cac1bc654548c39d27"
 
 "sequent-core@file:./ballot-verifier/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./ballot-verifier/rust/sequent-core-0.1.0.tgz#19c59da0eff42dbd69be73e93505033f7ce3595d"
+  resolved "file:./ballot-verifier/rust/sequent-core-0.1.0.tgz#7ddca9dc4b1a61e2c2ee12cac1bc654548c39d27"
 
 "sequent-core@file:./voting-portal/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./voting-portal/rust/sequent-core-0.1.0.tgz#19c59da0eff42dbd69be73e93505033f7ce3595d"
+  resolved "file:./voting-portal/rust/sequent-core-0.1.0.tgz#7ddca9dc4b1a61e2c2ee12cac1bc654548c39d27"
 
 "sequent-core@file:voting-portal/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:voting-portal/rust/sequent-core-0.1.0.tgz#19c59da0eff42dbd69be73e93505033f7ce3595d"
+  resolved "file:voting-portal/rust/sequent-core-0.1.0.tgz#7ddca9dc4b1a61e2c2ee12cac1bc654548c39d27"
 
 "sequent-election-config@file:./admin-portal/rust/sequent-election-config-0.1.0.tgz":
   version "0.1.0"

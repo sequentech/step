@@ -37,6 +37,7 @@ import {
 } from "./receipt"
 import {IVitrineSdk, loadVitrineSdk} from "./sdk"
 import {ISignerTimes, signerTimes} from "./signers"
+import {isBallotsV2} from "./trackingV3"
 import {
     ETransparencyMode,
     EVitrineCastKind,
@@ -655,7 +656,9 @@ const start = async (o: IReceiptRunOptions): Promise<ReceiptRun | undefined> => 
         unchecked()
         return undefined
     }
-    return new ReceiptRun(sdk, o, pinned.policy, text, context)
+    // A ballots/v2 log (Tracking ID v3) has another entry layout.
+    const target = {...o.target, v2: isBallotsV2(sdk, pinned.policy)}
+    return new ReceiptRun(sdk, {...o, target}, pinned.policy, text, context)
 }
 
 /** Checks Harvest's answer at cast and upgrades the receipt while the page is

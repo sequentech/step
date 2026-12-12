@@ -5,7 +5,9 @@
 //! available to the electoral-log console. Callers authorize tenant/event access
 //! before selecting an event's store; public knowledge of a code is not authority.
 
-use super::ballot_box_received::{received_ballot, ReceivedBallot, RECEIVED_COLUMNS};
+use super::ballot_box_received::{
+    received_ballot, ReceivedBallot, RECEIVED_COLUMNS, RECEIVED_COLUMN_COUNT,
+};
 use super::postgres::PostgresStore;
 use anyhow::{bail, ensure, Context, Result};
 use chrono::{DateTime, Utc};
@@ -453,9 +455,9 @@ impl PostgresStore {
         rows.iter()
             .map(|row| {
                 Ok(PendingReceivedBallot {
-                    id: row.try_get(17)?,
-                    queued_at: row.try_get(19)?,
-                    kind: match row.try_get::<_, String>(18)?.as_str() {
+                    id: row.try_get(RECEIVED_COLUMN_COUNT)?,
+                    queued_at: row.try_get(RECEIVED_COLUMN_COUNT + 2)?,
+                    kind: match row.try_get::<_, String>(RECEIVED_COLUMN_COUNT + 1)?.as_str() {
                         "received" => ReceivedEvidenceKind::Received,
                         "audited" => ReceivedEvidenceKind::Audited,
                         _ => bail!("Unknown pending ballot evidence kind"),
@@ -661,7 +663,10 @@ pub struct PrivacyBallotSearch<'a> {
 
 /// The Tracking ID of a stored ballot, from its hash and the voter's key. The
 /// crate that defines it depends on this one, so the caller supplies it.
-pub type TrackingIdOf = fn(ballot_hash: &str, voter_signing_pk: &str) -> Option<String>;
+/// The Tracking ID of a listed ballot: its stored Tracking ID v3 (32 bytes)
+/// when it has one, else the v2 one computed from its hash and voter key.
+pub type TrackingIdOf =
+    fn(ballot_hash: &str, voter_signing_pk: &str, stored: Option<&[u8]>) -> Option<String>;
 
 /// The area is mandatory. Election visibility must be checked by the caller;
 /// omit election only if every election in that area is authorized.
@@ -735,7 +740,7 @@ impl PostgresStore {
         };
         let sql = format!(
             "SELECT r.id::text, r.election_id::text, r.voter_id, r.ballot_hash, r.voter_signing_pk,
-                    r.status, {LAST_STEP}, b.voting_channel
+                    r.status, {LAST_STEP}, b.voting_channel, r.tracking_id
              FROM {PRIVACY_BALLOT_FROM} WHERE {PRIVACY_BALLOT_SCOPE}
              AND ($5::text IS NULL OR r.voter_id LIKE $5)
              AND ($6::timestamptz IS NULL OR ({LAST_STEP}, r.id) < ($6::timestamptz, $7::text::uuid))
@@ -776,6 +781,7 @@ impl PostgresStore {
                         tracking_id = (query.tracking_id)(
                             &row.try_get::<_, String>(3)?,
                             &row.try_get::<_, String>(4)?,
+                            row.try_get::<_, Option<Vec<u8>>>(8)?.as_deref(),
                         );
                         tracking_id
                             .as_deref()
@@ -798,6 +804,7 @@ impl PostgresStore {
                         None => (query.tracking_id)(
                             &row.try_get::<_, String>(3)?,
                             &row.try_get::<_, String>(4)?,
+                            row.try_get::<_, Option<Vec<u8>>>(8)?.as_deref(),
                         ),
                     };
                     match tracking_id {

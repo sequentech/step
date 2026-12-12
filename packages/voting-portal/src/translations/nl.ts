@@ -255,7 +255,7 @@ const dutchTranslation: TranslationType = {
             },
             auditConfirm: {
                 title: "Dit stembiljet auditeren in plaats van uitbrengen?",
-                text: "De portal publiceert hoe hij <Id>{{id}}</Id> heeft versleuteld, zodat u op een hub kunt controleren dat het bevat wat u koos.",
+                text: "Dit apparaat bewaart het geheim waarmee het <Id>{{id}}</Id> heeft versleuteld, zodat u het op een ander apparaat kunt openen en kunt controleren dat het bevat wat u koos.",
                 never: "Het wordt nooit uitgebracht of geteld: het geheim zou laten zien hoe u stemde.",
                 again: "Daarna stemt u opnieuw, met een nieuwe Tracking-ID.",
                 cancel: "Annuleren",
@@ -374,6 +374,12 @@ const dutchTranslation: TranslationType = {
                     "Fout bij het converteren naar hashbare stem. Probeer het later opnieuw of neem contact op met de ondersteuning voor hulp.",
                 INTERNAL_ERROR:
                     "Er is een interne fout opgetreden tijdens het uitbrengen van de stem. Probeer het later opnieuw of neem contact op met de ondersteuning voor hulp.",
+                trackingUnchecked:
+                    "Dit apparaat kon de code van de stembus niet controleren en toont er daarom geen. U kunt uw stembiljet nog steeds uitbrengen of om hulp vragen.",
+                tooManyReceived:
+                    "U hebt het maximale aantal stembiljetten voor deze verkiezing voorbereid. Breng er een van uit of vraag om hulp.",
+                trackingUnavailable:
+                    "De stembus kon uw stembiljet nu geen code geven, en er is niets opgeslagen. Probeer het opnieuw.",
             },
             declineToVote: "Afzien van stemmen",
             blankBallot: "Blanco stembiljet",
@@ -462,43 +468,32 @@ const dutchTranslation: TranslationType = {
             voteAgain: "Opnieuw stemmen",
             check: {
                 title: "Controleer uw geauditeerde stembiljet",
-                lead: "Dit stembiljet is geopend in plaats van uitgebracht, dus het wordt nooit geteld. Controleer op een hub dat het bevat wat u koos en stem daarna opnieuw.",
+                lead: "Dit stembiljet is geopend in plaats van uitgebracht en wordt dus nooit geteld. Controleer op een ander apparaat dat het bevat wat u koos en stem daarna opnieuw.",
                 label: "Een geauditeerd stembiljet controleren",
                 encrypted: {
                     title: "Versleuteld op dit apparaat",
                     text: "Met de Tracking-ID, voordat u besloot het te auditeren.",
                 },
                 opened: {
-                    title: "Geopend in het openbare register",
-                    text: "De portal publiceerde het geheim waarmee hij het versleutelde. Het register markeert het stembiljet als Geauditeerd.",
-                    publishingText: "De portal publiceert het geheim waarmee hij het versleutelde.",
-                    failedTitle: "Niet geopend in het openbare register",
-                    failedText:
-                        "De portal kon het geheim waarmee hij het versleutelde niet publiceren, dus geen hub kan dit stembiljet nog controleren. Het stembiljet blijft geauditeerd en wordt niet geteld. Probeer het opnieuw, of stem opnieuw.",
+                    title: "Gecontroleerd in het openbare register",
+                    text: "Het register markeert het stembiljet als Gecontroleerd. Het geheim dat het opent blijft op dit apparaat.",
                 },
                 compare: {
-                    title: "Vergelijk het op een hub",
-                    text: "De hub ontsleutelt het in uw browser en toont de keuzes die het bevat. Alleen u weet wat u koos.",
+                    title: "Controleer het op een ander apparaat",
+                    text: "Scan de code met uw telefoon. Een hub opent daar het stembiljet en toont de keuzes die het bevat. Alleen u weet wat u koos.",
                 },
                 entry: "item #{{index}}",
                 hubsLabel: "Hubs die stembiljetten controleren, uit het beleid van de verkiezing",
                 runBy: "Beheerd door {{party}}",
-                hubLabel:
-                    "{{name}}, beheerd door {{party}}: controleer dit stembiljet op de eigen site (opent in een nieuw tabblad)",
+                hubLabel: "{{name}}, beheerd door {{party}}: toon de code voor deze hub",
                 authorityName: "Stembiljetverificatie van de verkiezing",
                 runByAuthority: "Beheerd door de verkiezingsautoriteit",
                 authorityLabel:
-                    "Stembiljetverificatie van de verkiezing, beheerd door de verkiezingsautoriteit: controleer dit stembiljet op de eigen site (opent in een nieuw tabblad)",
+                    "Stembiljetcontrole van de verkiezing, beheerd door de verkiezingsautoriteit: toon de code ervoor",
                 footnote:
-                    "Elke hub in het beleid van de verkiezing die stembiljetten controleert, telkens in een willekeurige volgorde. Elke hub opent op de eigen site met de Tracking-ID in de link.",
+                    "Elke hub in het beleid van de verkiezing die stembiljetten controleert, elke keer in willekeurige volgorde. Kies er een om de code te tonen.",
                 footnoteAuthority:
-                    "Nog geen hub in het beleid van de verkiezing controleert stembiljetten, dus dit is de stembiljetverificatie van de verkiezingsautoriteit zelf. Die opent met de Tracking-ID in de link.",
-                trackerText:
-                    "Nog geen hub in het beleid van de verkiezing controleert stembiljetten. De stembiljettracker kan het tonen: die ontsleutelt het stembiljet in uw browser.",
-                trackerLink: "Open het in de stembiljettracker",
-                tip: "Het sterkst op een ander apparaat, zoals uw telefoon: open de site van een hub en plak de Tracking-ID.",
-                tipTracker:
-                    "Het sterkst op een ander apparaat, zoals uw telefoon: open daar de stembiljettracker en plak de Tracking-ID.",
+                    "Nog geen hub in het beleid van de verkiezing controleert stembiljetten, dus de code opent de eigen stembiljetcontrole van de verkiezingsautoriteit.",
                 why: "Waarom auditeren?",
                 faq: {
                     why: {
@@ -511,19 +506,27 @@ const dutchTranslation: TranslationType = {
                     },
                     spent: {
                         question: "Waarom kan dit stembiljet niet meetellen?",
-                        answer: "Met het geheim gepubliceerd laat het stembiljet zien hoe u stemde. Om uw stem geheim te houden, wordt een geauditeerd stembiljet nooit uitgebracht.",
+                        answer: "Het geheim opent het, dus het zou laten zien hoe u stemde. Om uw stem geheim te houden, wordt een gecontroleerd stembiljet nooit uitgebracht.",
                     },
                     hub: {
-                        question: "Waarom op een hub?",
-                        answer: "Een portal die uw stem veranderde, kan u ook een valse controle tonen. Een hub is een andere site; het stembiljet en het geheim komen uit het openbare register, niet van deze pagina.",
+                        question: "Waarom op een ander apparaat?",
+                        answer: "Een portaal dat uw stem veranderde, kan u ook een valse controle tonen. Op een ander apparaat opent een hub het stembiljet los van deze pagina.",
                     },
                 },
                 helpDialog: {
                     title: "Controleer uw geauditeerde stembiljet",
                     content:
-                        "<p>Auditeren opent een stembiljet in plaats van het uit te brengen. De portal publiceert het geheim waarmee hij uw keuzes versleutelde, zodat iedereen het stembiljet kan ontsleutelen en zien wat het bevat.</p><p>Controleer op een hub dat het bevat wat u koos. Stem daarna opnieuw: uw nieuwe stembiljet krijgt een nieuwe Tracking-ID, en dat is het stembiljet dat telt.</p>",
+                        "<p>Controleren opent een stembiljet in plaats van het uit te brengen. Dit apparaat bewaart het geheim waarmee het uw keuzes versleutelde, en de code op dit scherm brengt het naar een ander apparaat, waar een hub het stembiljet ontsleutelt en toont wat het bevat.</p><p>Controleer dat het bevat wat u koos. Stem daarna opnieuw: uw nieuwe stembiljet krijgt een nieuwe Tracking-ID, en dat is het stembiljet dat telt.</p>",
                     ok: "OK",
                 },
+                qrTitle: "Code voor {{name}}",
+                qrTip: "Scan hem met een ander apparaat, zoals uw telefoon. De code bevat het geheim dat dit stembiljet opent, dus houd hem voor uzelf.",
+                save: "Bestand opslaan",
+                sameDevice: "{{name}} op dit apparaat openen",
+                weaker: "Deze controle draait op hetzelfde apparaat en is daarom zwakker.",
+                noCode: "Dit apparaat kan de code voor dit stembiljet niet maken, dus geen hub kan het openen.",
+                noVerifier:
+                    "Nog geen hub in het beleid van de verkiezing controleert stembiljetten, dus er is geen plek om dit stembiljet te openen.",
             },
         },
         electionSelectionScreen: {
@@ -675,8 +678,6 @@ const dutchTranslation: TranslationType = {
             title: "Stembiljet volgen",
             titleResult: "Stembiljet volgen",
             description: "Verifieer dat uw stembiljet correct is ingediend",
-            descriptionAudited:
-                "Dit stembiljet is geauditeerd en is dus nooit uitgebracht. Controleer of de hieronder gedecodeerde selecties overeenkomen met de selecties die u hebt gemaakt.",
             descriptionAuditedBrief: "Dit stembiljet is geauditeerd en is dus nooit uitgebracht.",
             locate: "Zoek uw Stembiljet",
             locateAgain: "Zoek een ander Stembiljet",
@@ -747,76 +748,10 @@ const dutchTranslation: TranslationType = {
                     "De servers van het register konden dit niet opzoeken zonder te weten welk stembiljet u wilt, dus de server van de verkiezing kreeg deze exacte ID te zien.",
             },
             audit: {
-                kicker: "Stembiljetaudit",
-                title: "Controleer of uw stembiljet is versleuteld zoals u koos",
-                note: "Dit is het stembiljet dat u hebt geauditeerd, gedecodeerd door uw browser. Alleen u weet wat u hebt gekozen, dus alleen u kunt deze controle uitvoeren.",
-                steps: {
-                    label: "Hoe de controle werkt",
-                    encrypted: {
-                        title: "Versleuteld op uw apparaat",
-                        text: "De portal versleutelde uw keuzes en gaf het stembiljet zijn Tracking-ID, voordat u besloot het te auditeren.",
-                    },
-                    decoded: {
-                        title: "Hier gedecodeerd",
-                        text: "Bij het auditeren onthulde de portal zijn geheim. Uw browser decodeerde het stembiljet ermee en vergeleek het met het openbare register.",
-                    },
-                    compare: {
-                        title: "U vergelijkt",
-                        text: "Bekijk de keuzes hieronder. Zijn dit de keuzes die u hebt gemaakt?",
-                    },
-                },
-                choices: "Uit dit stembiljet gedecodeerde keuzes",
-                question: "Komen deze overeen met wat u koos?",
-                yes: "Ja, ze komen overeen",
-                no: "Nee, er klopt iets niet",
-                change: "Mijn antwoord wijzigen",
-                match: {
-                    title: "Uw stembiljet is versleuteld zoals u koos",
-                    text: "Dit geauditeerde stembiljet is nu verbruikt: het is nooit uitgebracht en wordt nooit geteld. Ga terug en stem. Uw stem krijgt een nieuw Tracking-ID, en u kunt eerst opnieuw auditeren als u wilt.",
-                    vote: "Terug en stemmen",
-                },
-                mismatch: {
-                    title: "Stem niet op dit apparaat",
-                    text: "Wat is versleuteld, is niet wat u koos. Dit apparaat of de stemportal kan dus zijn gemanipuleerd. Uw browser heeft het bewijs bewaard: het versleutelde stembiljet uit het openbare register, het geheim dat de portal onthulde en wat het decodeert.",
-                    report: "Meld het bij de verkiezingsautoriteit",
-                    reportNoContact: "Meld het bij de verkiezingsautoriteit.",
-                    fromPolicy:
-                        "Uit het gepubliceerde beleid van de verkiezing, niet van deze pagina.",
-                    fromSettings: "Uit de instellingen van de verkiezing.",
-                    then: "Stem daarna vanaf een ander apparaat.",
-                    save: "Bewijs bewaren",
-                    email: "De autoriteit mailen",
-                    emailSubject: "Mijn geauditeerde stembiljet decodeert niet naar mijn keuzes",
-                    emailBody:
-                        "Ik heb een stembiljet in deze verkiezing geauditeerd en de keuzes die mijn browser decodeerde zijn niet de keuzes die ik maakte.\n\nTracking-ID: {{id}}\n\nIk heb het bewijs als bestand bewaard en kan het sturen.",
-                },
-                how: "Hoe werkt dit?",
-                faq: {
-                    why: {
-                        question: "Waarom auditeren?",
-                        answer: "Uw stem wordt op uw apparaat versleuteld, dus niemand kan hem lezen, ook u niet. Met auditeren controleert u of de portal heeft versleuteld wat u koos, voordat u echt stemt.",
-                    },
-                    catch: {
-                        question: "Waarom betrapt dit fraude?",
-                        answer: "De portal versleutelt voordat u besluit te auditeren, dus hij kan niet weten welke stembiljetten worden gecontroleerd. Als hij stemmen veranderde, zou elke kiezer die auditeert dat kunnen ontdekken.",
-                    },
-                    spent: {
-                        question: "Waarom kan dit stembiljet niet meetellen?",
-                        answer: "Met het geheim onthuld laat het stembiljet zien hoe u stemde. Om uw stem geheim te houden, wordt een geauditeerd stembiljet nooit uitgebracht.",
-                    },
-                    differ: {
-                        question: "Wat als ze niet overeenkomen?",
-                        answer: "Stem niet op dat apparaat. Bewaar het bewijs en meld het bij de verkiezingsautoriteit, waarvan het contact uit het beleid van de verkiezing komt. Stem daarna vanaf een ander apparaat.",
-                    },
-                    tip: "Voor de sterkste controle opent u deze pagina op een ander apparaat dan waarmee u stemde, bijvoorbeeld uw telefoon. Een apparaat dat uw stembiljet veranderde, kan ook veranderen wat het u hier toont.",
-                },
-                failed: {
-                    title: "Audit mislukt",
-                    text: "Het stembiljet in het openbare register kan niet worden ontsleuteld met de sleutel die de portal heeft onthuld. Breng geen stem uit vanaf dit apparaat; breng de verkiezingsautoriteit op de hoogte.",
-                },
-                unchecked: {
-                    title: "De audit kon niet worden gecontroleerd",
-                    text: "Dit apparaat kon dit geauditeerde stembiljet niet controleren, dus er worden geen selecties getoond. Probeer het later opnieuw, of controleer de inhoud van het stembiljet in de stembiljetverificatie.",
+                onDevice: {
+                    title: "Alleen geopend op het apparaat van de kiezer",
+                    text: "Dit stembiljet is gecontroleerd in plaats van uitgebracht en wordt dus nooit geteld. Het geheim dat het opent heeft het apparaat dat het voorbereidde nooit verlaten: alleen die kiezer kan het openen, door de code op het stemscherm te scannen met een stembiljetcontrole.",
+                    link: "Stembiljetcontrole openen",
                 },
             },
             result: {
@@ -828,7 +763,6 @@ const dutchTranslation: TranslationType = {
                 copied: "Tracking-ID gekopieerd",
                 tag: {
                     found: "Gevonden",
-                    auditFailed: "Audit mislukt",
                 },
                 record: {
                     title: "De inhoud van uw stembiljet",
@@ -976,6 +910,8 @@ const dutchTranslation: TranslationType = {
                 selected: "Geselecteerd. Druk op Ctrl+C, of ⌘C op een Mac, om te kopiëren.",
                 copyByHand:
                     "Je browser kopieerde het niet. Open de volledige Tracking-ID om hem te selecteren.",
+                pending: "Uw code ophalen…",
+                none: "Geen code voor dit stembiljet",
             },
             elsewhere: {
                 title: "Elders opzoeken",

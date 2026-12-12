@@ -12,6 +12,8 @@ pub mod ballot_privacy;
 #[cfg(feature = "default_features")]
 pub mod ballot_receipt;
 #[cfg(feature = "default_features")]
+pub mod vrf;
+#[cfg(feature = "default_features")]
 pub mod ballot_style;
 
 // Gated like types::hasura, whose entities the bundle schema is built from. The

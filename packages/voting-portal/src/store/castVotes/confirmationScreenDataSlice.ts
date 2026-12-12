@@ -17,6 +17,11 @@ export interface IConfirmationVitrine {
 
 export interface ConfirmationScreenData {
     ballotId: string
+    /** The short Tracking ID's length: 8, or 12 from about a million ballots. */
+    shortLen?: 8 | 12
+    /** The ballot was received, but this device has no code for it (the ballot
+     * box's answer didn't check): the screen says so, as review did. */
+    noCode?: boolean
     isDemo: boolean
     auditButtonCfg?: EVotingPortalAuditButtonCfg
     vitrine?: IConfirmationVitrine

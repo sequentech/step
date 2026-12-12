@@ -15,8 +15,6 @@ import {
     mailtoOf,
     EVIDENCE_MEDIA_TYPE,
 } from "./auditEvidence"
-import {ERecordEncoding, ERecordKind} from "./ballotRecord"
-import type {TAuditedRecord} from "./ballotAudit"
 
 const FULL = "FTBEMHRX0123456789ABCDEFGHJKMNPQRSTVWXYZ0123456789AB"
 const GROUPED = "FTBE-MHRX-0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ-0123-4567-89AB"
@@ -31,11 +29,7 @@ const BALLOT = {
     voter_ballot_signature: undefined,
 } as unknown as IAuditableSingleBallot
 
-const RECORD: TAuditedRecord = {
-    kind: ERecordKind.AUDITED,
-    encoding: ERecordEncoding.SINGLE_CONTEST,
-    ballot: BALLOT,
-}
+const RECORD = BALLOT
 
 const SELECTIONS: IDecodedVoteContest[] = [
     {
@@ -53,7 +47,7 @@ describe("the evidence file of an audited ballot that decodes to something else"
     const file = () =>
         JSON.parse(auditEvidence({ballotId: FULL, record: RECORD, selections: SELECTIONS}))
 
-    it("holds the ballot as the record has it, with its ciphertext and the secret the portal revealed", () => {
+    it("holds the ballot as the code opened it, with its ciphertexts, plaintexts and randomness", () => {
         expect(file().record).toEqual(JSON.parse(JSON.stringify(BALLOT)))
     })
 

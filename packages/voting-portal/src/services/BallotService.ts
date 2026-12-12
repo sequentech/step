@@ -37,19 +37,24 @@ import {
     BallotSelection,
     ICountingAlgorithm,
 } from "@sequentech/ui-core"
+import {encryptBallotSelectionWithSeed, encryptMultiBallotSelectionWithSeed} from "./auditSeed"
 
 export interface IBallotService {
     toHashableBallot: (auditableBallot: IAuditableSingleBallot) => IHashableSingleBallot
     toHashableMultiBallot: (auditableBallot: IAuditableMultiBallot) => IHashableMultiBallot
     hashBallot: (auditableBallot: IAuditableSingleBallot) => string
     hashMultiBallot: (auditableBallot: IAuditableMultiBallot) => string
+    /** With an audit seed (64 hex digits), every ciphertext's randomness
+     * comes from it, so that the seed opens the ballot after an audit. */
     encryptBallotSelection: (
         ballotSelection: BallotSelection,
-        election: IBallotStyle
+        election: IBallotStyle,
+        auditSeed?: string
     ) => IAuditableSingleBallot
     encryptMultiBallotSelection: (
         ballotSelection: BallotSelection,
-        election: IBallotStyle
+        election: IBallotStyle,
+        auditSeed?: string
     ) => IAuditableMultiBallot
     interpretContestSelection: (
         contestSelection: Array<IDecodedVoteContest>,
@@ -92,8 +97,14 @@ export const provideBallotService = (): IBallotService => ({
     toHashableMultiBallot,
     hashBallot,
     hashMultiBallot,
-    encryptBallotSelection,
-    encryptMultiBallotSelection,
+    encryptBallotSelection: (selection, election, auditSeed) =>
+        auditSeed
+            ? encryptBallotSelectionWithSeed(selection, election, auditSeed)
+            : encryptBallotSelection(selection, election),
+    encryptMultiBallotSelection: (selection, election, auditSeed) =>
+        auditSeed
+            ? encryptMultiBallotSelectionWithSeed(selection, election, auditSeed)
+            : encryptMultiBallotSelection(selection, election),
     interpretContestSelection,
     interpretMultiContestSelection,
     getWriteInAvailableCharacters,

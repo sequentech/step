@@ -6,7 +6,12 @@ import {renderHook} from "@testing-library/react"
 import {Provider} from "react-redux"
 import type {IReceivedBallot} from "@sequentech/ui-core"
 import {addCastVotes} from "../store/castVotes/castVotesSlice"
-import {IReceivedCast, signReceivedCast, useCastReceivedBallot} from "./useCastReceivedBallot"
+import {
+    IReceivedCast,
+    receivedConfirmationCode,
+    signReceivedCast,
+    useCastReceivedBallot,
+} from "./useCastReceivedBallot"
 import {EStageCheck} from "../services/vitrine/castReceipt"
 import type {ITransparency} from "../services/vitrine/presentation"
 import {setConfirmationScreenData} from "../store/castVotes/confirmationScreenDataSlice"
@@ -42,6 +47,11 @@ jest.mock("../services/vitrine/castReceipt", () => ({
 jest.mock("../services/vitrine/trackingId", () => ({
     trackingIdOf: () => "FTBE-MHRX-0123-4567",
     trackingDigestHex: async () => "ab".repeat(32),
+    receivedTrackingIdOf: (received: {trackingProblem?: string}) =>
+        received.trackingProblem ? undefined : "FTBE-MHRX-0123-4567",
+    receivedShortLen: () => 8,
+    receivedTrackingDigest: async (received: {trackingProblem?: string}) =>
+        received.trackingProblem ? undefined : "ab".repeat(32),
 }))
 
 const mockRunCastReceipt = jest.fn()
@@ -179,10 +189,40 @@ it("disposes audit plaintext after a verified cast while preserving the confirma
     try {
         expect(await cast()).toEqual({ok: true, vitrine: null})
         expect(store.getState().auditableBallots["election-1"]?.auditableBallot).toBeUndefined()
-        expect(store.getState().confirmationScreenData["election-1"]?.ballotId).toBe("FTBE-MHRX-0123-4567")
+        expect(store.getState().confirmationScreenData["election-1"]?.ballotId).toBe(
+            "FTBE-MHRX-0123-4567"
+        )
     } finally {
         mockDispatch.mockImplementation(() => undefined)
     }
+})
+
+it("never shows the ballot box's receipt key: a ballot with no code confirms with no code", async () => {
+    mockDispatch.mockImplementation(store.dispatch)
+    try {
+        const noCode = {...CAST, receivedBallot: {...RECEIVED, trackingProblem: "proof"}}
+        const run = renderHook(() => useCastReceivedBallot(), {
+            wrapper: ({children}) => <Provider store={store}>{children}</Provider>,
+        }).result.current
+        expect(await run(noCode, setErrorMsg)).toEqual({ok: true, vitrine: null})
+        const data = store.getState().confirmationScreenData["election-1"]
+        expect(data).toMatchObject({ballotId: "", noCode: true})
+        expect(JSON.stringify(data)).not.toContain(RECEIVED.ballot_id)
+    } finally {
+        mockDispatch.mockImplementation(() => undefined)
+    }
+})
+
+it("receivedConfirmationCode gives the code review showed, else none", () => {
+    expect(receivedConfirmationCode(RECEIVED)).toEqual({
+        ballotId: "FTBE-MHRX-0123-4567",
+        shortLen: 8,
+    })
+    expect(receivedConfirmationCode({...RECEIVED, trackingProblem: "missing"})).toEqual({
+        ballotId: "",
+        shortLen: 8,
+        noCode: true,
+    })
 })
 
 it("preserves a new ballot prepared while an earlier cast was pending", async () => {
@@ -303,6 +343,7 @@ describe("with transparency on", () => {
                 electionId: "election-1",
                 confirmationScreenData: {
                     ballotId: "FTBE-MHRX-0123-4567",
+                    shortLen: 8,
                     isDemo: false,
                     vitrine: {cast: VITRINE, transparency},
                 },

@@ -25,7 +25,23 @@ use electoral_log::adapters::ballot_box_seal::{
 use electoral_log::adapters::ballot_box_status::{BallotToReview, VoterBallotState};
 use electoral_log::adapters::postgres::{append_in, PostgresStore};
 use electoral_log::ports::ElectoralLogStore;
-use electoral_log::vitrine::{leaf_hash, ElectionEntry, Stage};
+use electoral_log::vitrine::{leaf_hash, ElectionEntryV2, HeadZero, ReceivedProof, Stage};
+
+/// The VRF tail of a vote with no receipt (its `received` entry is logged with the cast).
+fn proof() -> ReceivedProof {
+    ReceivedProof {
+        suite: 1,
+        commit: [1; 32],
+        head: HeadZero {
+            size: 10,
+            root: [2; 32],
+            time: 1_793_001_600,
+            sig: [3; 64],
+            log_sig: [6; 64],
+        },
+        vrf_proof: [4; 96],
+    }
+}
 use electoral_log::{ElectoralLogMessage, LogEntry, StoredRecord};
 use std::time::Duration;
 use uuid::Uuid;
@@ -91,8 +107,9 @@ impl Vote {
         self.vitrine = Some(VitrineQueue {
             log_id,
             accepted_at,
-            // The Tracking ID digest the voter's client computed: here the ballot's own bytes.
+            // The Tracking ID: here the ballot's own bytes.
             tracking_id: hex::decode(&self.ballot).unwrap().try_into().unwrap(),
+            received: Some(proof()),
         });
         self
     }
@@ -1444,6 +1461,9 @@ impl Received {
             voter_signing_pk: "voter key",
             voter_ballot_signature: "voter signature",
             vitrine: None,
+            tracking: None,
+            max_received: None,
+            tracking_required: false,
         }
     }
 
@@ -2053,12 +2073,13 @@ async fn an_accepted_ballot_queues_its_entry_with_it() -> Result<()> {
     // With no receipts there is no separate send: the ballot box logs `received` and `cast`
     // together, in the one transaction, and answers with the `cast` entry.
     let entry = |stage| {
-        ElectionEntry {
+        ElectionEntryV2 {
             event_id: event.clone(),
             election_id: election.clone(),
             stage,
             ballot_id: hex::decode(&vote.ballot).unwrap().try_into().unwrap(),
             accepted_at: ACCEPTED_AT as u64,
+            received: (stage == Stage::Received).then(proof),
         }
         .encode()
         .unwrap()

@@ -6,12 +6,8 @@ import {useApolloClient, useMutation} from "@apollo/client/react"
 import {useTranslation} from "react-i18next"
 import {useStore} from "react-redux"
 import type {RootState} from "../store/store"
-import {
-    IBallotBoxKey,
-    ICastReceipt,
-    IReceivedBallot,
-    escapeTranslationValues,
-} from "@sequentech/ui-core"
+import {IBallotBoxKey, ICastReceipt, escapeTranslationValues} from "@sequentech/ui-core"
+import type {IReceivedBallotV3} from "../store/receivedBallots/receivedBallotsSlice"
 import {CastBallotMutation} from "../gql/graphql"
 import {CAST_BALLOT} from "../queries/CastBallot"
 import {provideBallotService} from "../services/BallotService"
@@ -24,16 +20,33 @@ import {setConfirmationScreenData} from "../store/castVotes/confirmationScreenDa
 import {clearBallotSent} from "../store/receivedBallots/sentBallotMarker"
 import {EStageCheck, runCastReceipt} from "../services/vitrine/castReceipt"
 import type {ITransparency} from "../services/vitrine/presentation"
-import {trackingDigestHex, trackingIdOf} from "../services/vitrine/trackingId"
+import {
+    receivedShortLen,
+    receivedTrackingDigest,
+    receivedTrackingIdOf,
+} from "../services/vitrine/trackingId"
 import {ETransparencyMode, IVitrineCast} from "../services/vitrine/types"
 import {voterContextFor} from "../services/vitrine/voterContext"
 import {voterForward} from "../services/vitrine/forward"
 
-/** What the voter reads as the ballot's ID: its Tracking ID, else the ballot
- * box's key when the Tracking ID cannot be computed. */
-export const receivedBallotTrackingId = (receivedBallot: IReceivedBallot): string =>
-    trackingIdOf(receivedBallot.ballot_hash, receivedBallot.voter_signing_pk) ??
-    receivedBallot.ballot_id
+/** What the voter reads as the ballot's ID: its Tracking ID (v3 once this
+ * device checked it), else none. Never the ballot box's receipt key
+ * (`ballot_id`), which is not a code the log or the tracker know. */
+export const receivedBallotTrackingId = (receivedBallot: IReceivedBallotV3): string | undefined =>
+    receivedTrackingIdOf(receivedBallot)
+
+/** The confirmation's code for a received ballot: the same code review
+ * showed, or the same "no code" state. */
+export const receivedConfirmationCode = (
+    receivedBallot: IReceivedBallotV3
+): {ballotId: string; shortLen: 8 | 12; noCode?: true} => {
+    const id = receivedBallotTrackingId(receivedBallot)
+    return {
+        ballotId: id ?? "",
+        shortLen: receivedShortLen(receivedBallot),
+        ...(id ? {} : {noCode: true as const}),
+    }
+}
 
 /** What the cast came to. The vitrine answer is data for the confirmation. */
 export type TReceivedCastResult = {ok: false} | {ok: true; vitrine: IVitrineCast | null}
@@ -42,7 +55,7 @@ export type TReceivedCastResult = {ok: false} | {ok: true; vitrine: IVitrineCast
 // to cast it. It holds no key, so it can wait in the session for a fresh
 // sign-in.
 export interface IReceivedCast {
-    receivedBallot: IReceivedBallot
+    receivedBallot: IReceivedBallotV3
     ballotBoxKey: IBallotBoxKey
     castSignature: string
 }
@@ -50,7 +63,7 @@ export interface IReceivedCast {
 // Signs "cast this Ballot ID" with the key that signed the ballot at review.
 // Throws when the page no longer holds that key.
 export const signReceivedCast = (
-    receivedBallot: IReceivedBallot,
+    receivedBallot: IReceivedBallotV3,
     ballotBoxKey: IBallotBoxKey
 ): IReceivedCast => ({
     receivedBallot,
@@ -138,12 +151,15 @@ export const useCastReceivedBallot = () => {
         // leaves the ballot box's own signature, checked above, to the
         // confirmation screen, which keeps asking the log.
         const vitrine: IVitrineCast | null = answer.vitrine ?? null
-        if (transparency && transparency.mode !== ETransparencyMode.DISABLED) {
-            const trackingId = trackingIdOf(
-                receivedBallot.ballot_hash,
-                receivedBallot.voter_signing_pk
-            )
-            const digest = trackingId && (await trackingDigestHex(trackingId))
+        // A ballot whose Tracking ID answer didn't check has no ID this device
+        // vouches for: it is cast all the same, unchecked (extra checks never
+        // block a vote).
+        const checkLog =
+            transparency &&
+            transparency.mode !== ETransparencyMode.DISABLED &&
+            !receivedBallot.trackingProblem
+        if (transparency && checkLog) {
+            const digest = await receivedTrackingDigest(receivedBallot)
             const controller = new AbortController()
             const eventId = receivedBallot.election_event_id
             const electionId = receivedBallot.election_id
@@ -183,11 +199,9 @@ export const useCastReceivedBallot = () => {
             setConfirmationScreenData({
                 electionId: receivedBallot.election_id,
                 confirmationScreenData: {
-                    ballotId: receivedBallotTrackingId(receivedBallot),
+                    ...receivedConfirmationCode(receivedBallot),
                     isDemo: false,
-                    ...(transparency && transparency.mode !== ETransparencyMode.DISABLED
-                        ? {vitrine: {cast: vitrine, transparency}}
-                        : {}),
+                    ...(transparency && checkLog ? {vitrine: {cast: vitrine, transparency}} : {}),
                 },
             })
         )

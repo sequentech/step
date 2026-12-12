@@ -28,7 +28,7 @@ import {ReceiptInput} from "../components/Vitrine/ReceiptInput"
 import {ReceiptStatus} from "../components/Vitrine/ReceiptStatus"
 import {useVitrineUi} from "../components/Vitrine/VitrineElements"
 import {statusSteps} from "../services/vitrine/ballotStatus"
-import {ECheckRound, expectedBallotId} from "../services/vitrine/check"
+import {ECheckRound, expectedBallotId, expectedShortLen} from "../services/vitrine/check"
 import {EPolicyFetchProblem, fetchPolicyText} from "../services/vitrine/http"
 import {
     CHAIN_MEDIA_TYPE,
@@ -465,6 +465,7 @@ export const ReceiptScreen: React.FC<IReceiptScreenProps> = ({deps = {}}) => {
                 {lookedFor ? (
                     <BallotLookedFor
                         ballotId={lookedFor}
+                        shortLen={expectedShortLen(sdk, expect, check.outcome?.result.entry?.index)}
                         onChange={linkExpect ? undefined : () => setFormExpect(undefined)}
                     />
                 ) : null}

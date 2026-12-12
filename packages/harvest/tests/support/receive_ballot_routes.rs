@@ -14,6 +14,7 @@ use sequent_core::ballot_receipt::{ReceivedBallot, ReceivedStatement};
 use sequent_core::types::permissions::VoterPermissions;
 use serde_json::{json, Value};
 use windmill::services::insert_cast_vote::CastVoteError;
+use windmill::services::receive_ballot::ReceiveBallotOutput;
 
 const TENANT_ID: &str = "00000000-0000-4000-8000-00000000000a";
 const EVENT_ID: &str = "00000000-0000-4000-8000-00000000000e";
@@ -32,7 +33,14 @@ fn voter() -> Claims {
         .roles([VoterPermissions::CAST_VOTE])
 }
 
-fn received() -> ReceivedBallot {
+fn received() -> ReceiveBallotOutput {
+    ReceiveBallotOutput {
+        received: received_ballot(),
+        tracking: None,
+    }
+}
+
+fn received_ballot() -> ReceivedBallot {
     ReceivedBallot {
         statement: ReceivedStatement {
             tenant_id: TENANT_ID.into(),
@@ -101,6 +109,7 @@ async fn a_received_ballot_is_answered_with_the_ballot_boxs_receipt() {
             "key_id": "fd110d301d2f077d",
             "received_signature": "ballot-box-signature",
             "ballot_id": "FTBE-MHRX",
+            "tracking": null,
             "vitrine": null,
         })
     );

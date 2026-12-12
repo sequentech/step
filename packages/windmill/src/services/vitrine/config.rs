@@ -9,7 +9,9 @@
 
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use electoral_log::vitrine::entry::check_id;
-use electoral_log::vitrine::{Vkey, ELECTION_MEANING_HASH, EVENTS_MEANING_HASH};
+use electoral_log::vitrine::{
+    Vkey, ELECTION_MEANING_HASH, ELECTION_V2_MEANING_HASH, EVENTS_MEANING_HASH,
+};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
@@ -490,7 +492,8 @@ impl DeploymentConfig {
         check_meaning_hash("profiles.election", &self.profiles.election)?;
         check_meaning_hash("profiles.events", &self.profiles.events)?;
         ensure!(
-            self.profiles.election == ELECTION_MEANING_HASH
+            (self.profiles.election == ELECTION_MEANING_HASH
+                || self.profiles.election == ELECTION_V2_MEANING_HASH)
                 && self.profiles.events == EVENTS_MEANING_HASH,
             "Step requires the reviewed election ballots and election events meaning hashes"
         );

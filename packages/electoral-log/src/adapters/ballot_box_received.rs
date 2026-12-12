@@ -15,7 +15,8 @@ use strum_macros::{Display, EnumString};
 use tokio_postgres::Row;
 use tracing::warn;
 
-use crate::vitrine::{leaf_hash, Stage};
+use crate::vitrine::{leaf_hash, Hash, HeadZero, ReceivedProof, Stage};
+use std::collections::HashMap;
 
 /// Receipt times a received ballot is signed for, one millisecond apart, before
 /// giving up on finding a free Ballot ID. A taken Ballot ID is about one in a million
@@ -47,46 +48,6 @@ pub enum AuditOutcome {
     NotFound,
 }
 
-/// What the voter's portal publishes about a ballot it audited: the auditable ballot,
-/// once checked against the stored one, and the ballot's Tracking ID.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PublishAudited<'a> {
-    /// The hash of the stored ballot the content was checked against.
-    pub ballot_hash: &'a str,
-    /// The ballot's full Tracking ID, as `format_tracking_id` writes it.
-    pub tracking_id: &'a str,
-    /// The auditable ballot: the ballot with the plaintext and randomness of its
-    /// ciphertexts.
-    pub content: &'a str,
-}
-
-/// What auditing a ballot did.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Audit {
-    pub outcome: AuditOutcome,
-    /// The `audited` entry, when the event has a Vitrine `ballots` log.
-    pub entry: Option<VitrineEntry>,
-    /// Whether the ballot's auditable content is published, now or before.
-    pub published: bool,
-}
-
-/// An audited ballot whose auditable content is published: anyone may read it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PublishedAudited {
-    pub tracking_id: String,
-    pub content: String,
-    pub audited_at: DateTime<Utc>,
-}
-
-/// Which published audited ballots a lookup asks for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PublishedMatch<'a> {
-    /// The Tracking ID, or the start of one, as `normalize_tracking_id` writes it.
-    Tracking(&'a str),
-    /// The hexadecimal hash of the ballot.
-    BallotHash(&'a str),
-}
-
 /// A ballot the ballot box received.
 #[derive(Debug, Clone)]
 pub struct ReceiveBallot<'a> {
@@ -102,6 +63,51 @@ pub struct ReceiveBallot<'a> {
     /// The event's Vitrine `ballots` log, when the event has transparency on:
     /// the `received` entry is queued in the transaction that stores the ballot.
     pub vitrine: Option<VitrineQueue>,
+    /// The ballot's Tracking ID v3 and its proof, stored with the ballot. A
+    /// ballot sent again answers with the stored one.
+    pub tracking: Option<StoredTracking>,
+    /// How many ballots the voter may have received and not cast in the
+    /// election (status `received` or `audited`); the ballot that would pass
+    /// it is refused. Cast ballots never count, and a ballot sent again always
+    /// answers. `None`: no limit.
+    pub max_received: Option<u32>,
+    /// Whether every ballot must have its Tracking ID v3: the event logs
+    /// `received` entries. Without `tracking`, a new ballot is then not stored
+    /// and a stored one without its ID is not answered (`TrackingUnavailable`);
+    /// with it, a stored one without its ID gets it now, and its entry.
+    pub tracking_required: bool,
+}
+
+/// A ballot's Tracking ID v3 and what proves it: the device's commitment,
+/// head0 and the ballot box's VRF proof, as stored and logged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredTracking {
+    pub tracking_id: Hash,
+    pub proof: ReceivedProof,
+}
+
+/// What an audited ballot shows anyone, by its Tracking ID: never the voter's
+/// signature, a plaintext or randomness.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AuditedPublic {
+    pub ballot_hash: String,
+    /// The stored ballot as the voter signed it (the signature is removed by
+    /// the caller before showing it).
+    pub content: String,
+    pub voter_signing_pk: String,
+    pub area_id: String,
+    pub audited_at: DateTime<Utc>,
+    pub tracking: StoredTracking,
+}
+
+/// Which audited ballots a tokenless lookup asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditedMatch<'a> {
+    /// Tracking IDs from `first` to `last`, both included: the IDs that start
+    /// with what the voter typed.
+    Tracking { first: Hash, last: Hash },
+    /// The hexadecimal hash of the ballot.
+    BallotHash(&'a str),
 }
 
 /// The receipt the ballot box signed for a received ballot at one receipt time.
@@ -134,6 +140,11 @@ pub struct ReceivedBallot {
     pub cast_at: Option<DateTime<Utc>>,
     pub cast_signature: Option<String>,
     pub cast_receipt_signature: Option<String>,
+    /// The stored Tracking ID v3; `None` on rows from before v3.
+    pub tracking: Option<StoredTracking>,
+    /// When a row stored without its Tracking ID got it (POSIX seconds): its
+    /// `received` entry's `accepted_at`. `None`: `received_at`.
+    pub tracked_at: Option<i64>,
     /// The `received` entry that went into the Vitrine log with the ballot, or,
     /// for a ballot sent again, the same entry rebuilt from the stored one. It
     /// is not a column: a ballot read from the store has none.
@@ -149,6 +160,12 @@ pub enum ReceiveOutcome {
     AlreadyReceived(ReceivedBallot),
     /// Every attempt's Ballot ID was taken in the election event.
     NoFreeBallotId,
+    /// The voter has `max_received` ballots received and not cast in the
+    /// election already.
+    TooManyReceived,
+    /// The event logs `received` entries and the ballot box had no Tracking
+    /// ID v3 for the ballot: nothing was stored, and the voter may retry.
+    TrackingUnavailable,
 }
 
 /// A cast received ballot, with the short Ballot ID of its receipt.
@@ -161,7 +178,50 @@ pub struct ReceivedCastBallot {
 pub(crate) const RECEIVED_COLUMNS: &str = "id::text, election_event_id::text, election_id::text, \
      area_id::text, voter_id, ballot_id, ballot_hash, content, voter_signing_pk, \
      voter_ballot_signature, received_at, key_id, received_signature, status, cast_at, \
-     cast_signature, cast_receipt_signature";
+     cast_signature, cast_receipt_signature, suite, tracking_id, vrf_commit, head_size, \
+     head_root, head_time, head_sig, vrf_proof, head_log_sig, tracked_at";
+
+/// How many columns `RECEIVED_COLUMNS` has: the columns a caller selects after
+/// them start at this index.
+pub(crate) const RECEIVED_COLUMN_COUNT: usize = 27;
+
+fn fixed<const N: usize>(row: &Row, index: usize) -> Result<Option<[u8; N]>> {
+    row.try_get::<_, Option<Vec<u8>>>(index)?
+        .map(|bytes| {
+            <[u8; N]>::try_from(bytes.as_slice())
+                .map_err(|_| anyhow!("column {index} has {} bytes, not {N}", bytes.len()))
+        })
+        .transpose()
+}
+
+/// The Tracking ID v3 columns of a row, from `first` on: suite, tracking_id,
+/// vrf_commit, head_size, head_root, head_time, head_sig, vrf_proof,
+/// head_log_sig.
+pub(crate) fn stored_tracking(row: &Row, first: usize) -> Result<Option<StoredTracking>> {
+    let suite: Option<i16> = row.try_get(first)?;
+    let Some(suite) = suite else {
+        return Ok(None);
+    };
+    let column = |offset: usize| first + offset;
+    let missing = || anyhow!("a v3 row lacks a Tracking ID column");
+    let head_size: i64 = row.try_get::<_, Option<i64>>(column(3))?.ok_or_else(missing)?;
+    let head_time: i64 = row.try_get::<_, Option<i64>>(column(5))?.ok_or_else(missing)?;
+    Ok(Some(StoredTracking {
+        tracking_id: fixed(row, column(1))?.ok_or_else(missing)?,
+        proof: ReceivedProof {
+            suite: u64::try_from(suite)?,
+            commit: fixed(row, column(2))?.ok_or_else(missing)?,
+            head: HeadZero {
+                size: u64::try_from(head_size)?,
+                root: fixed(row, column(4))?.ok_or_else(missing)?,
+                time: u64::try_from(head_time)?,
+                sig: fixed(row, column(6))?.ok_or_else(missing)?,
+                log_sig: fixed(row, column(8))?.ok_or_else(missing)?,
+            },
+            vrf_proof: fixed(row, column(7))?.ok_or_else(missing)?,
+        },
+    }))
+}
 
 const BY_HASH: &str = "election_event_id = $1::text::uuid AND election_id = $2::text::uuid \
      AND voter_id = $3 AND ballot_hash = $4";
@@ -188,19 +248,39 @@ pub(crate) fn received_ballot(row: &Row) -> Result<ReceivedBallot> {
         cast_at: row.try_get(14)?,
         cast_signature: row.try_get(15)?,
         cast_receipt_signature: row.try_get(16)?,
+        tracking: stored_tracking(row, 17)?,
+        tracked_at: row.try_get(26)?,
         vitrine: None,
     })
 }
 
-/// The `received` entry of a stored ballot, as the first receipt queued it.
+/// When a stored ballot's `received` entry was accepted: when it got its
+/// Tracking ID, if after its receipt, else its receipt time.
+fn received_entry_at(stored: &ReceivedBallot) -> i64 {
+    stored
+        .tracked_at
+        .unwrap_or_else(|| stored.received_at.timestamp())
+}
+
+/// The `received` entry of a stored ballot, as the first receipt queued it:
+/// with the stored Tracking ID and proof, not the ones of this request.
 fn received_entry(ballot: &ReceiveBallot<'_>, stored: &ReceivedBallot) -> Option<VitrineEntry> {
-    let queue = ballot.vitrine?;
+    let mut queue = ballot.vitrine?;
+    let Some(tracking) = stored.tracking else {
+        warn!(
+            "Received ballot {} has no Tracking ID v3: no Vitrine entry",
+            stored.ballot_id
+        );
+        return None;
+    };
+    queue.tracking_id = tracking.tracking_id;
+    queue.received = Some(tracking.proof);
     election_entry(
         ballot.election_event_id,
         ballot.election_id,
         Stage::Received,
         &queue,
-        stored.received_at.timestamp(),
+        received_entry_at(stored),
     )
     .map_err(|error| warn!("No Vitrine entry for received ballot {}: {error:#}", stored.ballot_id))
     .ok()
@@ -216,6 +296,142 @@ fn already_received(ballot: &ReceiveBallot<'_>, row: &Row) -> Result<ReceiveOutc
     let mut stored = received_ballot(row)?;
     stored.vitrine = received_entry(ballot, &stored);
     Ok(ReceiveOutcome::AlreadyReceived(stored))
+}
+
+/// What a ballot sent again needs: the stored answer, or, for a row stored
+/// without its Tracking ID v3 on an event that logs `received` entries, the ID
+/// first (`repair_tracking`).
+enum Replay {
+    Answer,
+    Repair,
+    Unavailable,
+}
+
+/// Only a ballot still waiting to be cast or audited gets its ID late: a cast
+/// or audited one stays as it is.
+fn replay_of(ballot: &ReceiveBallot<'_>, row: &Row) -> Result<Replay> {
+    let untracked = row.try_get::<_, Option<Vec<u8>>>("tracking_id")?.is_none();
+    let waiting = row.try_get::<_, String>("status")? == ReceivedStatus::Received.to_string();
+    Ok(
+        match (untracked && waiting && ballot.tracking_required, ballot.tracking, ballot.vitrine) {
+            (false, _, _) => Replay::Answer,
+            (true, Some(_), Some(_)) => Replay::Repair,
+            (true, _, _) => Replay::Unavailable,
+        },
+    )
+}
+
+/// Answers a ballot the voter sent before: see `Replay`.
+async fn answer_replay(
+    client: &mut deadpool_postgres::Object,
+    ballot: &ReceiveBallot<'_>,
+    row: &Row,
+    by_hash: &tokio_postgres::Statement,
+) -> Result<ReceiveOutcome> {
+    match replay_of(ballot, row)? {
+        Replay::Answer => already_received(ballot, row),
+        Replay::Unavailable => Ok(ReceiveOutcome::TrackingUnavailable),
+        Replay::Repair => repair_tracking(client, ballot, row, by_hash).await,
+    }
+}
+
+/// Gives a stored ballot that has no Tracking ID v3 the one of this request,
+/// and queues its `received` entry, accepted now, in the same transaction.
+/// Of two retries at once, one gives it and the other answers with it.
+async fn repair_tracking(
+    client: &mut deadpool_postgres::Object,
+    ballot: &ReceiveBallot<'_>,
+    row: &Row,
+    by_hash: &tokio_postgres::Statement,
+) -> Result<ReceiveOutcome> {
+    let (Some(tracking), Some(mut queue)) = (ballot.tracking, ballot.vitrine) else {
+        return Ok(ReceiveOutcome::TrackingUnavailable);
+    };
+    let id: String = row.try_get(0)?;
+    let suite = i16::try_from(tracking.proof.suite)?;
+    let head_size = i64::try_from(tracking.proof.head.size)?;
+    let head_time = i64::try_from(tracking.proof.head.time)?;
+    let mut transaction = client.transaction().await?;
+    let updated = transaction
+        .query_opt(
+            &format!(
+                "UPDATE ballot_box_received SET suite = $3, tracking_id = $4, vrf_commit = $5, \
+                     head_size = $6, head_root = $7, head_time = $8, head_sig = $9, \
+                     vrf_proof = $10, head_log_sig = $11, tracked_at = $12 \
+                 WHERE election_event_id = $1::text::uuid AND id = $2::text::uuid \
+                   AND tracking_id IS NULL AND status = 'received' \
+                 RETURNING {RECEIVED_COLUMNS}"
+            ),
+            &[
+                &ballot.election_event_id,
+                &id,
+                &suite,
+                &tracking.tracking_id.as_slice(),
+                &tracking.proof.commit.as_slice(),
+                &head_size,
+                &tracking.proof.head.root.as_slice(),
+                &head_time,
+                &tracking.proof.head.sig.as_slice(),
+                &tracking.proof.vrf_proof.as_slice(),
+                &tracking.proof.head.log_sig.as_slice(),
+                &queue.accepted_at,
+            ],
+        )
+        .await
+        .context("Error giving the received ballot its Tracking ID")?;
+    let Some(updated) = updated else {
+        transaction.rollback().await?;
+        // Another retry gave it first, or the ballot was cast or audited.
+        let hash_parameters: [&(dyn tokio_postgres::types::ToSql + Sync); 4] = [
+            &ballot.election_event_id,
+            &ballot.election_id,
+            &ballot.voter_id,
+            &ballot.ballot_hash,
+        ];
+        return match client.query_opt(by_hash, &hash_parameters).await? {
+            Some(row) if !matches!(replay_of(ballot, &row)?, Replay::Repair) => {
+                answer_replay_now(ballot, &row)
+            }
+            _ => Ok(ReceiveOutcome::TrackingUnavailable),
+        };
+    };
+    let mut stored = received_ballot(&updated)?;
+    queue.tracking_id = tracking.tracking_id;
+    queue.received = Some(tracking.proof);
+    stored.vitrine = match election_entry(
+        ballot.election_event_id,
+        ballot.election_id,
+        Stage::Received,
+        &queue,
+        queue.accepted_at,
+    ) {
+        Ok(entry) => Some(
+            queue_entry(
+                &mut transaction,
+                &queue,
+                entry,
+                &format!("received ballot {} (given its Tracking ID)", stored.ballot_id),
+            )
+            .await,
+        ),
+        Err(error) => {
+            warn!(
+                "No Vitrine entry for received ballot {}: {error:#}",
+                stored.ballot_id
+            );
+            None
+        }
+    };
+    transaction.commit().await?;
+    Ok(ReceiveOutcome::AlreadyReceived(stored))
+}
+
+/// `answer_replay` for a row that needs no repair.
+fn answer_replay_now(ballot: &ReceiveBallot<'_>, row: &Row) -> Result<ReceiveOutcome> {
+    match replay_of(ballot, row)? {
+        Replay::Answer => already_received(ballot, row),
+        Replay::Repair | Replay::Unavailable => Ok(ReceiveOutcome::TrackingUnavailable),
+    }
 }
 
 impl PostgresStore {
@@ -273,16 +489,23 @@ impl PostgresStore {
         // On the same connection: taking a second one while holding this one could
         // exhaust the pool under load.
         if let Some(row) = client.query_opt(&by_hash, &hash_parameters).await? {
-            return already_received(ballot, &row);
+            return answer_replay(&mut client, ballot, &row, &by_hash).await;
+        }
+        // A new ballot on an event that logs `received` entries is stored only
+        // with its Tracking ID v3: the voter retries for one.
+        if ballot.tracking_required && (ballot.tracking.is_none() || ballot.vitrine.is_none()) {
+            return Ok(ReceiveOutcome::TrackingUnavailable);
         }
         let insert = client
             .prepare_cached(&format!(
                 "WITH received AS (
                  INSERT INTO ballot_box_received (election_event_id, election_id, area_id,
                  voter_id, ballot_id, ballot_hash, content, voter_signing_pk,
-                 voter_ballot_signature, received_at, key_id, received_signature)
+                 voter_ballot_signature, received_at, key_id, received_signature, suite,
+                 tracking_id, vrf_commit, head_size, head_root, head_time, head_sig, vrf_proof,
+                 head_log_sig)
                  VALUES ($1::text::uuid, $2::text::uuid, $3::text::uuid, $4, $5, $6, $7, $8,
-                 $9, $10, $11, $12)
+                 $9, $10, $11, $12, $16, $17, $18, $19, $20, $21, $22, $23, $24)
                  ON CONFLICT DO NOTHING RETURNING *
                  ), forensic AS (
                     INSERT INTO sequent_backend.forensic_network_record
@@ -298,10 +521,52 @@ impl PostgresStore {
             ))
             .await
             .context("Error preparing the statement that stores received ballots")?;
+        let tracking = ballot.tracking;
+        let suite = tracking.map(|t| i16::try_from(t.proof.suite)).transpose()?;
+        let tracking_id = tracking.map(|t| t.tracking_id.to_vec());
+        let commit = tracking.map(|t| t.proof.commit.to_vec());
+        let head_size = tracking.map(|t| i64::try_from(t.proof.head.size)).transpose()?;
+        let head_root = tracking.map(|t| t.proof.head.root.to_vec());
+        let head_time = tracking.map(|t| i64::try_from(t.proof.head.time)).transpose()?;
+        let head_sig = tracking.map(|t| t.proof.head.sig.to_vec());
+        let vrf_proof = tracking.map(|t| t.proof.vrf_proof.to_vec());
+        let head_log_sig = tracking.map(|t| t.proof.head.log_sig.to_vec());
         for attempt in 0..RECEIVE_ATTEMPTS {
             let received_at = first_received_at + Duration::milliseconds(attempt);
             let signature = sign(received_at)?;
             let mut transaction = client.transaction().await?;
+            if let Some(max) = ballot.max_received {
+                // One voter's receipts take turns, so two at once can't both pass
+                // the limit. A ballot sent again was answered above, uncounted.
+                transaction
+                    .execute(
+                        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                        &[&format!(
+                            "ballot-box-received:{}|{}|{}",
+                            ballot.election_event_id, ballot.election_id, ballot.voter_id
+                        )],
+                    )
+                    .await?;
+                if let Some(row) = transaction.query_opt(&by_hash, &hash_parameters).await? {
+                    transaction.rollback().await?;
+                    return answer_replay(&mut client, ballot, &row, &by_hash).await;
+                }
+                // Only ballots not cast count: revoting is never blocked.
+                let received: i64 = transaction
+                    .query_one(
+                        "SELECT count(*) FROM ballot_box_received \
+                         WHERE election_event_id = $1::text::uuid \
+                           AND election_id = $2::text::uuid AND voter_id = $3 \
+                           AND status IN ('received', 'audited')",
+                        &[&ballot.election_event_id, &ballot.election_id, &ballot.voter_id],
+                    )
+                    .await?
+                    .get(0);
+                if received >= i64::from(max) {
+                    transaction.rollback().await?;
+                    return Ok(ReceiveOutcome::TooManyReceived);
+                }
+            }
             if privacy {
                 let reserved = transaction
                     .query_opt(
@@ -314,7 +579,7 @@ impl PostgresStore {
                     transaction.rollback().await?;
                     // A simultaneous retry may have reserved this same receipt.
                     if let Some(row) = client.query_opt(&by_hash, &hash_parameters).await? {
-                        return already_received(ballot, &row);
+                        return answer_replay(&mut client, ballot, &row, &by_hash).await;
                     }
                     continue;
                 }
@@ -338,6 +603,15 @@ impl PostgresStore {
                         &ip,
                         &country,
                         &user_agent,
+                        &suite,
+                        &tracking_id,
+                        &commit,
+                        &head_size,
+                        &head_root,
+                        &head_time,
+                        &head_sig,
+                        &vrf_proof,
+                        &head_log_sig,
                     ],
                 )
                 .await
@@ -346,7 +620,11 @@ impl PostgresStore {
                 let mut stored = received_ballot(&row)?;
                 // The entry and the ballot commit together or not at all, but the
                 // queue never refuses the ballot: its insert is under a savepoint.
-                if let Some(queue) = ballot.vitrine {
+                if let Some(mut queue) = ballot.vitrine {
+                    if let Some(tracking) = tracking {
+                        queue.tracking_id = tracking.tracking_id;
+                        queue.received = Some(tracking.proof);
+                    }
                     stored.vitrine = match election_entry(
                         ballot.election_event_id,
                         ballot.election_id,
@@ -380,7 +658,7 @@ impl PostgresStore {
             // Either the voter's same ballot arrived on another request, or the
             // Ballot ID is taken in the election event.
             if let Some(row) = client.query_opt(&by_hash, &hash_parameters).await? {
-                return already_received(ballot, &row);
+                return answer_replay(&mut client, ballot, &row, &by_hash).await;
             }
         }
         Ok(ReceiveOutcome::NoFreeBallotId)
@@ -416,84 +694,32 @@ impl PostgresStore {
         ballot_id: &str,
         vitrine: Option<VitrineQueue>,
     ) -> Result<(AuditOutcome, Option<VitrineEntry>)> {
-        let audit = self
-            .audit_and_publish_received_ballot(
-                event, election, area, voter, ballot_id, vitrine, None,
-            )
-            .await?;
-        Ok((audit.outcome, audit.entry))
-    }
-
-    /// As `audit_received_ballot_with_vitrine`, and publishes the ballot's auditable
-    /// content, in the transaction that closes the choice, when it is given and is for
-    /// the stored ballot (`publish.ballot_hash`). A ballot audited before without its
-    /// content gets it now; published content never changes, and a cast ballot never
-    /// gets any.
-    #[allow(clippy::too_many_arguments)]
-    pub async fn audit_and_publish_received_ballot(
-        &self,
-        event: &str,
-        election: &str,
-        area: &str,
-        voter: &str,
-        ballot_id: &str,
-        vitrine: Option<VitrineQueue>,
-        publish: Option<PublishAudited<'_>>,
-    ) -> Result<Audit> {
         let audited_at = Utc::now();
-        let ballot_hash = publish.map(|p| p.ballot_hash);
-        let tracking_id = publish.map(|p| p.tracking_id);
-        let content = publish.map(|p| p.content);
         let mut client = self.client().await?;
         let mut transaction = client.transaction().await?;
         let row = transaction
             .query_opt(
                 "WITH selected AS (
-                SELECT id,status,audited_at,audited_content IS NOT NULL AS published
-                FROM ballot_box_received
+                SELECT id,status,audited_at FROM ballot_box_received
                 WHERE election_event_id=$1::text::uuid AND election_id=$2::text::uuid
                     AND area_id=$3::text::uuid AND voter_id=$4 AND ballot_id=$5 FOR UPDATE
              ), audited AS (
-                UPDATE ballot_box_received r SET status='audited',
-                    audited_at=CASE WHEN s.status='received' THEN $6 ELSE r.audited_at END,
-                    audited_content=CASE WHEN r.audited_content IS NULL AND r.ballot_hash=$7
-                        THEN $8 ELSE r.audited_content END,
-                    audited_tracking_id=CASE WHEN r.audited_content IS NULL AND r.ballot_hash=$7
-                        THEN $9 ELSE r.audited_tracking_id END
+                UPDATE ballot_box_received r SET status='audited', audited_at=$6
                 FROM selected s WHERE r.election_event_id=$1::text::uuid AND r.id=s.id
-                    AND (s.status='received'
-                        OR (s.status='audited' AND NOT s.published AND $8::text IS NOT NULL))
-                RETURNING s.status='received' AS just_audited,
-                    r.audited_content IS NOT NULL AS published
-             ) SELECT s.status, s.audited_at,
-                COALESCE((SELECT just_audited FROM audited), false),
-                COALESCE((SELECT published FROM audited), s.published)
+                    AND s.status='received'
+                RETURNING true AS just_audited
+             ) SELECT s.status, s.audited_at, COALESCE((SELECT just_audited FROM audited), false)
              FROM selected s",
-                &[
-                    &event,
-                    &election,
-                    &area,
-                    &voter,
-                    &ballot_id,
-                    &audited_at,
-                    &ballot_hash,
-                    &content,
-                    &tracking_id,
-                ],
+                &[&event, &election, &area, &voter, &ballot_id, &audited_at],
             )
             .await?;
         let Some(row) = row else {
             transaction.rollback().await?;
-            return Ok(Audit {
-                outcome: AuditOutcome::NotFound,
-                entry: None,
-                published: false,
-            });
+            return Ok((AuditOutcome::NotFound, None));
         };
         let status: String = row.get(0);
         let stored_audit: Option<DateTime<Utc>> = row.get(1);
         let just_audited: bool = row.get(2);
-        let published: bool = row.get(3);
         let outcome = match status.as_str() {
             "received" | "audited" => AuditOutcome::Audited,
             "cast" => AuditOutcome::AlreadyCast,
@@ -533,52 +759,103 @@ impl PostgresStore {
             _ => None,
         };
         transaction.commit().await?;
-        Ok(Audit {
-            outcome,
-            entry,
-            published: outcome == AuditOutcome::Audited && published,
-        })
+        Ok((outcome, entry))
     }
 
-    /// The published audited ballots of an election that the lookup names, at most
-    /// `limit`, by Tracking ID. Anyone may read them: never a cast ballot, nor anything
-    /// about the voter.
-    pub async fn published_audited_ballots(
+    /// The audited ballots of an election that a tokenless lookup names, at
+    /// most `limit`, by Tracking ID: what anyone may see of them. Never a cast
+    /// or received ballot, and only ballots with a Tracking ID v3.
+    pub async fn audited_public_parts(
         &self,
         election_event_id: &str,
         election_id: &str,
-        lookup: PublishedMatch<'_>,
+        lookup: AuditedMatch<'_>,
         limit: i64,
-    ) -> Result<Vec<PublishedAudited>> {
-        let (condition, value) = match lookup {
-            PublishedMatch::Tracking(start) => ("starts_with(audited_tracking_id, $3)", start),
-            PublishedMatch::BallotHash(hash) => ("ballot_hash = $3", hash),
-        };
+    ) -> Result<Vec<AuditedPublic>> {
+        let select = format!(
+            "SELECT ballot_hash, content, voter_signing_pk, area_id::text, \
+                    COALESCE(audited_at, received_at), suite, tracking_id, vrf_commit, \
+                    head_size, head_root, head_time, head_sig, vrf_proof, head_log_sig \
+             FROM ballot_box_received \
+             WHERE election_event_id = $1::text::uuid AND election_id = $2::text::uuid \
+               AND status = 'audited' AND tracking_id IS NOT NULL AND {} \
+             ORDER BY tracking_id LIMIT {}",
+            match lookup {
+                AuditedMatch::Tracking { .. } => "tracking_id BETWEEN $3 AND $4",
+                AuditedMatch::BallotHash(_) => "ballot_hash = $3",
+            },
+            "$5"
+        );
+        let client = self.client().await?;
+        let rows = match lookup {
+            AuditedMatch::Tracking { first, last } => {
+                client
+                    .query(
+                        &select,
+                        &[&election_event_id, &election_id, &first.as_slice(), &last.as_slice(), &limit],
+                    )
+                    .await
+            }
+            AuditedMatch::BallotHash(hash) => {
+                client
+                    .query(
+                        &select.replace("$5", "$4"),
+                        &[&election_event_id, &election_id, &hash, &limit],
+                    )
+                    .await
+            }
+        }
+        .context("Error looking up audited ballots")?;
+        rows.iter()
+            .map(|row| {
+                Ok(AuditedPublic {
+                    ballot_hash: row.try_get(0)?,
+                    content: row.try_get(1)?,
+                    voter_signing_pk: row.try_get(2)?,
+                    area_id: row.try_get(3)?,
+                    audited_at: row.try_get(4)?,
+                    tracking: stored_tracking(row, 5)?
+                        .context("An audited ballot has no Tracking ID")?,
+                })
+            })
+            .collect()
+    }
+
+    /// The stored Tracking IDs v3 of an event's cast ballots, by ballot hash
+    /// (the `ballot_id` of a stored ballot): the received ballot's, or the
+    /// ballot's own when it was cast with no receipt. Ballots from before v3
+    /// have none.
+    pub async fn stored_tracking_ids(
+        &self,
+        election_event_id: &str,
+        ballot_hashes: &[String],
+    ) -> Result<HashMap<String, Hash>> {
+        if ballot_hashes.is_empty() {
+            return Ok(HashMap::new());
+        }
         let rows = self
             .client()
             .await?
             .query(
-                &format!(
-                    "SELECT audited_tracking_id, audited_content, COALESCE(audited_at, received_at)
-                     FROM ballot_box_received
-                     WHERE election_event_id = $1::text::uuid AND election_id = $2::text::uuid
-                       AND status = 'audited' AND audited_content IS NOT NULL
-                       AND audited_tracking_id IS NOT NULL AND {condition}
-                     ORDER BY audited_tracking_id LIMIT $4"
-                ),
-                &[&election_event_id, &election_id, &value, &limit],
+                "SELECT b.ballot_id, COALESCE( \
+                    (SELECT r.tracking_id FROM ballot_box_received r \
+                     WHERE r.election_event_id = b.election_event_id \
+                       AND r.election_id = b.election_id AND r.ballot_hash = b.ballot_id \
+                       AND r.status = 'cast' AND r.tracking_id IS NOT NULL LIMIT 1), \
+                    b.tracking_id) \
+                 FROM ballot_box_ballot b \
+                 WHERE b.election_event_id = $1::text::uuid AND b.ballot_id = ANY($2)",
+                &[&election_event_id, &ballot_hashes],
             )
             .await
-            .context("Error looking up published audited ballots")?;
-        rows.iter()
-            .map(|row| {
-                Ok(PublishedAudited {
-                    tracking_id: row.try_get(0)?,
-                    content: row.try_get(1)?,
-                    audited_at: row.try_get(2)?,
-                })
-            })
-            .collect()
+            .context("Error reading the ballots' Tracking IDs")?;
+        let mut ids = HashMap::new();
+        for row in &rows {
+            if let Some(id) = fixed::<32>(row, 1)? {
+                ids.insert(row.try_get(0)?, id);
+            }
+        }
+        Ok(ids)
     }
 
     /// The voter's received ballot with this ballot hash in an election.

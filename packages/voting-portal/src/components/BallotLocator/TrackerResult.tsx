@@ -584,6 +584,8 @@ export interface ITrackerResultProps {
     /** The audit of the record, when it holds an audited ballot. */
     audit?: TAudit
     tracked: ITrackerReceipt
+    /** The short ID's length, 8 or 12 (Tracking ID v3). */
+    shortLen?: 8 | 12
     /** The event's policy, when the receipt has none to give. */
     policy?: Policy
     verifierUrl: string
@@ -600,11 +602,7 @@ interface IKindTag {
  * and how the audit went. */
 const kindTagOf = (audit: TAudit | undefined): IKindTag => {
     switch (audit?.outcome) {
-        case EAuditOutcome.VERIFIED:
-            return {labelKey: "vitrine.status.tag.auditable", tone: EStatusTone.SUCCESS}
-        case EAuditOutcome.MISMATCH:
-            return {labelKey: "ballotLocator.result.tag.auditFailed", tone: EStatusTone.DANGER}
-        case EAuditOutcome.NOT_VERIFIABLE:
+        case EAuditOutcome.ON_DEVICE:
             return {labelKey: "vitrine.status.tag.auditable", tone: EStatusTone.NEUTRAL}
         default:
             return {labelKey: "vitrine.status.tag.cast", tone: EStatusTone.SUCCESS}
@@ -617,6 +615,7 @@ export const TrackerResult: React.FC<ITrackerResultProps> = ({
     content,
     audit,
     tracked,
+    shortLen,
     policy: eventPolicy,
     verifierUrl,
     language,
@@ -706,7 +705,7 @@ export const TrackerResult: React.FC<ITrackerResultProps> = ({
                             [PHONE]: {font: `700 24px/30px ${MONO}`},
                         }}
                     >
-                        {shortBallotId(ballotId)}
+                        {shortBallotId(ballotId, shortLen)}
                     </Box>
                     <Box
                         className="tracker-tags"

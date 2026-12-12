@@ -5,12 +5,14 @@ import {useApolloClient, useMutation} from "@apollo/client/react"
 import {useStore} from "react-redux"
 import type {RootState} from "../store/store"
 import type {AuditBallotMutation} from "../gql/graphql"
-import {AUDIT_BALLOT, EAuditPublication} from "../queries/AuditBallot"
+import {AUDIT_BALLOT} from "../queries/AuditBallot"
 import {provideBallotService} from "../services/BallotService"
 import {useAppDispatch, useAppSelector} from "../store/hooks"
 import {
     EBallotAuditStatus,
+    IAuditedTracking,
     markBallotAudited,
+    selectAuditedTracking,
     selectBallotAuditStatus,
     selectBallotForAudit,
 } from "../store/auditableBallots/auditableBallotsSlice"
@@ -22,26 +24,20 @@ import {clearSessionStorageBallotData} from "../store/castVotes/sessionBallotDat
 import {clearBallotSent} from "../store/receivedBallots/sentBallotMarker"
 import {EStageCheck, IReceiptView, runCastReceipt} from "../services/vitrine/castReceipt"
 import type {ITransparency} from "../services/vitrine/presentation"
-import {trackingDigestHex, trackingIdOf} from "../services/vitrine/trackingId"
+import {
+    receivedShortLen,
+    receivedTrackingDigest,
+    receivedTrackingIdOf,
+} from "../services/vitrine/trackingId"
 import {ETransparencyMode} from "../services/vitrine/types"
 import {voterContextFor} from "../services/vitrine/voterContext"
 import {voterForward} from "../services/vitrine/forward"
 
-/** Where the audited ballot's secret is, for anyone to decode it on a hub. */
-export enum EAuditPublishState {
-    PUBLISHING = "publishing",
-    PUBLISHED = "published",
-    /** The ballot stays audited and uncounted; publishing can be tried again. */
-    FAILED = "failed",
-}
+export type {IAuditedTracking}
 
-interface IPendingPublication {
-    ballotId: string
-    auditableBallot: string
-}
-
-/** Reveal audit data only after the ballot box can no longer accept its cast,
- * then, with transparency on, publish the auditable ballot for the hubs. */
+/** Audits the ballot: the ballot box takes it out of the count, and with
+ * transparency on the log's `audited` entry checks. Nothing opened leaves the
+ * device: a second device opens it from the audit screen's QR code. */
 export const useAuditBallot = (
     electionId: string,
     serverReceiptRequired: boolean,
@@ -61,39 +57,12 @@ export const useAuditBallot = (
     const [error, setError] = useState(false)
     const [loading, setLoading] = useState(false)
     const attempted = useRef<string | undefined>(undefined)
-    const [publication, setPublication] = useState<EAuditPublishState>()
-    // Kept once the received ballot is dropped, so that publishing can be tried again.
-    const toPublish = useRef<IPendingPublication | undefined>(undefined)
-    const publish = useCallback(async () => {
-        const pending = toPublish.current
-        if (!pending) return
-        setPublication(EAuditPublishState.PUBLISHING)
-        try {
-            const result = await auditBallot({
-                variables: {
-                    electionId,
-                    ballotId: pending.ballotId,
-                    auditableBallot: pending.auditableBallot,
-                },
-            })
-            const answer = result.data?.audit_ballot
-            setPublication(
-                !result.error &&
-                    answer?.ballot_id === pending.ballotId &&
-                    answer.status === "audited" &&
-                    answer.publication === EAuditPublication.PUBLISHED
-                    ? EAuditPublishState.PUBLISHED
-                    : EAuditPublishState.FAILED
-            )
-        } catch {
-            setPublication(EAuditPublishState.FAILED)
-        }
-    }, [auditBallot, electionId])
+    const tracking = useAppSelector(selectAuditedTracking(electionId))
     const audit = useCallback(async () => {
         if (!ballot || status === EBallotAuditStatus.AUDITED) return
         setError(false)
         setLoading(true)
-        let audited = false
+        let auditedTracking: IAuditedTracking | undefined
         try {
             if (serverReceiptRequired) {
                 if (!received || received.ballot_hash !== ballot.ballot_hash)
@@ -108,11 +77,19 @@ export const useAuditBallot = (
                     answer.status !== "audited"
                 )
                     throw new Error("The ballot box did not confirm the audit")
+                const trackingId = receivedTrackingIdOf(received)
+                const digest = await receivedTrackingDigest(received)
+                if (trackingId && digest) {
+                    auditedTracking = {
+                        trackingId,
+                        shortLen: receivedShortLen(received),
+                        digest,
+                    }
+                }
                 // With transparency on, the audit counts when the log's receipt
                 // (or an acceptable promise) for the `audited` entry checks.
                 if (transparency && transparency.mode !== ETransparencyMode.DISABLED) {
-                    const trackingId = trackingIdOf(received.ballot_hash, received.voter_signing_pk)
-                    const digest = trackingId && (await trackingDigestHex(trackingId))
+                    const digest = auditedTracking?.digest
                     if (!digest) throw new Error("The Tracking ID cannot be computed")
                     const eventId = received.election_event_id
                     const controller = new AbortController()
@@ -142,22 +119,14 @@ export const useAuditBallot = (
                 ballot.ballot_hash
             ) {
                 if (serverReceiptRequired && received) setReceivedAt(received.received_at)
-                // The plaintext leaves the device only now that the ballot can't be cast.
-                if (
-                    serverReceiptRequired &&
-                    received &&
-                    transparency &&
-                    transparency.mode !== ETransparencyMode.DISABLED
-                ) {
-                    toPublish.current = {
-                        ballotId: received.ballot_id,
-                        auditableBallot: JSON.stringify(ballot),
-                    }
-                    setPublication(EAuditPublishState.PUBLISHING)
-                    audited = true
-                }
                 provideBallotService().forgetVoterSigningKey(electionId)
-                dispatch(markBallotAudited({electionId, ballotHash: ballot.ballot_hash}))
+                dispatch(
+                    markBallotAudited({
+                        electionId,
+                        ballotHash: ballot.ballot_hash,
+                        ...(auditedTracking ? {tracking: auditedTracking} : {}),
+                    })
+                )
                 dispatch(clearReceivedBallot(electionId))
                 clearBallotSent(electionId)
                 clearSessionStorageBallotData()
@@ -167,14 +136,12 @@ export const useAuditBallot = (
         } finally {
             setLoading(false)
         }
-        if (audited) await publish()
     }, [
         auditBallot,
         ballot,
         client,
         dispatch,
         electionId,
-        publish,
         received,
         serverReceiptRequired,
         status,
@@ -193,8 +160,7 @@ export const useAuditBallot = (
         loading,
         error,
         retry: audit,
-        publication,
-        retryPublish: publish,
+        tracking,
         view,
         receivedAt,
     }

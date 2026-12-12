@@ -193,7 +193,12 @@ jest.mock("../hooks/useReceiveBallot", () => ({
 }))
 jest.mock("../hooks/useCastReceivedBallot", () => ({
     signReceivedCast: (...args: unknown[]) => mockSignReceivedCast(...args),
-    receivedBallotTrackingId: (received: {ballot_id: string}) => received.ballot_id,
+    receivedConfirmationCode: (received: unknown) =>
+        jest
+            .requireActual<
+                typeof import("../hooks/useCastReceivedBallot")
+            >("../hooks/useCastReceivedBallot")
+            .receivedConfirmationCode(received as never),
     useCastReceivedBallot: () => mockCastReceivedBallot,
 }))
 jest.mock("../hooks/root-back-link", () => ({
@@ -876,11 +881,14 @@ describe("pending cast", () => {
 })
 
 describe("ballot received by the ballot box at review", () => {
+    // The ballot box's receipt key, which the voter never reads, and the
+    // Tracking ID review showed (v1 here: a policy without a VRF key).
     const RECEIVED_BALLOT_ID = "FTBE-MHRX"
+    const TRACKING_ID = "DWJY-KC3J-2K0Y-XC4F-C4DY-M7MD-GCHJ-CNY0-KT3H-PN74-YCXH-5RDM-FE90"
     const received = (): IReceiveBallotState => ({
         status: EReceiveBallotStatus.RECEIVED,
         ballotId: RECEIVED_BALLOT_ID,
-        trackingId: RECEIVED_BALLOT_ID,
+        trackingId: TRACKING_ID,
     })
     const receivedBallot = {
         tenant_id: "tenant-1",
@@ -893,6 +901,7 @@ describe("ballot received by the ballot box at review", () => {
         key_id: "fd110d301d2f077d",
         received_signature: "ballot-box-signature",
         ballot_id: RECEIVED_BALLOT_ID,
+        legacyTrackingId: TRACKING_ID,
     }
     const ballotBoxKey = {key_id: "fd110d301d2f077d", public_key: "ballot-box-key"}
     const receivedCast = {receivedBallot, ballotBoxKey, castSignature: "cast-signature"}
@@ -933,7 +942,7 @@ describe("ballot received by the ballot box at review", () => {
         const expiry = String(Date.now() + 60_000)
         sessionStorage.setItem(BALLOT_DATA_KEY, serialized)
         sessionStorage.setItem(BALLOT_DATA_EXPIRATION_KEY, expiry)
-        let fail!: (value: boolean) => void
+        let fail!: (value: {ok: boolean; vitrine: null}) => void
         mockCastReceivedBallot.mockImplementationOnce(
             () =>
                 new Promise<{ok: boolean; vitrine: null}>((resolve) => {
@@ -943,7 +952,7 @@ describe("ballot received by the ballot box at review", () => {
         renderRoute(<ReviewScreen />, "review")
         expect(mockCastReceivedBallot).toHaveBeenCalledTimes(1)
         expect(sessionStorage.getItem(BALLOT_DATA_KEY)).toBe(serialized)
-        await act(async () => fail(false))
+        await act(async () => fail({ok: false, vitrine: null}))
         expect(sessionStorage.getItem(BALLOT_DATA_KEY)).toBe(serialized)
         expect(routeAction).not.toHaveBeenCalled()
         await userEvent.setup().click(screen.getByRole("button", {name: "ballotPrivacy.retry"}))
@@ -1061,7 +1070,7 @@ describe("ballot received by the ballot box at review", () => {
                     screen.getByRole("link", {name: "reviewScreen.castRecovery.checkBallot"})
                 ).toHaveAttribute(
                     "href",
-                    `/tenant/tenant-1/event/event-1/election/election-1/ballot-locator/${RECEIVED_BALLOT_ID}?preview=true`
+                    `/tenant/tenant-1/event/event-1/election/election-1/ballot-locator/${TRACKING_ID}?preview=true`
                 )
             }
         }
@@ -1074,13 +1083,13 @@ describe("ballot received by the ballot box at review", () => {
         const check = await screen.findByRole("link", {
             name: "reviewScreen.castRecovery.checkBallot",
         })
-        expect(check).toHaveAttribute("href", expect.stringContaining(RECEIVED_BALLOT_ID))
+        expect(check).toHaveAttribute("href", expect.stringContaining(TRACKING_ID))
         expect(sessionStorage.getItem(BALLOT_DATA_KEY)).toBeNull()
         first.unmount()
         renderRoute(<ReviewScreen />, "review")
         expect(
             await screen.findByRole("link", {name: "reviewScreen.castRecovery.checkBallot"})
-        ).toHaveAttribute("href", expect.stringContaining(RECEIVED_BALLOT_ID))
+        ).toHaveAttribute("href", expect.stringContaining(TRACKING_ID))
         expect(mockCastReceivedBallot).not.toHaveBeenCalled()
         expect(mockInsertCastVote).not.toHaveBeenCalled()
         await userEvent.setup().click(screen.getByRole("button", {name: "reviewScreen.backButton"}))
@@ -1106,7 +1115,7 @@ describe("ballot received by the ballot box at review", () => {
             mockIsGoldUser = true
             renderRoute(<ReviewScreen />, "review")
             const generic = await screen.findByRole("link", {name: "ballotLocator.locate"})
-            expect(generic).toHaveAttribute("href", expect.not.stringContaining(RECEIVED_BALLOT_ID))
+            expect(generic).toHaveAttribute("href", expect.not.stringContaining(TRACKING_ID))
             expect(sessionStorage.getItem(BALLOT_LOCATOR_KEY)).toBeNull()
             expect(mockCastReceivedBallot).not.toHaveBeenCalled()
         }
@@ -1192,7 +1201,7 @@ describe("ballot received by the ballot box at review", () => {
 
         // The mocked translation shows the first eight characters.
         expect(container.querySelector(".hash-text")).toHaveTextContent(
-            `Tracking ID: ${RECEIVED_BALLOT_ID.slice(0, 8)}`
+            `Tracking ID: ${TRACKING_ID.slice(0, 8)}`
         )
         expect(container.querySelector(".hash-text")).not.toHaveTextContent(BALLOT_ID.slice(0, 8))
         const cast = screen.getByRole("button", {name: "reviewScreen.castBallotButton"})
@@ -1360,7 +1369,8 @@ describe("ballot received by the ballot box at review", () => {
                 setConfirmationScreenData({
                     electionId: "election-1",
                     confirmationScreenData: {
-                        ballotId: RECEIVED_BALLOT_ID,
+                        ballotId: TRACKING_ID,
+                        shortLen: 8,
                         isDemo: false,
                         auditButtonCfg: EVotingPortalAuditButtonCfg.SHOW,
                     },
@@ -1382,13 +1392,34 @@ describe("ballot received by the ballot box at review", () => {
         mockState = {...mockState, receivedBallots: {"election-1": receivedBallot}}
         renderRoute(<ConfirmationScreen />, "confirmation")
 
-        expect(screen.getByText(RECEIVED_BALLOT_ID)).toBeInTheDocument()
+        expect(screen.getByText(TRACKING_ID)).toBeInTheDocument()
         expect(screen.queryByText(BALLOT_ID)).toBeNull()
         for (const link of screen.getAllByTestId("ballot-id")) {
             expect(link).toHaveAttribute(
                 "href",
-                `${window.location.origin}${ELECTION_PATH}/ballot-locator/${RECEIVED_BALLOT_ID}`
+                `${window.location.origin}${ELECTION_PATH}/ballot-locator/${TRACKING_ID}`
             )
+        }
+    })
+
+    it("confirms with no code, never the receipt key, when review had no code", () => {
+        mockState = {
+            ...mockState,
+            receivedBallots: {
+                "election-1": {
+                    ...receivedBallot,
+                    legacyTrackingId: undefined,
+                    trackingProblem: "proof",
+                },
+            },
+        }
+        renderRoute(<ConfirmationScreen />, "confirmation")
+
+        expect(screen.getByText("vitrine.ballotId.none")).toBeInTheDocument()
+        expect(screen.queryByText(RECEIVED_BALLOT_ID)).toBeNull()
+        expect(screen.queryByText(BALLOT_ID)).toBeNull()
+        for (const link of screen.queryAllByTestId("ballot-id")) {
+            expect(link).not.toHaveAttribute("href")
         }
     })
 
@@ -1400,7 +1431,7 @@ describe("ballot received by the ballot box at review", () => {
         renderRoute(<ConfirmationScreen />, "confirmation")
 
         expect(screen.getByText(BALLOT_ID)).toBeInTheDocument()
-        expect(screen.queryByText(RECEIVED_BALLOT_ID)).toBeNull()
+        expect(screen.queryByText(TRACKING_ID)).toBeNull()
     })
 })
 

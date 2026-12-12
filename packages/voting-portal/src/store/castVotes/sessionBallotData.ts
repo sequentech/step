@@ -70,7 +70,8 @@ export const readSessionBallotLocator = (
             !!owner.userId &&
             saved.electionId === electionId &&
             typeof saved.ballotId === "string" &&
-            /^(?:[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}|[a-f0-9]{64}|[a-f0-9]{128})$/.test(
+            // A short ID, a whole Tracking ID (13 groups) or a ballot hash.
+            /^(?:[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}|(?:[0-9A-HJKMNP-TV-Z]{4}-){12}[0-9A-HJKMNP-TV-Z]{4}|[a-f0-9]{64}|[a-f0-9]{128})$/.test(
                 saved.ballotId
             )
         )

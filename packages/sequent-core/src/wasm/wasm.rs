@@ -1740,3 +1740,273 @@ pub fn verify_ballot_log_proof_js(
     .map_err(|_| "Cannot serialize ballot-log verification".to_string())
     .into_json()
 }
+
+// ---------------------------------------------------------------------------
+// v43: audit seed (one seed derives every ciphertext's randomness) and the
+// second-device opening of an audited ballot's public part.
+// ---------------------------------------------------------------------------
+
+fn parse_seed_js(seed: JsValue) -> Result<[u8; 32], JsValue> {
+    let seed: String = serde_wasm_bindgen::from_value(seed)
+        .map_err(|err| format!("Error deserializing the seed: {err}"))
+        .into_json()?;
+    hex::decode(seed.trim())
+        .map_err(|err| format!("The seed is not hex: {err}"))
+        .and_then(|bytes| {
+            <[u8; 32]>::try_from(bytes)
+                .map_err(|_| "A seed has 32 bytes".to_string())
+        })
+        .into_json()
+}
+
+/// A JSON value given either as text or as an object.
+fn parse_json_js(value: JsValue, what: &str) -> Result<Value, JsValue> {
+    let value: Value = serde_wasm_bindgen::from_value(value)
+        .map_err(|err| format!("Error parsing {what}: {err}"))
+        .into_json()?;
+    match value {
+        Value::String(text) => serde_json::from_str(&text)
+            .map_err(|err| format!("Error parsing {what}: {err}"))
+            .into_json(),
+        value => Ok(value),
+    }
+}
+
+fn to_json_js<T: Serialize>(value: &T, what: &str) -> Result<JsValue, JsValue> {
+    let serializer = Serializer::json_compatible();
+    value
+        .serialize(&serializer)
+        .map_err(|err| format!("Error converting {what} to json {err:?}"))
+        .into_json()
+}
+
+/// What opening an audited ballot with its seed gives: the ballot's hash, the
+/// auditable ballot rebuilt from the seed and the decoded choices.
+#[derive(Serialize)]
+struct OpenedBallot<A: Serialize> {
+    ballot_hash: String,
+    auditable_ballot: A,
+    decoded_contests: Vec<DecodedVoteContest>,
+}
+
+// As encrypt_decoded_contest_js; the ciphertext at index i (contest order of
+// the hashable ballot) takes the randomness the 32-byte hex seed derives for i
+#[allow(clippy::all)]
+#[wasm_bindgen]
+pub fn encrypt_decoded_contest_with_seed_js(
+    decoded_contests_json: JsValue,
+    election_json: JsValue,
+    seed_hex: JsValue,
+) -> Result<JsValue, JsValue> {
+    let decoded_contests: Vec<DecodedVoteContest> = deserialize_value(
+        parse_json_js(decoded_contests_json, "decoded contests")?,
+    )
+    .map_err(|err| format!("Error parsing decoded contests: {}", err))
+    .into_json()?;
+    let election: BallotStyle =
+        deserialize_value(parse_json_js(election_json, "election")?)
+            .map_err(|err| format!("Error parsing election: {}", err))
+            .into_json()?;
+    let seed = parse_seed_js(seed_hex)?;
+    let auditable_ballot = encrypt_decoded_contest_with_seed(
+        &RistrettoCtx,
+        &decoded_contests,
+        &election,
+        Some(&seed),
+    )
+    .map_err(|err| format!("Error encrypting decoded contests {:?}", err))
+    .into_json()?;
+    to_json_js(&auditable_ballot, "auditable ballot")
+}
+
+// As encrypt_decoded_multi_contest_js; the ballot's one ciphertext takes the
+// randomness the seed derives for index 0
+#[allow(clippy::all)]
+#[wasm_bindgen]
+pub fn encrypt_decoded_multi_contest_with_seed_js(
+    decoded_multi_contests_json: JsValue,
+    election_json: JsValue,
+    seed_hex: JsValue,
+) -> Result<JsValue, JsValue> {
+    let decoded_contests: Vec<DecodedVoteContest> = deserialize_value(
+        parse_json_js(decoded_multi_contests_json, "decoded contests")?,
+    )
+    .map_err(|err| format!("Error parsing decoded contests: {}", err))
+    .into_json()?;
+    let election: BallotStyle =
+        deserialize_value(parse_json_js(election_json, "election")?)
+            .map_err(|err| format!("Error parsing election: {}", err))
+            .into_json()?;
+    let seed = parse_seed_js(seed_hex)?;
+    let auditable_ballot = encrypt_decoded_multi_contest_with_seed(
+        &RistrettoCtx,
+        &decoded_contests,
+        &election,
+        Some(&seed),
+    )
+    .map_err(|err| format!("Error encrypting decoded contests {:?}", err))
+    .into_json()?;
+    to_json_js(&auditable_ballot, "auditable multi ballot")
+}
+
+fn hashable_ballot_js(value: JsValue) -> Result<HashableBallot, JsValue> {
+    let signed: SignedHashableBallot =
+        deserialize_value(parse_json_js(value, "hashable ballot")?)
+            .map_err(|err| format!("Error parsing hashable ballot: {err}"))
+            .into_json()?;
+    HashableBallot::try_from(&signed)
+        .map_err(|err| format!("Error reading hashable ballot: {err:?}"))
+        .into_json()
+}
+
+fn hashable_multi_ballot_js(
+    value: JsValue,
+) -> Result<HashableMultiBallot, JsValue> {
+    let signed: SignedHashableMultiBallot =
+        deserialize_value(parse_json_js(value, "hashable multi ballot")?)
+            .map_err(|err| {
+                format!("Error parsing hashable multi ballot: {err}")
+            })
+            .into_json()?;
+    HashableMultiBallot::try_from(&signed)
+        .map_err(|err| format!("Error reading hashable multi ballot: {err:?}"))
+        .into_json()
+}
+
+// Opens an audited single-contest ballot's public part (the hashable ballot as
+// signed, signature removed, text or object) with the ballot style and the
+// audit seed, with no secret key. Returns { ballot_hash, auditable_ballot,
+// decoded_contests }; error when the seed doesn't open every ciphertext
+#[allow(clippy::all)]
+#[wasm_bindgen]
+pub fn open_hashable_ballot_with_seed_js(
+    hashable_ballot_json: JsValue,
+    ballot_style_json: JsValue,
+    seed_hex: JsValue,
+) -> Result<JsValue, JsValue> {
+    let hashable = hashable_ballot_js(hashable_ballot_json)?;
+    let style: BallotStyle =
+        deserialize_value(parse_json_js(ballot_style_json, "ballot style")?)
+            .map_err(|err| format!("Error parsing ballot style: {err}"))
+            .into_json()?;
+    let seed = parse_seed_js(seed_hex)?;
+    let opened = open_hashable_ballot_with_seed(&hashable, &style, &seed)
+        .map_err(|err| format!("The seed does not open this ballot: {err:?}"))
+        .into_json()?;
+    let decoded_contests = map_to_decoded_contest(&opened).into_json()?;
+    to_json_js(
+        &OpenedBallot {
+            ballot_hash: opened.ballot_hash.clone(),
+            auditable_ballot: opened,
+            decoded_contests,
+        },
+        "opened ballot",
+    )
+}
+
+// As open_hashable_ballot_with_seed_js, for a multi-contest ballot
+#[allow(clippy::all)]
+#[wasm_bindgen]
+pub fn open_hashable_multi_ballot_with_seed_js(
+    hashable_ballot_json: JsValue,
+    ballot_style_json: JsValue,
+    seed_hex: JsValue,
+) -> Result<JsValue, JsValue> {
+    let hashable = hashable_multi_ballot_js(hashable_ballot_json)?;
+    let style: BallotStyle =
+        deserialize_value(parse_json_js(ballot_style_json, "ballot style")?)
+            .map_err(|err| format!("Error parsing ballot style: {err}"))
+            .into_json()?;
+    let seed = parse_seed_js(seed_hex)?;
+    let opened = open_hashable_multi_ballot_with_seed(&hashable, &style, &seed)
+        .map_err(|err| format!("The seed does not open this ballot: {err:?}"))
+        .into_json()?;
+    let decoded_contests = map_to_decoded_multi_contest(&opened).into_json()?;
+    to_json_js(
+        &OpenedBallot {
+            ballot_hash: opened.ballot_hash.clone(),
+            auditable_ballot: opened,
+            decoded_contests,
+        },
+        "opened multi ballot",
+    )
+}
+
+// The hash (hex) of a single-contest hashable ballot, given as signed (the
+// signature may be absent), as text or object
+#[wasm_bindgen]
+pub fn hash_hashable_ballot_js(
+    hashable_ballot_json: JsValue,
+) -> Result<JsValue, JsValue> {
+    let hashable = hashable_ballot_js(hashable_ballot_json)?;
+    let hash = hash_ballot(&hashable)
+        .map_err(|err| format!("Error hashing ballot: {err:?}"))
+        .into_json()?;
+    to_json_js(&hash, "ballot hash")
+}
+
+// As hash_hashable_ballot_js, for a multi-contest ballot
+#[wasm_bindgen]
+pub fn hash_hashable_multi_ballot_js(
+    hashable_ballot_json: JsValue,
+) -> Result<JsValue, JsValue> {
+    let hashable = hashable_multi_ballot_js(hashable_ballot_json)?;
+    let hash = hash_multi_ballot(&hashable)
+        .map_err(|err| format!("Error hashing ballot: {err:?}"))
+        .into_json()?;
+    to_json_js(&hash, "ballot hash")
+}
+
+// c of Tracking ID v3 (hex), suite 1: from the event and election ids, the
+// ballot hash (hex), the voter's base64 key (or null), head0's size (decimal
+// string) and root (hex). The portal uses @vitrine/verify; this is for tests
+// and the ballot verifier
+#[wasm_bindgen]
+pub fn commit_v3_js(
+    election_event_id: JsValue,
+    election_id: JsValue,
+    ballot_hash: JsValue,
+    voter_signing_pk: JsValue,
+    head_size: JsValue,
+    head_root: JsValue,
+) -> Result<JsValue, JsValue> {
+    let text = |value: JsValue, what: &str| -> Result<String, JsValue> {
+        serde_wasm_bindgen::from_value(value)
+            .map_err(|err| format!("Error deserializing {what}: {err}"))
+            .into_json()
+    };
+    let event = text(election_event_id, "election_event_id")?;
+    let election = text(election_id, "election_id")?;
+    let hash = text(ballot_hash, "ballot_hash")?;
+    let voter: Option<String> = serde_wasm_bindgen::from_value(voter_signing_pk)
+        .map_err(|err| format!("Error deserializing voter key: {err}"))
+        .into_json()?;
+    let size: u64 = text(head_size, "head_size")?
+        .parse()
+        .map_err(|err| format!("head_size: {err}"))
+        .into_json()?;
+    let root: [u8; 32] = hex::decode(text(head_root, "head_root")?)
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| "head_root has 32 hex bytes".to_string())
+        .into_json()?;
+    let digest = crate::vrf::suite1_digest(&hash)
+        .map_err(|err| err.to_string())
+        .into_json()?;
+    let voter_key =
+        crate::ballot_receipt::voter_key_der(voter.as_deref())
+            .map_err(|err| err.to_string())
+            .into_json()?;
+    let c = crate::vrf::commit_v3(&crate::vrf::CommitInput {
+        event_id: &event,
+        election_id: &election,
+        suite: crate::vrf::SUITE_1,
+        digest: &digest,
+        voter_key: &voter_key,
+        head_size: size,
+        head_root: &root,
+    })
+    .map_err(|err| err.to_string())
+    .into_json()?;
+    to_json_js(&hex::encode(c), "commit")
+}

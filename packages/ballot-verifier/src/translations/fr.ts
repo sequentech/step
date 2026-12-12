@@ -133,7 +133,8 @@ const frenchTranslation: TranslationType = {
                     "Les reçus sont vérifiés avec la politique de confiance publiée par l'autorité électorale. Indiquez-la ici, par son texte ou son adresse https, telle qu'elle figure dans l'avis officiel de l'élection.",
                 fromLink:
                     "Le lien du reçu indique où se trouve sa politique de confiance. Avant de l'épingler sur cet appareil, comparez les quatre premiers groupes de son ID de politique avec l'avis officiel de l'élection.",
-                compareGroups: "Comparez les quatre premiers groupes, en gras, avec l'avis. Les outils comparent les 13.",
+                compareGroups:
+                    "Comparez les quatre premiers groupes, en gras, avec l'avis. Les outils comparent les 13.",
                 inputLabel: "Politique de confiance ou son adresse",
                 inputPlaceholder: "Collez la politique ou son adresse https",
                 load: "Charger la politique",
@@ -356,16 +357,16 @@ const frenchTranslation: TranslationType = {
                     failed: "La preuve du registre pour cet audit n’est pas valide.",
                 },
                 secret: {
-                    title: "Le secret correspond au bulletin",
-                    text: "Le chiffrer à nouveau avec lui donne le même bulletin, octet par octet.",
+                    title: "Le code correspond au bulletin",
+                    text: "La réponse signée de l’urne nomme ce bulletin, et son ID est celui de votre code.",
                     waiting: "Vérifié une fois le registre vérifié.",
-                    failed: "Le chiffrer à nouveau avec lui ne donne pas ce bulletin.",
+                    failed: "Votre code nomme un autre bulletin que celui-ci.",
                 },
                 decoded: {
-                    title: "Décodé",
-                    text: "Les choix à gauche, d’après le modèle de bulletin publié de l’élection.",
-                    waiting: "Seulement si le secret correspond.",
-                    failed: "Il n’a pas pu être décodé.",
+                    title: "Ouvert avec votre code",
+                    text: "Le secret de votre code a ouvert chaque choix chiffré. Ils sont à gauche.",
+                    waiting: "Seulement une fois le code vérifié.",
+                    failed: "Le secret de votre code n’ouvre pas ce bulletin.",
                 },
             },
             note: {
@@ -375,32 +376,32 @@ const frenchTranslation: TranslationType = {
             },
             states: {
                 "bad-link": {
-                    title: "Ce lien est incomplet",
-                    text: "Il lui faut l’identifiant de suivi complet du bulletin et l’identifiant de politique de l’élection. Ouvrez-le à nouveau depuis le site de vote.",
+                    title: "Ce n’est pas un code d’audit",
+                    text: "Scannez à nouveau le code de votre écran de vote, ou ouvrez le fichier que vous en avez enregistré.",
                 },
                 "no-policy": {
                     title: "La politique de l’élection est introuvable",
-                    text: "Cette page ne vérifie un bulletin qu’avec la politique indiquée par le lien, et n’a pas pu l’obtenir de l’élection. Réessayez plus tard.",
+                    text: "Cette page ne vérifie un bulletin qu’avec la politique que nomme votre code, et n’a pas pu l’obtenir de l’élection. Réessayez plus tard.",
                 },
                 "other-election": {
-                    title: "Ce lien concerne une autre élection",
-                    text: "La politique indiquée par le lien ne couvre pas cette élection : le bulletin ne peut donc pas être vérifié avec elle.",
+                    title: "Ce code concerne une autre élection",
+                    text: "La politique que nomme votre code ne couvre pas cette élection, le bulletin ne peut donc pas être vérifié avec elle.",
                 },
                 "not-found": {
                     title: "Aucun bulletin avec cet identifiant de suivi",
-                    text: "Le registre public de l’élection ne contient aucun bulletin avec cet identifiant de suivi. Vérifiez que le lien est complet, ou réessayez dans une minute.",
+                    text: "Le registre public de l’élection n’a aucun bulletin avec ce Tracking ID. Vérifiez que vous avez scanné tout le code, ou réessayez dans une minute.",
                 },
                 "cast": {
                     title: "Ce bulletin a été déposé, pas audité",
-                    text: "Seul un bulletin audité peut être décodé. Un bulletin déposé reste chiffré : personne ne voit comment il a été voté, ni ici ni ailleurs.",
+                    text: "Seul un bulletin audité peut être ouvert. Un bulletin déposé reste chiffré, personne ne voit donc comment il a été voté, ni ici ni ailleurs.",
                 },
                 "pending": {
                     title: "Ce bulletin n’est pas encore audité",
                     text: "Le registre public contient ce bulletin, mais pas encore son audit. Réessayez dans une minute.",
                 },
                 "no-content": {
-                    title: "Le bulletin audité n’est pas encore publié",
-                    text: "Le registre public contient l’audit de ce bulletin, mais pas le bulletin et son secret : il ne peut donc pas encore être décodé ici. Réessayez plus tard.",
+                    title: "Le bulletin audité n’est pas encore disponible",
+                    text: "Le registre public a l’audit de ce bulletin, mais pas encore le bulletin chiffré, il ne peut donc pas être ouvert ici. Réessayez plus tard.",
                 },
                 "unavailable": {
                     title: "Le bulletin n’a pas pu être vérifié",
@@ -412,17 +413,25 @@ const frenchTranslation: TranslationType = {
                 },
                 "mismatch": {
                     title: "Échec de l’audit",
-                    text: "Le bulletin du registre public n’est pas celui que désigne son identifiant de suivi, ou le secret publié par le portail ne le reproduit pas. Ne votez pas sur l’appareil depuis lequel vous avez audité, et informez l’autorité électorale.",
+                    text: "Le bulletin du registre public n’est pas celui que nomme votre code, ou le secret de votre code ne l’ouvre pas. Ne votez pas sur l’appareil depuis lequel vous avez audité, et prévenez l’autorité électorale.",
                 },
                 "unchecked": {
                     title: "L’audit n’a pas pu être vérifié",
                     text: "Cette page n’a pas pu vérifier ce bulletin audité : aucun choix n’est affiché. Réessayez plus tard, ou sur un autre appareil.",
                 },
+                "newer-code": {
+                    title: "Ce code est plus récent que cette page",
+                    text: "Votre code d’audit vient d’une version plus récente. Ouvrez-le avec un vérificateur de bulletins à jour, comme celui que propose votre écran de vote.",
+                },
+                "scan-code": {
+                    title: "Scannez le code de votre écran de vote",
+                    text: "Un bulletin audité ne s’ouvre plus qu’avec le code que montre votre écran de vote après un audit. Scannez-le avec un autre appareil, ou ouvrez le fichier que vous en avez enregistré.",
+                },
             },
             compare: {
                 kicker: "Audit du bulletin",
                 title: "Vérifiez que votre bulletin a été chiffré comme vous l’avez choisi",
-                note: "Voici le bulletin que vous avez audité, décodé par votre navigateur. Vous seul savez ce que vous avez choisi : vous seul pouvez donc faire cette vérification.",
+                note: "Voici le bulletin que vous avez audité, ouvert par votre navigateur avec le code de votre écran de vote. Vous seul savez ce que vous avez choisi, vous seul pouvez donc faire cette vérification.",
                 steps: {
                     label: "Comment fonctionne la vérification",
                     encrypted: {
@@ -430,15 +439,15 @@ const frenchTranslation: TranslationType = {
                         text: "Le portail a chiffré vos choix et a donné au bulletin son identifiant de suivi, avant que vous décidiez de l’auditer.",
                     },
                     decoded: {
-                        title: "Décodé dans votre navigateur",
-                        text: "Le bulletin et le secret publié par le portail viennent tous deux du registre public. Cette page a décodé l’un avec l’autre.",
+                        title: "Ouvert dans votre navigateur",
+                        text: "Le bulletin chiffré vient du registre public. Son secret vient uniquement du code de votre écran de vote. Cette page a ouvert l’un avec l’autre.",
                     },
                     compare: {
                         title: "Vous comparez",
                         text: "Regardez les choix ci-dessous. Sont-ils ceux que vous avez faits ?",
                     },
                 },
-                choices: "Choix décodés de ce bulletin",
+                choices: "Choix ouverts de ce bulletin",
                 question: "Correspondent-ils à ce que vous avez choisi ?",
                 yes: "Oui, ils correspondent",
                 no: "Non, quelque chose est différent",
@@ -450,7 +459,7 @@ const frenchTranslation: TranslationType = {
                 },
                 mismatch: {
                     title: "Ne votez pas sur cet appareil",
-                    text: "Ce qui a été chiffré n’est pas ce que vous avez choisi : cet appareil ou le portail de vote a peut-être été altéré. Votre navigateur a conservé la preuve : le bulletin chiffré du registre public, le secret révélé par le portail et ce qu’il décode.",
+                    text: "Ce qui a été chiffré n’est pas ce que vous avez choisi : cet appareil ou le portail de vote a pu être manipulé. Votre navigateur a gardé les preuves : le bulletin chiffré du registre public, le secret de votre code et ce qu’ils ouvrent.",
                     report: "Signalez-le à l’autorité électorale",
                     reportNoContact: "Signalez-le à l’autorité électorale.",
                     fromPolicy: "Tiré de la politique publiée de l’élection, pas de cette page.",
@@ -474,7 +483,7 @@ const frenchTranslation: TranslationType = {
                     },
                     spent: {
                         question: "Pourquoi ce bulletin ne peut-il pas être compté ?",
-                        answer: "Son secret révélé, le bulletin montre comment vous avez voté. Pour garder votre vote secret, un bulletin audité n’est jamais déposé.",
+                        answer: "Son secret, dans votre code, montre comment vous avez voté. Pour garder votre vote secret, un bulletin audité n’est jamais déposé.",
                     },
                     differ: {
                         question: "Et s’ils ne correspondent pas ?",

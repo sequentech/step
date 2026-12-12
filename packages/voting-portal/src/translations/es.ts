@@ -254,7 +254,7 @@ const spanishTranslation: TranslationType = {
             },
             auditConfirm: {
                 title: "¿Auditar esta papeleta en lugar de emitirla?",
-                text: "El portal publica cómo cifró <Id>{{id}}</Id>, para que pueda comprobar en un nodo que contiene lo que eligió.",
+                text: "Este dispositivo guarda el secreto con el que cifró <Id>{{id}}</Id>, para que pueda abrirla en otro dispositivo y comprobar que contiene lo que eligió.",
                 never: "Nunca se emite ni se cuenta: su secreto mostraría cómo votó.",
                 again: "Después vuelve a votar, con un nuevo ID de seguimiento.",
                 cancel: "Cancelar",
@@ -375,6 +375,12 @@ const spanishTranslation: TranslationType = {
                     "Error al convertir a papeleta hashable. Por favor, inténtelo de nuevo más tarde o contacte con el soporte para obtener ayuda.",
                 INTERNAL_ERROR:
                     "Hubo un error interno al emitir el voto. Por favor, inténtelo de nuevo más tarde o contacte con el soporte para obtener ayuda.",
+                trackingUnchecked:
+                    "Este dispositivo no ha podido comprobar el código que envió la urna, así que no muestra ninguno. Aún puede emitir su papeleta o pedir ayuda.",
+                tooManyReceived:
+                    "Ha preparado el máximo de papeletas permitido en esta elección. Emita una de ellas o pida ayuda.",
+                trackingUnavailable:
+                    "La urna no ha podido dar ahora el código a su papeleta y no se ha guardado nada. Inténtelo de nuevo.",
             },
             declineToVote: "Declinar votar",
             blankBallot: "Papeleta en blanco",
@@ -463,43 +469,32 @@ const spanishTranslation: TranslationType = {
             voteAgain: "Votar de nuevo",
             check: {
                 title: "Compruebe su papeleta auditada",
-                lead: "Esta papeleta se abrió en lugar de emitirse, así que nunca se contará. Compruebe en un nodo que contiene lo que eligió y después vote de nuevo.",
+                lead: "Esta papeleta se abrió en lugar de emitirse, así que nunca se contará. Compruebe en otro dispositivo que contiene lo que eligió y vuelva a votar.",
                 label: "Comprobación de una papeleta auditada",
                 encrypted: {
                     title: "Cifrada en este dispositivo",
                     text: "Con su ID de seguimiento, antes de que decidiera auditarla.",
                 },
                 opened: {
-                    title: "Abierta en el registro público",
-                    text: "El portal publicó el secreto con el que la cifró. El registro marca la papeleta como Auditada.",
-                    publishingText: "El portal está publicando el secreto con el que la cifró.",
-                    failedTitle: "No abierta en el registro público",
-                    failedText:
-                        "El portal no pudo publicar el secreto con el que la cifró, así que ningún nodo puede comprobar aún esta papeleta. La papeleta sigue auditada y no se contará. Inténtelo de nuevo o vote de nuevo.",
+                    title: "Auditada en el registro público",
+                    text: "El registro marca la papeleta como Auditada. El secreto que la abre se queda en este dispositivo.",
                 },
                 compare: {
-                    title: "Compárela en un nodo",
-                    text: "El nodo la descifra en su navegador y muestra las opciones que contiene. Solo usted sabe lo que eligió.",
+                    title: "Compruébela en otro dispositivo",
+                    text: "Escanee el código con su móvil. Un hub abre allí la papeleta y muestra las opciones que contiene. Solo usted sabe lo que eligió.",
                 },
                 entry: "entrada #{{index}}",
                 hubsLabel: "Nodos que comprueban papeletas, según la política de la elección",
                 runBy: "Gestionado por {{party}}",
-                hubLabel:
-                    "{{name}}, gestionado por {{party}}: compruebe esta papeleta en su propio sitio (se abre en una pestaña nueva)",
+                hubLabel: "{{name}}, gestionado por {{party}}: mostrar el código para este hub",
                 authorityName: "Verificador de papeletas de la elección",
                 runByAuthority: "Gestionado por la autoridad electoral",
                 authorityLabel:
-                    "Verificador de papeletas de la elección, gestionado por la autoridad electoral: compruebe esta papeleta en su propio sitio (se abre en una pestaña nueva)",
+                    "Verificador de papeletas de la elección, gestionado por la autoridad electoral: mostrar su código",
                 footnote:
-                    "Todos los nodos de la política de la elección que comprueban papeletas, en un orden aleatorio cada vez. Cada uno se abre en su propio sitio con el ID de seguimiento en el enlace.",
+                    "Todos los hubs de la política de la elección que comprueban papeletas, en orden aleatorio cada vez. Elija uno para ver su código.",
                 footnoteAuthority:
-                    "Ningún nodo de la política de la elección comprueba papeletas todavía, así que este es el verificador de papeletas de la propia autoridad electoral. Se abre con el ID de seguimiento en el enlace.",
-                trackerText:
-                    "Ningún nodo de la política de la elección comprueba papeletas todavía. El rastreador de papeletas puede mostrarla: descifra la papeleta en su navegador.",
-                trackerLink: "Ábrala en el rastreador de papeletas",
-                tip: "Es más sólido desde otro dispositivo, como su móvil: abra el sitio de cualquier nodo y pegue el ID de seguimiento.",
-                tipTracker:
-                    "Es más sólido desde otro dispositivo, como su móvil: abra allí el rastreador de papeletas y pegue el ID de seguimiento.",
+                    "Ningún hub de la política de la elección comprueba papeletas todavía, así que el código abre el verificador de papeletas de la propia autoridad electoral.",
                 why: "¿Por qué auditar?",
                 faq: {
                     why: {
@@ -512,19 +507,27 @@ const spanishTranslation: TranslationType = {
                     },
                     spent: {
                         question: "¿Por qué no puede contar esta papeleta?",
-                        answer: "Con su secreto publicado, la papeleta muestra cómo votó usted. Para mantener su voto en secreto, una papeleta auditada nunca se emite.",
+                        answer: "Su secreto la abre, así que mostraría cómo votó. Para mantener su voto en secreto, una papeleta auditada nunca se emite.",
                     },
                     hub: {
-                        question: "¿Por qué en un nodo?",
-                        answer: "Un portal que cambiara su voto también podría mostrarle una comprobación falsa. Un nodo es otro sitio; la papeleta y su secreto salen del registro público, no de esta página.",
+                        question: "¿Por qué en otro dispositivo?",
+                        answer: "Un portal que cambiara su voto también podría mostrarle una comprobación falsa. En otro dispositivo, un hub abre la papeleta al margen de esta página.",
                     },
                 },
                 helpDialog: {
                     title: "Compruebe su papeleta auditada",
                     content:
-                        "<p>Auditar abre una papeleta en lugar de emitirla. El portal publica el secreto con el que cifró sus opciones, así que cualquiera puede descifrar la papeleta y ver lo que contiene.</p><p>Compruebe en un nodo que contiene lo que eligió. Después vote de nuevo: su nueva papeleta tiene un nuevo ID de seguimiento, y es la que cuenta.</p>",
+                        "<p>Auditar abre una papeleta en lugar de emitirla. Este dispositivo guarda el secreto con el que cifró sus opciones, y el código de esta pantalla lo lleva a otro dispositivo, donde un hub descifra la papeleta y muestra lo que contiene.</p><p>Compruebe que contiene lo que eligió. Después vuelva a votar: su nueva papeleta recibe un nuevo ID de seguimiento, y esa es la que cuenta.</p>",
                     ok: "Aceptar",
                 },
+                qrTitle: "Código para {{name}}",
+                qrTip: "Escanéelo con otro dispositivo, como su móvil. El código contiene el secreto que abre esta papeleta, así que no lo comparta.",
+                save: "Guardar archivo",
+                sameDevice: "Abrir {{name}} en este dispositivo",
+                weaker: "Esta comprobación se hace en el mismo dispositivo, así que es más débil.",
+                noCode: "Este dispositivo no puede generar el código de esta papeleta, así que ningún hub puede abrirla.",
+                noVerifier:
+                    "Ningún hub de la política de la elección comprueba papeletas todavía, así que no hay dónde abrir esta papeleta.",
             },
         },
         electionSelectionScreen: {
@@ -676,8 +679,6 @@ const spanishTranslation: TranslationType = {
             title: "Seguimiento de la papeleta",
             titleResult: "Seguimiento de la papeleta",
             description: "Confirme que su papeleta fue emitida correctamente",
-            descriptionAudited:
-                "Esta papeleta fue auditada, por lo que nunca se emitió. Compruebe que las selecciones descodificadas a continuación son las que hizo.",
             descriptionAuditedBrief: "Esta papeleta fue auditada, por lo que nunca se emitió.",
             locate: "Encuentre su papeleta",
             locateAgain: "Encuentre otra papeleta",
@@ -748,75 +749,10 @@ const spanishTranslation: TranslationType = {
                     "Los servidores del registro no pudieron hacer esta búsqueda sin saber qué papeleta busca, así que se pidió al servidor de la elección este ID exacto y pudo verlo.",
             },
             audit: {
-                kicker: "Auditoría de la papeleta",
-                title: "Compruebe que su papeleta se cifró como usted eligió",
-                note: "Esta es la papeleta que auditó, descodificada por su navegador. Solo usted sabe lo que eligió, así que solo usted puede hacer esta comprobación.",
-                steps: {
-                    label: "Cómo funciona la comprobación",
-                    encrypted: {
-                        title: "Cifrada en su dispositivo",
-                        text: "El portal cifró sus opciones y dio a la papeleta su ID de seguimiento, antes de que usted decidiera auditarla.",
-                    },
-                    decoded: {
-                        title: "Descodificada aquí",
-                        text: "Al auditar, el portal reveló su secreto. Su navegador descodificó la papeleta con él y la comparó con el registro público.",
-                    },
-                    compare: {
-                        title: "Usted compara",
-                        text: "Mire las opciones de abajo. ¿Son las que eligió?",
-                    },
-                },
-                choices: "Opciones descodificadas de esta papeleta",
-                question: "¿Coinciden con lo que eligió?",
-                yes: "Sí, coinciden",
-                no: "No, hay algo distinto",
-                change: "Cambiar mi respuesta",
-                match: {
-                    title: "Su papeleta se cifró como eligió",
-                    text: "Esta papeleta auditada ya está gastada: nunca se emitió y nunca se contará. Vuelva y vote. Su voto recibirá un ID de seguimiento nuevo, y si lo desea puede auditar otra vez antes.",
-                    vote: "Volver y votar",
-                },
-                mismatch: {
-                    title: "No vote en este dispositivo",
-                    text: "Lo que se cifró no es lo que eligió, así que este dispositivo o el portal de votación pueden haber sido manipulados. Su navegador guardó la prueba: la papeleta cifrada del registro público, el secreto que reveló el portal y lo que descodifica.",
-                    report: "Avise a la autoridad electoral",
-                    reportNoContact: "Avise a la autoridad electoral.",
-                    fromPolicy: "De la política publicada de la elección, no de esta página.",
-                    fromSettings: "De los ajustes de la elección.",
-                    then: "Después vote desde otro dispositivo.",
-                    save: "Guardar la prueba",
-                    email: "Escribir a la autoridad",
-                    emailSubject: "Mi papeleta auditada no se descodifica en mis opciones",
-                    emailBody:
-                        "Audité una papeleta en esta elección y las opciones que descodificó mi navegador no son las que elegí.\n\nID de seguimiento: {{id}}\n\nHe guardado la prueba en un archivo y puedo enviarla.",
-                },
-                how: "¿Cómo funciona?",
-                faq: {
-                    why: {
-                        question: "¿Por qué auditar?",
-                        answer: "Su voto se cifra en su dispositivo, así que nadie puede leerlo, ni siquiera usted. Auditar le permite comprobar que el portal cifró lo que eligió antes de votar de verdad.",
-                    },
-                    catch: {
-                        question: "¿Por qué detecta el engaño?",
-                        answer: "El portal cifra antes de que usted decida auditar, así que no puede saber qué papeletas se comprobarán. Si cambiara votos, cualquier votante que audite podría descubrirlo.",
-                    },
-                    spent: {
-                        question: "¿Por qué no puede contar esta papeleta?",
-                        answer: "Con su secreto revelado, la papeleta muestra cómo votó usted. Para mantener su voto en secreto, una papeleta auditada nunca se emite.",
-                    },
-                    differ: {
-                        question: "¿Y si no coinciden?",
-                        answer: "No vote en ese dispositivo. Guarde la prueba y avise a la autoridad electoral, cuyo contacto sale de la política de la elección. Después vote desde otro dispositivo.",
-                    },
-                    tip: "Para la comprobación más sólida, abra esta página en un dispositivo distinto de aquel con el que votó, por ejemplo su móvil. Un dispositivo que cambiara su papeleta también podría cambiar lo que le muestra aquí.",
-                },
-                failed: {
-                    title: "Auditoría fallida",
-                    text: "La papeleta del registro público no se descifra con la clave que reveló el portal. No emita su voto desde este dispositivo; avise a la autoridad electoral.",
-                },
-                unchecked: {
-                    title: "No se pudo comprobar la auditoría",
-                    text: "Este dispositivo no pudo comprobar esta papeleta auditada, por lo que no se muestra ninguna selección. Inténtelo de nuevo más tarde, o compruebe el contenido de la papeleta en el verificador de papeletas.",
+                onDevice: {
+                    title: "Abierta solo en el dispositivo del votante",
+                    text: "Esta papeleta se auditó en lugar de emitirse, así que nunca se cuenta. El secreto que la abre nunca salió del dispositivo que la preparó: solo ese votante puede abrirla, escaneando el código de su pantalla de votación con un verificador de papeletas.",
+                    link: "Abrir el verificador de papeletas",
                 },
             },
             result: {
@@ -827,7 +763,6 @@ const spanishTranslation: TranslationType = {
                 copied: "ID de seguimiento copiado",
                 tag: {
                     found: "Encontrada",
-                    auditFailed: "Auditoría fallida",
                 },
                 record: {
                     title: "Contenido de su papeleta",
@@ -977,6 +912,8 @@ const spanishTranslation: TranslationType = {
                 selected: "Seleccionado. Pulsa Ctrl+C, o ⌘C en Mac, para copiarlo.",
                 copyByHand:
                     "Tu navegador no lo ha copiado. Abre el ID de seguimiento completo para seleccionarlo.",
+                pending: "Obteniendo su código…",
+                none: "Sin código para esta papeleta",
             },
             elsewhere: {
                 title: "Búscala en otro sitio",

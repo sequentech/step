@@ -1379,12 +1379,28 @@ pub struct ElectionEventPresentation {
     #[borsh(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub authority_contact: Option<AuthorityContactPresentation>,
+    /// How many ballots one voter may hand to the ballot box per election
+    /// before casting (received, then audited or abandoned). Absent means
+    /// `DEFAULT_MAX_RECEIVED_BALLOTS`. Skipped in Borsh so ballot-style
+    /// hashes don't change.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_received_ballots: Option<u32>,
 }
 
+/// The default of `ElectionEventPresentation::max_received_ballots`.
+pub const DEFAULT_MAX_RECEIVED_BALLOTS: u32 = 20;
 
 impl ElectionEventPresentation {
     pub fn transparency_mode(&self) -> TransparencyMode {
         self.transparency.unwrap_or_default()
+    }
+
+    /// The received-ballot limit per voter and election, at least 1.
+    pub fn max_received_ballots(&self) -> u32 {
+        self.max_received_ballots
+            .unwrap_or(DEFAULT_MAX_RECEIVED_BALLOTS)
+            .max(1)
     }
 
     /// The hub updates settings, with each switch that is not set on.

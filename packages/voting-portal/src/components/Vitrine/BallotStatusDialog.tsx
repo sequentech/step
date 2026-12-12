@@ -228,7 +228,11 @@ const TitleBar: React.FC<{id: string; title: string; closeLabel: string; onClose
     </Box>
 )
 
-const IdBox: React.FC<{ballotId: string; tag: EBallotTag}> = ({ballotId, tag}) => {
+const IdBox: React.FC<{ballotId: string; shortLen?: number; tag: EBallotTag}> = ({
+    ballotId,
+    shortLen,
+    tag,
+}) => {
     const {t} = useTranslation()
     const label = {fontSize: "12px", lineHeight: "16px", color: DIALOG_COLORS.grey}
     return (
@@ -268,7 +272,7 @@ const IdBox: React.FC<{ballotId: string; tag: EBallotTag}> = ({ballotId, tag}) =
                         color: DIALOG_COLORS.text,
                     }}
                 >
-                    {shortBallotId(ballotId)}
+                    {shortBallotId(ballotId, shortLen)}
                 </Box>
             </Box>
             <FullTrackingId ballotId={ballotId} surface={EFullTrackingIdSurface.GREEN} />
@@ -455,6 +459,8 @@ export interface IBallotStatusDialogProps {
      * climbs the same checks as a cast one, and is still not cast. */
     tag?: EBallotTag
     ballotId: string
+    /** The short Tracking ID's length: 8, or 12 from about a million ballots. */
+    shortLen?: number
     electionName?: string
     /** When the ballot was cast, or audited, as the voter reads it. */
     castAt?: string
@@ -474,6 +480,7 @@ export const BallotStatusDialog: React.FC<IBallotStatusDialogProps> = ({
     view,
     tag,
     ballotId,
+    shortLen,
     electionName,
     castAt,
     times,
@@ -503,7 +510,7 @@ export const BallotStatusDialog: React.FC<IBallotStatusDialogProps> = ({
     const canAudit =
         !!onAudit && reviewing && status !== EBallotStatus.PROBLEM && !isAuditStatus(status)
     const save = () => {
-        if (chain) saveTextFile(receiptFileName(ballotId), chain, RECEIPT_MEDIA_TYPE)
+        if (chain) saveTextFile(receiptFileName(ballotId, shortLen), chain, RECEIPT_MEDIA_TYPE)
     }
     const when = isAuditStatus(status) ? "vitrine.status.audited" : "vitrine.status.cast"
     const meta = [electionName, castAt ? t(when, {when: castAt}) : undefined]
@@ -549,7 +556,7 @@ export const BallotStatusDialog: React.FC<IBallotStatusDialogProps> = ({
                         {meta}
                     </Box>
                 ) : null}
-                <IdBox ballotId={ballotId} tag={tag ?? ballotTagOf(status)} />
+                <IdBox ballotId={ballotId} shortLen={shortLen} tag={tag ?? ballotTagOf(status)} />
                 <Headline status={status} head={tr(headline.head)} sub={tr(headline.sub)} />
                 <Steps rows={rows} tr={tr} lists={lists} minutes={anchorMinutes(view?.policy)} />
                 {status === EBallotStatus.LATE ? (

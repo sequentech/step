@@ -100,13 +100,19 @@ export const ReceiptFile: React.FC<IReceiptFileProps> = ({name, detail}) => (
 export interface IBallotLookedForProps {
     /** The full Tracking ID, in hex. */
     ballotId: string
+    /** The short ID's length, 8 or 12 (Tracking ID v3). */
+    shortLen?: 8 | 12
     /** Lets the user give another Tracking ID; absent when the receipt's link
      * names the ballot. */
     onChange?: () => void
 }
 
 /** The ballot the receipt is checked for. */
-export const BallotLookedFor: React.FC<IBallotLookedForProps> = ({ballotId, onChange}) => {
+export const BallotLookedFor: React.FC<IBallotLookedForProps> = ({
+    ballotId,
+    shortLen,
+    onChange,
+}) => {
     const {t} = useTranslation()
     return (
         <LookedFor data-testid="ballot-looked-for">
@@ -121,7 +127,7 @@ export const BallotLookedFor: React.FC<IBallotLookedForProps> = ({ballotId, onCh
                         fontWeight: 700,
                     }}
                 >
-                    {shortBallotId(ballotId)}
+                    {shortBallotId(ballotId, shortLen)}
                 </Box>
                 <Key sx={{marginTop: "8px"}}>{t("receiptScreen.ballot.fullId")}</Key>
                 <GroupedBallotId
