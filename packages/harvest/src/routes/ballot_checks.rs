@@ -15,7 +15,7 @@ use serde::Deserialize;
 use tracing::instrument;
 use windmill::services::ballot_checks::{
     get_checks_period, locate_ballot as locate_voter_ballot,
-    locate_audited_public_part, locate_ballot_output, LocateBallotOutput,
+    locate_audited_public_part, tokenless_locate_output, LocateBallotOutput,
 };
 use windmill::services::database::get_hasura_pool;
 
@@ -176,7 +176,7 @@ async fn locate_public_ballot(
         .await
         .map_err(checks_unavailable)?;
     let Some(tenant_id) = tenant_id else {
-        return Ok(Json(locate_ballot_output(&ChecksPeriod::Unlimited, &[])));
+        return Ok(Json(tokenless_locate_output(&ChecksPeriod::Unlimited, &[])));
     };
     let store = windmill::services::electoral_log_board::get_event_store(
         &input.election_event_id,

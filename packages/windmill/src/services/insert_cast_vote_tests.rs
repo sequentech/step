@@ -192,6 +192,7 @@ fn casts_in_transparent_events_carry_their_entry() {
         origin: "example.org/ballots".into(),
         log_vkey: "example.org/ballots+00000000+AQ==".into(),
         log_time_vkey: "example.org/ballots+00000000+BA==".into(),
+        quiet_start: None,
     };
     assert_eq!(
         log.queue(1_793_520_123, Some([5; 32]), None),

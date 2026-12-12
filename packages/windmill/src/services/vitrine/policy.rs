@@ -536,6 +536,10 @@ pub struct PolicyFacts {
     pub event_id: Option<String>,
     /// The `ballots` log's `election-ids` parameter.
     pub election_ids: BTreeSet<String>,
+    /// When the quiet period starts, in POSIX seconds: `opens` under
+    /// `strict on`, else `closes - quiet` (none with `quiet 0` or no `quiet`
+    /// line), as Vitrine's policy reads it. A log is frozen from then.
+    pub quiet_start: Option<i64>,
 }
 
 impl PolicyFacts {
@@ -553,6 +557,8 @@ impl PolicyFacts {
         let mut closes = None;
         let mut event_id = None;
         let mut election_ids = BTreeSet::new();
+        let mut quiet: i64 = 0;
+        let mut strict = false;
         let ballots = LogName::Ballots.as_ref();
         for line in lines {
             let words: Vec<&str> = line.split(' ').collect();
@@ -561,6 +567,8 @@ impl PolicyFacts {
                 ["visibility", "private"] => visibility = Some(TransparencyMode::PRIVATE),
                 ["opens", time] => opens = Some(time.parse::<i64>()?),
                 ["closes", time] => closes = Some(time.parse::<i64>()?),
+                ["quiet", secs] => quiet = secs.parse::<i64>()?,
+                ["strict", on] => strict = *on == "on",
                 ["param", log, PARAM_EVENT_ID, id] if *log == ballots => {
                     event_id = Some(id.to_string());
                 }
@@ -579,6 +587,11 @@ impl PolicyFacts {
             closes,
             event_id,
             election_ids,
+            quiet_start: if strict {
+                Some(opens)
+            } else {
+                (quiet > 0).then(|| closes.saturating_sub(quiet))
+            },
         })
     }
 }
@@ -1189,6 +1202,7 @@ pub(crate) mod tests {
                 closes: 1793566800,
                 event_id: Some(EVENT.to_string()),
                 election_ids: [MAYOR, COUNCIL].map(String::from).into(),
+                quiet_start: Some(1793566800 - QUIET_SECS),
             }
         );
         let private = draft(&config, &event(&config, TransparencyMode::PRIVATE)).unwrap();
@@ -1196,6 +1210,22 @@ pub(crate) mod tests {
             PolicyFacts::read(&private).unwrap().visibility,
             TransparencyMode::PRIVATE
         );
+    }
+
+    #[test]
+    fn the_quiet_period_starts_before_closes_or_at_opens_when_strict() {
+        let read = |extra: &str| {
+            PolicyFacts::read(&format!(
+                "vitrine/policy/v1\nvisibility public\nopens 100\ncloses 5000\n{extra}"
+            ))
+            .unwrap()
+            .quiet_start
+        };
+        assert_eq!(read("quiet 600\n"), Some(4400));
+        assert_eq!(read("quiet 0\n"), None);
+        assert_eq!(read(""), None);
+        assert_eq!(read("quiet 600\nstrict on\n"), Some(100));
+        assert_eq!(read("quiet 600\nstrict off\n"), Some(4400));
     }
 
     #[test]

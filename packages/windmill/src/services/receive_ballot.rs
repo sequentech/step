@@ -19,7 +19,7 @@ use crate::services::insert_cast_vote::{
     CastVoteError, CastVoteIds, InsertCastVoteInput,
 };
 use crate::services::insert_cast_vote::{
-    ballot_tracking, event_vrf_key, tracking_answer, TrackedBallot,
+    ballot_tracking, event_vrf_key, tracking_answer, TrackedBallot, VitrineTarget,
 };
 use chrono::{DateTime, TimeZone, Utc};
 use dashmap::DashMap;
@@ -579,12 +579,18 @@ pub async fn try_receive_ballot_with_network(
         &election_event,
     )
     .await;
-    let vrf_key = event_vrf_key(&mut hasura_transaction, &election_event).await;
     hasura_transaction
         .commit()
         .await
         .map_err(|e| CastVoteError::CommitFailed(e.to_string()))?;
     drop(hasura_db_client);
+    // Read (or created and committed) on a connection of its own.
+    let tracking_required = matches!(target, VitrineTarget::Log { .. });
+    let vrf_key = if tracking_required {
+        Some(event_vrf_key(&election_event).await)
+    } else {
+        None
+    };
 
     let store = get_event_store(&election_event.id)
         .await
@@ -628,23 +634,46 @@ pub async fn try_receive_ballot_with_network(
     } else {
         None
     };
-    let first_received_at = truncate_to_milliseconds(Utc::now())?;
+    let mut first_received_at = truncate_to_milliseconds(Utc::now())?;
     // Tracking ID v3: the ballot box commits to the ballot, its voter key and
     // head0, and proves the commitment with the event's VRF key. A retry
-    // answers with the stored one.
-    let tracking = ballot_tracking(
-        &target,
-        vrf_key.as_ref(),
-        &TrackedBallot {
-            election_event_id: &election_event.id,
-            election_id: &election_id,
-            ballot_hash: &input.ballot_id,
-            voter_signing_pk: Some(&voter_signing_pk),
-        },
-        received_input.head0.as_deref(),
-        first_received_at.timestamp(),
-    )
-    .await;
+    // answers with the stored one. On an event that logs its ballots, a ballot
+    // without one is not stored (`TrackingUnavailable`, and the voter retries),
+    // and a stored one that has none gets this one.
+    let tracked = match &vrf_key {
+        Some(Err(reason)) => Err(reason.clone()),
+        Some(Ok(vrf_key)) => {
+            ballot_tracking(
+                &target,
+                Some(vrf_key),
+                &TrackedBallot {
+                    election_event_id: &election_event.id,
+                    election_id: &election_id,
+                    ballot_hash: &input.ballot_id,
+                    voter_signing_pk: Some(&voter_signing_pk),
+                },
+                received_input.head0.as_deref(),
+                first_received_at.timestamp(),
+            )
+            .await
+        }
+        None => Ok(None),
+    };
+    let (tracking, no_tracking) = match tracked {
+        Ok(Some(tracked)) => {
+            // The log's clock is ahead of the box's: the ballot is received at
+            // head0's time, so that its entry's head is not from the future.
+            if tracked.accepted_at > first_received_at.timestamp() {
+                first_received_at = DateTime::<Utc>::from_timestamp(tracked.accepted_at, 0)
+                    .ok_or_else(|| {
+                        CastVoteError::InsertFailed("The head's time is out of range".into())
+                    })?;
+            }
+            (Some(tracked.stored), None)
+        }
+        Ok(None) => (None, None),
+        Err(reason) => (None, Some(reason)),
+    };
     let outcome = store
         .receive_ballot_with_network(
             &ReceiveBallot {
@@ -667,6 +696,7 @@ pub async fn try_receive_ballot_with_network(
                 }),
                 tracking,
                 max_received: Some(presentation.max_received_ballots()),
+                tracking_required,
             },
             first_received_at,
             network.as_ref(),
@@ -708,6 +738,9 @@ pub async fn try_receive_ballot_with_network(
             "No free Ballot ID for the received ballot".to_string(),
         )),
         ReceiveOutcome::TooManyReceived => Err(CastVoteError::TooManyReceived),
+        ReceiveOutcome::TrackingUnavailable => Err(CastVoteError::TrackingUnavailable(
+            no_tracking.unwrap_or_else(|| "no Tracking ID for the stored ballot".to_string()),
+        )),
     }
 }
 

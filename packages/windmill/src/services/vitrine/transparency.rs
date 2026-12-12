@@ -751,7 +751,7 @@ mod tests {
                 "name": "t/e/ballots",
                 "origin": "vote.localhost/t/e/ballots",
                 "database": "electoral_log_e",
-                "profile": "vitrine/election/ballots/v1",
+                "profile": "vitrine/election/ballots/v2",
                 "visibility": "public",
                 "submission": "queue",
                 "app_role": "vitrine_queue",
@@ -826,6 +826,7 @@ mod tests {
             closes: 2,
             event_id: Some(event_id.into()),
             election_ids: elections.iter().map(|e| e.to_string()).collect(),
+            quiet_start: None,
         }
     }
 

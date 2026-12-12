@@ -281,7 +281,7 @@ impl SignedBallot {
                     content: ENVELOPE,
                     voter_signing_pk: &statement.voter_signing_pk,
                     voter_ballot_signature: &statement.voter_ballot_signature,
-            tracking: None, max_received: None, vitrine: None,
+            tracking: None, max_received: None, vitrine: None, tracking_required: false,
         },
                 received_at(),
                 |_| {

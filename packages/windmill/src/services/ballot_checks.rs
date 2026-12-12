@@ -145,6 +145,26 @@ pub fn locate_ballot_output(
     }
 }
 
+/// The answer to a lookup with no voter's token: as `locate_ballot_output`,
+/// but never a ballot's content (the voter's own cast ballot is for the token
+/// route only), whatever the matches carry. Only public parts go out.
+pub fn tokenless_locate_output(
+    period: &ChecksPeriod,
+    matches: &[LocatedBallot],
+) -> LocateBallotOutput {
+    let public: Vec<LocatedBallot> = matches
+        .iter()
+        .map(|ballot| LocatedBallot {
+            content: None,
+            ..ballot.clone()
+        })
+        .collect();
+    LocateBallotOutput {
+        content: None,
+        ..locate_ballot_output(period, &public)
+    }
+}
+
 /// The period in which voters can view their cast ballots, read from the
 /// stored event at this instant. A period that cannot be read is an error.
 #[instrument(skip(hasura_transaction), err)]
@@ -298,10 +318,10 @@ pub async fn locate_audited_public_part(
 ) -> Result<LocateBallotOutput> {
     let period = get_checks_period(hasura_transaction, tenant_id, election_event_id, now).await?;
     if matches!(period, ChecksPeriod::Ended(_)) {
-        return Ok(locate_ballot_output(&period, &[]));
+        return Ok(tokenless_locate_output(&period, &[]));
     }
     let Some(lookup) = ballot_id_match(ballot_id) else {
-        return Ok(locate_ballot_output(&period, &[]));
+        return Ok(tokenless_locate_output(&period, &[]));
     };
     let matches = audited_ballots(
         hasura_transaction,
@@ -312,7 +332,7 @@ pub async fn locate_audited_public_part(
         &lookup,
     )
     .await?;
-    Ok(locate_ballot_output(&period, &matches))
+    Ok(tokenless_locate_output(&period, &matches))
 }
 
 /// Looks up one of the voter's own cast ballots, or a published audited
@@ -479,6 +499,32 @@ mod tests {
         for ballot_id in ["", "  ", "%", "0ab%", "0ab_", "uuuu", "0abc' OR ''='"] {
             assert_eq!(ballot_id_match(ballot_id), None, "{ballot_id}");
         }
+    }
+
+    #[test]
+    fn a_tokenless_lookup_never_answers_a_ballots_content() {
+        let until = at("2028-06-07T15:59:00Z");
+        let period = ChecksPeriod::OpenUntil(until);
+        let public = serde_json::json!({"version": 1, "ballot_hash": "0abc12"});
+        // Even if a match carried the content of a cast ballot, it is dropped.
+        let mut audited = cast_vote("0abc12");
+        audited.public_part = Some(public.clone());
+        let output = tokenless_locate_output(&period, &[audited.clone()]);
+        assert_eq!(output.status, LocateBallotStatus::Found);
+        assert_eq!(output.content, None);
+        assert_eq!(output.public_part, Some(public));
+        let json = serde_json::to_value(&output).unwrap();
+        assert_eq!(json["content"], serde_json::Value::Null);
+        assert!(!json.to_string().contains("encrypted"));
+        for matches in [vec![], vec![cast_vote("0abc12")], vec![audited.clone(), cast_vote("0abc13")]] {
+            let output = tokenless_locate_output(&period, &matches);
+            assert_eq!(output.content, None);
+            assert!(!serde_json::to_string(&output).unwrap().contains("encrypted"));
+        }
+        assert_eq!(
+            tokenless_locate_output(&ChecksPeriod::Ended(until), &[audited]).content,
+            None
+        );
     }
 
     #[test]

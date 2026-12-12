@@ -151,7 +151,7 @@ fn a_stored_ballot_reads_back_as_the_receipt_the_ballot_box_signed() {
         cast_at: None,
         cast_signature: None,
         cast_receipt_signature: None,
-        tracking: None, vitrine: None,
+        tracking: None, tracked_at: None, vitrine: None,
     };
 
     let read_back = stored_receipt(&tenant, stored);
@@ -336,7 +336,7 @@ mod tracking_v3 {
         let log = log_vkey();
         let note = head0_note();
         let device_head = |note: Option<&str>, origin: &str, vkey: &str, at: u64| {
-            device_head(note, origin, &log, vkey, at)
+            device_head(note, origin, &log, vkey, None, at).map(|(head, _)| head)
         };
         let fresh = device_head(Some(&note), ORIGIN, &vkey, HEAD_TIME + 600).unwrap();
         assert_eq!((fresh.size, fresh.time), (1234, HEAD_TIME));
@@ -350,15 +350,37 @@ mod tracking_v3 {
             .map(|(_, line)| format!("{line}\n"))
             .collect();
         assert_eq!(device_head(Some(&unsigned), ORIGIN, &vkey, HEAD_TIME), None);
-        // Older than 600 s, from the future, of another log or changed: the
-        // ballot box uses its own latest checkpoint.
+        // Older than 600 s, more than 60 s in the future, of another log or
+        // changed: the ballot box uses its own latest checkpoint.
         assert_eq!(device_head(Some(&note), ORIGIN, &vkey, HEAD_TIME + 601), None);
-        assert_eq!(device_head(Some(&note), ORIGIN, &vkey, HEAD_TIME - 1), None);
+        assert_eq!(device_head(Some(&note), ORIGIN, &vkey, HEAD_TIME - 61), None);
         assert_eq!(device_head(Some(&note), "example.org/events", &vkey, HEAD_TIME), None);
         let changed = note.replace("\n1234\n", "\n1235\n");
         assert_eq!(device_head(Some(&changed), ORIGIN, &vkey, HEAD_TIME), None);
         assert_eq!(device_head(None, ORIGIN, &vkey, HEAD_TIME), None);
         assert_eq!(device_head(Some(""), ORIGIN, &vkey, HEAD_TIME), None);
+    }
+
+    #[test]
+    fn a_head0_from_the_logs_clock_ahead_or_frozen_in_a_quiet_period_is_used() {
+        let (vkey, log, note) = (log_time_vkey(), log_vkey(), head0_note());
+        // Up to 60 s ahead of the box: accepted at head0's own time, so the
+        // entry's head is never after its accepted_at.
+        let (head, at) =
+            device_head(Some(&note), ORIGIN, &log, &vkey, None, HEAD_TIME - 60).unwrap();
+        assert_eq!((head.time, at), (HEAD_TIME, HEAD_TIME));
+        let (_, at) = device_head(Some(&note), ORIGIN, &log, &vkey, None, HEAD_TIME + 5).unwrap();
+        assert_eq!(at, HEAD_TIME + 5);
+        // Long stale, but the policy's quiet period started at or before
+        // head_time + 600: the log's frozen head.
+        let late = HEAD_TIME + 7_200;
+        assert!(device_head(Some(&note), ORIGIN, &log, &vkey, None, late).is_none());
+        let (_, at) =
+            device_head(Some(&note), ORIGIN, &log, &vkey, Some(HEAD_TIME + 600), late).unwrap();
+        assert_eq!(at, late);
+        assert!(device_head(Some(&note), ORIGIN, &log, &vkey, Some(HEAD_TIME + 601), late).is_none());
+        // A quiet period that starts later doesn't freeze anything yet.
+        assert!(device_head(Some(&note), ORIGIN, &log, &vkey, Some(late + 1), late).is_none());
     }
 
     #[test]
@@ -369,9 +391,11 @@ mod tracking_v3 {
             ORIGIN,
             &log_vkey(),
             &log_time_vkey(),
+            None,
             HEAD_TIME,
         )
-        .unwrap();
+        .unwrap()
+        .0;
         let head = sequent_core::ballot_receipt::HeadZero {
             size: head.size,
             root: head.root,

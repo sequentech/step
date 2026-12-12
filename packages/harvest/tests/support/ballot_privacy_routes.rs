@@ -1214,7 +1214,7 @@ async fn signed_private_ballot(
                     content: encrypted,
                     voter_signing_pk: &voter_pk,
                     voter_ballot_signature: &voter_signature,
-            tracking: None, max_received: None, vitrine: None,
+            tracking: None, max_received: None, vitrine: None, tracking_required: false,
         },
                 now,
                 |_| {

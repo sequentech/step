@@ -361,8 +361,15 @@ pub(crate) fn cast_vote_error_response(
         ),
         CastVoteError::TooManyReceived => ErrorResponse::new(
             Status::BadRequest,
-            ErrorCode::TooManyReceived.to_string().as_str(),
+            "too-many-received: the voter has too many ballots received and not cast in this election; cast one of them",
             ErrorCode::TooManyReceived,
+        ),
+        // A client error, as VoterStateLocked: Hasura passes a 4xx answer's
+        // code on to the portal, and turns a 5xx into "internal error".
+        CastVoteError::TrackingUnavailable(_) => ErrorResponse::new(
+            Status::Conflict,
+            "tracking-unavailable: the ballot box couldn't give the ballot its Tracking ID now and stored nothing; send it again",
+            ErrorCode::TrackingUnavailable,
         ),
         CastVoteError::UuidParseFailed(_, _) => ErrorResponse::new(
             Status::BadRequest,

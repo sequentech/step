@@ -7,7 +7,7 @@
 
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::vault;
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use deadpool_postgres::Transaction;
 use sequent_core::ballot::{BallotBoxKey, ReceiptsPolicy};
 use sequent_core::ballot_receipt::ballot_box_key;
@@ -107,8 +107,11 @@ pub async fn ballot_box_key_for_publication(
 }
 
 /// Development preview only: a file holding the VRF secret key in hex, used
-/// instead of the vault (`vitrine-log keygen-vrf` writes one).
+/// instead of the vault (`vitrine-log keygen-vrf` writes one). Honoured only
+/// with `VITRINE_DEV_PREVIEW=1`; set without it, every VRF key read fails.
 pub const VRF_KEY_FILE_ENV: &str = "VITRINE_VRF_KEY_FILE";
+/// The explicit development flag `VRF_KEY_FILE_ENV` needs: `1`.
+pub const DEV_PREVIEW_ENV: &str = "VITRINE_DEV_PREVIEW";
 
 /// Where the event's `ballots` log VRF key lives: the ballot box proves each
 /// received ballot's Tracking ID v3 with it.
@@ -123,12 +126,26 @@ fn vrf_key_from_file(path: &str) -> Result<VrfSecretKey> {
         .map_err(|err| anyhow!("{VRF_KEY_FILE_ENV}: not a VRF secret key: {err}"))
 }
 
+/// The key file of a development preview: refused outside one, so that a
+/// stray variable can't replace an event's VRF key in production.
+fn vrf_key_override_with(
+    file: Option<String>,
+    dev_preview: Option<String>,
+) -> Result<Option<VrfSecretKey>> {
+    let Some(path) = file.filter(|path| !path.is_empty()) else {
+        return Ok(None);
+    };
+    if dev_preview.as_deref() != Some("1") {
+        bail!("{VRF_KEY_FILE_ENV} is set but {DEV_PREVIEW_ENV} is not 1: refusing a VRF key file outside a development preview");
+    }
+    vrf_key_from_file(&path).map(Some)
+}
+
 fn vrf_key_override() -> Result<Option<VrfSecretKey>> {
-    std::env::var(VRF_KEY_FILE_ENV)
-        .ok()
-        .filter(|path| !path.is_empty())
-        .map(|path| vrf_key_from_file(&path))
-        .transpose()
+    vrf_key_override_with(
+        std::env::var(VRF_KEY_FILE_ENV).ok(),
+        std::env::var(DEV_PREVIEW_ENV).ok(),
+    )
 }
 
 /// The event's VRF key, if it has one.
@@ -223,6 +240,24 @@ mod tests {
         std::fs::write(&dir, "not hex").unwrap();
         assert!(vrf_key_from_file(dir.to_str().unwrap()).is_err());
         std::fs::remove_file(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_vrf_key_file_is_read_only_in_a_development_preview() {
+        let path = std::env::temp_dir().join(format!("vrf-key-dev-{}", std::process::id()));
+        let generated = VrfSecretKey::generate().unwrap();
+        std::fs::write(&path, generated.to_hex()).unwrap();
+        let file = || Some(path.to_str().unwrap().to_string());
+        let read = vrf_key_override_with(file(), Some("1".into())).unwrap().unwrap();
+        assert_eq!(read.public_key(), generated.public_key());
+        for flag in [None, Some("0".to_string()), Some("true".to_string())] {
+            let err = vrf_key_override_with(file(), flag).unwrap_err();
+            assert!(err.to_string().contains(DEV_PREVIEW_ENV), "{err}");
+        }
+        // No file: the vault, with or without the flag.
+        assert!(vrf_key_override_with(None, None).unwrap().is_none());
+        assert!(vrf_key_override_with(Some(String::new()), Some("1".into())).unwrap().is_none());
+        std::fs::remove_file(&path).unwrap();
     }
 
     fn election_event(presentation: Option<serde_json::Value>) -> ElectionEvent {
