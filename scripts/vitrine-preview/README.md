@@ -94,8 +94,8 @@ When the policy gives the ballots log the profile `vitrine/election/ballots/v2` 
 - `receive_ballot` takes `head0`, the text of the ballots checkpoint the portal verified. It is used
   when the log signed it and its log-time cosignature verifies and is at most 600 s old (not from the
   future); otherwise the box uses the log's latest checkpoint (`GET <log>/checkpoint`; in a quiet period
-  the log serves the frozen one). With neither, the ballot is still received, with `tracking` null and
-  no entry, as Step does.
+  the log serves the frozen one). With neither, the box refuses with `tracking-unavailable` and stores
+  nothing, as Step does; the portal sends the same ballot again.
 - c = `H("vitrine/ballot-commit/v3", event, election, suite 1, ballot hash, voter key DER, head0 size
   and root)`; the VRF proof is the BLS12-381 signature of c under the box's VRF key; r = `H(proof)`;
   ID = `H("vitrine/ballot-id/v3", c, r)`. The answer's `tracking` is `{suite, tracking_id` (52
