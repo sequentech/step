@@ -61,7 +61,7 @@ export function adminPermissions(stepPackages) {
 }
 
 /** `vrf` is the ballot box's VRF (lib/vrf.mjs `readVrf`) on a ballots/v2 stack: Tracking ID v3. */
-export function createStandIn({ live, sidecar, origin, stepPackages, electionId, version, voterOrigin, adminOrigin, verifierOrigin, tamper, dishonest, splitView, vrf, log }) {
+export function createStandIn({ live, sidecar, origin, stepPackages, electionId, version, voterOrigin, adminOrigin, verifierOrigin, tamper, dishonest, dishonestBox, splitView, vrf, log }) {
   const schemaFile = path.join(stepPackages, "admin-portal/graphql.schema.json");
   const schema = new Schema(JSON.parse(fs.readFileSync(schemaFile, "utf8")));
   const policyNote = live.policy;
@@ -108,6 +108,7 @@ export function createStandIn({ live, sidecar, origin, stepPackages, electionId,
     log,
     tamper,
     vrf,
+    dishonestBox,
     // The published ballot style of the voter's area, as an audited ballot's public part carries it.
     ballotStyle: () => JSON.parse(db.table("sequent_backend_ballot_style")[0].ballot_eml),
     maxReceived: maxReceivedBallots(),
@@ -298,11 +299,13 @@ export function createStandIn({ live, sidecar, origin, stepPackages, electionId,
           boothContext: state.lastContext ?? null,
           tamper: tamper?.status?.() ?? null,
           dishonestPortal: dishonest?.status?.() ?? null,
+          dishonestBox: dishonestBox?.status?.() ?? null,
         });
       }
       if (url.pathname.startsWith("/__preview/tamper") && tamper) return tamper.handle(req, res, url, readBody, send);
       if (url.pathname === "/__preview/split-view" && splitView) return splitView.handle(req, res, url, readBody, send);
       if (url.pathname === "/__preview/dishonest-portal" && dishonest) return dishonest.handle(req, res, url, readBody, send);
+      if (url.pathname === "/__preview/dishonest-box" && dishonestBox) return dishonestBox.handle(req, res, url, readBody, send);
       send(res, 404, { error: "not found", path: url.pathname });
     } catch (e) {
       log(`error ${req.method} ${url.pathname}: ${e.stack ?? e}`);

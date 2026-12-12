@@ -30,6 +30,7 @@ import {
   verifyCastSignature,
 } from "./receipts.mjs";
 import { electionEntry, judge, unavailable } from "./vitrine.mjs";
+import { corruptTracking } from "./dishonest-box.mjs";
 import { SUITE, commitV3, head0AcceptedAt, head0FromNote, shortLength, trackingIdV3, vrfOutput } from "./vrf.mjs";
 
 const SUBMIT_TIMEOUT_MS = 600;
@@ -53,7 +54,7 @@ const refuse = (why) => new GraphQLError(why, "PokValidationFailed");
  * in. With `vrf` (the box's VRF key, on a ballots/v2 log) the Tracking ID is v3;
  * `ballotStyle()` is the published ballot style an audited ballot's public part
  * carries. */
-export function createBallotBox({ live, sidecar, electionId, ids, box, rows, log, tamper, vrf, ballotStyle = () => null, maxReceived = MAX_RECEIVED_BALLOTS, receivedWindow = MAX_RECEIVED_WINDOW_SECONDS, now = () => Date.now() }) {
+export function createBallotBox({ live, sidecar, electionId, ids, box, rows, log, tamper, vrf, dishonestBox, ballotStyle = () => null, maxReceived = MAX_RECEIVED_BALLOTS, receivedWindow = MAX_RECEIVED_WINDOW_SECONDS, now = () => Date.now() }) {
   const byReceiptKey = new Map();
   const byBallot = new Map();
   const inFlight = new Map();
@@ -95,7 +96,10 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, rows, log
 
   // -- Receive --------------------------------------------------------------------
 
-  const receivedAnswer = (record) => ({ ...record.received, vitrine: record.receivedVitrine, tracking: record.trackingAnswer ?? null });
+  /** The `tracking` the device is answered: the stored one, unless the
+   * preview's dishonest ballot box is on (lib/dishonest-box.mjs). */
+  const answeredTracking = (record) => corruptTracking(record.trackingAnswer ?? null, dishonestBox?.mode?.(), (m) => vrf.prove(m));
+  const receivedAnswer = (record) => ({ ...record.received, vitrine: record.receivedVitrine, tracking: answeredTracking(record) });
 
   const ballotsLog = () => ({ origin: live.ballots.origin, vkey: live.ballots.vkey, logTime: live.ballots.logTime });
 

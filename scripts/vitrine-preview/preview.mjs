@@ -11,6 +11,7 @@
 //   node preview.mjs status           what is running, and what the stack still needs
 //   node preview.mjs tamper on|off    the Alert scenario's switch
 //   node preview.mjs dishonest-portal on|off   the voting portal hides hubs' problems
+//   node preview.mjs dishonest-box proof|id|off   the ballot box answers a wrong VRF proof or Tracking ID
 //   node preview.mjs provision-events write the election's configuration into the events log
 //   node preview.mjs settings voting|admin|verifier   print the /global-settings.json served
 
@@ -26,6 +27,7 @@ import { BALLOTS_V2, pickElection, readStack, vrfKeyFile } from "./lib/stack.mjs
 import { loadBls, readVrf } from "./lib/vrf.mjs";
 import { createTamper } from "./lib/tamper.mjs";
 import { createDishonestPortal } from "./lib/dishonest-portal.mjs";
+import { createDishonestBox } from "./lib/dishonest-box.mjs";
 import { createSplitView } from "./lib/split-view.mjs";
 import { provisionEvents } from "./lib/provision.mjs";
 import { TENANT_ID } from "./lib/fixtures.mjs";
@@ -275,6 +277,7 @@ async function serve() {
   log(vrf ? `ballot box: Tracking ID v3, VRF key ${vrf.file}` : "ballot box: a ballots/v1 log, Tracking ID v2");
   const tamper = createTamper({ live, log });
   const dishonest = createDishonestPortal({ log });
+  const dishonestBox = vrf ? createDishonestBox({ log }) : undefined;
   const splitView = createSplitView({
     vitrineDir: c.vitrine,
     latest: tamper.latest,
@@ -287,7 +290,7 @@ async function serve() {
   });
   const standin = createStandIn({
     live, sidecar, origin: ORIGINS.standin, stepPackages: c.packages, electionId: c.election, version: release.version,
-    voterOrigin: ORIGINS.voting, adminOrigin: ORIGINS.admin, verifierOrigin: c.verifier ? ORIGINS.verifier : undefined, tamper, dishonest, splitView, vrf, log,
+    voterOrigin: ORIGINS.voting, adminOrigin: ORIGINS.admin, verifierOrigin: c.verifier ? ORIGINS.verifier : undefined, tamper, dishonest, dishonestBox, splitView, vrf, log,
   });
   const listen = (server, port) => new Promise((resolve, reject) => server.once("error", reject).listen(port, "127.0.0.1", resolve));
   await listen(standin.server, PORTS.standin);
@@ -402,6 +405,10 @@ try {
     const mode = rest[1] ?? "status";
     const res = await fetch(`${ORIGINS.standin}/__preview/${command}`, { method: mode === "status" ? "GET" : "POST", headers: { "Content-Type": "application/json" }, body: mode === "status" ? undefined : JSON.stringify({ on: mode === "on" }) });
     console.log(JSON.stringify(await res.json(), null, 2));
+  } else if (command === "dishonest-box") {
+    const mode = rest[1] ?? "status";
+    const res = await fetch(`${ORIGINS.standin}/__preview/dishonest-box`, { method: mode === "status" ? "GET" : "POST", headers: { "Content-Type": "application/json" }, body: mode === "status" ? undefined : JSON.stringify({ mode: mode === "off" ? null : mode }) });
+    console.log(JSON.stringify(await res.json(), null, 2));
   } else if (command === "provision-events") {
     const live = readStack(c.vitrine);
     startRelay(c);
@@ -417,7 +424,7 @@ try {
     const kind = ["admin", "verifier"].includes(rest[1]) ? rest[1] : "voting";
     process.stdout.write(`${JSON.stringify(portalSettings(c, live, kind, releaseOf(c)), null, 2)}\n`);
   } else {
-    console.error("usage: preview.mjs start|stop|status|tamper on|off|dishonest-portal on|off|provision-events|settings voting|admin|verifier  [--no-verifier] [--static-dist DIR] [--release-bundle FILE] [--version V] [--wait]");
+    console.error("usage: preview.mjs start|stop|status|tamper on|off|dishonest-portal on|off|dishonest-box proof|id|off|provision-events|settings voting|admin|verifier  [--no-verifier] [--static-dist DIR] [--release-bundle FILE] [--version V] [--wait]");
     process.exitCode = 2;
   }
 } catch (e) {

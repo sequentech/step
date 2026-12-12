@@ -180,6 +180,15 @@ for a recording: it fetches the log's receipt for the voter's latest cast, saves
 only a loopback peer asking a loopback Host, answers 409 before anything is cast, and runs one at a time.
 The recorder runs in Docker and can't run host scripts, so a board's `fetch` step calls this instead.
 
+## A dishonest ballot box (Tracking ID v3)
+
+`node scripts/vitrine-preview/preview.mjs dishonest-box proof|id|off` (`POST /__preview/dishonest-box`
+`{"mode": "proof" | "id" | null}`, only on a ballots/v2 stack) makes `receive_ballot` answer a `tracking` object
+that the voter's device must refuse: `proof` swaps the VRF proof for the box's signature of another message (well
+formed, but not over c), `id` changes the Tracking ID's first character, so it is not `H(c, r)`. The log is written
+as an honest box writes it; only the answer is changed (`lib/dishonest-box.mjs`). The portal then shows no code
+and says the code could not be checked; voting stays possible.
+
 ## hub-b's ballot verifier
 
 `start` also runs Step's ballot-verifier app from the `--step` checkout (webpack dev server on 18857)
