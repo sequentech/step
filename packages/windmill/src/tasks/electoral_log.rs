@@ -12,7 +12,8 @@ use crate::services::electoral_log::ElectoralLog;
 use crate::services::electoral_log_outbox::relay_configured_log_events;
 use crate::services::electoral_log_queue::{
     drain_log_event_queue_until, identify_log_events, store_log_events, AmqpLogEventQueue,
-    BoardDelivery, DispatcherSettings, EventOutcome, LogEventPreparation, LogEventStore,
+    BatchStoreStalled, BoardDelivery, DispatcherSettings, EventOutcome, LogEventPreparation,
+    LogEventStore, BATCH_STORE_LIMIT,
 };
 use crate::services::protocol_manager::{get_board_client, get_protocol_manager};
 use crate::services::users::get_user_area_id;
@@ -648,8 +649,25 @@ pub async fn electoral_log_batch_dispatcher() -> Result<()> {
 }
 
 /// How long a run may take beyond its budget to finish the batch it started
-/// before it is abandoned.
-const DISPATCHER_RUN_GRACE: Duration = Duration::from_secs(60);
+/// before it is abandoned. A batch's write is bounded well within it, so the
+/// run settles its deliveries, republishing those near their limit, before
+/// the hard timeout can return them uncounted.
+pub(crate) const DISPATCHER_RUN_GRACE: Duration = Duration::from_secs(60);
+const _: () = assert!(BATCH_STORE_LIMIT.as_secs() * 2 <= DISPATCHER_RUN_GRACE.as_secs());
+
+/// When a run started at `started` stops taking batches from `source`.
+/// Batches queued by an earlier version get at most half of the run, so a
+/// backlog of them cannot keep the live queue from being read.
+fn queue_deadline(
+    source: &Queue,
+    started: tokio::time::Instant,
+    run_budget: Duration,
+) -> tokio::time::Instant {
+    match source {
+        Queue::ElectoralLogBatch => started + run_budget / 2,
+        _ => started + run_budget,
+    }
+}
 
 async fn dispatch_queued_log_events(
     slug: &str,
@@ -659,11 +677,12 @@ async fn dispatch_queued_log_events(
     let connection_arc = get_celery_connection().await?;
     // Get the batch size from PgConfig.
     let batch_size: usize = PgConfig::from_env()?.default_sql_batch_size.try_into()?;
-    let deadline = tokio::time::Instant::now() + settings.run_budget;
+    let started = tokio::time::Instant::now();
     let mut boards = ElectoralLogBoards::new(settings);
 
     let mut failed_queues = Vec::new();
     for source in [Queue::ElectoralLogBatch, Queue::ElectoralLogEvent] {
+        let deadline = queue_deadline(&source, started, settings.run_budget);
         let queue_name = source.queue_name(slug);
         // Each queue has its own channel: dropping it returns the deliveries
         // left unacknowledged to their queue.
@@ -678,11 +697,21 @@ async fn dispatch_queued_log_events(
         )
         .await?
         .with_prefetch(u16::try_from(batch_size).unwrap_or(u16::MAX));
-        if let Err(err) =
-            drain_log_event_queue_until(&mut queue, &mut boards, batch_size, Some(deadline)).await
+        if let Err(err) = drain_log_event_queue_until(
+            &mut queue,
+            &mut boards,
+            batch_size,
+            Some(deadline),
+            BATCH_STORE_LIMIT,
+        )
+        .await
         {
             warn!(queue = %queue_name, error = ?err, "Electoral log events left in the queue");
+            let stalled = err.downcast_ref::<BatchStoreStalled>().is_some();
             failed_queues.push(queue_name);
+            if stalled {
+                break;
+            }
         }
     }
     if !failed_queues.is_empty() {
@@ -778,6 +807,21 @@ mod chunk_tests {
         };
         let err = err.to_string();
         assert!(err.contains("d1"), "{err}");
+    }
+
+    #[test]
+    fn legacy_batches_get_at_most_half_of_a_run() {
+        let started = tokio::time::Instant::now();
+        let budget = Duration::from_secs(120);
+
+        assert_eq!(
+            queue_deadline(&Queue::ElectoralLogBatch, started, budget),
+            started + Duration::from_secs(60)
+        );
+        assert_eq!(
+            queue_deadline(&Queue::ElectoralLogEvent, started, budget),
+            started + budget
+        );
     }
 }
 

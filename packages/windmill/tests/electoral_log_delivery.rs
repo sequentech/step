@@ -23,7 +23,7 @@ use lapin::{
 };
 use windmill::services::electoral_log_queue::{
     drain_log_event_queue, drain_log_event_queue_until, identify_log_events, AmqpLogEventQueue,
-    BoardDelivery, LogEventPreparation, LogEventQueue, LogEventStore,
+    BoardDelivery, LogEventPreparation, LogEventQueue, LogEventStore, BATCH_STORE_LIMIT,
 };
 use windmill::tasks::electoral_log::{
     persist_board_deliveries, persist_board_deliveries_within, LogEventBody, LogEventInput,
@@ -125,6 +125,25 @@ impl Fixture {
             if tokio::time::Instant::now() >= deadline {
                 return Err(anyhow!(
                     "{queue} holds {ready} ready messages after {REQUEUE_TIMEOUT:?}, expected {expected}"
+                ));
+            }
+            tokio::time::sleep(REQUEUE_POLL).await;
+        }
+    }
+
+    /// Waits, for a bounded time, until no channel consumes from the queue,
+    /// so that every delivery a closed channel held is ready again.
+    async fn wait_until_unconsumed(&self, queue: &str) -> Result<()> {
+        let deadline = tokio::time::Instant::now() + REQUEUE_TIMEOUT;
+        let channel = self.connection.create_channel().await?;
+        loop {
+            let consumers = declare(&channel, queue).await?.consumer_count();
+            if consumers == 0 {
+                return Ok(());
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(anyhow!(
+                    "{queue} has {consumers} consumers after {REQUEUE_TIMEOUT:?}"
                 ));
             }
             tokio::time::sleep(REQUEUE_POLL).await;
@@ -525,6 +544,117 @@ async fn concurrent_writes_of_one_delivery_commit_once() -> Result<()> {
     fixture.tear_down().await
 }
 
+/// Writes through the production board writes and counts what each delivery's
+/// receipt reported.
+struct CountingBoards {
+    board: String,
+    stored: usize,
+    already_stored: usize,
+    conflicting: usize,
+    failed_writes: usize,
+}
+
+#[async_trait]
+impl LogEventStore for CountingBoards {
+    type Message = ElectoralLogMessage;
+
+    async fn prepare(
+        &mut self,
+        events: &[LogEventInput],
+    ) -> Result<Vec<LogEventPreparation<ElectoralLogMessage>>> {
+        SyntheticBoards(self.board.clone()).prepare(events).await
+    }
+
+    async fn persist(
+        &mut self,
+        board: &str,
+        deliveries: Vec<BoardDelivery<ElectoralLogMessage>>,
+    ) -> Result<Vec<DeliveryReceipt>> {
+        let receipts = persist_board_deliveries(&mut board_client().await?, board, &deliveries)
+            .await
+            .inspect_err(|_| self.failed_writes += 1)?;
+        for receipt in &receipts {
+            match receipt {
+                DeliveryReceipt::Stored => self.stored += 1,
+                DeliveryReceipt::AlreadyStored => self.already_stored += 1,
+                DeliveryReceipt::Conflicting => self.conflicting += 1,
+            }
+        }
+        Ok(receipts)
+    }
+}
+
+/// Two dispatchers writing one board at once, as when a run keeps writing
+/// after its lock session ended and a second run took the lock. Every event
+/// is queued twice, as after a republish, so copies of one delivery reach
+/// both dispatchers. Each event is still written once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore]
+async fn two_dispatchers_on_one_board_write_each_event_once() -> Result<()> {
+    const EVENTS: i64 = 300;
+    const ROUNDS: usize = 20;
+    let fixture = Fixture::new().await?;
+    for copy in 0..2 {
+        for created in 1..=EVENTS {
+            let message = cast_vote(created, &format!("synthetic-voter-{created}"));
+            fixture
+                .publish(
+                    &fixture.queue,
+                    &format!("task-{created}"),
+                    &event_message(&message),
+                )
+                .await
+                .with_context(|| format!("Error publishing copy {copy} of {created}"))?;
+        }
+    }
+
+    let dispatcher = || async {
+        let mut store = CountingBoards {
+            board: fixture.board.clone(),
+            stored: 0,
+            already_stored: 0,
+            conflicting: 0,
+            failed_writes: 0,
+        };
+        for _ in 0..ROUNDS {
+            let mut queue = fixture.queue_on(&fixture.queue).await?.with_prefetch(16);
+            let _ = drain_log_event_queue(&mut queue, &mut store, 16).await;
+            drop(queue);
+            if fixture.ready(&fixture.queue).await? == 0 {
+                break;
+            }
+        }
+        anyhow::Ok(store)
+    };
+    let (first, second) = tokio::join!(dispatcher(), dispatcher());
+    let (first, second) = (first?, second?);
+    fixture.wait_until_unconsumed(&fixture.queue).await?;
+    fixture.drain(&fixture.queue).await?;
+
+    let rows = fixture.rows().await?;
+    println!(
+        "first: stored {}, already stored {}, failed writes {}; \
+         second: stored {}, already stored {}, failed writes {}; board rows {}",
+        first.stored,
+        first.already_stored,
+        first.failed_writes,
+        second.stored,
+        second.already_stored,
+        second.failed_writes,
+        rows.len()
+    );
+    // Both dispatchers wrote to the board: each stored deliveries or lost a
+    // commit to the other.
+    for dispatcher in [&first, &second] {
+        assert!(dispatcher.stored + dispatcher.failed_writes > 0);
+    }
+    assert_eq!(first.conflicting + second.conflicting, 0);
+    assert_eq!(created_of(&rows), (1..=EVENTS).collect::<Vec<_>>());
+    assert_eq!(fixture.ready(&fixture.queue).await?, 0);
+    assert_eq!(fixture.ready(&fixture.dead_letter_queue).await?, 0);
+    fixture.tear_down().await
+}
+
 #[test]
 fn column_limits_are_checked_in_bytes() {
     let at_limit = cast_vote(1, &"u".repeat(USER_ID_COLUMN_LENGTH));
@@ -863,20 +993,12 @@ async fn events_behind_a_full_window_of_an_unavailable_board_are_written_in_the_
     fixture.tear_down().await
 }
 
-/// How RabbitMQ hands one message back: by closing the channel that holds it
-/// unacknowledged, or by rejecting it with requeue.
-#[derive(Debug, Clone, Copy)]
-enum Return {
-    ChannelClose,
-    NackRequeue,
-}
-
 /// Reads one message `rounds` times from a queue of the broker's default
-/// type, returning it each time as `how` says, and reports how many times it
-/// was read before it was gone, if it was, and the delivery count it carried
-/// at the last read.
-async fn return_repeatedly(how: Return, rounds: usize) -> Result<(usize, Option<i64>)> {
-    use lapin::options::{BasicGetOptions, BasicNackOptions};
+/// type, closing the channel that holds it unacknowledged each time, and
+/// reports how many times it was read before it was gone, if it was, and the
+/// delivery count it carried at the last read.
+async fn return_repeatedly(rounds: usize) -> Result<(usize, Option<i64>)> {
+    use lapin::options::BasicGetOptions;
     let connection = Connection::connect(&amqp_url(), ConnectionProperties::default()).await?;
     let queue = format!("synthetic-{}_delivery_limit", uuid::Uuid::new_v4().simple());
     let publisher = connection.create_channel().await?;
@@ -915,21 +1037,7 @@ async fn return_repeatedly(how: Return, rounds: usize) -> Result<(usize, Option<
             return Ok((round, count));
         };
         count = delivery_count(&message.delivery);
-        match how {
-            Return::ChannelClose => channel.close(200, "OK").await?,
-            Return::NackRequeue => {
-                channel
-                    .basic_nack(
-                        message.delivery_tag,
-                        BasicNackOptions {
-                            requeue: true,
-                            ..Default::default()
-                        },
-                    )
-                    .await?;
-                channel.close(200, "OK").await?;
-            }
-        }
+        channel.close(200, "OK").await?;
     }
     publisher.queue_delete(&queue, Default::default()).await?;
     Ok((rounds, count))
@@ -950,23 +1058,63 @@ fn delivery_count(delivery: &Delivery) -> Option<i64> {
         })
 }
 
-/// What the broker does, recorded: on a quorum queue a message handed back
-/// more often than the delivery limit (20 by default on RabbitMQ 4) is
-/// dropped when the queue has no dead-letter exchange, and a channel close
-/// counts as handing it back as much as a nack with requeue does. Run
-/// against a broker whose default queue type is quorum, as in production.
+/// What the broker does with quorum queues by default, as in production: a
+/// message handed back more often than the delivery limit (20 by default) is
+/// dropped when the queue has no dead-letter exchange. The dispatcher returns
+/// retained deliveries by closing their channel, so its republishing relies
+/// on this count. Recorded on RabbitMQ 4.1.3, production's version, and
+/// 4.3.8; on another version, measure again before relying on it.
 #[tokio::test]
-#[ignore = "requires RabbitMQ with quorum queues by default"]
-async fn quorum_queues_drop_a_message_handed_back_past_the_delivery_limit() -> Result<()> {
+#[ignore = "requires RabbitMQ 4 with quorum queues by default"]
+async fn a_channel_close_counts_towards_the_delivery_limit() -> Result<()> {
     let rounds = 25;
-    let (close_reads, close_count) = return_repeatedly(Return::ChannelClose, rounds).await?;
-    let (nack_reads, nack_count) = return_repeatedly(Return::NackRequeue, rounds).await?;
+    let (reads, count) = return_repeatedly(rounds).await?;
+    println!("channel close: {reads} of {rounds} reads, last x-delivery-count {count:?}");
+    assert_eq!((reads, count), (21, Some(20)));
+    Ok(())
+}
+
+/// A consumer the broker cancels, here because its queue was deleted, fails
+/// the read instead of passing for an empty queue.
+#[tokio::test]
+#[ignore = "requires RabbitMQ"]
+async fn a_consumer_cancelled_by_the_broker_fails_the_read() -> Result<()> {
+    let fixture = Fixture::new().await?;
+    for created in 1..=3 {
+        fixture
+            .publish(
+                &fixture.queue,
+                &format!("cancelled-{created}"),
+                &event_message(&cast_vote(created, "synthetic-voter")),
+            )
+            .await?;
+    }
+    let mut queue = fixture.queue_on(&fixture.queue).await?;
+    let first = queue.next().await?;
+    fixture
+        .connection
+        .create_channel()
+        .await?
+        .queue_delete(&fixture.queue, Default::default())
+        .await?;
+    let mut read = usize::from(first.is_some());
+    let end = loop {
+        match queue.next().await {
+            Ok(Some(_)) => read += 1,
+            end => break end,
+        }
+    };
     println!(
-        "of {rounds} reads: channel close {close_reads} (last x-delivery-count {close_count:?}); \
-         nack with requeue {nack_reads} (last x-delivery-count {nack_count:?})"
+        "read {read}, then {:?}",
+        end.as_ref()
+            .map(|delivery| delivery.is_some())
+            .map_err(|err| err.to_string())
     );
-    assert_eq!((close_reads, close_count), (21, Some(20)));
-    assert_eq!((nack_reads, nack_count), (21, Some(20)));
+    drop(queue);
+    fixture.tear_down().await?;
+
+    assert!(first.is_some());
+    assert!(end.is_err());
     Ok(())
 }
 
@@ -990,7 +1138,8 @@ async fn an_event_retained_for_many_runs_is_never_dropped() -> Result<()> {
     let runs = 30;
     for _ in 0..runs {
         let mut queue = fixture.queue_on(&fixture.queue).await?;
-        let report = drain_log_event_queue_until(&mut queue, &mut store, 10, None).await;
+        let report =
+            drain_log_event_queue_until(&mut queue, &mut store, 10, None, BATCH_STORE_LIMIT).await;
         assert!(report.is_err());
         drop(queue);
         fixture.wait_until_ready(&fixture.queue, 1).await?;
@@ -1001,7 +1150,7 @@ async fn an_event_retained_for_many_runs_is_never_dropped() -> Result<()> {
         .upsert_electoral_log_db(&unavailable)
         .await?;
     let mut queue = fixture.queue_on(&fixture.queue).await?;
-    drain_log_event_queue_until(&mut queue, &mut store, 10, None).await?;
+    drain_log_event_queue_until(&mut queue, &mut store, 10, None, BATCH_STORE_LIMIT).await?;
     drop(queue);
     let rows = board_client()
         .await?
@@ -1015,5 +1164,104 @@ async fn an_event_retained_for_many_runs_is_never_dropped() -> Result<()> {
     assert_eq!(created_of(&rows), vec![1]);
     assert_eq!(fixture.ready(&fixture.queue).await?, 0);
     board_client().await?.delete_database(&unavailable).await?;
+    fixture.tear_down().await
+}
+
+/// Accepts connections and never answers, as an immudb that is frozen but
+/// still listening. Returns its URL; the listener stops with the test.
+async fn frozen_immudb() -> Result<String> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            held.push(socket);
+        }
+    });
+    Ok(format!("http://{address}"))
+}
+
+/// Writes every event to one board through `url`, with the production board
+/// writes.
+struct BoardAt {
+    url: String,
+    board: String,
+}
+
+#[async_trait]
+impl LogEventStore for BoardAt {
+    type Message = ElectoralLogMessage;
+
+    async fn prepare(
+        &mut self,
+        events: &[LogEventInput],
+    ) -> Result<Vec<LogEventPreparation<ElectoralLogMessage>>> {
+        SyntheticBoards(self.board.clone()).prepare(events).await
+    }
+
+    async fn persist(
+        &mut self,
+        board: &str,
+        deliveries: Vec<BoardDelivery<ElectoralLogMessage>>,
+    ) -> Result<Vec<DeliveryReceipt>> {
+        let mut client = BoardClient::new(&self.url, IMMUDB_USER, IMMUDB_PASSWORD).await?;
+        persist_board_deliveries(&mut client, board, &deliveries).await
+    }
+}
+
+/// While immudb accepts connections but never answers, each run abandons its
+/// batch at the store limit instead of hanging until its hard timeout, and
+/// republishes the event before the delivery limit. Once immudb answers, the
+/// event is written once.
+#[tokio::test]
+#[ignore = "requires RabbitMQ 4.1 with quorum queues by default, and immudb"]
+async fn an_event_held_by_a_frozen_immudb_is_never_dropped() -> Result<()> {
+    use windmill::services::electoral_log_queue::BatchStoreStalled;
+    let fixture = Fixture::new().await?;
+    fixture
+        .publish(
+            &fixture.queue,
+            "frozen-1",
+            &event_message(&cast_vote(1, "synthetic-voter")),
+        )
+        .await?;
+    let mut frozen = BoardAt {
+        url: frozen_immudb().await?,
+        board: fixture.board.clone(),
+    };
+    let store_limit = std::time::Duration::from_secs(1);
+
+    let runs = 25;
+    for run in 0..runs {
+        let mut queue = fixture.queue_on(&fixture.queue).await?;
+        let started = std::time::Instant::now();
+        let err = drain_log_event_queue_until(&mut queue, &mut frozen, 10, None, store_limit)
+            .await
+            .expect_err("a frozen immudb fails the run");
+        let elapsed = started.elapsed();
+        assert!(
+            err.downcast_ref::<BatchStoreStalled>().is_some(),
+            "run {run}: {err:#}"
+        );
+        assert!(elapsed < store_limit * 3, "run {run} took {elapsed:?}");
+        drop(queue);
+        fixture.wait_until_ready(&fixture.queue, 1).await?;
+    }
+    let mut healthy = BoardAt {
+        url: immudb_url(),
+        board: fixture.board.clone(),
+    };
+    let mut queue = fixture.queue_on(&fixture.queue).await?;
+    drain_log_event_queue_until(&mut queue, &mut healthy, 10, None, store_limit).await?;
+    drop(queue);
+    let rows = fixture.rows().await?;
+    println!(
+        "after {runs} runs against a frozen immudb: written {:?}; queued {}",
+        created_of(&rows),
+        fixture.ready(&fixture.queue).await?
+    );
+
+    assert_eq!(created_of(&rows), vec![1]);
+    assert_eq!(fixture.ready(&fixture.queue).await?, 0);
     fixture.tear_down().await
 }
