@@ -224,6 +224,43 @@ beat task reads them in batches of `DEFAULT_SQL_BATCH_SIZE`, writes them to the
 election event's board and acknowledges each event only after its board's
 immudb transaction is committed.
 
+One dispatcher run writes at a time per environment: a run holds a PostgreSQL
+advisory lock for its duration, and runs started meanwhile, for example by the
+next beat ticks or by another worker replica, return at once. The lock lives on
+a connection of its own, so it is released when the run ends, fails or its
+process dies. A run takes no new batch once `WINDMILL_ELECTORAL_LOG_RUN_BUDGET_SECS`
+have passed and is abandoned 60 seconds later, so no delivery stays
+unacknowledged long enough for RabbitMQ's `consumer_timeout` to close its
+channel. The next run continues where it stopped. While events arrive faster
+than they are written, the log lags behind and catches up afterwards. Batches
+queued by an earlier version get at most half of a run, so a backlog of them
+cannot keep new events from being read.
+
+A batch that is not written within 30 seconds, for example because immudb
+accepts connections but does not answer, is abandoned and ends the run. Its
+deliveries are handled like those of a board that could not be written, so
+none reaches the delivery limit. A write that still commits after it was
+abandoned is found by its receipts, and its events are not written twice.
+
+The dispatcher consumes the queue with a prefetch window of one batch.
+Deliveries RabbitMQ sent ahead that a run did not take go back to the queue
+when the run ends. Deliveries whose board could not be written stay
+unacknowledged until then; once they fill the window, the run subscribes again
+to read the events behind them. A delivery that has gone back to the queue 10
+times is published again as a new message, before the quorum queue's delivery
+limit drops it. Each board transaction writes up to
+`WINDMILL_ELECTORAL_LOG_TX_MAX_ENTRIES` entries; every audit row and every
+receipt is one entry, and immudb accepts at most 1,024 per transaction.
+
+| Variable | Default | Meaning |
+|-|-|-|
+| `WINDMILL_ELECTORAL_LOG_RUN_BUDGET_SECS` | 120 | Time after which a run takes no new batch; at most 600 |
+| `WINDMILL_ELECTORAL_LOG_TX_MAX_ENTRIES` | 1000 | Most entries per board transaction; at least 3, the entries of the largest delivery, and at most 1,024 |
+
+Each run logs one `Electoral log dispatcher run` line per queue with the
+deliveries read, acknowledged, dead-lettered and retained, its duration and
+its rate.
+
 Windmill queues its own entries ("internal" events) already signed. One is
 stored only if both of its signatures verify, the system one with the election
 event's protocol-manager key, it was sent by that key, its statement belongs to

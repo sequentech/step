@@ -6,19 +6,24 @@ use crate::tasks::electoral_log::LogEventInput;
 use anyhow::{anyhow, ensure, Context, Result};
 use async_trait::async_trait;
 use electoral_log::client::board_client::DeliveryReceipt;
+use futures::StreamExt;
 use lapin::{
-    message::BasicGetMessage,
+    message::Delivery,
     options::{
-        BasicAckOptions, BasicGetOptions, BasicPublishOptions, ConfirmSelectOptions,
-        QueueDeclareOptions,
+        BasicAckOptions, BasicCancelOptions, BasicConsumeOptions, BasicPublishOptions,
+        BasicQosOptions, ConfirmSelectOptions, QueueDeclareOptions,
     },
     publisher_confirm::Confirmation,
     types::{AMQPValue, FieldTable},
-    BasicProperties, Channel,
+    BasicProperties, Channel, Consumer,
 };
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
-use tracing::error;
+use std::collections::{HashMap, HashSet};
+use std::fmt::Display;
+use std::str::FromStr;
+use std::time::Duration;
+use tokio::time::Instant;
+use tracing::{error, info};
 
 /// The AMQP default exchange routes a message to the queue named by its
 /// routing key.
@@ -31,6 +36,131 @@ const PERSISTENT_DELIVERY_MODE: u8 = 2;
 pub const REJECTION_REASON_HEADER: &str = "x-electoral-log-rejection-reason";
 /// The longest reason a dead letter carries; the error log has it whole.
 const MAX_REJECTION_REASON_CHARS: usize = 4_000;
+/// Most entries immudb accepts in one transaction (its `max_tx_entries`
+/// default). Each audit row and each receipt is one entry.
+pub const IMMUDB_MAX_TX_ENTRIES: usize = 1024;
+/// Fewest entries a board transaction must allow: those of the largest
+/// delivery, a communications event's two audit rows and its receipt, which
+/// a transaction never splits.
+pub const MIN_TX_ENTRIES: usize = 3;
+/// Longest one batch may take to be prepared and written. A batch that takes
+/// longer is abandoned as retained, so its deliveries are still republished
+/// before their limit, and the run ends: a store that does not answer would
+/// hold every later batch too.
+pub const BATCH_STORE_LIMIT: Duration = Duration::from_secs(30);
+/// A retained delivery handed back this many times is replaced by a fresh
+/// copy instead. RabbitMQ 4 drops a quorum queue message handed back more
+/// often than its `delivery-limit` (20 by default) when the queue has no
+/// dead-letter exchange, and every channel close that returns a delivery
+/// counts, so a board that stays unavailable for long would lose its events.
+pub const REPUBLISH_AT_DELIVERY_COUNT: u64 = 10;
+/// Longest run budget allowed, well below RabbitMQ's `consumer_timeout`
+/// (30 minutes by default), past which the broker closes a channel that
+/// holds a delivery unacknowledged.
+pub const MAX_RUN_BUDGET: Duration = Duration::from_secs(600);
+
+pub const RUN_BUDGET_ENV_VAR: &str = "WINDMILL_ELECTORAL_LOG_RUN_BUDGET_SECS";
+pub const TX_MAX_ENTRIES_ENV_VAR: &str = "WINDMILL_ELECTORAL_LOG_TX_MAX_ENTRIES";
+
+/// A variable's value, or `None` when it is unset. A value that is not valid
+/// Unicode is an error rather than unset, so it never falls back to a default.
+fn env_value(name: &str, value: Result<String, std::env::VarError>) -> Result<Option<String>> {
+    match value {
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => Err(anyhow!("{name} is not valid Unicode")),
+    }
+}
+
+/// Reads a positive setting, or its default when the variable is unset.
+fn positive<T>(lookup: &impl Fn(&str) -> Option<String>, name: &str, default: T) -> Result<T>
+where
+    T: FromStr + PartialOrd + Default,
+    T::Err: Display,
+{
+    let value = match lookup(name) {
+        None => return Ok(default),
+        Some(raw) => raw
+            .trim()
+            .parse::<T>()
+            .map_err(|err| anyhow!("{name} must be a positive integer, got {raw:?}: {err}"))?,
+    };
+    ensure!(value > T::default(), "{name} must be a positive integer");
+    Ok(value)
+}
+
+/// How the electoral log dispatcher runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DispatcherSettings {
+    /// A run takes no new batch once this long has passed since it started.
+    pub run_budget: Duration,
+    /// Most entries, audit rows and receipts, one board transaction writes.
+    pub tx_max_entries: usize,
+}
+
+impl Default for DispatcherSettings {
+    fn default() -> Self {
+        DispatcherSettings {
+            run_budget: Duration::from_secs(120),
+            tx_max_entries: 1000,
+        }
+    }
+}
+
+impl DispatcherSettings {
+    pub fn from_env() -> Result<Self> {
+        let run_budget = env_value(RUN_BUDGET_ENV_VAR, std::env::var(RUN_BUDGET_ENV_VAR))?;
+        let tx_max_entries = env_value(
+            TX_MAX_ENTRIES_ENV_VAR,
+            std::env::var(TX_MAX_ENTRIES_ENV_VAR),
+        )?;
+        Self::from_lookup(|name| match name {
+            RUN_BUDGET_ENV_VAR => run_budget.clone(),
+            TX_MAX_ENTRIES_ENV_VAR => tx_max_entries.clone(),
+            _ => None,
+        })
+    }
+
+    pub fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Result<Self> {
+        let defaults = Self::default();
+        let settings = DispatcherSettings {
+            run_budget: Duration::from_secs(positive(
+                &lookup,
+                RUN_BUDGET_ENV_VAR,
+                defaults.run_budget.as_secs(),
+            )?),
+            tx_max_entries: positive(&lookup, TX_MAX_ENTRIES_ENV_VAR, defaults.tx_max_entries)?,
+        };
+        ensure!(
+            settings.run_budget <= MAX_RUN_BUDGET,
+            "{RUN_BUDGET_ENV_VAR} must not exceed {} seconds",
+            MAX_RUN_BUDGET.as_secs()
+        );
+        ensure!(
+            settings.tx_max_entries <= IMMUDB_MAX_TX_ENTRIES,
+            "{TX_MAX_ENTRIES_ENV_VAR} must not exceed immudb's {IMMUDB_MAX_TX_ENTRIES} entries per transaction"
+        );
+        ensure!(
+            settings.tx_max_entries >= MIN_TX_ENTRIES,
+            "{TX_MAX_ENTRIES_ENV_VAR} must be at least {MIN_TX_ENTRIES}, the entries of the largest delivery"
+        );
+        Ok(settings)
+    }
+}
+
+/// What a dispatcher run did with the deliveries it read.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct DrainReport {
+    pub read: usize,
+    pub acked: usize,
+    pub dead_lettered: usize,
+    /// Deliveries that could not be written now, left in the queue.
+    pub retained: usize,
+    /// Of the retained, those put back as fresh copies.
+    pub republished: usize,
+    /// The run stopped taking batches because its budget was spent.
+    pub budget_spent: bool,
+}
 
 /// What became of one queued event before it is written to its board.
 pub enum LogEventPreparation<M> {
@@ -87,6 +217,14 @@ pub trait LogEventQueue {
 
     /// Stores a copy of a delivery that can never be written, with the reason.
     async fn dead_letter(&mut self, delivery: &Self::Delivery, reason: &str) -> Result<()>;
+
+    /// How many times RabbitMQ has handed the message back before this
+    /// delivery, if the queue counts it.
+    fn delivery_count(delivery: &Self::Delivery) -> Option<u64>;
+
+    /// Puts a fresh copy of a delivery, with the same body and properties,
+    /// back in its queue, once RabbitMQ has stored it.
+    async fn republish(&mut self, delivery: &Self::Delivery) -> Result<()>;
 
     /// How many messages are ready in the queue now.
     async fn ready_count(&mut self) -> Result<u32>;
@@ -309,14 +447,14 @@ where
         .collect()
 }
 
-/// Writes the events queued when the run starts, in batches. A delivery is
-/// acknowledged only once all of its events are committed or a copy of it is
-/// in the dead-letter queue. A delivery with an event that must be retried is
-/// left unacknowledged while the run goes on to the deliveries behind it, and
-/// RabbitMQ returns it to the queue when the channel closes; receipts make
-/// writing its other events again harmless. The run examines at most as many
-/// deliveries as were ready when it started, so new arrivals cannot prolong it,
-/// and fails if it left any delivery unacknowledged.
+/// A batch's events were not prepared and written within the store limit.
+/// The run stopped: its deliveries go back to the queue, and the queues the
+/// run had not read yet are left to the next run.
+#[derive(Debug, thiserror::Error)]
+#[error("Electoral log events were not written within {0:?}")]
+pub struct BatchStoreStalled(pub Duration);
+
+/// Drains the queue with no time budget; see `drain_log_event_queue_until`.
 pub async fn drain_log_event_queue<Q, S>(
     queue: &mut Q,
     store: &mut S,
@@ -326,9 +464,42 @@ where
     Q: LogEventQueue + Send,
     S: LogEventStore + Send,
 {
+    drain_log_event_queue_until(queue, store, batch_size, None, BATCH_STORE_LIMIT)
+        .await
+        .map(|_| ())
+}
+
+/// Writes the events queued when the run starts, in batches. A delivery is
+/// acknowledged only once all of its events are committed or a copy of it is
+/// in the dead-letter queue. A delivery with an event that must be retried is
+/// left unacknowledged while the run goes on to the deliveries behind it, and
+/// RabbitMQ returns it to the queue when the channel closes; receipts make
+/// writing its other events again harmless. The run examines at most as many
+/// deliveries as were ready when it started, so new arrivals cannot prolong it,
+/// takes no new batch after `deadline`, so a delivery is never held for
+/// much longer than the run's budget, and fails if it left any delivery
+/// unacknowledged. A batch not written within `store_limit` is retained and
+/// ends the run with `BatchStoreStalled`.
+pub async fn drain_log_event_queue_until<Q, S>(
+    queue: &mut Q,
+    store: &mut S,
+    batch_size: usize,
+    deadline: Option<Instant>,
+    store_limit: Duration,
+) -> Result<DrainReport>
+where
+    Q: LogEventQueue + Send,
+    S: LogEventStore + Send,
+{
+    let started = Instant::now();
+    let mut report = DrainReport::default();
+    let mut stalled = false;
     let mut remaining = queue.ready_count().await?;
-    let mut retained_count = 0;
-    while remaining > 0 {
+    while remaining > 0 && !stalled {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            report.budget_spent = true;
+            break;
+        }
         let mut deliveries = Vec::with_capacity(batch_size);
         while deliveries.len() < batch_size && remaining > 0 {
             match queue.next().await? {
@@ -342,6 +513,7 @@ where
         if deliveries.is_empty() {
             break;
         }
+        report.read += deliveries.len();
 
         let mut decoded = Vec::with_capacity(deliveries.len());
         let mut events = Vec::new();
@@ -353,11 +525,30 @@ where
                     events.extend(delivery_events);
                     decoded.push(delivery);
                 }
-                Err(err) => dead_letter(queue, &delivery, err).await?,
+                Err(err) => {
+                    dead_letter(queue, &delivery, err).await?;
+                    report.dead_lettered += 1;
+                }
             }
         }
 
-        let outcomes = store_log_events(store, events).await?;
+        let event_count = events.len();
+        // On timeout the write is dropped with its connections. A write that
+        // still commits is found by its receipts when it is read again.
+        let outcomes =
+            match tokio::time::timeout(store_limit, store_log_events(store, events)).await {
+                Ok(outcomes) => outcomes?,
+                Err(_) => {
+                    error!(
+                        events = event_count,
+                        "Electoral log events not written within {store_limit:?}; ending the run"
+                    );
+                    stalled = true;
+                    std::iter::repeat_with(|| EventOutcome::Retained)
+                        .take(event_count)
+                        .collect()
+                }
+            };
         let mut retained = vec![false; decoded.len()];
         let mut rejections: Vec<Vec<anyhow::Error>> = decoded.iter().map(|_| Vec::new()).collect();
         for (owner, outcome) in owners.into_iter().zip(outcomes) {
@@ -370,9 +561,17 @@ where
 
         for ((delivery, retained), rejections) in decoded.iter().zip(retained).zip(rejections) {
             if retained {
-                retained_count += 1;
+                report.retained += 1;
+                if Q::delivery_count(delivery)
+                    .is_some_and(|count| count >= REPUBLISH_AT_DELIVERY_COUNT)
+                {
+                    queue.republish(delivery).await?;
+                    queue.ack(delivery).await?;
+                    report.republished += 1;
+                }
             } else if rejections.is_empty() {
                 queue.ack(delivery).await?;
+                report.acked += 1;
             } else {
                 let reasons = rejections
                     .iter()
@@ -380,14 +579,38 @@ where
                     .collect::<Vec<_>>()
                     .join("; ");
                 dead_letter(queue, delivery, anyhow!(reasons)).await?;
+                report.dead_lettered += 1;
             }
         }
     }
+    if report.read > 0 {
+        let elapsed = started.elapsed();
+        info!(
+            read = report.read,
+            acked = report.acked,
+            dead_lettered = report.dead_lettered,
+            retained = report.retained,
+            republished = report.republished,
+            budget_spent = report.budget_spent,
+            elapsed_ms = elapsed.as_millis() as u64,
+            deliveries_per_sec = (report.acked as f64 / elapsed.as_secs_f64().max(0.001)) as u64,
+            "Electoral log dispatcher run"
+        );
+    }
+    if stalled {
+        return Err(
+            anyhow::Error::new(BatchStoreStalled(store_limit)).context(format!(
+                "{} electoral log deliveries were left in the queue",
+                report.retained
+            )),
+        );
+    }
     ensure!(
-        retained_count == 0,
-        "{retained_count} electoral log deliveries were left in the queue"
+        report.retained == 0,
+        "{} electoral log deliveries were left in the queue",
+        report.retained
     );
-    Ok(())
+    Ok(report)
 }
 
 async fn dead_letter<Q>(queue: &mut Q, delivery: &Q::Delivery, reason: anyhow::Error) -> Result<()>
@@ -416,12 +639,52 @@ fn with_rejection_reason(properties: BasicProperties, reason: &str) -> BasicProp
     properties.with_headers(headers)
 }
 
+/// Whether RabbitMQ stored a published message. Only the reply of a returned
+/// message is reported: the message holds the event.
+fn stored_or_reason(confirmation: Confirmation, queue: &str) -> Result<()> {
+    match confirmation {
+        Confirmation::Ack(None) => Ok(()),
+        Confirmation::Ack(Some(returned)) | Confirmation::Nack(Some(returned)) => Err(anyhow!(
+            "RabbitMQ returned the message for {queue}: {} {}",
+            returned.reply_code,
+            returned.reply_text.as_str()
+        )),
+        Confirmation::Nack(None) => Err(anyhow!("RabbitMQ rejected the message for {queue}")),
+        Confirmation::NotRequested => {
+            Err(anyhow!("The channel to {queue} does not confirm publishes"))
+        }
+    }
+}
+
+/// Header in which a quorum queue says how many times a message was handed
+/// back before.
+const DELIVERY_COUNT_HEADER: &str = "x-delivery-count";
+/// Most deliveries RabbitMQ sends a dispatcher's channel ahead of its
+/// acknowledgements, and the default batch size.
+pub const DEFAULT_PREFETCH: u16 = 1000;
+/// How long the queue waits for a delivery before taking the queue as empty.
+const CONSUME_IDLE_TIMEOUT: Duration = Duration::from_secs(1);
+
 /// Reads electoral log events from RabbitMQ and keeps a copy of the ones that
 /// can never be written in a separate durable queue.
+///
+/// It consumes with a prefetch window rather than polling with `basic.get`:
+/// on a quorum queue each `basic.get` is a consensus round, which made reading
+/// the slowest part of a dispatcher run. Deliveries RabbitMQ sent ahead and
+/// that the run did not take go back to the queue when the channel closes.
+///
+/// Retained deliveries stay unacknowledged until the channel closes and so
+/// keep their place in the window. Once they fill it, the queue subscribes
+/// again, with a window of its own, to read the events behind them.
 pub struct AmqpLogEventQueue {
     channel: Channel,
     queue_name: String,
     dead_letter_queue_name: String,
+    prefetch: u16,
+    consumer: Option<Consumer>,
+    /// Delivery tags the current consumer handed out and that are not yet
+    /// acknowledged.
+    unsettled: HashSet<u64>,
 }
 
 impl AmqpLogEventQueue {
@@ -451,19 +714,60 @@ impl AmqpLogEventQueue {
             channel,
             queue_name,
             dead_letter_queue_name,
+            prefetch: DEFAULT_PREFETCH,
+            consumer: None,
+            unsettled: HashSet::new(),
         })
+    }
+
+    /// Sets the prefetch window, which should match the batch size.
+    pub fn with_prefetch(mut self, prefetch: u16) -> Self {
+        self.prefetch = prefetch.max(1);
+        self
+    }
+
+    async fn consumer(&mut self) -> Result<&mut Consumer> {
+        if self.unsettled.len() >= usize::from(self.prefetch) {
+            if let Some(full) = self.consumer.take() {
+                self.channel
+                    .basic_cancel(full.tag().as_str(), BasicCancelOptions::default())
+                    .await
+                    .context("Error cancelling a full electoral log consumer")?;
+            }
+            self.unsettled.clear();
+        }
+        if self.consumer.is_none() {
+            self.channel
+                .basic_qos(self.prefetch, BasicQosOptions { global: false })
+                .await
+                .context("Error setting the electoral log prefetch")?;
+            let consumer = self
+                .channel
+                .basic_consume(
+                    &self.queue_name,
+                    "",
+                    BasicConsumeOptions::default(),
+                    FieldTable::default(),
+                )
+                .await
+                .with_context(|| format!("Error consuming from {}", self.queue_name))?;
+            self.consumer = Some(consumer);
+        }
+        self.consumer
+            .as_mut()
+            .ok_or_else(|| anyhow!("Electoral log consumer not started"))
     }
 }
 
 #[async_trait]
 impl LogEventQueue for AmqpLogEventQueue {
-    type Delivery = BasicGetMessage;
+    type Delivery = Delivery;
 
-    fn payload(delivery: &BasicGetMessage) -> &[u8] {
+    fn payload(delivery: &Delivery) -> &[u8] {
         &delivery.data
     }
 
-    fn correlation_id(delivery: &BasicGetMessage) -> Option<&str> {
+    fn correlation_id(delivery: &Delivery) -> Option<&str> {
         delivery
             .properties
             .correlation_id()
@@ -471,21 +775,35 @@ impl LogEventQueue for AmqpLogEventQueue {
             .map(|id| id.as_str())
     }
 
-    async fn next(&mut self) -> Result<Option<BasicGetMessage>> {
-        self.channel
-            .basic_get(&self.queue_name, BasicGetOptions { no_ack: false })
-            .await
-            .context("Error reading from the electoral log queue")
+    async fn next(&mut self) -> Result<Option<Delivery>> {
+        let consumer = self.consumer().await?;
+        match tokio::time::timeout(CONSUME_IDLE_TIMEOUT, consumer.next()).await {
+            Ok(Some(delivery)) => {
+                let delivery = delivery.context("Error reading from the electoral log queue")?;
+                self.unsettled.insert(delivery.delivery_tag);
+                Ok(Some(delivery))
+            }
+            // Only an idle wait means the queue is empty. A consumer whose
+            // stream ended was cancelled by the broker, or lost its channel,
+            // with deliveries possibly still ready.
+            Ok(None) => Err(anyhow!(
+                "The consumer of {} was cancelled before the queue was drained",
+                self.queue_name
+            )),
+            Err(_) => Ok(None),
+        }
     }
 
-    async fn ack(&mut self, delivery: &BasicGetMessage) -> Result<()> {
+    async fn ack(&mut self, delivery: &Delivery) -> Result<()> {
         self.channel
             .basic_ack(delivery.delivery_tag, BasicAckOptions::default())
             .await
-            .context("Error acknowledging message")
+            .context("Error acknowledging message")?;
+        self.unsettled.remove(&delivery.delivery_tag);
+        Ok(())
     }
 
-    async fn dead_letter(&mut self, delivery: &BasicGetMessage, reason: &str) -> Result<()> {
+    async fn dead_letter(&mut self, delivery: &Delivery, reason: &str) -> Result<()> {
         let confirmation = self
             .channel
             .basic_publish(
@@ -503,13 +821,55 @@ impl LogEventQueue for AmqpLogEventQueue {
             .context("Error publishing to the electoral log dead-letter queue")?
             .await
             .context("Error confirming the electoral log dead-letter publish")?;
-        match confirmation {
-            Confirmation::Ack(None) => Ok(()),
-            other => Err(anyhow!(
-                "RabbitMQ did not store the message in {}: {other:?}",
-                self.dead_letter_queue_name
-            )),
+        stored_or_reason(confirmation, &self.dead_letter_queue_name)
+    }
+
+    fn delivery_count(delivery: &Delivery) -> Option<u64> {
+        let count = delivery
+            .properties
+            .headers()
+            .as_ref()?
+            .inner()
+            .get(DELIVERY_COUNT_HEADER)?
+            .clone();
+        match count {
+            AMQPValue::LongLongInt(count) => u64::try_from(count).ok(),
+            AMQPValue::LongInt(count) => u64::try_from(count).ok(),
+            AMQPValue::LongUInt(count) => Some(u64::from(count)),
+            AMQPValue::ShortInt(count) => u64::try_from(count).ok(),
+            AMQPValue::ShortUInt(count) => Some(u64::from(count)),
+            _ => None,
         }
+    }
+
+    async fn republish(&mut self, delivery: &Delivery) -> Result<()> {
+        let mut properties = delivery.properties.clone();
+        if let Some(headers) = properties.headers().clone() {
+            let mut kept = FieldTable::default();
+            for (name, value) in headers.inner() {
+                if name.as_str() != DELIVERY_COUNT_HEADER {
+                    kept.insert(name.clone(), value.clone());
+                }
+            }
+            properties = properties.with_headers(kept);
+        }
+        let confirmation = self
+            .channel
+            .basic_publish(
+                DEFAULT_EXCHANGE,
+                &self.queue_name,
+                BasicPublishOptions {
+                    mandatory: true,
+                    ..Default::default()
+                },
+                &delivery.data,
+                properties.with_delivery_mode(PERSISTENT_DELIVERY_MODE),
+            )
+            .await
+            .context("Error republishing an electoral log event")?
+            .await
+            .context("Error confirming an electoral log event republish")?;
+        stored_or_reason(confirmation, &self.queue_name)
     }
 
     async fn ready_count(&mut self) -> Result<u32> {
@@ -537,7 +897,8 @@ mod tests {
 
     const GONE_ELECTION_EVENT: &str = "gone";
 
-    type FakeDelivery = (u64, Option<String>, Vec<u8>);
+    /// Tag, correlation ID, payload and times handed back before.
+    type FakeDelivery = (u64, Option<String>, Vec<u8>, u64);
 
     #[derive(Default)]
     struct FakeQueue {
@@ -547,6 +908,7 @@ mod tests {
         dead_lettered: Vec<Vec<u8>>,
         dead_letter_reasons: Vec<String>,
         fail_acks: bool,
+        republished: Vec<u64>,
         /// Published while a run reads the queue, one per read.
         arrivals: VecDeque<FakeDelivery>,
     }
@@ -559,7 +921,7 @@ mod tests {
                     .enumerate()
                     .map(|(index, payload)| {
                         let tag = index as u64 + 1;
-                        (tag, Some(format!("task-{tag}")), payload)
+                        (tag, Some(format!("task-{tag}")), payload, 0)
                     })
                     .collect(),
                 ..Default::default()
@@ -569,7 +931,8 @@ mod tests {
         /// What RabbitMQ does when the channel closes: unacknowledged
         /// deliveries go back to the queue with their properties.
         fn requeue_unacked(&mut self) {
-            for delivery in self.unacked.drain(..).rev() {
+            for mut delivery in self.unacked.drain(..).rev() {
+                delivery.3 += 1;
                 self.ready.push_front(delivery);
             }
         }
@@ -615,6 +978,17 @@ mod tests {
             Ok(())
         }
 
+        fn delivery_count(delivery: &FakeDelivery) -> Option<u64> {
+            Some(delivery.3)
+        }
+
+        async fn republish(&mut self, delivery: &FakeDelivery) -> Result<()> {
+            self.republished.push(delivery.0);
+            self.ready
+                .push_back((delivery.0, delivery.1.clone(), delivery.2.clone(), 0));
+            Ok(())
+        }
+
         async fn ready_count(&mut self) -> Result<u32> {
             Ok(self.ready.len() as u32)
         }
@@ -630,6 +1004,11 @@ mod tests {
         prepared: usize,
         receipts: HashMap<(String, String), String>,
         persisted: Vec<String>,
+        /// How long preparing a batch takes.
+        prepare_delay: Duration,
+        /// Writes never answer, as with an immudb that accepts connections
+        /// but is frozen.
+        stalled: bool,
     }
 
     fn board_of(election_event_id: &str) -> String {
@@ -644,6 +1023,7 @@ mod tests {
             &mut self,
             events: &[LogEventInput],
         ) -> Result<Vec<LogEventPreparation<String>>> {
+            tokio::time::sleep(self.prepare_delay).await;
             self.prepared += events.len();
             ensure!(!self.unavailable, "database unavailable");
             Ok(events
@@ -668,6 +1048,9 @@ mod tests {
             board: &str,
             deliveries: Vec<BoardDelivery<String>>,
         ) -> Result<Vec<DeliveryReceipt>> {
+            if self.stalled {
+                futures::future::pending::<()>().await;
+            }
             ensure!(
                 !self.unavailable_boards.contains(board),
                 "board {board} unavailable"
@@ -921,7 +1304,7 @@ mod tests {
     async fn delivery_without_correlation_id_is_dead_lettered() {
         let payload = event("ee1", "a");
         let mut queue = FakeQueue::default();
-        queue.ready.push_back((1, None, payload.clone()));
+        queue.ready.push_back((1, None, payload.clone(), 0));
         let mut store = FakeStore::default();
 
         drain_log_event_queue(&mut queue, &mut store, 10)
@@ -938,11 +1321,11 @@ mod tests {
         let mut queue = FakeQueue::default();
         queue
             .ready
-            .push_back((1, Some("same".into()), event("ee1", "a")));
+            .push_back((1, Some("same".into()), event("ee1", "a"), 0));
         let changed = event("ee1", "changed");
         queue
             .ready
-            .push_back((2, Some("same".into()), changed.clone()));
+            .push_back((2, Some("same".into()), changed.clone(), 0));
         let mut store = FakeStore::default();
 
         drain_log_event_queue(&mut queue, &mut store, 1)
@@ -959,7 +1342,7 @@ mod tests {
         for (index, (correlation_id, payload)) in payloads.into_iter().enumerate() {
             queue
                 .ready
-                .push_back((index as u64 + 1, Some(correlation_id.into()), payload));
+                .push_back((index as u64 + 1, Some(correlation_id.into()), payload, 0));
         }
         queue
     }
@@ -1164,7 +1547,7 @@ mod tests {
     async fn events_arriving_during_a_run_wait_for_the_next() {
         let mut queue = FakeQueue::with(vec![event("ee1", "a"), event("ee1", "b")]);
         queue.arrivals = (10..20)
-            .map(|tag| (tag, Some(format!("task-{tag}")), event("ee1", "late")))
+            .map(|tag| (tag, Some(format!("task-{tag}")), event("ee1", "late"), 0))
             .collect();
         let mut store = FakeStore::default();
 
@@ -1183,8 +1566,8 @@ mod tests {
         let mut queue = FakeQueue::default();
         queue
             .ready
-            .push_back((1, Some("same".into()), payload.clone()));
-        queue.ready.push_back((2, Some("same".into()), payload));
+            .push_back((1, Some("same".into()), payload.clone(), 0));
+        queue.ready.push_back((2, Some("same".into()), payload, 0));
         let mut store = FakeStore::default();
 
         drain_log_event_queue(&mut queue, &mut store, 10)
@@ -1208,5 +1591,248 @@ mod tests {
         assert_eq!(first[0].payload_hash, first[1].payload_hash);
         assert_ne!(first[0].delivery_id, single[0].delivery_id);
         assert!(identify_log_events("", false, events).is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_run_takes_no_batch_after_its_budget() {
+        let mut queue = FakeQueue::with(
+            (0..10)
+                .map(|index| event("ee1", &format!("e{index}")))
+                .collect(),
+        );
+        let mut store = FakeStore {
+            prepare_delay: Duration::from_millis(50),
+            ..Default::default()
+        };
+
+        // The clock is paused and only moves with the batches' preparation:
+        // they start at 0, 50 and 100 ms, and the fourth would start at 150.
+        let deadline = Instant::now() + Duration::from_millis(120);
+        let report = drain_log_event_queue_until(
+            &mut queue,
+            &mut store,
+            1,
+            Some(deadline),
+            BATCH_STORE_LIMIT,
+        )
+        .await
+        .expect("drained");
+
+        // Three batches start before the deadline; the rest stay ready, and
+        // nothing is held unacknowledged.
+        assert!(report.budget_spent);
+        assert_eq!(report.read, 3);
+        assert_eq!(report.acked, 3);
+        assert_eq!(queue.acked, vec![1, 2, 3]);
+        assert_eq!(queue.ready.len(), 7);
+        assert!(queue.unacked.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_run_whose_budget_is_spent_reads_nothing() {
+        let mut queue = FakeQueue::with(vec![event("ee1", "a")]);
+        let mut store = FakeStore::default();
+
+        let report = drain_log_event_queue_until(
+            &mut queue,
+            &mut store,
+            10,
+            Some(Instant::now()),
+            BATCH_STORE_LIMIT,
+        )
+        .await
+        .expect("drained");
+
+        assert_eq!(
+            report,
+            DrainReport {
+                budget_spent: true,
+                ..Default::default()
+            }
+        );
+        assert_eq!(queue.ready.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_report_counts_each_outcome() {
+        let mut queue = FakeQueue::with(vec![
+            event("ee1", "a"),
+            event(GONE_ELECTION_EVENT, "b"),
+            b"not json".to_vec(),
+            event("ee2", "c"),
+        ]);
+        let mut store = FakeStore::default();
+        store.unreadable_events.insert("ee2".to_string());
+
+        let result =
+            drain_log_event_queue_until(&mut queue, &mut store, 10, None, BATCH_STORE_LIMIT).await;
+
+        // A retained delivery fails the run once the others are handled.
+        assert!(result.is_err());
+        assert_eq!(queue.acked.len(), 3);
+        assert_eq!(queue.dead_lettered.len(), 2);
+        assert_eq!(queue.unacked_tags(), vec![4]);
+    }
+
+    fn lookup(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let pairs: HashMap<String, String> = pairs
+            .iter()
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect();
+        move |name| pairs.get(name).cloned()
+    }
+
+    #[test]
+    fn dispatcher_settings_default_and_override() {
+        assert_eq!(
+            DispatcherSettings::from_lookup(lookup(&[])).unwrap(),
+            DispatcherSettings::default()
+        );
+        assert_eq!(
+            DispatcherSettings::from_lookup(lookup(&[
+                (RUN_BUDGET_ENV_VAR, "30"),
+                (TX_MAX_ENTRIES_ENV_VAR, "500"),
+            ]))
+            .unwrap(),
+            DispatcherSettings {
+                run_budget: Duration::from_secs(30),
+                tx_max_entries: 500,
+            }
+        );
+    }
+
+    #[test]
+    fn invalid_dispatcher_settings_name_their_variable() {
+        for (name, value) in [
+            (RUN_BUDGET_ENV_VAR, "0"),
+            (RUN_BUDGET_ENV_VAR, "abc"),
+            (RUN_BUDGET_ENV_VAR, "601"),
+            (TX_MAX_ENTRIES_ENV_VAR, "0"),
+            (TX_MAX_ENTRIES_ENV_VAR, "-5"),
+            (TX_MAX_ENTRIES_ENV_VAR, "1"),
+            (TX_MAX_ENTRIES_ENV_VAR, "2"),
+            (TX_MAX_ENTRIES_ENV_VAR, "1025"),
+        ] {
+            let err = DispatcherSettings::from_lookup(lookup(&[(name, value)]))
+                .unwrap_err()
+                .to_string();
+            assert!(err.contains(name), "{name}={value}: {err}");
+        }
+        for value in ["3", "1024"] {
+            assert!(
+                DispatcherSettings::from_lookup(lookup(&[(TX_MAX_ENTRIES_ENV_VAR, value)])).is_ok()
+            );
+        }
+    }
+
+    #[test]
+    fn a_setting_that_is_not_unicode_is_refused_rather_than_unset() {
+        use std::os::unix::ffi::OsStringExt;
+        let not_unicode = std::env::VarError::NotUnicode(std::ffi::OsString::from_vec(vec![0xff]));
+
+        let err = env_value(RUN_BUDGET_ENV_VAR, Err(not_unicode))
+            .unwrap_err()
+            .to_string();
+
+        assert!(err.contains(RUN_BUDGET_ENV_VAR), "{err}");
+        assert_eq!(
+            env_value(RUN_BUDGET_ENV_VAR, Err(std::env::VarError::NotPresent)).unwrap(),
+            None
+        );
+        assert_eq!(
+            env_value(RUN_BUDGET_ENV_VAR, Ok("60".to_string())).unwrap(),
+            Some("60".to_string())
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_store_that_never_answers_ends_each_run_and_loses_no_event() {
+        let mut queue = FakeQueue::with(vec![event("ee1", "a"), event("ee1", "b")]);
+        let mut store = FakeStore {
+            stalled: true,
+            ..Default::default()
+        };
+
+        // Each run abandons its first batch at the store limit and stops,
+        // before the dispatcher's hard timeout would return its deliveries
+        // without republishing them.
+        let hard_timeout = DispatcherSettings::default().run_budget
+            + crate::tasks::electoral_log::DISPATCHER_RUN_GRACE;
+        for run in 0..30 {
+            let err = tokio::time::timeout(
+                hard_timeout,
+                drain_log_event_queue_until(&mut queue, &mut store, 1, None, BATCH_STORE_LIMIT),
+            )
+            .await
+            .expect("the run ended before the hard timeout")
+            .expect_err("a stalled store fails the run");
+            assert!(
+                err.downcast_ref::<BatchStoreStalled>().is_some(),
+                "run {run}: {err:#}"
+            );
+            assert!(queue.unacked.len() <= 1, "run {run} read past its batch");
+            // The channel closes at the end of the run.
+            queue.requeue_unacked();
+            assert_eq!(queue.ready.len(), 2, "run {run}");
+            let handed_back = queue
+                .ready
+                .iter()
+                .map(|delivery| delivery.3)
+                .max()
+                .unwrap_or(0);
+            assert!(
+                handed_back < 20,
+                "handed back {handed_back} times by run {run}"
+            );
+        }
+        let republished = queue.republished.len();
+
+        // Once the store answers again, both events are written once.
+        store.stalled = false;
+        drain_log_event_queue(&mut queue, &mut store, 10)
+            .await
+            .expect("drained");
+
+        assert!(republished >= 2);
+        let mut persisted = store.persisted.clone();
+        persisted.sort();
+        assert_eq!(persisted, vec!["a", "b"]);
+        assert!(queue.ready.is_empty());
+        assert!(queue.unacked.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_delivery_retained_run_after_run_is_republished_before_its_limit() {
+        let mut queue = FakeQueue::with(vec![event("ee1", "a"), event("ee2", "b")]);
+        let mut store = FakeStore::default();
+        store.unavailable_boards.insert(board_of("ee1"));
+
+        let mut republished_at = None;
+        for run in 0..25 {
+            let _ = drain_log_event_queue(&mut queue, &mut store, 10).await;
+            if republished_at.is_none() && !queue.republished.is_empty() {
+                republished_at = Some(run);
+            }
+            // The channel closes at the end of the run.
+            queue.requeue_unacked();
+            let handed_back = queue
+                .ready
+                .iter()
+                .map(|delivery| delivery.3)
+                .max()
+                .unwrap_or(0);
+            assert!(
+                handed_back < 20,
+                "handed back {handed_back} times by run {run}"
+            );
+        }
+
+        // The healthy event is stored once; the waiting one is still queued,
+        // a fresh copy every ten returns, under its correlation ID.
+        assert_eq!(store.persisted, vec!["b"]);
+        assert_eq!(republished_at, Some(REPUBLISH_AT_DELIVERY_COUNT as usize));
+        assert_eq!(queue.republished, vec![1, 1]);
+        assert_eq!(queue.ready.len(), 1);
+        assert_eq!(queue.ready[0].1.as_deref(), Some("task-1"));
     }
 }

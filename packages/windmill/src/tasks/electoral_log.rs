@@ -11,8 +11,9 @@ use crate::services::election_event_board::get_election_event_board;
 use crate::services::electoral_log::ElectoralLog;
 use crate::services::electoral_log_outbox::relay_configured_log_events;
 use crate::services::electoral_log_queue::{
-    drain_log_event_queue, identify_log_events, store_log_events, AmqpLogEventQueue, BoardDelivery,
-    EventOutcome, LogEventPreparation, LogEventStore,
+    drain_log_event_queue_until, identify_log_events, store_log_events, AmqpLogEventQueue,
+    BatchStoreStalled, BoardDelivery, DispatcherSettings, EventOutcome, LogEventPreparation,
+    LogEventStore, BATCH_STORE_LIMIT,
 };
 use crate::services::protocol_manager::{get_board_client, get_protocol_manager};
 use crate::services::users::get_user_area_id;
@@ -23,14 +24,19 @@ use b3::messages::message::Signer;
 use celery::error::TaskError;
 use dashmap::DashMap;
 use deadpool_postgres::{Client as DbClient, Transaction};
-use electoral_log::client::board_client::{BoardClient, DeliveryReceipt, ElectoralLogMessage};
+use electoral_log::client::board_client::{
+    BoardClient, DeliveryReceipt, DeliveryRows, ElectoralLogMessage,
+};
 use immudb_rs::TxMode;
 use once_cell::sync::Lazy;
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
 use sequent_core::services::keycloak::get_event_realm;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
+use sequent_core::types::hasura::core::ElectionEvent;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::future::Future;
+use std::time::Duration;
 use strand::backend::ristretto::RistrettoCtx;
 use strand::signature::StrandSignaturePk;
 use tracing::{info, instrument, warn};
@@ -151,7 +157,8 @@ pub async fn process_electoral_log_events_batch(
     events: Vec<LogEventInput>,
 ) -> Result<()> {
     let events = identify_log_events(&task.request.correlation_id, true, events)?;
-    let outcomes = store_log_events(&mut ElectoralLogBoards, events).await?;
+    let mut boards = ElectoralLogBoards::new(&DispatcherSettings::from_env()?);
+    let outcomes = store_log_events(&mut boards, events).await?;
     let failed = outcomes
         .iter()
         .filter(|outcome| !matches!(outcome, EventOutcome::Stored))
@@ -239,16 +246,30 @@ async fn prepare_log_event(
     hasura_tx: &Transaction<'_>,
     keycloak_transaction: &Transaction<'_>,
     input: &LogEventInput,
+    cache: &mut BatchCache,
 ) -> anyhow::Result<LogEventPreparation<ElectoralLogMessage>> {
     if let Err(err) =
         parse_uuid_v4(&input.tenant_id).and_then(|_| parse_uuid_v4(&input.election_event_id))
     {
         return Ok(LogEventPreparation::Rejected(err));
     }
-    let Some(election_event) =
-        get_election_event_by_id_if_exist(hasura_tx, &input.tenant_id, &input.election_event_id)
-            .await
-            .with_context(|| "Error getting election event")?
+    let event_key = (input.tenant_id.clone(), input.election_event_id.clone());
+    if !cache.election_events.contains_key(&event_key) {
+        let election_event = get_election_event_by_id_if_exist(
+            hasura_tx,
+            &input.tenant_id,
+            &input.election_event_id,
+        )
+        .await
+        .with_context(|| "Error getting election event")?;
+        cache
+            .election_events
+            .insert(event_key.clone(), election_event);
+    }
+    let Some(election_event) = cache
+        .election_events
+        .get(&event_key)
+        .and_then(Option::as_ref)
     else {
         return Ok(LogEventPreparation::Rejected(anyhow!(
             "Election event {} not found",
@@ -285,15 +306,23 @@ async fn prepare_log_event(
             let user_area_id = get_user_area_id(keycloak_transaction, &realm, &user_id)
                 .await
                 .with_context(|| "Error getting user area id")?;
-            let electoral_log = ElectoralLog::new(
-                hasura_tx,
-                &input.tenant_id,
-                Some(&election_event.id),
-                &board,
-            )
-            .await
-            .with_context(|| "Error initializing electoral log")?;
-            build_keycloak_event_messages(&electoral_log, input, event_type, user_id, user_area_id)
+            let log_key = board_key(&input.tenant_id, &election_event.id, &board);
+            if !cache.electoral_logs.contains_key(&log_key) {
+                let electoral_log = ElectoralLog::new(
+                    hasura_tx,
+                    &input.tenant_id,
+                    Some(&election_event.id),
+                    &board,
+                )
+                .await
+                .with_context(|| "Error initializing electoral log")?;
+                cache.electoral_logs.insert(log_key.clone(), electoral_log);
+            }
+            let electoral_log = cache
+                .electoral_logs
+                .get(&log_key)
+                .ok_or_else(|| anyhow!("Electoral log for board {board} not cached"))?;
+            build_keycloak_event_messages(electoral_log, input, event_type, user_id, user_area_id)
         }
     };
 
@@ -307,6 +336,14 @@ async fn prepare_log_event(
         Ok(messages) => LogEventPreparation::Ready { board, messages },
         Err(err) => LogEventPreparation::Rejected(err),
     })
+}
+
+/// What the events of one batch share, read once per batch: an election
+/// event and the signer of its board's Keycloak entries.
+#[derive(Default)]
+struct BatchCache {
+    election_events: HashMap<(String, String), Option<ElectionEvent>>,
+    electoral_logs: HashMap<(String, String, String), ElectoralLog>,
 }
 
 pub(crate) fn build_keycloak_event_messages(
@@ -346,24 +383,23 @@ pub(crate) fn build_keycloak_event_messages(
     Ok(messages)
 }
 
-// A communications delivery writes two audit rows plus its receipt. Keeping
-// sixteen whole deliveries per transaction leaves room for immudb's SQL indexes.
-const ELECTORAL_LOG_DELIVERIES_PER_TRANSACTION: usize = 16;
-
 /// Savepoint under which one event of a batch is prepared.
 const EVENT_SAVEPOINT: &str = "electoral_log_event";
 
 /// Prepares each event under its own savepoints of both transactions: a failed
 /// query rolls back only its event's savepoint, which is retained, and the
-/// events after it are still prepared.
-pub(crate) async fn prepare_each<M>(
+/// events after it are still prepared. `state` is shared by the events of the
+/// batch, for example to read what they have in common once.
+pub(crate) async fn prepare_each<M, C>(
     hasura_tx: &mut Transaction<'_>,
     keycloak_transaction: &mut Transaction<'_>,
     events: &[LogEventInput],
+    state: &mut C,
     mut prepare: impl AsyncFnMut(
         &Transaction<'_>,
         &Transaction<'_>,
         &LogEventInput,
+        &mut C,
     ) -> anyhow::Result<LogEventPreparation<M>>,
 ) -> anyhow::Result<Vec<LogEventPreparation<M>>> {
     let mut preparations = Vec::with_capacity(events.len());
@@ -376,7 +412,7 @@ pub(crate) async fn prepare_each<M>(
             .savepoint(EVENT_SAVEPOINT)
             .await
             .with_context(|| "Error starting a keycloak savepoint")?;
-        match prepare(&hasura_event, &keycloak_event, input).await {
+        match prepare(&hasura_event, &keycloak_event, input, state).await {
             Ok(preparation) => {
                 keycloak_event.commit().await?;
                 hasura_event.commit().await?;
@@ -393,7 +429,17 @@ pub(crate) async fn prepare_each<M>(
 }
 
 /// Writes electoral log events to the board of their election event.
-struct ElectoralLogBoards;
+struct ElectoralLogBoards {
+    tx_max_entries: usize,
+}
+
+impl ElectoralLogBoards {
+    fn new(settings: &DispatcherSettings) -> Self {
+        ElectoralLogBoards {
+            tx_max_entries: settings.tx_max_entries,
+        }
+    }
+}
 
 #[async_trait]
 impl LogEventStore for ElectoralLogBoards {
@@ -429,7 +475,10 @@ impl LogEventStore for ElectoralLogBoards {
             &mut hasura_tx,
             &mut keycloak_transaction,
             events,
-            async |hasura, keycloak, input| prepare_log_event(hasura, keycloak, input).await,
+            &mut BatchCache::default(),
+            async |hasura, keycloak, input, cache| {
+                prepare_log_event(hasura, keycloak, input, cache).await
+            },
         )
         .await?;
 
@@ -446,41 +495,96 @@ impl LogEventStore for ElectoralLogBoards {
         deliveries: Vec<BoardDelivery<ElectoralLogMessage>>,
     ) -> anyhow::Result<Vec<DeliveryReceipt>> {
         let mut board_client = get_board_client().await?;
-        persist_board_deliveries(&mut board_client, board, &deliveries).await
+        persist_board_deliveries_within(&mut board_client, board, &deliveries, self.tx_max_entries)
+            .await
     }
 }
 
-/// Commits the deliveries of one board a few at a time. A failure after some
-/// transactions are committed leaves every delivery of the board in the
-/// queue; their receipts make writing the committed ones again a no-op.
+/// The immudb entries a delivery writes: its audit rows and its receipt.
+fn delivery_entries<M>(delivery: &BoardDelivery<M>) -> usize {
+    delivery.messages.len() + 1
+}
+
+/// Splits deliveries into consecutive chunks of at most `max_entries`
+/// entries, never splitting a delivery.
+pub fn chunk_by_entries<M>(
+    deliveries: &[BoardDelivery<M>],
+    max_entries: usize,
+) -> anyhow::Result<Vec<&[BoardDelivery<M>]>> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    let mut entries = 0;
+    for (index, delivery) in deliveries.iter().enumerate() {
+        let delivery_entries = delivery_entries(delivery);
+        anyhow::ensure!(
+            delivery_entries <= max_entries,
+            "Electoral log delivery {} has {delivery_entries} entries, more than the {max_entries} of a transaction",
+            delivery.delivery_id
+        );
+        if entries + delivery_entries > max_entries {
+            chunks.push(&deliveries[start..index]);
+            start = index;
+            entries = 0;
+        }
+        entries += delivery_entries;
+    }
+    if start < deliveries.len() {
+        chunks.push(&deliveries[start..]);
+    }
+    Ok(chunks)
+}
+
+/// Commits the deliveries of one board with the dispatcher's default
+/// transaction size; see `persist_board_deliveries_within`.
 pub async fn persist_board_deliveries(
     board_client: &mut BoardClient,
     board: &str,
     deliveries: &[BoardDelivery<ElectoralLogMessage>],
 ) -> anyhow::Result<Vec<DeliveryReceipt>> {
+    persist_board_deliveries_within(
+        board_client,
+        board,
+        deliveries,
+        DispatcherSettings::default().tx_max_entries,
+    )
+    .await
+}
+
+/// Commits the deliveries of one board in transactions of at most
+/// `max_entries` entries. A failure after some transactions are committed
+/// leaves every delivery of the board in the queue; their receipts make
+/// writing the committed ones again a no-op.
+pub async fn persist_board_deliveries_within(
+    board_client: &mut BoardClient,
+    board: &str,
+    deliveries: &[BoardDelivery<ElectoralLogMessage>],
+    max_entries: usize,
+) -> anyhow::Result<Vec<DeliveryReceipt>> {
+    let chunks = chunk_by_entries(deliveries, max_entries)?;
     board_client.open_session(board).await?;
     let result = async {
         board_client
             .ensure_electoral_log_delivery_receipts()
             .await?;
         let mut receipts = Vec::with_capacity(deliveries.len());
-        for chunk in deliveries.chunks(ELECTORAL_LOG_DELIVERIES_PER_TRANSACTION) {
+        for chunk in chunks {
+            let rows: Vec<DeliveryRows> = chunk
+                .iter()
+                .map(|delivery| DeliveryRows {
+                    delivery_id: &delivery.delivery_id,
+                    payload_hash: &delivery.payload_hash,
+                    messages: &delivery.messages,
+                })
+                .collect();
             let immudb_tx = board_client.new_tx(TxMode::ReadWrite).await?;
-            for delivery in chunk {
-                receipts.push(
-                    board_client
-                        .insert_electoral_log_delivery(
-                            &immudb_tx,
-                            &delivery.delivery_id,
-                            &delivery.payload_hash,
-                            &delivery.messages,
-                        )
-                        .await
-                        .with_context(|| {
-                            format!("Error inserting electoral log delivery for board {board}")
-                        })?,
-                );
-            }
+            receipts.extend(
+                board_client
+                    .insert_electoral_log_deliveries(&immudb_tx, &rows)
+                    .await
+                    .with_context(|| {
+                        format!("Error inserting electoral log deliveries for board {board}")
+                    })?,
+            );
             board_client.commit(&immudb_tx).await.with_context(|| {
                 format!("Error committing immudb transaction for board {board}")
             })?;
@@ -521,18 +625,65 @@ pub async fn relay_electoral_log_outbox() -> Result<()> {
 // deadline shorter than a large batch would retry it forever.
 #[celery::task(max_retries = 0, expires = 1)]
 pub async fn electoral_log_batch_dispatcher() -> Result<()> {
+    let settings = DispatcherSettings::from_env()?;
+    let slug = std::env::var("ENV_SLUG").with_context(|| "missing env var ENV_SLUG")?;
+    // Runs started while another holds the lock, for example by the next
+    // beat ticks, return at once: one writer per environment never conflicts
+    // with itself in immudb.
+    let client = get_hasura_pool()
+        .await
+        .get()
+        .await
+        .with_context(|| "Error getting DB pool for the dispatcher lock")?;
+    let Some(_writer) = DispatcherLock::try_acquire(client, &slug).await? else {
+        info!("Another electoral log dispatcher run is in progress");
+        return Ok(());
+    };
     info!("starting electoral_log_batch_dispatcher");
+    let limit = settings.run_budget + DISPATCHER_RUN_GRACE;
+    tokio::time::timeout(limit, dispatch_queued_log_events(&slug, &settings))
+        .await
+        .map_err(|_| anyhow!("Electoral log dispatcher run exceeded {limit:?}"))??;
+    info!("finishing electoral_log_batch_dispatcher");
+    Ok(())
+}
 
+/// How long a run may take beyond its budget to finish the batch it started
+/// before it is abandoned. A batch's write is bounded well within it, so the
+/// run settles its deliveries, republishing those near their limit, before
+/// the hard timeout can return them uncounted.
+pub(crate) const DISPATCHER_RUN_GRACE: Duration = Duration::from_secs(60);
+const _: () = assert!(BATCH_STORE_LIMIT.as_secs() * 2 <= DISPATCHER_RUN_GRACE.as_secs());
+
+/// When a run started at `started` stops taking batches from `source`.
+/// Batches queued by an earlier version get at most half of the run, so a
+/// backlog of them cannot keep the live queue from being read.
+fn queue_deadline(
+    source: &Queue,
+    started: tokio::time::Instant,
+    run_budget: Duration,
+) -> tokio::time::Instant {
+    match source {
+        Queue::ElectoralLogBatch => started + run_budget / 2,
+        _ => started + run_budget,
+    }
+}
+
+async fn dispatch_queued_log_events(
+    slug: &str,
+    settings: &DispatcherSettings,
+) -> anyhow::Result<()> {
     // Reuse the global AMQP connection.
     let connection_arc = get_celery_connection().await?;
-    let slug = std::env::var("ENV_SLUG").with_context(|| "missing env var ENV_SLUG")?;
-
     // Get the batch size from PgConfig.
     let batch_size: usize = PgConfig::from_env()?.default_sql_batch_size.try_into()?;
+    let started = tokio::time::Instant::now();
+    let mut boards = ElectoralLogBoards::new(settings);
 
     let mut failed_queues = Vec::new();
     for source in [Queue::ElectoralLogBatch, Queue::ElectoralLogEvent] {
-        let queue_name = source.queue_name(&slug);
+        let deadline = queue_deadline(&source, started, settings.run_budget);
+        let queue_name = source.queue_name(slug);
         // Each queue has its own channel: dropping it returns the deliveries
         // left unacknowledged to their queue.
         let channel = connection_arc
@@ -542,21 +693,136 @@ pub async fn electoral_log_batch_dispatcher() -> Result<()> {
         let mut queue = AmqpLogEventQueue::new(
             channel,
             queue_name.clone(),
-            Queue::ElectoralLogDeadLetter.queue_name(&slug),
+            Queue::ElectoralLogDeadLetter.queue_name(slug),
         )
-        .await?;
-        if let Err(err) =
-            drain_log_event_queue(&mut queue, &mut ElectoralLogBoards, batch_size).await
+        .await?
+        .with_prefetch(u16::try_from(batch_size).unwrap_or(u16::MAX));
+        if let Err(err) = drain_log_event_queue_until(
+            &mut queue,
+            &mut boards,
+            batch_size,
+            Some(deadline),
+            BATCH_STORE_LIMIT,
+        )
+        .await
         {
             warn!(queue = %queue_name, error = ?err, "Electoral log events left in the queue");
+            let stalled = err.downcast_ref::<BatchStoreStalled>().is_some();
             failed_queues.push(queue_name);
+            if stalled {
+                break;
+            }
         }
     }
     if !failed_queues.is_empty() {
-        return Err(anyhow!("Electoral log events were left in {failed_queues:?}").into());
+        return Err(anyhow!(
+            "Electoral log events were left in {failed_queues:?}"
+        ));
     }
-    info!("finishing electoral_log_batch_dispatcher");
     Ok(())
+}
+
+/// The session-level advisory lock that makes a dispatcher run the only one
+/// of its environment. Its connection is never returned to the pool: dropping
+/// the holder closes it, which releases the lock even when the run fails, is
+/// abandoned or panics, and so does the death of the process.
+struct DispatcherLock {
+    _connection: deadpool_postgres::ClientWrapper,
+}
+
+impl DispatcherLock {
+    fn key(slug: &str) -> String {
+        format!("electoral_log_dispatcher:{slug}")
+    }
+
+    /// Takes the lock on `client`'s connection, which it keeps, or returns
+    /// `None`, and the client to its pool, if another run holds it.
+    async fn try_acquire(client: DbClient, slug: &str) -> anyhow::Result<Option<Self>> {
+        let locked: bool = client
+            .query_one(
+                "SELECT pg_try_advisory_lock(hashtextextended($1, 0))",
+                &[&Self::key(slug)],
+            )
+            .await
+            .with_context(|| "Error taking the electoral log dispatcher lock")?
+            .try_get(0)?;
+        Ok(locked.then(|| DispatcherLock {
+            _connection: deadpool::managed::Object::take(client),
+        }))
+    }
+}
+
+#[cfg(test)]
+mod chunk_tests {
+    use super::*;
+
+    fn delivery(index: usize, messages: usize) -> BoardDelivery<String> {
+        BoardDelivery {
+            delivery_id: format!("d{index}"),
+            payload_hash: String::new(),
+            messages: vec![String::new(); messages],
+        }
+    }
+
+    fn sizes(chunks: &[&[BoardDelivery<String>]]) -> Vec<usize> {
+        chunks.iter().map(|chunk| chunk.len()).collect()
+    }
+
+    #[test]
+    fn chunks_fill_up_to_the_entry_limit_without_splitting_deliveries() {
+        // One audit row and a receipt each: 2 entries per delivery.
+        let deliveries: Vec<_> = (0..7).map(|index| delivery(index, 1)).collect();
+        assert_eq!(
+            sizes(&chunk_by_entries(&deliveries, 6).unwrap()),
+            vec![3, 3, 1]
+        );
+        assert_eq!(
+            sizes(&chunk_by_entries(&deliveries, 1000).unwrap()),
+            vec![7]
+        );
+
+        // A delivery of 3 entries that does not fit starts a new chunk.
+        let mixed = vec![
+            delivery(0, 1),
+            delivery(1, 1),
+            delivery(2, 2),
+            delivery(3, 1),
+        ];
+        assert_eq!(sizes(&chunk_by_entries(&mixed, 5).unwrap()), vec![2, 2]);
+
+        let every: Vec<String> = chunk_by_entries(&mixed, 5)
+            .unwrap()
+            .iter()
+            .flat_map(|chunk| chunk.iter().map(|delivery| delivery.delivery_id.clone()))
+            .collect();
+        assert_eq!(every, vec!["d0", "d1", "d2", "d3"]);
+        assert!(chunk_by_entries::<String>(&[], 5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_delivery_larger_than_a_transaction_is_refused() {
+        let deliveries = vec![delivery(0, 1), delivery(1, 5)];
+        let Err(err) = chunk_by_entries(&deliveries, 4) else {
+            panic!("a delivery of 6 entries fit in 4");
+        };
+        let err = err.to_string();
+        assert!(err.contains("d1"), "{err}");
+    }
+
+    #[test]
+    fn legacy_batches_get_at_most_half_of_a_run() {
+        let started = tokio::time::Instant::now();
+        let budget = Duration::from_secs(120);
+
+        assert_eq!(
+            queue_deadline(&Queue::ElectoralLogBatch, started, budget),
+            started + Duration::from_secs(60)
+        );
+        assert_eq!(
+            queue_deadline(&Queue::ElectoralLogEvent, started, budget),
+            started + budget
+        );
+    }
 }
 
 #[cfg(test)]
@@ -577,6 +843,38 @@ mod tests {
             .get()
             .await
             .unwrap()
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the disposable database fixture"]
+    async fn one_dispatcher_run_per_environment_holds_the_lock() {
+        let slug = format!("synthetic-{}", uuid::Uuid::new_v4().simple());
+        let first = DispatcherLock::try_acquire(database().await, &slug)
+            .await
+            .unwrap();
+        let second = DispatcherLock::try_acquire(database().await, &slug)
+            .await
+            .unwrap();
+        let other_environment =
+            DispatcherLock::try_acquire(database().await, &format!("{slug}-other"))
+                .await
+                .unwrap();
+        // Dropping the holder closes its connection, which releases the lock.
+        drop(first);
+        let mut after_release = None;
+        for _ in 0..50 {
+            after_release = DispatcherLock::try_acquire(database().await, &slug)
+                .await
+                .unwrap();
+            if after_release.is_some() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+
+        assert!(second.is_none());
+        assert!(other_environment.is_some());
+        assert!(after_release.is_some());
     }
 
     fn input(election_event_id: &str) -> LogEventInput {
@@ -620,7 +918,8 @@ mod tests {
             &mut hasura_tx,
             &mut keycloak_tx,
             &events,
-            async |hasura, keycloak, input| failing_then_healthy(hasura, keycloak, input).await,
+            &mut (),
+            async |hasura, keycloak, input, _| failing_then_healthy(hasura, keycloak, input).await,
         )
         .await
         .unwrap();
