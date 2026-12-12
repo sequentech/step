@@ -78,6 +78,7 @@ async fn ballot(
             username: Some("voter"),
             allowed_votes: 0,
             vitrine: None,
+            head_note: None,
         })
         .await
         .expect("accepted ballot");

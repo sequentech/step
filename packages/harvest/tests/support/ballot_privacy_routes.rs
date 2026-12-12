@@ -1271,6 +1271,7 @@ async fn signed_private_ballot(
                     username: None,
                     allowed_votes: 2,
                     vitrine: None,
+                    head_note: None,
                 },
                 &AcceptReceived {
                     ballot_id: &received.ballot_id,

@@ -445,17 +445,14 @@ pub fn short_tracking_id_of_len(tracking_id: &str, characters: usize) -> String 
 }
 
 /// The log head the device committed to (head0): a `ballots` checkpoint's
-/// size and root, with its log-time and the log-time cosignature over them.
+/// size and root, with its log-time (the timestamp of the log's own `0x06`
+/// line). Vitrine format v2: the signatures stay in the checkpoint note,
+/// which the answer carries as `head_note`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeadZero {
     pub size: u64,
     pub root: [u8; 32],
     pub time: u64,
-    /// The Ed25519 log-time cosignature of `cosignature/v1`.
-    pub sig: [u8; 64],
-    /// The log key's Ed25519 signature over the checkpoint body
-    /// `<origin>\n<size>\n<base64 root>\n`.
-    pub log_sig: [u8; 64],
 }
 
 /// A Tracking ID v3 and what it follows from: the device's commitment `c`,
@@ -485,10 +482,9 @@ pub struct BallotTrackingV3 {
     pub head_root: String,
     /// Decimal POSIX seconds.
     pub head_time: String,
-    /// Standard base64 of the 64-byte cosignature.
-    pub head_sig: String,
-    /// Standard base64 of the log's own 64-byte signature over head0.
-    pub head_log_sig: String,
+    /// head0's checkpoint note, reduced to the log's own ML-DSA-44 `0x06`
+    /// line (Vitrine format v2): the device keeps it with its receipt.
+    pub head_note: String,
     /// Hex of the 96-byte proof.
     pub vrf_proof: String,
     /// 8, or 12 once the log holds 2^20 entries.
@@ -563,8 +559,8 @@ impl TrackingV3 {
                 == self.id
     }
 
-    pub fn answer(&self) -> BallotTrackingV3 {
-        use base64::{engine::general_purpose::STANDARD, Engine as _};
+    /// The answer, with head0's checkpoint note as the ballot box stored it.
+    pub fn answer(&self, head_note: &str) -> BallotTrackingV3 {
         BallotTrackingV3 {
             suite: self.suite,
             tracking_id: plain_tracking_id(&self.tracking_id()),
@@ -572,8 +568,7 @@ impl TrackingV3 {
             head_size: self.head.size.to_string(),
             head_root: hex::encode(self.head.root),
             head_time: self.head.time.to_string(),
-            head_sig: STANDARD.encode(self.head.sig),
-            head_log_sig: STANDARD.encode(self.head.log_sig),
+            head_note: head_note.to_string(),
             vrf_proof: hex::encode(self.proof),
             short_len: crate::vrf::short_len(self.head.size) as u8,
         }
@@ -830,8 +825,6 @@ mod v3_tests {
             .try_into()
             .unwrap(),
             time: 1793001700,
-            sig: hex::decode("1e41cba010d81d9b0b9134d778e6fdcc74256b42d9535f3988c87d80d42b37e03f261f613ebbbfce611628cc9fd6f1ba3d69ae0a669362ef470566196a6fc60d").unwrap().try_into().unwrap(),
-            log_sig: hex::decode("71004a90daac5d0b586f4689931bd68cf189968f4c5adb14dd93bc316678f74af4f660a60a9edd54067bfa13c8672e27139f96bd291121a0574e33a621879101").unwrap().try_into().unwrap(),
         }
     }
 
@@ -858,7 +851,7 @@ mod v3_tests {
             t.tracking_id(),
             "DWJY-KC3J-2K0Y-XC4F-C4DY-M7MD-GCHJ-CNY0-KT3H-PN74-YCXH-5RDM-FE90"
         );
-        let answer = t.answer();
+        let answer = t.answer("a note\n");
         assert_eq!(
             answer.tracking_id,
             "DWJYKC3J2K0YXC4FC4DYM7MDGCHJCNY0KT3HPN74YCXH5RDMFE90"
@@ -871,14 +864,7 @@ mod v3_tests {
         assert_eq!(answer.head_size, "1234");
         assert_eq!(answer.head_time, "1793001700");
         assert_eq!(answer.short_len, 8);
-        assert_eq!(
-            hex::encode(
-                base64::engine::general_purpose::STANDARD
-                    .decode(&answer.head_log_sig)
-                    .unwrap()
-            ),
-            "71004a90daac5d0b586f4689931bd68cf189968f4c5adb14dd93bc316678f74af4f660a60a9edd54067bfa13c8672e27139f96bd291121a0574e33a621879101"
-        );
+        assert_eq!(answer.head_note, "a note\n");
         let pk = hex::decode("8e036c05bb770e07af2b57c4a65958430027939094b332574208c430750a5609554e4adb683f771581da15204e0b966d").unwrap().try_into().unwrap();
         assert!(t.verify(&pk));
         let mut forged = t;

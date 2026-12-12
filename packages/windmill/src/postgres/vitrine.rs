@@ -25,8 +25,8 @@ pub struct VitrineLog {
     pub instance_id: String,
     pub origin: String,
     pub url: String,
+    /// The log's one key, an ML-DSA-44 `0x06` vkey (Vitrine format v2).
     pub vkey: String,
-    pub log_time_vkey: String,
     pub visibility: TransparencyMode,
     /// The `events` log's only.
     pub submission_token: Option<String>,
@@ -38,7 +38,7 @@ pub struct VitrineLog {
 }
 
 const LOG_COLUMNS: &str = "name, sidecar_name, log_id, instance_id, origin, url, vkey, \
-     log_time_vkey, visibility, submission_token, policy_ack, enrolment, \
+     visibility, submission_token, policy_ack, enrolment, \
      frozen_at IS NOT NULL AS frozen";
 
 impl TryFrom<&Row> for VitrineLog {
@@ -55,7 +55,6 @@ impl TryFrom<&Row> for VitrineLog {
             origin: row.try_get("origin")?,
             url: row.try_get("url")?,
             vkey: row.try_get("vkey")?,
-            log_time_vkey: row.try_get("log_time_vkey")?,
             visibility: TransparencyMode::from_str(&visibility)
                 .map_err(|_| anyhow!("Unknown Vitrine log visibility {visibility}"))?,
             submission_token: row.try_get("submission_token")?,
@@ -123,8 +122,8 @@ pub async fn insert_vitrine_log(
     tx.execute(
         "INSERT INTO sequent_backend.vitrine_log \
          (tenant_id, election_event_id, name, sidecar_name, log_id, instance_id, origin, url, \
-          vkey, log_time_vkey, visibility, submission_token) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+          vkey, visibility, submission_token) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
         &[
             &tenant,
             &event,
@@ -135,7 +134,6 @@ pub async fn insert_vitrine_log(
             &log.origin,
             &log.url,
             &log.vkey,
-            &log.log_time_vkey,
             &log.visibility.to_string(),
             &log.submission_token,
         ],

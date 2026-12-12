@@ -191,8 +191,7 @@ fn casts_in_transparent_events_carry_their_entry() {
         log_id: 7,
         sidecar_name: "tenant/event/ballots".into(),
         origin: "example.org/ballots".into(),
-        log_vkey: "example.org/ballots+00000000+AQ==".into(),
-        log_time_vkey: "example.org/ballots+00000000+BA==".into(),
+        log_vkey: "example.org/ballots+00000000+Bg==".into(),
         quiet_start: None,
     };
     assert_eq!(
@@ -858,8 +857,7 @@ fn a_cast_with_no_receipt_answers_its_tracking() {
         log_id: 7,
         sidecar_name: "tenant/event/ballots".into(),
         origin: "example.org/ballots".into(),
-        log_vkey: "example.org/ballots+00000000+AQ==".into(),
-        log_time_vkey: "example.org/ballots+00000000+BA==".into(),
+        log_vkey: "example.org/ballots+00000000+Bg==".into(),
         quiet_start: None,
     };
     let tracking = BallotTrackingV3 {
@@ -869,8 +867,7 @@ fn a_cast_with_no_receipt_answers_its_tracking() {
         head_size: "1234".into(),
         head_root: "cd".repeat(32),
         head_time: "1793001700".into(),
-        head_sig: "c2ln".into(),
-        head_log_sig: "bG9n".into(),
+        head_note: "example.org/ballots\n1234\nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc3Nzc0=\n\n\u{2014} example.org/ballots AAAA\n".into(),
         vrf_proof: "ef".repeat(96),
         short_len: 8,
     };
@@ -897,9 +894,8 @@ fn a_cast_with_no_receipt_answers_its_tracking() {
         keys,
         [
             "commit",
-            "head_log_sig",
+            "head_note",
             "head_root",
-            "head_sig",
             "head_size",
             "head_time",
             "short_len",

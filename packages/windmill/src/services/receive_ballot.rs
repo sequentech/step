@@ -692,11 +692,11 @@ pub async fn try_receive_ballot_with_network(
                 voter_ballot_signature: &voter_ballot_signature,
                 // The `received` entry is queued with the ballot, in one transaction. Its
                 // `ballot_id` is the Tracking ID v3, with its proof.
-                vitrine: tracking.and_then(|tracking| {
+                vitrine: tracking.as_ref().and_then(|tracking| {
                     target.queue(
                         first_received_at.timestamp(),
                         Some(tracking.tracking_id),
-                        Some(tracking.proof),
+                        Some(tracking.proof.clone()),
                     )
                 }),
                 tracking,

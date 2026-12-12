@@ -192,6 +192,7 @@ async fn privacy_sequencer_orders_bindings_and_deduplicates_recovery_on_runtime(
                     username: None,
                     allowed_votes: 2,
                     vitrine: None,
+                    head_note: None,
                 },
                 &AcceptReceived {
                     ballot_id: &received.ballot_id,

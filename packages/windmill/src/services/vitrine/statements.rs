@@ -1132,7 +1132,7 @@ mod tests {
         assert_eq!(
             chain,
             format!(
-                "vitrine/receipt-chain/v1\npolicy {POLICY_ID}\nlog events\n\
+                "vitrine/receipt-chain/v2\npolicy {POLICY_ID}\nlog events\n\
                  policy-ack 4\nack\n\nrecord 8\nreceipt\n\n"
             )
         );

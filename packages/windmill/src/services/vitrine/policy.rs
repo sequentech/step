@@ -8,7 +8,7 @@
 
 use anyhow::{anyhow, bail, ensure, Result};
 use electoral_log::vitrine::entry::check_id;
-use electoral_log::vitrine::{Vkey, ELECTION_TAG_V2, ELECTION_V2_MEANING_HASH, EVENTS_TAG};
+use electoral_log::vitrine::{KeyKind, Vkey, ELECTION_MEANING_HASH, ELECTION_TAG, EVENTS_TAG};
 use sequent_core::ballot::TransparencyMode;
 use sequent_core::types::hasura::core::Election;
 use sha2::{Digest, Sha256};
@@ -20,9 +20,9 @@ use super::contact::AuthorityContact;
 use super::window::VotingWindow;
 use super::{canonical_id, LogName};
 
-pub const POLICY_HEADER: &str = "vitrine/policy/v1";
-const ALG_ED25519: u8 = 0x01;
-const ALG_COSIGNATURE: u8 = 0x04;
+pub const POLICY_HEADER: &str = "vitrine/policy/v2";
+/// Policy v2: a policy note, its text and signatures, is at most 256 KiB.
+pub const MAX_POLICY_BYTES: usize = 256 * 1024;
 const ON: &str = "on";
 const PARAM_EVENT_ID: &str = "event-id";
 const PARAM_ELECTION_IDS: &str = "election-ids";
@@ -36,7 +36,10 @@ const UNLIMITED_VOTES: i64 = 0;
 /// validation. This application guard runs before either log is installed.
 pub fn check_step_policy_admission(note: &str) -> Result<()> {
     use electoral_log::vitrine::EVENTS_MEANING_HASH;
-    ensure!(note.len() <= 65536, "a policy note is at most 64 KiB");
+    ensure!(
+        note.len() <= MAX_POLICY_BYTES,
+        "a policy note is at most 256 KiB"
+    );
     let text = note.split("\n\n").next().unwrap_or_default();
     let lines: Vec<&str> = text.lines().collect();
     ensure!(
@@ -61,7 +64,7 @@ pub fn check_step_policy_admission(note: &str) -> Result<()> {
         "Step requires exactly its two reviewed profile bindings"
     );
     for (name, tag, meaning) in [
-        ("ballots", ELECTION_TAG_V2, ELECTION_V2_MEANING_HASH),
+        ("ballots", ELECTION_TAG, ELECTION_MEANING_HASH),
         ("events", EVENTS_TAG, EVENTS_MEANING_HASH),
     ] {
         ensure!(profiles.iter().filter(|fields| fields.as_slice() == ["profile", name, tag, meaning]).count() == 1,
@@ -92,9 +95,10 @@ pub fn public_refusal(elections: &[Election]) -> Option<PublicRefusal> {
 #[derive(Debug, Clone)]
 pub struct DraftLog {
     pub origin: String,
+    /// Its one key: an ML-DSA-44 `0x06` vkey named by its origin. Its
+    /// checkpoint cosignature is the checkpoint's log-time.
     pub vkey: String,
-    pub log_time_vkey: String,
-    /// Private-only Ed25519 key, provisioned and held by the sidecar.
+    /// Private-only note key (type T), provisioned and held by the sidecar.
     pub blinded_vkey: Option<String>,
     /// Its tlog-tiles prefix.
     pub url: String,
@@ -138,20 +142,18 @@ pub fn policy_name(
     Ok(format!("{}/{event}", canonical_id(tenant_id)?))
 }
 
-fn check_log_keys(name: LogName, log: &DraftLog) -> Result<(Vkey, Vkey)> {
+fn check_log_key(name: LogName, log: &DraftLog) -> Result<Vkey> {
     let key = Vkey::parse(&log.vkey).map_err(|e| anyhow!("the {name} log's vkey: {e}"))?;
-    let time = Vkey::parse(&log.log_time_vkey)
-        .map_err(|e| anyhow!("the {name} log's log-time vkey: {e}"))?;
     ensure!(
-        key.alg == ALG_ED25519 && time.alg == ALG_COSIGNATURE,
-        "the {name} log's keys aren't an Ed25519 key and a cosignature/v1 key"
+        key.kind == KeyKind::Cosignature,
+        "the {name} log's key isn't an ML-DSA-44 cosigner key (type 0x06)"
     );
     ensure!(
-        key.name == log.origin && time.name == log.origin,
-        "the {name} log's keys aren't named by its origin {}",
+        key.name == log.origin,
+        "the {name} log's key isn't named by its origin {}",
         log.origin
     );
-    Ok((key, time))
+    Ok(key)
 }
 
 fn mirrors_of(config: &DeploymentConfig, name: LogName) -> impl Iterator<Item = &Mirror> {
@@ -186,7 +188,6 @@ fn log_lines(
 ) -> Result<()> {
     let log_name = name.as_ref();
     lines.push(&["log", log_name, &log.vkey, &log.url]);
-    lines.push(&["log-time", log_name, &log.log_time_vkey]);
     match (name, &log.vrf_key) {
         (LogName::Ballots, Some(key)) => {
             check_vrf_key(key)?;
@@ -210,9 +211,8 @@ fn log_lines(
         }
     }
     let (tag, meaning) = match name {
-        // Tracking ID v3: the ballots log is always ballots/v2, whichever
-        // reviewed ballots meaning the deployment configuration names.
-        LogName::Ballots => (ELECTION_TAG_V2, ELECTION_V2_MEANING_HASH),
+        // Tracking ID v3 under format v2: the ballots log is ballots/v3.
+        LogName::Ballots => (ELECTION_TAG, ELECTION_MEANING_HASH),
         LogName::Events => (EVENTS_TAG, config.profiles.events.as_str()),
     };
     lines.push(&["profile", log_name, tag, meaning]);
@@ -287,8 +287,8 @@ pub fn draft(config: &DeploymentConfig, event: &DraftEvent) -> Result<String> {
         .map(|id| canonical_id(id))
         .collect::<Result<_>>()?;
 
-    let (ballots_key, ballots_time) = check_log_keys(LogName::Ballots, &event.ballots)?;
-    let (events_key, events_time) = check_log_keys(LogName::Events, &event.events)?;
+    let ballots_key = check_log_key(LogName::Ballots, &event.ballots)?;
+    let events_key = check_log_key(LogName::Events, &event.events)?;
     ensure!(
         event.ballots.origin != event.events.origin,
         "the event's logs have one origin"
@@ -311,7 +311,7 @@ pub fn draft(config: &DeploymentConfig, event: &DraftEvent) -> Result<String> {
     {
         config_keys.insert(Vkey::parse(vkey)?.key);
     }
-    let log_keys = [&ballots_key, &ballots_time, &events_key, &events_time];
+    let log_keys = [&ballots_key, &events_key];
     let distinct: BTreeSet<&Vec<u8>> = log_keys.iter().map(|k| &k.key).collect();
     ensure!(
         distinct.len() == log_keys.len() && log_keys.iter().all(|k| !config_keys.contains(&k.key)),
@@ -348,8 +348,8 @@ pub fn draft(config: &DeploymentConfig, event: &DraftEvent) -> Result<String> {
                 .ok_or_else(|| anyhow!("the {name} log has no provisioned blinded key"))?;
             let key = Vkey::parse(vkey)?;
             ensure!(
-                key.alg == ALG_ED25519 && key.name == pseudo,
-                "the {name} blinded key must be Ed25519 and named by its derived pseudo-origin"
+                key.kind == KeyKind::Note && key.name == pseudo,
+                "the {name} blinded key must be an ML-DSA-44 note key named by its derived pseudo-origin"
             );
             ensure!(
                 used_keys.insert(key.key),
@@ -608,8 +608,6 @@ pub(crate) mod tests {
     use super::super::config::AnchorHubs;
     use super::super::window::QUIET_SECS;
     use super::*;
-    use base64::{engine::general_purpose::STANDARD, Engine as _};
-    use electoral_log::vitrine::note::key_hash;
     use electoral_log::vitrine::NoteSigner;
     use serde_json::json;
 
@@ -618,20 +616,14 @@ pub(crate) mod tests {
     const MAYOR: &str = "e7a2b3c4-0000-4000-8000-000000000002";
     const COUNCIL: &str = "e7a2b3c4-0000-4000-8000-000000000003";
 
-    pub(crate) fn ed25519_vkey(name: &str, seed: u8) -> String {
+    /// An ML-DSA-44 note key (type T) from a fixed seed.
+    pub(crate) fn note_vkey(name: &str, seed: u8) -> String {
         NoteSigner::from_seed(name, &[seed; 32]).unwrap().vkey()
     }
 
+    /// An ML-DSA-44 cosigner key (`0x06`) from a fixed seed.
     pub(crate) fn cosigner_vkey(name: &str, seed: u8) -> String {
-        let signer = NoteSigner::from_seed(name, &[seed; 32]).unwrap();
-        let key = Vkey::parse(&signer.vkey()).unwrap().key;
-        let mut data = vec![ALG_COSIGNATURE];
-        data.extend_from_slice(&key);
-        format!(
-            "{name}+{}+{}",
-            hex::encode(key_hash(name, ALG_COSIGNATURE, &key)),
-            STANDARD.encode(data)
-        )
+        Vkey::parse(&note_vkey(name, seed)).unwrap().twin().text()
     }
 
     /// spike/vectors-v43.json's policy line key.
@@ -642,8 +634,7 @@ pub(crate) mod tests {
         let origin = config.origin(TENANT, EVENT, name).unwrap();
         let path = super::super::sidecar_name(TENANT, EVENT, name).unwrap();
         DraftLog {
-            vkey: ed25519_vkey(&origin, seed),
-            log_time_vkey: cosigner_vkey(&origin, seed + 1),
+            vkey: cosigner_vkey(&origin, seed),
             blinded_vkey: None,
             url: format!("http://localhost:8094/{path}/"),
             origin,
@@ -657,11 +648,11 @@ pub(crate) mod tests {
         let mut events = log(config, LogName::Events, 103);
         if mode == TransparencyMode::PRIVATE {
             let salt = "ab".repeat(32);
-            ballots.blinded_vkey = Some(ed25519_vkey(
+            ballots.blinded_vkey = Some(note_vkey(
                 &pseudo_origin(&ballots.origin, &salt).unwrap(),
                 111,
             ));
-            events.blinded_vkey = Some(ed25519_vkey(
+            events.blinded_vkey = Some(note_vkey(
                 &pseudo_origin(&events.origin, &salt).unwrap(),
                 112,
             ));
@@ -747,15 +738,15 @@ pub(crate) mod tests {
             quorum = "bw1"
             witnesses = [{{ name = "bw1", vkey = "{bw1}" }}]
             "#,
-            monitor = ed25519_vkey("monitor.observers.example", 201),
-            monitor2 = ed25519_vkey("monitor2.observers.example", 208),
-            hub2 = ed25519_vkey("hub2.example.org", 209),
+            monitor = note_vkey("monitor.observers.example", 201),
+            monitor2 = note_vkey("monitor2.observers.example", 208),
+            hub2 = cosigner_vkey("hub2.example.org", 209),
             ow1 = cosigner_vkey("ow1.example.org", 210),
-            hub = ed25519_vkey("hub.example.org", 202),
+            hub = cosigner_vkey("hub.example.org", 202),
             ew1 = cosigner_vkey("ew1.example.org", 203),
             ew2 = cosigner_vkey("ew2.press.example", 204),
             ew3 = cosigner_vkey("ew3.lawyers.example", 205),
-            boot = ed25519_vkey("bootstrap.example.net", 206),
+            boot = cosigner_vkey("bootstrap.example.net", 206),
             bw1 = cosigner_vkey("bw1.example.net", 207),
         ))
         .unwrap();
@@ -772,11 +763,11 @@ pub(crate) mod tests {
             valid.replace("required on\n", "required off\n"),
             valid.replace("required on\n", ""),
             valid.replace("required on\n", "required on\nrequired on\n"),
-            valid.replace(ELECTION_TAG_V2, "vitrine/election/v1"),
-            valid.replace(ELECTION_TAG_V2, "vitrine/election/ballots/v1"),
+            valid.replace(ELECTION_TAG, "vitrine/election/ballots/v2"),
+            valid.replace(ELECTION_TAG, "vitrine/election/ballots/v1"),
             valid.replace(EVENTS_TAG, "vitrine/events/v1"),
             valid.replace(
-                ELECTION_V2_MEANING_HASH,
+                ELECTION_MEANING_HASH,
                 &format!("sha256:{}", "ab".repeat(32)),
             ),
             format!(
@@ -825,7 +816,7 @@ pub(crate) mod tests {
         let text = draft(&config, &event(&config, TransparencyMode::PUBLIC)).unwrap();
         let order = keywords(&text);
         let mut expected = vec![
-            "vitrine/policy/v1",
+            "vitrine/policy/v2",
             "name",
             "visibility",
             "required",
@@ -849,14 +840,14 @@ pub(crate) mod tests {
             "explorer",
             "explorer",
         ]);
-        expected.extend(["log", "log-time", "vrf"]);
+        expected.extend(["log", "vrf"]);
         for m in mirrors_of(&config, LogName::Ballots) {
             expected.push("mirror");
             if m.party.is_some() {
                 expected.push("mirror-party");
             }
         }
-        expected.extend(["profile", "param", "param", "log", "log-time"]);
+        expected.extend(["profile", "param", "param", "log"]);
         for m in mirrors_of(&config, LogName::Events) {
             expected.push("mirror");
             if m.party.is_some() {
@@ -948,7 +939,7 @@ pub(crate) mod tests {
         assert_eq!(
             line(&text, "profile"),
             [
-                format!("profile ballots vitrine/election/ballots/v2 {ELECTION_V2_MEANING_HASH}"),
+                format!("profile ballots vitrine/election/ballots/v3 {ELECTION_MEANING_HASH}"),
                 format!(
                     "profile events vitrine/election/events/v1 {}",
                     config.profiles.events
@@ -1017,14 +1008,18 @@ pub(crate) mod tests {
     fn log_keys_must_be_the_logs_own_and_fresh() {
         let config = dev();
         let mut e = event(&config, TransparencyMode::PUBLIC);
-        e.events.vkey = ed25519_vkey(&e.events.origin, 101);
+        e.events.vkey = note_vkey(&e.events.origin, 101);
         assert!(draft(&config, &e).is_err());
         let mut e = event(&config, TransparencyMode::PUBLIC);
-        e.ballots.vkey = ed25519_vkey("another.example/ballots", 101);
+        e.ballots.vkey = note_vkey("another.example/ballots", 101);
         assert!(draft(&config, &e).is_err());
         let mut e = event(&config, TransparencyMode::PUBLIC);
-        e.ballots.log_time_vkey = ed25519_vkey(&e.ballots.origin, 120);
+        // The events log's key under the ballots log's origin: one key for two logs.
+        e.ballots.vkey = cosigner_vkey(&e.ballots.origin, 103);
         assert!(draft(&config, &e).is_err());
+        let mut e = event(&config, TransparencyMode::PUBLIC);
+        e.ballots.vkey = cosigner_vkey(&e.ballots.origin, 120);
+        draft(&config, &e).unwrap();
     }
 
     #[test]
@@ -1223,7 +1218,7 @@ pub(crate) mod tests {
     fn the_quiet_period_starts_before_closes_or_at_opens_when_strict() {
         let read = |extra: &str| {
             PolicyFacts::read(&format!(
-                "vitrine/policy/v1\nvisibility public\nopens 100\ncloses 5000\n{extra}"
+                "vitrine/policy/v2\nvisibility public\nopens 100\ncloses 5000\n{extra}"
             ))
             .unwrap()
             .quiet_start
@@ -1239,7 +1234,7 @@ pub(crate) mod tests {
     fn only_a_vrf_line_for_the_ballots_log_makes_ballots_v3() {
         let read = |extra: &str| {
             PolicyFacts::read(&format!(
-                "vitrine/policy/v1\nvisibility public\nopens 100\ncloses 5000\n{extra}"
+                "vitrine/policy/v2\nvisibility public\nopens 100\ncloses 5000\n{extra}"
             ))
             .unwrap()
             .ballots_vrf
@@ -1254,10 +1249,10 @@ pub(crate) mod tests {
     #[test]
     fn a_policy_without_its_window_has_no_facts() {
         assert!(PolicyFacts::read("vitrine/config/v1\nopens 1\ncloses 2\n").is_err());
-        assert!(PolicyFacts::read("vitrine/policy/v1\nvisibility public\nopens 1\n").is_err());
-        assert!(PolicyFacts::read("vitrine/policy/v1\nopens 1\ncloses 2\n").is_err());
+        assert!(PolicyFacts::read("vitrine/policy/v2\nvisibility public\nopens 1\n").is_err());
+        assert!(PolicyFacts::read("vitrine/policy/v2\nopens 1\ncloses 2\n").is_err());
         assert!(
-            PolicyFacts::read("vitrine/policy/v1\nvisibility public\nopens x\ncloses 2\n").is_err()
+            PolicyFacts::read("vitrine/policy/v2\nvisibility public\nopens x\ncloses 2\n").is_err()
         );
         assert!(PolicyFacts::read("").is_err());
     }

@@ -195,7 +195,6 @@ async fn a_public_event_logs_its_ballots_and_statements_on_the_sidecar() -> Resu
         DraftLog {
             origin: origin.clone(),
             vkey: created.vkey.clone(),
-            log_time_vkey: created.log_time_vkey.clone(),
             blinded_vkey: None,
             url: created.url.clone(),
             path: path.clone(),
@@ -265,12 +264,11 @@ async fn a_public_event_logs_its_ballots_and_statements_on_the_sidecar() -> Resu
     let ballot_id = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
     // Its Tracking ID v3, against the ballots log's latest checkpoint, proved
     // with the policy's VRF key.
-    let (ballots_origin, ballots_vkey, ballots_time_vkey) = {
+    let (ballots_origin, ballots_vkey) = {
         let (_, origin, created) = &logs[&LogName::Ballots];
         (
             origin.clone(),
             electoral_log::vitrine::Vkey::parse(&created.vkey)?,
-            electoral_log::vitrine::Vkey::parse(&created.log_time_vkey)?,
         )
     };
     let head = eventually("a checkpoint of the ballots log", || async {
@@ -279,16 +277,11 @@ async fn a_public_event_logs_its_ballots_and_statements_on_the_sidecar() -> Resu
             .await
             .ok()
             .and_then(|note| {
-                electoral_log::vitrine::parse_head0(
-                    &note,
-                    &ballots_origin,
-                    &ballots_vkey,
-                    &ballots_time_vkey,
-                )
-                .ok()
+                electoral_log::vitrine::parse_head0(&note, &ballots_origin, &ballots_vkey).ok()
             }))
     })
     .await?;
+    let (head, head_note) = head;
     let tracking = sequent_core::ballot_receipt::tracking_v3(
         &sequent_core::vrf::VrfSecretKey::from_hex(VRF_SECRET_KEY)?,
         &event,
@@ -299,8 +292,6 @@ async fn a_public_event_logs_its_ballots_and_statements_on_the_sidecar() -> Resu
             size: head.size,
             root: head.root,
             time: head.time,
-            sig: head.sig,
-            log_sig: head.log_sig,
         },
     )?;
     let accepted = store
@@ -332,6 +323,7 @@ async fn a_public_event_logs_its_ballots_and_statements_on_the_sidecar() -> Resu
                     vrf_proof: tracking.proof,
                 }),
             }),
+            head_note: Some(&head_note),
         })
         .await?;
     let queued = match accepted {
@@ -547,7 +539,6 @@ async fn a_private_event_provisions_both_blinded_keys_and_exposes_authenticated_
             DraftLog {
                 origin,
                 vkey: created.vkey,
-                log_time_vkey: created.log_time_vkey,
                 blinded_vkey: Some(blinded),
                 url: created.url,
                 path,

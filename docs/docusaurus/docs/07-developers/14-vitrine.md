@@ -38,7 +38,7 @@ event has two logs on the sidecar:
 
 | Log | Profile | Entries | How they arrive |
 | --- | --- | --- | --- |
-| `ballots` | `vitrine/election/ballots/v2` | One per accepted ballot and stage: `received` at review, then `cast` or `audited` (a direct cast writes `received` and `cast` together) | The ballot box writes the entry to the log's queue in the event's electoral-log database, in the transaction that stores the ballot or its step. |
+| `ballots` | `vitrine/election/ballots/v3` | One per accepted ballot and stage: `received` at review, then `cast` or `audited` (a direct cast writes `received` and `cast` together) | The ballot box writes the entry to the log's queue in the event's electoral-log database, in the transaction that stores the ballot or its step. |
 | `events` | `vitrine/election/events/v1` | Each election's configuration, `voting-opened`, `voting-closed`, and a milestone when a tally completes and when results are published | Windmill posts signed statements to the sidecar's `POST add`, with the log's submission token. |
 
 Witnesses co-sign the logs' checkpoints. The event's trust policy names the
@@ -222,9 +222,32 @@ Telephone voting has no voter device to check a receipt, so it keeps casting
 directly through `insert_cast_vote`, which queues the `received` and `cast`
 entries together.
 
+### Vitrine format v2
+
+Step uses Vitrine's format v2 (Vitrine `fb1ece7`, vendored SDK in
+`packages/vendor-npm/VITRINE_COMMIT`). Every Vitrine signature is ML-DSA-44
+(FIPS 204): checkpoint cosignatures are C2SP `0x06` lines and other notes use
+Vitrine's note type `T`. A log has one key, a `0x06` vkey named by its origin:
+its line on each checkpoint is the log's signature, and its timestamp is the
+checkpoint's log-time, so policies (`vitrine/policy/v2`) have no `log-time`
+lines and `vitrine_log` no `log_time_vkey`. The log signs its other notes with
+the note-type twin of that key. Authorities, auditors, monitors and blinded
+keys are note keys (`T`); witnesses, hubs and hub witnesses are `0x06` keys.
+Private keys are `PRIVATE+KEY+<name>+<key ID>+<base64 of type and 32-byte
+seed>` (`vitrine-log keygen [--cosigner]`). Step signs and verifies with the
+RustCrypto `ml-dsa` crate (Apache-2.0 OR MIT); the browser apps use the
+vendored SDK's `@noble/post-quantum` (MIT). The BLS12-381 VRF of the Tracking
+ID is unchanged, and it is not post-quantum.
+
+Sizes grow with ML-DSA: a public key is 1,312 bytes and a signature 2,420
+bytes, so a checkpoint with 16 witnesses is about 56 KB and a policy up to
+256 KiB. A log has at most 16 witnesses, and a hub at most 16 hub witnesses.
+Windmill reads a head0 note of up to 64 KiB, and the ballot box stores head0
+reduced to the log's own line (about 3.4 KB, `head_note`, at most 16 KiB).
+
 ### Tracking ID v3
 
-The `ballots` log's profile is `vitrine/election/ballots/v2`, and its
+The `ballots` log's profile is `vitrine/election/ballots/v3`, and its
 Tracking ID is Vitrine's Tracking ID v3 (Vitrine's `specs/entry.md`, section
 4.1.1). The ballot box, not the device alone, fixes it, so a device can't try
 ballots offline until two share a short ID:
@@ -233,8 +256,8 @@ ballots offline until two share a short ID:
    `c = SHA-256("vitrine/ballot-commit/v3" || opaque8(event_id) || opaque8(election_id) || u8(1) || opaque8(ballot hash) || opaque16(voter key DER) || u64(head_size) || head_root)`,
    where the suite is 1, the ballot hash is `hash_ballot` hex-decoded (32
    bytes), and the voter key may be empty.
-2. Windmill keeps the device's head0 if the log's signature and the dated
-   log-time cosignature verify and its log-time is at most 600 seconds old,
+2. Windmill keeps the device's head0 if the log's own dated `0x06` line
+   verifies and its log-time is at most 600 seconds old,
    or the frozen pre-quiet checkpoint during a quiet period; otherwise it uses
    the log's latest checkpoint. It proves `c` with the event's VRF key, a
    BLS12-381 key in the vault at `boards/{board}/vrf`, created with the
@@ -243,13 +266,16 @@ ballots offline until two share a short ID:
    draft's `vrf ballots bls12-381 <key>` line seals the public key, and
    successor policies keep it.
 3. The answer's `tracking` is `{suite, tracking_id, commit, head_size,
-   head_root, head_time, head_sig, vrf_proof, short_len, head_log_sig}`:
+   head_root, head_time, head_note, vrf_proof, short_len}`, where
+   `head_note` is head0's checkpoint note reduced to the log's own line,
+   which the device keeps in its receipt chain's `head0` block:
    `tracking_id` is the full ID, 52 Crockford characters without dashes,
    `ballot_id = SHA-256("vitrine/ballot-id/v3" || c || SHA-256("vitrine/vrf-output/v1" || proof))`.
-   The `received` entry carries the same values as its tail, and
-   `ballot_box_received` and `ballot_box_ballot` store them (`suite`,
-   `tracking_id`, `vrf_commit`, `head_size`, `head_root`, `head_time`,
-   `head_sig`, `vrf_proof`, `head_log_sig`).
+   The `received` entry carries the suite, commitment, head0's size, root and
+   time and the proof as its tail (no signatures: the note stays outside the
+   entry), and `ballot_box_received` and `ballot_box_ballot` store them with
+   the note (`suite`, `tracking_id`, `vrf_commit`, `head_size`, `head_root`,
+   `head_time`, `head_note`, `vrf_proof`).
 4. A retry of the same ballot gets the stored values, so the same ID.
 
 With no usable head (the device's head0 and the box's own checkpoint both
@@ -264,7 +290,7 @@ same `tracking` object, which the portal checks before it shows the code.
 
 **What the review screen shows.** Until the answer checks, the review screen
 says **Getting your code…** where the Tracking ID goes. The portal runs the
-SDK's `verifyTrackingAnswer`: head0's two signatures and age (at most 660
+SDK's `verifyTrackingAnswer`: head0's note with the log's own line, and its age (at most 660
 seconds old and 60 seconds ahead of the device's clock, or the frozen head of
 a quiet period), head0 no smaller than the one it sent, `c` from its own
 ballot, the proof under the policy's `vrf` key and the ID. Only then does it
@@ -272,8 +298,7 @@ show the code. The check fails closed: when the pinned policy has a `vrf`
 key and the answer is missing or doesn't check, the screen shows a problem
 and no code, and the voter can still cast, since transparency never blocks a
 vote. With transparency on but no pinned policy the code is shown as
-unpinned. A policy without a `vrf` key (a `ballots/v1` log) keeps the
-earlier ID, computed before the answer (below). With transparency off the
+unpinned. Format v2 policies always have a `vrf` key. With transparency off the
 portal checks the answer without a key.
 
 **The short ID** is 8 characters (two groups) while head0 has fewer than
@@ -537,8 +562,9 @@ draft made from it is valid. Unknown keys are errors.
 Names (of authorities, auditors, witnesses, groups, monitors, hubs and parties)
 are 1 to 64 bytes of `A-Z a-z 0-9 . _ -`, and not `none`. URLs are `https`,
 or `http` on `localhost`, `127.0.0.1` or `[::1]`. Verifier keys are signed-note
-vkeys: Ed25519 for authorities, auditors, monitors and hubs, and
-`cosignature/v1` for witnesses.
+vkeys of Vitrine format v2, all ML-DSA-44: note keys (type `T`) for
+authorities, auditors and monitors, and `0x06` cosigner keys for witnesses,
+hubs and hub witnesses. There are at most 16 witnesses, and at most 16 per hub.
 
 ### Top-level keys
 
@@ -560,7 +586,7 @@ vkeys: Ed25519 for authorities, auditors, monitors and hubs, and
 
 | Section | Keys | Meaning |
 | --- | --- | --- |
-| `[profiles]` | `election`, `events` | The meaning hashes of the reviewed `vitrine/election/ballots/v1` and `vitrine/election/events/v1` profiles, each `sha256:` and 64 hex digits. A Vitrine image lists them in `/usr/local/share/vitrine-dev/meaning-hashes`. New policies give the `ballots` log `vitrine/election/ballots/v2` with its built-in meaning hash (`sha256:41cf1e78…`), whatever `election` names, and a `vrf` line. |
+| `[profiles]` | `election`, `events` | The meaning hashes of the reviewed `vitrine/election/ballots/v3` (`sha256:b2862934…`) and `vitrine/election/events/v1` (`sha256:a76f2043…`) profiles, each `sha256:` and 64 hex digits. A Vitrine image lists them in `/usr/local/share/vitrine-dev/meaning-hashes`. The `ballots` log always gets a `vrf` line. |
 | `[sign]` | `threshold`, `authorities` | How many of the listed authorities must sign a policy. It must list the Board, which seals. |
 | `[redaction]` | `threshold`, `authorities` | Optional: who approves redaction notices, in the same shape. Without it, nothing can be redacted. |
 | `[anchor]` | `period`, `max_gap` | Optional: public logs that grew anchor in hubs every `period` seconds (at least 1); private logs send blinded anchors every period even when idle. Monitors report `anchor-late` when a checkpoint waited more than `max_gap` seconds for an anchor. Vitrine's default is 10 and 60. |
@@ -596,7 +622,7 @@ event. Private drafts also include a `blinded` line for each log: Harvest calls 
 drafted while an election has no scheduled start or end, its own or the
 event's. Its `quiet` period is the last 3600 seconds before `closes`, or the
 whole window if it is shorter. The `ballots` log's `param` lines name the event
-and its elections. Each log's `log`, `log-time`, `mirror`, `mirror-party` and
+and its elections. Each log's `log`, `vrf`, `mirror`, `mirror-party` and
 `profile` lines come from the logs that the sidecar created and the
 configuration. Everything else comes from the configuration.
 
@@ -776,7 +802,7 @@ From `packages/`:
 - **Entries and statements.** `cargo test -p electoral-log --test
   vitrine_vectors` checks step's encoders against Vitrine's vectors, copied in
   `packages/electoral-log/tests/vitrine-vectors/` from Vitrine's
-  `profiles/election/ballots/v1/vectors`, `profiles/election/events/v1/vectors` and
+  `profiles/election/ballots/v3/vectors`, `profiles/election/events/v1/vectors` and
   `testdata/styles`. Copy them again when Vitrine's profiles change.
 - **The ballot box and its queue.** The `ACCEPT_WITH_VITRINE` contract
   tests, idempotent casting included, are in

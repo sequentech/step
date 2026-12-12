@@ -168,6 +168,7 @@ async fn cast_copies(
                 username: None,
                 allowed_votes,
                 vitrine: None,
+                head_note: None,
             })
             .await?;
         match outcome {

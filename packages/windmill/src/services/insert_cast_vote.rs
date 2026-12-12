@@ -1012,11 +1012,10 @@ pub(crate) enum VitrineTarget {
     Log {
         log_id: i64,
         sidecar_name: String,
-        /// The log's origin, its own vkey and its `log-time` vkey, which head0
-        /// is checked with.
+        /// The log's origin and its one key (an ML-DSA-44 `0x06` vkey), which
+        /// head0 is checked with: its line's timestamp is the log-time.
         origin: String,
         log_vkey: String,
-        log_time_vkey: String,
         /// When the sealed policy's quiet period starts (POSIX seconds): the
         /// log's frozen head stays fresh from then. `None`: no quiet period,
         /// or no policy to read it from.
@@ -1156,15 +1155,14 @@ pub(crate) fn device_head(
     head0: Option<&str>,
     origin: &str,
     log_vkey: &str,
-    log_time_vkey: &str,
     quiet_start: Option<u64>,
     now: u64,
-) -> Option<(electoral_log::vitrine::HeadZero, u64)> {
+) -> Option<(Head0, u64)> {
     let note = head0.filter(|note| !note.is_empty())?;
-    let parsed = parse_head0(note, origin, log_vkey, log_time_vkey);
+    let parsed = parse_head0(note, origin, log_vkey);
     match parsed {
         Ok(head) => match electoral_log::vitrine::head_accepted_at(
-            head.time,
+            head.head.time,
             now,
             electoral_log::vitrine::HEAD_MAX_AGE,
             quiet_start,
@@ -1173,7 +1171,7 @@ pub(crate) fn device_head(
             None => {
                 info!(
                     "head0 at {} is not fresh for a ballot accepted at {now}: the ballot box uses its own head",
-                    head.time
+                    head.head.time
                 );
                 None
             }
@@ -1186,34 +1184,30 @@ pub(crate) fn device_head(
 }
 
 /// The ballot box's own latest `ballots` checkpoint, as its sidecar serves it.
-async fn box_head(
-    sidecar_name: &str,
-    origin: &str,
-    log_vkey: &str,
-    log_time_vkey: &str,
-) -> Result<electoral_log::vitrine::HeadZero> {
+async fn box_head(sidecar_name: &str, origin: &str, log_vkey: &str) -> Result<Head0> {
     use crate::services::vitrine::client::{Service, SidecarClient};
     let sidecar = SidecarClient::from_env(Service::Harvest)
         .or_else(|_| SidecarClient::from_env(Service::Windmill))?;
     let note = sidecar.checkpoint(sidecar_name).await?;
-    parse_head0(&note, origin, log_vkey, log_time_vkey)
+    parse_head0(&note, origin, log_vkey)
 }
 
-/// head0 from a `ballots` checkpoint note, checked with the log's own key and
-/// its log-time key (policy `log` and `log-time` vkeys).
-fn parse_head0(
-    note: &str,
-    origin: &str,
-    log_vkey: &str,
-    log_time_vkey: &str,
-) -> Result<electoral_log::vitrine::HeadZero> {
+/// head0 as the ballot box checked it: the checkpoint's size, root and
+/// log-time, and its note reduced to the log's own `0x06` line, which the
+/// answer carries (`head_note`) and the device keeps with its receipt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Head0 {
+    pub head: electoral_log::vitrine::HeadZero,
+    pub note: String,
+}
+
+/// head0 from a `ballots` checkpoint note, checked with the log's one key
+/// (the policy's `log` vkey, type `0x06`).
+pub(crate) fn parse_head0(note: &str, origin: &str, log_vkey: &str) -> Result<Head0> {
     use electoral_log::vitrine::Vkey;
-    electoral_log::vitrine::parse_head0(
-        note,
-        origin,
-        &Vkey::parse(log_vkey)?,
-        &Vkey::parse(log_time_vkey)?,
-    )
+    let (head, note) =
+        electoral_log::vitrine::parse_head0(note, origin, &Vkey::parse(log_vkey)?)?;
+    Ok(Head0 { head, note })
 }
 
 fn sequent_head(head: &electoral_log::vitrine::HeadZero) -> sequent_core::ballot_receipt::HeadZero {
@@ -1221,13 +1215,12 @@ fn sequent_head(head: &electoral_log::vitrine::HeadZero) -> sequent_core::ballot
         size: head.size,
         root: head.root,
         time: head.time,
-        sig: head.sig,
-        log_sig: head.log_sig,
     }
 }
 
-/// What the ballot box stores and logs of a Tracking ID v3.
-pub(crate) fn stored_tracking(tracking: &TrackingV3) -> StoredTracking {
+/// What the ballot box stores and logs of a Tracking ID v3, with head0's
+/// reduced checkpoint note.
+pub(crate) fn stored_tracking(tracking: &TrackingV3, head_note: &str) -> StoredTracking {
     StoredTracking {
         tracking_id: tracking.id,
         proof: ReceivedProof {
@@ -1237,11 +1230,10 @@ pub(crate) fn stored_tracking(tracking: &TrackingV3) -> StoredTracking {
                 size: tracking.head.size,
                 root: tracking.head.root,
                 time: tracking.head.time,
-                sig: tracking.head.sig,
-                log_sig: tracking.head.log_sig,
             },
             vrf_proof: tracking.proof,
         },
+        head_note: head_note.to_string(),
     }
 }
 
@@ -1255,7 +1247,7 @@ pub fn tracking_answer(stored: &StoredTracking) -> BallotTrackingV3 {
         head: sequent_head(&proof.head),
         proof: proof.vrf_proof,
     }
-    .answer()
+    .answer(&stored.head_note)
 }
 
 /// The ballot to track, as the ballot box checked it.
@@ -1269,7 +1261,7 @@ pub(crate) struct TrackedBallot<'a> {
 
 /// A ballot's Tracking ID v3, and when the ballot box accepts the ballot
 /// (POSIX seconds): the time of its `received` entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Tracked {
     pub stored: StoredTracking,
     pub accepted_at: i64,
@@ -1292,7 +1284,6 @@ pub(crate) async fn ballot_tracking(
         sidecar_name,
         origin,
         log_vkey,
-        log_time_vkey,
         quiet_start,
         ..
     } = target
@@ -1313,15 +1304,15 @@ pub(crate) async fn ballot_tracking(
         return fail("the clock is before 1970".to_string());
     };
     let (head, accepted_at) =
-        match device_head(head0, origin, log_vkey, log_time_vkey, *quiet_start, now) {
+        match device_head(head0, origin, log_vkey, *quiet_start, now) {
             Some(head) => head,
             None => {
-                let head = match box_head(sidecar_name, origin, log_vkey, log_time_vkey).await {
+                let head = match box_head(sidecar_name, origin, log_vkey).await {
                     Ok(head) => head,
                     Err(err) => return fail(format!("no head of the ballots log: {err:#}")),
                 };
                 match electoral_log::vitrine::head_accepted_at(
-                    head.time,
+                    head.head.time,
                     now,
                     electoral_log::vitrine::HEAD_MAX_AGE,
                     *quiet_start,
@@ -1331,11 +1322,11 @@ pub(crate) async fn ballot_tracking(
                         error!(
                             "The ballots log's latest checkpoint is dated {}, not fresh at {now}: \
                              the log has stopped checkpointing",
-                            head.time
+                            head.head.time
                         );
                         return fail(format!(
                             "the ballots log's latest checkpoint (time {}) is not fresh",
-                            head.time
+                            head.head.time
                         ));
                     }
                 }
@@ -1350,10 +1341,10 @@ pub(crate) async fn ballot_tracking(
         ballot.election_id,
         ballot.ballot_hash,
         ballot.voter_signing_pk,
-        &sequent_head(&head),
+        &sequent_head(&head.head),
     ) {
         Ok(tracking) => Ok(Some(Tracked {
-            stored: stored_tracking(&tracking),
+            stored: stored_tracking(&tracking, &head.note),
             accepted_at,
         })),
         Err(err) => fail(err.to_string()),
@@ -1421,7 +1412,6 @@ pub(crate) async fn vitrine_target(
             sidecar_name: log.sidecar_name,
             origin: log.origin,
             log_vkey: log.vkey,
-            log_time_vkey: log.log_time_vkey,
             quiet_start,
         }),
         Ok(None) => Ok(VitrineTarget::NoLog),
@@ -1515,6 +1505,8 @@ async fn accept_into_ballot_box(
     // ballot's is stored with it; a vote cast with no receipt gets one now.
     let accepted_now = chrono::Utc::now().timestamp();
     let mut tracking: Option<BallotTrackingV3> = None;
+    // A vote cast with no receipt stores head0's note with its Tracking ID.
+    let mut head_note: Option<String> = None;
     let vitrine = match received {
         Some(received) => {
             tracking = received
@@ -1527,6 +1519,7 @@ async fn accept_into_ballot_box(
                 received
                     .received_ballot
                     .tracking
+                    .as_ref()
                     .map(|tracking| tracking.tracking_id),
                 None,
             )
@@ -1576,6 +1569,9 @@ async fn accept_into_ballot_box(
             tracking = tracked
                 .as_ref()
                 .map(|tracked| tracking_answer(&tracked.stored));
+            head_note = tracked
+                .as_ref()
+                .map(|tracked| tracked.stored.head_note.clone());
             tracked.and_then(|tracked| {
                 target.queue(
                     tracked.accepted_at,
@@ -1603,6 +1599,7 @@ async fn accept_into_ballot_box(
         username: username.as_deref(),
         allowed_votes,
         vitrine,
+        head_note: head_note.as_deref(),
     };
     let _phase = CastVotePhase::start("accept");
     let (outcome, receipt) = match received {

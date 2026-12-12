@@ -21,7 +21,7 @@ use crate::types::vitrine::{
 use anyhow::{anyhow, Result};
 use deadpool_postgres::Client as DbClient;
 use electoral_log::adapters::ballot_box_reads::BallotStage;
-use electoral_log::vitrine::{ElectionEntryV2, Stage, Submitted};
+use electoral_log::vitrine::{ElectionEntry, Stage, Submitted};
 use sequent_core::ballot::TransparencyMode;
 use serde_json::{json, Value};
 use std::str::FromStr;
@@ -83,15 +83,15 @@ pub fn ballot_entries(election_event_id: &str, stages: &[BallotStage]) -> Result
     Ok(stages
         .iter()
         .filter_map(|reached| {
-            let tracking = reached.tracking?;
+            let tracking = reached.tracking.as_ref()?;
             let stage = Stage::from_str(&reached.stage).ok()?;
-            ElectionEntryV2 {
+            ElectionEntry {
                 event_id: event_id.clone(),
                 election_id: canonical_id(&reached.election_id).ok()?,
                 stage,
                 ballot_id: tracking.tracking_id,
                 accepted_at: u64::try_from(reached.accepted_at).ok()?,
-                received: (stage == Stage::Received).then_some(tracking.proof),
+                received: (stage == Stage::Received).then_some(tracking.proof.clone()),
             }
             .encode()
             .ok()
@@ -218,8 +218,6 @@ mod tests {
                 size: 9,
                 root: [8; 32],
                 time: 1_793_520_000,
-                sig: [6; 64],
-                log_sig: [4; 64],
             },
             vrf_proof: [5; 96],
         }
@@ -239,6 +237,7 @@ mod tests {
             tracking: stored.then_some(StoredTracking {
                 tracking_id,
                 proof: proof(),
+                head_note: String::new(),
             }),
         }
     }
@@ -290,7 +289,7 @@ mod tests {
         let mut id = [0; 32];
         id.copy_from_slice(&mine.as_bytes()[..32]);
         let expected = |stage, accepted_at, received| {
-            ElectionEntryV2 {
+            ElectionEntry {
                 event_id: EVENT.into(),
                 election_id: MAYOR.to_lowercase(),
                 stage,
