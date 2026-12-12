@@ -364,11 +364,13 @@ if $images && ! $stack_lanes; then
     # The core lane needs only the runtime image the binaries build in.
     STEP_E2E_IMAGES=harvest DOCKER=$DOCKER scripts/e2e/run.sh --build-only --skip-build
 fi
-if $build; then STEP_E2E_BINARIES=battery DOCKER=$DOCKER scripts/e2e/build.sh; fi
 # The stack's images and service binaries: run.sh builds them, before it is asked to start.
 if $stack_lanes && { $images || $build; }; then
     DOCKER=$DOCKER scripts/e2e/run.sh --build-only ${backend_flags[@]+"${backend_flags[@]}"}
 fi
+# build.sh runs inside the runtime image that run.sh builds above. A clean
+# runner has no local image until that build finishes, even on the stack lane.
+if $build; then STEP_E2E_BINARIES=battery DOCKER=$DOCKER scripts/e2e/build.sh; fi
 if [[ -n $save_images ]]; then
     stack_images=() extra_images=()
     if $stack_lanes; then

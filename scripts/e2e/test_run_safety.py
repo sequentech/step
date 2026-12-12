@@ -952,10 +952,10 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertLess(calls.index(bootstraps[0]), calls.index(self.compose("run")[-1]))
         self.assertEqual(len(self.compose("down")), 1)
         self.assertEqual(self.compose("build"), [])
-        # Binaries: the battery tools, then the stack's through run.sh --build-only.
+        # Reusing images still builds both groups of binaries before bootstrap.
         builds = [c["args"] for c in self.calls() if c["args"][0] == "run"]
         self.assertEqual([b[b.index("--env", b.index("STEP_E2E_COVERAGE=0")) + 1] for b in builds],
-                         ["STEP_E2E_BINARIES=battery", "STEP_E2E_BINARIES=all"])  # fmt: skip
+                         ["STEP_E2E_BINARIES=all", "STEP_E2E_BINARIES=battery"])  # fmt: skip
         self.assertLess(calls.index(builds[-1]), calls.index(up))
         # A full stack run builds the stack's images through run.sh as well.
         self.log.unlink()
@@ -964,6 +964,19 @@ class BatteryRunSafety(unittest.TestCase):
         (image_build,) = self.compose("build")
         self.assertIn("harvest", image_build)
         self.assertIn("keycloak", image_build)
+
+    def test_a_clean_ci_runner_builds_the_runtime_before_either_cargo_container(self):
+        result = self.run_battery("--lanes", "core,stack,browser", "--build-only",
+                                  STEP_E2E_PROJECT="battery-fresh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [call["args"] for call in self.calls()]
+        (runtime,) = [args for args in self.compose("build") if "harvest" in args]
+        binaries = [args for args in calls if args[0] == "run"]
+        self.assertEqual(len(binaries), 2)
+        for group in ("all", "battery"):
+            (build,) = [args for args in binaries if f"STEP_E2E_BINARIES={group}" in args]
+            self.assertLess(calls.index(runtime), calls.index(build), group)
+        self.assertFalse(self.compose("up"))
 
     def test_the_browser_lane_adds_the_portal_overlay_and_starts_the_portals(self):
         result = self.run_battery("--lanes", "browser", "--paths", "ballot", "--skip-images",
