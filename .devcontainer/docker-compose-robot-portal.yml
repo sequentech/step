@@ -1,0 +1,94 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The production voting and admin portals and a headless browser for the
+# configuration battery's browser lane. scripts/e2e/run-battery.sh applies it
+# after docker-compose-ci.yml (as STEP_E2E_COMPOSE_OVERLAY) for that lane only.
+#
+# The portals are built from packages/Dockerfile.prod like a deployment. The
+# browser shares the voting portal's network namespace, so it reaches the
+# portals as http://localhost:3000 and http://localhost:3002: the development
+# VOTING_PORTAL_URL, the admin origin the realms accept, and secure contexts for
+# keycloak-js. Keycloak, Hasura, MinIO and Harvest keep their Compose names.
+# No container names and no host ports.
+
+x-portal-settings: &portal-settings
+  DISABLE_AUTH: "false"
+  KEYCLOAK_URL: http://keycloak:8090/
+  HASURA_URL: http://graphql-engine:8080/v1/graphql
+  DEFAULT_TENANT_ID: ${SUPER_ADMIN_TENANT_ID}
+  PUBLIC_BUCKET_URL: http://minio:9000/public/
+  VOTING_PORTAL_URL: ${VOTING_PORTAL_URL}
+  APP_VERSION: robot
+  APP_HASH: robot
+
+services:
+  voting-portal:
+    image: step-backend-e2e-voting-portal:${STEP_E2E_IMAGE_TAG:-local}
+    build:
+      context: ../packages
+      dockerfile: Dockerfile.prod
+      args:
+        SPA_NAME: voting-portal
+    environment:
+      <<: *portal-settings
+      BALLOT_VERIFIER_URL: http://localhost:3001/
+    volumes:
+      - ../scripts/e2e/robot/battery/portal/nginx-voting-portal.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/global-settings.json"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  admin-portal:
+    image: step-backend-e2e-admin-portal:${STEP_E2E_IMAGE_TAG:-local}
+    build:
+      context: ../packages
+      dockerfile: Dockerfile.prod
+      args:
+        SPA_NAME: admin-portal
+    network_mode: service:voting-portal
+    environment:
+      <<: *portal-settings
+      WBRAID_BOARD_URL: /b4
+    volumes:
+      - ../scripts/e2e/robot/battery/portal/nginx-admin-portal.conf:/etc/nginx/conf.d/default.conf:ro
+      # The deployment's /b4/ forward to Harvest, as in the air-gapped bundle.
+      - ./admin-portal-nginx:/etc/nginx/default.d:ro
+    depends_on:
+      voting-portal: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3002/global-settings.json"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  # Keep the tag equal to playwright in scripts/e2e/robot/battery/portal/requirements-browser.txt.
+  portal-browser:
+    image: mcr.microsoft.com/playwright/python:v1.65.3-noble@sha256:480ed4660a817474a498c4d4f8cd58871a6d4354e57aa048d8ed53c3f2cc17f6
+    network_mode: service:voting-portal
+    init: true
+    shm_size: 1gb
+    volumes:
+      - type: bind
+        source: ${STEP_E2E_ROBOT_LIBRARIES:?run-battery.sh provides the Robot libraries}
+        target: /opt/robot-framework
+        read_only: true
+    environment:
+      PYTHONPATH: /opt/robot-framework
+      PYTHONDONTWRITEBYTECODE: "1"
+    entrypoint: ["python3", "-m", "playwright", "run-server", "--host", "0.0.0.0", "--port", "3333"]
+    depends_on:
+      voting-portal: {condition: service_started}
+    healthcheck:
+      test: ["CMD", "bash", "-ec", ": >/dev/tcp/127.0.0.1/3333"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
+  driver:
+    environment:
+      # The admin origin the realm clients register (http://localhost:3002/*).
+      ADMIN_PORTAL_URL: http://localhost:3002
+      PORTAL_BROWSER_WS_ENDPOINT: ws://voting-portal:3333/

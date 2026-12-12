@@ -17,6 +17,15 @@ crate-type = ["cdylib", "rlib"]
 name = "render_pdf"
 required-features = ["reports"]
 
+# Robot battery tools (scripts/e2e/robot/battery/common/core-tools.txt).
+[[example]]
+name = "battery_rules"
+required-features = ["default_features", "areas"]
+
+[[example]]
+name = "battery_audit_ballot"
+required-features = ["default_features"]
+
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]

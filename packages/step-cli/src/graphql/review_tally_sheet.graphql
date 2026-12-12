@@ -1,5 +1,5 @@
 mutation ReviewTallySheet(
-    $election_event_id: String!
+    $election_event_id: uuid!
     $tally_sheet_id: String!
     $new_status: String!
 ) {

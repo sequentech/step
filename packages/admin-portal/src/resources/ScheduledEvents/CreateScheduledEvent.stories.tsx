@@ -315,7 +315,7 @@ export const SchedulerRejects: Story = {
         await typeSelect(canvasElement)
         setDate(canvasElement)
         await save(canvasElement)
-        await expectNotification(i18n.t("eventsScreen.messages.createError"))
+        await expectNotification("Synthetic schedule conflict")
         expect(scheduled()).toHaveLength(1)
         // The drawer stays open with the chosen date.
         expect(args.setIsOpenDrawer).not.toHaveBeenCalled()

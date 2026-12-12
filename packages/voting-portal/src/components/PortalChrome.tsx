@@ -105,7 +105,7 @@ const ContactChangeNotice: React.FC = () => {
     )
 }
 
-const HeaderWithContext: React.FC = () => {
+const HeaderWithContext: React.FC<{publicLanguageCodes?: string[]}> = ({publicLanguageCodes}) => {
     const {t} = useTranslation()
     // Offered only to a signed-in voter, when the event has a channel for codes. A context
     // without these (one that can't reach Keycloak, such as the embedded preview) offers none.
@@ -126,7 +126,9 @@ const HeaderWithContext: React.FC = () => {
         electionEvent?.presentation ??
         undefined
 
-    let languagesList = presentation?.language_conf?.enabled_language_codes ?? ["en"]
+    const languagesList = presentation
+        ? (presentation.language_conf?.enabled_language_codes ?? ["en"])
+        : (publicLanguageCodes ?? ["en"])
     let showUserProfile = presentation?.show_user_profile ?? true
     const countdownPolicy = useMemo(() => {
         return presentation?.voting_portal_countdown_policy
@@ -191,6 +193,8 @@ export interface PortalChromeProps extends React.PropsWithChildren {
     Wrapper?: React.ComponentType<React.PropsWithChildren>
     /** Rendered first, before the skip link, e.g. the router's scroll restoration. */
     before?: React.ReactNode
+    /** Public event languages for a voter without a published ballot. */
+    publicLanguageCodes?: string[]
 }
 
 const Unwrapped: React.FC<React.PropsWithChildren> = ({children}) => <>{children}</>
@@ -203,6 +207,7 @@ const Unwrapped: React.FC<React.PropsWithChildren> = ({children}) => <>{children
 export const PortalChrome: React.FC<PortalChromeProps> = ({
     Wrapper = Unwrapped,
     before,
+    publicLanguageCodes,
     children,
 }) => {
     const {t} = useTranslation()
@@ -242,7 +247,7 @@ export const PortalChrome: React.FC<PortalChromeProps> = ({
                     </a>
                 </nav>
                 <Wrapper>
-                    <HeaderWithContext />
+                    <HeaderWithContext publicLanguageCodes={publicLanguageCodes} />
                     <ContactChangeNotice />
                     <PageBanner
                         marginBottom="auto"

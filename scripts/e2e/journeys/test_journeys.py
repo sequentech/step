@@ -726,10 +726,11 @@ class BackendJourneys(unittest.TestCase):
     def test_4_automatic_key_ceremony(self):
         """Two trustees generate the election key; it reaches the board and the ceremony succeeds."""
         self.requires("journey 2")
-        listed = self.step("list-trustees")
+        bootstrap.configure_step_cli(self.cli)
         pks = {name: bootstrap.trustee_public_key(name) for name in bootstrap.TRUSTEES}
-        for name, pk in pks.items():
-            self.assertIn(f"name={name} public_key={pk}", listed)
+        matches = self.cli.trustee_matches(pks)
+        self.assertEqual(len(matches), len(pks), "A compose trustee is missing")
+        self.assertTrue(all(matches.values()), "A trustee has the wrong signing key")
 
         event_id = self.state.event_id
         output = self.step(

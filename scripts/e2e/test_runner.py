@@ -261,6 +261,17 @@ class SummaryContracts(DriverOutput):
             summary.main()
         self.assertIn("No journey results", (self.output / "summary.md").read_text())
 
+    def test_robot_failure_is_visible_in_the_job_summary(self):
+        report = self.output / "robot/output.xml"
+        report.parent.mkdir()
+        report.write_text(
+            '<robot><suite><test name="Council"><status status="FAIL" elapsed="1.2"/>'
+            "</test></suite></robot>"
+        )
+        self.assertIn("**FAIL** Council (1.2 s)", summary.render(self.output))
+        report.write_text("<robot>")
+        self.assertIn("Robot report is incomplete", summary.render(self.output))
+
     def test_ci_summarizes_and_uploads_results_after_every_outcome(self):
         workflow = (ROOT / ".github/workflows/backend-e2e.yml").read_text()
         step = workflow[workflow.index("name: Summarize the journey results") :]
@@ -622,7 +633,9 @@ class CombinedBallotInputContracts(unittest.TestCase):
                 return_value=MagicMock(stdout='{"ballotId":"native"}\n'),
             ):
                 self.assertEqual(
-                    portal.encrypt(style, {"council": "Bob", "chair": "Carol"}),
+                    portal.encrypt(
+                        style, {"council": ["Alice", "Bob"], "chair": "Carol"}
+                    ),
                     {"ballotId": "native"},
                 )
             choices = json.loads((Path(directory) / "choices.json").read_text())
@@ -632,10 +645,15 @@ class CombinedBallotInputContracts(unittest.TestCase):
                     for c in choices
                 ],
                 [
-                    ("council", [("alice", -1), ("bob", 0)]),
+                    ("council", [("alice", 0), ("bob", 0)]),
                     ("chair", [("carol", 0), ("dave", -1)]),
                 ],
             )
+            for invalid in (["Alice", "Alice"], ["Alice", "Eve"]):
+                with self.subTest(invalid=invalid), self.assertRaisesRegex(
+                    AssertionError, "Invalid selections"
+                ):
+                    portal.encrypt(style, {"council": invalid, "chair": "Carol"})
 
 
 class VoterRealmReadinessContracts(unittest.TestCase):

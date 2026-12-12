@@ -1,5 +1,5 @@
 mutation CreateNewTallySheet(
-    $election_event_id: String!
+    $election_event_id: uuid!
     $channel: String!
     $content: jsonb!
     $contest_id: String!
