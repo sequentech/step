@@ -377,7 +377,7 @@ const dutchTranslation: TranslationType = {
                 trackingUnchecked:
                     "Dit apparaat kon de code van de stembus niet controleren en toont er daarom geen. U kunt uw stembiljet nog steeds uitbrengen of om hulp vragen.",
                 tooManyReceived:
-                    "U hebt het maximale aantal stembiljetten voor deze verkiezing voorbereid. Breng er een van uit of vraag om hulp.",
+                    "Te veel stembiljetten voorbereid zonder ze uit te brengen. Probeer het later opnieuw.",
                 trackingUnavailable:
                     "De stembus kon uw stembiljet nu geen code geven, en er is niets opgeslagen. Probeer het opnieuw.",
             },

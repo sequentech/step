@@ -1386,10 +1386,21 @@ pub struct ElectionEventPresentation {
     #[borsh(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_received_ballots: Option<u32>,
+    /// The rolling window of `max_received_ballots`, in seconds: only
+    /// ballots received (and not cast) in the window before a new one
+    /// count. Absent means `DEFAULT_MAX_RECEIVED_WINDOW_SECONDS`. Skipped in
+    /// Borsh so ballot-style hashes don't change.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_received_window_seconds: Option<u32>,
 }
 
 /// The default of `ElectionEventPresentation::max_received_ballots`.
 pub const DEFAULT_MAX_RECEIVED_BALLOTS: u32 = 20;
+
+/// The default of `ElectionEventPresentation::max_received_window_seconds`:
+/// 24 hours.
+pub const DEFAULT_MAX_RECEIVED_WINDOW_SECONDS: u32 = 86_400;
 
 impl ElectionEventPresentation {
     pub fn transparency_mode(&self) -> TransparencyMode {
@@ -1400,6 +1411,13 @@ impl ElectionEventPresentation {
     pub fn max_received_ballots(&self) -> u32 {
         self.max_received_ballots
             .unwrap_or(DEFAULT_MAX_RECEIVED_BALLOTS)
+            .max(1)
+    }
+
+    /// The window of the received-ballot limit, in seconds, at least 1.
+    pub fn max_received_window_seconds(&self) -> u32 {
+        self.max_received_window_seconds
+            .unwrap_or(DEFAULT_MAX_RECEIVED_WINDOW_SECONDS)
             .max(1)
     }
 

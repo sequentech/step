@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {useEffect, useState} from "react"
+import {useEffect, useRef, useState} from "react"
 import type {Policy} from "@vitrine/verify"
 import {pinnedPolicy} from "../services/vitrine/boothCheck"
 import type {ITransparency} from "../services/vitrine/presentation"
@@ -26,11 +26,18 @@ export interface IVitrinePolicyState {
 export const useVitrinePolicyState = (transparency: ITransparency): IVitrinePolicyState => {
     const mode = transparency.mode
     const vitrine = transparency.vitrine
+    // Callers read the presentation afresh on every render, so `vitrine` is
+    // a new object each time: the effect follows its content, or setting the
+    // state would run it again, render after render.
+    const vitrineKey = vitrine ? JSON.stringify(vitrine) : ""
+    const vitrineRef = useRef(vitrine)
+    vitrineRef.current = vitrine
     const [state, setState] = useState<IVitrinePolicyState>({
         settled: mode !== ETransparencyMode.PUBLIC || !vitrine?.policy,
     })
 
     useEffect(() => {
+        const vitrine = vitrineRef.current
         if (mode !== ETransparencyMode.PUBLIC || !vitrine?.policy) {
             setState({settled: true})
             return
@@ -49,7 +56,7 @@ export const useVitrinePolicyState = (transparency: ITransparency): IVitrinePoli
         return () => {
             current = false
         }
-    }, [mode, vitrine])
+    }, [mode, vitrineKey])
 
     return state
 }

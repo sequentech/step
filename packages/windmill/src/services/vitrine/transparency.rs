@@ -827,6 +827,7 @@ mod tests {
             event_id: Some(event_id.into()),
             election_ids: elections.iter().map(|e| e.to_string()).collect(),
             quiet_start: None,
+            ballots_vrf: true,
         }
     }
 

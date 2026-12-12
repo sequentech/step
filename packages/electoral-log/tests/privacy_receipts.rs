@@ -8,7 +8,7 @@ use electoral_log::adapters::ballot_box::{
     AcceptBallot, AcceptOutcome, AcceptReceived, BallotStatus, VitrineQueue,
 };
 use electoral_log::adapters::ballot_box_received::{
-    AuditOutcome, AuditedMatch, ReceiveBallot, ReceiveOutcome, ReceivedNetwork,
+    AuditOutcome, AuditedMatch, ReceiveBallot, ReceiveOutcome, ReceivedLimit, ReceivedNetwork,
     ReceivedSignature, StoredTracking,
 };
 use electoral_log::vitrine::{HeadZero, ReceivedProof};
@@ -608,6 +608,12 @@ async fn matched_receipt_and_cast_storage_cost() -> Result<()> {
     Ok(())
 }
 
+/// The default limit: 20 ballots not cast in 24 hours.
+const LIMIT: ReceivedLimit = ReceivedLimit {
+    max: 20,
+    window_seconds: 86_400,
+};
+
 fn tracking(seed: u8) -> StoredTracking {
     StoredTracking {
         tracking_id: [seed; 32],
@@ -684,7 +690,7 @@ async fn the_received_limit_refuses_the_next_ballot_but_answers_a_retry() -> Res
     let ballot = |i: usize| ReceiveBallot {
         ballot_hash: &hashes[i],
         tracking: Some(tracking(i as u8)),
-        max_received: Some(20),
+        max_received: Some(LIMIT),
         ..f.ballot()
     };
     for i in 0..20 {
@@ -709,7 +715,7 @@ async fn the_received_limit_refuses_the_next_ballot_but_answers_a_retry() -> Res
             .store
             .receive_ballot(
                 &ReceiveBallot {
-                    max_received: Some(20),
+                    max_received: Some(LIMIT),
                     ..other.ballot()
                 },
                 Utc::now(),
@@ -864,7 +870,7 @@ async fn the_received_limit_counts_only_ballots_not_cast() -> Result<()> {
     let ballot = |i: usize| ReceiveBallot {
         ballot_hash: &hashes[i],
         tracking: Some(tracking(i as u8)),
-        max_received: Some(20),
+        max_received: Some(LIMIT),
         ..f.ballot()
     };
     let mut first = None;
@@ -943,7 +949,7 @@ async fn concurrent_ballots_never_pass_the_received_limit() -> Result<()> {
         .map(|(i, hash)| ReceiveBallot {
             ballot_hash: hash,
             tracking: Some(tracking(i as u8)),
-            max_received: Some(20),
+            max_received: Some(LIMIT),
             ..f.ballot()
         })
         .collect();
@@ -968,12 +974,42 @@ async fn concurrent_ballots_never_pass_the_received_limit() -> Result<()> {
 
 fn queue(accepted_at: i64) -> VitrineQueue {
     VitrineQueue {
-        // No such queue: the entry is built but not queued.
+        // No such queue: the queue refuses the entry.
         log_id: 987_654_321,
         accepted_at,
         tracking_id: [0; 32],
         received: None,
     }
+}
+
+/// A queue of its own that takes entries: the one column the ballot box
+/// inserts (Vitrine's real queue is partitioned; see tests/ballot_box.rs).
+async fn real_queue(store: &PostgresStore, accepted_at: i64) -> Result<VitrineQueue> {
+    let log_id = (Uuid::new_v4().as_u128() % 1_000_000_000) as i64 + 1_000_000_000;
+    store
+        .client()
+        .await?
+        .batch_execute(&format!(
+            "CREATE SCHEMA IF NOT EXISTS vitrine; \
+             CREATE TABLE vitrine.queue_{log_id} (entry bytea NOT NULL)"
+        ))
+        .await?;
+    Ok(VitrineQueue {
+        log_id,
+        ..queue(accepted_at)
+    })
+}
+
+async fn queued_entries(store: &PostgresStore, queue: &VitrineQueue) -> Result<i64> {
+    Ok(store
+        .client()
+        .await?
+        .query_one(
+            &format!("SELECT count(*) FROM vitrine.queue_{}", queue.log_id),
+            &[],
+        )
+        .await?
+        .get(0))
 }
 
 /// Review item 1: on an event that logs `received` entries, a ballot is never
@@ -1023,11 +1059,40 @@ async fn a_ballot_without_its_tracking_id_is_not_stored_and_an_old_one_gets_it()
         f.store.receive_ballot(&required, Utc::now(), signature).await?,
         ReceiveOutcome::TrackingUnavailable
     );
-    // A retry with one gives it to the row, with its entry at the retry's time.
     let at = old.received_at.timestamp() + 3_600;
-    let retry = ReceiveBallot {
+    // Integrated review item 2: a retry whose entry the queue refuses gives
+    // the row nothing.
+    let refused = ReceiveBallot {
         tracking: Some(tracking(7)),
         vitrine: Some(queue(at)),
+        ..required.clone()
+    };
+    assert_eq!(
+        f.store.receive_ballot(&refused, Utc::now(), signature).await?,
+        ReceiveOutcome::TrackingUnavailable
+    );
+    assert!(f
+        .store
+        .stored_tracking_ids(&f.event, &["synthetic-hash".to_string()])
+        .await?
+        .is_empty());
+    // Integrated review item 5: a retry under another voter key gets no ID.
+    let live = real_queue(&f.store, at).await?;
+    let other_key = ReceiveBallot {
+        tracking: Some(tracking(7)),
+        vitrine: Some(live),
+        voter_signing_pk: "another-public-key",
+        ..required.clone()
+    };
+    assert_eq!(
+        f.store.receive_ballot(&other_key, Utc::now(), signature).await?,
+        ReceiveOutcome::TrackingUnavailable
+    );
+    assert_eq!(queued_entries(&f.store, &live).await?, 0);
+    // A retry with one gives it to the row, with its entry at the retry's time.
+    let retry = ReceiveBallot {
+        tracking: Some(tracking(7)),
+        vitrine: Some(live),
         ..required.clone()
     };
     let ReceiveOutcome::AlreadyReceived(repaired) =
@@ -1040,6 +1105,7 @@ async fn a_ballot_without_its_tracking_id_is_not_stored_and_an_old_one_gets_it()
     assert_eq!(repaired.tracking, Some(tracking(7)));
     assert_eq!(repaired.tracked_at, Some(at));
     let entry = repaired.vitrine.clone().expect("the received entry");
+    assert_eq!(queued_entries(&f.store, &live).await?, 1);
     let decoded = electoral_log::vitrine::ElectionEntryV2::decode(&entry.entry)?;
     assert_eq!(decoded.accepted_at, u64::try_from(at)?);
     assert_eq!(decoded.ballot_id, [7; 32]);
@@ -1060,5 +1126,124 @@ async fn a_ballot_without_its_tracking_id_is_not_stored_and_an_old_one_gets_it()
     let stages = f.store.voter_ballot_stages(&f.event, &f.pseudonym).await?;
     let received = stages.iter().find(|s| s.stage == "received").unwrap();
     assert_eq!(received.accepted_at, at);
+    f.cleanup().await
+}
+
+/// Integrated review item 2: a new ballot whose `received` entry the queue
+/// refuses is not stored when the event logs `received` entries.
+#[tokio::test]
+#[ignore = "needs isolated ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn a_refused_received_entry_stores_nothing() -> Result<()> {
+    let f = Fixture::new().await?;
+    let at = Utc::now().timestamp();
+    let refused = ReceiveBallot {
+        tracking: Some(tracking(7)),
+        vitrine: Some(queue(at)),
+        tracking_required: true,
+        ..f.ballot()
+    };
+    assert_eq!(
+        f.store.receive_ballot(&refused, Utc::now(), signature).await?,
+        ReceiveOutcome::TrackingUnavailable
+    );
+    assert!(f
+        .store
+        .received_ballot_for_owner(
+            &f.event,
+            &f.election,
+            &f.area,
+            &f.pseudonym,
+            "ABCD-1234",
+            BallotIdentity::Pseudonym
+        )
+        .await?
+        .is_none());
+    // The same ballot, once the queue takes its entry, is stored with it.
+    let live = real_queue(&f.store, at).await?;
+    let ReceiveOutcome::Received(stored) = f
+        .store
+        .receive_ballot(
+            &ReceiveBallot {
+                vitrine: Some(live),
+                ..refused.clone()
+            },
+            Utc::now(),
+            signature,
+        )
+        .await?
+    else {
+        panic!("new receipt expected")
+    };
+    assert_eq!(stored.tracking, Some(tracking(7)));
+    assert_eq!(queued_entries(&f.store, &live).await?, 1);
+    f.cleanup().await
+}
+
+/// Integrated review item 3: the limit is a rolling window. Ballots not cast
+/// received before the window don't count; audited ones in it do.
+#[tokio::test]
+#[ignore = "needs isolated ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn the_received_limit_is_a_rolling_window() -> Result<()> {
+    let f = Fixture::new().await?;
+    let hashes: Vec<String> = (0..24).map(|i| format!("window-hash-{i}")).collect();
+    let limit = ReceivedLimit {
+        max: 3,
+        window_seconds: 3_600,
+    };
+    let ballot = |i: usize| ReceiveBallot {
+        ballot_hash: &hashes[i],
+        tracking: Some(tracking(i as u8)),
+        max_received: Some(limit),
+        ..f.ballot()
+    };
+    let now = Utc::now();
+    let two_hours_ago = now - chrono::Duration::hours(2);
+    // Three ballots two hours ago, all audited: they filled the limit then.
+    for i in 0..3 {
+        let ReceiveOutcome::Received(stored) = f
+            .store
+            .receive_ballot(&ballot(i), two_hours_ago, fresh_signature)
+            .await?
+        else {
+            panic!("ballot {i} should be received");
+        };
+        let (outcome, _) = f
+            .store
+            .audit_received_ballot_with_vitrine(
+                &f.event,
+                &f.election,
+                &f.area,
+                &f.pseudonym,
+                &stored.ballot_id,
+                None,
+            )
+            .await?;
+        assert_eq!(outcome, AuditOutcome::Audited);
+    }
+    assert_eq!(
+        f.store
+            .receive_ballot(&ballot(3), two_hours_ago, fresh_signature)
+            .await?,
+        ReceiveOutcome::TooManyReceived
+    );
+    // An hour later they are out of the window: the voter can send again.
+    for i in 4..7 {
+        assert!(matches!(
+            f.store.receive_ballot(&ballot(i), now, fresh_signature).await?,
+            ReceiveOutcome::Received(_)
+        ));
+    }
+    // Three in the window: the limit holds again.
+    assert_eq!(
+        f.store.receive_ballot(&ballot(7), now, fresh_signature).await?,
+        ReceiveOutcome::TooManyReceived
+    );
+    // A retry of a held ballot is answered, in the window or not.
+    assert!(matches!(
+        f.store
+            .receive_ballot(&ballot(0), now, fresh_signature)
+            .await?,
+        ReceiveOutcome::AlreadyReceived(_)
+    ));
     f.cleanup().await
 }

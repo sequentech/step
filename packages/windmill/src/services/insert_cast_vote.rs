@@ -414,7 +414,8 @@ pub enum CastVoteError {
     #[serde(rename = "ballot_audited")]
     #[strum(to_string = "ballot_audited")]
     BallotAudited,
-    /// The voter has the election's `max_received_ballots` ballots received.
+    /// The voter has the election's `max_received_ballots` ballots received
+    /// and not cast in the last `max_received_window_seconds`.
     #[serde(rename = "too-many-received")]
     #[strum(to_string = "too-many-received")]
     TooManyReceived,
@@ -1005,7 +1006,8 @@ const VITRINE_SAVEPOINT: &str = "vitrine_ballots_log";
 pub(crate) enum VitrineTarget {
     /// The event's transparency is off.
     Off,
-    /// It is on, but the event's `ballots` log is missing or can't be read.
+    /// It is on, but the event has no `ballots` log (none configured). A log
+    /// that can't be read is an error, not `NoLog` (`vitrine_target`).
     NoLog,
     Log {
         log_id: i64,
@@ -1064,6 +1066,45 @@ impl VitrineTarget {
 /// Only keys read from (or committed to) the vault are kept.
 static VRF_KEYS: once_cell::sync::Lazy<dashmap::DashMap<String, VrfSecretKey>> =
     once_cell::sync::Lazy::new(dashmap::DashMap::new);
+
+/// The event's VRF key, read in the caller's transaction, under savepoints;
+/// created there the first time (normally the policy draft created it
+/// first). Of two creations at once one fails; it then reads the key the
+/// other committed. The caller caches the key only after its commit.
+pub(crate) async fn event_vrf_key_in(
+    hasura_transaction: &mut Transaction<'_>,
+    election_event: &ElectionEvent,
+) -> Result<VrfSecretKey, String> {
+    if let Some(key) = VRF_KEYS.get(&election_event.id) {
+        return Ok(key.clone());
+    }
+    async fn under_savepoint(
+        hasura_transaction: &mut Transaction<'_>,
+        election_event: &ElectionEvent,
+        create: bool,
+    ) -> Result<Option<VrfSecretKey>> {
+        let savepoint = hasura_transaction.savepoint("vitrine_vrf_key").await?;
+        let key = if create {
+            Some(
+                crate::services::ballot_box_key::get_or_create_vrf_key(&savepoint, election_event)
+                    .await?,
+            )
+        } else {
+            crate::services::ballot_box_key::get_vrf_key(&savepoint, election_event).await?
+        };
+        savepoint.commit().await?;
+        Ok(key)
+    }
+    let key = match under_savepoint(hasura_transaction, election_event, true).await {
+        Ok(key) => key,
+        Err(created) => match under_savepoint(hasura_transaction, election_event, false).await {
+            Ok(Some(key)) => Some(key),
+            Ok(None) => return Err(format!("Error creating the event's VRF key: {created:#}")),
+            Err(err) => return Err(format!("Error reading the event's VRF key: {err:#}")),
+        },
+    };
+    key.ok_or_else(|| "The event has no VRF key".to_string())
+}
 
 /// Runs `f` in a transaction of its own, committed before it returns.
 async fn vrf_key_transaction(
@@ -1338,21 +1379,24 @@ async fn policy_quiet_start(
         .and_then(|start| u64::try_from(start).ok())
 }
 
-/// The event's `ballots` log, when its transparency is on. Transparency never
-/// fails a cast: the log is read under a savepoint, and an error only means
-/// that the ballot is cast without its entry.
+/// The event's `ballots` log, when its transparency is on. Only a log that
+/// isn't configured is `NoLog`. When the transparency setting or the log
+/// can't be read now, `Err` (the caller answers `tracking-unavailable`, and
+/// the voter retries): a ballot stored then would have no Tracking ID and no
+/// entry. The log is read under a savepoint, so the caller's transaction
+/// stays usable.
 #[instrument(skip_all)]
 pub(crate) async fn vitrine_target(
     hasura_transaction: &mut Transaction<'_>,
     ids: CastVoteIds<'_>,
     election_event: &ElectionEvent,
-) -> VitrineTarget {
+) -> Result<VitrineTarget, String> {
     match transparency_mode(election_event) {
-        Ok(mode) if !mode.is_enabled() => return VitrineTarget::Off,
+        Ok(mode) if !mode.is_enabled() => return Ok(VitrineTarget::Off),
         Ok(_) => {}
         Err(err) => {
             warn!("Error reading the event's transparency: {err:#}");
-            return VitrineTarget::NoLog;
+            return Err(format!("the event's transparency can't be read: {err:#}"));
         }
     }
     let read = async {
@@ -1372,18 +1416,18 @@ pub(crate) async fn vitrine_target(
         anyhow::Ok(log.map(|log| (log, quiet_start)))
     };
     match read.await {
-        Ok(Some((log, quiet_start))) => VitrineTarget::Log {
+        Ok(Some((log, quiet_start))) => Ok(VitrineTarget::Log {
             log_id: log.log_id,
             sidecar_name: log.sidecar_name,
             origin: log.origin,
             log_vkey: log.vkey,
             log_time_vkey: log.log_time_vkey,
             quiet_start,
-        },
-        Ok(None) => VitrineTarget::NoLog,
+        }),
+        Ok(None) => Ok(VitrineTarget::NoLog),
         Err(err) => {
             warn!("Error reading the event's Vitrine ballots log: {err:#}");
-            VitrineTarget::NoLog
+            Err(format!("the event's ballots log can't be read: {err:#}"))
         }
     }
 }
@@ -1437,17 +1481,28 @@ async fn accept_into_ballot_box(
     )
     .await
     .map_err(|e| CastVoteError::CheckRevotesFailed(e.to_string()))?;
-    let target = vitrine_target(&mut hasura_transaction, ids, election_event).await;
+    let target = vitrine_target(&mut hasura_transaction, ids, election_event)
+        .await
+        .map_err(CastVoteError::TrackingUnavailable)?;
+    // A vote cast with no receipt gets its Tracking ID v3 now, against the
+    // box's own head: its `received` entry is logged with the cast. The key
+    // is read (or created) in this transaction, on the caller's connection:
+    // a second connection here, while the caller holds this one, could wait
+    // on a pool that callers like it have exhausted.
+    let vrf_key = match (&target, received) {
+        (VitrineTarget::Log { .. }, None) => {
+            Some(event_vrf_key_in(&mut hasura_transaction, election_event).await)
+        }
+        _ => None,
+    };
     hasura_transaction
         .commit()
         .await
         .map_err(|e| CastVoteError::CommitFailed(e.to_string()))?;
-    // A vote cast with no receipt gets its Tracking ID v3 now, against the
-    // box's own head: its `received` entry is logged with the cast.
-    let vrf_key = match (&target, received) {
-        (VitrineTarget::Log { .. }, None) => Some(event_vrf_key(election_event).await),
-        _ => None,
-    };
+    // Cached only once the transaction that may have created it committed.
+    if let Some(Ok(key)) = &vrf_key {
+        VRF_KEYS.insert(election_event.id.clone(), key.clone());
+    }
 
     let voter_signature: Option<Vec<u8>> = voter_signature_data
         .as_ref()
@@ -1584,7 +1639,17 @@ async fn accept_into_ballot_box(
         ),
     };
     match outcome {
-        AcceptOutcome::Accepted { id, vitrine, .. } => {
+        AcceptOutcome::Accepted {
+            id,
+            vitrine,
+            tracking: stored,
+            ..
+        } => {
+            // A retried vote answers with the Tracking ID its first cast
+            // stored and logged, not the one this request computed.
+            if let Some(stored) = stored {
+                tracking = Some(tracking_answer(&stored));
+            }
             let accepted_at = receipt
                 .as_ref()
                 .map(|(cast_at, _)| *cast_at)
@@ -1625,6 +1690,9 @@ async fn accept_into_ballot_box(
             crate::services::ballot_box_seal::BALLOT_BOX_SEALED_MESSAGE.to_string(),
         )),
         AcceptOutcome::NotReceivable => Err(CastVoteError::BallotNotReceived),
+        AcceptOutcome::NotLogged => Err(CastVoteError::TrackingUnavailable(
+            "the ballots log's queue refused the ballot's received entry".to_string(),
+        )),
     }
 }
 
