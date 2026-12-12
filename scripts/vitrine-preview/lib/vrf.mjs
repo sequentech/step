@@ -228,5 +228,24 @@ export function head0FromNote(note, log) {
   }
 }
 
-/** Whether head0 sent at `now` (seconds) is fresh enough to use. */
-export const head0Fresh = (head, now) => head !== undefined && head.time <= BigInt(now) && BigInt(now) - head.time <= BigInt(HEAD0_MAX_AGE);
+/** How far ahead of the ballot box's clock the log's may be (seconds). */
+export const HEAD0_SKEW = 60;
+
+/** As Step's `head_accepted_at`: when the box accepts a ballot committed to
+ * `head` at `now` (seconds): `now`, or head0's time when the log's clock is
+ * ahead by at most HEAD0_SKEW; undefined when head0 is not fresh. Fresh: at
+ * most HEAD0_MAX_AGE old, or the frozen head of a quiet period that started at
+ * `quietStart` (at or before head time + HEAD0_MAX_AGE, and not after the
+ * ballot is accepted). Returns a bigint. */
+export function head0AcceptedAt(head, now, quietStart) {
+  if (head === undefined) return undefined;
+  const at = BigInt(now);
+  if (head.time > at + BigInt(HEAD0_SKEW)) return undefined;
+  const accepted = at > head.time ? at : head.time;
+  const fresh = accepted - head.time <= BigInt(HEAD0_MAX_AGE);
+  const frozen = quietStart !== undefined && quietStart !== null && BigInt(quietStart) <= head.time + BigInt(HEAD0_MAX_AGE) && accepted >= BigInt(quietStart);
+  return fresh || frozen ? accepted : undefined;
+}
+
+/** Whether head0 sent at `now` (seconds) is fresh enough to use (no quiet period). */
+export const head0Fresh = (head, now) => head0AcceptedAt(head, now) !== undefined;

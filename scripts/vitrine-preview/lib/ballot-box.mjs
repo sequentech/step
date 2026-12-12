@@ -30,16 +30,19 @@ import {
   verifyCastSignature,
 } from "./receipts.mjs";
 import { electionEntry, judge, unavailable } from "./vitrine.mjs";
-import { SUITE, commitV3, head0Fresh, head0FromNote, shortLength, trackingIdV3, vrfOutput } from "./vrf.mjs";
+import { SUITE, commitV3, head0AcceptedAt, head0FromNote, shortLength, trackingIdV3, vrfOutput } from "./vrf.mjs";
 
 const SUBMIT_TIMEOUT_MS = 600;
 const SUBMIT_BUDGET_MS = 800;
 const SEQUENCED_TIMEOUT_MS = 4000;
 const SEQUENCED_BUDGET_MS = 6000;
 export const MAX_LISTED_MATCHES = 10;
-/** How many ballots one voter may have received in the election (v43 plan:
- * `max_received_ballots`, default 20). Retries of a received ballot don't count. */
+/** How many ballots one voter may have received and not cast in the election
+ * in a rolling window (v43: `max_received_ballots`, default 20). Retries of a
+ * received ballot don't count. */
 export const MAX_RECEIVED_BALLOTS = 20;
+/** The window of that limit, in seconds (`max_received_window_seconds`, default 24 h). */
+export const MAX_RECEIVED_WINDOW_SECONDS = 86_400;
 /** A checkpoint note with its cosignatures is a few kilobytes. */
 const MAX_HEAD0 = 16 << 10;
 
@@ -50,7 +53,7 @@ const refuse = (why) => new GraphQLError(why, "PokValidationFailed");
  * in. With `vrf` (the box's VRF key, on a ballots/v2 log) the Tracking ID is v3;
  * `ballotStyle()` is the published ballot style an audited ballot's public part
  * carries. */
-export function createBallotBox({ live, sidecar, electionId, ids, box, rows, log, tamper, vrf, ballotStyle = () => null, maxReceived = MAX_RECEIVED_BALLOTS, now = () => Date.now() }) {
+export function createBallotBox({ live, sidecar, electionId, ids, box, rows, log, tamper, vrf, ballotStyle = () => null, maxReceived = MAX_RECEIVED_BALLOTS, receivedWindow = MAX_RECEIVED_WINDOW_SECONDS, now = () => Date.now() }) {
   const byReceiptKey = new Map();
   const byBallot = new Map();
   const inFlight = new Map();
@@ -109,13 +112,22 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, rows, log
   }
 
   /** Tracking ID v3 of a ballot: head0 is the device's checkpoint when it is
-   * the log's, signed and at most 600 s old, else the log's latest; then c,
-   * the VRF proof over c and the ID. Undefined with no usable head. */
+   * the log's, signed and fresh (as Step: at most 600 s old, up to 60 s ahead,
+   * or the frozen head of a started quiet period), else the log's latest when
+   * that is fresh; then c, the VRF proof over c and the ID, and when the ballot
+   * is accepted (`acceptedAt`, seconds: head0's time when the log's clock is
+   * ahead). Undefined with no usable head. */
   async function track(hash, voterPk, sent) {
     const at = Math.floor(now() / 1000);
+    const quietStart = live.quietStart;
     let head = typeof sent === "string" && sent.length <= MAX_HEAD0 ? head0FromNote(sent, ballotsLog()) : undefined;
-    if (!head0Fresh(head, at)) head = await latestHead();
-    if (!head) return undefined;
+    let accepted = head0AcceptedAt(head, at, quietStart);
+    if (accepted === undefined) {
+      head = await latestHead();
+      accepted = head0AcceptedAt(head, at, quietStart);
+      if (head && accepted === undefined) log(`ballot box: the ballots log's latest checkpoint (time ${head.time}) is not fresh at ${at}`);
+    }
+    if (!head || accepted === undefined) return undefined;
     const commit = commitV3({
       eventId: live.eventId,
       electionId,
@@ -129,6 +141,7 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, rows, log
     const id = trackingIdV3(commit, vrfOutput(proof));
     return {
       id,
+      acceptedAt: Number(accepted),
       tail: { suite: SUITE, commit, headSize: head.size, headRoot: head.root, headTime: head.time, headSig: head.sig, vrfProof: proof, headLogSig: head.logSig },
       answer: {
         suite: SUITE,
@@ -145,9 +158,14 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, rows, log
     };
   }
 
-  // As Step: only ballots not cast count (received or audited), so revoting
-  // is never blocked.
-  const receivedBy = (voter) => [...byBallot.values()].filter((r) => r.voter === voter && r.state !== "cast").length + (receiving.get(voter) ?? 0);
+  // As Step: only ballots not cast count (received or audited), and only
+  // those received in the rolling window, so revoting is never blocked and a
+  // voter who audited many can send again later. Sends still in progress count.
+  const receivedBy = (voter) => {
+    const since = nowMs() - receivedWindow * 1000;
+    const held = [...byBallot.values()].filter((r) => r.voter === voter && r.state !== "cast" && r.receivedAtMs > since).length;
+    return held + (receiving.get(voter) ?? 0);
+  };
 
   /** Verifies and stores a voter-signed ballot, signs the Received statement and
    * writes the `received` entry. Receiving the same ballot again returns the
@@ -169,9 +187,10 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, rows, log
     return once(`${voter}:${hash}`, async () => {
       const held = byBallot.get(`${voter}:${hash}`);
       if (held) return held;
-      if (receivedBy(voter) >= maxReceived) {
-        log(`ballot box: ${voter} has ${maxReceived} received ballots; refused`);
-        throw new GraphQLError(`You have prepared too many ballots (${maxReceived})`, "too-many-received");
+      // A vote cast with no receipt (insert) is not limited, as in Step.
+      if (!options?.sequenced && receivedBy(voter) >= maxReceived) {
+        log(`ballot box: ${voter} has ${maxReceived} ballots not cast in ${receivedWindow} s; refused`);
+        throw new GraphQLError("too-many-received: too many ballots prepared without casting; try again later", "too-many-received");
       }
       receiving.set(voter, (receiving.get(voter) ?? 0) + 1);
       try {
@@ -183,7 +202,20 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, rows, log
   }
 
   async function receiveNew({ hash, content, head0, voter, voterPk, voterSignature }, options) {
-    const at = new Date(nowMs());
+    let at = new Date(nowMs());
+    // As Step: the Tracking ID first; a head0 ahead of the box's clock moves
+    // the receipt time to head0's, so head_time <= accepted_at holds.
+    let v3;
+    if (vrf) {
+      v3 = await track(hash, voterPk, head0);
+      if (!v3) {
+        // With no usable head there is no Tracking ID v3, so nothing is
+        // stored and the device may send the same ballot again.
+        log("ballot box: no fresh head0 and no fresh checkpoint of the ballots log; tracking-unavailable, nothing stored");
+        throw new GraphQLError("No Tracking ID for this ballot yet; try again", "tracking-unavailable");
+      }
+      if (v3.acceptedAt * 1000 > at.getTime()) at = new Date(v3.acceptedAt * 1000);
+    }
     const received = box.signReceived({
       tenant_id: ids.tenantId,
       election_event_id: live.eventId,
@@ -195,25 +227,17 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, rows, log
     });
     const acceptedAt = Math.floor(at.getTime() / 1000);
     let record;
-    if (vrf) {
-      const v3 = await track(hash, voterPk, head0);
-      if (v3) {
-        const digest = v3.id.toString("hex");
-        const { vitrine } = await submit("received", digest, acceptedAt, { ...options, tail: v3.tail });
-        record = { tracking: formatTrackingId(v3.id), digest, trackingAnswer: v3.answer, receivedVitrine: vitrine };
-      } else {
-        // As Step: with no usable head there is no Tracking ID v3, so nothing
-        // is stored and the device may send the same ballot again.
-        log("ballot box: no head0 and no checkpoint of the ballots log; tracking-unavailable, nothing stored");
-        throw new GraphQLError("No Tracking ID for this ballot yet; try again", "tracking-unavailable");
-      }
+    if (v3) {
+      const digest = v3.id.toString("hex");
+      const { vitrine } = await submit("received", digest, acceptedAt, { ...options, tail: v3.tail });
+      record = { tracking: formatTrackingId(v3.id), digest, trackingAnswer: v3.answer, receivedVitrine: vitrine };
     } else {
       const tracking = trackingId(hash, voterPk);
       const digest = digestOfTrackingId(tracking);
       const { vitrine } = await submit("received", digest, acceptedAt, options);
       record = { tracking, digest, receivedVitrine: vitrine };
     }
-    record = { voter, hash, content, voterPk, received, state: "received", ...record };
+    record = { voter, hash, content, voterPk, received, state: "received", receivedAtMs: at.getTime(), ...record };
     byReceiptKey.set(received.ballot_id, record);
     byBallot.set(`${voter}:${hash}`, record);
     return record;

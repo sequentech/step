@@ -18,7 +18,7 @@ import { Executor, GraphQLError, Schema, Tables } from "./graphql.mjs";
 import { FakeKeycloak, claimsOf } from "./keycloak.mjs";
 import { ADMIN_ID, AREA_ID, TENANT_ID, VOTER_ID, VOTER_USERNAME, ballotBox as fixtureBallotBox, ballotStyleText, eventPresentation, styleDigests, tables as fixtureTables, PORTAL_RELEASE } from "./fixtures.mjs";
 import { voterContext } from "./events.mjs";
-import { createBallotBox, MAX_RECEIVED_BALLOTS } from "./ballot-box.mjs";
+import { createBallotBox, MAX_RECEIVED_BALLOTS, MAX_RECEIVED_WINDOW_SECONDS } from "./ballot-box.mjs";
 
 const MAX_BODY = 8 << 20;
 const BOOTH_BUDGET_MS = 600;
@@ -41,6 +41,12 @@ const readBody = (req) =>
 export function maxReceivedBallots(env = process.env) {
   const n = Number(env.VITRINE_PREVIEW_MAX_RECEIVED);
   return Number.isInteger(n) && n > 0 ? n : MAX_RECEIVED_BALLOTS;
+}
+
+/** `max_received_window_seconds`: `VITRINE_PREVIEW_MAX_RECEIVED_WINDOW` (a positive integer of seconds), else 86400. */
+export function maxReceivedWindow(env = process.env) {
+  const n = Number(env.VITRINE_PREVIEW_MAX_RECEIVED_WINDOW);
+  return Number.isInteger(n) && n > 0 ? n : MAX_RECEIVED_WINDOW_SECONDS;
 }
 
 /** The permissions the admin portal asks of the token: every string in its
@@ -105,6 +111,7 @@ export function createStandIn({ live, sidecar, origin, stepPackages, electionId,
     // The published ballot style of the voter's area, as an audited ballot's public part carries it.
     ballotStyle: () => JSON.parse(db.table("sequent_backend_ballot_style")[0].ballot_eml),
     maxReceived: maxReceivedBallots(),
+    receivedWindow: maxReceivedWindow(),
   });
   const voterOf = (ctx) => ctx.claims?.sub ?? VOTER_ID;
 

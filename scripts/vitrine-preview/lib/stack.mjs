@@ -65,6 +65,18 @@ export function readToml(text) {
   return out;
 }
 
+/** When the policy's quiet period starts (POSIX seconds), as Step's
+ * `PolicyFacts::quiet_start` reads it: `opens` under `strict on`, else
+ * `closes - quiet`; undefined with `quiet 0` or no `quiet` line. */
+export function quietStart(lines) {
+  const first = (key) => (lines.get(key) ?? [])[0]?.[0];
+  const opens = Number(first("opens"));
+  const closes = Number(first("closes"));
+  if (first("strict") === "on") return Number.isFinite(opens) ? opens : undefined;
+  const quiet = Number(first("quiet") ?? 0);
+  return quiet > 0 && Number.isFinite(closes) ? closes - quiet : undefined;
+}
+
 /** A policy's lines, by keyword. */
 export function policyLines(policy) {
   const lines = new Map();
@@ -147,6 +159,7 @@ export function readStack(vitrineDir) {
     visibility: one("visibility"),
     opens: Number(one("opens")),
     closes: Number(one("closes")),
+    quietStart: quietStart(lines),
     logs,
     ballots,
     events,

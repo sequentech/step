@@ -14,7 +14,7 @@ import test from "node:test";
 import { createBallotBox } from "../lib/ballot-box.mjs";
 import { createBallotBox as createSigner, formatTrackingId, hashableBallotBytes, shortTrackingId, signCastStatement } from "../lib/receipts.mjs";
 import { ELECTION_TAG_V2, decodeEntry, electionEntry, leafHash } from "../lib/vitrine.mjs";
-import { vrfKeyOf } from "../lib/stack.mjs";
+import { quietStart, vrfKeyOf } from "../lib/stack.mjs";
 import { commitV3, commitV3Input, createVrf, vrfKeyPath, head0FromNote, headCosignatureMessage, loadBls, shortLength, trackingIdV3, vrfOutput } from "../lib/vrf.mjs";
 
 const V = JSON.parse(readFileSync(new URL("./vectors-v43.json", import.meta.url), "utf8"));
@@ -172,12 +172,12 @@ function signedBallot(issueDate) {
 
 const NOW = 1793001800;
 
-function setup({ latest } = {}) {
+function setup({ latest, quietStart, maxReceived, receivedWindow, clock = { now: NOW * 1000 } } = {}) {
   const vrf = createVrf(bls, hex(V.vrf.secret_key_hex));
   const added = [];
   const logRoot = crypto.randomBytes(32);
   const box = createBallotBox({
-    live: { eventId: EVENT, ballots: { origin: ORIGIN, vkey: logKey.vkey, logTime: logTimeKey.vkey, url: "http://log/" } },
+    live: { eventId: EVENT, quietStart, ballots: { origin: ORIGIN, vkey: logKey.vkey, logTime: logTimeKey.vkey, url: "http://log/" } },
     sidecar: {
       add: async (_log, entry) => {
         added.push(entry);
@@ -196,7 +196,9 @@ function setup({ latest } = {}) {
     log: () => undefined,
     vrf,
     ballotStyle: () => ({ id: "style" }),
-    now: () => NOW * 1000,
+    now: () => clock.now,
+    ...(maxReceived ? { maxReceived } : {}),
+    ...(receivedWindow ? { receivedWindow } : {}),
   });
   return { box, added, vrf, logRoot };
 }
@@ -267,7 +269,7 @@ test("a stale, future, foreign or missing head0 is replaced by the log's latest 
   const { box, vrf, logRoot } = setup();
   const sent = [
     checkpoint(33, crypto.randomBytes(32), NOW - 601),
-    checkpoint(33, crypto.randomBytes(32), NOW + 30),
+    checkpoint(33, crypto.randomBytes(32), NOW + 61),
     checkpoint(33, crypto.randomBytes(32), NOW - 1, { signer: noteKey(0x01) }),
     "garbage",
     undefined,
@@ -279,6 +281,52 @@ test("a stale, future, foreign or missing head0 is replaced by the log's latest 
     assert.equal(tracking.head_root, logRoot.toString("hex"));
     deviceCheck(vrf, hash, tracking);
   }
+});
+
+test("as Step, head0 up to 60 s ahead is used and the receipt is dated at head0's time", needsBls, async () => {
+  const { box, added, vrf } = setup();
+  const root = crypto.randomBytes(32);
+  const { args, hash } = signedBallot("2026-12-30");
+  const received = await box.receive({ ...args, head0: checkpoint(35, root, NOW + 60) }, VOTER);
+  assert.equal(received.tracking.head_size, "35");
+  assert.equal(received.tracking.head_time, String(NOW + 60));
+  deviceCheck(vrf, hash, received.tracking);
+  assert.equal(Date.parse(received.received_at) / 1000, NOW + 60);
+  const { fields } = decodeEntry(added[0]);
+  assert.equal(fields[4].readBigUInt64BE(), BigInt(NOW + 60));
+});
+
+test("as Step, in a started quiet period the frozen head is fresh however old", needsBls, async () => {
+  const quietStart = NOW - 3000;
+  const frozen = checkpoint(30, crypto.randomBytes(32), quietStart - 100);
+  const { box, vrf } = setup({ quietStart, latest: frozen });
+  const { args, hash } = signedBallot("2026-12-31");
+  const { tracking } = await box.receive({ ...args, head0: frozen }, VOTER);
+  assert.equal(tracking.head_size, "30");
+  deviceCheck(vrf, hash, tracking);
+  // A head older than the quiet period's start by more than 600 s is not frozen.
+  const stale = checkpoint(30, crypto.randomBytes(32), quietStart - 601);
+  const { box: other } = setup({ quietStart, latest: stale });
+  await assert.rejects(other.receive({ ...signedBallot("2027-01-01").args, head0: stale }, VOTER), (e) => e.code === "tracking-unavailable");
+  // Before the quiet period starts an old head is stale, and so is the log's latest.
+  const { box: early } = setup({ quietStart: NOW + 100, latest: frozen });
+  await assert.rejects(early.receive({ ...signedBallot("2027-01-02").args, head0: frozen }, VOTER), (e) => e.code === "tracking-unavailable");
+});
+
+test("the received limit is a rolling window of ballots not cast", needsBls, async () => {
+  const clock = { now: NOW * 1000 };
+  const { box } = setup({ maxReceived: 2, receivedWindow: 3600, clock });
+  await box.receive(signedBallot("2027-02-01").args, VOTER);
+  await box.receive(signedBallot("2027-02-02").args, VOTER);
+  await assert.rejects(box.receive(signedBallot("2027-02-03").args, VOTER), (e) => e.code === "too-many-received" && e.message.includes("try again later"));
+  // A vote cast with no receipt is never limited.
+  await box.insert(signedBallot("2027-02-04").args, VOTER);
+  // An hour later the two are out of the window: the voter may prepare again.
+  clock.now += 3601 * 1000;
+  const head0 = checkpoint(41, crypto.randomBytes(32), NOW + 3600);
+  await box.receive({ ...signedBallot("2027-02-03").args, head0 }, VOTER);
+  await box.receive({ ...signedBallot("2027-02-05").args, head0 }, VOTER);
+  await assert.rejects(box.receive({ ...signedBallot("2027-02-06").args, head0 }, VOTER), (e) => e.code === "too-many-received");
 });
 
 test("with no head at all the ballot is refused tracking-unavailable and nothing is stored", needsBls, async () => {
@@ -332,4 +380,12 @@ test("VITRINE_VRF_KEY_FILE is honoured only with VITRINE_DEV_PREVIEW=1, as in St
   assert.equal(vrfKeyPath("/state/ballots.vrf.key", {}), "/state/ballots.vrf.key");
   assert.equal(vrfKeyPath("/state/ballots.vrf.key", { VITRINE_VRF_KEY_FILE: "/k", VITRINE_DEV_PREVIEW: "1" }), "/k");
   assert.throws(() => vrfKeyPath("/state/ballots.vrf.key", { VITRINE_VRF_KEY_FILE: "/k" }), /VITRINE_DEV_PREVIEW=1/);
+});
+
+test("the quiet period starts at opens under strict on, else at closes - quiet, as Step reads the policy", () => {
+  const lines = (pairs) => new Map(pairs.map(([k, v]) => [k, [[v]]]));
+  assert.equal(quietStart(lines([["opens", "100"], ["closes", "5000"], ["quiet", "3600"]])), 1400);
+  assert.equal(quietStart(lines([["opens", "100"], ["closes", "5000"], ["quiet", "3600"], ["strict", "on"]])), 100);
+  assert.equal(quietStart(lines([["opens", "100"], ["closes", "5000"], ["quiet", "0"]])), undefined);
+  assert.equal(quietStart(lines([["opens", "100"], ["closes", "5000"]])), undefined);
 });
