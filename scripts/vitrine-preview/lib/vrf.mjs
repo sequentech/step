@@ -178,8 +178,10 @@ function parseVkey(vkey) {
   return { name, id: Buffer.from(id ?? "", "hex"), type: raw[0], key: Buffer.alloc(0) };
 }
 
-/** A checkpoint note at most this long is read as head0 (as Step's MAX_HEAD0_BYTES). */
-export const MAX_HEAD0_BYTES = 64 << 10;
+/** A checkpoint note at most this long is read as head0: Vitrine's
+ * MAX_CHECKPOINT_NOTE (a checkpoint with 16 witnesses), as Step's
+ * MAX_HEAD0_BYTES. */
+export const MAX_HEAD0_BYTES = 59_907;
 const COSIG_LINE = 4 + 8 + SIG_BYTES;
 
 /** head0 from a checkpoint note of the log `{origin, vkey}` (`vkey` the

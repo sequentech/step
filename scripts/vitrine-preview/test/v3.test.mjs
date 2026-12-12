@@ -16,7 +16,7 @@ import { createBallotBox as createSigner, formatTrackingId, hashableBallotBytes,
 import { ELECTION_TAG, decodeEntry, electionEntry, leafHash, noteSigner } from "../lib/vitrine.mjs";
 import { ALG_COSIGNATURE, NOTE_TYPE, keyFromSeed } from "../lib/mldsa.mjs";
 import { quietStart, vrfKeyOf } from "../lib/stack.mjs";
-import { commitV3, commitV3Input, createVrf, vrfKeyPath, head0FromNote, loadBls, nobleCandidates, shortLength, trackingIdV3, vrfOutput } from "../lib/vrf.mjs";
+import { commitV3, commitV3Input, createVrf, vrfKeyPath, head0FromNote, MAX_HEAD0_BYTES, loadBls, nobleCandidates, shortLength, trackingIdV3, vrfOutput } from "../lib/vrf.mjs";
 
 const V = JSON.parse(readFileSync(new URL("./vectors-v43.json", import.meta.url), "utf8"));
 /** Vitrine format v2's ballots/v3 contract entries (same inputs as the v43 vectors), as Step vendors them. */
@@ -130,6 +130,25 @@ test("head0 is read from a checkpoint the log signed with its dated 0x06 line", 
   // The log's note key (type T) is not its 0x06 key.
   assert.equal(head0FromNote(note, { origin: ORIGIN, vkey: logKey.vkey }), undefined);
   assert.equal(head0FromNote("not a note", LOG), undefined);
+});
+
+test("head0 notes are read up to Vitrine's MAX_CHECKPOINT_NOTE (59,907 bytes)", () => {
+  assert.equal(MAX_HEAD0_BYTES, 59_907);
+  const root = crypto.randomBytes(32);
+  const note = checkpoint(7, root, 1793001700);
+  // Other parties' signature lines (dropped from the answer) pad the note.
+  const pad = (target) => {
+    let text = note;
+    for (let n = 0; Buffer.byteLength(text) < target; n++) text += `— w${n}.example ${Buffer.alloc(60, n % 256).toString("base64")}\n`;
+    return text;
+  };
+  const under = pad(MAX_HEAD0_BYTES - 200);
+  assert.ok(Buffer.byteLength(under) <= MAX_HEAD0_BYTES);
+  assert.equal(head0FromNote(under, LOG)?.note, note);
+  // Over Vitrine's limit, though under the old 64 KiB one: refused.
+  const over = pad(MAX_HEAD0_BYTES + 1);
+  assert.ok(Buffer.byteLength(over) > MAX_HEAD0_BYTES && Buffer.byteLength(over) < 64 << 10);
+  assert.equal(head0FromNote(over, LOG), undefined);
 });
 
 test("a note key signs with type T; a 0x06 private key signs notes with its note twin", () => {
