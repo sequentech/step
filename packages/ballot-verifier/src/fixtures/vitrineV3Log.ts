@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// A ballots/v2 log for the audit screen's tests (v43): the voter's ballot is
+// A ballots/v3 log for the audit screen's tests (format v2): the voter's ballot is
 // received with a real Tracking ID v3 answer, made with the vectors' VRF key
 // against head0, a checkpoint of this log, then audited. Every object is
 // real: the screen proves the `received` entry it rebuilds from the answer,
@@ -10,7 +10,7 @@
 
 import * as verify from "@vitrine/verify"
 import * as pure from "@vitrine/verify/pure"
-import {buildBallotEntryV2} from "../services/vitrine/entryV2"
+import {buildBallotEntry} from "../services/vitrine/entryV3"
 import type {TTrackingAnswer} from "../services/vitrine/ballotAudit"
 import {
     ACCEPTED_AT,
@@ -28,25 +28,19 @@ import {
     WITNESSES,
 } from "./vitrine"
 
-/** The vectors' VRF secret key (spike/vectors-v43.json). */
+/** The VRF secret key of Vitrine's vectors-v3.json (as in v43's). */
 const VRF_SECRET_HEX = "0643cee9d93b438a2882ec6b92d602fb6477319a5b9ce83bde6db68511dc0246"
 
 const sdk = {verify, pure}
 
-export interface IV2AuditedScenario extends IAuditedScenario {
+export interface IV3AuditedScenario extends IAuditedScenario {
     /** The ballot ID the answer makes, 64 hex digits. */
     ballotId: string
     trackingId: string
-    /** The ballot box's answer, as the public part carries it. */
-    answer: TTrackingAnswer
-    /** The `received` entry, its index and the log's receipt for it. */
-    received: Uint8Array
-    receivedIndex: number
-    receivedReceipt: string
     head0Size: number
 }
 
-export interface IV2Options {
+export interface IV3Options {
     /** The ballot's hash, hex: the digest the answer is made over. */
     digestHex: string
     /** A head0 the log never had: its root is another tree's. */
@@ -55,14 +49,14 @@ export interface IV2Options {
 
 /** Two other ballots cast, then head0 (2 entries); the voter's ballot is
  * received, another is cast, and the voter's is audited. */
-export const v2AuditedScenario = (o: IV2Options): IV2AuditedScenario => {
+export const v3AuditedScenario = (o: IV3Options): IV3AuditedScenario => {
     const secret = pure.parseVrfSecretKey(VRF_SECRET_HEX)
     const policy = policyText({
-        ballotsV2Vrf: pure.encoding.b64encode(pure.vrfPublicKey(secret)),
+        vrf: pure.encoding.b64encode(pure.vrfPublicKey(secret)),
     })
-    const ballots = new TestLog(KEYS.ballots, KEYS.ballotsTime, LOG_URLS.ballots)
+    const ballots = new TestLog(KEYS.ballots, KEYS.ballotsNote, LOG_URLS.ballots)
     const cast = (ballotId: string, acceptedAt: number) =>
-        buildBallotEntryV2(sdk, {
+        buildBallotEntry(sdk, {
             eventId: EVENT_ID,
             electionId: ELECTION_ID,
             stage: "cast",
@@ -77,9 +71,8 @@ export const v2AuditedScenario = (o: IV2Options): IV2AuditedScenario => {
         : pure.merkle.treeRoot(ballots.leaves(head0Size))
     const headTime = BigInt(NOW - 100)
     const headText = `${ballots.origin}\n${head0Size}\n${pure.encoding.b64encode(headRoot)}\n`
-    const headSig = KEYS.ballotsTime.sign(
-        pure.headCosignatureMessage(ballots.origin, BigInt(head0Size), headRoot, headTime)
-    )
+    // head0's note: its checkpoint with the log's own line, dated headTime.
+    const headNote = ballots.signText(headText, Number(headTime))
     const commit = pure.commitV3({
         eventId: EVENT_ID,
         electionId: ELECTION_ID,
@@ -99,10 +92,9 @@ export const v2AuditedScenario = (o: IV2Options): IV2AuditedScenario => {
         headSize: BigInt(head0Size),
         headRoot,
         headTime,
-        headSig,
-        headLogSig: KEYS.ballots.sign(pure.bytes.utf8(headText)),
+        headNote,
     })
-    const received = buildBallotEntryV2(
+    const received = buildBallotEntry(
         sdk,
         {
             eventId: EVENT_ID,
@@ -117,14 +109,12 @@ export const v2AuditedScenario = (o: IV2Options): IV2AuditedScenario => {
             headSize: answer.head_size,
             headRoot: answer.head_root,
             headTime: answer.head_time,
-            headSig: answer.head_sig,
             vrfProof: answer.vrf_proof,
-            headLogSig: answer.head_log_sig,
         }
     )
     const receivedIndex = ballots.add(received)
     ballots.add(cast("0f".repeat(32), ACCEPTED_AT + 1))
-    const entry = buildBallotEntryV2(sdk, {
+    const entry = buildBallotEntry(sdk, {
         eventId: EVENT_ID,
         electionId: ELECTION_ID,
         stage: "audited",

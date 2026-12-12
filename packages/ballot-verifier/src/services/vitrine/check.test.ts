@@ -116,6 +116,13 @@ describe("expectFromForm", () => {
                 election_id: ELECTION_ID,
                 stage: "cast",
                 ballot_id: BALLOT_ID,
+                // A cast entry's ballots/v3 tail is empty.
+                suite: "",
+                commit: "",
+                head_size: "",
+                head_root: "",
+                head_time: "",
+                vrf_proof: "",
             },
         })
     })
@@ -134,6 +141,13 @@ describe("expectFromForm", () => {
                 election_id: ELECTION_ID,
                 stage: "cast",
                 ballot_id: BALLOT_ID,
+                // A cast entry's ballots/v3 tail is empty.
+                suite: "",
+                commit: "",
+                head_size: "",
+                head_root: "",
+                head_time: "",
+                vrf_proof: "",
             },
         })
     })

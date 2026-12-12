@@ -80,7 +80,7 @@ describe("parseReceiptInput", () => {
     it.each([
         ["without a chain", "#vitrine:chain?e=AAAA"],
         ["whose chain isn't base64url", "#vitrine:chain?c=***"],
-        ["whose chain is damaged", chainLink("vitrine/receipt-chain/v1\nnonsense\n")],
+        ["whose chain is damaged", chainLink("vitrine/receipt-chain/v2\nnonsense\n")],
         ["with an empty entry", `${chainLink(s.chain)}&e=`],
     ])("refuses a link %s", (_what, link) => {
         expect(parseReceiptInput(sdk, link)).toEqual(refused(EInputProblem.BAD_LINK))
@@ -112,7 +112,7 @@ describe("parseReceiptInput", () => {
         ["markup", "<img src=x onerror=alert(1)>", EInputProblem.UNRECOGNISED],
         ["nothing", "  \n", EInputProblem.EMPTY],
         ["too much", "x".repeat(MAX_RECEIPT_TEXT + 1), EInputProblem.TOO_LARGE],
-        ["a damaged chain", "vitrine/receipt-chain/v1\ngarbage", EInputProblem.BAD_CHAIN],
+        ["a damaged chain", "vitrine/receipt-chain/v2\ngarbage", EInputProblem.BAD_CHAIN],
     ])("refuses %s", (_what, raw, problem) => {
         expect(parseReceiptInput(sdk, raw)).toEqual(refused(problem))
     })

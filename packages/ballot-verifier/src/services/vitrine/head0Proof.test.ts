@@ -18,7 +18,7 @@ import {
     TestLog,
     WITNESSES,
 } from "../../fixtures/vitrine"
-import {EHead0Proof, proveHead0Extends, provenCheckpoint} from "./head0Proof"
+import {EHead0Proof, provePinnedHeadExtends, provenCheckpoint} from "./head0Proof"
 import {examinePolicy, IPolicyView} from "./policies"
 import type {IVitrineSdk} from "./sdk"
 
@@ -29,7 +29,7 @@ beforeAll(async () => {
 })
 
 const log = () => {
-    const l = new TestLog(KEYS.ballots, KEYS.ballotsTime, LOG_URLS.ballots)
+    const l = new TestLog(KEYS.ballots, KEYS.ballotsNote, LOG_URLS.ballots)
     for (let i = 0; i < 7; i++)
         l.add(ballotEntry(i % 2 ? OTHER_BALLOT_ID : undefined, undefined, 1000 + i))
     return l
@@ -59,9 +59,9 @@ describe("provenCheckpoint", () => {
     })
 })
 
-describe("proveHead0Extends", () => {
+describe("provePinnedHeadExtends", () => {
     const run = (head: {size: bigint; root: Uint8Array}, net: FakeNet, l = log()) =>
-        proveHead0Extends(
+        provePinnedHeadExtends(
             sdk,
             view(),
             head,

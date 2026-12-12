@@ -32,7 +32,6 @@ import {
     EStageKind,
     findBallotEntries,
     hubIdentity,
-    isBallotsV2,
     IAuditedIds,
     IAuditedLink,
     IHubIdentity,
@@ -40,7 +39,12 @@ import {
     locateBallot,
     receivedReference,
 } from "../../services/vitrine/auditedBallot"
-import {EHead0Proof, proveHead0Extends, provenCheckpoint} from "../../services/vitrine/head0Proof"
+import {
+    EHead0Proof,
+    provePinnedHeadExtends,
+    provenCheckpoint,
+} from "../../services/vitrine/head0Proof"
+import {withHead0} from "../../services/vitrine/entryV3"
 import {EStepState, tiersState} from "../../services/vitrine/ballotStatus"
 import {
     chainFromReference,
@@ -176,15 +180,7 @@ const proveAudited = async (
     reference: ReturnType<typeof auditedReference>,
     opts: {fetch?: FetchLike; now?: () => number; signal: AbortSignal}
 ): Promise<ERecordProof> => {
-    const expect = isBallotsV2(sdk, view.policy)
-        ? {entry: reference.entry}
-        : expectFromForm(sdk, {
-              eventId: ids.eventId,
-              electionId: ids.electionId,
-              ballotId: trackingId,
-              stage: "audited",
-          })
-    if (!expect) return ERecordProof.FAILED
+    const expect = {entry: reference.entry}
     const history = new sdk.verify.PolicyHistory(view.policy)
     try {
         const chain = await chainFromReference(sdk, reference, view, history, opts)
@@ -247,13 +243,24 @@ const proveReceived = async (
     }
     const history = new sdk.verify.PolicyHistory(view.policy)
     try {
-        const chain = await chainFromReference(sdk, reference, view, history, opts)
+        // head0's signed note rides in the chain (receipt-chain/v2): the
+        // check proves it is the entry's pinned head, signed by the log.
+        const chain = withHead0(
+            sdk,
+            await chainFromReference(sdk, reference, view, history, opts),
+            tracking.head_note
+        )
         const checked = await checkRound(
             sdk,
             {chain, view, expect: {entry: reference.entry}, history},
             ECheckRound.LOG,
             opts
         )
+        // A note that is not the entry's pinned head is not the answer the
+        // ballot box gave.
+        if (checked.result.steps.some((step) => step.code === "entry-head0" && step.ok === false)) {
+            return EReceivedProof.MISMATCH
+        }
         const state = tiersState(checked.result, ["record"])
         if (state === EStepState.FAILED || state === EStepState.DAMAGED) {
             return EReceivedProof.FAILED
@@ -265,7 +272,7 @@ const proveReceived = async (
         if (head0.size > BigInt(received.index)) return EReceivedProof.FAILED
         const proven = provenCheckpoint(sdk, checked.chain)
         if (!proven) return EReceivedProof.FAILED
-        const extended = await proveHead0Extends(sdk, view, head0, proven, opts)
+        const extended = await provePinnedHeadExtends(sdk, view, head0, proven, opts)
         if (extended === EHead0Proof.EXTENDS) return EReceivedProof.DONE
         return extended === EHead0Proof.FAILED ? EReceivedProof.FAILED : EReceivedProof.UNAVAILABLE
     } catch (e) {
@@ -363,10 +370,9 @@ export const useAuditedBallot = (
                 }
                 const {entry, received} = stage
                 show({phase: EAuditedPhase.LOADING, entry})
-                const v2 = isBallotsV2(sdk, view.policy)
-                // Under ballots/v2 the Tracking ID was made in a `received`
+                // Under ballots/v3 the Tracking ID was made in a `received`
                 // entry before the audit; without one the record is wrong.
-                if (v2 && !received) {
+                if (!received) {
                     show({
                         phase: EAuditedPhase.RECORD_FAILED,
                         checks: {...WAITING, record: ECheckState.FAILED},
@@ -411,7 +417,7 @@ export const useAuditedBallot = (
                     return
                 }
                 const shortLen = sdk.verify.shortLength(BigInt(part.tracking.head_size || "0"))
-                if (v2 && received) {
+                {
                     const proved = await proveReceived(
                         sdk,
                         view,
@@ -454,7 +460,7 @@ export const useAuditedBallot = (
                     seed: target.seed,
                     // head0 is checked as fresh when the ballot box accepted
                     // the ballot, which the log proved, not at the device's time.
-                    ...(v2 && received ? {now: received.acceptedAt} : {}),
+                    now: received.acceptedAt,
                 })
                 if (audit.outcome === EAuditOutcome.MISMATCH) {
                     show({

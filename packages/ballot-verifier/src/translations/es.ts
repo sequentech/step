@@ -227,13 +227,13 @@ const spanishTranslation: TranslationType = {
                 },
                 witnessed: {
                     head: "Confirmado por testigos",
-                    sub: "Testigos independientes han confirmado el registro. A continuación se consulta a los hubs públicos, en la próxima media hora.",
+                    sub: "Los testigos han confirmado el registro. A continuación se consulta a los hubs públicos, en la próxima media hora.",
                     subLater:
-                        "Testigos independientes han confirmado el registro. Los anclajes públicos llegan en menos de 10 minutos; no hace falta esperar.",
+                        "Los testigos han confirmado el registro. Los anclajes públicos llegan en menos de 10 minutos; no hace falta esperar.",
                 },
                 verified: {
                     head: "Verificada",
-                    sub: "Su papeleta está en el registro público, confirmada por testigos independientes y anclada públicamente.",
+                    sub: "Su papeleta está en el registro público, confirmada por los testigos y anclada públicamente.",
                 },
                 late: {
                     head: "Tarda más de lo esperado",
@@ -267,8 +267,8 @@ const spanishTranslation: TranslationType = {
                     recordDone: "Entrada n.º {{index}}. Su navegador ha comprobado su prueba.",
                     recordDoneNoIndex: "Su navegador ha comprobado su prueba.",
                     witnessesDone:
-                        "{{signed}} de {{total}} testigos independientes han firmado; la política exige {{needed}}.",
-                    witnessesDoneAny: "Testigos independientes la han firmado.",
+                        "{{signed}} de {{total}} testigos han firmado; la política exige {{needed}}.",
+                    witnessesDoneAny: "Los testigos la han firmado.",
                     hubs_one: "En {{count}} hub público",
                     hubs_many: "En {{count}} hubs públicos",
                     hubs_other: "En {{count}} hubs públicos",

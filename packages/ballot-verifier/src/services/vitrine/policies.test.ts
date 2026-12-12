@@ -86,7 +86,7 @@ describe("examinePolicy", () => {
 
     it.each([
         ["a policy changed after it was signed", s.policy.replace("mmd 60", "mmd 61")],
-        ["markup", "<b>vitrine/policy/v1</b>"],
+        ["markup", "<b>vitrine/policy/v2</b>"],
         ["nothing", ""],
     ])("refuses %s, with the verifier's reason", (_what, text) => {
         const examined = examinePolicy(sdk, text)

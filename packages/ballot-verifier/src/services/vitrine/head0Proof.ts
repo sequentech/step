@@ -2,11 +2,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// head0, the checkpoint a Tracking ID v3 was made against (v43 plan, section
-// 3.5), must be one the log extends: its size and root sit in the `received`
+// head0, the checkpoint a Tracking ID v3 was made against (ballots/v3),
+// must be one the log extends: its size and root sit in the `received`
 // entry, and a consistency proof from them to the checkpoint that proves the
 // entry shows that the log's tree at head0 is a prefix of the proven one. A
-// head0 the log never had can't pass. The SDK's proveHead0Extends does the
+// head0 the log never had can't pass. The SDK's provePinnedHeadExtends does the
 // proof; this finds the proven checkpoint in the receipt chain.
 
 import {logUrls} from "./check"
@@ -48,7 +48,7 @@ export const provenCheckpoint = (sdk: IVitrineSdk, chain: string): TCheckpoint |
 
 /** Whether the proven checkpoint extends head0, by a consistency proof the
  * policy's ballots log serves, asked of the log alone. */
-export const proveHead0Extends = async (
+export const provePinnedHeadExtends = async (
     sdk: IVitrineSdk,
     view: IPolicyView,
     head0: ITreeHead,
@@ -58,7 +58,7 @@ export const proveHead0Extends = async (
     // A head0 past the proven checkpoint can't be one the entry was made
     // after; the SDK calls it unproven, here it fails.
     if (head0.size > proven.size) return EHead0Proof.FAILED
-    const answer = await sdk.verify.proveHead0Extends({
+    const answer = await sdk.verify.provePinnedHeadExtends({
         policy: view.policy,
         head: head0,
         checkpoint: proven,

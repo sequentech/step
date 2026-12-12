@@ -20,8 +20,10 @@ export const REFERENCE_PREFIX = "#vitrine:receipt?"
 /** What receipt chain files end in, and their media type. */
 export const CHAIN_FILE_EXTENSION = ".vitrine-receipt"
 export const CHAIN_MEDIA_TYPE = "application/vnd.vitrine.receipt-chain"
-const CHAIN_HEADER = "vitrine/receipt-chain/v1"
-const POLICY_HEADER = "vitrine/policy/v1"
+// Format v2 only: receipt-chain/v2 and policy/v2. The shared prefixes let
+// an older file reach the SDK, which names what is wrong with it.
+const CHAIN_HEADER = "vitrine/receipt-chain/"
+const POLICY_HEADER = "vitrine/policy/"
 
 /** A receipt chain is at most 4 MiB; its link holds it in base64url. */
 export const MAX_RECEIPT_TEXT = 6 << 20
