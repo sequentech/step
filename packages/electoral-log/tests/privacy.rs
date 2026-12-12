@@ -189,6 +189,7 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
         username: Some(&pseudonym),
         allowed_votes: 1,
         vitrine: None,
+        head_note: None,
     };
     let cast = AcceptReceived {
         ballot_id: &stored.ballot_id,

@@ -1,0 +1,141 @@
+{
+  "description": "The contract entries: a received entry that pins the log's first 1234 entries, logged at index 1234, and its cast entry. Only these two entries are held, so the rules over the whole log wait, and no events log is followed, so the rules that read it don't run.",
+  "params": {
+    "election-ids": [
+      "0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9"
+    ],
+    "event-id": "6f1d2c3b-4a59-4e87-9d10-2b3c4d5e6f70"
+  },
+  "policy": {
+    "opens": 1793001600,
+    "closes": 1793044800,
+    "vrf": "jgNsBbt3DgevK1fEpllYQwAnk5CUszJXQgjEMHUKVglVTkrbaD93FYHaFSBOC5Zt"
+  },
+  "entries": [
+    "G3ZpdHJpbmUvZWxlY3Rpb24vYmFsbG90cy92MwFRAAAkNmYxZDJjM2ItNGE1OS00ZTg3LTlkMTAtMmIzYzRkNWU2ZjcwAAAkMGExYjJjM2QtNGU1Zi00MDYxLTgyNzMtODQ5NWE2YjdjOGQ5AAAIcmVjZWl2ZWQAACBvJemwchTB7rCPYRvqHo2DIyZXwJ6HG1Tk8zsS4bR7kgAACAAAAABq3wjpAAAIAAAAAAAAAAEAACDzPWTHm+fdk9zba/6ylK1J6it+SSJlSeEJyqMCIlXsKgAACAAAAAAAAATSAAAglfI/8RnQ3QrU8CAapDzS/p3okuIU5F9qsqTNfzZVs/0AAAgAAAAAat8I5AAAYIqwlwJwpub9LL4Wj/mlNOtTHqCBqtrLgXTVO5lkQp2VRT02sQmY9860F8kVa8geBxYyJh9dLj1tXEdeYj/4DbToci/rXnvt8xdEwIDg82RBMsuL3gruwMbWyX0jOln5Rw==",
+    "G3ZpdHJpbmUvZWxlY3Rpb24vYmFsbG90cy92MwCVAAAkNmYxZDJjM2ItNGE1OS00ZTg3LTlkMTAtMmIzYzRkNWU2ZjcwAAAkMGExYjJjM2QtNGU1Zi00MDYxLTgyNzMtODQ5NWE2YjdjOGQ5AAAEY2FzdAAAIG8l6bByFMHusI9hG+oejYMjJlfAnocbVOTzOxLhtHuSAAAIAAAAAGrfCO4AAAAAAAAAAAAAAAAAAAAAAAA="
+  ],
+  "indexes": [
+    1234,
+    1235
+  ],
+  "sequenced": [
+    1793001707,
+    1793001712
+  ],
+  "heads": [
+    [
+      1234,
+      "lfI/8RnQ3QrU8CAapDzS/p3okuIU5F9qsqTNfzZVs/0=",
+      1793001697
+    ]
+  ],
+  "fields": [
+    [
+      {
+        "name": "event_id",
+        "value": "6f1d2c3b-4a59-4e87-9d10-2b3c4d5e6f70"
+      },
+      {
+        "name": "election_id",
+        "value": "0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9"
+      },
+      {
+        "name": "stage",
+        "value": "received"
+      },
+      {
+        "name": "ballot_id",
+        "value": "6f25e9b07214c1eeb08f611bea1e8d83232657c09e871b54e4f33b12e1b47b92"
+      },
+      {
+        "name": "accepted_at",
+        "value": "1793001705"
+      },
+      {
+        "name": "suite",
+        "value": "1"
+      },
+      {
+        "name": "commit",
+        "value": "f33d64c79be7dd93dcdb6bfeb294ad49ea2b7e49226549e109caa3022255ec2a"
+      },
+      {
+        "name": "head_size",
+        "value": "1234"
+      },
+      {
+        "name": "head_root",
+        "value": "95f23ff119d0dd0ad4f0201aa43cd2fe9de892e214e45f6ab2a4cd7f3655b3fd"
+      },
+      {
+        "name": "head_time",
+        "value": "1793001700"
+      },
+      {
+        "name": "vrf_proof",
+        "value": "irCXAnCm5v0svhaP+aU061MeoIGq2suBdNU7mWRCnZVFPTaxCZj3zrQXyRVryB4HFjImH10uPW1cR15iP/gNtOhyL+tee+3zF0TAgODzZEEyy4veCu7AxtbJfSM6WflH"
+      }
+    ],
+    [
+      {
+        "name": "event_id",
+        "value": "6f1d2c3b-4a59-4e87-9d10-2b3c4d5e6f70"
+      },
+      {
+        "name": "election_id",
+        "value": "0a1b2c3d-4e5f-4061-8273-8495a6b7c8d9"
+      },
+      {
+        "name": "stage",
+        "value": "cast"
+      },
+      {
+        "name": "ballot_id",
+        "value": "6f25e9b07214c1eeb08f611bea1e8d83232657c09e871b54e4f33b12e1b47b92"
+      },
+      {
+        "name": "accepted_at",
+        "value": "1793001710"
+      },
+      {
+        "name": "suite",
+        "value": null
+      },
+      {
+        "name": "commit",
+        "value": null
+      },
+      {
+        "name": "head_size",
+        "value": null
+      },
+      {
+        "name": "head_root",
+        "value": null
+      },
+      {
+        "name": "head_time",
+        "value": null
+      },
+      {
+        "name": "vrf_proof",
+        "value": null
+      }
+    ]
+  ],
+  "rules": {
+    "after-close": "not-run",
+    "count": "not-run",
+    "election": "passing",
+    "event": "passing",
+    "in-window": "passing",
+    "log-head": "passing",
+    "on-time": "passing",
+    "one-outcome": "waiting",
+    "one-stage": "waiting",
+    "received-first": "passing",
+    "tracking-id": "passing",
+    "vitrine/parse": "passing"
+  }
+}

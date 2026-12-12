@@ -188,6 +188,7 @@ fn vote<'a>(
         username: Some("voter"),
         allowed_votes: 0,
         vitrine: None,
+        head_note: None,
     }
 }
 

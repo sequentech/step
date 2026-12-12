@@ -25,7 +25,11 @@ use electoral_log::adapters::ballot_box_seal::{
 use electoral_log::adapters::ballot_box_status::{BallotToReview, VoterBallotState};
 use electoral_log::adapters::postgres::{append_in, PostgresStore};
 use electoral_log::ports::ElectoralLogStore;
-use electoral_log::vitrine::{leaf_hash, ElectionEntryV2, HeadZero, ReceivedProof, Stage};
+use electoral_log::vitrine::{leaf_hash, ElectionEntry, HeadZero, ReceivedProof, Stage};
+
+/// head0's checkpoint note as the ballot box stores it (reduced to the log's
+/// own line); the ballot box doesn't read it again, so any text does here.
+const HEAD_NOTE: &str = "example.org/ballots\n10\nAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=\n\n\u{2014} example.org/ballots AAAA\n";
 
 /// The VRF tail of a vote with no receipt (its `received` entry is logged with the cast).
 fn proof() -> ReceivedProof {
@@ -36,8 +40,6 @@ fn proof() -> ReceivedProof {
             size: 10,
             root: [2; 32],
             time: 1_793_001_600,
-            sig: [3; 64],
-            log_sig: [6; 64],
         },
         vrf_proof: [4; 96],
     }
@@ -173,6 +175,7 @@ impl Vote {
             username: Some("voter"),
             allowed_votes: self.allowed,
             vitrine: self.vitrine,
+            head_note: self.vitrine.and_then(|q| q.received).map(|_| HEAD_NOTE),
         }
     }
 }
@@ -2073,7 +2076,7 @@ async fn an_accepted_ballot_queues_its_entry_with_it() -> Result<()> {
     // With no receipts there is no separate send: the ballot box logs `received` and `cast`
     // together, in the one transaction, and answers with the `cast` entry.
     let entry = |stage| {
-        ElectionEntryV2 {
+        ElectionEntry {
             event_id: event.clone(),
             election_id: election.clone(),
             stage,
@@ -2213,6 +2216,7 @@ async fn a_retried_cast_returns_the_original_acceptance() -> Result<()> {
     assert_eq!(acceptance, Acceptance::Replayed);
     assert_eq!(stored.tracking_id.to_vec(), hex::decode(&ballot)?);
     assert_eq!(stored.proof, proof());
+    assert_eq!(stored.head_note, HEAD_NOTE);
     assert_eq!(replayed.entry, original.entry);
     assert_eq!(queued(&admin, log_id).await?.len(), 6);
 

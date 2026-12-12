@@ -9,21 +9,22 @@
 
 pub mod entry;
 pub mod head;
+pub mod mldsa;
 pub mod note;
 pub mod proof;
 pub mod statement;
 
 pub use entry::{
-    is_election_tag, leaf_hash, ElectionEntry, ElectionEntryV2, EventKind, EventsEntry, Field,
-    Hash, HeadZero, ReceivedProof, Stage, Subject, ELECTION_MEANING_HASH, ELECTION_TAG,
-    ELECTION_TAG_V2, ELECTION_V2_MEANING_HASH, EVENTS_MEANING_HASH, EVENTS_TAG, MAX_ENTRY_SIZE,
+    is_election_tag, leaf_hash, ElectionEntry, EventKind, EventsEntry, Field, Hash, HeadZero,
+    ReceivedProof, Stage, Subject, ELECTION_MEANING_HASH, ELECTION_TAG, EVENTS_MEANING_HASH,
+    EVENTS_TAG, MAX_ENTRY_SIZE,
 };
 pub use head::{
-    checkpoint_body, cosignature_message, head_accepted_at, head_is_fresh, parse_head0, verify_head0,
+    checkpoint_body, cosignature_message, head_accepted_at, head_is_fresh, parse_head0,
     HEAD_MAX_AGE, HEAD_SKEW, MAX_HEAD0_BYTES,
 };
-pub use note::{NoteSigner, Vkey};
-pub use proof::{receipt_chain, ChainBlock, Submitted};
+pub use note::{KeyKind, NoteSigner, Vkey};
+pub use proof::{receipt_chain, ChainBlock, Submitted, BLOCK_HEAD0};
 pub use statement::{
     election_key_hash, normalize_policy_id, policy_note_id, style_digest, style_list, styles_hash,
     ConfigStatement, Demo, MilestoneKind, MilestoneStatement, Release, Visibility,
