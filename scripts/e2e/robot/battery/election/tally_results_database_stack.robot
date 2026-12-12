@@ -20,12 +20,12 @@ Test Timeout     30 minutes
 Test Tags        lane-stack
 
 *** Test Cases ***
-The election the EML is carried into the tally results database
+The election EML is carried into the tally results database
     [Tags]    scope:election    field:eml    layer:service-behaviour
     [Template]    The tally results database carries the stored setting
     election    eml
 
-The election labels is carried into the tally results database
+The election labels are carried into the tally results database
     [Tags]    scope:election    field:labels    layer:service-behaviour
     [Template]    The tally results database carries the stored setting
     election    labels
@@ -40,7 +40,7 @@ The election IVR translation annotation is carried into the tally results databa
     [Template]    The tally results database carries the stored setting
     election    annotations.ivr:i18n
 
-The election receipt channels is carried into the tally results database
+The election receipt channels are carried into the tally results database
     [Tags]    scope:election    field:receipts    layer:service-behaviour
     [Template]    The tally results database carries the stored setting
     election    receipts
@@ -60,10 +60,12 @@ The election kiosk flag is carried into the tally results database
     [Template]    The tally results database carries the stored setting
     election    is_kiosk
 
-The election permission label is carried into the tally results database
+A tally for an unrestricted election leaves its permission label empty
+    [Documentation]    The paired permission test refuses a ceremony for an election with a label
+    ...    that the administrator lacks. Only an unrestricted election can reach the tally here.
     [Tags]    scope:election    field:permission_label    layer:service-behaviour
-    [Template]    The tally results database carries the stored setting
-    election    permission_label
+    Given the configured election event tallied-north is imported and tallied
+    Then the election should have a null permission label in both stores
 
 The election external id is carried into the tally results database
     [Tags]    scope:election    field:external_id    layer:service-behaviour
@@ -80,7 +82,7 @@ The election presentation init report setting is carried into the tally results 
     [Template]    The tally results database carries the stored setting
     election    presentation.init_report
 
-The election presentation voting period dates is carried into the tally results database
+The election voting period dates are carried into the tally results database
     [Tags]    scope:election.presentation    field:dates    layer:service-behaviour
     [Template]    The tally results database carries the stored setting
     election    presentation.dates
@@ -110,12 +112,12 @@ The contest encryption flag is carried into the tally results database
     [Template]    The tally results database carries the stored setting
     contest    is_encrypted
 
-The contest conditions is carried into the tally results database
+The contest conditions are carried into the tally results database
     [Tags]    scope:contest    field:conditions    layer:service-behaviour
     [Template]    The tally results database carries the stored setting
     contest    conditions
 
-The contest labels is carried into the tally results database
+The contest labels are carried into the tally results database
     [Tags]    scope:contest    field:labels    layer:service-behaviour
     [Template]    The tally results database carries the stored setting
     contest    labels

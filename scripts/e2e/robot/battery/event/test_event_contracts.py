@@ -65,6 +65,16 @@ class OvcsBundleCheckTests(unittest.TestCase):
         EventContracts.author(election, EventContracts.authored_events()[name])
         return election.document
 
+    def test_forensic_storage_uses_a_pseudonymous_event_with_signed_receipts(self):
+        # OVCS also enforces the identity restriction when inserting the database row.
+        for name in EventContracts.authored_events():
+            presentation = self.authored(name)["election_event"]["presentation"]
+            if presentation.get("network_data_policy") == "forensic-store":
+                with self.subTest(event=name):
+                    self.assertEqual(presentation.get("ballot_identity"), "pseudonym")
+                    self.assertEqual(presentation["receipts"]["policy"], "signed-by-ballot-box")
+                    self.assertIn(presentation["voter_signing_policy"], ("with-credential", "with-signature"))
+
     def test_every_configured_event_opens_a_way_of_voting(self):
         # validate.rs check_voting_channels: "no way of voting is open" is an error.
         for name in EventContracts.authored_events():

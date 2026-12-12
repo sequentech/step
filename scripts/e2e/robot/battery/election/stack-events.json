@@ -87,6 +87,12 @@
   },
   "published-north": {
     "publish": true,
+    "event": {
+      "presentation.timezones": {
+        "primary": "UTC",
+        "configured": ["UTC", "Asia/Dubai"]
+      }
+    },
     "election": {
       "presentation.cast_vote_gold_level": "gold-level",
       "presentation.consolidated_report_policy": "generate",
@@ -181,7 +187,7 @@
         "note": "synthetic"
       },
       "eml": "<EML>synthetic</EML>",
-      "permission_label": "north-team",
+      "permission_label": null,
       "description": "Two councillors for the north",
       "image_document_id": "council-banner",
       "external_id": "north-council-2026",

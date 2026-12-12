@@ -63,7 +63,7 @@ The published ballot requests the date-only format                              
 The published ballot requests a custom date pattern                                               F        voting_portal_datetime_format       {"custom": "yyyy-MM-dd HH:mm"}
 The published ballot keeps the voter-id ballot identity                                  A        ballot_identity                     "voter-id"
 The published ballot keeps network data out of storage                                   A        network_data_policy                 "do-not-store"
-The published ballot keeps network data for forensics                                    B        network_data_policy                 "forensic-store"
+The published ballot keeps network data for forensics                                    P        network_data_policy                 "forensic-store"
 The published ballot offers voter accessibility settings                                 A        voter_accessibility_settings_policy    "enabled"
 The published ballot offers no voter accessibility settings                              B        voter_accessibility_settings_policy    "disabled"
 The published ballot requests recorded audio instructions                                A        audio_instructions_policy           "recorded"

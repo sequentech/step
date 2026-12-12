@@ -214,7 +214,7 @@ class ElectionStack:
             configured = json.loads(STACK_EVENTS.read_text())[name]
             shared = BatteryElection()
             shared.new_event(1)
-            for owner in ("election", "contest", "area"):
+            for owner in ("event", "election", "contest", "area"):
                 for path, value in configured.get(owner, {}).items():
                     shared.set_fixture_setting(owner, path, json.dumps(value))
             if "slates" in configured:
@@ -570,6 +570,15 @@ class ElectionStack:
         )  # fmt: skip
         session = election.client.StepCli.last_id(output)
         election.completed("sequent_backend_tally_session", session, "Initialization report", 900)
+
+    @keyword("the election should have a null permission label in both stores")
+    def unlabelled_export(self):
+        """The stack administrator cannot run a ceremony for a restricted election."""
+        election = self.election
+        _equal(election.stored("election", "permission_label"), None, "Imported permission label")
+        rows = tally_results_database_rows(election, "election")
+        (row,) = [item for item in rows if item["id"] == election.election]
+        _equal(row["permission_label"], None, "Exported permission label")
 
     @keyword('the tally results database should carry the stored ${owner} setting "${path}"')
     def results_database_carries(self, owner, path):

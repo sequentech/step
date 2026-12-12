@@ -126,6 +126,10 @@ class EventContracts:
                     election.cast_accepted("1", "Alice")
                     election.close_and_tally()
                 else:
+                    # OVCS rejects a demo key on a manual-ceremonies event.
+                    presentation = election.document["election_event"]["presentation"]
+                    if presentation.get("ceremonies_policy") == "manual-ceremonies":
+                        election.key_ceremony()
                     election.publish()
             except Exception as error:
                 _FAILED[name] = f"{type(error).__name__}: {str(error)[:300]}"

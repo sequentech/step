@@ -143,7 +143,6 @@
         "automatic_recount_policy": "disabled",
         "results_website": {"status": "disabled", "access": "public", "visibility_scope": "full_event"},
         "voting_portal_datetime_format": "iso-local",
-        "network_data_policy": "forensic-store",
         "receipts": {"policy": "disabled", "checks_period_policy": "until-date", "checks_available_until": "2030-01-01T00:00:00+00:00"},
         "voter_accessibility_settings_policy": "disabled",
         "audio_instructions_policy": "disabled",
@@ -277,6 +276,17 @@
       "presentation": {
         "i18n": {"en": {"name": "Carol"}},
         "is_write_in": true
+      }
+    }
+  },
+  "P": {
+    "event": {
+      "presentation": {
+        "i18n": {"en": {"name": "Pseudonymous council"}},
+        "ballot_identity": "pseudonym",
+        "receipts": {"policy": "signed-by-ballot-box"},
+        "voter_signing_policy": "with-signature",
+        "network_data_policy": "forensic-store"
       }
     }
   },

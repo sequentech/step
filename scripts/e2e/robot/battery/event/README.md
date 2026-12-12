@@ -12,35 +12,39 @@ tenant log time zone). `evidence.json` maps every case to its index row, layer a
 
 ## Shared configured events
 
-Cases that only read an imported event use the configured events A to H in
+Cases that only read an imported event use the configured events A to H and P in
 `configured-events.json`. `EventContracts.configured(name)` imports and publishes one of them the first
 time any case asks for it, in whatever order or selection the cases run, and keeps it for the rest of
 the Robot process. A failed import or publication is kept too: every later case that needs the same
 event fails at once with the first error instead of importing again. Each case can still be run alone
 by name.
 
+Event A uses the manual ceremony policy. OVCS requires a real ceremony key for its
+publication. Event P isolates forensic storage, which needs a pseudonymous event,
+signed receipts and signed ballots. Event B keeps unsigned voting.
+
 Cases that change product state (publish, archive, open voting, cast, close voting, import a census,
 configure the results website, write the tenant, export the tenant log) use their own event, imported
 in the case.
 
-## Stack work per run (lane-stack, 308 cases)
+## Stack work per run (lane-stack, 310 cases)
 
 Counted from the dry-run of this directory; each configured event is imported once and published once.
 
 | Suite | Imports | Key ceremonies | Publications | Tallies |
 |---|---|---|---|---|
-| Configured events A to H (shared by 5 read-back suites) | 8 | 0 | 8 | 0 |
+| Configured events A to H and P (shared by 5 suites) | 9 | 1 | 9 | 0 |
 | `settings-refused-at-import.robot` | 76 (75 refused) | 0 | 0 | 0 |
 | `ballot-box-and-privacy-policies.robot` | 14 (1 refused) + 3 census imports | 5 | 3 attempted + 5 in opening | 0 |
-| `event-policies-in-service.robot` | 5 | 2 | 3 attempted + 2 in opening | 0 |
+| `event-policies-in-service.robot` | 7 | 2 and 1 refused | 3 attempted + 2 in opening | 0 |
 | `voting-channels.robot` | 2 | 2 | 2 in opening | 0 |
 | `results-website.robot` | 5 | 0 | 0 | 0 |
 | `tally-results-database.robot` (configured event T, shared) | 1 | 1 | 1 in opening | 1 |
 | `tenant.robot` | 0 (3 tenant log exports) | 0 | 0 | 0 |
-| **Total** | **111** | **10** | **24** | **1** |
+| **Total** | **114** | **11 and 1 refused** | **25** | **1** |
 
 The three seal cases also wait for windmill's seal task (beat, every minute) to publish the seals.
-The browser companion `event-branding-in-portal.robot` (lane-browser, 4 cases) imports its own
+The browser companion `event-branding-in-portal.robot` (lane-browser, 6 cases) imports its own
 events in its own lane. `settings-refused-by-ballot-builder.robot` (lane-core, 43 cases) needs no
 stack.
 

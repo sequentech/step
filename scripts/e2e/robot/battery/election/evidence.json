@@ -4033,7 +4033,7 @@
     "state": "read-back",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/tally_results_database_stack.robot",
-    "case": "The election the EML is carried into the tally results database",
+    "case": "The election EML is carried into the tally results database",
     "rationale": "Storage contract, an export carry-through: windmill's tally copies the stored election row verbatim into the tally results database (packages/windmill/src/services/ceremonies/velvet_tally.rs:987-1100, packages/sequent-core/src/sqlite/sqlite/election.rs:44-60) and post_tally uploads it as results-<results_event_id>.db, recorded in the execution's documents.sqlite (packages/windmill/src/tasks/post_tally.rs:393-435). The case downloads that database for tallied-north and compares the column with the stored row. No service decides anything with the value here."
   },
   {
@@ -4044,7 +4044,7 @@
     "state": "read-back",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/tally_results_database_stack.robot",
-    "case": "The election labels is carried into the tally results database",
+    "case": "The election labels are carried into the tally results database",
     "rationale": "Storage contract, an export carry-through: windmill's tally copies the stored election row verbatim into the tally results database (packages/windmill/src/services/ceremonies/velvet_tally.rs:987-1100, packages/sequent-core/src/sqlite/sqlite/election.rs:44-60) and post_tally uploads it as results-<results_event_id>.db, recorded in the execution's documents.sqlite (packages/windmill/src/tasks/post_tally.rs:393-435). The case downloads that database for tallied-north and compares the column with the stored row. No service decides anything with the value here."
   },
   {
@@ -4077,7 +4077,7 @@
     "state": "read-back",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/tally_results_database_stack.robot",
-    "case": "The election receipt channels is carried into the tally results database",
+    "case": "The election receipt channels are carried into the tally results database",
     "rationale": "Storage contract, an export carry-through: windmill's tally copies the stored election row verbatim into the tally results database (packages/windmill/src/services/ceremonies/velvet_tally.rs:987-1100, packages/sequent-core/src/sqlite/sqlite/election.rs:44-60) and post_tally uploads it as results-<results_event_id>.db, recorded in the execution's documents.sqlite (packages/windmill/src/tasks/post_tally.rs:393-435). The case downloads that database for tallied-north and compares the column with the stored row. No service decides anything with the value here."
   },
   {
@@ -4116,13 +4116,13 @@
   {
     "scope": "election",
     "field": "permission_label",
-    "value": "north-team",
+    "value": "null",
     "layer": "service-behaviour",
     "state": "read-back",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/tally_results_database_stack.robot",
-    "case": "The election permission label is carried into the tally results database",
-    "rationale": "Storage contract, an export carry-through: windmill's tally copies the stored election row verbatim into the tally results database (packages/windmill/src/services/ceremonies/velvet_tally.rs:987-1100, packages/sequent-core/src/sqlite/sqlite/election.rs:44-60) and post_tally uploads it as results-<results_event_id>.db, recorded in the execution's documents.sqlite (packages/windmill/src/tasks/post_tally.rs:393-435). The case downloads that database for tallied-north and compares the column with the stored row. No service decides anything with the value here."
+    "case": "A tally for an unrestricted election leaves its permission label empty",
+    "rationale": "The election accessible to this stack administrator has a null label. Check both the Hasura row and the corresponding exported SQLite column. The separate restricted-election case checks the permission refusal."
   },
   {
     "scope": "election",
@@ -4165,7 +4165,7 @@
     "state": "read-back",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/tally_results_database_stack.robot",
-    "case": "The election presentation voting period dates is carried into the tally results database",
+    "case": "The election voting period dates are carried into the tally results database",
     "rationale": "Storage contract, an export carry-through: windmill's tally copies the stored election row verbatim into the tally results database (packages/windmill/src/services/ceremonies/velvet_tally.rs:987-1100, packages/sequent-core/src/sqlite/sqlite/election.rs:44-60) and post_tally uploads it as results-<results_event_id>.db, recorded in the execution's documents.sqlite (packages/windmill/src/tasks/post_tally.rs:393-435). The case downloads that database for tallied-north and compares the column with the stored row. No service decides anything with the value here."
   },
   {
@@ -4231,7 +4231,7 @@
     "state": "read-back",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/tally_results_database_stack.robot",
-    "case": "The contest conditions is carried into the tally results database",
+    "case": "The contest conditions are carried into the tally results database",
     "rationale": "Storage contract, an export carry-through: windmill's tally copies the stored contest row verbatim into the tally results database (packages/windmill/src/services/ceremonies/velvet_tally.rs:987-1100, packages/sequent-core/src/sqlite/sqlite/contests.rs:25-39) and post_tally uploads it as results-<results_event_id>.db, recorded in the execution's documents.sqlite (packages/windmill/src/tasks/post_tally.rs:393-435). The case downloads that database for tallied-north and compares the column with the stored row. No service decides anything with the value here."
   },
   {
@@ -4242,7 +4242,7 @@
     "state": "read-back",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/tally_results_database_stack.robot",
-    "case": "The contest labels is carried into the tally results database",
+    "case": "The contest labels are carried into the tally results database",
     "rationale": "Storage contract, an export carry-through: windmill's tally copies the stored contest row verbatim into the tally results database (packages/windmill/src/services/ceremonies/velvet_tally.rs:987-1100, packages/sequent-core/src/sqlite/sqlite/contests.rs:25-39) and post_tally uploads it as results-<results_event_id>.db, recorded in the execution's documents.sqlite (packages/windmill/src/tasks/post_tally.rs:393-435). The case downloads that database for tallied-north and compares the column with the stored row. No service decides anything with the value here."
   },
   {
