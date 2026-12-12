@@ -24,10 +24,12 @@ pub const HEAD_MAX_AGE: u64 = 600;
 /// seconds (the SDK's `HEAD_SKEW`). The entry is then accepted at head0's
 /// time, so that the `log-head` rule (head_time <= accepted_at) holds.
 pub const HEAD_SKEW: u64 = 60;
-/// The longest checkpoint note read as head0. An ML-DSA-44 checkpoint with
-/// the log's line and the policy's at most 16 witnesses is about 56 KB
-/// (format v1's limit was 8 KiB).
-pub const MAX_HEAD0_BYTES: usize = 64 * 1024;
+/// The longest checkpoint note read as head0: Vitrine's `MAX_CHECKPOINT_NOTE`
+/// (59,907 bytes, derived from the log's line and the policy's at most 16
+/// witnesses with the longest names; Vitrine a1befe3), so that the ballot box
+/// reads every checkpoint a Vitrine client or service accepts, and no larger
+/// one (format v1's limit was 8 KiB).
+pub const MAX_HEAD0_BYTES: usize = 59_907;
 /// The `subtree/v1` label of C2SP tlog-cosignature v1.1.0.
 const SUBTREE_LABEL: &[u8; 12] = b"subtree/v1\n\0";
 /// A `0x06` line: timestamp (8) and signature, after the key ID.
