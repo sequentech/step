@@ -39,6 +39,12 @@ jest.mock("../../services/vitrine/file", () => ({
     saveTextFile: (...args: unknown[]) => mockSaveTextFile(...args),
 }))
 
+jest.mock("../../services/vitrine/sdk", () => ({
+    ...jest.requireActual("../../services/vitrine/sdk"),
+    loadVitrineSdk: () =>
+        Promise.resolve({verify: {withoutHubLayers: (chain: string) => `${chain} without hubs`}}),
+}))
+
 const GROUPED = "FTBE-MHRX-0123-4567-89AB-CDEF-GHJK-MNPQ-RSTV-WXYZ-0123-4567-89AB"
 const BALLOT_ID = GROUPED.replace(/ /g, "")
 const DEADLINE = 1_800_000_600
@@ -495,14 +501,21 @@ describe("what the ballot status dialog offers", () => {
         expect(link.getAttribute("target")).toBe("_blank")
     })
 
-    it("saves the receipt under the short ID's name", () => {
+    it("saves the receipt under the short ID's name, without its hub layers", async () => {
         renderDialog({status: EBallotStatus.VERIFIED, view: view(VERIFIED)})
-        fireEvent.click(screen.getByRole("button", {name: "vitrine.status.save"}))
+        await act(async () => {
+            fireEvent.click(screen.getByRole("button", {name: "vitrine.status.save"}))
+        })
         expect(mockSaveTextFile).toHaveBeenCalledWith(
             "ballot-FTBE-MHRX.vitrine-receipt",
-            "the chain",
+            "the chain without hubs",
             "application/vnd.vitrine.receipt-chain"
         )
+    })
+
+    it("says nothing about a short receipt without the log's time", () => {
+        renderDialog({status: EBallotStatus.VERIFIED, view: view(VERIFIED)})
+        expect(document.querySelector(".ballot-status-short-receipt")).toBeNull()
     })
 
     it("can't save a receipt that hasn't come", () => {
@@ -731,6 +744,33 @@ describe("Who signed and Which hubs in the ballot status dialog", () => {
     )
 
     const steps = () => Array.from(dialog().querySelectorAll(".ballot-status-step"))
+
+    it("says when the short receipt is ready, until its landmark is out", () => {
+        const now = Date.now()
+        const at = Math.floor(now / 1000)
+        const times = {...signers, witnesses: new Map([["w1", at]])}
+        const policy = {...POLICY, epoch: 600, cosignMax: 10} as typeof POLICY
+        renderDialog({
+            status: EBallotStatus.WITNESSED,
+            view: view(witnessed, {policy, signers: times}),
+        })
+        const minutes = Math.max(
+            1,
+            Math.ceil(((Math.floor(at / 600) + 1) * 600 + 10 - now / 1000) / 60)
+        )
+        const line = document.querySelector(".ballot-status-short-receipt")
+        const shown = Number(
+            /^vitrine\.status\.shortReceipt \{"count":(\d+)\}$/.exec(line?.textContent ?? "")?.[1]
+        )
+        expect(Math.abs(shown - minutes)).toBeLessThanOrEqual(1)
+        // Once the landmark should be out, the line goes.
+        const old = new Map([["w1", at - 1200]])
+        renderDialog({
+            status: EBallotStatus.WITNESSED,
+            view: view(witnessed, {policy, signers: {...signers, witnesses: old}}),
+        })
+        expect(document.querySelectorAll(".ballot-status-short-receipt")).toHaveLength(1)
+    })
     const toggles = () => dialog().querySelectorAll(".witness-list-toggle")
 
     it("opens a list under the steps that have signers, and none under the others", () => {

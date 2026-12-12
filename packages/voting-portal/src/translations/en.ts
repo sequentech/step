@@ -492,8 +492,7 @@ const englishTranslation = {
                     "There was an internal error while casting the vote. Please try again later or contact support for assistance.",
                 trackingUnchecked:
                     "This device couldn’t check the code the ballot box sent, so it shows none. You can still cast your ballot, or ask for help.",
-                tooManyReceived:
-                    "Too many ballots prepared without casting. Try again later.",
+                tooManyReceived: "Too many ballots prepared without casting. Try again later.",
                 trackingUnavailable:
                     "The ballot box couldn't give your ballot its code just now, and nothing was saved. Please try again.",
             },
@@ -1056,6 +1055,10 @@ const englishTranslation = {
                 tooltip: "{{state}} · Show details",
                 tracker: "Open in the ballot tracker",
                 save: "Save receipt",
+                shortReceipt_one:
+                    "Short receipt ready in about {{count}} minute. Keep this full receipt until then.",
+                shortReceipt_other:
+                    "Short receipt ready in about {{count}} minutes. Keep this full receipt until then.",
                 ok: "OK",
                 tag: {
                     cast: "Cast",

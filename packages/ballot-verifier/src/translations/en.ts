@@ -179,7 +179,7 @@ const englishTranslation = {
                 lookedFor: "Tracking ID looked for",
                 fullId: "Full Tracking ID",
                 stage: "Step of the ballot",
-                stages: {received: "Received", cast: "Cast", audited: "Audited"},
+                stages: {received: "Received, not cast", cast: "Cast", audited: "Audited"},
             },
             result: {
                 title: "Result",

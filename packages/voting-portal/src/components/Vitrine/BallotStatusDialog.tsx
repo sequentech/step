@@ -23,6 +23,8 @@ import {shortBallotId} from "../../services/vitrine/ballotId"
 import type {IReceiptView} from "../../services/vitrine/castReceipt"
 import {receiptFileName} from "../../services/vitrine/confirmation"
 import {RECEIPT_MEDIA_TYPE, saveTextFile} from "../../services/vitrine/file"
+import {loadVitrineSdk} from "../../services/vitrine/sdk"
+import {recordLogTime, shortReceiptMinutes} from "../../services/vitrine/shortReceipt"
 import {ISignerLists, signerLists} from "../../services/vitrine/signers"
 import {trackedResult} from "../../services/vitrine/ballotTracker"
 import {
@@ -509,9 +511,24 @@ export const BallotStatusDialog: React.FC<IBallotStatusDialogProps> = ({
     const reviewing = notCast || tag === EBallotTag.NOT_CAST
     const canAudit =
         !!onAudit && reviewing && status !== EBallotStatus.PROBLEM && !isAuditStatus(status)
+    const saveAs = (text: string) =>
+        saveTextFile(receiptFileName(ballotId, shortLen), text, RECEIPT_MEDIA_TYPE)
+    // Evidence keeps every layer the page checked.
     const save = () => {
-        if (chain) saveTextFile(receiptFileName(ballotId, shortLen), chain, RECEIPT_MEDIA_TYPE)
+        if (chain) saveAs(chain)
     }
+    // The receipt to keep leaves out the hub layers: they are most of its
+    // size, and a check fetches them from the log again (Vitrine I1-8).
+    const saveReceipt = () => {
+        if (!chain) return
+        loadVitrineSdk().then(
+            (sdk) => saveAs(sdk.verify.withoutHubLayers(chain)),
+            () => saveAs(chain)
+        )
+    }
+    const shortMinutes = notCast
+        ? undefined
+        : shortReceiptMinutes(view?.policy, recordLogTime(view?.signers?.witnesses), Date.now())
     const when = isAuditStatus(status) ? "vitrine.status.audited" : "vitrine.status.cast"
     const meta = [electionName, castAt ? t(when, {when: castAt}) : undefined]
         .filter(Boolean)
@@ -659,6 +676,14 @@ export const BallotStatusDialog: React.FC<IBallotStatusDialogProps> = ({
                         ) : null}
                     </span>
                 </Box>
+                {chain && shortMinutes !== undefined ? (
+                    <Box
+                        className="ballot-status-short-receipt"
+                        sx={{fontSize: "14px", lineHeight: "20px", color: DIALOG_COLORS.muted}}
+                    >
+                        {t("vitrine.status.shortReceipt", {count: shortMinutes})}
+                    </Box>
+                ) : null}
                 {canAudit ? (
                     <Box
                         className="ballot-status-audit-note"
@@ -715,7 +740,7 @@ export const BallotStatusDialog: React.FC<IBallotStatusDialogProps> = ({
                 {notCast ? null : (
                     <ButtonBase
                         className="ballot-status-save"
-                        onClick={save}
+                        onClick={saveReceipt}
                         disabled={!chain}
                         sx={{
                             ...actionSx,

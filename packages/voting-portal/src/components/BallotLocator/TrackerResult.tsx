@@ -33,6 +33,7 @@ import {
 import {EVitrineLog} from "../../services/vitrine/types"
 import {receiptFileName} from "../../services/vitrine/confirmation"
 import {RECEIPT_MEDIA_TYPE, saveTextFile} from "../../services/vitrine/file"
+import {loadVitrineSdk} from "../../services/vitrine/sdk"
 import {openVerifier} from "../../services/vitrine/handoff"
 import {BallotStatusIcon, CHECK_COLORS} from "../Vitrine/BallotStatusIcon"
 import {explorersOf} from "../Vitrine/explorers"
@@ -648,8 +649,23 @@ export const TrackerResult: React.FC<ITrackerResultProps> = ({
               ? "captionProblem"
               : "caption"
     const entry = result?.entry?.leafHash
-    const saveReceipt = chain
+    const saveEvidence = chain
         ? () => saveTextFile(receiptFileName(ballotId), chain, RECEIPT_MEDIA_TYPE)
+        : undefined
+    // The receipt to keep leaves out the hub layers: they are most of its
+    // size, and a check fetches them from the log again (Vitrine I1-8).
+    // Evidence keeps every layer the page checked.
+    const saveReceipt = chain
+        ? () =>
+              loadVitrineSdk().then(
+                  (sdk) =>
+                      saveTextFile(
+                          receiptFileName(ballotId),
+                          sdk.verify.withoutHubLayers(chain),
+                          RECEIPT_MEDIA_TYPE
+                      ),
+                  () => saveEvidence?.()
+              )
         : undefined
     const blockShown = shown === ETrackerView.STATUS || shown === ETrackerView.CHECKING
     const kindTag = kindTagOf(audit)
@@ -843,10 +859,10 @@ export const TrackerResult: React.FC<ITrackerResultProps> = ({
                                     className="tracker-problem-actions"
                                     sx={{display: "flex", gap: "8px", flexWrap: "wrap"}}
                                 >
-                                    {saveReceipt ? (
+                                    {saveEvidence ? (
                                         <ButtonBase
                                             className="tracker-save-evidence-button"
-                                            onClick={saveReceipt}
+                                            onClick={saveEvidence}
                                             sx={{
                                                 minHeight: 44,
                                                 padding: "6px 12px",
