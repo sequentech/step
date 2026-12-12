@@ -7,6 +7,7 @@ import type {RootState} from "../store/store"
 import {castVoteErrorMessage} from "../services/CastVoteErrors"
 import {
     castWithoutReceiptHasCode,
+    EHashCode,
     EReceiveBallotStatus,
     useReceiveBallot,
 } from "../hooks/useReceiveBallot"
@@ -922,14 +923,18 @@ export const ReviewScreen: React.FC = () => {
     const isAwaitingReceipt = isReceiptRequired && receipt.status !== EReceiveBallotStatus.RECEIVED
     // The voter reads the ballot's Tracking ID, which the booth knows before the
     // ballot is sent. The ballot box's key for it is only what the cast names.
-    const shownBallotId = isReceiptRequired ? receipt.trackingId : ballotId || ""
+    // A ballot the ballot box doesn't receive at review is read by its hash,
+    // unless the log holds it under a Tracking ID v3 this device can't know.
+    const hashIsCode = !receipt.hashCode || receipt.hashCode === EHashCode.YES
+    const shownBallotId = isReceiptRequired ? receipt.trackingId : hashIsCode ? ballotId || "" : ""
     const displayedErrorMsg = hashErrorMsg ?? receipt.errorMsg ?? errorMsg
     // With a transparency log the audit is published, and its dialog says so.
     const auditTrackingId = keepsTransparencyLog && shownBallotId ? shownBallotId : undefined
     // Tracking ID v3: the code shows only once this device checked the ballot
     // box's answer; until then the box reads "Getting your code…".
     const trackingPending =
-        isReceiptRequired && receipt.status === EReceiveBallotStatus.PENDING && !shownBallotId
+        (isReceiptRequired && receipt.status === EReceiveBallotStatus.PENDING && !shownBallotId) ||
+        receipt.hashCode === EHashCode.CHECKING
 
     const handleCloseDialogAuditHelp = (value: boolean) => {
         setAuditBallotHelp(false)
@@ -1299,7 +1304,7 @@ export const ReviewScreen: React.FC = () => {
                     auditButtonCfg !== EVotingPortalAuditButtonCfg.NOT_SHOW &&
                     !isFullyAcclaimed &&
                     keepsTransparencyLog &&
-                    (shownBallotId || isReceiptRequired) ? (
+                    (shownBallotId || isReceiptRequired || !!receipt.hashCode) ? (
                         <ReviewBallotId
                             ballotId={shownBallotId || undefined}
                             shortLen={receipt.shortLen}

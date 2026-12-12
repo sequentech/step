@@ -7,11 +7,15 @@
 // event that keeps a transparency log; as before for one that doesn't.
 
 import React from "react"
-import {fireEvent, render, screen, within} from "@testing-library/react"
+import {fireEvent, render, screen, waitFor, within} from "@testing-library/react"
 import {Provider} from "react-redux"
 import {ThemeProvider} from "@mui/material/styles"
 import {createMemoryRouter, RouterProvider} from "react-router-dom"
-import {EConsolidatedReportPolicy, EVotingPortalAuditButtonCfg} from "@sequentech/ui-core"
+import {
+    EConsolidatedReportPolicy,
+    EReceiptsPolicy,
+    EVotingPortalAuditButtonCfg,
+} from "@sequentech/ui-core"
 import type {IAuditableBallot, IContest, IElection} from "@sequentech/ui-core"
 import {BallotEngineProvider} from "@sequentech/ui-essentials"
 import {anEngine} from "../../../ui-essentials/src/testing/ballot"
@@ -24,6 +28,7 @@ import {
     markBallotSent,
     readBallotSent,
 } from "../store/receivedBallots/sentBallotMarker"
+import {v43Policy} from "../fixtures/vitrineV43"
 import {ReviewScreen} from "./ReviewScreen"
 
 jest.mock("react-i18next", () => ({
@@ -57,9 +62,20 @@ jest.mock("../providers/AuthContextProvider", () => ({
 }))
 jest.mock("../providers/SettingsContextProvider", () => ({
     SettingsContext: jest.requireActual<typeof React>("react").createContext({
-        globalSettings: {DISABLE_AUTH: true},
+        globalSettings: {
+            get DISABLE_AUTH() {
+                return mockDisableAuth
+            },
+        },
     }),
 }))
+// The event's pinned policy, for the real useReceiveBallot.
+jest.mock("../services/vitrine/boothCheck", () => ({
+    ...jest.requireActual("../services/vitrine/boothCheck"),
+    pinnedPolicy: () => mockPinned(),
+}))
+let mockDisableAuth = true
+const mockPinned = jest.fn(() => ({ok: false}) as unknown)
 jest.mock("../services/BallotService", () => ({
     provideBallotService: () => ({
         interpretContestSelection: () => [],
@@ -290,6 +306,73 @@ describe("Tracking ID v3 at review", () => {
         expect(container.querySelector("svg.qr-code-svg")).toBeNull()
         expect(container.querySelector(".audit-qr")).toBeNull()
         expect(container.querySelector("canvas")).toBeNull()
+    })
+})
+
+// The real useReceiveBallot: nothing is mocked between the screen and the
+// hook's decision; the ballot box is never reached.
+describe("the code at review, from the real hook", () => {
+    const withReceipts = (policy?: EReceiptsPolicy) => {
+        setUpState({transparency: ETransparencyMode.PUBLIC})
+        const style = mockState.ballotStyles["election-1"]!
+        style.ballot_eml.election_event_presentation = {
+            ...style.ballot_eml.election_event_presentation,
+            ...(policy ? {receipts: {policy}} : {}),
+        } as typeof style.ballot_eml.election_event_presentation
+    }
+    beforeEach(() => {
+        mockReceipt = undefined
+        mockDisableAuth = false
+    })
+    afterEach(() => {
+        mockDisableAuth = true
+        mockPinned.mockReset()
+        mockPinned.mockImplementation(() => ({ok: false}))
+    })
+
+    const noCode = async (container: HTMLElement) => {
+        await waitFor(() =>
+            expect(container.querySelector(".tracking-id-none")).toHaveTextContent(
+                "vitrine.ballotId.none"
+            )
+        )
+        expect(container.querySelector(".vitrine-short-ballot-id")).toBeNull()
+        expect(trackingIdBox(container)?.textContent).not.toContain("0123")
+        expect(container.querySelector("svg.qr-code-svg")).toBeNull()
+    }
+
+    it("shows no code before this device has checked the ballot box's answer", async () => {
+        withReceipts(EReceiptsPolicy.SIGNED_BY_BALLOT_BOX)
+        mockPinned.mockImplementation(() => ({ok: true, policy: v43Policy()}))
+        const {container} = renderReview()
+        const box = trackingIdBox(container)!
+        expect(box.querySelector(".vitrine-short-ballot-id")).toBeNull()
+        expect(box.textContent).not.toContain("0123")
+        expect(container.querySelector("svg.qr-code-svg")).toBeNull()
+    })
+
+    it("shows no code for a ballot cast with no receipt under a policy with a VRF key", async () => {
+        withReceipts()
+        mockPinned.mockImplementation(() => ({ok: true, policy: v43Policy()}))
+        const {container} = renderReview()
+        await noCode(container)
+    })
+
+    it("shows no code for a ballot cast with no receipt under no pinned policy", async () => {
+        withReceipts()
+        const {container} = renderReview()
+        await noCode(container)
+    })
+
+    it("reads a ballot cast with no receipt by its hash under a policy without a VRF key", async () => {
+        withReceipts()
+        mockPinned.mockImplementation(() => ({ok: true, policy: v43Policy(false)}))
+        const {container} = renderReview()
+        await waitFor(() =>
+            expect(container.querySelector(".vitrine-short-ballot-id")?.textContent).toBe(
+                "0123-4567"
+            )
+        )
     })
 })
 

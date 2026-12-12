@@ -54,8 +54,24 @@ export enum EReceiveBallotStatus {
     FAILED = "failed",
 }
 
+/** Whether a ballot the ballot box doesn't sign for at review is read by its
+ * hash. With transparency on, the log holds it under its Tracking ID, which
+ * the cast's answer doesn't give: the hash is that ID only under a policy
+ * without a VRF key (Tracking ID v1). */
+export enum EHashCode {
+    /** The hash is the ballot's code. */
+    YES = "yes",
+    /** The ballot has no code this device can show. */
+    NO = "no",
+    /** This device is reading the event's policy. */
+    CHECKING = "checking",
+}
+
 export interface IReceiveBallotState {
     status: EReceiveBallotStatus
+    // For a ballot the ballot box doesn't receive at review: whether its hash
+    // is its code. Absent when it is (no transparency, a demo or a preview).
+    hashCode?: EHashCode
     // The ballot box's key for the ballot, once this device has checked its
     // signature. It is what the cast request names, never what the voter reads.
     ballotId?: string
@@ -166,6 +182,29 @@ export const useReceiveBallot = ({
         legacyId?: string
         problem?: string
     }>()
+
+    // A ballot cast with no receipt at review, with transparency on: its hash
+    // is its code only under a policy without a VRF key.
+    const unsigned =
+        !!ballotStyle && !isReceivedAtReview(ballotStyle) && !skip && isTransparencyOn(transparency)
+    const unsignedKey = `${ballotStyle?.election_event_id}/${electionId}`
+    const [hashCode, setHashCode] = useState<{key: string; ok: boolean}>()
+    const transparencyMode = transparency?.mode
+    useEffect(() => {
+        if (!unsigned || !ballotStyle) return
+        let live = true
+        const eventId = ballotStyle.election_event_id
+        const key = `${eventId}/${ballotStyle.election_id}`
+        void castWithoutReceiptHasCode(transparency, () =>
+            voterContextFor(client, eventId, ballotStyle.election_id)
+        ).then((ok) => {
+            if (live) setHashCode({key, ok})
+        })
+        return () => {
+            live = false
+        }
+        // The policy is the event's: its transparency mode and IDs name it.
+    }, [unsigned, ballotStyle?.election_event_id, ballotStyle?.election_id, transparencyMode])
 
     useEffect(() => {
         if (
@@ -380,7 +419,13 @@ export const useReceiveBallot = ({
     }, [required, ballotStyle, auditableBallot, ballotHash, receivedBallotId])
 
     if (!required) {
-        return {status: EReceiveBallotStatus.NOT_REQUIRED}
+        if (!unsigned) return {status: EReceiveBallotStatus.NOT_REQUIRED}
+        const known = hashCode?.key === unsignedKey ? hashCode.ok : undefined
+        return {
+            status: EReceiveBallotStatus.NOT_REQUIRED,
+            hashCode:
+                known === undefined ? EHashCode.CHECKING : known ? EHashCode.YES : EHashCode.NO,
+        }
     }
     // What this device checked for this ballot: in this hook, or before a
     // remount (the received ballot keeps it).
