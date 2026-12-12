@@ -55,6 +55,16 @@ pub const OUTBOX_RELAY_STEP_TIMEOUT: Duration = Duration::from_secs(5);
 pub const OUTBOX_DELIVERY_WINDOW: Duration = Duration::from_millis(7_500);
 /// How often a process logs its delivery counters, when they changed.
 const OUTBOX_STATS_INTERVAL: Duration = Duration::from_secs(10);
+/// Most deliveries a process may hold in flight.
+pub const MAX_DELIVERY_PERMITS: usize = 65_536;
+/// Most confirmed rows a process may hold waiting for their delete.
+pub const MAX_DELETE_QUEUE: usize = 1_048_576;
+/// Longest the relay may leave a row to the process that stored it.
+pub const MAX_RELAY_DELAY: Duration = Duration::from_secs(3_600);
+/// Longest a relay run may publish.
+pub const MAX_RELAY_BUDGET: Duration = Duration::from_secs(600);
+/// Most publishes a relay run may hold waiting for their confirmation.
+pub const MAX_RELAY_CONFIRM_WINDOW: usize = 65_536;
 
 pub const DELIVERY_PERMITS_ENV_VAR: &str = "HARVEST_ELECTORAL_LOG_DELIVERY_PERMITS";
 pub const DELIVERY_TIMEOUT_ENV_VAR: &str = "HARVEST_ELECTORAL_LOG_DELIVERY_TIMEOUT_MS";
@@ -149,6 +159,12 @@ impl DeliverySettings {
         if settings.delete_flush_max > settings.delete_queue {
             bail!("{DELETE_FLUSH_MAX_ENV_VAR} must not exceed {DELETE_QUEUE_ENV_VAR}");
         }
+        if settings.permits > MAX_DELIVERY_PERMITS {
+            bail!("{DELIVERY_PERMITS_ENV_VAR} must not exceed {MAX_DELIVERY_PERMITS}");
+        }
+        if settings.delete_queue > MAX_DELETE_QUEUE {
+            bail!("{DELETE_QUEUE_ENV_VAR} must not exceed {MAX_DELETE_QUEUE}");
+        }
         Ok(settings)
     }
 }
@@ -209,6 +225,21 @@ impl RelaySettings {
                 "{RELAY_DELAY_ENV_VAR} must be at least {:?}, twice the longest delivery",
                 2 * OUTBOX_DELIVERY_WINDOW
             );
+        }
+        if settings.delay > MAX_RELAY_DELAY {
+            bail!(
+                "{RELAY_DELAY_ENV_VAR} must not exceed {} seconds",
+                MAX_RELAY_DELAY.as_secs()
+            );
+        }
+        if settings.budget > MAX_RELAY_BUDGET {
+            bail!(
+                "{RELAY_BUDGET_ENV_VAR} must not exceed {} seconds",
+                MAX_RELAY_BUDGET.as_secs()
+            );
+        }
+        if settings.confirm_window > MAX_RELAY_CONFIRM_WINDOW {
+            bail!("{RELAY_CONFIRM_WINDOW_ENV_VAR} must not exceed {MAX_RELAY_CONFIRM_WINDOW}");
         }
         Ok(settings)
     }
@@ -412,6 +443,41 @@ async fn discard_channel(slot: &Slot<Channel>, generation: u64) {
     }
 }
 
+/// A channel generation with a publish whose confirmation is still awaited.
+/// A wait that its caller abandons, for example on its own deadline, leaves
+/// the channel in doubt: dropped while pending, it discards the generation,
+/// so the next publish opens a new channel instead of waiting on a stuck one.
+struct ChannelInDoubt {
+    slot: Arc<Slot<Channel>>,
+    generation: u64,
+    pending: bool,
+}
+
+impl ChannelInDoubt {
+    /// The publish was settled and the channel can be reused.
+    fn keep(mut self) {
+        self.pending = false;
+    }
+
+    async fn discard(mut self) {
+        self.pending = false;
+        discard_channel(&self.slot, self.generation).await;
+    }
+}
+
+impl Drop for ChannelInDoubt {
+    fn drop(&mut self) {
+        if !self.pending {
+            return;
+        }
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let slot = self.slot.clone();
+            let generation = self.generation;
+            runtime.spawn(async move { discard_channel(&slot, generation).await });
+        }
+    }
+}
+
 fn message_properties(id: &str) -> BasicProperties {
     let mut headers = FieldTable::default();
     headers.insert(
@@ -435,6 +501,11 @@ impl LogEventPublisher for AmqpPublisher {
     async fn publish(&self, event: &PendingLogEvent) -> Result<Confirm> {
         let body = celery_body(&event.input)?;
         let (generation, channel) = self.channel().await?;
+        let in_doubt = ChannelInDoubt {
+            slot: self.channel.clone(),
+            generation,
+            pending: true,
+        };
         let sent = channel
             .basic_publish(
                 "",
@@ -450,23 +521,33 @@ impl LogEventPublisher for AmqpPublisher {
         let confirmation = match sent {
             Ok(confirmation) => confirmation,
             Err(err) => {
-                discard_channel(&self.channel, generation).await;
+                in_doubt.discard().await;
                 return Err(err).context("Error publishing the electoral log event");
             }
         };
-        let slot = self.channel.clone();
         let queue = self.queue.clone();
         let confirm_timeout = self.confirm_timeout;
         Ok(Box::pin(async move {
             let outcome = match tokio::time::timeout(confirm_timeout, confirmation).await {
-                Ok(Ok(Confirmation::Ack(None))) => return Ok(()),
+                Ok(Ok(Confirmation::Ack(None))) => {
+                    in_doubt.keep();
+                    return Ok(());
+                }
                 // RabbitMQ could not store it; the channel is still sound.
                 Ok(Ok(Confirmation::Nack(_))) => {
-                    return Err(anyhow!("RabbitMQ rejected the event for {queue}"))
+                    in_doubt.keep();
+                    return Err(anyhow!("RabbitMQ rejected the event for {queue}"));
                 }
-                Ok(Ok(other)) => Err(anyhow!(
-                    "RabbitMQ did not store the event in {queue}: {other:?}"
+                // Only the reply is reported: the returned message holds the
+                // event.
+                Ok(Ok(Confirmation::Ack(Some(returned)))) => Err(anyhow!(
+                    "RabbitMQ returned the event for {queue}: {} {}",
+                    returned.reply_code,
+                    returned.reply_text.as_str()
                 )),
+                Ok(Ok(Confirmation::NotRequested)) => {
+                    Err(anyhow!("The channel to {queue} does not confirm publishes"))
+                }
                 Ok(Err(err)) => {
                     Err(anyhow!(err).context("Error confirming the electoral log event publish"))
                 }
@@ -477,7 +558,7 @@ impl LogEventPublisher for AmqpPublisher {
             // A returned event means the queue is gone and a withheld
             // confirmation that the channel is stuck: a new channel declares
             // the queue again and does not keep the stale confirmations.
-            discard_channel(&slot, generation).await;
+            in_doubt.discard().await;
             outcome
         }))
     }
@@ -788,7 +869,9 @@ pub async fn relay_log_events<P: LogEventPublisher>(
     publisher: &P,
     settings: &RelaySettings,
 ) -> Result<RelayReport> {
-    let deadline = tokio::time::Instant::now() + settings.budget;
+    let deadline = tokio::time::Instant::now()
+        .checked_add(settings.budget)
+        .with_context(|| format!("Relay budget of {:?} is too long", settings.budget))?;
     let mut report = RelayReport::default();
     let mut failure = None;
     while failure.is_none() && tokio::time::Instant::now() < deadline {
@@ -888,7 +971,7 @@ pub async fn relay_log_events<P: LogEventPublisher>(
         );
     }
     if let Ok(Some(age)) = oldest_age {
-        if age > settings.delay + settings.budget {
+        if age > settings.delay.saturating_add(settings.budget) {
             warn!(
                 oldest_age_secs = age.as_secs(),
                 "Electoral log outbox events are waiting longer than a relay run"

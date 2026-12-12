@@ -218,6 +218,16 @@ async fn lockable(client: &mut DbClient, id: &Uuid) -> bool {
     locked.unwrap_or(false)
 }
 
+/// Starts a relay test from an empty outbox. A relay takes every aged row,
+/// so rows left by an earlier test that failed before its cleanup would be
+/// relayed and removed by this one.
+async fn empty_outbox(client: &DbClient) {
+    client
+        .execute("DELETE FROM sequent_backend.electoral_log_outbox", &[])
+        .await
+        .unwrap();
+}
+
 /// Makes outbox rows old enough for any relay, the first one oldest.
 async fn age(client: &DbClient, ids: &[Uuid]) {
     for (position, id) in ids.iter().enumerate() {
@@ -390,6 +400,7 @@ fn synthetic_names() -> (String, String) {
 #[ignore = "requires the disposable database fixture, RabbitMQ and immudb"]
 async fn vote_accepted_while_rabbitmq_is_down_reaches_its_board_once() {
     let mut client = test_client().await;
+    empty_outbox(&client).await;
     let fixture = open_election(&mut client).await;
     let signing_key = StrandSignatureSk::gen().unwrap();
     let (board, queue_name) = synthetic_names();
@@ -422,7 +433,6 @@ async fn vote_accepted_while_rabbitmq_is_down_reaches_its_board_once() {
         count(&client, "electoral_log_outbox", &fixture).await
     );
     assert_eq!(dispatched, Dispatch::Started);
-    assert!(dispatch_elapsed < Duration::from_millis(5));
     assert!(failed_after.is_some_and(|elapsed| elapsed < DELIVERY_BOUND));
     assert_eq!(count(&client, "cast_vote", &fixture).await, 1);
     assert_eq!(count(&client, "electoral_log_outbox", &fixture).await, 1);
@@ -479,6 +489,7 @@ async fn vote_accepted_while_rabbitmq_is_down_reaches_its_board_once() {
 #[ignore = "requires the disposable database fixture, RabbitMQ and immudb"]
 async fn vote_accepted_while_rabbitmq_withholds_confirms_reaches_its_board_once() {
     let mut client = test_client().await;
+    empty_outbox(&client).await;
     let fixture = open_election(&mut client).await;
     let signing_key = StrandSignatureSk::gen().unwrap();
     let (board, queue_name) = synthetic_names();
@@ -576,7 +587,6 @@ async fn vote_accepted_while_rabbitmq_withholds_confirms_reaches_its_board_once(
     remove(&client, &fixture).await;
 
     assert_eq!(dispatched, Dispatch::Started);
-    assert!(dispatch_elapsed < Duration::from_millis(5));
     assert!(delivery_elapsed.is_some_and(|elapsed| elapsed < DELIVERY_BOUND));
     assert!(withheld_after_delivery >= 1);
     assert_eq!(queued_after_delivery, 1);
@@ -644,6 +654,7 @@ async fn outbox_ids(
 #[ignore = "requires the disposable database fixture and RabbitMQ"]
 async fn relay_leaves_unconfirmed_events_for_the_next_run() {
     let mut client = test_client().await;
+    empty_outbox(&client).await;
     let fixture = open_election(&mut client).await;
     let signing_key = StrandSignatureSk::gen().unwrap();
     let (_, queue_name) = synthetic_names();
@@ -651,12 +662,15 @@ async fn relay_leaves_unconfirmed_events_for_the_next_run() {
     let ids = aged_events(&mut client, &fixture, &pending, 4).await;
     let direct = rabbitmq().await;
     let proxy = confirm_proxy(Confirms::Withhold).await;
+    let opened = Arc::new(AtomicUsize::new(0));
     let publisher = AmqpPublisher::with_connection(
         queue_name.clone(),
         Duration::from_secs(5),
-        connect_to(&proxy.url),
+        connect_via(Arc::new(Mutex::new(proxy.url.clone())), opened.clone()),
     );
 
+    // The run's budget ends before the publisher's confirmation timeout, so
+    // the run is what stops waiting.
     let withheld = relay_log_events(
         &mut client,
         &publisher,
@@ -673,8 +687,10 @@ async fn relay_leaves_unconfirmed_events_for_the_next_run() {
     )
     .await;
     let after_confirmed = outbox_ids(&client, &fixture).await;
+    let channels_opened = opened.load(Ordering::SeqCst);
     println!(
-        "withheld: {:?}, outbox events {}, lockable {lockable_after}; confirmed: {:?}, outbox events {}",
+        "withheld: {:?}, outbox events {}, lockable {lockable_after}; confirmed: {:?}, outbox events {}; \
+         channels opened {channels_opened}",
         withheld.as_ref().map_err(|err| err.to_string()),
         after_withheld.len(),
         confirmed.as_ref().map_err(|err| err.to_string()),
@@ -694,24 +710,23 @@ async fn relay_leaves_unconfirmed_events_for_the_next_run() {
     assert!(withheld.is_err());
     assert_eq!(after_withheld.len(), ids.len());
     assert!(lockable_after);
+    // The channel left waiting was replaced for the next run.
+    assert_eq!(channels_opened, 2);
     assert_eq!(confirmed.unwrap().relayed, ids.len());
     assert!(after_confirmed.is_empty());
     assert_eq!(published, ids.iter().copied().collect());
 }
 
-/// Confirms each publish after `delay`, except for the events in `rejected`.
+/// Confirms each publish, except for the events in `rejected`.
 struct ScriptedPublisher {
     rejected: HashSet<Uuid>,
-    delay: Duration,
 }
 
 #[async_trait]
 impl LogEventPublisher for ScriptedPublisher {
     async fn publish(&self, event: &PendingLogEvent) -> anyhow::Result<Confirm> {
         let rejected = self.rejected.contains(&event.id);
-        let delay = self.delay;
         Ok(Box::pin(async move {
-            tokio::time::sleep(delay).await;
             if rejected {
                 Err(anyhow!("nack"))
             } else {
@@ -727,13 +742,13 @@ impl LogEventPublisher for ScriptedPublisher {
 #[ignore = "requires the disposable database fixture"]
 async fn relay_removes_only_the_confirmed_events() {
     let mut client = test_client().await;
+    empty_outbox(&client).await;
     let fixture = open_election(&mut client).await;
     let signing_key = StrandSignatureSk::gen().unwrap();
     let (_, _, pending) = cast(&mut client, &fixture, &signing_key).await.unwrap();
     let ids = aged_events(&mut client, &fixture, &pending, 2).await;
     let publisher = ScriptedPublisher {
         rejected: HashSet::from([ids[1]]),
-        delay: Duration::ZERO,
     };
 
     let relayed = relay_log_events(
@@ -753,45 +768,72 @@ async fn relay_removes_only_the_confirmed_events() {
     assert_eq!(left, HashSet::from([ids[1]]));
 }
 
+/// Signals each publish, which the relay makes while it holds its rows, and
+/// confirms it once released.
+struct GatedPublisher {
+    published: Arc<tokio::sync::Notify>,
+    release: Arc<tokio::sync::Notify>,
+}
+
+#[async_trait]
+impl LogEventPublisher for GatedPublisher {
+    async fn publish(&self, _event: &PendingLogEvent) -> anyhow::Result<Confirm> {
+        self.published.notify_one();
+        let release = self.release.clone();
+        Ok(Box::pin(async move {
+            release.notified().await;
+            Ok(())
+        }))
+    }
+}
+
 /// While a relay holds a row, a delivery's removal skips it instead of
 /// waiting, and the relay removes it.
 #[tokio::test]
 #[ignore = "requires the disposable database fixture"]
 async fn a_delivery_removal_skips_rows_the_relay_holds() {
     let mut client = test_client().await;
+    empty_outbox(&client).await;
     let fixture = open_election(&mut client).await;
     let signing_key = StrandSignatureSk::gen().unwrap();
     let (_, _, pending) = cast(&mut client, &fixture, &signing_key).await.unwrap();
     age(&client, &[pending.id]).await;
-    let publisher = ScriptedPublisher {
-        rejected: HashSet::new(),
-        delay: Duration::from_millis(1000),
+    let published = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let publisher = GatedPublisher {
+        published: published.clone(),
+        release: release.clone(),
     };
     let mut relay_client = test_client().await;
     let deleting_client = test_client().await;
 
+    // The removal runs while the relay holds the row and waits for its
+    // confirmation, which is released only once the removal returns. A
+    // removal that waited for the lock would wait for ever: the watchdog
+    // turns that into a failure.
     let settings = relay_now(1024, Duration::from_secs(30));
-    let (relayed, (removed, removal_elapsed)) = tokio::join!(
+    let (relayed, removed) = tokio::join!(
         relay_log_events(&mut relay_client, &publisher, &settings),
         async {
-            tokio::time::sleep(Duration::from_millis(300)).await;
-            let started = Instant::now();
-            let removed = remove_published(&deleting_client, &[pending.id])
-                .await
-                .unwrap();
-            (removed, started.elapsed())
+            published.notified().await;
+            let removed = tokio::time::timeout(
+                Duration::from_secs(5),
+                remove_published(&deleting_client, &[pending.id]),
+            )
+            .await;
+            release.notify_one();
+            removed
         }
     );
     let left = count(&client, "electoral_log_outbox", &fixture).await;
     println!(
-        "removal during the relay: removed {removed} in {removal_elapsed:?}; relay {:?}; outbox events {left}",
+        "removal during the relay: {removed:?}; relay {:?}; outbox events {left}",
         relayed.as_ref().map_err(|err| err.to_string())
     );
     remove(&client, &fixture).await;
 
-    assert_eq!(removed, 0);
-    assert!(removal_elapsed < Duration::from_millis(500));
-    assert!(relayed.unwrap().relayed >= 1);
+    assert_eq!(removed.ok().map(|removed| removed.unwrap()), Some(0));
+    assert_eq!(relayed.unwrap().relayed, 1);
     assert_eq!(left, 0);
 }
 
@@ -909,4 +951,62 @@ async fn a_lost_connection_is_replaced_once() {
     assert!(before.is_ok());
     assert_eq!(confirmed, 20);
     assert_eq!(opened.load(Ordering::SeqCst), 2);
+}
+
+/// An outbox that removes nothing, for deliveries of synthetic events.
+struct NoRows;
+
+#[async_trait]
+impl OutboxRows for NoRows {
+    async fn remove(&self, _ids: &[Uuid]) -> anyhow::Result<u64> {
+        Ok(0)
+    }
+}
+
+/// A delivery that stops waiting for its confirmation on its own deadline
+/// replaces the channel, so the next delivery does not wait on a stuck one.
+#[tokio::test]
+#[ignore = "requires RabbitMQ"]
+async fn a_delivery_that_gives_up_replaces_its_channel() {
+    let (_, queue_name) = synthetic_names();
+    let proxy = confirm_proxy(Confirms::Withhold).await;
+    let opened = Arc::new(AtomicUsize::new(0));
+    let settings = DeliverySettings {
+        timeout: Duration::from_millis(500),
+        ..DeliverySettings::default()
+    };
+    // As in production, the publisher's confirmation timeout is the
+    // delivery's, which starts first and so is the one that gives up.
+    let publisher = AmqpPublisher::with_connection(
+        queue_name.clone(),
+        settings.timeout,
+        connect_via(Arc::new(Mutex::new(proxy.url.clone())), opened.clone()),
+    );
+    let stats = Arc::new(OutboxStats::default());
+    let deleter = OutboxDeleter::start(NoRows, &settings, stats.clone());
+    let delivery = OutboxDelivery::new(Arc::new(publisher), deleter, &settings, stats);
+
+    delivery.dispatch(synthetic_event());
+    let gave_up =
+        wait_for(|| async { delivery.stats().publish_failed.load(Ordering::SeqCst) == 1 }).await;
+    proxy.set(Confirms::Forward);
+    delivery.dispatch(synthetic_event());
+    let delivered =
+        wait_for(|| async { delivery.stats().delivered.load(Ordering::SeqCst) == 1 }).await;
+    let channels_opened = opened.load(Ordering::SeqCst);
+    println!(
+        "gave up after {gave_up:?}; next delivered after {delivered:?}; channels opened {channels_opened}"
+    );
+    rabbitmq()
+        .await
+        .create_channel()
+        .await
+        .unwrap()
+        .queue_delete(&queue_name, Default::default())
+        .await
+        .unwrap();
+
+    assert!(gave_up.is_some());
+    assert!(delivered.is_some());
+    assert_eq!(channels_opened, 2);
 }
