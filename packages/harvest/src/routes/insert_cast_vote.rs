@@ -368,7 +368,7 @@ pub(crate) fn cast_vote_error_response(
         ),
         CastVoteError::TooManyReceived => ErrorResponse::new(
             Status::BadRequest,
-            "too-many-received: the voter has too many ballots received and not cast in this election; cast one of them",
+            "too-many-received: too many ballots prepared without casting; try again later",
             ErrorCode::TooManyReceived,
         ),
         // A client error, as VoterStateLocked: Hasura passes a 4xx answer's

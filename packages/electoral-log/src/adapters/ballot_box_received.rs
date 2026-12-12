@@ -67,15 +67,24 @@ pub struct ReceiveBallot<'a> {
     /// ballot sent again answers with the stored one.
     pub tracking: Option<StoredTracking>,
     /// How many ballots the voter may have received and not cast in the
-    /// election (status `received` or `audited`); the ballot that would pass
-    /// it is refused. Cast ballots never count, and a ballot sent again always
-    /// answers. `None`: no limit.
-    pub max_received: Option<u32>,
+    /// election within a rolling window (status `received` or `audited`,
+    /// received in the window); the ballot that would pass it is refused.
+    /// Cast ballots never count, and a ballot sent again always answers.
+    /// `None`: no limit.
+    pub max_received: Option<ReceivedLimit>,
     /// Whether every ballot must have its Tracking ID v3: the event logs
     /// `received` entries. Without `tracking`, a new ballot is then not stored
     /// and a stored one without its ID is not answered (`TrackingUnavailable`);
     /// with it, a stored one without its ID gets it now, and its entry.
     pub tracking_required: bool,
+}
+
+/// The per-voter limit on ballots received and not cast: at most `max` in
+/// any `window_seconds` before the new ballot's receipt time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReceivedLimit {
+    pub max: u32,
+    pub window_seconds: i64,
 }
 
 /// A ballot's Tracking ID v3 and what proves it: the device's commitment,
@@ -160,8 +169,8 @@ pub enum ReceiveOutcome {
     AlreadyReceived(ReceivedBallot),
     /// Every attempt's Ballot ID was taken in the election event.
     NoFreeBallotId,
-    /// The voter has `max_received` ballots received and not cast in the
-    /// election already.
+    /// The voter has `max_received.max` ballots received and not cast in the
+    /// election within the limit's window already.
     TooManyReceived,
     /// The event logs `received` entries and the ballot box had no Tracking
     /// ID v3 for the ballot: nothing was stored, and the voter may retry.
@@ -347,6 +356,17 @@ async fn repair_tracking(
     let (Some(tracking), Some(mut queue)) = (ballot.tracking, ballot.vitrine) else {
         return Ok(ReceiveOutcome::TrackingUnavailable);
     };
+    // This request's ID commits to its voter key; the stored receipt signs
+    // the stored one. They must be the same key, or the ID would not be the
+    // stored ballot's.
+    let stored_key: String = row.try_get("voter_signing_pk")?;
+    if stored_key != ballot.voter_signing_pk {
+        warn!(
+            "A retry of a received ballot without its Tracking ID came with another voter key: \
+             no ID for it"
+        );
+        return Ok(ReceiveOutcome::TrackingUnavailable);
+    }
     let id: String = row.try_get(0)?;
     let suite = i16::try_from(tracking.proof.suite)?;
     let head_size = i64::try_from(tracking.proof.head.size)?;
@@ -359,7 +379,7 @@ async fn repair_tracking(
                      head_size = $6, head_root = $7, head_time = $8, head_sig = $9, \
                      vrf_proof = $10, head_log_sig = $11, tracked_at = $12 \
                  WHERE election_event_id = $1::text::uuid AND id = $2::text::uuid \
-                   AND tracking_id IS NULL AND status = 'received' \
+                   AND tracking_id IS NULL AND status = 'received' AND voter_signing_pk = $13 \
                  RETURNING {RECEIVED_COLUMNS}"
             ),
             &[
@@ -375,6 +395,7 @@ async fn repair_tracking(
                 &tracking.proof.vrf_proof.as_slice(),
                 &tracking.proof.head.log_sig.as_slice(),
                 &queue.accepted_at,
+                &ballot.voter_signing_pk,
             ],
         )
         .await
@@ -398,7 +419,9 @@ async fn repair_tracking(
     let mut stored = received_ballot(&updated)?;
     queue.tracking_id = tracking.tracking_id;
     queue.received = Some(tracking.proof);
-    stored.vitrine = match election_entry(
+    // The ID is stored only with its `received` entry: if the queue refuses
+    // it, nothing changes and the voter retries.
+    let queued = match election_entry(
         ballot.election_event_id,
         ballot.election_id,
         Stage::Received,
@@ -413,7 +436,8 @@ async fn repair_tracking(
                 &format!("received ballot {} (given its Tracking ID)", stored.ballot_id),
             )
             .await,
-        ),
+        )
+        .filter(|queued| queued.queue == QueueState::Queued),
         Err(error) => {
             warn!(
                 "No Vitrine entry for received ballot {}: {error:#}",
@@ -422,6 +446,11 @@ async fn repair_tracking(
             None
         }
     };
+    let Some(queued) = queued else {
+        transaction.rollback().await?;
+        return Ok(ReceiveOutcome::TrackingUnavailable);
+    };
+    stored.vitrine = Some(queued);
     transaction.commit().await?;
     Ok(ReceiveOutcome::AlreadyReceived(stored))
 }
@@ -535,7 +564,7 @@ impl PostgresStore {
             let received_at = first_received_at + Duration::milliseconds(attempt);
             let signature = sign(received_at)?;
             let mut transaction = client.transaction().await?;
-            if let Some(max) = ballot.max_received {
+            if let Some(limit) = ballot.max_received {
                 // One voter's receipts take turns, so two at once can't both pass
                 // the limit. A ballot sent again was answered above, uncounted.
                 transaction
@@ -551,18 +580,26 @@ impl PostgresStore {
                     transaction.rollback().await?;
                     return answer_replay(&mut client, ballot, &row, &by_hash).await;
                 }
-                // Only ballots not cast count: revoting is never blocked.
+                // Only ballots not cast count, and only those received in the
+                // window: revoting is never blocked, and a voter who audited
+                // many ballots can send again later.
+                let since = received_at - Duration::seconds(limit.window_seconds.max(0));
                 let received: i64 = transaction
                     .query_one(
                         "SELECT count(*) FROM ballot_box_received \
                          WHERE election_event_id = $1::text::uuid \
                            AND election_id = $2::text::uuid AND voter_id = $3 \
-                           AND status IN ('received', 'audited')",
-                        &[&ballot.election_event_id, &ballot.election_id, &ballot.voter_id],
+                           AND status IN ('received', 'audited') AND received_at > $4",
+                        &[
+                            &ballot.election_event_id,
+                            &ballot.election_id,
+                            &ballot.voter_id,
+                            &since,
+                        ],
                     )
                     .await?
                     .get(0);
-                if received >= i64::from(max) {
+                if received >= i64::from(limit.max) {
                     transaction.rollback().await?;
                     return Ok(ReceiveOutcome::TooManyReceived);
                 }
@@ -618,8 +655,11 @@ impl PostgresStore {
                 .context("Error storing the received ballot")?;
             if let Some(row) = inserted {
                 let mut stored = received_ballot(&row)?;
-                // The entry and the ballot commit together or not at all, but the
-                // queue never refuses the ballot: its insert is under a savepoint.
+                // The entry and the ballot commit together or not at all. When
+                // the event logs `received` entries, a ballot whose entry the
+                // queue refuses is not stored (the voter retries); otherwise
+                // the queue never refuses the ballot (its insert is under a
+                // savepoint).
                 if let Some(mut queue) = ballot.vitrine {
                     if let Some(tracking) = tracking {
                         queue.tracking_id = tracking.tracking_id;
@@ -649,6 +689,14 @@ impl PostgresStore {
                             None
                         }
                     };
+                    let logged = stored
+                        .vitrine
+                        .as_ref()
+                        .is_some_and(|entry| entry.queue == QueueState::Queued);
+                    if ballot.tracking_required && !logged {
+                        transaction.rollback().await?;
+                        return Ok(ReceiveOutcome::TrackingUnavailable);
+                    }
                 }
                 transaction.commit().await?;
                 return Ok(ReceiveOutcome::Received(stored));

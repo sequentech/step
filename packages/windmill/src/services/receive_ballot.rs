@@ -135,6 +135,9 @@ pub async fn audit_ballot_for_voter(
         voter.to_owned()
     };
     let election = input.election_id.to_string();
+    // With transparency on, a log that can't be read now fails the audit
+    // (the voter retries): an audit without its `audited` entry would leave
+    // the ballot's ID looking castable to monitors.
     let target = vitrine_target(
         hasura_transaction,
         CastVoteIds {
@@ -145,7 +148,8 @@ pub async fn audit_ballot_for_voter(
         },
         event,
     )
-    .await;
+    .await
+    .map_err(|reason| anyhow::anyhow!("tracking-unavailable: {reason}"))?;
     let logged = matches!(
         target,
         crate::services::insert_cast_vote::VitrineTarget::Log { .. }
@@ -578,7 +582,8 @@ pub async fn try_receive_ballot_with_network(
         },
         &election_event,
     )
-    .await;
+    .await
+    .map_err(CastVoteError::TrackingUnavailable)?;
     hasura_transaction
         .commit()
         .await
@@ -695,7 +700,12 @@ pub async fn try_receive_ballot_with_network(
                     )
                 }),
                 tracking,
-                max_received: Some(presentation.max_received_ballots()),
+                max_received: Some(
+                    electoral_log::adapters::ballot_box_received::ReceivedLimit {
+                        max: presentation.max_received_ballots(),
+                        window_seconds: i64::from(presentation.max_received_window_seconds()),
+                    },
+                ),
                 tracking_required,
             },
             first_received_at,

@@ -243,6 +243,16 @@ impl TemplateRenderer for BallotTemplate {
         .await?
         .store;
         let (event, election) = (election_event_uuid.to_string(), ballot_uui.to_string());
+        let vitrine = get_vitrine_event(
+            hasura_transaction,
+            &tennant_uuid.to_string(),
+            &election_event_uuid.to_string(),
+        )
+        .await?;
+        // Under a policy with a VRF key a ballot goes only by its stored
+        // Tracking ID v3: a ballot without one gets no ID here (an ID computed
+        // now would be one the device never checked and the log never had).
+        let v3_only = vitrine_policy_has_vrf(vitrine.as_ref());
         // The authenticated receipt route resolves privacy identities before
         // queueing this task, so its payload never carries the real voter ID.
         let in_box =
@@ -253,6 +263,7 @@ impl TemplateRenderer for BallotTemplate {
                            found: &electoral_log::adapters::ballot_box_reads::BallotContent| {
             match stored.get(&found.ballot.ballot_id) {
                 Some(digest) => Some(sequent_core::ballot_receipt::format_tracking_id(digest)),
+                None if v3_only => None,
                 None => tracking_id_of_content(&found.ballot.ballot_id, &found.content),
             }
         };
@@ -298,12 +309,6 @@ impl TemplateRenderer for BallotTemplate {
         )
         .await
         .context("Error loading the election event for the receipt's hub updates")?;
-        let vitrine = get_vitrine_event(
-            hasura_transaction,
-            &tennant_uuid.to_string(),
-            &election_event_uuid.to_string(),
-        )
-        .await?;
         let hubs = hubs_for_receipt(
             &event_presentation(election_event.presentation.as_ref()),
             vitrine.as_ref(),
@@ -394,6 +399,20 @@ impl TemplateRenderer for BallotTemplate {
                 title: "Ballot receipt - Sequentech".to_string(),
             })
         }
+    }
+}
+
+/// Whether the event's policy proves its ballots' Tracking IDs (a `vrf`
+/// line for the `ballots` log). A policy that can't be read counts as one:
+/// no ID is better than one the log doesn't have.
+pub(crate) fn vitrine_policy_has_vrf(
+    event: Option<&crate::postgres::vitrine::VitrineEvent>,
+) -> bool {
+    match event.and_then(|event| event.policy.as_deref()) {
+        None => false,
+        Some(policy) => crate::services::vitrine::policy::PolicyFacts::read(policy)
+            .map(|facts| facts.ballots_vrf)
+            .unwrap_or(true),
     }
 }
 
@@ -627,5 +646,24 @@ mod tests {
         assert!(!html.contains("<b>"), "{html}");
         assert!(html.contains("Partner &lt;b&gt;A&lt;/b&gt;"));
         assert!(html.contains("&quot;z"));
+    }
+
+    #[test]
+    fn only_a_policy_with_a_vrf_line_withholds_the_older_ids() {
+        use crate::postgres::vitrine::VitrineEvent;
+        let event = |policy: Option<&str>| VitrineEvent {
+            policy_salt: None,
+            policy: policy.map(String::from),
+            policy_id: None,
+        };
+        let head = "vitrine/policy/v1\nvisibility public\nopens 1\ncloses 2\n";
+        assert!(!vitrine_policy_has_vrf(None));
+        assert!(!vitrine_policy_has_vrf(Some(&event(None))));
+        assert!(!vitrine_policy_has_vrf(Some(&event(Some(head)))));
+        assert!(vitrine_policy_has_vrf(Some(&event(Some(&format!(
+            "{head}vrf ballots bls12-381 jgNsBbt3DgevK1fEpllYQwAnk5CUszJXQgjEMHUKVglVTkrbaD93FYHaFSBOC5Zt\n"
+        ))))));
+        // Unreadable: no older ID.
+        assert!(vitrine_policy_has_vrf(Some(&event(Some("garbage")))));
     }
 }

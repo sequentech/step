@@ -978,6 +978,7 @@ mod tests {
             event_id: Some(EVENT.into()),
             election_ids: [MAYOR.to_string(), COUNCIL.to_string()].into(),
             quiet_start: None,
+            ballots_vrf: true,
         }
     }
 
