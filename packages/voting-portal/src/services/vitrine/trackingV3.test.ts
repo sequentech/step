@@ -53,9 +53,8 @@ test("checks the vector answer and keeps what the received entry needs", () => {
                 headSize: "1234",
                 headRoot: V43.headRootHex,
                 headTime: V43_ANSWER.head_time,
-                headSig: V43_ANSWER.head_sig,
-                headLogSig: V43_ANSWER.head_log_sig,
                 vrfProof: V43.proofHex,
+                headNote: V43.headNote,
             },
         },
     })

@@ -100,10 +100,7 @@ export const signerTimes = (
                     proof.checkpoint,
                     log.vkey,
                     policy.witnesses,
-                    now,
-                    {
-                        logTime: log.logTime,
-                    }
+                    now
                 ),
             ]
         })

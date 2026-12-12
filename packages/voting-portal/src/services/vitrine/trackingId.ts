@@ -6,7 +6,7 @@
 // of four) and, decoded, the `ballot_id` of every entry the ballot gets in the
 // ballots log (Vitrine's specs/receipt.md, section 1.1).
 //
-// Tracking ID v3 (ballots/v2 logs) comes from the ballot box's VRF answer,
+// Tracking ID v3 (ballots/v3 logs) comes from the ballot box's VRF answer,
 // which this device checks before it shows the code (trackingV3.ts); it rides
 // with the received ballot. Only a ballot box that gives no such answer leaves
 // the v1 ID, which the ballot's hash and the voter's key make.

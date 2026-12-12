@@ -31,10 +31,9 @@ export const INSERT_CAST_VOTE = gql`
                 head_size
                 head_root
                 head_time
-                head_sig
                 vrf_proof
                 short_len
-                head_log_sig
+                head_note
             }
             vitrine {
                 kind
