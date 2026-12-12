@@ -723,12 +723,16 @@ class BatteryElection:
         return (row["presentation"] or {}).get("ballot_box_seal_policy") or "seal-at-close"
 
     def wait_for_ballot_box_seals(self, timeout=600):
-        """Under Seal at close the tally refuses until every published ballot box has its
-        seal on the board (windmill services/ceremonies/tally_ceremony.rs:394-430), as an
-        administrator would wait before starting it. A failed seal fails the case."""
+        """Wait for every votable box, including boxes that received zero votes.
+        A style with only acclaimed contests creates no box (windmill
+        services/ballot_box_seal/mod.rs expected_ballot_boxes). Failed seals always fail the case."""
         if self.seal_policy() == DO_NOT_SEAL:
             return
-        boxes = {(style["election_id"], style["area_id"]) for style in self.published_styles()}
+        boxes = {
+            (style["election_id"], style["area_id"])
+            for style in self.published_styles()
+            if any(contest.get("is_acclaimed") is not True for contest in style["contests"])
+        }
         last = None
 
         def sealed():

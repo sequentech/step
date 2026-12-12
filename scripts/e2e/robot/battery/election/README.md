@@ -126,8 +126,11 @@ policy, but the import check refuses both on the stack.
 
 The time zone cases call the `manage_election_dates` action without a zone and
 read the stored scheduled event: windmill uses the election's zone when the
-event configures it, else the event's primary zone
+event configures it, or the event's primary zone if the election has none
 (`services/election_dates.rs:527-531`, sequent-core `time_zones.rs:32-47`).
+An explicit zone outside the list fails at import, before scheduling. The
+database trigger `validate_election_timezone` rejects Europe/Paris for an
+event that offers only Asia/Kolkata and Asia/Dubai.
 `planned_voting_close` and `candidates_layout` are read only by the voting
 portal, so this directory covers their publication; how the portal shows them
 needs browser cases.

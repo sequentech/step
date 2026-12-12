@@ -118,7 +118,8 @@ class SealWaitTests(unittest.TestCase):
         self.library = BatteryElection()
         self.library.client = self.client
         self.library.event = "event"
-        self.library.published_styles = lambda: [{"election_id": "e1", "area_id": "a1"}]
+        self.style = {"election_id": "e1", "area_id": "a1", "contests": [{}]}
+        self.library.published_styles = lambda: [self.style]
         self.library.admin = mock.Mock()
 
     def seals(self, *rows):
@@ -137,6 +138,15 @@ class SealWaitTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Last observed seals"):
             with mock.patch("time.sleep"):
                 self.library.wait_for_ballot_box_seals(timeout=0)
+
+    def test_only_fully_acclaimed_styles_have_no_ballot_box(self):
+        self.library.seal_policy = lambda: "seal-at-close"
+        self.style["contests"] = [{"is_acclaimed": True}]
+        self.seals()
+        self.library.wait_for_ballot_box_seals(timeout=1)
+        self.style["contests"].append({"is_acclaimed": False})
+        with self.assertRaisesRegex(AssertionError, "Last observed seals"):
+            self.library.wait_for_ballot_box_seals(timeout=0)
 
     def test_a_failed_seal_fails_the_case(self):
         self.library.seal_policy = lambda: "seal-at-close"

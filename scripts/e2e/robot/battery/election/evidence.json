@@ -3226,12 +3226,12 @@
     "scope": "election.presentation",
     "field": "timezone",
     "value": "not-configured",
-    "layer": "service-behaviour",
+    "layer": "expected-refusal",
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/election_stack.robot",
-    "case": "A voting start saved without a zone falls back to the event's primary zone for a zone the event does not configure",
-    "rationale": "windmill save_schedule (services/election_dates.rs:480) picks the zone with sequent-core time_zones.rs:32-47 effective_time_zone at :527-531 (the election's zone if the event configures it, else the event's primary zone) and resolve_schedule (:143-150) turns the local time into the stored instant and zone. The case calls the manage_election_dates action (harvest routes/election_dates.rs:57, hasura actions.yaml:2436) with 2027-06-15T09:00 and no zone, for an event configuring Asia/Kolkata (primary) and Asia/Dubai, and asserts the returned scheduled_date and the stored scheduled event's cron_config instant and zone. Here Europe/Paris is not configured, so 03:30Z in Asia/Kolkata; the other two timezone cases are its counterparts."
+    "case": "Import refuses an election in a time zone its event does not offer",
+    "rationale": "An election with an explicit zone outside the configured list fails on import, before it can be scheduled. The event and election are rolled back (hasura/migrations/backend-db/1791000001000_event_timezone_validation/up.sql:243-249)."
   },
   {
     "scope": "election.presentation",

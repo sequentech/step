@@ -375,10 +375,15 @@ A voting start saved without a zone is read in the election's own time zone
     [Template]    A voting start saved without a zone for an election in time zone
     "Asia/Dubai"    2027-06-15T05:00:00Z    Asia/Dubai
 
-A voting start saved without a zone falls back to the event's primary zone for a zone the event does not configure
-    [Tags]    scope:election.presentation    field:timezone    value:not-configured    layer:service-behaviour
-    [Template]    A voting start saved without a zone for an election in time zone
-    "Europe/Paris"    2027-06-15T03:30:00Z    Asia/Kolkata
+Import refuses an election in a time zone its event does not offer
+    [Tags]    scope:election.presentation    field:timezone    value:not-configured    layer:expected-refusal
+    Given a synthetic election event with 1 eligible voters
+    And the event setting "presentation.timezones" is {"configured": ["Asia/Kolkata", "Asia/Dubai"], "primary": "Asia/Kolkata"}
+    And the election time zone is "Europe/Paris"
+    When importing the election event should be refused
+    Then the failed import task should name the step "Error inserting election"
+    And the import refusal should report "Post timezone Europe/Paris is not configured on its election event"
+    And no election from this case's import file should be stored
 
 A voting start saved without a zone falls back to the event's primary zone for an election without a zone
     [Tags]    scope:election.presentation    field:timezone    value:absent    layer:service-behaviour
