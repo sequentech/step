@@ -13,6 +13,7 @@
 #   --skip-build    reuse the binaries already in STEP_E2E_BIN_DIR
 #   --build-only    build the images and binaries, then stop without starting a stack
 #   --bootstrap-only prepare services and the administrator for another driver
+#   --no-service-logs leave diagnostics to the calling driver instead of copying raw Compose logs
 #   --suite         run Python journeys (default), the Robot election, or both
 #   -k PATTERN      run through the last matching journey, including prerequisites
 #
@@ -82,6 +83,7 @@ if $battery_suite; then
 fi
 keep=false images=true build=true build_only=false down_only=false bootstrap_only=false pattern=()
 suite=journeys
+service_logs=true
 while (($#)); do
     case "$1" in
         --keep) keep=true ;;
@@ -90,6 +92,7 @@ while (($#)); do
         --skip-build) build=false ;;
         --build-only) build_only=true ;;
         --bootstrap-only) bootstrap_only=true ;;
+        --no-service-logs) service_logs=false ;;
         --suite)
             case "${2:-}" in
                 journeys|robot|all) suite=$2; shift ;;
@@ -215,6 +218,7 @@ build_cache_overlay() {
 }
 
 collect_logs() {
+    $service_logs || return 0
     compose ps --all > "$OUTPUT/logs/services.txt" 2>&1 || true
     for service in "${SERVICES[@]}"; do
         compose logs --no-color --timestamps "$service" > "$OUTPUT/logs/$service.log" 2>&1 || true

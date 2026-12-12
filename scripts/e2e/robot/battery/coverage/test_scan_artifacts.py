@@ -42,6 +42,26 @@ class ScanTests(unittest.TestCase):
         found = self.found("output.xml", "<msg>key synthetic-api-key-value-0001</msg>")
         self.assertEqual(found, ["value of CLOUDFLARE_API_KEY"])
 
+    def test_the_signer_policy_and_its_source_links_are_public_references(self):
+        field = "electoral_log_signer_policy"
+        stem = field.removesuffix("_signer_policy")
+        name = "ELECTORAL_LOG_PG_PASSWORD"
+        self.secrets[stem] = name
+        refs = (
+            f"event.presentation.{field} services/{stem}_signers.rs:15 "
+            f"services/{stem}_board.rs routes/voter_{stem}.rs:1"
+        )
+        self.assertEqual(self.found("coverage.md", refs), [])
+        for extra in (stem, f"password={stem}", f"postgres://db:{stem}@host",
+                      f"{field}_extra", f"unrelated_{field}", f"{stem}_board.rs", f"{stem}_signers"):
+            with self.subTest(kind=extra.replace(stem, "stem")):
+                self.assertEqual(self.found("coverage.md", f"{refs} {extra}"), [f"value of {name}"])
+        # A different secret and a changed database password retain the full substring check.
+        self.secrets[stem] = "ANOTHER_PASSWORD"
+        self.assertEqual(self.found("coverage.md", refs), ["value of ANOTHER_PASSWORD"])
+        self.secrets = {field: name}
+        self.assertEqual(self.found("coverage.md", refs), [f"value of {name}"])
+
     def test_a_private_key_block_is_refused(self):
         found = self.found("coverage.md", "-----BEGIN EC PRIVATE KEY-----\nAAAA\n-----END EC PRIVATE KEY-----\n")
         self.assertEqual(found, ["private key"])

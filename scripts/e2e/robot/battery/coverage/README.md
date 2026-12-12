@@ -175,7 +175,11 @@ all four cells. Pairs only in open rules and infeasible pairs are never counted 
 workspaces, Bash 3.2 syntax, battery example formatting, temporary files, and libraries that reach the
 stack only from stack or browser suites. `scan_artifacts.py` refuses to publish results that hold
 configured credentials, token shapes, private keys, auditable-ballot openings or encryption
-randomness.
+randomness. The battery records service names, state, health and exit codes. It tells the backend
+launcher to omit raw startup logs, which can contain credentials. The dry run scans the generated
+coverage report before CI builds the images.
+OVCS uses its local database name in the signer policy field and three source links. The
+scanner recognizes those exact references and still refuses the bare credential.
 
 Failure messages mask tokens and the values of environment variables whose names mark them as
 credentials (`journeys/diagnostics.py`); `scan_artifacts.py` remains the guard for every report CI

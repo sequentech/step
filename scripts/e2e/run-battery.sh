@@ -173,8 +173,11 @@ if $dry_only; then
     install_robot "$libraries"
     status=0
     dry_lanes "$libraries" || status=1
+    dry_report="${STEP_E2E_OUTPUT_DIR:-$ROOT/.cache/backend-e2e/battery-dry-run}/coverage"
     PYTHONPATH="$libraries" python3 "$battery/coverage/coverage.py" --report-only \
-        --report-dir "${STEP_E2E_OUTPUT_DIR:-$ROOT/.cache/backend-e2e/battery-dry-run}/coverage" || status=1
+        --report-dir "$dry_report" || status=1
+    # Catch report collisions before building or starting any of the stacks.
+    python3 "$battery/coverage/scan_artifacts.py" "$dry_report" || status=1
     exit "$status"
 fi
 
@@ -539,7 +542,10 @@ if $stack_lanes; then
     pulled=(${lines[@]+"${lines[@]}"})
     if ((${#pulled[@]})); then pulling --quiet "${pulled[@]}"; fi
     # Services, native trustees and B4, bootstrapped; run.sh claims the project with this token.
-    STEP_E2E_RUN_TOKEN=$RUN_TOKEN DOCKER=$DOCKER scripts/e2e/run.sh --keep --bootstrap-only --skip-images --skip-build
+    # Raw startup logs can contain service credentials. finish records only the service
+    # name, state, health and exit code and scans the complete results directory.
+    STEP_E2E_RUN_TOKEN=$RUN_TOKEN DOCKER=$DOCKER scripts/e2e/run.sh \
+        --keep --bootstrap-only --no-service-logs --skip-images --skip-build
     if selected browser; then
         compose up --detach --wait --wait-timeout 600 --no-build "${portals[@]}"
         driver_python=$(compose run --rm --no-deps -T --entrypoint python3 driver -c \

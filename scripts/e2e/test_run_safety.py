@@ -529,6 +529,7 @@ class RunSafety(unittest.TestCase):
             result = self.run_script("--skip-images", "--skip-build")
             self.assertEqual(result.returncode, 0, result.stderr)
         starts, stops = self.compose_calls("up"), self.compose_calls("down")
+        self.assertTrue(self.compose_calls("logs"))
         self.assertEqual(len(starts), 2)
         self.assertEqual(len(stops), 2)
         projects = [args[args.index("--project-name") + 1] for args in starts]
@@ -948,6 +949,10 @@ class BatteryRunSafety(unittest.TestCase):
         bootstraps = [a for a in self.compose("run") if a[-1] == "bootstrap"]
         self.assertEqual(len(bootstraps), 1)
         self.assertEqual(self.robot_lanes(), ["core", "stack"])
+        # A nested bootstrap must not put raw Compose output into Robot reports.
+        self.assertEqual(self.compose("logs"), [])
+        self.assertTrue(any("--format" in args and "{{.Service}}" in " ".join(args)
+                            for args in self.compose("ps")))
         calls = [c["args"] for c in self.calls()]
         self.assertLess(calls.index(bootstraps[0]), calls.index(self.compose("run")[-1]))
         self.assertEqual(len(self.compose("down")), 1)
@@ -1114,6 +1119,7 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertIn("-m robot --dryrun", logged)
         self.assertIn("check_harness.py", logged)
         self.assertIn("coverage.py --report-only", logged)
+        self.assertIn("scan_artifacts.py", logged)
 
     def dry_runs(self):
         return [line.split() for line in self.python_log.read_text().splitlines()

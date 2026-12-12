@@ -16,6 +16,8 @@ and shorter ones such as the admin test password, are ordinary words in reports
 and are refused where credentials go: after a password, secret or token key or
 flag, in a Keycloak credential, in URL user information (also percent-encoded) or
 curl's -u, and in an Authorization header, also inside escaped JSON.
+A longer public field name or Rust path containing the development database
+name is distinguished from a bare credential of the same name.
 """
 
 import base64
@@ -145,6 +147,24 @@ def positioned(text, secrets):
     return names
 
 
+# OVCS uses the development database name as its local password too. The field
+# and paths below appear in the reviewed coverage index and Robot documentation.
+# Do not whitelist the database name, or exempt other credentials in those strings.
+SIGNER_POLICY = "electoral_log_signer_policy"
+PUBLIC_LOG_REFERENCES = re.compile(
+    rf"(?<![\w-])(?:{SIGNER_POLICY}|services/electoral_log_(?:board|signers)\.rs|"
+    r"routes/voter_electoral_log\.rs)(?![\w-])"
+)
+
+
+def contains_secret(text, value, name):
+    if value not in text:
+        return False
+    if name == "ELECTORAL_LOG_PG_PASSWORD" and value == SIGNER_POLICY.removesuffix("_signer_policy"):
+        return value in PUBLIC_LOG_REFERENCES.sub(" ", text)
+    return True
+
+
 def findings(directory, secrets, services=frozenset()):
     anywhere, everywhere_positioned = split_secrets(secrets, services)
     for path in sorted(Path(directory).rglob("*")):
@@ -160,7 +180,7 @@ def findings(directory, secrets, services=frozenset()):
         if RANDOMNESS.search(text):
             yield path, "ballot encryption randomness"
         values_text = checked_text(path, text)
-        found = {name for value, name in anywhere.items() if value in values_text}
+        found = {name for value, name in anywhere.items() if contains_secret(values_text, value, name)}
         for name in sorted(found):
             yield path, f"value of {name}"
         for name in sorted(positioned(text, everywhere_positioned) - found):
