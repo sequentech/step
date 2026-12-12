@@ -19,7 +19,11 @@ use electoral_log::adapters::privacy::{
 use uuid::Uuid;
 
 /// The crate that computes Tracking IDs depends on this one; a stand-in is enough here.
-fn stand_in_tracking_id(_ballot_hash: &str, _voter_signing_pk: &str) -> Option<String> {
+fn stand_in_tracking_id(
+    _ballot_hash: &str,
+    _voter_signing_pk: &str,
+    _stored: Option<&[u8]>,
+) -> Option<String> {
     Some("AAAA-0001-BBBB-CCCC".into())
 }
 
@@ -90,6 +94,9 @@ async fn privacy_storage_keeps_identity_private_and_cast_effects_atomic() -> Res
         voter_signing_pk: "test-public-key",
         voter_ballot_signature: "test-voter-signature",
             vitrine: None,
+            tracking: None,
+            max_received: None,
+            tracking_required: false,
         };
     let now = Utc::now();
     let mut attempts = 0;

@@ -35,6 +35,8 @@ pub struct BallotStage {
     pub stage: String,
     /// POSIX seconds, as the entry holds them.
     pub accepted_at: i64,
+    /// The ballot's stored Tracking ID v3 and its proof; `None` before v3.
+    pub tracking: Option<super::ballot_box_received::StoredTracking>,
 }
 
 /// A stored ballot with its content.
@@ -205,21 +207,30 @@ impl PostgresStore {
             .client()
             .await?
             .query(
-                "SELECT b.election_id::text, b.ballot_id, b.content, st.stage,
-                        floor(extract(epoch FROM b.accepted_at))::bigint
-                   FROM ballot_box_ballot b, (VALUES ('cast'), ('received')) AS st(stage)
+                &format!(
+                    "SELECT b.election_id::text, b.ballot_id, b.content, st.stage,
+                        floor(extract(epoch FROM b.accepted_at))::bigint, {ballot_tracking}
+                   FROM ballot_box_ballot b
+                   CROSS JOIN (VALUES ('cast'), ('received')) AS st(stage)
+                   LEFT JOIN LATERAL (
+                        SELECT * FROM ballot_box_received r
+                         WHERE r.election_event_id = b.election_event_id
+                           AND r.ballot_hash = b.ballot_id LIMIT 1) rr ON true
                   WHERE b.election_event_id = $1::text::uuid AND b.voter_id = $2
-                    AND (st.stage = 'cast' OR NOT EXISTS (
-                         SELECT 1 FROM ballot_box_received r
-                          WHERE r.election_event_id = b.election_event_id
-                            AND r.ballot_hash = b.ballot_id))
+                    AND (st.stage = 'cast' OR rr.id IS NULL)
                  UNION ALL
                  SELECT r.election_id::text, r.ballot_hash, r.content, st.stage,
-                        floor(extract(epoch FROM CASE st.stage WHEN 'received' THEN r.received_at
-                                                  ELSE r.audited_at END))::bigint
+                        CASE st.stage
+                            WHEN 'received' THEN COALESCE(r.tracked_at,
+                                floor(extract(epoch FROM r.received_at))::bigint)
+                            ELSE floor(extract(epoch FROM r.audited_at))::bigint END,
+                        {received_tracking}
                    FROM ballot_box_received r, (VALUES ('received'), ('audited')) AS st(stage)
                   WHERE r.election_event_id = $1::text::uuid AND r.voter_id = $2
                     AND (st.stage = 'received' OR (r.status = 'audited' AND r.audited_at IS NOT NULL))",
+                    ballot_tracking = "CASE WHEN rr.tracking_id IS NULL THEN b.suite ELSE rr.suite END, CASE WHEN rr.tracking_id IS NULL THEN b.tracking_id ELSE rr.tracking_id END, CASE WHEN rr.tracking_id IS NULL THEN b.vrf_commit ELSE rr.vrf_commit END, CASE WHEN rr.tracking_id IS NULL THEN b.head_size ELSE rr.head_size END, CASE WHEN rr.tracking_id IS NULL THEN b.head_root ELSE rr.head_root END, CASE WHEN rr.tracking_id IS NULL THEN b.head_time ELSE rr.head_time END, CASE WHEN rr.tracking_id IS NULL THEN b.head_sig ELSE rr.head_sig END, CASE WHEN rr.tracking_id IS NULL THEN b.vrf_proof ELSE rr.vrf_proof END, CASE WHEN rr.tracking_id IS NULL THEN b.head_log_sig ELSE rr.head_log_sig END",
+                    received_tracking = "r.suite, r.tracking_id, r.vrf_commit, r.head_size, r.head_root, r.head_time, r.head_sig, r.vrf_proof, r.head_log_sig",
+                ),
                 &[&election_event_id, &voter_id],
             )
             .await
@@ -232,6 +243,7 @@ impl PostgresStore {
                     content: row.try_get(2)?,
                     stage: row.try_get(3)?,
                     accepted_at: row.try_get(4)?,
+                    tracking: super::ballot_box_received::stored_tracking(row, 5)?,
                 })
             })
             .collect()

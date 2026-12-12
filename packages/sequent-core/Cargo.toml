@@ -49,8 +49,10 @@ sha256 = { version = "1.6", optional = true }
 
 # Tracking ID v3: the ballot box's VRF (BLS12-381 min-pk unique signature).
 # Pure Rust, builds for wasm32. sha2 0.9 is what its ExpandMsgXmd takes.
-bls12_381 = { version = "0.8", default-features = false, features = ["groups", "pairings", "alloc", "experimental"] }
+bls12_381 = { version = "0.8", default-features = false, features = ["groups", "pairings", "alloc", "experimental", "zeroize"] }
 sha2_09 = { package = "sha2", version = "0.9", default-features = false }
+# The VRF secret key is wiped when dropped.
+zeroize = { version = "1", default-features = false }
 
 # time
 chrono = { version = "0.4", features = ["serde"] }

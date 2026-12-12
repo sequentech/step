@@ -189,18 +189,23 @@ fn casts_in_transparent_events_carry_their_entry() {
     let log = VitrineTarget::Log {
         log_id: 7,
         sidecar_name: "tenant/event/ballots".into(),
+        origin: "example.org/ballots".into(),
+        log_vkey: "example.org/ballots+00000000+AQ==".into(),
+        log_time_vkey: "example.org/ballots+00000000+BA==".into(),
+        quiet_start: None,
     };
     assert_eq!(
-        log.queue(1_793_520_123, Some([5; 32])),
+        log.queue(1_793_520_123, Some([5; 32]), None),
         Some(VitrineQueue {
             log_id: 7,
             accepted_at: 1_793_520_123,
             tracking_id: [5; 32],
+            received: None,
         })
     );
-    assert_eq!(log.queue(1, None), None);
-    assert_eq!(VitrineTarget::Off.queue(1, Some([5; 32])), None);
-    assert_eq!(VitrineTarget::NoLog.queue(1, Some([5; 32])), None);
+    assert_eq!(log.queue(1, None, None), None);
+    assert_eq!(VitrineTarget::Off.queue(1, Some([5; 32]), None), None);
+    assert_eq!(VitrineTarget::NoLog.queue(1, Some([5; 32]), None), None);
     let entry = VitrineEntry {
         entry: vec![1, 2, 3],
         leaf_hash: [9; 32],

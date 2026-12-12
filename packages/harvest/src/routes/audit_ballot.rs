@@ -77,7 +77,7 @@ pub async fn audit_ballot(
         windmill::services::electoral_log_board::get_event_store(event_id)
             .await
             .map_err(unavailable)?;
-    let (outcome, vitrine, publication) =
+    let (outcome, vitrine) =
         windmill::services::receive_ballot::audit_ballot_for_voter(
             &store,
             &mut tx,
@@ -96,7 +96,6 @@ pub async fn audit_ballot(
                 audit: AuditBallotOutput {
                     ballot_id: input.ballot_id,
                     status: AuditBallotStatus::Audited,
-                    publication,
                 },
                 vitrine,
             }))

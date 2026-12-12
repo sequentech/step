@@ -11,7 +11,7 @@ use super::ballot_box_received::ReceivedStatus;
 use super::ballot_box_seal::is_ballot_box_sealed;
 use super::postgres::PostgresStore;
 use super::privacy::ForensicNetworkRecord;
-use crate::vitrine::{leaf_hash, ElectionEntry, Hash, Stage};
+use crate::vitrine::{leaf_hash, ElectionEntryV2, Hash, ReceivedProof, Stage};
 use anyhow::{ensure, Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Object;
@@ -61,7 +61,7 @@ pub struct AcceptBallot<'a> {
     pub vitrine: Option<VitrineQueue>,
 }
 
-/// Where an accepted ballot's `vitrine/election/ballots/v1` entry goes: the queue
+/// Where an accepted ballot's `vitrine/election/ballots/v2` entry goes: the queue
 /// partition of the event's `ballots` log, in the event's database.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VitrineQueue {
@@ -70,10 +70,13 @@ pub struct VitrineQueue {
     /// When the ballot is accepted, in POSIX seconds truncated to the profile's
     /// granularity. The ballot row and the entry both hold it.
     pub accepted_at: i64,
-    /// The ballot's Tracking ID digest: the `ballot_id` of every entry the
-    /// ballot gets. The caller computes it from the ballot hash and the
-    /// voter's key, as the voter's client did before sending the ballot.
+    /// The ballot's Tracking ID (v3): the `ballot_id` of every entry the
+    /// ballot gets, `H("vitrine/ballot-id/v3" || c || r)`.
     pub tracking_id: Hash,
+    /// The `received` entry's tail: the device's commitment, head0 and the
+    /// ballot box's VRF proof. Needed when the `received` stage is logged
+    /// (receiving a ballot, or casting with no receipt); `None` otherwise.
+    pub received: Option<ReceivedProof>,
 }
 
 /// The stages a vote that is not a received ballot logs together: with no
@@ -326,7 +329,8 @@ fn accepted_outcome(
     }
 }
 
-/// The `vitrine/election/ballots/v1` entry of one stage of a ballot.
+/// The `vitrine/election/ballots/v2` entry of one stage of a ballot: a
+/// `received` entry carries the queue's VRF tail, the others none.
 pub(crate) fn election_entry(
     election_event_id: &str,
     election_id: &str,
@@ -334,12 +338,21 @@ pub(crate) fn election_entry(
     queue: &VitrineQueue,
     accepted_at: i64,
 ) -> Result<Vec<u8>> {
-    ElectionEntry {
+    let received = match stage {
+        Stage::Received => Some(
+            queue
+                .received
+                .context("a received entry needs the ballot box's VRF proof")?,
+        ),
+        _ => None,
+    };
+    ElectionEntryV2 {
         event_id: canonical_uuid(election_event_id)?,
         election_id: canonical_uuid(election_id)?,
         stage,
         ballot_id: queue.tracking_id,
         accepted_at: u64::try_from(accepted_at).context("accepted_at is before 1970")?,
+        received,
     }
     .encode()
 }
@@ -434,8 +447,43 @@ async fn query_and_queue(
     }
     let mut transaction = client.transaction().await?;
     let row = transaction.query_opt(statement, parameters).await?;
-    let vitrine = match row {
-        Some(_) => queue_vitrine_entry(&mut transaction, ballot, stages).await,
+    let vitrine = match &row {
+        Some(row) => {
+            // A vote with no receipt logs its `received` entry now: its Tracking
+            // ID is kept on the ballot, as a received ballot keeps its own.
+            if let Some((queue, proof)) = ballot
+                .vitrine
+                .filter(|_| stages.contains(&Stage::Received))
+                .and_then(|queue| Some((queue, queue.received?)))
+            {
+                let seq: i64 = row.get(0);
+                let suite = i16::try_from(proof.suite).unwrap_or(i16::MAX);
+                let head_size = i64::try_from(proof.head.size).unwrap_or(i64::MAX);
+                let head_time = i64::try_from(proof.head.time).unwrap_or(i64::MAX);
+                transaction
+                    .execute(
+                        "UPDATE ballot_box_ballot SET suite = $3, tracking_id = $4, \
+                             vrf_commit = $5, head_size = $6, head_root = $7, head_time = $8, \
+                             head_sig = $9, vrf_proof = $10, head_log_sig = $11 \
+                         WHERE election_event_id = $1::text::uuid AND seq = $2",
+                        &[
+                            &ballot.election_event_id,
+                            &seq,
+                            &suite,
+                            &queue.tracking_id.as_slice(),
+                            &proof.commit.as_slice(),
+                            &head_size,
+                            &proof.head.root.as_slice(),
+                            &head_time,
+                            &proof.head.sig.as_slice(),
+                            &proof.vrf_proof.as_slice(),
+                            &proof.head.log_sig.as_slice(),
+                        ],
+                    )
+                    .await?;
+            }
+            queue_vitrine_entry(&mut transaction, ballot, stages).await
+        }
         None => None,
     };
     transaction.commit().await?;

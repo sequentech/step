@@ -453,6 +453,9 @@ pub struct HeadZero {
     pub time: u64,
     /// The Ed25519 log-time cosignature of `cosignature/v1`.
     pub sig: [u8; 64],
+    /// The log key's Ed25519 signature over the checkpoint body
+    /// `<origin>\n<size>\n<base64 root>\n`.
+    pub log_sig: [u8; 64],
 }
 
 /// A Tracking ID v3 and what it follows from: the device's commitment `c`,
@@ -484,6 +487,8 @@ pub struct BallotTrackingV3 {
     pub head_time: String,
     /// Standard base64 of the 64-byte cosignature.
     pub head_sig: String,
+    /// Standard base64 of the log's own 64-byte signature over head0.
+    pub head_log_sig: String,
     /// Hex of the 96-byte proof.
     pub vrf_proof: String,
     /// 8, or 12 once the log holds 2^20 entries.
@@ -568,6 +573,7 @@ impl TrackingV3 {
             head_root: hex::encode(self.head.root),
             head_time: self.head.time.to_string(),
             head_sig: STANDARD.encode(self.head.sig),
+            head_log_sig: STANDARD.encode(self.head.log_sig),
             vrf_proof: hex::encode(self.proof),
             short_len: crate::vrf::short_len(self.head.size) as u8,
         }
@@ -811,6 +817,7 @@ pub fn sign_cast_statement_with_kept_key(
 mod v3_tests {
     use super::*;
     use crate::vrf::VrfSecretKey;
+    use base64::Engine as _;
 
     // spike/vectors-v43.json
     fn head() -> HeadZero {
@@ -824,6 +831,7 @@ mod v3_tests {
             .unwrap(),
             time: 1793001700,
             sig: hex::decode("1e41cba010d81d9b0b9134d778e6fdcc74256b42d9535f3988c87d80d42b37e03f261f613ebbbfce611628cc9fd6f1ba3d69ae0a669362ef470566196a6fc60d").unwrap().try_into().unwrap(),
+            log_sig: hex::decode("71004a90daac5d0b586f4689931bd68cf189968f4c5adb14dd93bc316678f74af4f660a60a9edd54067bfa13c8672e27139f96bd291121a0574e33a621879101").unwrap().try_into().unwrap(),
         }
     }
 
@@ -863,6 +871,14 @@ mod v3_tests {
         assert_eq!(answer.head_size, "1234");
         assert_eq!(answer.head_time, "1793001700");
         assert_eq!(answer.short_len, 8);
+        assert_eq!(
+            hex::encode(
+                base64::engine::general_purpose::STANDARD
+                    .decode(&answer.head_log_sig)
+                    .unwrap()
+            ),
+            "71004a90daac5d0b586f4689931bd68cf189968f4c5adb14dd93bc316678f74af4f660a60a9edd54067bfa13c8672e27139f96bd291121a0574e33a621879101"
+        );
         let pk = hex::decode("8e036c05bb770e07af2b57c4a65958430027939094b332574208c430750a5609554e4adb683f771581da15204e0b966d").unwrap().try_into().unwrap();
         assert!(t.verify(&pk));
         let mut forged = t;

@@ -166,12 +166,51 @@ CREATE TABLE IF NOT EXISTS ballot_box_received (
 ) PARTITION BY LIST (election_event_id);
 -- When the voter audited the ballot instead of casting it: the time of its `audited` entry.
 ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS audited_at TIMESTAMPTZ;
--- What the voter's portal published once the ballot was audited: the ballot with the
--- plaintext and randomness of its ciphertexts, checked against the stored ballot, and
--- the ballot's Tracking ID, by which anyone may read it. Only an audited ballot has
--- them; once set, they never change.
-ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS audited_content TEXT;
-ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS audited_tracking_id TEXT;
+-- v43: audited ballots are no longer published (the voter's second device opens one
+-- with its audit seed), so the published content and its Tracking ID go.
+DROP INDEX IF EXISTS ballot_box_received_published;
+ALTER TABLE ballot_box_received DROP COLUMN IF EXISTS audited_content;
+ALTER TABLE ballot_box_received DROP COLUMN IF EXISTS audited_tracking_id;
+-- Tracking ID v3: the ID, the device's commitment c, head0 (the `ballots` checkpoint
+-- the device committed to, with its log-time cosignature) and the ballot box's VRF
+-- proof over c. A retry answers with these, never new ones. Null on rows from before v3.
+ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS suite SMALLINT;
+ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS tracking_id BYTEA
+    CHECK (octet_length(tracking_id) = 32);
+ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS vrf_commit BYTEA
+    CHECK (octet_length(vrf_commit) = 32);
+ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS head_size BIGINT CHECK (head_size >= 0);
+ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS head_root BYTEA
+    CHECK (octet_length(head_root) = 32);
+ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS head_time BIGINT CHECK (head_time >= 0);
+ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS head_sig BYTEA
+    CHECK (octet_length(head_sig) = 64);
+ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS vrf_proof BYTEA
+    CHECK (octet_length(vrf_proof) = 96);
+ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS head_log_sig BYTEA
+    CHECK (octet_length(head_log_sig) = 64);
+-- A row stored without its Tracking ID v3 gets it on the voter's retry: its `received`
+-- entry is logged then, at this POSIX time, and not at received_at (which its receipt
+-- signs). Null: the entry's accepted_at is received_at.
+ALTER TABLE ballot_box_received ADD COLUMN IF NOT EXISTS tracked_at BIGINT
+    CHECK (tracked_at >= 0);
+-- The same for a vote cast with no receipt (its `received` entry is logged with the
+-- cast); a cast received ballot keeps them on its received row.
+ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS suite SMALLINT;
+ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS tracking_id BYTEA
+    CHECK (octet_length(tracking_id) = 32);
+ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS vrf_commit BYTEA
+    CHECK (octet_length(vrf_commit) = 32);
+ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS head_size BIGINT CHECK (head_size >= 0);
+ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS head_root BYTEA
+    CHECK (octet_length(head_root) = 32);
+ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS head_time BIGINT CHECK (head_time >= 0);
+ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS head_sig BYTEA
+    CHECK (octet_length(head_sig) = 64);
+ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS vrf_proof BYTEA
+    CHECK (octet_length(vrf_proof) = 96);
+ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS head_log_sig BYTEA
+    CHECK (octet_length(head_log_sig) = 64);
 -- Seals of ballot boxes, the ballots of one election's area. A box with a seal, sealed
 -- or failed, takes no more writes. A seal is stored with its record on the event's board
 -- in one transaction, and never changes.
@@ -441,9 +480,12 @@ CREATE INDEX IF NOT EXISTS ballot_box_received_log_pseudonym
     ON ballot_box_received (election_event_id, area_id, voter_id text_pattern_ops);
 CREATE INDEX IF NOT EXISTS ballot_box_received_hash
     ON ballot_box_received (election_event_id, ballot_hash);
-CREATE INDEX IF NOT EXISTS ballot_box_received_published
-    ON ballot_box_received (election_event_id, election_id, audited_tracking_id)
-    WHERE audited_content IS NOT NULL;
+-- A Tracking ID names one ballot in its election event; the tokenless locator finds
+-- audited ballots by a range of it (the start of the ID the voter typed).
+CREATE UNIQUE INDEX IF NOT EXISTS ballot_box_received_tracking
+    ON ballot_box_received (election_event_id, tracking_id);
+CREATE INDEX IF NOT EXISTS ballot_box_ballot_tracking
+    ON ballot_box_ballot (election_event_id, tracking_id) WHERE tracking_id IS NOT NULL;
 
 CREATE OR REPLACE FUNCTION sequent_backend.immutable_ballot_identity() RETURNS trigger
 LANGUAGE plpgsql AS $$

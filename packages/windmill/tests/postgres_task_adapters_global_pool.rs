@@ -721,6 +721,7 @@ fn the_ballot_box_receives_no_ballot_for_an_area_it_does_not_know() {
                 ballot_id: "0abc12".to_string(),
                 election_id: Uuid::parse_str(&ids.id(3)).unwrap(),
                 content: "{}".to_string(),
+                head0: None,
             },
             &ids.id(1),
             "voter",

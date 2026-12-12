@@ -124,9 +124,19 @@ fn hash_to_g2(message: &[u8]) -> G2Projective {
     <G2Projective as HashToCurve<ExpandMsgXmd<Sha256>>>::hash_to_curve(message, VRF_DST)
 }
 
-/// A VRF secret key: a scalar written as 32 big-endian bytes.
+/// A VRF secret key: a scalar written as 32 big-endian bytes. Wiped from
+/// memory when dropped.
 #[derive(Clone)]
 pub struct VrfSecretKey(Scalar);
+
+impl Drop for VrfSecretKey {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        self.0.zeroize();
+    }
+}
+
+impl zeroize::ZeroizeOnDrop for VrfSecretKey {}
 
 impl std::fmt::Debug for VrfSecretKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -138,9 +148,11 @@ impl VrfSecretKey {
     /// Reads 32 big-endian bytes; refuses zero and values not below the
     /// group order.
     pub fn from_bytes(bytes: &[u8; SECRET_KEY_BYTES]) -> Result<Self, VrfError> {
+        use zeroize::Zeroize;
         let mut le = *bytes;
         le.reverse();
         let scalar: Option<Scalar> = Scalar::from_bytes(&le).into();
+        le.zeroize();
         let scalar = scalar.ok_or_else(|| malformed("secret key out of range"))?;
         if scalar == Scalar::zero() {
             return Err(malformed("zero secret key"));
@@ -149,11 +161,19 @@ impl VrfSecretKey {
     }
 
     pub fn from_hex(text: &str) -> Result<Self, VrfError> {
-        let bytes: [u8; SECRET_KEY_BYTES] = hex::decode(text.trim())
-            .map_err(|_| malformed("secret key is not hex"))?
-            .try_into()
-            .map_err(|_| malformed("a secret key has 32 bytes"))?;
-        Self::from_bytes(&bytes)
+        use zeroize::Zeroize;
+        let mut decoded =
+            hex::decode(text.trim()).map_err(|_| malformed("secret key is not hex"))?;
+        let mut bytes = [0u8; SECRET_KEY_BYTES];
+        let key = if decoded.len() == SECRET_KEY_BYTES {
+            bytes.copy_from_slice(&decoded);
+            Self::from_bytes(&bytes)
+        } else {
+            Err(malformed("a secret key has 32 bytes"))
+        };
+        decoded.zeroize();
+        bytes.zeroize();
+        key
     }
 
     /// A fresh key from 64 uniformly random bytes reduced modulo the order.
@@ -169,7 +189,9 @@ impl VrfSecretKey {
         use rand::RngCore;
         let mut wide = [0u8; 64];
         rand::rngs::OsRng.fill_bytes(&mut wide);
-        Self::from_wide(&wide)
+        let key = Self::from_wide(&wide);
+        zeroize::Zeroize::zeroize(&mut wide);
+        key
     }
 
     pub fn to_bytes(&self) -> [u8; SECRET_KEY_BYTES] {

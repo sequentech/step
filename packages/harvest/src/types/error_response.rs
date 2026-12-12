@@ -72,6 +72,14 @@ pub enum ErrorCode {
     VitrineUnavailable,
     InvalidVitrineForward,
     VitrineForwardRefused,
+    /// The voter has the election's `max_received_ballots` ballots received
+    /// (receive_ballot).
+    #[strum(serialize = "too-many-received")]
+    TooManyReceived,
+    /// The ballot box couldn't give the ballot its Tracking ID v3 now and
+    /// stored nothing (receive_ballot, insert_cast_vote): send it again.
+    #[strum(serialize = "tracking-unavailable")]
+    TrackingUnavailable,
     // Add any other needed error codes
 }
 

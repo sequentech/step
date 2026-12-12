@@ -830,6 +830,7 @@ type Mutation {
         election_id: uuid!
         ballot_id: String!
         content: String!
+        head0: String
     ): ReceiveBallotOutput
 }
 
@@ -1568,6 +1569,7 @@ type LocateBallotOutput {
     status: String!
     ballot_id: String
     content: String
+    public_part: jsonb
     cast_at: String
     checks_available_until: String
     matches: [String!]
@@ -1820,7 +1822,21 @@ type ReceiveBallotOutput {
     key_id: String!
     received_signature: String!
     ballot_id: String!
+    tracking: BallotTrackingV3
     vitrine: VitrineCast
+}
+
+type BallotTrackingV3 {
+    suite: Int!
+    tracking_id: String!
+    commit: String!
+    head_size: String!
+    head_root: String!
+    head_time: String!
+    head_sig: String!
+    head_log_sig: String!
+    vrf_proof: String!
+    short_len: Int!
 }
 
 type CastBallotOutput {
@@ -3410,13 +3426,11 @@ type Mutation {
     audit_ballot(
         election_id: uuid!
         ballot_id: String!
-        auditable_ballot: String
     ): AuditBallotOutput!
 }
 
 type AuditBallotOutput {
     ballot_id: String!
     status: String!
-    publication: String
     vitrine: VitrineCast
 }

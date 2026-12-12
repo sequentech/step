@@ -280,6 +280,15 @@ impl SidecarClient {
         serde_json::from_str(&body).map_err(|e| SidecarError::BadResponse(e.to_string()))
     }
 
+    /// `GET <log>/checkpoint`: the log's latest checkpoint note, with its
+    /// log-time cosignature; in a quiet period, the frozen one.
+    pub async fn checkpoint(&self, name: &str) -> Result<String, SidecarError> {
+        let (_, body) = self
+            .expect(self.http.get(self.url(&format!("{name}/checkpoint"))), &[200])
+            .await?;
+        Ok(body)
+    }
+
     pub async fn put_policy(
         &self,
         name: &str,

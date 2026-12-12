@@ -103,6 +103,11 @@ fn seal(draft: &str, authority: &str) -> String {
 }
 
 /// Calls `attempt` until it gives a value, for up to `RECEIPT_TIMEOUT`.
+/// spike/vectors-v43.json's VRF key: the drafted policy's `vrf` line and the
+/// key the ballot box proves with.
+const VRF_SECRET_KEY: &str = "0643cee9d93b438a2882ec6b92d602fb6477319a5b9ce83bde6db68511dc0246";
+const VRF_PUBLIC_KEY: &str = "jgNsBbt3DgevK1fEpllYQwAnk5CUszJXQgjEMHUKVglVTkrbaD93FYHaFSBOC5Zt";
+
 async fn eventually<T, F, Fut>(what: &str, mut attempt: F) -> Result<T>
 where
     F: FnMut() -> Fut,
@@ -194,6 +199,7 @@ async fn a_public_event_logs_its_ballots_and_statements_on_the_sidecar() -> Resu
             blinded_vkey: None,
             url: created.url.clone(),
             path: path.clone(),
+            vrf_key: (name == LogName::Ballots).then(|| VRF_PUBLIC_KEY.to_string()),
         }
     };
     let ballots_log = logs[&LogName::Ballots].0.clone();
@@ -257,6 +263,46 @@ async fn a_public_event_logs_its_ballots_and_statements_on_the_sidecar() -> Resu
     store.initialize().await?;
     store.create_ballot_box(&event).await?;
     let ballot_id = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
+    // Its Tracking ID v3, against the ballots log's latest checkpoint, proved
+    // with the policy's VRF key.
+    let (ballots_origin, ballots_vkey, ballots_time_vkey) = {
+        let (_, origin, created) = &logs[&LogName::Ballots];
+        (
+            origin.clone(),
+            electoral_log::vitrine::Vkey::parse(&created.vkey)?,
+            electoral_log::vitrine::Vkey::parse(&created.log_time_vkey)?,
+        )
+    };
+    let head = eventually("a checkpoint of the ballots log", || async {
+        Ok(sidecar
+            .checkpoint(&ballots_log)
+            .await
+            .ok()
+            .and_then(|note| {
+                electoral_log::vitrine::parse_head0(
+                    &note,
+                    &ballots_origin,
+                    &ballots_vkey,
+                    &ballots_time_vkey,
+                )
+                .ok()
+            }))
+    })
+    .await?;
+    let tracking = sequent_core::ballot_receipt::tracking_v3(
+        &sequent_core::vrf::VrfSecretKey::from_hex(VRF_SECRET_KEY)?,
+        &event,
+        &election,
+        &ballot_id,
+        None,
+        &sequent_core::ballot_receipt::HeadZero {
+            size: head.size,
+            root: head.root,
+            time: head.time,
+            sig: head.sig,
+            log_sig: head.log_sig,
+        },
+    )?;
     let accepted = store
         .accept_ballot(&AcceptBallot {
             election_event_id: &event,
@@ -278,9 +324,13 @@ async fn a_public_event_logs_its_ballots_and_statements_on_the_sidecar() -> Resu
             vitrine: Some(VitrineQueue {
                 log_id: logs[&LogName::Ballots].2.id,
                 accepted_at: now,
-                tracking_id: sequent_core::ballot_receipt::tracking_id_digest(
-                    &ballot_id, None,
-                )?,
+                tracking_id: tracking.id,
+                received: Some(electoral_log::vitrine::ReceivedProof {
+                    suite: u64::from(tracking.suite),
+                    commit: tracking.commit,
+                    head,
+                    vrf_proof: tracking.proof,
+                }),
             }),
         })
         .await?;
@@ -501,6 +551,7 @@ async fn a_private_event_provisions_both_blinded_keys_and_exposes_authenticated_
                 blinded_vkey: Some(blinded),
                 url: created.url,
                 path,
+                vrf_key: (name == LogName::Ballots).then(|| VRF_PUBLIC_KEY.to_string()),
             },
         );
     }

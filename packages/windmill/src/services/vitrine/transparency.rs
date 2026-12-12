@@ -30,7 +30,7 @@ use crate::types::vitrine::TransparencyOutput;
 use anyhow::{anyhow, Context};
 use deadpool_postgres::{Client as DbClient, Transaction};
 use electoral_log::adapters::postgres::{PostgresConnection, VITRINE_QUEUE_ROLE_ENV};
-use electoral_log::vitrine::{ELECTION_TAG, EVENTS_TAG};
+use electoral_log::vitrine::{ELECTION_TAG_V2, EVENTS_TAG};
 use sequent_core::ballot::{
     TransparencyMode, VitrineLogPresentation, VitrineLogsPresentation, VitrinePresentation,
 };
@@ -171,6 +171,7 @@ async fn draft_policy(
             blinded_vkey: None,
             url: l.url.clone(),
             path: l.sidecar_name.clone(),
+            vrf_key: None,
         })
     };
     let (Some(mut ballots), Some(mut events)) =
@@ -181,6 +182,9 @@ async fn draft_policy(
     if !mode.is_enabled() {
         return Ok(None);
     }
+    ballots.vrf_key = Some(
+        crate::services::ballot_box_key::vrf_key_for_publication(tx, event).await?,
+    );
     let elections = get_elections(tx, &event.tenant_id, &event.id).await?;
     if elections.is_empty() {
         return Ok(None);
@@ -373,7 +377,7 @@ pub fn log_request<'a>(
 ) -> anyhow::Result<CreateLog<'a>> {
     let (profile, submission, app_role) = match name {
         LogName::Ballots => (
-            ELECTION_TAG,
+            ELECTION_TAG_V2,
             Submission::Queue,
             Some(queue_role.ok_or_else(|| anyhow!("{VITRINE_QUEUE_ROLE_ENV} isn't set"))?),
         ),
@@ -747,7 +751,7 @@ mod tests {
                 "name": "t/e/ballots",
                 "origin": "vote.localhost/t/e/ballots",
                 "database": "electoral_log_e",
-                "profile": "vitrine/election/ballots/v1",
+                "profile": "vitrine/election/ballots/v2",
                 "visibility": "public",
                 "submission": "queue",
                 "app_role": "vitrine_queue",
@@ -822,6 +826,7 @@ mod tests {
             closes: 2,
             event_id: Some(event_id.into()),
             election_ids: elections.iter().map(|e| e.to_string()).collect(),
+            quiet_start: None,
         }
     }
 

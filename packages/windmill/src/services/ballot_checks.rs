@@ -10,12 +10,13 @@ use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
 use electoral_log::adapters::ballot_box_reads;
-use electoral_log::adapters::ballot_box_received::PublishedMatch;
+use electoral_log::adapters::ballot_box_received::{AuditedMatch, AuditedPublic};
 use electoral_log::adapters::postgres::PostgresStore;
 use sequent_core::ballot::{checks_period_from_presentation, ChecksPeriod};
 use sequent_core::ballot_receipt::{
-    normalize_tracking_id, tracking_id_starts_with,
+    format_tracking_id, normalize_tracking_id, tracking_id_starts_with, voter_key_der,
 };
+use serde_json::{json, Value};
 use serde::{Deserialize, Serialize};
 use strum_macros::{Display, EnumString};
 use tracing::instrument;
@@ -40,7 +41,13 @@ pub enum LocateBallotStatus {
 pub struct LocateBallotOutput {
     pub status: LocateBallotStatus,
     pub ballot_id: Option<String>,
+    /// The voter's own cast ballot, as stored.
     pub content: Option<String>,
+    /// An audited ballot's public part, for anyone: its hashable ballot with
+    /// no voter signature, its ballot style, the voter's key and its Tracking
+    /// ID v3 with the proof. Never a plaintext or randomness.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub public_part: Option<Value>,
     pub cast_at: Option<String>,
     pub checks_available_until: Option<String>,
     /// The Tracking IDs of every ballot that matches, when several do and there
@@ -89,7 +96,10 @@ fn checks_available_until(period: &ChecksPeriod) -> Option<String> {
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub struct LocatedBallot {
     pub ballot_id: String,
-    pub content: String,
+    /// A cast ballot's content: the voter's own.
+    pub content: Option<String>,
+    /// An audited ballot's public part.
+    pub public_part: Option<Value>,
     pub cast_at: DateTime<Utc>,
 }
 
@@ -102,6 +112,7 @@ pub fn locate_ballot_output(
         status,
         ballot_id: None,
         content: None,
+        public_part: None,
         cast_at: None,
         checks_available_until: checks_available_until.clone(),
         matches: Vec::new(),
@@ -114,7 +125,8 @@ pub fn locate_ballot_output(
         [ballot] => LocateBallotOutput {
             status: LocateBallotStatus::Found,
             ballot_id: Some(ballot.ballot_id.clone()),
-            content: Some(ballot.content.clone()),
+            content: ballot.content.clone(),
+            public_part: ballot.public_part.clone(),
             cast_at: Some(ballot.cast_at.to_rfc3339()),
             checks_available_until,
             matches: Vec::new(),
@@ -133,6 +145,26 @@ pub fn locate_ballot_output(
     }
 }
 
+/// The answer to a lookup with no voter's token: as `locate_ballot_output`,
+/// but never a ballot's content (the voter's own cast ballot is for the token
+/// route only), whatever the matches carry. Only public parts go out.
+pub fn tokenless_locate_output(
+    period: &ChecksPeriod,
+    matches: &[LocatedBallot],
+) -> LocateBallotOutput {
+    let public: Vec<LocatedBallot> = matches
+        .iter()
+        .map(|ballot| LocatedBallot {
+            content: None,
+            ..ballot.clone()
+        })
+        .collect();
+    LocateBallotOutput {
+        content: None,
+        ..locate_ballot_output(period, &public)
+    }
+}
+
 /// The period in which voters can view their cast ballots, read from the
 /// stored event at this instant. A period that cannot be read is an error.
 #[instrument(skip(hasura_transaction), err)]
@@ -147,37 +179,135 @@ pub async fn get_checks_period(
     checks_period_from_presentation(election_event.presentation.as_ref(), now)
 }
 
-/// The published audited ballots of an election that a lookup names: anyone may
-/// read them. Their time is when they were audited.
-async fn published_audited(
+/// The range of Tracking IDs v3 that start with what was typed (as
+/// `normalize_tracking_id` writes it): the typed bits followed by all zeros,
+/// then by all ones.
+pub fn tracking_id_range(typed: &str) -> Option<([u8; 32], [u8; 32])> {
+    const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut first = [0u8; 32];
+    let mut last = [0xffu8; 32];
+    let mut bit = 0usize;
+    for character in typed.bytes().filter(|character| *character != b'-') {
+        let value = ALPHABET.iter().position(|a| *a == character)?;
+        for shift in (0..5).rev() {
+            if bit >= 256 {
+                break;
+            }
+            let (byte, mask) = (bit / 8, 0x80u8 >> (bit % 8));
+            if (value >> shift) & 1 == 1 {
+                first[byte] |= mask;
+            } else {
+                last[byte] &= !mask;
+            }
+            bit += 1;
+        }
+    }
+    Some((first, last))
+}
+
+/// The hashable ballot of a stored signed ballot, single or multi-contest,
+/// as JSON with the voter's key and signature removed.
+fn hashable_ballot(content: &str) -> Result<String> {
+    use sequent_core::ballot::{HashableBallot, SignedHashableBallot};
+    use sequent_core::multi_ballot::{HashableMultiBallot, SignedHashableMultiBallot};
+    if let Ok(signed) = serde_json::from_str::<SignedHashableBallot>(content) {
+        let hashable = HashableBallot::try_from(&signed).map_err(|e| anyhow!("{e}"))?;
+        return Ok(serde_json::to_string(&hashable)?);
+    }
+    let signed: SignedHashableMultiBallot =
+        serde_json::from_str(content).context("An audited ballot isn't a signed ballot")?;
+    let hashable = HashableMultiBallot::try_from(&signed).map_err(|e| anyhow!("{e}"))?;
+    Ok(serde_json::to_string(&hashable)?)
+}
+
+/// The ballot style id and the hashable ballot of a stored signed ballot.
+fn ballot_style_id(hashable: &str) -> Result<String> {
+    #[derive(Deserialize)]
+    struct Config {
+        config: String,
+    }
+    Ok(serde_json::from_str::<Config>(hashable)?.config)
+}
+
+/// An audited ballot's public part (PLAN 3.8): what a device needs to open
+/// it with the seed it kept, and nothing about the voter but their key.
+pub fn public_part(audited: &AuditedPublic, ballot_style: Value) -> Result<Value> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let voter_key = voter_key_der(Some(&audited.voter_signing_pk)).map_err(|e| anyhow!("{e}"))?;
+    Ok(json!({
+        "version": 1,
+        "suite": audited.tracking.proof.suite,
+        "ballot_hash": audited.ballot_hash,
+        "hashable_ballot": hashable_ballot(&audited.content)?,
+        "ballot_style": ballot_style,
+        "voter_signing_pk": STANDARD.encode(voter_key),
+        "tracking": crate::services::insert_cast_vote::tracking_answer(&audited.tracking),
+    }))
+}
+
+/// The audited ballots of an election that a lookup names, with their public
+/// parts: anyone may read them. Their time is when they were audited.
+async fn audited_ballots(
+    hasura_transaction: &Transaction<'_>,
     store: &PostgresStore,
+    tenant_id: &str,
     election_event_id: &str,
     election_id: &str,
     lookup: &BallotIdMatch,
 ) -> Result<Vec<LocatedBallot>> {
     let lookup = match lookup {
-        BallotIdMatch::Tracking(start) => PublishedMatch::Tracking(start),
-        BallotIdMatch::Exact(hash) => PublishedMatch::BallotHash(hash),
+        BallotIdMatch::Tracking(start) => {
+            let Some((first, last)) = tracking_id_range(start) else {
+                return Ok(Vec::new());
+            };
+            AuditedMatch::Tracking { first, last }
+        }
+        BallotIdMatch::Exact(hash) => AuditedMatch::BallotHash(hash),
     };
     // One more than are listed, to tell a short list from a longer one.
     let limit = i64::try_from(MAX_LISTED_MATCHES + 1)?;
-    Ok(store
-        .published_audited_ballots(election_event_id, election_id, lookup, limit)
-        .await?
-        .into_iter()
-        .map(|ballot| LocatedBallot {
-            ballot_id: ballot.tracking_id,
-            content: ballot.content,
+    let audited = store
+        .audited_public_parts(election_event_id, election_id, lookup, limit)
+        .await?;
+    let one = audited.len() == 1;
+    let mut located = Vec::with_capacity(audited.len());
+    for ballot in audited {
+        // Only a single match shows its public part; a list names the IDs.
+        let public_part = if one {
+            let hashable = hashable_ballot(&ballot.content)?;
+            let style_id = uuid::Uuid::parse_str(&ballot_style_id(&hashable)?)?;
+            let style = crate::postgres::ballot_style::get_published_ballot_eml(
+                hasura_transaction,
+                &uuid::Uuid::parse_str(tenant_id)?,
+                &uuid::Uuid::parse_str(election_event_id)?,
+                &uuid::Uuid::parse_str(election_id)?,
+                &uuid::Uuid::parse_str(&ballot.area_id)?,
+                &style_id,
+                true,
+            )
+            .await?
+            .flatten()
+            .context("The audited ballot's ballot style isn't published")?;
+            Some(public_part(&ballot, serde_json::from_str(&style)?)?)
+        } else {
+            None
+        };
+        located.push(LocatedBallot {
+            ballot_id: format_tracking_id(&ballot.tracking.tracking_id),
+            content: None,
+            public_part,
             cast_at: ballot.audited_at,
-        })
-        .collect())
+        });
+    }
+    Ok(located)
 }
 
-/// Looks up the published audited ballots of an election, for anyone, with no
-/// voter's token, while checks are open: a hub's ballot verifier opens one by
-/// its Tracking ID. Never a cast ballot, nor anything about the voter.
+/// Looks up the audited ballots of an election, for anyone, with no voter's
+/// token, while checks are open: a hub's ballot verifier opens one by its
+/// Tracking ID from its public part. Never a cast ballot, nor anything about
+/// the voter but their key.
 #[instrument(skip_all, err)]
-pub async fn locate_published_ballot(
+pub async fn locate_audited_public_part(
     hasura_transaction: &Transaction<'_>,
     store: &PostgresStore,
     tenant_id: &str,
@@ -188,13 +318,21 @@ pub async fn locate_published_ballot(
 ) -> Result<LocateBallotOutput> {
     let period = get_checks_period(hasura_transaction, tenant_id, election_event_id, now).await?;
     if matches!(period, ChecksPeriod::Ended(_)) {
-        return Ok(locate_ballot_output(&period, &[]));
+        return Ok(tokenless_locate_output(&period, &[]));
     }
     let Some(lookup) = ballot_id_match(ballot_id) else {
-        return Ok(locate_ballot_output(&period, &[]));
+        return Ok(tokenless_locate_output(&period, &[]));
     };
-    let matches = published_audited(store, election_event_id, election_id, &lookup).await?;
-    Ok(locate_ballot_output(&period, &matches))
+    let matches = audited_ballots(
+        hasura_transaction,
+        store,
+        tenant_id,
+        election_event_id,
+        election_id,
+        &lookup,
+    )
+    .await?;
+    Ok(tokenless_locate_output(&period, &matches))
 }
 
 /// Looks up one of the voter's own cast ballots, or a published audited
@@ -232,7 +370,7 @@ pub async fn locate_ballot(
         BallotIdMatch::Tracking(_) => ballot_box_reads::BallotIdMatch::Any,
         BallotIdMatch::Exact(hash) => ballot_box_reads::BallotIdMatch::Exact(hash),
     };
-    let mut matches = get_voter_cast_votes(
+    let votes = get_voter_cast_votes(
         hasura_transaction,
         &scope,
         VoterCastVotes::Matching {
@@ -252,11 +390,22 @@ pub async fn locate_ballot(
             .transpose()?
             .context("A cast ballot has no cast time")?
             .with_timezone(&Utc);
-        let tracking_id = crate::services::receive_ballot::tracking_id_of_content(&hash, &content);
-        Ok((hash, content, cast_at, tracking_id))
+        Ok((hash, content, cast_at))
     })
-    .collect::<Result<Vec<_>>>()?
+    .collect::<Result<Vec<_>>>()?;
+    // A ballot's stored Tracking ID v3; a ballot stored before v3 has its v2 one.
+    let store = crate::services::electoral_log_board::get_event_store(election_event_id).await?;
+    let hashes: Vec<String> = votes.iter().map(|(hash, _, _)| hash.clone()).collect();
+    let stored = store.stored_tracking_ids(election_event_id, &hashes).await?;
+    let mut matches = votes
     .into_iter()
+    .map(|(hash, content, cast_at)| {
+        let tracking_id = match stored.get(&hash) {
+            Some(digest) => Some(format_tracking_id(digest)),
+            None => crate::services::receive_ballot::tracking_id_of_content(&hash, &content),
+        };
+        (hash, content, cast_at, tracking_id)
+    })
     .filter_map(|(hash, content, cast_at, tracking_id)| {
         let ballot_id = match (&ballot_id_match, tracking_id) {
             (BallotIdMatch::Tracking(typed), Some(tracking_id))
@@ -270,15 +419,24 @@ pub async fn locate_ballot(
         };
         Some(LocatedBallot {
             ballot_id,
-            content,
+            content: Some(content),
+            public_part: None,
             cast_at,
         })
     })
     .collect::<Vec<_>>();
-    // Published audited ballots are anyone's to read, the voter's own among them.
-    let store = crate::services::electoral_log_board::get_event_store(election_event_id).await?;
-    matches
-        .extend(published_audited(&store, election_event_id, election_id, &ballot_id_match).await?);
+    // Audited ballots are anyone's to read, the voter's own among them.
+    matches.extend(
+        audited_ballots(
+            hasura_transaction,
+            &store,
+            tenant_id,
+            election_event_id,
+            election_id,
+            &ballot_id_match,
+        )
+        .await?,
+    );
 
     Ok(locate_ballot_output(&period, &matches))
 }
@@ -296,7 +454,8 @@ mod tests {
     fn cast_vote(ballot_id: &str) -> LocatedBallot {
         LocatedBallot {
             ballot_id: ballot_id.to_string(),
-            content: "encrypted".to_string(),
+            content: Some("encrypted".to_string()),
+            public_part: None,
             cast_at: at("2028-05-08T10:00:00Z"),
         }
     }
@@ -340,6 +499,32 @@ mod tests {
         for ballot_id in ["", "  ", "%", "0ab%", "0ab_", "uuuu", "0abc' OR ''='"] {
             assert_eq!(ballot_id_match(ballot_id), None, "{ballot_id}");
         }
+    }
+
+    #[test]
+    fn a_tokenless_lookup_never_answers_a_ballots_content() {
+        let until = at("2028-06-07T15:59:00Z");
+        let period = ChecksPeriod::OpenUntil(until);
+        let public = serde_json::json!({"version": 1, "ballot_hash": "0abc12"});
+        // Even if a match carried the content of a cast ballot, it is dropped.
+        let mut audited = cast_vote("0abc12");
+        audited.public_part = Some(public.clone());
+        let output = tokenless_locate_output(&period, &[audited.clone()]);
+        assert_eq!(output.status, LocateBallotStatus::Found);
+        assert_eq!(output.content, None);
+        assert_eq!(output.public_part, Some(public));
+        let json = serde_json::to_value(&output).unwrap();
+        assert_eq!(json["content"], serde_json::Value::Null);
+        assert!(!json.to_string().contains("encrypted"));
+        for matches in [vec![], vec![cast_vote("0abc12")], vec![audited.clone(), cast_vote("0abc13")]] {
+            let output = tokenless_locate_output(&period, &matches);
+            assert_eq!(output.content, None);
+            assert!(!serde_json::to_string(&output).unwrap().contains("encrypted"));
+        }
+        assert_eq!(
+            tokenless_locate_output(&ChecksPeriod::Ended(until), &[audited]).content,
+            None
+        );
     }
 
     #[test]
@@ -400,6 +585,7 @@ mod tests {
                 status: LocateBallotStatus::ChecksEnded,
                 ballot_id: None,
                 content: None,
+                public_part: None,
                 cast_at: None,
                 checks_available_until: Some("2028-06-07T15:59:00+00:00".to_string()),
                 matches: Vec::new(),
