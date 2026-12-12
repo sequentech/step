@@ -540,6 +540,9 @@ pub struct PolicyFacts {
     /// `strict on`, else `closes - quiet` (none with `quiet 0` or no `quiet`
     /// line), as Vitrine's policy reads it. A log is frozen from then.
     pub quiet_start: Option<i64>,
+    /// Whether the policy has a `vrf` line for the `ballots` log: its
+    /// ballots then go by their Tracking ID v3 only.
+    pub ballots_vrf: bool,
 }
 
 impl PolicyFacts {
@@ -559,6 +562,7 @@ impl PolicyFacts {
         let mut election_ids = BTreeSet::new();
         let mut quiet: i64 = 0;
         let mut strict = false;
+        let mut ballots_vrf = false;
         let ballots = LogName::Ballots.as_ref();
         for line in lines {
             let words: Vec<&str> = line.split(' ').collect();
@@ -569,6 +573,7 @@ impl PolicyFacts {
                 ["closes", time] => closes = Some(time.parse::<i64>()?),
                 ["quiet", secs] => quiet = secs.parse::<i64>()?,
                 ["strict", on] => strict = *on == "on",
+                ["vrf", log, ..] if *log == ballots => ballots_vrf = true,
                 ["param", log, PARAM_EVENT_ID, id] if *log == ballots => {
                     event_id = Some(id.to_string());
                 }
@@ -592,6 +597,7 @@ impl PolicyFacts {
             } else {
                 (quiet > 0).then(|| closes.saturating_sub(quiet))
             },
+            ballots_vrf,
         })
     }
 }
@@ -1203,6 +1209,7 @@ pub(crate) mod tests {
                 event_id: Some(EVENT.to_string()),
                 election_ids: [MAYOR, COUNCIL].map(String::from).into(),
                 quiet_start: Some(1793566800 - QUIET_SECS),
+                ballots_vrf: true,
             }
         );
         let private = draft(&config, &event(&config, TransparencyMode::PRIVATE)).unwrap();
@@ -1226,6 +1233,22 @@ pub(crate) mod tests {
         assert_eq!(read(""), None);
         assert_eq!(read("quiet 600\nstrict on\n"), Some(100));
         assert_eq!(read("quiet 600\nstrict off\n"), Some(4400));
+    }
+
+    #[test]
+    fn only_a_vrf_line_for_the_ballots_log_makes_ballots_v3() {
+        let read = |extra: &str| {
+            PolicyFacts::read(&format!(
+                "vitrine/policy/v1\nvisibility public\nopens 100\ncloses 5000\n{extra}"
+            ))
+            .unwrap()
+            .ballots_vrf
+        };
+        assert!(!read(""));
+        assert!(read(&format!("vrf ballots bls12-381 {VRF_KEY}\n")));
+        assert!(!read(&format!("vrf events bls12-381 {VRF_KEY}\n")));
+        // Not a ballots-log line: the signatures after the blank line.
+        assert!(!read(&format!("\nvrf ballots bls12-381 {VRF_KEY}\n")));
     }
 
     #[test]

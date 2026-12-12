@@ -377,7 +377,7 @@ const catalanTranslation: TranslationType = {
                 trackingUnchecked:
                     "Aquest dispositiu no ha pogut comprovar el codi que va enviar l’urna, així que no en mostra cap. Encara podeu emetre la papereta o demanar ajuda.",
                 tooManyReceived:
-                    "Heu preparat el màxim de paperetes permès en aquesta elecció. Emeteu-ne una o demaneu ajuda.",
+                    "Massa paperetes preparades sense emetre. Torneu-ho a provar més tard.",
                 trackingUnavailable:
                     "L’urna no ha pogut donar ara el codi a la vostra papereta i no s’ha desat res. Torneu-ho a provar.",
             },

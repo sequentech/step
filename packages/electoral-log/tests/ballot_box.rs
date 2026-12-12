@@ -2182,6 +2182,40 @@ async fn a_retried_cast_returns_the_original_acceptance() -> Result<()> {
     }
     assert_eq!(queued(&admin, log_id).await?.len(), 4);
 
+    // Integrated review item 4: a retry that computed another Tracking ID
+    // (a later head) is answered with the stored one, and its entry.
+    let vote = Vote::new(&event, &election, &area, "lost-answer", 1).queued_in(log_id, ACCEPTED_AT);
+    let AcceptOutcome::Accepted {
+        vitrine: Some(original),
+        ..
+    } = app.accept_ballot(&vote.request()).await?
+    else {
+        anyhow::bail!("not accepted");
+    };
+    let ballot = vote.ballot.clone();
+    let mut retry = vote.at(ACCEPTED_AT + 30);
+    if let Some(queue) = retry.vitrine.as_mut() {
+        queue.tracking_id = [9; 32];
+        queue.received = Some(ReceivedProof {
+            commit: [8; 32],
+            ..proof()
+        });
+    }
+    let AcceptOutcome::Accepted {
+        acceptance,
+        vitrine: Some(replayed),
+        tracking: Some(stored),
+        ..
+    } = app.accept_ballot(&retry.request()).await?
+    else {
+        anyhow::bail!("the retry wasn't answered with the stored tracking");
+    };
+    assert_eq!(acceptance, Acceptance::Replayed);
+    assert_eq!(stored.tracking_id.to_vec(), hex::decode(&ballot)?);
+    assert_eq!(stored.proof, proof());
+    assert_eq!(replayed.entry, original.entry);
+    assert_eq!(queued(&admin, log_id).await?.len(), 6);
+
     // A ballot rejected since isn't replayed.
     let vote = Vote::new(&event, &election, &area, "rejected", 1).queued_in(log_id, ACCEPTED_AT);
     app.accept_ballot(&vote.request()).await?;
@@ -2203,7 +2237,7 @@ async fn a_retried_cast_returns_the_original_acceptance() -> Result<()> {
 
 #[tokio::test]
 #[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
-async fn a_queue_that_refuses_the_insert_never_refuses_the_ballot() -> Result<()> {
+async fn a_queue_that_refuses_the_received_entry_stores_no_ballot() -> Result<()> {
     let admin = store().await?;
     let (app, log_id) = vitrine_store(&admin).await?;
     let (event, election, area, _) = ids();
@@ -2222,31 +2256,29 @@ async fn a_queue_that_refuses_the_insert_never_refuses_the_ballot() -> Result<()
             "REVOKE INSERT ON vitrine.queue_{log_id} FROM {APP_ROLE}"
         ))
         .await?;
+    // A vote cast with no receipt logs its `received` entry (its Tracking ID
+    // v3) with the cast: without it, nothing is stored and the voter retries.
     let frozen = Vote::new(&event, &election, &area, "frozen", 1).queued_in(log_id, ACCEPTED_AT);
-    let AcceptOutcome::Accepted {
-        vitrine: Some(vitrine),
-        ..
-    } = app.accept_ballot(&frozen.request()).await?
-    else {
-        anyhow::bail!("refused");
-    };
-    assert_eq!(vitrine.queue, QueueState::NotQueued);
     assert_eq!(
-        stored_accepted_at(&admin, &event, &frozen.ballot).await?,
-        ACCEPTED_AT as f64
+        app.accept_ballot(&frozen.request()).await?,
+        AcceptOutcome::NotLogged
     );
+    assert!(app
+        .voter_state(&event, &election, "frozen")
+        .await?
+        .is_none());
 
     // A log whose queue partition doesn't exist.
     let missing =
         Vote::new(&event, &election, &area, "missing", 1).queued_in(log_id + 1, ACCEPTED_AT);
-    let AcceptOutcome::Accepted {
-        vitrine: Some(vitrine),
-        ..
-    } = app.accept_ballot(&missing.request()).await?
-    else {
-        anyhow::bail!("refused");
-    };
-    assert_eq!(vitrine.queue, QueueState::NotQueued);
+    assert_eq!(
+        app.accept_ballot(&missing.request()).await?,
+        AcceptOutcome::NotLogged
+    );
+    assert!(app
+        .voter_state(&event, &election, "missing")
+        .await?
+        .is_none());
     assert_eq!(queued(&admin, log_id).await?.len(), 2);
     drop_ballot_box(&admin, &event).await
 }

@@ -140,6 +140,10 @@ pub enum AcceptOutcome {
         status: BallotStatus,
         acceptance: Acceptance,
         vitrine: Option<VitrineEntry>,
+        /// A replayed vote's stored Tracking ID v3 and proof (a vote cast with
+        /// no receipt stores its own): the answer of the first cast, not the
+        /// one this request computed. `None` for a new acceptance.
+        tracking: Option<super::ballot_box_received::StoredTracking>,
     },
     /// The voter already voted in this election in another area.
     VotedInOtherArea,
@@ -153,6 +157,9 @@ pub enum AcceptOutcome {
     /// No ballot received for the voter under this Ballot ID and ballot hash waits
     /// to be cast: there is none, or it was audited.
     NotReceivable,
+    /// The vote logs its `received` entry with the cast (no receipt) and the
+    /// log's queue refused it: nothing was stored, and the voter may retry.
+    NotLogged,
 }
 
 /// A stored ballot waiting to be appended to the event's board.
@@ -238,7 +245,8 @@ fn accept_bound() -> String {
 
 /// The stored ballot with a given ballot ID, for idempotent casting.
 const STORED_BALLOT: &str = "SELECT seq, id::text, voter_id, election_id::text, status, \
-     floor(extract(epoch FROM accepted_at))::bigint FROM ballot_box_ballot \
+     floor(extract(epoch FROM accepted_at))::bigint, suite, tracking_id, vrf_commit, \
+     head_size, head_root, head_time, head_sig, vrf_proof, head_log_sig FROM ballot_box_ballot \
      WHERE election_event_id = $1::text::uuid AND ballot_id = $2";
 
 /// `ACCEPT` for a received ballot: the voter's received ballot, locked while it waits
@@ -326,6 +334,7 @@ fn accepted_outcome(
         status: ballot.status,
         acceptance: Acceptance::New,
         vitrine,
+        tracking: None,
     }
 }
 
@@ -394,14 +403,22 @@ pub(crate) async fn queue_entry(
     }
 }
 
+/// A `received` entry that must go into the log with the ballot could not be
+/// queued: the ballot must not be stored.
+struct NotLogged;
+
 /// Queue the ballot's Vitrine entries, one per stage, in the transaction that
 /// stored the ballot. The last one is the entry the voter's answer is about.
+/// A `received` entry is required (it carries the ballot's Tracking ID v3):
+/// if it can't be queued, `NotLogged`. The other stages never refuse a vote.
 async fn queue_vitrine_entry(
     transaction: &mut deadpool_postgres::Transaction<'_>,
     ballot: &AcceptBallot<'_>,
     stages: &[Stage],
-) -> Option<VitrineEntry> {
-    let queue = ballot.vitrine?;
+) -> Result<Option<VitrineEntry>, NotLogged> {
+    let Some(queue) = ballot.vitrine else {
+        return Ok(None);
+    };
     let mut last = None;
     for stage in stages {
         let entry = match election_entry(
@@ -417,20 +434,34 @@ async fn queue_vitrine_entry(
                     "No Vitrine entry for ballot {}: {error:#}",
                     ballot.ballot_id
                 );
-                return None;
+                return if *stage == Stage::Received {
+                    Err(NotLogged)
+                } else {
+                    Ok(None)
+                };
             }
         };
-        last = Some(
-            queue_entry(
-                transaction,
-                &queue,
-                entry,
-                &format!("ballot {} ({stage})", ballot.ballot_id),
-            )
-            .await,
-        );
+        let queued = queue_entry(
+            transaction,
+            &queue,
+            entry,
+            &format!("ballot {} ({stage})", ballot.ballot_id),
+        )
+        .await;
+        if *stage == Stage::Received && queued.queue == QueueState::NotQueued {
+            return Err(NotLogged);
+        }
+        last = Some(queued);
     }
-    last
+    Ok(last)
+}
+
+/// What `query_and_queue` did.
+enum Queued {
+    /// The statement's row (none: it stored nothing) and the entry queued.
+    Ran(Option<tokio_postgres::Row>, Option<VitrineEntry>),
+    /// The ballot's `received` entry could not be queued: rolled back.
+    NotLogged,
 }
 
 /// Run an accepting statement in a transaction and, when it stored a ballot,
@@ -441,9 +472,9 @@ async fn query_and_queue(
     parameters: &[&(dyn ToSql + Sync)],
     ballot: &AcceptBallot<'_>,
     stages: &[Stage],
-) -> Result<(Option<tokio_postgres::Row>, Option<VitrineEntry>), tokio_postgres::Error> {
+) -> Result<Queued, tokio_postgres::Error> {
     if ballot.vitrine.is_none() {
-        return Ok((client.query_opt(statement, parameters).await?, None));
+        return Ok(Queued::Ran(client.query_opt(statement, parameters).await?, None));
     }
     let mut transaction = client.transaction().await?;
     let row = transaction.query_opt(statement, parameters).await?;
@@ -482,12 +513,18 @@ async fn query_and_queue(
                     )
                     .await?;
             }
-            queue_vitrine_entry(&mut transaction, ballot, stages).await
+            match queue_vitrine_entry(&mut transaction, ballot, stages).await {
+                Ok(entry) => entry,
+                Err(NotLogged) => {
+                    transaction.rollback().await?;
+                    return Ok(Queued::NotLogged);
+                }
+            }
         }
         None => None,
     };
     transaction.commit().await?;
-    Ok((row, vitrine))
+    Ok(Queued::Ran(row, vitrine))
 }
 
 /// The stored acceptance of a ballot the voter cast already, if there is one.
@@ -514,7 +551,12 @@ async fn replay(client: &Object, ballot: &AcceptBallot<'_>) -> Result<Option<Acc
         return Ok(None);
     }
     let accepted_at: i64 = row.get(5);
-    let vitrine = ballot.vitrine.and_then(|queue| {
+    // The stored Tracking ID is the one the first cast answered and logged.
+    let tracking = super::ballot_box_received::stored_tracking(&row, 6)?;
+    let vitrine = ballot.vitrine.and_then(|mut queue| {
+        if let Some(tracking) = tracking {
+            queue.tracking_id = tracking.tracking_id;
+        }
         election_entry(
             ballot.election_event_id,
             ballot.election_id,
@@ -541,6 +583,7 @@ async fn replay(client: &Object, ballot: &AcceptBallot<'_>) -> Result<Option<Acc
         status,
         acceptance: Acceptance::Replayed,
         vitrine,
+        tracking,
     }))
 }
 
@@ -568,6 +611,33 @@ async fn refused_outcome(
     } else {
         AcceptOutcome::TooManyVotes
     })
+}
+
+/// The outcome of a vote cast with no receipt (`CAST_WITHOUT_RECEIPT`): a
+/// vote the same voter cast already, also when it collides with its own
+/// stored ballot, answers with the stored acceptance (`replay`).
+async fn cast_without_receipt_outcome(
+    client: &Object,
+    ballot: &AcceptBallot<'_>,
+    accepted: Result<Queued, tokio_postgres::Error>,
+) -> Result<AcceptOutcome> {
+    match accepted {
+        Ok(Queued::Ran(Some(row), vitrine)) => Ok(accepted_outcome(&row, ballot, vitrine)),
+        Ok(Queued::Ran(None, _)) => {
+            if let Some(replayed) = replay(client, ballot).await? {
+                return Ok(replayed);
+            }
+            refused_outcome(client, ballot).await
+        }
+        Ok(Queued::NotLogged) => Ok(AcceptOutcome::NotLogged),
+        Err(error) if error.code() == Some(&SqlState::UNIQUE_VIOLATION) => {
+            match replay(client, ballot).await? {
+                Some(replayed) => Ok(replayed),
+                None => error_outcome(error),
+            }
+        }
+        Err(error) => error_outcome(error),
+    }
 }
 
 fn error_outcome(error: tokio_postgres::Error) -> Result<AcceptOutcome> {
@@ -905,22 +975,7 @@ impl PostgresStore {
             parameters.push(&accepted_at);
         }
         let accepted = query_and_queue(&mut client, &statement, &parameters, ballot, CAST_WITHOUT_RECEIPT).await;
-        match accepted {
-            Ok((Some(row), vitrine)) => Ok(accepted_outcome(&row, ballot, vitrine)),
-            Ok((None, _)) => {
-                if let Some(replayed) = replay(&client, ballot).await? {
-                    return Ok(replayed);
-                }
-                refused_outcome(&client, ballot).await
-            }
-            Err(error) if error.code() == Some(&SqlState::UNIQUE_VIOLATION) => {
-                match replay(&client, ballot).await? {
-                    Some(replayed) => Ok(replayed),
-                    None => error_outcome(error),
-                }
-            }
-            Err(error) => error_outcome(error),
-        }
+        cast_without_receipt_outcome(&client, ballot, accepted).await
     }
 
     /// Accept a vote that casts a received ballot, as `accept_ballot` does, and mark
@@ -949,8 +1004,9 @@ impl PostgresStore {
         let accepted =
             query_and_queue(&mut client, &statement, &parameters, ballot, CAST_RECEIVED).await;
         match accepted {
-            Ok((Some(row), vitrine)) => Ok(accepted_outcome(&row, ballot, vitrine)),
-            Ok((None, _)) => received_refused_outcome(&client, ballot, received).await,
+            Ok(Queued::Ran(Some(row), vitrine)) => Ok(accepted_outcome(&row, ballot, vitrine)),
+            Ok(Queued::Ran(None, _)) => received_refused_outcome(&client, ballot, received).await,
+            Ok(Queued::NotLogged) => Ok(AcceptOutcome::NotLogged),
             Err(error) => error_outcome(error),
         }
     }
@@ -987,8 +1043,9 @@ impl PostgresStore {
             &record.recorded_at,
         ]);
         match query_and_queue(&mut client, &statement, &parameters, ballot, CAST_RECEIVED).await {
-            Ok((Some(row), vitrine)) => Ok(accepted_outcome(&row, ballot, vitrine)),
-            Ok((None, _)) => received_refused_outcome(&client, ballot, received).await,
+            Ok(Queued::Ran(Some(row), vitrine)) => Ok(accepted_outcome(&row, ballot, vitrine)),
+            Ok(Queued::Ran(None, _)) => received_refused_outcome(&client, ballot, received).await,
+            Ok(Queued::NotLogged) => Ok(AcceptOutcome::NotLogged),
             Err(error) => error_outcome(error),
         }
     }
@@ -1025,11 +1082,9 @@ impl PostgresStore {
             &record.user_agent,
             &record.recorded_at,
         ]);
-        match query_and_queue(&mut client, &statement, &parameters, ballot, CAST_WITHOUT_RECEIPT).await {
-            Ok((Some(row), vitrine)) => Ok(accepted_outcome(&row, ballot, vitrine)),
-            Ok((None, _)) => refused_outcome(&client, ballot).await,
-            Err(error) => error_outcome(error),
-        }
+        let accepted =
+            query_and_queue(&mut client, &statement, &parameters, ballot, CAST_WITHOUT_RECEIPT).await;
+        cast_without_receipt_outcome(&client, ballot, accepted).await
     }
 
     /// A voter's state in one election, if the voter has voted in it.

@@ -393,7 +393,13 @@ pub async fn locate_ballot(
         Ok((hash, content, cast_at))
     })
     .collect::<Result<Vec<_>>>()?;
-    // A ballot's stored Tracking ID v3; a ballot stored before v3 has its v2 one.
+    // A ballot's stored Tracking ID v3; a ballot stored before v3 has its v2
+    // one, unless the policy proves Tracking IDs (then it has none).
+    let v3_only = crate::services::reports::ballot_receipt::vitrine_policy_has_vrf(
+        crate::postgres::vitrine::get_vitrine_event(hasura_transaction, tenant_id, election_event_id)
+            .await?
+            .as_ref(),
+    );
     let store = crate::services::electoral_log_board::get_event_store(election_event_id).await?;
     let hashes: Vec<String> = votes.iter().map(|(hash, _, _)| hash.clone()).collect();
     let stored = store.stored_tracking_ids(election_event_id, &hashes).await?;
@@ -402,6 +408,7 @@ pub async fn locate_ballot(
     .map(|(hash, content, cast_at)| {
         let tracking_id = match stored.get(&hash) {
             Some(digest) => Some(format_tracking_id(digest)),
+            None if v3_only => None,
             None => crate::services::receive_ballot::tracking_id_of_content(&hash, &content),
         };
         (hash, content, cast_at, tracking_id)

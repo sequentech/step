@@ -73,7 +73,7 @@ pub enum ErrorCode {
     InvalidVitrineForward,
     VitrineForwardRefused,
     /// The voter has the election's `max_received_ballots` ballots received
-    /// (receive_ballot).
+    /// and not cast in its rolling window (receive_ballot).
     #[strum(serialize = "too-many-received")]
     TooManyReceived,
     /// The ballot box couldn't give the ballot its Tracking ID v3 now and
