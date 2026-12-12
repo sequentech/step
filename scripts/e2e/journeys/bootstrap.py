@@ -290,18 +290,21 @@ def trustee_public_key(name):
 
 def seed_trustees(cli):
     """Register the compose trustees by the signing keys their services use."""
-    listed = cli.step("list-trustees")
+    keys = {name: trustee_public_keys(name) for name in TRUSTEES}
+    matches = cli.trustee_matches({name: key["signing_public_key"] for name, key in keys.items()})
     for name in TRUSTEES:
-        if f"name={name} " not in listed:
+        if name not in matches:
             cli.step(
                 "create-trustee",
                 "--name",
                 name,
                 "--public-key",
-                trustee_public_key(name),
+                keys[name]["signing_public_key"],
                 "--share-encryption-public-key",
-                trustee_public_keys(name)["share_encryption_public_key"],
+                keys[name]["share_encryption_public_key"],
             )
+        elif not matches[name]:
+            raise RuntimeError("A registered trustee has a different signing key")
 
 
 def main():

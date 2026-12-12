@@ -10,7 +10,7 @@ from scripts.e2e.robot.telephone import ivr_fixture as ivr
 
 
 def battery_event():
-    return fixtures.election_event("http://127.0.0.1:3000", "telephone-test")
+    return fixtures.council_event("http://127.0.0.1:3000", "telephone-test")
 
 
 class CanonicalParts(unittest.TestCase):

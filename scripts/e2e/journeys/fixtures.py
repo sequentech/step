@@ -6,12 +6,12 @@
 Every event starts from the exported fixture that `step-cli load` imports, so it
 carries a real event realm; voters log in with username and password.
 
-`election_event(url, tag)` is the Robot lanes' council event: one election
+`council_event(url, tag)` is the Robot lanes' council event: one election
 "City council", one contest "Council seats" electing one of Alice, Bob and
 Carol, one area "Council district". `write_census(path, tag, count,
 external_id)` writes its census and returns the usernames.
 
-`journeys_event` (or `election_event(..., area_specs=...)`) is the journeys'
+`election_event` (optionally with `area_specs`) is the journeys'
 event, and `write_census(path, voters, authorization)` its census:
 
 - The main election has areas A and B, each with its own contest, allows one
@@ -134,14 +134,7 @@ def council_event(voting_portal_url, tag):
     return _prepare(document, (event, election, contest, *candidates), voting_portal_url)
 
 
-def election_event(voting_portal_url, tag, *, area_specs=None):
-    """The council event, or with `area_specs` the journeys' event (`journeys_event`)."""
-    if area_specs is None:
-        return council_event(voting_portal_url, tag)
-    return journeys_event(voting_portal_url, tag, area_specs=area_specs)
-
-
-def journeys_event(voting_portal_url, tag, *, area_specs=AREAS):
+def election_event(voting_portal_url, tag, *, area_specs=AREAS):
     """Return the import document for a fresh event, with the fixture's translations."""
     area_specs = tuple(area_specs)
     event = json.loads(TEMPLATE.read_text())

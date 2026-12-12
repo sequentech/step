@@ -52,7 +52,7 @@ class Instructions(unittest.TestCase):
         )
 
     def test_the_fixture_contest_is_consistent_once_followed(self):
-        document = fixtures.election_event("http://127.0.0.1:3000", "unit")
+        document = fixtures.council_event("http://127.0.0.1:3000", "unit")
         for item in document["contests"]:
             item["max_votes"] = 2
         self.assertNotEqual(instructions.contradictions(document), [])

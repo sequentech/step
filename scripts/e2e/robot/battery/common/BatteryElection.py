@@ -131,7 +131,7 @@ class BatteryElection:
         """
         self.tag = uuid.uuid4().hex[:12]
         self.receipts = {}
-        self.document = fixtures.election_event("http://127.0.0.1:3000", self.tag)
+        self.document = fixtures.council_event("http://127.0.0.1:3000", self.tag)
         self.electorate = int(count)
         channels = dict(online=True, kiosk=False, telephone=False, early_voting=False)
         for entity in (self.document["election_event"], *self.document["elections"]):

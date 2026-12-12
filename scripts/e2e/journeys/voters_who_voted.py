@@ -75,7 +75,7 @@ def username(tag, person):
 
 def election_event(voting_portal_url, tag):
     """The import document: the journeys' event, made into four Posts."""
-    document = fixtures.journeys_event(voting_portal_url, tag)
+    document = fixtures.election_event(voting_portal_url, tag)
     template_election = document["elections"][0]
     template_area = document["areas"][0]
     template_contest = document["contests"][0]

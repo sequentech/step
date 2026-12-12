@@ -29,7 +29,7 @@ needs_docker = unittest.skipUnless(shutil.which("docker"), "needs docker compose
 
 class CouncilFixtureTests(unittest.TestCase):
     def test_candidate_area_and_contest_links(self):
-        doc = fixtures.election_event("http://localhost:3000", "sample")
+        doc = fixtures.council_event("http://localhost:3000", "sample")
         (election,) = doc["elections"]
         (contest,) = doc["contests"]
         (area,) = doc["areas"]
@@ -559,7 +559,7 @@ class BatterySettingsTests(unittest.TestCase):
         self.assertEqual(literal("no-grace-period"), "no-grace-period")
 
     def test_paths_reach_lists_named_items_and_embedded_json(self):
-        doc = fixtures.election_event("http://localhost:3000", "paths")
+        doc = fixtures.council_event("http://localhost:3000", "paths")
         event = doc["election_event"]
         settings = self.settings
         self.assertEqual(settings.read(event, "presentation.results_website.status"), "disabled")
@@ -1495,6 +1495,32 @@ class ScratchTests(unittest.TestCase):
         self.assertEqual(seen["parents"], [str(root)])
         self.assertEqual((seen["configs"], seen["paths"]), (["0", "1"], 2))
         self.assertFalse(root.exists())
+
+    def test_trustee_names_that_match_secrets_still_identify_the_correct_keys(self):
+        from scripts.e2e.journeys import client
+
+        self.binary.write_text(
+            "#!/bin/sh\n"
+            "echo 'Trustee: name=first-test-name public_key=first-key'\n"
+            "echo 'Trustee: name=second-test-name public_key=second-key'\n"
+            "echo 'Success! Listed trustees, count: 2'\n"
+        )
+        self.binary.chmod(0o755)
+        results = Path(self.directory.name) / "results"
+        results.mkdir()
+        secrets = {"TRUSTEE1_PASSWORD": "first-test-name", "TRUSTEE2_PASSWORD": "second-test-name"}
+        with mock.patch.dict(os.environ, secrets), mock.patch.object(client, "OUTPUT", results):
+            cli = client.StepCli(self.binary)
+            self.addCleanup(cli.close)
+            expected = {"first-test-name": "first-key", "second-test-name": "second-key"}
+            self.assertEqual(cli.trustee_matches(expected), dict.fromkeys(expected, True))
+            swapped = dict(zip(expected, reversed(list(expected.values()))))
+            self.assertEqual(cli.trustee_matches(swapped), dict.fromkeys(expected, False))
+            self.assertEqual(cli.trustee_matches({"unknown": "first-key"}), {})
+            output = cli.step("list-trustees")
+            for secret in secrets.values():
+                self.assertNotIn(secret, output)
+                self.assertNotIn(secret, cli.log.read_text())
 
     def test_the_step_cli_log_and_failure_hold_no_token_or_credential(self):
         from scripts.e2e.journeys import client

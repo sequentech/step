@@ -39,8 +39,8 @@ def runtime_modules():
 
 
 class FixtureFormsTests(unittest.TestCase):
-    def test_the_release_call_builds_the_council_and_area_specs_the_journeys_event(self):
-        council = fixtures.election_event("http://localhost:3000", "t")
+    def test_robot_uses_one_council_and_journeys_keep_their_elections(self):
+        council = fixtures.council_event("http://localhost:3000", "t")
         self.assertEqual([fixtures.display_name(e) for e in council["elections"]], ["City council"])
         self.assertEqual([a["name"] for a in council["areas"]], [fixtures.AREA_NAME])
         journeys = fixtures.election_event(
@@ -50,10 +50,9 @@ class FixtureFormsTests(unittest.TestCase):
         self.assertEqual(
             journeys["election_event"]["presentation"]["ballot_box_seal_policy"], "do-not-seal"
         )
-        self.assertEqual(
-            len(fixtures.journeys_event("http://localhost:3000", "t")["areas"]),
-            len(fixtures.AREAS),
-        )
+        standard = fixtures.election_event("http://localhost:3000", "t")
+        self.assertEqual(len(standard["elections"]), 2)
+        self.assertEqual(len(standard["areas"]), len(fixtures.AREAS))
 
     def test_both_census_forms_write_the_platform_columns(self):
         with tempfile.TemporaryDirectory() as directory:

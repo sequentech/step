@@ -121,10 +121,10 @@ import the same names. What differs underneath:
   `services/ceremonies/tally_ceremony.rs:394-430`). The council fixture keeps the
   platform default; the tally keywords wait for the seals
   (`wait_for_ballot_box_seals`) and fail on a `failed` seal.
-- Fixtures. `fixtures.election_event(url, tag)` is the council event and
+- Fixtures. `fixtures.council_event(url, tag)` is the council event and
   `fixtures.write_census(path, tag, count, external_id)` its census, as in the
-  release. The OVCS journeys' multi-area event is `fixtures.journeys_event` (or
-  `election_event(..., area_specs=...)`), and `write_census(path, voters,
+  release. The OVCS journeys and development scenarios use
+  `fixtures.election_event(url, tag)` with optional `area_specs`, and `write_census(path, voters,
   authorization)` its census.
 - step-cli sessions use `client.StepCli()` with `close()`, hard-linked under the
   lane's scratch root as in the release; output and logs are redacted.

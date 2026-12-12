@@ -413,6 +413,15 @@ class StepCli:
         The output is redacted once, before step-cli.log is written; the log, the failure
         messages and the returned output all use that redacted form.
         """
+        status, output, _ = self._run(*args, check=check, timeout=timeout)
+        return status, output
+
+    def trustee_matches(self, expected):
+        """List trustees and match the expected name/key pairs without exposing raw CLI output."""
+        _, _, matches = self._run("step", "list-trustees", expected_trustees=expected)
+        return matches
+
+    def _run(self, *args, check=True, timeout=900, expected_trustees=None):
         started = time.monotonic()
         process = subprocess.run(
             [str(self.binary), *args],
@@ -423,9 +432,8 @@ class StepCli:
             timeout=timeout,
             check=False,
         )
-        output = diagnostics.redact(
-            re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", process.stdout)
-        )
+        plain = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", process.stdout)
+        output = diagnostics.redact(plain)
         with self.log.open("a") as log:
             secret_flags = {"--keycloak-password", "--keycloak-client-secret"}
             printable = [
@@ -446,7 +454,17 @@ class StepCli:
             raise StepCliError(
                 f"step-cli {args[:2]} failed (exit {process.returncode}):\n{diagnostics.summary(output)}"
             )
-        return process.returncode, output
+        matches = {}
+        if expected_trustees is not None:
+            # In local Compose the two names can equal their respective passwords.
+            # Compare the pairs before masking collapses both names to <redacted>.
+            # Only return the caller's own names with a match verdict for each one found.
+            for name, key in re.findall(r"^Trustee: name=(.+?) public_key=(\S+)\s*$", plain, re.MULTILINE):
+                if name in expected_trustees:
+                    if name in matches:
+                        raise StepCliError("The trustee list contains a duplicate name")
+                    matches[name] = key == expected_trustees[name]
+        return process.returncode, output, matches
 
     def step(self, *args, **kwargs):
         return self.run("step", *args, **kwargs)[1]

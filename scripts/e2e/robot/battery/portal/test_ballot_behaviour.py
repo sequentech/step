@@ -27,7 +27,7 @@ class WriteInEncodingTests(unittest.TestCase):
 class Fixture(unittest.TestCase):
     def setUp(self):
         self.election = types.SimpleNamespace(
-            document=fixtures.election_event("http://localhost:3000", "t"), overlay=[]
+            document=fixtures.council_event("http://localhost:3000", "t"), overlay=[]
         )
         libraries = {"BatteryElection": self.election}
         for module in (behaviour, layout):
@@ -63,7 +63,7 @@ class Fixture(unittest.TestCase):
         self.library.election_with_contest_setting("Ties warned", "presentation.duplicated_rank_policy", "allowed-warn-and-dialog")
         self.library.election_with_setting("Ties warned", "presentation.cast_vote_confirm", "true")
         self.library.plain_election("Second", "Council seats")
-        pristine = fixtures.election_event("http://localhost:3000", "t")
+        pristine = fixtures.council_event("http://localhost:3000", "t")
         second = self.contest_of("Second")
         self.assertEqual(settings.read(second, "presentation.duplicated_rank_policy"),
                          settings.read(pristine["contests"][0], "presentation.duplicated_rank_policy"))
@@ -115,7 +115,7 @@ class SharedEvent(unittest.TestCase):
 
     def test_a_failed_preparation_fails_every_case_that_needs_it_with_the_reason(self):
         with mock.patch("scripts.e2e.robot.battery.common.BatteryElection.BatteryElection") as built:
-            built.return_value.document = fixtures.election_event("http://localhost:3000", "t")
+            built.return_value.document = fixtures.council_event("http://localhost:3000", "t")
             with self.assertRaisesRegex(AssertionError, "shared looks event could not be prepared: .*import refused"):
                 self.library.shared_event("looks", "Round icons")
             with self.assertRaisesRegex(AssertionError, "'Square icons' cannot be checked: .*import refused"):

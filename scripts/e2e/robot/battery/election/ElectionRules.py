@@ -169,7 +169,7 @@ class ElectionRules:
     def council_contest(self):
         scratch.remove(self.directory)
         self.directory = tempfile.mkdtemp(prefix="battery-rules-", dir=scratch.run_root())
-        self.document = fixtures.election_event(
+        self.document = fixtures.council_event(
             "http://voting-portal.invalid", uuid.uuid4().hex[:12]
         )
         self.published = self.result = None

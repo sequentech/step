@@ -68,7 +68,7 @@ class ReviewRules:
     @keyword("the release publishes the council contest with")
     def publish(self, max_votes, unfilled, confirm, audit, order):
         """Author the five settings on the fixture and build the ballot style from it."""
-        document = fixtures.election_event("http://127.0.0.1:3000", uuid.uuid4().hex[:12])
+        document = fixtures.council_event("http://127.0.0.1:3000", uuid.uuid4().hex[:12])
         (election,) = document["elections"]
         (contest,) = document["contests"]
         contest.update(min_votes=0, winning_candidates_num=1, max_votes=settings.literal(max_votes))
