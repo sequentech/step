@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Developers Windmill | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5029/docs/developers/windmill/developers_windmill"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Developers Windmill | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5029/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5029/docs/developers/windmill/developers_windmill"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5029/docs/developers/windmill/developers_windmill" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5029/docs/developers/windmill/developers_windmill" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Developers Windmill","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5029/docs/developers/windmill/developers_windmill"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5029/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-5029/assets/js/runtime~main.22c1f756.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5029/assets/js/runtime~main.7121cda7.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5029/assets/js/main.020372cd.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -159,7 +159,14 @@ process dies. A run takes no new batch once <code>WINDMILL_ELECTORAL_LOG_RUN_BUD
 have passed and is abandoned 60 seconds later, so no delivery stays
 unacknowledged long enough for RabbitMQ&#x27;s <code>consumer_timeout</code> to close its
 channel. The next run continues where it stopped. While events arrive faster
-than they are written, the log lags behind and catches up afterwards.</p>
+than they are written, the log lags behind and catches up afterwards. Batches
+queued by an earlier version get at most half of a run, so a backlog of them
+cannot keep new events from being read.</p>
+<p>A batch that is not written within 30 seconds, for example because immudb
+accepts connections but does not answer, is abandoned and ends the run. Its
+deliveries are handled like those of a board that could not be written, so
+none reaches the delivery limit. A write that still commits after it was
+abandoned is found by its receipts, and its events are not written twice.</p>
 <p>The dispatcher consumes the queue with a prefetch window of one batch.
 Deliveries RabbitMQ sent ahead that a run did not take go back to the queue
 when the run ends. Deliveries whose board could not be written stay
@@ -169,7 +176,7 @@ times is published again as a new message, before the quorum queue&#x27;s delive
 limit drops it. Each board transaction writes up to
 <code>WINDMILL_ELECTORAL_LOG_TX_MAX_ENTRIES</code> entries; every audit row and every
 receipt is one entry, and immudb accepts at most 1,024 per transaction.</p>
-<table><thead><tr><th>Variable</th><th>Default</th><th>Meaning</th></tr></thead><tbody><tr><td><code>WINDMILL_ELECTORAL_LOG_RUN_BUDGET_SECS</code></td><td>120</td><td>Time after which a run takes no new batch; at most 600</td></tr><tr><td><code>WINDMILL_ELECTORAL_LOG_TX_MAX_ENTRIES</code></td><td>1000</td><td>Most entries per board transaction; at most 1,024</td></tr></tbody></table>
+<table><thead><tr><th>Variable</th><th>Default</th><th>Meaning</th></tr></thead><tbody><tr><td><code>WINDMILL_ELECTORAL_LOG_RUN_BUDGET_SECS</code></td><td>120</td><td>Time after which a run takes no new batch; at most 600</td></tr><tr><td><code>WINDMILL_ELECTORAL_LOG_TX_MAX_ENTRIES</code></td><td>1000</td><td>Most entries per board transaction; at least 3, the entries of the largest delivery, and at most 1,024</td></tr></tbody></table>
 <p>Each run logs one <code>Electoral log dispatcher run</code> line per queue with the
 deliveries read, acknowledged, dead-lettered and retained, its duration and
 its rate.</p>
