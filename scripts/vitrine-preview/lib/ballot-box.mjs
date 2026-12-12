@@ -224,6 +224,14 @@ export function createBallotBox({ live, sidecar, electionId, ids, box, rows, log
     const acceptedAt = Math.floor(at.getTime() / 1000);
     const digest = v3.id.toString("hex");
     const { vitrine } = await submit("received", digest, acceptedAt, { ...options, tail: v3.tail });
+    if (vitrine.kind === "unavailable" && vitrine.reason === "rejected") {
+      // As Step, which rolls back a refused received stage: the log refused
+      // the entry (422; since Vitrine a1befe3 also a head the log never
+      // signed at that size, with another root, or dated before it signed
+      // it), so nothing is stored and the device may send the ballot again.
+      log("ballot box: the ballots log refused the received entry; tracking-unavailable, nothing stored");
+      throw new GraphQLError("No Tracking ID for this ballot yet; try again", "tracking-unavailable");
+    }
     let record = { tracking: formatTrackingId(v3.id), digest, trackingAnswer: v3.answer, receivedVitrine: vitrine };
     record = { voter, hash, content, voterPk, received, state: "received", receivedAtMs: at.getTime(), ...record };
     byReceiptKey.set(received.ballot_id, record);

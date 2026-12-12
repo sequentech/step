@@ -149,6 +149,26 @@ test("a ballot is received once, then cast on the voter's signed request", async
   assert.deepEqual(box.ownBallots("someone-else", {}).payload.ballots, []);
 });
 
+test("a received entry the log refuses (422, e.g. a pinned head it never signed) stores nothing", async () => {
+  let refuse = true;
+  const added = [];
+  const sidecar = {
+    add: async (_log, entry) => {
+      added.push(entry);
+      return refuse ? { status: 422, body: "the pinned head of size 40 isn't a checkpoint this log signed\n" } : { status: 202, body: "queued" };
+    },
+    publicGet: async () => ({ status: 200, body: logKey.cosign(40, Buffer.alloc(32, 1), Math.floor(Date.now() / 1000) - 5) }),
+  };
+  const { box } = setup(ELECTION, { sidecar });
+  const { args } = signedBallot();
+  await assert.rejects(box.receive(args, VOTER), (e) => e.code === "tracking-unavailable");
+  // Nothing was kept: the same ballot is sent again, and received this time.
+  refuse = false;
+  const received = await box.receive(args, VOTER);
+  assert.equal(received.vitrine.kind, "queued");
+  assert.deepEqual(added.map(stage), ["received", "received"]);
+});
+
 test("a ballot the voter did not sign is refused", async () => {
   const { box } = setup();
   const { args, ballot } = signedBallot();
