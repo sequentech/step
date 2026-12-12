@@ -56,12 +56,15 @@ The tenant administrator sets the help links in the look and feel settings
     And the stored tenant settings setting "help_links" should be [{"url": "https://example.invalid/robot/admin-help", "title": "Robot admin help"}]
 
 The tenant administrator sets the Google API account email in the integration settings
+    [Documentation]    Integrations clears its inputs after saving. The tenant record keeps
+    ...                the submitted address even though the reopened input is empty.
     [Tags]    scope:tenant.settings
     When the tenant administrator opens the integrations settings
     And the administrator writes "robot-admin@example.invalid" in "settings.gapi_email"
-    And the administrator saves the form
-    And the administrator leaves the form and opens it again
     Then the form should show "robot-admin@example.invalid" for "settings.gapi_email"
+    When the administrator saves the form
+    And the administrator leaves the form and opens it again
+    Then the form should show "" for "settings.gapi_email"
     And the stored tenant settings setting "gapi_email" should be "robot-admin@example.invalid"
 
 The tenant administrator offers French in the language settings

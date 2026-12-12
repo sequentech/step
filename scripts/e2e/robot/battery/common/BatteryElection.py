@@ -10,16 +10,23 @@ step-cli use. Tokens, passwords and ballot plaintexts are never logged.
 
 import copy
 import datetime
+import hashlib
 import json
 import re
 import uuid
 from dataclasses import dataclass
+from pathlib import Path
 
 from robot.api import logger
 from robot.api.deco import keyword, library
 
 from scripts.e2e.journeys import diagnostics, fixtures
 from scripts.e2e.robot.battery.common import settings
+
+def file_sha256(path):
+    """The lower-case hex SHA-256 step-cli import-voters --sha256 declares for a file."""
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
 
 KINDS = {
     "event": ("election_event", "sequent_backend_election_event"),
@@ -237,9 +244,13 @@ class BatteryElection:
         # (MULTIVALUE_USER_ATTRIBUTE_SEPARATOR, sequent-core/src/services/keycloak/user.rs:24).
         authorized = "|".join(sorted(str(row["external_id"]) for row in self.elections))
         self.voters = fixtures.write_census(census, self.tag, self.electorate, authorized)
+        presentation = self.document["election_event"].get("presentation") or {}
+        digest = ()
+        if presentation.get("file_integrity_policy") == "REQUIRED_SHA256":
+            digest = ("--sha256", file_sha256(census))
         self.step(
             "import-voters", "--election-event-id", self.event, "--file-path",
-            str(census), "--is-local",
+            str(census), "--is-local", *digest,
         )  # fmt: skip
         logger.info(
             f"Imported the event with {len(contests)} contest(s), "

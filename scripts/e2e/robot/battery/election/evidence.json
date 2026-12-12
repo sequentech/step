@@ -2145,6 +2145,17 @@
     "rationale": "On the OVCS stack, import-election stored the value authored in a named configuration of stack-events.json (imported once per run) and the case reads it back from the Hasura election or contest row; persistence contract, not voter behaviour."
   },
   {
+    "scope": "election",
+    "field": "permission_label",
+    "value": "configured value",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/election_stack.robot",
+    "case": "A reader without the north-team label sees only the unlabelled election",
+    "rationale": "The election-read role can see the unlabelled election but cannot see the election whose permission label the reader lacks. The case reads both stored labels and queries both IDs in one request (hasura/metadata/databases/backend-db/tables/sequent_backend_election.yaml:398-408)."
+  },
+  {
     "scope": "election.annotations",
     "field": "ivr:i18n",
     "value": "configured value",

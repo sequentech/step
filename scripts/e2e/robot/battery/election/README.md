@@ -16,7 +16,7 @@ value to its cases.
 | `contest_publication.robot` | `lane-core` | Contest settings carried to the published ballot, and refusals |
 | `election_publication.robot` | `lane-core` | Election settings carried to the published ballot, decline and blank ballot policies |
 | `slates.robot` | `lane-core` | Slate configuration checks and choosing a slate |
-| `election_stack.robot` | `lane-stack` | Stored election settings, tally permission, opening and closing, republishing, voting start time zone |
+| `election_stack.robot` | `lane-stack` | Stored election settings, visibility by permission label, tally permission, opening and closing, republishing, voting start time zone |
 | `contest_stack.robot` | `lane-stack` | Stored contest settings, winners and mark limits in the tally |
 | `import_check_stack.robot` | `lane-stack` | Values the OVCS import check refuses before any import task |
 | `publication_stack.robot` | `lane-stack` | Settings read back from the published ballot style |
@@ -120,7 +120,7 @@ the path names the file as authored. Values the check does not cover reach the
 import task; step-cli then reports only a failed task, and the case reads the
 task log, `Error processing election event document: ...` with the full cause
 chain (windmill `tasks/import_election_event.rs:252-253`,
-`services/import/import_election_event.rs:2994-2999`). The ballot style builder
+`services/import/import_election_event.rs:2994`). The ballot style builder
 keeps an unlisted `collapsible_lists` text and drops an unknown tie-breaking
 policy, but the import check refuses both on the stack.
 

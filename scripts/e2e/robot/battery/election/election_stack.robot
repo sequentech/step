@@ -25,6 +25,15 @@ Import stores the election's labels, annotations, EML and permission label
     And the stored election setting "eml" should be "<EML>synthetic</EML>"
     And the stored election setting "permission_label" should be "north-team"
 
+A reader without the north-team label sees only the unlabelled election
+    [Tags]    scope:election    field:permission_label    layer:service-behaviour
+    Given the configured election event election-north is imported
+    And the stored election setting "permission_label" should be "north-team"
+    And the configured election event election-south is imported
+    And the stored election setting "permission_label" should be null
+    When the election reader lists election-north and election-south
+    Then the reader should see only election-south
+
 Import stores the election IVR translation annotation as text
     [Tags]    scope:election.annotations    field:ivr:i18n    layer:import-persistence-publication-contract
     Given the configured election event election-south is imported

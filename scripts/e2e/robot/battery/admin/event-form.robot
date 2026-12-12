@@ -247,6 +247,8 @@ The administrator requires SHA-256 file integrity in the event form
     file_integrity_policy    OPTIONAL    REQUIRED_SHA256
 
 The administrator makes file integrity optional in the event form
+    [Documentation]    The initial event requires a SHA-256, so the fixture supplies the digest
+    ...                of the synthetic voter file before the administrator changes the policy.
     [Tags]    nightly
     [Template]    The administrator chooses an event policy in the form
     file_integrity_policy    REQUIRED_SHA256    OPTIONAL

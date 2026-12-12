@@ -597,6 +597,20 @@ class ReopenTests(unittest.TestCase):
         self.assertFalse(admin.reads_record("POST", self.URL, None, "sequent_backend_contest", "c-1"))
 
 
+class PermissionRefusalTests(unittest.TestCase):
+    def test_only_the_new_rows_permission_check_counts(self):
+        error = {"message": "check constraint of an insert/update permission has failed",
+                 "extensions": {"code": "permission-error"}}
+        self.assertTrue(admin.permission_refusal({"errors": [error]}))
+        for result in (
+            {}, {"errors": []}, {"errors": [error, error]}, {"errors": [error], "data": {}},
+            {"errors": [dict(error, message="some other permission")]},
+            {"errors": [dict(error, extensions={"code": "validation-failed"})]},
+        ):
+            with self.subTest(result=result):
+                self.assertFalse(admin.permission_refusal(result))
+
+
 class SaveMutationTests(unittest.TestCase):
     """The event form sends other mutations before its own update (custom URLs, voter
     authentication, realm attributes, results website: EditElectionEventDataForm.tsx:1400-1426),
@@ -744,16 +758,16 @@ class PinnedZoneTests(unittest.TestCase):
 
 
 class AutocompleteTests(unittest.TestCase):
-    def test_a_reference_autocomplete_is_found_by_its_source_id_inside_the_scope(self):
+    def test_a_reference_autocomplete_is_found_by_its_source_name_inside_the_scope(self):
         self.assertEqual(
             admin.autocomplete_input("parent_id", ".MuiDrawer-paper form"),
-            '.MuiDrawer-paper form input[id="parent_id"]',
+            '.MuiDrawer-paper form input[role="combobox"][name="parent_id"]',
         )
 
     def test_the_chips_of_an_array_autocomplete(self):
         self.assertEqual(
             admin.autocomplete_chips("area_contest_ids", ".MuiDrawer-paper form"),
-            '.MuiDrawer-paper form .MuiAutocomplete-root:has(input[id="area_contest_ids"]) .MuiChip-label',
+            '.MuiDrawer-paper form .MuiAutocomplete-root:has(input[role="combobox"][name="area_contest_ids"]) .MuiChip-label',
         )
 
     def test_an_area_row_is_edited_through_its_own_edit_icon(self):

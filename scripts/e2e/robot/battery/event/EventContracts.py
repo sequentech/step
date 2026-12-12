@@ -8,7 +8,6 @@ Cases that change product state use their own BatteryElection event.
 """
 
 import atexit
-import hashlib
 import json
 import re
 from pathlib import Path
@@ -18,7 +17,7 @@ from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
 from scripts.e2e.robot.battery.common import settings
-from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Outcome
+from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Outcome, file_sha256
 
 CONFIGURED_EVENTS = Path(__file__).with_name("configured-events.json")
 FIXTURE_EVENT_ID = "bdb79900-a46f-4539-8eb6-09c428b5e9c9"
@@ -79,11 +78,6 @@ def sql_export_manifest(text):
     if not found:
         raise AssertionError("The SQL export has no audit_log_export manifest")
     return json.loads(found[-1].replace("''", "'"))
-
-
-def file_sha256(path):
-    """The lower-case hex SHA-256 step-cli import-voters --sha256 declares for a file."""
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def _equal(actual, expected, description):

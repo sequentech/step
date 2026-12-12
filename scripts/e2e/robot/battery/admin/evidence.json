@@ -1502,12 +1502,12 @@
     "scope": "election",
     "field": "permission_label",
     "value": "",
-    "layer": "admin-authoring",
+    "layer": "expected-refusal",
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/admin/election-form.robot",
-    "case": "The administrator writes the election's identifiers, revotes and grace seconds in the election form",
-    "rationale": "A real administrator changes the value with the OVCS admin portal's own form control (packages/admin-portal/src/resources/Election/ElectionDataForm.tsx:881), saves, leaves the form, opens it again through the sidebar and sees the saved value in the control; the case also reads the stored record. Selectors and their sources: admin/README.md."
+    "case": "An administrator cannot assign an election permission label they do not hold",
+    "rationale": "The administrator types an unheld permission label in the election form. Hasura refuses the update on its permission check and the stored label remains null (hasura/metadata/databases/backend-db/tables/sequent_backend_election.yaml:831-840)."
   },
   {
     "scope": "election.presentation",
@@ -2355,7 +2355,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/admin/tenant-settings-forms.robot",
     "case": "The tenant administrator sets the Google API account email in the integration settings",
-    "rationale": "A real tenant administrator changes the value in the OVCS admin portal's Settings screen (packages/admin-portal/src/resources/Settings/SettingsIntegrations.tsx:138), saves, leaves the screen, opens it again from the Settings menu and sees the saved value in the control; the case also reads the stored record. Selectors and their sources: admin/README.md."
+    "rationale": "The administrator edits the address in Integrations. The reopened form clears the input and the tenant record contains the submitted address (packages/admin-portal/src/resources/Settings/SettingsIntegrations.tsx:92-108)."
   },
   {
     "scope": "tenant.settings",

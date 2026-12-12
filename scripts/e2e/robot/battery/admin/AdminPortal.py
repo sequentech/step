@@ -155,6 +155,17 @@ def same_json(shown, expected):
         return False
 
 
+def permission_refusal(result):
+    """Hasura must reject the new row's permission check, with no other errors or data."""
+    errors = result.get("errors") or []
+    return (
+        result.get("data") is None
+        and len(errors) == 1
+        and errors[0].get("extensions", {}).get("code") == "permission-error"
+        and "check constraint of an insert/update permission" in errors[0].get("message", "")
+    )
+
+
 def writes_record(method, url, body, form):
     """A GraphQL mutation that writes the record of `form` (see WRITES)."""
     body = body or ""
@@ -195,12 +206,12 @@ def stored_instant(local, zone):
 
 
 def autocomplete_input(source, scope="form"):
-    """A react-admin AutocompleteInput or AutocompleteArrayInput: its text field's id is the source."""
-    return f'{scope} input[id="{source}"]'
+    """React-admin names the input after its source. MUI generates a fresh id."""
+    return f'{scope} input[role="combobox"][name="{source}"]'
 
 
 def autocomplete_chips(source, scope="form"):
-    return f'{scope} .MuiAutocomplete-root:has(input[id="{source}"]) .MuiChip-label'
+    return f'{scope} .MuiAutocomplete-root:has(input[role="combobox"][name="{source}"]) .MuiChip-label'
 
 
 def area_edit(name):
@@ -901,20 +912,19 @@ class AdminPortal:
             raise AssertionError(f"The {self.form} form does not have {value} picked in {group}")
 
     def _zone_field(self, label):
-        field = self.page.get_by_label(label, exact=True)
+        # MUI gives the opened listbox and its search input the same label.
+        field = self.page.get_by_role("combobox", name=label, exact=True)
         if field.count() != 1:
             raise AssertionError(f"The time zone field {label!r} matched {field.count()} inputs, not one")
         return field
 
     def _type_zone(self, zone, label):
-        """Search the picker by the zone's city: the exact city ranks first and is highlighted
-        (ui-core services/timeZones.ts searchTimeZones; TimeZonePicker autoHighlight), Enter takes it."""
+        """The multiple picker has no auto-highlight. Select the matching city in either picker."""
         field = self._zone_field(label)
         field.scroll_into_view_if_needed(timeout=session.TRANSITION_MS)
         field.click(timeout=session.TRANSITION_MS)
         field.fill(zone_city(zone))
-        self.page.locator('[role="listbox"] li[role="option"]').first.wait_for(timeout=session.TRANSITION_MS)
-        field.press("Enter")
+        self.page.get_by_role("option", name=zone_city(zone)).click(timeout=session.TRANSITION_MS)
 
     @keyword('the administrator picks the time zone ${zone} in "${label}"')
     def pick_zone(self, zone, label):
@@ -945,7 +955,7 @@ class AdminPortal:
             self.page.locator(listbox_option(value)).click(timeout=session.TRANSITION_MS)
 
     @contextlib.contextmanager
-    def _saved(self, form=None):
+    def _saved(self, form=None, *, expect_permission_refusal=False):
         form = form or self.form
         with self.page.expect_response(
             lambda response: writes_record(
@@ -955,8 +965,18 @@ class AdminPortal:
         ) as saved:
             yield
         response = saved.value
-        if response.status != 200 or "errors" in response.json():
+        if expect_permission_refusal:
+            if response.status != 200 or not permission_refusal(response.json()):
+                raise AssertionError("Expected Hasura to refuse the new election label on the permission check")
+        elif response.status != 200 or "errors" in response.json():
             raise AssertionError(f"The admin portal's save returned HTTP {response.status} with errors")
+
+    @keyword("saving the election with this label should be refused for lack of permission")
+    def refuse_election_label(self):
+        if self.form != "election":
+            raise AssertionError("The election form must be open")
+        with self._saved(expect_permission_refusal=True):
+            self.page.locator(SAVE).first.click()
 
     @keyword("the administrator saves the form")
     def save(self):

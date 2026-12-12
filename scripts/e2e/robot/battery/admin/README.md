@@ -9,11 +9,12 @@ A real administrator changes settings through the OVCS admin portal's own forms 
 Each case imports its own synthetic election event, signs in at the portal's root, reaches the event,
 election, contest, candidate or area form through the sidebar's event search and tree (tenant settings
 through the Settings menu entry), changes one or several values with the controls the form binds to
-them, saves, leaves the form and opens it again the same way, and reads the controls. Every case
-asserts the value the reopened form shows; it also reads the stored record and, where the published
-ballot style carries the field and the release case did, publishes with step-cli and reads the
-published ballot style. Evidence layer: `admin-authoring`; one evidence entry per field and value a
-case saves and sees again.
+them, and checks the result against the stored record. Successful edits reopen the saved form and,
+where relevant, publish with step-cli and check the published ballot style. Integrations clears
+its inputs, so the email case checks the address before saving, the empty input on reopening and
+the address in tenant settings. The election label case checks a refusal. The administrator has
+permission to edit the field but holds no labels to assign. Hasura rejects the save and the label
+stays null. This counts as `expected-refusal`, separate from successful `admin-authoring` cases.
 
 Lane `lane-browser`; tag `pr` marks the small pull-request subset, `nightly` the rest. The browser,
 its session handling and screenshot rules come from `../portal/browser_session.py` and

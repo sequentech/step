@@ -266,8 +266,7 @@ The administrator withdraws every voting channel in the election form
 
 The administrator writes the election's identifiers, revotes and grace seconds in the election form
     [Documentation]    Text and number fields of the election form (Election/ElectionDataForm.tsx:642-646, :856-886,
-    ...                :935-940), saved once. The external id is editable while the election has none (:645);
-    ...                the permission label is drawn for permission-label-write (:132-136, :879).
+    ...                :935-940), saved once. The external id is editable while the election has none (:645).
     [Tags]    nightly
     Given a synthetic election event with 1 eligible voters
     And apply fixture settings    election.external_id=null
@@ -279,15 +278,27 @@ The administrator writes the election's identifiers, revotes and grace seconds i
     And the administrator opens the election data form
     And the administrator writes "robot-election-external-1" in "external_id"
     And the administrator writes "3" in "num_allowed_revotes"
-    And the administrator writes "robot-permission" in "permission_label"
     And the administrator writes "300" in "presentation.grace_period_secs"
     And the administrator saves the form
     And the administrator leaves the form and opens it again
     Then the form should show "robot-election-external-1" for "external_id"
     And the form should show "3" for "num_allowed_revotes"
-    And the form should show "robot-permission" for "permission_label"
     And the form should show "300" for "presentation.grace_period_secs"
     And the stored election setting "external_id" should be "robot-election-external-1"
     And the stored election setting "num_allowed_revotes" should be 3
-    And the stored election setting "permission_label" should be "robot-permission"
     And the stored election setting "presentation.grace_period_secs" should be 300
+
+
+An administrator cannot assign an election permission label they do not hold
+    [Documentation]    The stack administrator may edit the label but holds none. Hasura checks the
+    ...                new label against the administrator's labels before writing the election.
+    [Tags]    nightly    scope:election    -layer:admin-authoring    layer:expected-refusal    expected-refusal
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "permission_label" is null
+    When the administrator imports the election event
+    And the administrator signs in to the admin portal
+    And the administrator opens the election data form
+    And the administrator writes "robot-permission" in "permission_label"
+    Then the form should show "robot-permission" for "permission_label"
+    And saving the election with this label should be refused for lack of permission
+    And the stored election setting "permission_label" should be null

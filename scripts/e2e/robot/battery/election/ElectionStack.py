@@ -159,7 +159,7 @@ class ElectionStack:
         """windmill logs `Error processing election event document: {error:#}`
         (tasks/import_election_event.rs:252-253). The step that failed follows
         `Error processing election event file: `, and its cause stays in the chain
-        after it (services/import/import_election_event.rs:2994-2999)."""
+        after it (services/import/import_election_event.rs:2994)."""
         outcome = self.election.last_outcome
         if outcome is None or outcome.code != "import-refused":
             raise AssertionError("No import was refused in this case")
@@ -198,6 +198,27 @@ class ElectionStack:
     def author_slates(self, text):
         """`{Alice}` stands for Alice's candidate id and `{contest}` for the contest id."""
         _author_slates(self.election.document, text)
+
+    @keyword("the election reader lists ${first} and ${second}")
+    def list_as_reader(self, first, second):
+        """Read both imported IDs under the real election-read role, with no admin secret."""
+        election = self.election
+        token = election.bootstrap.admin_token(election.client.Keycloak())
+        reader = election.client.Hasura(token=token, role="election-read")
+        names = {_IMPORTED[name].election: name for name in (first, second)}
+        if len(names) != 2:
+            raise AssertionError("The reader needs two distinct elections")
+        rows = reader.query(
+            """query ($ids: [uuid!]!) {
+              rows: sequent_backend_election(where: {id: {_in: $ids}}) { id }
+            }""",
+            {"ids": list(names)},
+        )["rows"]
+        self.visible_elections = [names[row["id"]] for row in rows]
+
+    @keyword("the reader should see only ${name}")
+    def check_visible_election(self, name):
+        _equal(self.visible_elections, [name], "Elections visible to the reader")
 
     @keyword("the configured election event ${name} is imported")
     def configured(self, name):
