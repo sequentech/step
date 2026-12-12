@@ -945,6 +945,10 @@ const dutchTranslation: TranslationType = {
                 tooltip: "{{state}} · Details tonen",
                 tracker: "Openen in de stembiljettracker",
                 save: "Ontvangstbewijs opslaan",
+                shortReceipt_one:
+                    "Kort ontvangstbewijs klaar over ongeveer {{count}} minuut. Bewaar dit volledige ontvangstbewijs tot dan.",
+                shortReceipt_other:
+                    "Kort ontvangstbewijs klaar over ongeveer {{count}} minuten. Bewaar dit volledige ontvangstbewijs tot dan.",
                 ok: "OK",
                 tag: {
                     cast: "Uitgebracht",

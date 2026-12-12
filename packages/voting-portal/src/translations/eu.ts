@@ -374,8 +374,7 @@ const basqueTranslation: TranslationType = {
                     "Barne-errore bat gertatu da botoa ematean. Mesedez, saiatu berriro geroago edo jarri harremanetan laguntza-zerbitzuarekin.",
                 trackingUnchecked:
                     "Gailu honek ezin izan du egiaztatu hautestontziak bidalitako kodea, beraz ez du bat ere erakusten. Hala ere, zure txartela eman dezakezu edo laguntza eskatu.",
-                tooManyReceived:
-                    "Eman gabe prestatutako txartel gehiegi. Saiatu berriro geroago.",
+                tooManyReceived: "Eman gabe prestatutako txartel gehiegi. Saiatu berriro geroago.",
                 trackingUnavailable:
                     "Hautetontziak ezin izan dio orain zure txartelari kodea eman, eta ez da ezer gorde. Saiatu berriro.",
             },
@@ -945,6 +944,10 @@ const basqueTranslation: TranslationType = {
                 tooltip: "{{state}} · Erakutsi xehetasunak",
                 tracker: "Ireki txartelen jarraitzailean",
                 save: "Gorde ordainagiria",
+                shortReceipt_one:
+                    "Ordainagiri laburra {{count}} minutu inguru barru prest. Gorde ordainagiri oso hau ordura arte.",
+                shortReceipt_other:
+                    "Ordainagiri laburra {{count}} minutu inguru barru prest. Gorde ordainagiri oso hau ordura arte.",
                 ok: "Ados",
                 tag: {
                     cast: "Emana",

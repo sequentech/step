@@ -182,7 +182,7 @@ const spanishTranslation: TranslationType = {
                 lookedFor: "ID de seguimiento buscado",
                 fullId: "ID de seguimiento completo",
                 stage: "Paso de la papeleta",
-                stages: {received: "Recibida", cast: "Emitida", audited: "Auditada"},
+                stages: {received: "Recibida, no emitida", cast: "Emitida", audited: "Auditada"},
             },
             result: {
                 title: "Resultado",

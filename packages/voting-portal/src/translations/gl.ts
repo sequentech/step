@@ -943,6 +943,10 @@ const galegoTranslation: TranslationType = {
                 tooltip: "{{state}} · Mostrar detalles",
                 tracker: "Abrir no rastrexador de papeletas",
                 save: "Gardar o xustificante",
+                shortReceipt_one:
+                    "Xustificante curto listo nun {{count}} minuto. Garde este xustificante completo ata entón.",
+                shortReceipt_other:
+                    "Xustificante curto listo nuns {{count}} minutos. Garde este xustificante completo ata entón.",
                 ok: "Aceptar",
                 tag: {
                     cast: "Emitida",

@@ -944,6 +944,10 @@ const frenchTranslation: TranslationType = {
                 tooltip: "{{state}} · Afficher les détails",
                 tracker: "Ouvrir dans le suivi des bulletins",
                 save: "Enregistrer le justificatif",
+                shortReceipt_one:
+                    "Justificatif court prêt dans environ {{count}} minute. Gardez ce justificatif complet d'ici là.",
+                shortReceipt_other:
+                    "Justificatif court prêt dans environ {{count}} minutes. Gardez ce justificatif complet d'ici là.",
                 ok: "OK",
                 tag: {
                     cast: "Émis",

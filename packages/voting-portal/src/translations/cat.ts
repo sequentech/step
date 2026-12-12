@@ -946,6 +946,10 @@ const catalanTranslation: TranslationType = {
                 tooltip: "{{state}} · Mostra els detalls",
                 tracker: "Obre al seguiment de paperetes",
                 save: "Desa el justificant",
+                shortReceipt_one:
+                    "Justificant curt llest d'aquí a {{count}} minut. Deseu aquest justificant complet fins aleshores.",
+                shortReceipt_other:
+                    "Justificant curt llest d'aquí a uns {{count}} minuts. Deseu aquest justificant complet fins aleshores.",
                 ok: "D'acord",
                 tag: {
                     cast: "Emesa",

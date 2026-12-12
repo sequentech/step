@@ -945,6 +945,10 @@ const tagalogTranslation: TranslationType = {
                 tooltip: "{{state}} · Ipakita ang mga detalye",
                 tracker: "Buksan sa ballot tracker",
                 save: "I-save ang resibo",
+                shortReceipt_one:
+                    "Handa ang maikling resibo sa loob ng mga {{count}} minuto. Itago ang buong resibong ito hanggang doon.",
+                shortReceipt_other:
+                    "Handa ang maikling resibo sa loob ng mga {{count}} minuto. Itago ang buong resibong ito hanggang doon.",
                 ok: "OK",
                 tag: {
                     cast: "Naiboto",

@@ -183,7 +183,7 @@ const galegoTranslation: TranslationType = {
                 lookedFor: "ID de seguimento buscado",
                 fullId: "ID de seguimento completo",
                 stage: "Paso da papeleta",
-                stages: {received: "Recibida", cast: "Emitida", audited: "Auditada"},
+                stages: {received: "Recibida, non emitida", cast: "Emitida", audited: "Auditada"},
             },
             result: {
                 title: "Resultado",

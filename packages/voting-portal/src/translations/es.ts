@@ -947,6 +947,10 @@ const spanishTranslation: TranslationType = {
                 tooltip: "{{state}} · Mostrar detalles",
                 tracker: "Abrir en el rastreador de papeletas",
                 save: "Guardar el justificante",
+                shortReceipt_one:
+                    "Justificante corto listo en un {{count}} minuto. Guarde este justificante completo hasta entonces.",
+                shortReceipt_other:
+                    "Justificante corto listo en unos {{count}} minutos. Guarde este justificante completo hasta entonces.",
                 ok: "Aceptar",
                 tag: {
                     cast: "Emitida",

@@ -182,7 +182,7 @@ const frenchTranslation: TranslationType = {
                 lookedFor: "Identifiant de suivi recherché",
                 fullId: "Identifiant de suivi complet",
                 stage: "Étape du bulletin",
-                stages: {received: "Reçu", cast: "Déposé", audited: "Audité"},
+                stages: {received: "Reçu, non déposé", cast: "Déposé", audited: "Audité"},
             },
             result: {
                 title: "Résultat",
