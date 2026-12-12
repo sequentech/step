@@ -224,7 +224,7 @@ entries together.
 
 ### Vitrine format v2
 
-Step uses Vitrine's format v2 (Vitrine `a1befe3`, vendored SDK in
+Step uses Vitrine's format v2 (Vitrine `1d0440b`, vendored SDK in
 `packages/vendor-npm/VITRINE_COMMIT`). Every Vitrine signature is ML-DSA-44
 (FIPS 204): checkpoint cosignatures are C2SP `0x06` lines and other notes use
 Vitrine's note type `T`. A log has one key, a `0x06` vkey named by its origin:
@@ -256,6 +256,22 @@ root, or is dated before it signed it; on a `queue` log, Windmill's, the
 monitors check that rule instead. A receipt chain of a `received` entry
 without a `head0` block shows an `entry-head0` step that is not checked
 (`head0-missing`); the voter's device keeps head0 in its own chain.
+
+Format v2 slice 2 adds, without changing any of these formats: short
+receipts (a `vitrine/landmark-receipt/v1` of about 1 KB against the landmark
+the log signs at the end of each epoch, ready after the epoch plus
+`cosign-max`; Vitrine's explorer and extension fetch it, and the voting
+portal says when it will be ready next to "Save receipt"); keyed mirrors
+that cosign the epoch checkpoints they hold ("Held by mirrors"); the
+checkpoint archive's trimming (sizes past the window that are not kept
+answer 410); answers to monitor reports; and a WAICT integrity manifest
+derived from each logged release (`vitrine release waict`). The portal's
+"Save receipt" saves the chain without its hub layers (about 28 KB instead
+of about 358 KB); a check fetches them from the log again. "Save evidence"
+keeps every layer. In production, the static hosting of a logged release
+sends `Integrity-Policy: blocked-destinations=(script)` and
+`Integrity-Policy-WAICT-v1: max-age=0, mode=report, manifest="<path>"`, and
+serves the derived manifest at that path; neither header blocks a page.
 
 ### Tracking ID v3
 
