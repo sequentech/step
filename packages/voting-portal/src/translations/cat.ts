@@ -775,7 +775,7 @@ const catalanTranslation: TranslationType = {
                 check: "Comprova-ho de manera independent",
                 caption: "Comprovat pel vostre navegador, amb codi que qualsevol pot inspeccionar.",
                 captionVerified:
-                    "Verificat pel vostre navegador, amb codi que qualsevol pot inspeccionar.",
+                    "Comprovat pel vostre navegador, amb codi que qualsevol pot inspeccionar.",
                 captionProblem:
                     "Trobat pel vostre navegador, amb codi que qualsevol pot inspeccionar.",
                 late: "Normalment vol dir que un node va lent o està fora de línia; no és prova de manipulació. Torneu-ho a comprovar més tard, aquí o en qualsevol altre dispositiu.",
@@ -807,7 +807,7 @@ const catalanTranslation: TranslationType = {
                             "Ancorada als nodes públics. On comproven els navegadors arribarà d'aquí a {{count}} minuts.",
                     },
                     verified: {
-                        head: "Verificada",
+                        head: "Comprovat",
                         sub: "Al registre públic, confirmada per testimonis i ancorada públicament.",
                     },
                     late: {
@@ -856,7 +856,7 @@ const catalanTranslation: TranslationType = {
                     waiting: "Esperant el pas anterior.",
                     skipped: "No comprovat.",
                     failedStep: "Les proves signades d'aquest pas es contradiuen.",
-                    failedTime: "Problema",
+                    failedTime: "Problema demostrat",
                 },
             },
             checksAvailableUntil: "Pots comprovar la teva papereta fins al {{date}}.",
@@ -962,9 +962,9 @@ const catalanTranslation: TranslationType = {
                     checking: "Comprovant…",
                     recorded: "Al registre públic",
                     witnessed: "Confirmada pels testimonis",
-                    verified: "Verificada",
+                    verified: "Comprovat",
                     late: "Tardana",
-                    problem: "Problema",
+                    problem: "Problema demostrat",
                     auditable: "Auditable",
                     auditfail: "Auditoria fallida",
                 },
@@ -1052,9 +1052,9 @@ const catalanTranslation: TranslationType = {
                     checking: "Comprovant…",
                     late: "Tard",
                     mismatch: "No coincideix",
-                    damaged: "Malmès",
+                    damaged: "No s’ha pogut comprovar",
                     noReceipt: "Sense justificant",
-                    unchecked: "No comprovat",
+                    unchecked: "No s’ha pogut comprovar",
                     skipped: "—",
                 },
                 callout: {
@@ -1065,12 +1065,12 @@ const catalanTranslation: TranslationType = {
                 },
                 caption: {
                     notcast:
-                        "No es comprova res fins que l'emeteu. Després, aquesta marca mostra fins on s'ha verificat la vostra papereta.",
+                        "No es comprova res fins que l'emeteu. Després, aquesta marca mostra fins on s'ha comprovat la vostra papereta.",
                     checking:
                         "El navegador està comprovant el registre públic, amb codi que qualsevol pot inspeccionar.",
                     problem: "Detectat pel navegador, amb codi que qualsevol pot inspeccionar.",
                     auditable: "Desxifrat pel navegador, amb codi que qualsevol pot inspeccionar.",
-                    verified: "Verificat pel navegador, amb codi que qualsevol pot inspeccionar.",
+                    verified: "Comprovat pel navegador, amb codi que qualsevol pot inspeccionar.",
                     checked: "Comprovat pel navegador, amb codi que qualsevol pot inspeccionar.",
                     keep: "Guardeu el justificant per tornar-lo a comprovar més tard, al seguiment de paperetes o en un node.",
                 },

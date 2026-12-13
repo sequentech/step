@@ -226,7 +226,7 @@ const tagalogTranslation = {
                         "Kinumpirma ng mga saksi ang talaan. Susunod ang mga pampublikong anchor sa loob ng 10 minuto; hindi na kailangang maghintay.",
                 },
                 verified: {
-                    head: "Na-verify",
+                    head: "Nasuri",
                     sub: "Nasa pampublikong talaan ang iyong balota, kinumpirma ng mga saksi at naka-anchor sa publiko.",
                 },
                 late: {
@@ -286,8 +286,8 @@ const tagalogTranslation = {
                     within10: "Sa loob ng 10 min",
                     within30: "Sa loob ng 30 min",
                     statusLate: "Huli",
-                    statusMismatch: "Hindi tugma",
-                    statusDamaged: "Sira",
+                    statusMismatch: "Hindi tumugma",
+                    statusDamaged: "Hindi masuri",
                 },
             },
         },

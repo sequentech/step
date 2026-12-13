@@ -771,7 +771,7 @@ const tagalogTranslation: TranslationType = {
                 check: "Suriin ito nang hiwalay",
                 caption: "Sinuri ng iyong browser, gamit ang code na maaaring suriin ng sinuman.",
                 captionVerified:
-                    "Napatunayan ng iyong browser, gamit ang code na maaaring suriin ng sinuman.",
+                    "Sinuri ng iyong browser, gamit ang code na maaaring suriin ng sinuman.",
                 captionProblem:
                     "Natagpuan ng iyong browser, gamit ang code na maaaring suriin ng sinuman.",
                 late: "Karaniwang nangangahulugan ito na mabagal o offline ang isang hub; hindi ito patunay ng pakikialam. Suriin muli mamaya, dito o sa ibang device.",
@@ -803,7 +803,7 @@ const tagalogTranslation: TranslationType = {
                             "Naka-anchor sa mga pampublikong hub. Susunod ang kung saan sumusuri ang mga browser sa loob ng {{count}} minuto.",
                     },
                     verified: {
-                        head: "Napatunayan",
+                        head: "Nasuri",
                         sub: "Nasa pampublikong talaan, kinumpirma ng mga saksi at naka-anchor sa publiko.",
                     },
                     late: {
@@ -852,7 +852,7 @@ const tagalogTranslation: TranslationType = {
                     waiting: "Naghihintay sa hakbang sa itaas.",
                     skipped: "Hindi sinuri.",
                     failedStep: "Magkasalungat ang mga nilagdaang patunay para sa hakbang na ito.",
-                    failedTime: "Problema",
+                    failedTime: "Napatunayang problema",
                 },
             },
             checksAvailableUntil: "Maaari mong suriin ang iyong balota hanggang {{date}}.",
@@ -961,9 +961,9 @@ const tagalogTranslation: TranslationType = {
                     checking: "Sinusuri…",
                     recorded: "Nasa pampublikong talaan",
                     witnessed: "Kinumpirma ng mga saksi",
-                    verified: "Na-verify",
+                    verified: "Nasuri",
                     late: "Huli",
-                    problem: "Problema",
+                    problem: "Napatunayang problema",
                     auditable: "Maaaring i-audit",
                     auditfail: "Nabigo ang audit",
                 },
@@ -1051,10 +1051,10 @@ const tagalogTranslation: TranslationType = {
                     withinMinutes: "Sa loob ng {{minutes}} min",
                     checking: "Sinusuri…",
                     late: "Huli",
-                    mismatch: "Hindi tugma",
-                    damaged: "Sira",
+                    mismatch: "Hindi tumugma",
+                    damaged: "Hindi masuri",
                     noReceipt: "Walang resibo",
-                    unchecked: "Hindi nasuri",
+                    unchecked: "Hindi masuri",
                     skipped: "—",
                 },
                 callout: {
@@ -1065,15 +1065,14 @@ const tagalogTranslation: TranslationType = {
                 },
                 caption: {
                     notcast:
-                        "Walang susuriin hangga't hindi mo ito naiboboto. Pagkatapos, ipapakita ng check mark na ito kung hanggang saan na na-verify ang iyong balota.",
+                        "Walang susuriin hangga't hindi mo ito naiboboto. Pagkatapos, ipapakita ng check mark na ito kung hanggang saan na nasuri ang iyong balota.",
                     checking:
                         "Sinusuri ng iyong browser ang pampublikong talaan, gamit ang code na masisiyasat ng sinuman.",
                     problem:
                         "Natuklasan ng iyong browser, gamit ang code na masisiyasat ng sinuman.",
                     auditable:
                         "Na-decrypt ng iyong browser, gamit ang code na masisiyasat ng sinuman.",
-                    verified:
-                        "Na-verify ng iyong browser, gamit ang code na masisiyasat ng sinuman.",
+                    verified: "Sinuri ng iyong browser, gamit ang code na masisiyasat ng sinuman.",
                     checked: "Sinuri ng iyong browser, gamit ang code na masisiyasat ng sinuman.",
                     keep: "Itago ang iyong resibo para masuri ito muli mamaya, sa ballot tracker o sa isang hub.",
                 },

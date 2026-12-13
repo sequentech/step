@@ -406,10 +406,12 @@ const openWithReceipt = async (container: HTMLElement): Promise<HTMLElement> => 
     return dialog
 }
 
-/** The receipt chain the voter saves from the dialog. */
-const savedChain = (dialog: HTMLElement): string => {
+/** The receipt chain the voter saves from the dialog. Saving waits for the
+ * SDK, which drops the hub layers first. */
+const savedChain = async (dialog: HTMLElement): Promise<string> => {
     mockSaveTextFile.mockClear()
     fireEvent.click(within(dialog).getByRole("button", {name: "vitrine.status.save"}))
+    await waitFor(() => expect(mockSaveTextFile).toHaveBeenCalledTimes(1))
     return String(mockSaveTextFile.mock.calls[0][1])
 }
 
@@ -420,7 +422,7 @@ describe("the status of the ballot just cast", () => {
     ] as const)("is checked from the %s, in the page's memory", async (_kind, answer, block) => {
         const {cast} = casting(answer)
         const {container} = renderScreen()
-        const chain = pure.parseChain(savedChain(await openWithReceipt(container)))
+        const chain = pure.parseChain(await savedChain(await openWithReceipt(container)))
         expect(pure.bytes.fromUtf8(chain[block] ?? new Uint8Array())).toBe(cast.text)
         // This fake log serves no tiles, so the record is still waiting for its successors.
         expect(statusButton(container)?.getAttribute("data-status")).toBe("checking")
@@ -448,7 +450,7 @@ describe("the status of the ballot just cast", () => {
         const {container} = renderScreen()
         const dialog = await openWithReceipt(container)
         fireEvent.click(within(dialog).getByRole("button", {name: "vitrine.status.save"}))
-        expect(mockSaveTextFile).toHaveBeenCalledTimes(1)
+        await waitFor(() => expect(mockSaveTextFile).toHaveBeenCalledTimes(1))
         const [name, text, type] = mockSaveTextFile.mock.calls[0]
         expect(name).toBe("ballot-0000-0000.vitrine-receipt")
         expect(pure.parseChain(String(text)).issued).toBeDefined()
@@ -592,7 +594,7 @@ describe("Get email updates on the confirmation screen", () => {
     it("carries the receipt of the ballot just cast in the links' fragments", async () => {
         casting(receiptOf, {policyExtra: WITH_SITES})
         const {container} = renderScreen()
-        const chain = savedChain(await openWithReceipt(container))
+        const chain = await savedChain(await openWithReceipt(container))
         await waitFor(() =>
             expect(container.querySelector(".get-updates-hub")?.getAttribute("href")).toContain(
                 "watch="

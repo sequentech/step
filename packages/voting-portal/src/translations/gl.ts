@@ -772,7 +772,7 @@ const galegoTranslation: TranslationType = {
                 caption:
                     "Comprobado polo teu navegador, con código que calquera pode inspeccionar.",
                 captionVerified:
-                    "Verificado polo teu navegador, con código que calquera pode inspeccionar.",
+                    "Comprobado polo teu navegador, con código que calquera pode inspeccionar.",
                 captionProblem:
                     "Atopado polo teu navegador, con código que calquera pode inspeccionar.",
                 late: "Normalmente significa que un nodo vai lento ou está sen conexión; non é proba de manipulación. Volve comprobalo máis tarde, aquí ou noutro dispositivo.",
@@ -804,7 +804,7 @@ const galegoTranslation: TranslationType = {
                             "Ancorada en nodos públicos. Onde comproban os navegadores chegará en {{count}} minutos.",
                     },
                     verified: {
-                        head: "Verificada",
+                        head: "Comprobado",
                         sub: "No rexistro público, confirmada por testemuñas e ancorada publicamente.",
                     },
                     late: {
@@ -853,7 +853,7 @@ const galegoTranslation: TranslationType = {
                     waiting: "Agardando o paso anterior.",
                     skipped: "Sen comprobar.",
                     failedStep: "As probas asinadas deste paso contradínse entre si.",
-                    failedTime: "Problema",
+                    failedTime: "Problema demostrado",
                 },
             },
             checksAvailableUntil: "Podes comprobar a túa papeleta ata o {{date}}.",
@@ -959,9 +959,9 @@ const galegoTranslation: TranslationType = {
                     checking: "Comprobando…",
                     recorded: "No rexistro público",
                     witnessed: "Confirmada por testemuñas",
-                    verified: "Verificada",
+                    verified: "Comprobado",
                     late: "Con atraso",
-                    problem: "Problema",
+                    problem: "Problema demostrado",
                     auditable: "Auditable",
                     auditfail: "Auditoría fallida",
                 },
@@ -1050,9 +1050,9 @@ const galegoTranslation: TranslationType = {
                     checking: "Comprobando…",
                     late: "Con atraso",
                     mismatch: "Non coincide",
-                    damaged: "Danado",
+                    damaged: "Non se puido comprobar",
                     noReceipt: "Sen xustificante",
-                    unchecked: "Non comprobado",
+                    unchecked: "Non se puido comprobar",
                     skipped: "—",
                 },
                 callout: {
@@ -1063,7 +1063,7 @@ const galegoTranslation: TranslationType = {
                 },
                 caption: {
                     notcast:
-                        "Non se comproba nada ata que a emitas. Despois, esta marca mostra ata onde se verificou a túa papeleta.",
+                        "Non se comproba nada ata que a emitas. Despois, esta marca mostra ata onde se comprobou a túa papeleta.",
                     checking:
                         "O teu navegador está a comprobar o rexistro público, con código que calquera pode inspeccionar.",
                     problem:
@@ -1071,7 +1071,7 @@ const galegoTranslation: TranslationType = {
                     auditable:
                         "Descifrado polo teu navegador, con código que calquera pode inspeccionar.",
                     verified:
-                        "Verificado polo teu navegador, con código que calquera pode inspeccionar.",
+                        "Comprobado polo teu navegador, con código que calquera pode inspeccionar.",
                     checked:
                         "Comprobado polo teu navegador, con código que calquera pode inspeccionar.",
                     keep: "Garda o teu xustificante para volver comprobalo máis tarde, no rastrexador de papeletas ou nun nodo.",

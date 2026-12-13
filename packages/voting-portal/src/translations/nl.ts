@@ -774,7 +774,7 @@ const dutchTranslation: TranslationType = {
                 check: "Onafhankelijk controleren",
                 caption: "Gecontroleerd door uw browser, met code die iedereen kan inspecteren.",
                 captionVerified:
-                    "Geverifieerd door uw browser, met code die iedereen kan inspecteren.",
+                    "Gecontroleerd door uw browser, met code die iedereen kan inspecteren.",
                 captionProblem: "Gevonden door uw browser, met code die iedereen kan inspecteren.",
                 late: "Dit betekent meestal dat een hub traag of offline is; het is geen bewijs van manipulatie. Controleer later opnieuw, hier of op een ander apparaat.",
                 problem:
@@ -805,7 +805,7 @@ const dutchTranslation: TranslationType = {
                             "Verankerd in openbare hubs. Waar browsers controleren volgt binnen {{count}} minuten.",
                     },
                     verified: {
-                        head: "Geverifieerd",
+                        head: "Gecontroleerd",
                         sub: "In het openbare register, bevestigd door getuigen en openbaar verankerd.",
                     },
                     late: {
@@ -854,7 +854,7 @@ const dutchTranslation: TranslationType = {
                     waiting: "Wacht op de stap hierboven.",
                     skipped: "Niet gecontroleerd.",
                     failedStep: "De ondertekende bewijzen van deze stap spreken elkaar tegen.",
-                    failedTime: "Probleem",
+                    failedTime: "Probleem bewezen",
                 },
             },
             checksAvailableUntil: "U kunt uw stembiljet controleren tot {{date}}.",
@@ -961,9 +961,9 @@ const dutchTranslation: TranslationType = {
                     checking: "Controleren…",
                     recorded: "In het openbare register",
                     witnessed: "Bevestigd door getuigen",
-                    verified: "Geverifieerd",
+                    verified: "Gecontroleerd",
                     late: "Vertraagd",
-                    problem: "Probleem",
+                    problem: "Probleem bewezen",
                     auditable: "Auditeerbaar",
                     auditfail: "Audit mislukt",
                 },
@@ -1052,9 +1052,9 @@ const dutchTranslation: TranslationType = {
                     checking: "Controleren…",
                     late: "Vertraagd",
                     mismatch: "Komt niet overeen",
-                    damaged: "Beschadigd",
+                    damaged: "Kon niet worden gecontroleerd",
                     noReceipt: "Geen bewijs",
-                    unchecked: "Niet gecontroleerd",
+                    unchecked: "Kon niet worden gecontroleerd",
                     skipped: "—",
                 },
                 callout: {
@@ -1065,14 +1065,14 @@ const dutchTranslation: TranslationType = {
                 },
                 caption: {
                     notcast:
-                        "Er wordt niets gecontroleerd totdat u uw stem uitbrengt. Daarna laat dit vinkje zien hoe ver uw stembiljet is geverifieerd.",
+                        "Er wordt niets gecontroleerd totdat u uw stem uitbrengt. Daarna laat dit vinkje zien hoe ver uw stembiljet is gecontroleerd.",
                     checking:
                         "Uw browser controleert het openbare register, met code die iedereen kan inspecteren.",
                     problem: "Gevonden door uw browser, met code die iedereen kan inspecteren.",
                     auditable:
                         "Ontsleuteld door uw browser, met code die iedereen kan inspecteren.",
                     verified:
-                        "Geverifieerd door uw browser, met code die iedereen kan inspecteren.",
+                        "Gecontroleerd door uw browser, met code die iedereen kan inspecteren.",
                     checked:
                         "Gecontroleerd door uw browser, met code die iedereen kan inspecteren.",
                     keep: "Bewaar uw ontvangstbewijs om het later opnieuw te controleren, in de stembiljettracker of op een hub.",

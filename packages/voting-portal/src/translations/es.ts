@@ -775,7 +775,7 @@ const spanishTranslation: TranslationType = {
                 caption:
                     "Comprobado por su navegador, con código que cualquiera puede inspeccionar.",
                 captionVerified:
-                    "Verificado por su navegador, con código que cualquiera puede inspeccionar.",
+                    "Comprobado por su navegador, con código que cualquiera puede inspeccionar.",
                 captionProblem:
                     "Encontrado por su navegador, con código que cualquiera puede inspeccionar.",
                 late: "Esto suele significar que un centro va lento o está desconectado; no es prueba de manipulación. Vuelva a comprobarlo más tarde, aquí o en cualquier otro dispositivo.",
@@ -807,7 +807,7 @@ const spanishTranslation: TranslationType = {
                             "Anclada en centros públicos. Donde comprueban los navegadores llegará en {{count}} minutos.",
                     },
                     verified: {
-                        head: "Verificada",
+                        head: "Comprobado",
                         sub: "En el registro público, confirmada por testigos y anclada públicamente.",
                     },
                     late: {
@@ -856,7 +856,7 @@ const spanishTranslation: TranslationType = {
                     waiting: "Esperando el paso anterior.",
                     skipped: "No comprobado.",
                     failedStep: "Las pruebas firmadas de este paso se contradicen entre sí.",
-                    failedTime: "Problema",
+                    failedTime: "Problema demostrado",
                 },
             },
             checksAvailableUntil: "Puedes comprobar tu papeleta hasta el {{date}}.",
@@ -963,9 +963,9 @@ const spanishTranslation: TranslationType = {
                     checking: "Comprobando…",
                     recorded: "En el registro público",
                     witnessed: "Confirmada por testigos",
-                    verified: "Verificada",
+                    verified: "Comprobado",
                     late: "Con retraso",
-                    problem: "Problema",
+                    problem: "Problema demostrado",
                     auditable: "Auditable",
                     auditfail: "Auditoría fallida",
                 },
@@ -1056,9 +1056,9 @@ const spanishTranslation: TranslationType = {
                     checking: "Comprobando…",
                     late: "Con retraso",
                     mismatch: "No coincide",
-                    damaged: "Dañado",
+                    damaged: "No se pudo comprobar",
                     noReceipt: "Sin justificante",
-                    unchecked: "No comprobado",
+                    unchecked: "No se pudo comprobar",
                     skipped: "—",
                 },
                 callout: {
@@ -1069,7 +1069,7 @@ const spanishTranslation: TranslationType = {
                 },
                 caption: {
                     notcast:
-                        "No se comprueba nada hasta que la emita. Después, esta marca muestra hasta dónde se ha verificado su papeleta.",
+                        "No se comprueba nada hasta que la emita. Después, esta marca muestra hasta dónde se ha comprobado su papeleta.",
                     checking:
                         "Su navegador está comprobando el registro público, con código que cualquiera puede inspeccionar.",
                     problem:
@@ -1077,7 +1077,7 @@ const spanishTranslation: TranslationType = {
                     auditable:
                         "Descifrado por su navegador, con código que cualquiera puede inspeccionar.",
                     verified:
-                        "Verificado por su navegador, con código que cualquiera puede inspeccionar.",
+                        "Comprobado por su navegador, con código que cualquiera puede inspeccionar.",
                     checked:
                         "Comprobado por su navegador, con código que cualquiera puede inspeccionar.",
                     keep: "Guarde su justificante para volver a comprobarlo más tarde, en el rastreador de papeletas o en un nodo.",

@@ -244,7 +244,7 @@ const catalanTranslation: TranslationType = {
                         "Els testimonis han confirmat el registre. Els ancoratges públics arriben en menys de 10 minuts; no cal esperar.",
                 },
                 verified: {
-                    head: "Verificada",
+                    head: "Comprovat",
                     sub: "La vostra papereta és al registre públic, confirmada per testimonis i ancorada públicament.",
                 },
                 late: {
@@ -308,7 +308,7 @@ const catalanTranslation: TranslationType = {
                     within30: "En 30 min",
                     statusLate: "Amb retard",
                     statusMismatch: "No coincideix",
-                    statusDamaged: "Malmès",
+                    statusDamaged: "No s’ha pogut comprovar",
                 },
             },
         },

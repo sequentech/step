@@ -6486,15 +6486,15 @@
 
 "@vitrine/ui@file:vendor-npm/vitrine-ui.tgz":
   version "0.1.0"
-  uid b7c01cff7b3dec37b8ccdf1fd9a9375e7fb050c5
-  resolved "file:vendor-npm/vitrine-ui.tgz#b7c01cff7b3dec37b8ccdf1fd9a9375e7fb050c5"
+  uid a6e0005ed422def5e5e33ddd4c9759eca964322f
+  resolved "file:vendor-npm/vitrine-ui.tgz#a6e0005ed422def5e5e33ddd4c9759eca964322f"
   dependencies:
     "@fluent/bundle" "^0.19.1"
     "@vitrine/verify" "0.1.0"
 
 "@vitrine/verify@0.1.0", "@vitrine/verify@file:./vendor-npm/vitrine-verify.tgz", "@vitrine/verify@file:vendor-npm/vitrine-verify.tgz":
   version "0.1.0"
-  resolved "file:./vendor-npm/vitrine-verify.tgz#4f7135bfc9f01f997aa4235b229a2a530980d33c"
+  resolved "file:./vendor-npm/vitrine-verify.tgz#aba036f2422fe07155ed9fca1dfa574b20e4eb4d"
   dependencies:
     "@noble/curves" "^2.5.0"
     "@noble/hashes" "^2.5.0"

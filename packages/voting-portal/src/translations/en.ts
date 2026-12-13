@@ -885,7 +885,7 @@ const englishTranslation = {
                 sealLabel: "Ballot status: {{status}}",
                 check: "Check it independently",
                 caption: "Checked by your browser, with code anyone can inspect.",
-                captionVerified: "Verified by your browser, with code anyone can inspect.",
+                captionVerified: "Checked by your browser, with code anyone can inspect.",
                 captionProblem: "Found by your browser, with code anyone can inspect.",
                 late: "This usually means a hub is slow or offline; it is not evidence of tampering. Check again later, here or on any other device.",
                 problem:
@@ -916,7 +916,7 @@ const englishTranslation = {
                             "Anchored in public hubs. Where browsers check follows within {{count}} minutes.",
                     },
                     verified: {
-                        head: "Verified",
+                        head: "Checked",
                         sub: "In the public record, confirmed by witnesses and anchored publicly.",
                     },
                     late: {
@@ -965,7 +965,7 @@ const englishTranslation = {
                     waiting: "Waiting for the step above.",
                     skipped: "Not checked.",
                     failedStep: "Signed proofs for this step contradict each other.",
-                    failedTime: "Problem",
+                    failedTime: "Problem proven",
                 },
             },
             checksAvailableUntil: "You can check your ballot until {{date}}.",
@@ -1071,9 +1071,9 @@ const englishTranslation = {
                     checking: "Checking…",
                     recorded: "In the public record",
                     witnessed: "Confirmed by witnesses",
-                    verified: "Verified",
+                    verified: "Checked",
                     late: "Late",
-                    problem: "Problem",
+                    problem: "Problem proven",
                     auditable: "Auditable",
                     auditfail: "Audit failed",
                 },
@@ -1101,7 +1101,7 @@ const englishTranslation = {
                         "The public record’s entry #{{index}} is not the one in this receipt.",
                     mismatchNoEntry: "The public record’s entry is not the one in this receipt.",
                     damaged:
-                        "Part of the receipt or the record could not be read or verified. That is a data fault, not evidence of tampering. Your vote was cast.",
+                        "Part of the receipt or the record could not be read or checked. That is a data fault, not evidence of tampering. Your vote was cast.",
                     noReceipt:
                         "This website did not get a receipt for your ballot. Your vote was cast, and the election’s observers have been told.",
                     unchecked: "This website could not check the receipt. Your vote was cast.",
@@ -1145,7 +1145,7 @@ const englishTranslation = {
                     mismatch: "Entry #{{index}} in the record differs from your receipt.",
                     mismatchNoEntry: "An entry in the record differs from your receipt.",
                     contradiction: "Its signed proofs contradict each other.",
-                    damaged: "Its proof is damaged and could not be verified.",
+                    damaged: "Its proof is damaged and could not be checked.",
                     noReceipt: "This website did not get a receipt.",
                     unchecked: "This website could not check the receipt.",
                     skipped: "Not checked, because the step above could not be completed.",
@@ -1156,10 +1156,10 @@ const englishTranslation = {
                     withinMinutes: "Within {{minutes}} min",
                     checking: "Checking…",
                     late: "Late",
-                    mismatch: "Mismatch",
-                    damaged: "Damaged",
+                    mismatch: "Didn't match",
+                    damaged: "Couldn't check",
                     noReceipt: "No receipt",
-                    unchecked: "Not checked",
+                    unchecked: "Couldn't check",
                     skipped: "—",
                 },
                 callout: {
@@ -1170,12 +1170,12 @@ const englishTranslation = {
                 },
                 caption: {
                     notcast:
-                        "Nothing is checked until you cast it. Then this check mark shows how far your ballot has been verified.",
+                        "Nothing is checked until you cast it. Then this check mark shows how far your ballot has been checked.",
                     checking:
                         "Your browser is checking the public record, with code anyone can inspect.",
                     problem: "Found by your browser, with code anyone can inspect.",
                     auditable: "Decrypted by your browser, with code anyone can inspect.",
-                    verified: "Verified by your browser, with code anyone can inspect.",
+                    verified: "Checked by your browser, with code anyone can inspect.",
                     checked: "Checked by your browser, with code anyone can inspect.",
                     keep: "Keep your receipt to check it again later, in the ballot tracker or on a hub.",
                 },

@@ -228,7 +228,7 @@ const englishTranslation = {
                         "Witnesses confirmed the record. Public anchors follow within 10 minutes; no need to wait.",
                 },
                 verified: {
-                    head: "Verified",
+                    head: "Checked",
                     sub: "Your ballot is in the public record, confirmed by witnesses and anchored publicly.",
                 },
                 late: {
@@ -285,8 +285,8 @@ const englishTranslation = {
                     within10: "Within 10 min",
                     within30: "Within 30 min",
                     statusLate: "Late",
-                    statusMismatch: "Mismatch",
-                    statusDamaged: "Damaged",
+                    statusMismatch: "Didn't match",
+                    statusDamaged: "Couldn't check",
                 },
             },
         },
