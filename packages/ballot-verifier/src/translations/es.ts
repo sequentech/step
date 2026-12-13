@@ -232,7 +232,7 @@ const spanishTranslation: TranslationType = {
                         "Los testigos han confirmado el registro. Los anclajes públicos llegan en menos de 10 minutos; no hace falta esperar.",
                 },
                 verified: {
-                    head: "Verificada",
+                    head: "Comprobado",
                     sub: "Su papeleta está en el registro público, confirmada por los testigos y anclada públicamente.",
                 },
                 late: {
@@ -292,7 +292,7 @@ const spanishTranslation: TranslationType = {
                     within30: "En 30 min",
                     statusLate: "Con retraso",
                     statusMismatch: "No coincide",
-                    statusDamaged: "Dañado",
+                    statusDamaged: "No se pudo comprobar",
                 },
             },
         },

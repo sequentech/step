@@ -231,7 +231,7 @@ const galegoTranslation: TranslationType = {
                         "As testemuñas confirmaron o rexistro. As ancoraxes públicas chegan en menos de 10 minutos; non fai falta esperar.",
                 },
                 verified: {
-                    head: "Verificada",
+                    head: "Comprobado",
                     sub: "A túa papeleta está no rexistro público, confirmada por testemuñas e ancorada publicamente.",
                 },
                 late: {
@@ -292,7 +292,7 @@ const galegoTranslation: TranslationType = {
                     within30: "En 30 min",
                     statusLate: "Con atraso",
                     statusMismatch: "Non coincide",
-                    statusDamaged: "Danado",
+                    statusDamaged: "Non se puido comprobar",
                 },
             },
         },

@@ -664,6 +664,7 @@ export const AuditCheck: React.FC<IAuditCheckProps> = ({
                                     <span className="audit-tip-text">{t(`${KEYS}.qrTip`)}</span>
                                 </Box>
                                 <Box
+                                    className="audit-qr-actions"
                                     sx={{
                                         display: "flex",
                                         flexWrap: "wrap",
