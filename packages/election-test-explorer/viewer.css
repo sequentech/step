@@ -1,0 +1,66 @@
+/* SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+ * SPDX-License-Identifier: AGPL-3.0-only */
+:root {
+    font: 15px/1.5 system-ui, sans-serif;
+    color: #172c44;
+    background: #f3f6fa;
+    --line: #dce5ed;
+    --subtle: #52667a;
+    --blue: #164cbb;
+}
+* { box-sizing: border-box }
+body, h1, h2, h3, p, ol { margin: 0 }
+header, .line, .meta, #filters, .candidate { display: flex; align-items: center; gap: 12px }
+header { background: #102a48; color: white; flex-wrap: wrap; padding: 18px max(calc((100% - 1180px)/2), 4%) }
+.brand { font-weight: 750; font-size: 1.32rem; letter-spacing: -.04em }
+h1 { font-size: 1rem; font-weight: 500; border-left: 1px solid #627991; padding-left: 14px }
+#mode { margin-left: auto; font-size: .88rem; color: #bce0ff }
+#notice { background: #fff3cf; padding: 10px; text-align: center }
+main { width: min(92%, 1180px); margin: 30px auto; display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: 22px; align-items: start }
+aside, article { background: white; border: 1px solid var(--line); border-radius: 14px; padding: 20px; overflow-wrap: anywhere }
+article { padding: clamp(18px, 3vw, 36px) }
+h2 { font-size: clamp(1.3rem, 2.2vw, 1.8rem); line-height: 1.2; letter-spacing: -.025em; margin: 10px 0 }
+aside h2, h3 { font-size: 1.06rem; margin: 0 0 12px }
+h3 { margin-top: 24px }
+#count, code, .time, p { color: var(--subtle); font-size: .88rem }
+#count { margin-left: 5px }
+button, input { font: inherit; color: inherit; background: white; border-radius: 8px; border: 1px solid var(--line) }
+button { cursor: pointer }
+button:hover { background: #f6f9ff }
+input { padding: 9px 11px; width: 100% }
+:focus-visible { outline: 3px solid #2876d8; outline-offset: 2px }
+#filters { margin: 12px 0; gap: 4px; flex-wrap: wrap }
+#filters button { padding: 6px 8px; font-size: .8rem; text-transform: capitalize; border-color: transparent }
+#filters button[aria-pressed=true] { background: #12468e; color: white }
+nav { max-height: 65vh; overflow: auto; padding: 4px }
+nav button { display: grid; width: 100%; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; text-align: left; align-items: center; padding: 12px; margin-bottom: 8px }
+nav button[aria-current=true] { background: #edf5ff; border-color: #7ba6e5 }
+nav strong { grid-column: 1 / -1; font-size: .93rem }
+.badge, .elected { display: inline-block; font-size: .76rem; font-weight: 650; border-radius: 50px; padding: 3px 9px; color: #52667a; background: #eef2f7; text-transform: capitalize }
+.badge.passed, .elected { color: #00644a; background: #ddf6ed }
+.badge.failed { color: #ae222a; background: #ffebeb }
+.badge.running { color: #77550d; background: #fff1cd }
+.meta { flex-wrap: wrap; margin-bottom: 18px }
+.meta code:last-child, .line .time { margin-left: auto }
+ol { list-style: none; padding: 0 }
+li { border-top: 1px solid var(--line); padding: 14px 0 }
+.line strong { flex: 1; font-weight: 550 }
+.marker { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 50%; color: var(--subtle); background: #f0f4f8; font-size: .85rem; font-variant-numeric: tabular-nums }
+li p { margin: 6px 0 0 37px }
+li.failed .marker { color: white; background: #af2937 }
+.tally { padding: 18px 20px; margin-top: 18px; background: #f6f9fc; border-radius: 10px }
+.tally h3 { margin: 0 0 4px }
+.candidate { margin-top: 14px; font-size: .95rem; display: grid; grid-template-columns: 48px 1fr 24px 66px; gap: 8px }
+.track, .bar { height: 9px; border-radius: 20px; background: var(--line) }
+.bar { background: #2464c3 }
+.tally a { display: inline-block; color: var(--blue); font-size: .92rem; margin-top: 20px; font-weight: 550 }
+@media (max-width: 760px) {
+    main { grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 16px }
+    header { gap: 6px 10px }
+    #mode { margin-left: 0 }
+    nav { max-height: 230px }
+    .line { gap: 7px }
+    .line .time { display: none }
+    li p { margin-left: 32px }
+    .tally { padding: 14px }
+}

@@ -288,6 +288,11 @@ robot_in() {
     if [[ $lane == browser ]]; then
         lane_env=(--env "ADMIN_PORTAL_URL=${STEP_E2E_ADMIN_PORTAL_URL:-http://localhost:3002}")
     fi
+    if [[ $lane == plurality && ${STEP_E2E_RUST_PARITY:-false} == true ]]; then
+        local checkpoint="$STEP_E2E_BIN_DIR/step-election-checkpoint"
+        [[ -x $checkpoint ]] || { echo 'Missing Linux step-election-checkpoint binary' >&2; return 1; }
+        lane_env+=(--env STEP_E2E_RUST_PARITY=true --env "STEP_E2E_BUILD_SHA=$(git rev-parse HEAD)")
+    fi
     mkdir -p "$results/$lane"
     echo "Lane $lane: background seed $background_seed"
     local container="$STEP_E2E_PROJECT-robot-$lane"

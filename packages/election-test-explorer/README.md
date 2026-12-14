@@ -1,0 +1,59 @@
+<!-- SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io> -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+
+# Sequent Election Test Explorer
+
+The 10.1 pilot follows **Five ballots elect two council members**. Robot still
+drives the services. Rust records progress and independently checks the stored
+results. The Explorer shows the steps and, on success, the actual turnout,
+candidate totals and winners. It does not run shell commands from the browser.
+
+## Codespace or local development
+
+Use the PR branch, Node 20+ and the existing
+[Linux test stack prerequisites](../../docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-battery-run.md).
+Allow room for Docker builds and the stack's free-space check. From the repo
+root, choose a **fresh directory for every run** on the Docker-visible workspace.
+
+Terminal 1:
+
+```sh
+mkdir -p .cache
+export STEP_E2E_OUTPUT_DIR="$(mktemp -d "$PWD/.cache/council.XXXXXX")"
+mkdir "$STEP_E2E_OUTPUT_DIR/explorer"
+echo "$STEP_E2E_OUTPUT_DIR/explorer"
+STEP_E2E_RUST_PARITY=true STEP_ROBOT_ELECTORATE=1000 scripts/e2e/run.sh --suite robot --lanes plurality
+```
+
+Terminal 2, using the path printed above in place of RUN_DIR:
+
+```sh
+node packages/election-test-explorer/index.mjs serve RUN_DIR
+```
+
+Open the **private** port 4178 from Codespaces' Ports tab, or
+<http://127.0.0.1:4178> locally. The viewer waits for the first step during
+setup and refreshes automatically. It shows a timeline, not a live browser
+stream. Stop the viewer with Ctrl+C. If setup fails before the first snapshot,
+check the runner rather than treating an empty screen as a passing test.
+
+## GitHub Actions
+
+Download `election-test-explorer-10-1` from the run, extract the archive
+and open `index.html` directly. It needs no server or internet connection.
+In a saved report, **Incomplete** means the runner had not recorded a final
+status at export. A failed checkpoint does not publish an unverified tally.
+
+To reproduce the export locally, supply a new destination and scan it before sharing:
+
+```sh
+node packages/election-test-explorer/index.mjs export RUN_DIR NEW_REPORT_DIR
+python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py NEW_REPORT_DIR
+node --test packages/election-test-explorer/*.test.mjs
+```
+
+The viewer reads version 1 `run.json` from a dedicated case directory or
+subdirectories with distinct case IDs. Only approved synthetic fields and the
+declared `tally-summary.json` counts are included. Unknown artifact paths,
+raw logs, credentials and ballot openings do not belong in these manifests.
+No arbitrary file server or public preview is required.

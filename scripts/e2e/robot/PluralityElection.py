@@ -3,17 +3,65 @@
 """Robot keywords for a council election in the isolated backend stack."""
 
 import json
+import os
+import subprocess
 import uuid
+from functools import wraps
+from pathlib import Path
 
 from robot.api import logger
 from robot.api.deco import keyword, library
+from robot.libraries.BuiltIn import BuiltIn
 
 from scripts.e2e.journeys import fixtures
+
+
+def record_rust_state(step, state):
+    output = Path(os.environ["STEP_E2E_OUTPUT_DIR"]) / "explorer"
+    output.mkdir(exist_ok=True)
+    binary = Path(os.environ["STEP_E2E_BIN_DIR"]) / "step-election-checkpoint"
+    subprocess.run(
+        [
+            str(binary),
+            "manifest",
+            str(output),
+            state,
+            str(step),
+            os.environ.get("STEP_E2E_BUILD_SHA", ""),
+        ],
+        check=True,
+        timeout=15,
+    )
+
+
+def rust_manifest(step):
+    """Feed lifecycle boundaries to Rust during the opt-in parity run."""
+
+    def decorate(function):
+        @wraps(function)
+        def wrapped(self, *args, **kwargs):
+            if os.environ.get("STEP_E2E_RUST_PARITY") != "true":
+                return function(self, *args, **kwargs)
+            self.rust_step = step
+            record_rust_state(step, "running")
+            try:
+                return function(self, *args, **kwargs)
+            except Exception:
+                try:
+                    record_rust_state(step, "failed")
+                except (OSError, subprocess.SubprocessError):
+                    logger.warn("Could not record the Rust parity failure")
+                raise
+
+        return wrapped
+
+    return decorate
 
 
 @library(scope="TEST")
 class PluralityElection:
     @keyword("a two-seat plurality-at-large election with ${size} eligible voters")
+    @rust_manifest(0)
     def create_election(self, size: int):
         # Runtime clients read their service endpoints on import. Robot can
         # discover and dry-run this suite without a running Compose project.
@@ -140,6 +188,7 @@ class PluralityElection:
             ) from error
 
     @keyword("two trustees complete the automatic key ceremony")
+    @rust_manifest(1)
     def generate_keys(self):
         ceremony = self.client.StepCli.last_id(
             self._step(
@@ -198,11 +247,13 @@ class PluralityElection:
             )
 
     @keyword("the administrator publishes the ballot and opens online voting")
+    @rust_manifest(2)
     def open_voting(self):
         self._step("publish", "--election-event-id", self.event)
         self._set_voting("OPEN")
 
     @keyword("five different voters cast these ballots")
+    @rust_manifest(3)
     def cast_ballots(self, *ballots):
         self._equal(len(ballots), len(self.voters), "Number of ballots specified")
         receipts = set()
@@ -245,6 +296,7 @@ class PluralityElection:
         )
 
     @keyword("the administrator closes voting and completes the tally")
+    @rust_manifest(4)
     def tally(self):
         self._set_voting("CLOSED")
         session = self.client.StepCli.last_id(
@@ -281,6 +333,7 @@ class PluralityElection:
     @keyword(
         "there should be ${valid} valid ballots, ${blank} blank ballots and ${invalid} invalid ballots"
     )
+    @rust_manifest(5)
     def check_turnout(self, valid: int, blank: int, invalid: int):
         (totals,) = self.results["contests"]
         self._equal(
@@ -301,6 +354,7 @@ class PluralityElection:
         )
 
     @keyword("the candidate totals should be")
+    @rust_manifest(6)
     def check_candidates(self, **expected: int):
         rows = self.results["candidates"]
         self._equal(len(rows), len(expected), "Candidate result rows")
@@ -313,6 +367,7 @@ class PluralityElection:
         )
 
     @keyword("the elected candidates in order should be")
+    @rust_manifest(7)
     def check_winners(self, *expected):
         winners = sorted(
             (row["winning_position"], self.names[row["candidate_id"]])
@@ -327,8 +382,37 @@ class PluralityElection:
             + ", ".join(f"{name} (seat {rank})" for rank, name in winners)
             + "."
         )
+        if self.client.ENV.get("STEP_E2E_RUST_PARITY") == "true":
+            self.verify_rust_tally()
+
+    def verify_rust_tally(self):
+        """Temporary parity bridge; Rust owns validation and artifact shaping."""
+        binary = Path(self.client.ENV["STEP_E2E_BIN_DIR"]) / "step-election-checkpoint"
+        path = self.client.OUTPUT / "explorer" / "tally-summary.json"
+        completed = subprocess.run(
+            [str(binary), str(self.electorate), str(path)],
+            input=json.dumps({"candidate_names": self.names, "results": self.results}),
+            text=True,
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+        if completed.returncode != 0:
+            raise AssertionError("The Rust tally parity checkpoint failed")
 
     @keyword("remove the local voter fixture and CLI session")
     def cleanup(self):
-        if hasattr(self, "cli"):
-            self.cli.close()
+        step = getattr(self, "rust_step", None)
+        try:
+            if hasattr(self, "cli"):
+                self.cli.close()
+        except Exception:
+            if step is not None:
+                try:
+                    record_rust_state(step, "failed")
+                except (OSError, subprocess.SubprocessError):
+                    logger.warn("Could not record the cleanup failure")
+            raise
+        if step is not None:
+            status = BuiltIn().get_variable_value("${TEST STATUS}")
+            record_rust_state(step, "passed" if status == "PASS" else "failed")

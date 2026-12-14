@@ -60,6 +60,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
+      - name: Test the Election Test Explorer
+        run: node --test packages/election-test-explorer/*.test.mjs
+
+      - name: Test the Rust election checkpoint
+        run: cargo test --locked --manifest-path scripts/e2e/rust/Cargo.toml
+
       - name: Check the fixture and isolation of the Compose project
         run: |
           cp .devcontainer/.env.development .devcontainer/.env
@@ -239,6 +245,7 @@ jobs:
         env:
           LANES: ${{ matrix.lanes }}
           PATHS: ${{ matrix.paths }}
+          STEP_E2E_RUST_PARITY: ${{ matrix.shard == 'core-plurality' }}
         run: |
           args=(--suite robot --lanes "$LANES" --skip-build --skip-images)
           if [[ -n $PATHS ]]; then args+=(--paths "$PATHS"); fi
@@ -247,6 +254,30 @@ jobs:
             if [[ $BROWSER_SET == all ]]; then args+=(--nightly); fi
           fi
           PIP_NO_INDEX=1 PIP_FIND_LINKS="$RUNNER_TEMP/robot-wheels" scripts/e2e/run.sh "${args[@]}"
+
+      - name: Build and scan the read-only Election Test Explorer
+        id: election-explorer
+        if: always() && matrix.shard == 'core-plurality'
+        run: |
+          input="$STEP_E2E_OUTPUT_DIR/explorer"
+          if [[ ! -f "$input/run.json" ]]; then
+            echo "### Election Test Explorer: no plurality run was recorded" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          report="$RUNNER_TEMP/election-test-explorer"
+          node packages/election-test-explorer/index.mjs export "$input" "$report"
+          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$report"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          echo "### Election Test Explorer: download the artifact, extract it, and open index.html" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Election Test Explorer
+        if: always() && steps.election-explorer.outputs.ready == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: election-test-explorer-10-1
+          path: ${{ runner.temp }}/election-test-explorer/
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Record the background seed and its replay commands in the summary
         if: always()
