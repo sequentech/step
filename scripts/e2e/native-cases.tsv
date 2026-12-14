@@ -758,3 +758,7 @@ tenant-the-stored-tenant-keeps-the-style-sheet	event-contracts
 tenant-the-stored-tenant-keeps-an-empty-style-sheet	event-contracts
 results-website-public	event-contracts
 results-website-authenticated	event-contracts
+event-other-channels-on	event-contracts
+event-other-channels-off	event-contracts
+online-accepted	event-contracts
+online-refused	event-contracts

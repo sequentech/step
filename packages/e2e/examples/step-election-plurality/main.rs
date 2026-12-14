@@ -3,6 +3,7 @@
 
 //! Native election stories, run only inside the bootstrapped disposable Compose driver.
 mod authoring;
+mod channels;
 mod contracts;
 mod downloads;
 mod fixture;

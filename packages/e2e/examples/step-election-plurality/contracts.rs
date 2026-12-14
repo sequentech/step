@@ -408,10 +408,12 @@ pub fn run(root: &Path) -> Result<()> {
             }
         }
     }
+    let channels = crate::channels::run(root);
     let authoring = crate::authoring::run(root);
     if passed != cases.len() {
         bail!("Only {passed} of {} event contracts passed", cases.len())
     }
+    channels?;
     authoring
 }
 
@@ -422,7 +424,7 @@ mod tests {
     fn contracts_preserve_all_source_titles() {
         let events: Value = serde_json::from_str(EVENTS).unwrap();
         let cases: Vec<Case> = serde_json::from_str(CASES).unwrap();
-        assert_eq!(cases.len(), 158);
+        assert_eq!(cases.len(), 160);
         for suite in [
             "event-settings-from-newer-versions",
             "event-presentation-policies",
@@ -466,7 +468,7 @@ mod tests {
         for (key, overlay) in events.as_object().unwrap() {
             let doc = document("contract", overlay).unwrap();
             let fixture = Snapshot {
-                stored: json!({"events":[doc["election_event"]],"candidates":doc["candidates"]}),
+                stored: json!({"events":[doc["election_event"]],"candidates":doc["candidates"],"elections":doc["elections"]}),
                 style: Value::Null,
             };
             for case in cases.iter().filter(|case| &case.event == key) {
