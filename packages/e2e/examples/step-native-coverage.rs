@@ -40,7 +40,7 @@ fn plan(text: &str) -> Result<BTreeMap<&str, &str>> {
             !id.is_empty()
                 && matches!(
                     lane,
-                    "plurality" | "revote" | "ballot-screen" | "contest-marks"
+                    "plurality" | "revote" | "ballot-screen" | "contest-marks" | "area-count"
                 ),
             "Invalid case or lane"
         );
@@ -169,7 +169,7 @@ mod tests {
 
     #[test]
     fn known_plan_and_real_execution() {
-        assert_eq!(plan(PLAN).unwrap().len(), 299);
+        assert_eq!(plan(PLAN).unwrap().len(), 328);
         let p = plan("a\tplurality\n").unwrap();
         assert!(verify(
             &p,

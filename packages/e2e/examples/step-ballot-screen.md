@@ -62,3 +62,18 @@ suites start with permissive contest policies and bounds 0–2. The 43 event
 and candidate refusals start with the original Council policy defaults.
 They check why the ballot builder refused a setting, not whether import
 or another service refused it.
+
+## Fixed-voter area counts
+
+The 29 Velvet cases start after decode. The same nine synthetic voters
+cast in North and South, with optional approved sheets. The per-candidate
+expected counts in [counts.json](election_rules/counts.json) follow Alice,
+Bob and Carol in that order. An empty array means Velvet must report no
+candidate rows, not three zeroes. No tally is computed by the test runner.
+This checks the release count, **not** approval filtering in Windmill.
+
+    cargo build --locked -p velvet --bin velvet
+    report="$(mktemp -d)/area-count"
+    cargo run --locked -p e2e --example step-area-count -- \
+      "$(pwd)/target/debug/velvet" "$report"
+    node election-test-explorer/index.mjs serve "$report"
