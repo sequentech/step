@@ -252,7 +252,7 @@ function ballotPngChunk(name, contents = Buffer.alloc(0)) {
 }
 
 function ballotPng(extra = Buffer.alloc(0)) {
-    // Structural fixture only; record_pc08.py separately verifies Chromium PNG CRCs.
+    // Structural fixture only; step-record-pc08 separately verifies Chromium PNG CRCs.
     const header = Buffer.alloc(13)
     header.writeUInt32BE(120)
     header.writeUInt32BE(180, 4)

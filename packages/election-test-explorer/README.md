@@ -96,7 +96,7 @@ set a fresh `STEP_E2E_OUTPUT_DIR` as above, then run:
 ```sh
 STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml \
   scripts/e2e/run.sh --suite robot --lanes browser --paths portal/cast-dialogs.robot --test 'PC-08*'
-python3 packages/election-test-explorer/record_pc08.py \
+cargo run --locked --manifest-path packages/Cargo.toml -p e2e --example step-record-pc08 -- \
   "$STEP_E2E_OUTPUT_DIR/robot/browser" "$STEP_E2E_OUTPUT_DIR/pc08" "$(git rev-parse HEAD)"
 node packages/election-test-explorer/index.mjs serve "$STEP_E2E_OUTPUT_DIR/pc08"
 ```
