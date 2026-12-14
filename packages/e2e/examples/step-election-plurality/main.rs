@@ -493,7 +493,8 @@ impl Driver {
           executions: sequent_backend_tally_session_execution(where:{tally_session_id:{_eq:$session},
             results_event_id:{_is_null:false}},order_by:{current_message_id:desc},limit:1){results_event_id}
         }",json!({"session":id}))?;
-                let result = text(&one(&data["executions"])?["results_event_id"])?;
+                let runs = expect_rows(data.get("executions"), 1, Check::TallyExecutions)?;
+                let result = text(&runs[0]["results_event_id"])?;
                 let results = self.query(None,"query ($result:uuid!, $contest:uuid!){
           contests: sequent_backend_results_contest(where:{results_event_id:{_eq:$result},contest_id:{_eq:$contest}}){
             eligible:elegible_census total_votes total_valid_votes total_blank_votes total_invalid_votes

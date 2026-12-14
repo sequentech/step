@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::plurality_evidence::{Check, Failure, Observed};
-use crate::{array, fixture, one, text, Driver, KEYCLOAK, PORTAL, S3};
+use crate::{array, fixture, text, Driver, KEYCLOAK, PORTAL, S3};
 use anyhow::{ensure, Context, Result};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use html5ever::tokenizer::{BufferQueue, StartTag, Token, TokenSink, TokenSinkResult, Tokenizer};
@@ -224,7 +224,12 @@ impl Driver {
                 let token = self.login(&user).context("Login")?;
                 stage = Check::BallotStyle;
                 let status = self.status(&token)?;
-                let style = self.style(one(&status["get_ballot_files_urls"]["files"])?)?;
+                let files = crate::expect_rows(
+                    status["get_ballot_files_urls"].get("files"),
+                    1,
+                    Check::BallotStyle,
+                )?;
+                let style = self.style(&files[0])?;
                 stage = Check::Encrypt;
                 let choices = fixture::choices(&style, &self.contest, selected)?;
                 let ballot = self.encrypt(&style, &choices)?;
@@ -243,6 +248,7 @@ impl Driver {
                 "ballotId":text(&ballot["ballotId"])?, "content":text(&ballot["content"])?}),
                 )?;
                 let receipt = &cast["insert_cast_vote"];
+                check_receipt(&self.event, &self.election, &ballot, receipt)?;
                 stage = Check::ReadStored;
                 let after = self.status(&token)?;
                 let rows = crate::expect_rows(
@@ -251,7 +257,7 @@ impl Driver {
                     Check::StoredRows,
                 )?;
                 let vote = &rows[0];
-                check_receipt(&self.event, &self.election, &ballot, receipt, vote)?;
+                check_stored(&self.event, &self.election, receipt, vote)?;
                 if !receipts.insert(text(&receipt["ballot_id"])?.to_owned()) {
                     return Err(Failure::new(Check::ReceiptDuplicate, Observed::Duplicate).into());
                 }
@@ -275,13 +281,7 @@ fn same(value: Option<&Value>, expected: &str, check: Check) -> Result<()> {
     }
 }
 
-fn check_receipt(
-    event: &str,
-    election: &str,
-    ballot: &Value,
-    receipt: &Value,
-    vote: &Value,
-) -> Result<()> {
+fn check_receipt(event: &str, election: &str, ballot: &Value, receipt: &Value) -> Result<()> {
     if !receipt.is_object() {
         return Err(Failure::new(Check::Receipt, Observed::kind(Some(receipt))).into());
     }
@@ -318,6 +318,10 @@ fn check_receipt(
     if let Some(actual) = invalid {
         return Err(Failure::new(Check::ReceiptSignature, actual).into());
     }
+    Ok(())
+}
+
+fn check_stored(event: &str, election: &str, receipt: &Value, vote: &Value) -> Result<()> {
     let id = receipt.get("id");
     let id = id
         .and_then(Value::as_str)
@@ -352,9 +356,9 @@ mod tests {
         let ballot = json!({"ballotId":"b","content":"encrypted"});
         let receipt = json!({"id":"id","election_id":"e","election_event_id":"ev","ballot_id":"b","content":"encrypted","cast_ballot_signature":vec![1u8;64]});
         let vote = json!({"id":"id","election_event_id":"ev","election_id":"e","status":"valid"});
-        check_receipt("ev", "e", &ballot, &receipt, &vote).unwrap();
+        check_receipt("ev", "e", &ballot, &receipt).unwrap();
+        check_stored("ev", "e", &receipt, &vote).unwrap();
         for key in [
-            "id",
             "content",
             "cast_ballot_signature",
             "ballot_id",
@@ -363,7 +367,7 @@ mod tests {
         ] {
             let mut changed = receipt.clone();
             changed[key] = Value::Null;
-            assert!(check_receipt("ev", "e", &ballot, &changed, &vote).is_err());
+            assert!(check_receipt("ev", "e", &ballot, &changed).is_err());
         }
         for signature in [
             json!(vec![0u8; 64]),
@@ -373,11 +377,11 @@ mod tests {
         ] {
             let mut changed = receipt.clone();
             changed["cast_ballot_signature"] = signature;
-            assert!(check_receipt("ev", "e", &ballot, &changed, &vote).is_err());
+            assert!(check_receipt("ev", "e", &ballot, &changed).is_err());
         }
         let mut changed = vote.clone();
         changed["status"] = json!("discarded");
-        assert!(check_receipt("ev", "e", &ballot, &receipt, &changed).is_err());
+        assert!(check_stored("ev", "e", &receipt, &changed).is_err());
     }
     #[test]
     fn reports_signature_type_without_copying_ballot_or_service_values() {
@@ -385,14 +389,8 @@ mod tests {
         let receipt = json!({"id":"private-reference","election_id":"private-election",
             "election_event_id":"private-event","ballot_id":"secret-id","content":"secret-ciphertext",
             "cast_ballot_signature":"private-token-not-bytes"});
-        let error = check_receipt(
-            "private-event",
-            "private-election",
-            &ballot,
-            &receipt,
-            &json!({}),
-        )
-        .unwrap_err();
+        let error =
+            check_receipt("private-event", "private-election", &ballot, &receipt).unwrap_err();
         let mut failure = crate::safe_failure(&error, Check::CastRequest);
         failure.ballot = Some(2);
         assert_eq!(failure.detail(), "Ballot 2 of 5: receipt signature");
