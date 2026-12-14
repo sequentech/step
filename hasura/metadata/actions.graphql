@@ -1943,9 +1943,7 @@ type Mutation {
 }
 
 type Query {
-    vote_notification_keys(
-        election_event_id: uuid!
-    ): VoteNotificationKeysOutput
+    vote_notification_keys(election_event_id: uuid!): VoteNotificationKeysOutput
 }
 
 type Query {
