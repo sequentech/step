@@ -259,12 +259,16 @@ jobs:
 
   build-and-push-root-account:
     if: ${{ github.event.inputs.infra_only == 'false' }}
+    permissions:
+      contents: read
+      id-token: write
     uses: ./.github/workflows/reusable_build_push_root.yml
     needs: release
     secrets: inherit
     with:
       tag: ${{ needs.release.outputs.VERSION }}
       push: true
+      publish_dev: true
 
   trigger-beyond-release:
     needs: [release]
