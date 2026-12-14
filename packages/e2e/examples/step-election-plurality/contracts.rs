@@ -10,6 +10,15 @@ use serde_json::{json, Value};
 use std::{env, fs, path::Path};
 use tempfile::NamedTempFile;
 
+const CONTROLS: &str = include_str!("storage-controls.json");
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Control {
+    overlay: Value,
+    case: Case,
+}
+
 const EVENTS: &str =
     include_str!("../../../../scripts/e2e/robot/battery/event/configured-events.json");
 const ELECTIONS: &str =
@@ -48,6 +57,7 @@ enum Kind {
     Contest,
     #[serde(rename = "self")]
     Remapped,
+    Reference,
 }
 
 fn english(row: &Value) -> Option<&str> {
@@ -136,7 +146,14 @@ fn mode(key: &str) -> Mode {
 }
 fn prepare(key: &str, overlay: &Value, stage: &mut usize) -> Result<Snapshot> {
     let mut driver = Driver::new(1)?;
-    driver.import(&document(&driver.tag, overlay)?)?;
+    let mut doc = document(&driver.tag, overlay)?;
+    if key == "stored-omitted-label" {
+        doc["election_event"]
+            .as_object_mut()
+            .context("Missing event")?
+            .remove("permission_label");
+    }
+    driver.import(&doc)?;
     *stage = 1;
     let style = if mode(key) == Mode::Store {
         Value::Null
@@ -155,7 +172,7 @@ fn prepare(key: &str, overlay: &Value, stage: &mut usize) -> Result<Snapshot> {
     *stage = 2;
     let stored=driver.query(None,"query ($event: uuid!) {
         events: sequent_backend_election_event(where:{id:{_eq:$event}}){
-            id annotations audit_election_event_id description encryption_protocol external_id is_audit labels presentation voting_channels
+            id permission_label annotations audit_election_event_id description encryption_protocol external_id is_audit labels presentation voting_channels
         }
         candidates: sequent_backend_candidate(where:{election_event_id:{_eq:$event}}){
             id contest_id presentation annotations description external_id image_document_id is_public labels type
@@ -164,7 +181,7 @@ fn prepare(key: &str, overlay: &Value, stage: &mut usize) -> Result<Snapshot> {
             id presentation labels conditions image_document_id is_active tally_configuration voting_type is_encrypted annotations
         }
         elections: sequent_backend_election(where:{election_event_id:{_eq:$event}}){
-            id presentation labels annotations eml permission_label description image_document_id external_id
+            id keys_ceremony_id presentation labels annotations eml permission_label description image_document_id external_id
             is_consolidated_ballot_encoding spoil_ballot_option is_kiosk receipts voting_channels status
         }
     }",json!({"event":driver.event}))?;
@@ -266,6 +283,15 @@ impl Assertion {
                 "Value differs or is missing"
             ),
             Kind::Absent => ensure!(actual.is_none_or(|v| v.is_null()), "Expected no value"),
+            Kind::Reference => {
+                let reference = actual.context("Missing ceremony reference")?;
+                ensure!(
+                    reference != self.value
+                        && reference == row["annotations"]["ceremony-reference"]
+                        && uuid::Uuid::parse_str(text(&reference)?)?.get_version_num() == 4,
+                    "Expected one fresh v4 ceremony reference"
+                );
+            }
             Kind::Remapped => {
                 let id = text(&row["id"])?;
                 ensure!(
@@ -307,7 +333,7 @@ fn report(root: &Path, case: &Case, stage: usize, state: &str) -> Result<()> {
     );
     let suite = format!(
         "scripts/e2e/robot/battery/{}/{}.robot",
-        if case.event.len() == 1 {
+        if case.event.len() == 1 || case.suite == "event-policies-in-service" {
             "event"
         } else {
             "election"
@@ -378,6 +404,14 @@ pub fn run(root: &Path) -> Result<()> {
         )?);
     let mut cases: Vec<Case> = serde_json::from_str(CASES)?;
     cases.extend(serde_json::from_str::<Vec<Case>>(ELECTION_CASES)?);
+    for control in serde_json::from_str::<Vec<Control>>(CONTROLS)? {
+        ensure!(
+            events.get(&control.case.event).is_none(),
+            "Duplicate fixture name"
+        );
+        events[&control.case.event] = control.overlay;
+        cases.push(control.case);
+    }
     let mut passed = 0;
     for (key, overlay) in events.as_object().context("Invalid configured events")? {
         let group: Vec<_> = cases.iter().filter(|case| &case.event == key).collect();
@@ -483,6 +517,46 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+    #[test]
+    fn persistence_controls_use_original_titles_and_require_a_new_uuid() {
+        let controls: Vec<Control> = serde_json::from_str(CONTROLS).unwrap();
+        assert_eq!(controls.len(), 5);
+        for control in controls {
+            let case = control.case;
+            let folder = if case.suite == "event-policies-in-service" {
+                "event"
+            } else {
+                "election"
+            };
+            let path = format!(
+                "{}/../../scripts/e2e/robot/battery/{folder}/{}.robot",
+                env!("CARGO_MANIFEST_DIR"),
+                case.suite
+            );
+            assert!(fs::read_to_string(path)
+                .unwrap()
+                .lines()
+                .any(|line| line == case.title));
+            let doc = document("stored", &control.overlay).unwrap();
+            let mut snapshot = Snapshot {
+                stored: json!({"events":[doc["election_event"]],"contests":doc["contests"],"elections":doc["elections"]}),
+                style: Value::Null,
+            };
+            let check = &case.checks[0];
+            if matches!(check.kind, Kind::Reference) {
+                assert!(check.verify(&snapshot).is_err());
+                let id = uuid::Uuid::new_v4().to_string();
+                snapshot.stored["elections"][0]["keys_ceremony_id"] = json!(id);
+                assert!(check.verify(&snapshot).is_err());
+                snapshot.stored["elections"][0]["annotations"]["ceremony-reference"] = json!(id);
+            }
+            if case.id == "stored-empty-label" {
+                assert!(check.verify(&snapshot).is_err());
+                snapshot.stored["events"][0]["permission_label"] = Value::Null;
+            }
+            check.verify(&snapshot).unwrap();
         }
     }
     #[test]

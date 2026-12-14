@@ -762,3 +762,8 @@ event-other-channels-on	event-contracts
 event-other-channels-off	event-contracts
 online-accepted	event-contracts
 online-refused	event-contracts
+stored-key-reference	event-contracts
+stored-election-policy	event-contracts
+stored-contest-policy	event-contracts
+stored-omitted-label	event-contracts
+stored-empty-label	event-contracts
