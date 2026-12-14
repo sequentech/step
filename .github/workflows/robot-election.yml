@@ -11,6 +11,10 @@ on:
         type: choice
         options: [all, pr]
         default: all
+      native_pc08_compare:
+        description: Compare the native PC-08 browser pilot with the authoritative Robot evidence
+        type: boolean
+        default: false
       background_seed:
         description: Seed of the seeded background suites (blank = this run's id)
         type: string
@@ -32,7 +36,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: robot-election-${{ github.event.pull_request.number || github.ref }}
+  group: robot-election-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'workflow_dispatch' && inputs.native_pc08_compare == true && '-native-pc08-compare' || '' }}
   cancel-in-progress: true
 
 env:
@@ -573,3 +577,108 @@ jobs:
       - name: Verify every planned native case actually completed
         if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
         run: '"$STEP_E2E_BIN_DIR/step-native-coverage" "$NATIVE_RESULTS" "$(git rev-parse HEAD)"'
+
+  optional-native-pc08:
+    # Dispatch only; neither branch protection nor Robot coverage waits on this job.
+    needs: [build, battery]
+    if: ${{ !cancelled() && github.repository == 'sequentech/step' && github.event_name == 'workflow_dispatch' && inputs.native_pc08_compare == true && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/optional-native-pc08
+      STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-pc08-compare
+      STEP_E2E_RUNTIME_IMAGE: step-robot-10-1-cargo:${{ github.sha }}
+      STEP_E2E_MIN_FREE_GB: "3"
+      STEP_E2E_WARN_FREE_GB: "15"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Check the exact-build evidence comparator
+        run: node --test scripts/e2e/compare-pc08.test.mjs
+
+      - name: Make room for the 10.1 stack
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: robot-election-10-1-binaries
+          path: ${{ env.STEP_E2E_BIN_DIR }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: robot-election-10-1-stack-images
+          path: ${{ env.STEP_E2E_IMAGES_DIR }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: robot-election-10-1-overlay-images
+          path: ${{ env.STEP_E2E_IMAGES_DIR }}
+      - name: Download verified Robot PC-08 report if available
+        id: robot-pc08
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: election-test-explorer-ballot-10-1
+          path: ${{ runner.temp }}/pc08-robot-comparison
+
+      - name: Reuse same-run binaries and release images; build only the private browser pair
+        id: pc08-stack
+        run: |
+          find "$STEP_E2E_BIN_DIR" -maxdepth 1 -type f -exec chmod +x {} +
+          for binary in step-election-plurality battery_audit_ballot; do
+            test -x "$STEP_E2E_BIN_DIR/$binary"
+          done
+          for filename in stack-images.tar.zst overlay-images.tar.zst; do
+            archive="$STEP_E2E_IMAGES_DIR/$filename"
+            zstd -dc -- "$archive" | docker load
+            rm -f -- "$archive"
+          done
+          docker image inspect "$STEP_E2E_RUNTIME_IMAGE" >/dev/null
+          docker image inspect "step-robot-10-1-voting-portal:$STEP_E2E_IMAGE_TAG" >/dev/null
+          for target in browser driver; do
+            docker build --target "$target" --build-arg "STEP_E2E_RUNTIME_IMAGE=$STEP_E2E_RUNTIME_IMAGE" \
+              --tag "step-native-pc08-$target:$STEP_E2E_IMAGE_TAG" -f packages/Dockerfile.pc08 packages
+          done
+
+      - name: Run native PC-08 with a fresh synthetic election
+        id: pc08-native
+        run: |
+          if ! scripts/e2e/run.sh --suite rust-pc08-browser --skip-images --skip-build > "$RUNNER_TEMP/pc08-private.log" 2>&1; then
+            printf 'Native PC-08 failed; only scanned Explorer evidence can be uploaded.\n' >&2
+            exit 1
+          fi
+
+      - name: Export and scan only the native Explorer report
+        id: pc08-explorer
+        if: ${{ !cancelled() && steps.pc08-stack.outcome == 'success' }}
+        run: |
+          input="$STEP_E2E_OUTPUT_DIR/explorer/pc08-native-browser"
+          if [[ ! -f "$input/run.json" ]]; then
+            printf '### Optional native PC-08\n\nThe driver did not record a scenario. No report uploaded.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          output="$RUNNER_TEMP/pc08-native-comparison"
+          node packages/election-test-explorer/index.mjs export "$input" "$output"
+          node packages/election-test-explorer/summary.mjs "$input" > "$output/summary.md"
+          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$output"
+          cat "$output/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the scanned native PC-08 report
+        if: ${{ !cancelled() && steps.pc08-explorer.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: election-test-explorer-native-pc08-comparison-10-1
+          path: ${{ runner.temp }}/pc08-native-comparison/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Compare exact-build evidence with the authoritative Robot case
+        if: ${{ !cancelled() && steps.pc08-stack.outcome == 'success' }}
+        env:
+          NATIVE_PASS: ${{ steps.pc08-native.outcome == 'success' && steps.pc08-explorer.outputs.ready == 'true' }}
+          ROBOT_READY: ${{ steps.robot-pc08.outcome == 'success' }}
+        run: |
+          node packages/election-test-explorer/compare-pc08.mjs "$GITHUB_SHA" \
+            "$RUNNER_TEMP/pc08-robot-comparison/index.html" \
+            "$RUNNER_TEMP/pc08-native-comparison/index.html" >> "$GITHUB_STEP_SUMMARY"

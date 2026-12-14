@@ -172,6 +172,7 @@ fn manifest(out: &Path, completed: usize, state: &str) -> Result<()> {
         "title":title, "status":if i < completed {"passed"} else if i > completed {"pending"} else {state}
     })).collect::<Vec<_>>();
     let mut data = json!({"schemaVersion":1, "caseId":"pc08-native-browser",
+        "buildSha":env::var("STEP_E2E_BUILD_SHA").unwrap_or_default(),
         "title":"PC-08: City council ballot, audit and confirmation (native)", "status":state, "steps":steps});
     if state == "passed" {
         data["artifacts"] = json!([{"label":"Actual unmarked ballot", "path":"pc08-native-ballot.png", "kind":"png"}]);
