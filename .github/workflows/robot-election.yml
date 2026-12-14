@@ -579,9 +579,16 @@ jobs:
         run: '"$STEP_E2E_BIN_DIR/step-native-coverage" "$NATIVE_RESULTS" "$(git rev-parse HEAD)"'
 
   optional-native-pc08:
-    # Dispatch only; neither branch protection nor Robot coverage waits on this job.
+    # No authority over the Robot checks; a same-repository PR sync needs an explicit marker.
     needs: [build, battery]
-    if: ${{ !cancelled() && github.repository == 'sequentech/step' && github.event_name == 'workflow_dispatch' && inputs.native_pc08_compare == true && needs.build.result == 'success' }}
+    if: >-
+      ${{ !cancelled() && github.repository == 'sequentech/step' && needs.build.result == 'success'
+      && ((github.event_name == 'workflow_dispatch' && inputs.native_pc08_compare == true)
+      || (github.event_name == 'pull_request' && github.event.action == 'synchronize'
+      && github.base_ref == 'release/10.1'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+      && contains(github.event.pull_request.body || '', '<!-- sequent-opt-in:native-pc08-compare -->'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
