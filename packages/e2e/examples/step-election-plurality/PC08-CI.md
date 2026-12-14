@@ -3,17 +3,38 @@
 
 # Optional native PC-08 Actions comparison
 
-The optional CI job is enabled only when the `native_pc08_compare` dispatch
-input is explicitly selected. The pinned Playwright client/server
+The optional CI job runs only on explicit opt-in: a manual dispatch with
+`native_pc08_compare` selected, or an eligible internal pull-request sync
+carrying the marker below. The pinned Playwright client/server
 has rendered a page inside an isolated Docker container with networking
 disabled; the complete election journey has not been run in Actions.
 
+## Opt in, then remove the opt-in
+
+Until GitHub can discover this workflow on the default branch, put this exact
+HTML comment on its own line in the description of an internal sequentech/step
+PR targeting `release/10.1`:
+
+```html
+<!-- sequent-opt-in:native-pc08-compare -->
+```
+
+The next normal push to its branch (the existing `pull_request/synchronize`
+event) includes the optional job. The PR must be authored by a repository
+owner, member, or collaborator, and its head branch must belong to
+sequentech/step. Editing the description alone does not start a run, and
+forks, opens/reopens, schedules, and ordinary unmarked pushes do not opt in.
+Remove the comment before the next push to stop running it. Removing it does
+not cancel a comparison already in progress.
+
+When this workflow file is on the default branch, manual dispatch remains
+available: select the desired ref and set `native_pc08_compare=true`. The
+default is false; opted-in dispatches have their own concurrency group.
+
 ## Reuse the same run's release build
 
-1. Dispatch the existing `robot-election.yml` with `native_pc08_compare` set
-   to true. The sibling requires a successful build and waits for the Robot
-   shard artifacts, but neither the default PR matrix nor its coverage gate
-   waits for it. Its dedicated concurrency group leaves ordinary runs alone.
+1. The sibling requires a successful build and waits for the Robot shard
+   artifacts. Neither the default PR matrix nor its coverage gate waits for it.
 2. Check out the same SHA and use the existing binary and image tags from the
    shared build job. Download the three same-run artifacts
    `robot-election-10-1-binaries`, `robot-election-10-1-stack-images`, and
