@@ -49,24 +49,7 @@ pub(super) fn check(event: &Event, key: &str, stage: &mut usize) -> Result<()> {
         );
         return Ok(());
     }
-    let data=d.query(None,"query($event:uuid!){
-    rows:sequent_backend_ballot_publication(where:{election_event_id:{_eq:$event},is_generated:{_eq:true},published_at:{_is_null:false},deleted_at:{_is_null:true}}){id}
-    links:sequent_backend_area_contest(where:{election_event_id:{_eq:$event}}){area_id contest_id}
- }",json!({"event":d.event}))?;
-    let publication = text(&one(&data["rows"])?["id"])?;
-    let styles=d.query(None,"query($event:uuid!,$publication:uuid!){
-    rows:sequent_backend_ballot_style(where:{election_event_id:{_eq:$event},ballot_publication_id:{_eq:$publication},deleted_at:{_is_null:true}}){ballot_eml}
- }",json!({"event":d.event,"publication":publication}))?;
-    let mut by_area = BTreeMap::new();
-    for row in array(&styles["rows"])? {
-        let style: Value = serde_json::from_str(text(&row["ballot_eml"])?)?;
-        ensure!(
-            by_area
-                .insert(text(&style["area_id"])?.to_owned(), style)
-                .is_none(),
-            "Duplicate style"
-        );
-    }
+    let (data, by_area) = published(event)?;
     let n = by_area.get(event.id("North")?).context("No North ballot")?;
     let s = by_area.get(event.id("South")?).context("No South ballot")?;
     match key {
@@ -111,4 +94,27 @@ pub(super) fn check(event: &Event, key: &str, stage: &mut usize) -> Result<()> {
         _ => bail!("Unknown area case"),
     }
     Ok(())
+}
+
+pub(super) fn published(event: &Event) -> Result<(Value, BTreeMap<String, Value>)> {
+    let d = event.d;
+    let data=d.query(None,"query($event:uuid!){
+    rows:sequent_backend_ballot_publication(where:{election_event_id:{_eq:$event},is_generated:{_eq:true},published_at:{_is_null:false},deleted_at:{_is_null:true}}){id}
+    links:sequent_backend_area_contest(where:{election_event_id:{_eq:$event}}){area_id contest_id}
+ }",json!({"event":d.event}))?;
+    let publication = text(&one(&data["rows"])?["id"])?;
+    let styles=d.query(None,"query($event:uuid!,$publication:uuid!){
+    rows:sequent_backend_ballot_style(where:{election_event_id:{_eq:$event},ballot_publication_id:{_eq:$publication},deleted_at:{_is_null:true}}){ballot_eml}
+ }",json!({"event":d.event,"publication":publication}))?;
+    let mut by_area = BTreeMap::new();
+    for row in array(&styles["rows"])? {
+        let style: Value = serde_json::from_str(text(&row["ballot_eml"])?)?;
+        ensure!(
+            by_area
+                .insert(text(&style["area_id"])?.to_owned(), style)
+                .is_none(),
+            "Duplicate style"
+        );
+    }
+    Ok((data, by_area))
 }

@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 
-const PAPER: [u32; 3] = [0, 2, 0];
+pub(super) const PAPER: [u32; 3] = [0, 2, 0];
 
-fn stored(event: &Event) -> Result<Vec<Value>> {
+pub(super) fn stored(event: &Event) -> Result<Vec<Value>> {
     let data=event.d.query(None,"query($event:uuid!){
     rows:sequent_backend_tally_sheet(where:{election_event_id:{_eq:$event}},order_by:{created_at:asc}){
       id area_id contest_id channel status version content import_id reviewed_at deleted_at
@@ -30,7 +30,12 @@ fn content(event: &Event, votes: [u32; 3], census: u32) -> Result<Value> {
     "invalid_votes":{"total_invalid":0,"implicit_invalid":0,"explicit_invalid":0}}),
     )
 }
-fn create(event: &Event, channel: &str, votes: [u32; 3], inconsistent: bool) -> Result<String> {
+pub(super) fn create(
+    event: &Event,
+    channel: &str,
+    votes: [u32; 3],
+    inconsistent: bool,
+) -> Result<String> {
     let d = event.d;
     let before = stored(event)?;
     let census = if inconsistent { 2 } else { votes.iter().sum() };
@@ -71,7 +76,7 @@ fn create(event: &Event, channel: &str, votes: [u32; 3], inconsistent: bool) -> 
     ensure!(rows.len() == 1, "Expected one new sheet");
     Ok(text(&rows[0]["id"])?.to_owned())
 }
-fn review(event: &Event, id: &str, status: &str, repeat: bool) -> Result<()> {
+pub(super) fn review(event: &Event, id: &str, status: &str, repeat: bool) -> Result<()> {
     let args = [
         "tally-sheet",
         "review",

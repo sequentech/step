@@ -6,6 +6,7 @@
 mod areas;
 mod ceremony;
 mod configuration;
+mod counted;
 mod sheets;
 use crate::{array, contracts, one, text, Driver};
 use anyhow::{bail, ensure, Context, Result};
@@ -22,6 +23,7 @@ struct Case {
     id: String,
     title: String,
     suite: String,
+    family: Option<counted::Family>,
 }
 
 struct Event<'a> {
@@ -101,8 +103,22 @@ fn document(tag: &str, id: &str) -> Result<Value> {
 }
 
 impl Case {
+    fn nested(&self) -> bool {
+        self.id == "mayoral-areas-nested" || self.family.as_ref().is_some_and(|f| f.nested)
+    }
     fn execute(&self, d: &mut Driver, stage: &mut usize) -> Result<()> {
-        d.import_configuration(&serde_json::to_vec(&document(&d.tag, &self.id)?)?)?;
+        let mut doc = document(
+            &d.tag,
+            if self.nested() {
+                "mayoral-areas-nested"
+            } else {
+                &self.id
+            },
+        )?;
+        if let Some(family) = &self.family {
+            family.configure(&mut doc, &self.suite);
+        }
+        d.import_configuration(&serde_json::to_vec(&doc)?)?;
         *stage = 1;
         let data=d.query(None,"query($event:uuid!){
        rows:sequent_backend_area(where:{election_event_id:{_eq:$event}}){id name description type labels parent_id annotations presentation}
@@ -120,15 +136,13 @@ impl Case {
         event.id("North")?;
         event.id("South")?;
         ensure!(
-            event.areas.len()
-                == if self.id == "mayoral-areas-nested" {
-                    3
-                } else {
-                    2
-                },
+            event.areas.len() == if self.nested() { 3 } else { 2 },
             "Wrong area count"
         );
         *stage = 2;
+        if let Some(family) = &self.family {
+            return family.check(&event, &self.suite, stage);
+        }
         let key = self.id.rsplit('-').next().context("Missing case key")?;
         match self.suite.as_str() {
             "areas_stack" => areas::check(&event, key, stage),
@@ -138,7 +152,10 @@ impl Case {
             _ => bail!("Unknown service suite"),
         }
     }
-    fn steps(&self) -> Result<[String; 5]> {
+    fn steps(&self) -> Result<Vec<String>> {
+        if let Some(family) = &self.family {
+            return Ok(family.steps());
+        }
         let (action, check) = match self.suite.as_str() {
             "areas_stack" => (
                 "Prepare the authored area configuration and any required publication",
@@ -165,7 +182,8 @@ impl Case {
             check,
             "Archive only this synthetic event",
         ]
-        .map(String::from))
+        .map(String::from)
+        .to_vec())
     }
 }
 
@@ -204,7 +222,7 @@ pub fn run(root: &Path) -> Result<()> {
             Ok(())
         };
         if result.is_ok() || cleanup.is_err() {
-            stage = 4;
+            stage = steps.len() - 1;
         }
         let state = if result.is_ok() && cleanup.is_ok() {
             "passed"
@@ -227,8 +245,11 @@ mod tests {
     #[test]
     fn every_original_title_and_area_link() {
         let cases: Vec<Case> = serde_json::from_str(CASES).unwrap();
-        assert_eq!(cases.len(), 28);
+        assert_eq!(cases.len(), 41);
         for suite in [
+            "family_stack",
+            "background_stack",
+            "sheet_versions_stack",
             "areas_stack",
             "ceremony_stack",
             "sheets_stack",
@@ -247,19 +268,25 @@ mod tests {
                 .next()
                 .unwrap()
                 .lines()
-                .filter(|line| !line.is_empty() && !line.starts_with(char::is_whitespace));
+                .filter(|line| !line.is_empty() && !line.starts_with(char::is_whitespace))
+                .map(|line| line.split("  ").next().unwrap());
             assert!(titles.eq(cases
                 .iter()
                 .filter(|c| c.suite == suite)
                 .map(|c| c.title.as_str())));
         }
         for case in cases {
-            let doc = document("test", &case.id).unwrap();
+            let doc = document(
+                "test",
+                if case.nested() {
+                    "mayoral-areas-nested"
+                } else {
+                    &case.id
+                },
+            )
+            .unwrap();
             let areas = array(&doc["areas"]).unwrap();
-            assert_eq!(
-                areas.len(),
-                if case.id.ends_with("-nested") { 3 } else { 2 }
-            );
+            assert_eq!(areas.len(), if case.nested() { 3 } else { 2 });
             for (index, area) in areas.iter().enumerate() {
                 assert_eq!(doc["area_contests"][index]["area_id"], area["id"]);
                 assert_eq!(
