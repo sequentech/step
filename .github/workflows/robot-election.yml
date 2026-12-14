@@ -65,7 +65,7 @@ jobs:
 
       - name: Test the Rust election examples
         working-directory: packages
-        run: cargo test --locked -p e2e --example step-election-checkpoint --example step-election-plurality
+        run: cargo test --locked -p e2e --example step-election-checkpoint --example step-election-plurality --example step-ballot-screen
 
       - name: Check the fixture and isolation of the Compose project
         run: |
@@ -407,8 +407,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-native-plurality
-      STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/native-plurality
+      NATIVE_RESULTS: ${{ github.workspace }}/.cache/robot-election/native
       STEP_ROBOT_ELECTORATE: "1000"
       STEP_E2E_MIN_FREE_GB: "3"
       STEP_E2E_WARN_FREE_GB: "15"
@@ -431,22 +430,51 @@ jobs:
           name: robot-election-10-1-stack-images
           path: ${{ env.STEP_E2E_IMAGES_DIR }}
 
+      - name: Load the shared stack for the native tests
+        id: native-images
+        run: |
+          archive="$STEP_E2E_IMAGES_DIR/stack-images.tar.zst"
+          zstd -dc -- "$archive" | docker load
+          rm -f -- "$archive"
+          mkdir -p "$NATIVE_RESULTS"
+
       - name: Run the native Rust council election in a fresh stack
         id: native-plurality
-        run: scripts/e2e/run.sh --suite rust-plurality --load-images "$STEP_E2E_IMAGES_DIR" --skip-build
+        env:
+          STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-native-plurality
+          STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/plurality
+        run: scripts/e2e/run.sh --suite rust-plurality --skip-images --skip-build
+
+      - name: Check revote configuration in a fresh stack
+        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
+        env:
+          STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-native-revote
+          STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/revote
+        run: scripts/e2e/run.sh --suite rust-revote-contract --skip-images --skip-build
+
+      - name: Check two ballot-screen rules without services
+        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
+        run: |
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --env STEP_E2E_BUILD_SHA="$(git rev-parse HEAD)" \
+            --volume "$STEP_E2E_BIN_DIR:/opt/step-e2e/bin:ro" \
+            --volume "$NATIVE_RESULTS:/out" \
+            --entrypoint /usr/bin/timeout "step-robot-10-1-cargo:$STEP_E2E_IMAGE_TAG" \
+            120s /opt/step-e2e/bin/step-ballot-screen /opt/step-e2e/bin/battery_audit_ballot /out/ballot-screen
 
       - name: Build and scan the native Rust election report
         id: native-explorer
-        if: ${{ !cancelled() && (steps.native-plurality.outcome == 'success' || steps.native-plurality.outcome == 'failure') }}
+        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
         run: |
-          input="$STEP_E2E_OUTPUT_DIR/explorer"
-          if [[ ! -f "$input/run.json" ]]; then
-            echo "### Native Election Test Explorer: the scenario did not write a manifest" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -z "$(find "$NATIVE_RESULTS" -name run.json -type f -print -quit)" ]]; then
+            echo "### Native Election Test Explorer: no scenario recorded a result" >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
           report="$RUNNER_TEMP/election-test-explorer-native"
-          node packages/election-test-explorer/index.mjs export "$input" "$report"
+          node packages/election-test-explorer/index.mjs export "$NATIVE_RESULTS" "$report"
+          node packages/election-test-explorer/summary.mjs "$NATIVE_RESULTS" > "$report/summary.md"
           python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$report"
+          cat "$report/summary.md" >> "$GITHUB_STEP_SUMMARY"
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload the native Rust election report
