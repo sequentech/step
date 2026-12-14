@@ -15,6 +15,8 @@ use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 const REPORT_LIMIT: u64 = 2 * 1024 * 1024;
+// Windmill uses the system template seeded in the test MinIO, not Velvet’s fallback template.
+const REPORT_TITLE: &str = "<title>Election Results</title>";
 const FIND_REPORT: &str = "query ($tenant:uuid!,$event:uuid!,$election:uuid!,$result:uuid!) {
   results: sequent_backend_results_election(where:{tenant_id:{_eq:$tenant},
     election_event_id:{_eq:$event},election_id:{_eq:$election},results_event_id:{_eq:$result}},limit:2) {
@@ -71,7 +73,7 @@ fn report_url(value: &Value, tenant: &str, event: &str, doc: Uuid) -> Result<Url
 
 fn validate_html(bytes: &[u8]) -> Result<()> {
     let html = std::str::from_utf8(bytes).map_err(|_| fail(Observed::ReportNotUtf8))?;
-    if !html.contains("<title>Electoral Results</title>") {
+    if !html.contains(REPORT_TITLE) {
         return Err(fail(Observed::ReportWrongTitle).into());
     }
     if !crate::fixture::CANDIDATES
@@ -170,8 +172,15 @@ mod tests {
 
     #[test]
     fn validates_exact_html_without_rewriting_the_published_bytes() {
+        let system_template = include_str!(
+            "../../../../.devcontainer/minio/public-assets/electoral_results_system.hbs"
+        );
+        assert!(system_template.contains(REPORT_TITLE));
         assert!(validate_html(
-            b"<!DOCTYPE html><html><title>Electoral Results</title>Alice, Bob, Carol</html>"
+            b"<title>Electoral Results</title>Alice, Bob, Carol"
+        ).is_err());
+        assert!(validate_html(
+            b"<!DOCTYPE html><html><title>Election Results</title>Alice, Bob, Carol</html>"
         )
         .is_ok());
         for (bytes, reason) in [
@@ -180,7 +189,7 @@ mod tests {
                 "report does not have the expected electoral results title",
             ),
             (
-                b"<title>Electoral Results</title>Alice".as_slice(),
+                b"<title>Election Results</title>Alice".as_slice(),
                 "report does not contain all three fixture candidates",
             ),
             (&[0xff], "report is not UTF-8 HTML"),

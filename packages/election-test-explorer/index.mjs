@@ -146,7 +146,7 @@ async function readDownload(dir, name) {
         const contents = new TextDecoder("utf-8", {fatal: true}).decode(data)
         if (name === "election-setup.json") verifySetup(data)
         else requireValid(/^\s*(?:<!doctype html[^>]*>\s*)?<html[\s>]/i.test(contents)
-            && contents.includes("<title>Electoral Results</title>")
+            && contents.includes("<title>Election Results</title>")
             && ["Alice", "Bob", "Carol"].every(candidate => contents.includes(candidate)))
         return data
     } finally {

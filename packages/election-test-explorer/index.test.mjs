@@ -123,7 +123,7 @@ test("local server only serves the viewer and current snapshot, with no write AP
 
 const setup = (await readFile(new URL("council-setup.json", import.meta.url), "utf8"))
     .replaceAll("{{tag}}", "123456789abc")
-const productReport = Buffer.from("<!doctype html>\r\n<html><title>Electoral Results</title><h1>City council</h1>Alice 4, Bob 3, Carol 1</html>")
+const productReport = Buffer.from("<!doctype html>\r\n<html><title>Election Results</title><h1>City council</h1>Alice 4, Bob 3, Carol 1</html>")
 const attachments = [{path: "election-setup.json"}, {path: "tally-report.html"}]
 
 async function addDownloads(dir, manifest = {}) {
