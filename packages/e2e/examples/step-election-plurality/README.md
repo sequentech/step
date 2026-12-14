@@ -76,3 +76,20 @@ and two online ballot channel decisions. Access checks follow A1–A10,
 including the OVCS A6 outcome: missing initialization blocks opening
 but does not prevent closing. Both use the synthetic voter's own ballot
 list, not a release-only administrator table.
+
+## Validating all optional cases as one trial
+
+On an exclusive, disposable Linux Docker host with the normal backend E2E
+prerequisites and Node 20+, run `scripts/e2e/validate-service-trial.sh`
+from a clean checkout. It builds once, then runs five independent Compose
+projects sequentially using those same binaries and images. A fresh results
+directory and commit SHA bind the 115 event, 61 election, 76 import, 10
+voting and 10 access records. Budget for five stack startups plus up to
+30 minutes of driver time each. Never run alongside another image build.
+
+The script returns nonzero for any lane failure, changed checkout, missing,
+duplicate, unexpected, stale, failed or unfinished record, failed export
+or failed artifact scan. A partial private report can still help diagnose
+failures. Do not share the source output tree, including Compose files or
+logs. This opt-in trial neither runs nor substitutes for the required
+465 native cases, the separate browser capture or the Robot baseline.

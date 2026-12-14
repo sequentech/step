@@ -53,6 +53,67 @@ fn plan(text: &str) -> Result<BTreeMap<&str, &str>> {
     Ok(expected)
 }
 
+// The explicitly selected service trial is never combined with the required
+// native plan. Read only the case identifiers from the typed driver fixtures.
+fn service_plan() -> Result<BTreeMap<&'static str, &'static str>> {
+    #[derive(Deserialize)]
+    struct Entry<'a> {
+        id: &'a str,
+    }
+    let mut expected = BTreeMap::from([
+        ("online-accepted", "voting-checks"),
+        ("online-refused", "voting-checks"),
+    ]);
+    for (lane, count, data) in [
+        (
+            "event-contracts",
+            115,
+            include_str!("step-election-plurality/contracts.json"),
+        ),
+        (
+            "election-contracts",
+            61,
+            include_str!("step-election-plurality/election-contracts.json"),
+        ),
+        (
+            "import-checks",
+            76,
+            include_str!("step-election-plurality/import_checks.json"),
+        ),
+        (
+            "voting-checks",
+            8,
+            include_str!("step-election-plurality/period.json"),
+        ),
+        (
+            "access-checks",
+            10,
+            include_str!("step-election-plurality/access.json"),
+        ),
+    ] {
+        let cases: Vec<Entry<'static>> = serde_json::from_str(data)?;
+        ensure!(
+            cases.len() == count,
+            "Unexpected number of {lane} contracts"
+        );
+        for case in cases {
+            ensure!(
+                !case.id.is_empty()
+                    && case
+                        .id
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'),
+                "Invalid contract identifier"
+            );
+            ensure!(
+                expected.insert(case.id, lane).is_none(),
+                "Duplicate contract identifier"
+            );
+        }
+    }
+    Ok(expected)
+}
+
 fn read_run(path: &Path) -> Result<Run> {
     let info = fs::symlink_metadata(path)?;
     ensure!(
@@ -118,15 +179,16 @@ fn verify(expected: &BTreeMap<&str, &str>, records: &[(String, Run)], sha: &str)
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let [dir, sha] = args.as_slice() else {
-        bail!("Usage: step-native-coverage RUN_DIR BUILD_SHA");
+    let (expected, dir, sha) = match args.as_slice() {
+        [dir, sha] => (plan(PLAN)?, dir, sha),
+        [flag, dir, sha] if flag == "--service-trial" => (service_plan()?, dir, sha),
+        _ => bail!("Usage: step-native-coverage [--service-trial] RUN_DIR BUILD_SHA"),
     };
     let sha = sha.to_str().context("Invalid build SHA")?;
     ensure!(
         sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
         "Invalid build SHA"
     );
-    let expected = plan(PLAN)?;
     let dir = Path::new(dir);
     ensure!(
         fs::symlink_metadata(dir)?.is_dir(),
@@ -165,6 +227,28 @@ mod tests {
                 status: step.into(),
             }],
         }
+    }
+
+    #[test]
+    fn service_trial_cannot_substitute_for_required_coverage() {
+        let trial = service_plan().unwrap();
+        let required = plan(PLAN).unwrap();
+        assert_eq!(trial.len(), 272);
+        let mut records: Vec<_> = trial
+            .iter()
+            .map(|(id, lane)| {
+                let mut r = result("passed", "passed");
+                r.case_id = id.to_string();
+                (lane.to_string(), r)
+            })
+            .collect();
+        verify(&trial, &records, "expected").unwrap();
+        assert!(verify(&required, &records, "expected").is_err());
+        assert!(verify(&trial, &records, "another-build").is_err());
+        records[0].1.steps[0].status = "pending".into();
+        assert!(verify(&trial, &records, "expected").is_err());
+        records.remove(0);
+        assert!(verify(&trial, &records, "expected").is_err());
     }
 
     #[test]
