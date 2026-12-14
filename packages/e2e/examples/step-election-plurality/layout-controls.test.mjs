@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import {test} from "node:test"
 import {chromium} from "playwright-core"
-import {checkBackControl, checkBallotControls, checkStartControls, isLayoutCase, layoutLanguage} from "./layout-controls.mjs"
+import {checkBackControl, checkBallotControls, checkMarkingPolicy, checkStartControls, checkVisitOrders, isLayoutCase, layoutLanguage} from "./layout-controls.mjs"
 
 test("private Chromium DOM probes distinguish P3/P4 states and reject swapped controls", async t => {
     const browser = await chromium.launch()
@@ -132,5 +132,87 @@ test("private DOM distinguishes all-candidate icon styles and computed columns",
         await checkBallotControls(page, count === 2 ? "P14a" : "P14b")
         await assert.rejects(checkBallotControls(page, round ? "P13b" : "P13a"))
         await assert.rejects(checkBallotControls(page, count === 2 ? "P14b" : "P14a"))
+    }
+})
+
+test("private DOM verifies subtype order, key fallback and the English reader's default text", async t => {
+    const browser = await chromium.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage()
+    for (const [id, headings] of [["P15a", ["Incumbents","Newcomers"]], ["P15b", ["Newcomers","Incumbents"]]]) {
+        await page.setContent(screen(headings.map(value => `<h4 class="candidates-subtype-title">${value}</h4>`).join("")))
+        await checkBallotControls(page,id)
+        await assert.rejects(checkBallotControls(page,id === "P15a" ? "P15b" : "P15a"))
+    }
+    for (const id of ["P22a","P22b"]) {
+        await page.setContent(screen('<div class="candidates-list"><h3 class="candidates-list-title">north</h3></div>' +
+            '<div class="candidates-list"><h3 class="candidates-list-title">south</h3></div>' +
+            '<h4 class="candidates-subtype-title">incumbent</h4>'))
+        await checkBallotControls(page,id)
+        await page.locator(".candidates-list-title").first().evaluate(node => {node.textContent = "North ward"})
+        await assert.rejects(checkBallotControls(page,id))
+    }
+    for (const [id,value] of [["P17a","Choisissez le conseil municipal."],["P17b","The council meets monthly."]]) {
+        assert.equal(layoutLanguage(id), "en")
+        await page.setContent(`<button class="start-voting-button">Start</button><p class="screen-description">${value}</p>`)
+        await checkStartControls(page,id)
+        await assert.rejects(checkStartControls(page,id === "P17a" ? "P17b" : "P17a"))
+    }
+})
+
+test("private DOM requires all eight complete visits, testing an unchanged vs changing order", async t => {
+    const browser = await chromium.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage()
+    let starts
+    async function exercise(lists, changing, id, malformed = false) {
+        starts = 0
+        const rows = lists ? ["South ward","East ward","North ward"] : ["Alice","Bob","Carol"]
+        await page.setContent('<button class="start-voting-button">Start</button>' +
+            '<div class="voting-screen" hidden><button class="next-button">Next</button>' +
+            '<button class="back-button" onclick="this.parentElement.hidden=true;document.querySelector(\'.start-voting-button\').hidden=false">Back</button>' +
+            '<div class="contest" id="rows"></div></div>')
+        const startVoting = async () => {
+            starts++
+            const order = changing && starts % 2 === 0 ? rows.slice().reverse() : rows
+            const shown = malformed && starts === 3 ? order.slice(1) : order
+            await page.evaluate(({lists, shown}) => {
+                document.getElementById("rows").innerHTML = shown.map(text => lists
+                    ? `<div class="candidates-list"><h3 class="candidates-list-title">${text}</h3></div>`
+                    : `<div class="candidate-item"><span class="candidate-title">${text}</span></div>`).join("")
+                document.querySelector(".start-voting-button").hidden = true
+                document.querySelector(".voting-screen").hidden = false
+            },{lists,shown})
+        }
+        await startVoting()
+        await checkVisitOrders(page,id,startVoting)
+    }
+    for (const [lists, changing, id] of [[true,false,"P16a"],[true,true,"P16b"],[false,true,"P21a"],[false,false,"P21b"]]) {
+        await exercise(lists,changing,id)
+        assert.equal(starts,8)
+        await assert.rejects(exercise(lists,!changing,id))
+        await assert.rejects(exercise(lists,changing,id,true))
+    }
+})
+
+test("private DOM distinguishes radio from cumulative marking and ends with Bob only", async t => {
+    const browser = await chromium.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage()
+    const show = radio => page.setContent(screen(candidateRows(false))).then(() => page.evaluate(radio => {
+        const inputs = [...document.querySelectorAll("input.candidate-input")]
+        for (const input of inputs) {
+            input.nextElementSibling.nextElementSibling.addEventListener("click", () => {
+                if (radio) inputs.filter(item => item !== input).forEach(item => {item.checked = false})
+                input.checked = !input.checked
+            })
+        }
+    },radio))
+    for (const [radio,id] of [[true,"P19a"],[false,"P19b"]]) {
+        await show(radio)
+        await checkMarkingPolicy(page,id)
+        assert.deepEqual(await page.locator(".candidate-item:has(input:checked) .candidate-title").allInnerTexts(),["Bob"])
+        await show(radio)
+        await assert.rejects(checkMarkingPolicy(page,id === "P19a" ? "P19b" : "P19a"))
     }
 })

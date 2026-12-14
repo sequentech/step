@@ -23,7 +23,7 @@ const CASES: [Case; 9] = [
     Case {id:"branding-event-css", title:"The event's style sheet changes how the voting portal shows candidate names", fields:r#"{"css":".candidate-title { letter-spacing: 7px; }"}"#},
     Case {id:"branding-default-css", title:"Without a style sheet the voting portal shows candidate names with the portal's default spacing", fields:r#"{"css":""}"#},
 ];
-const LAYOUT_CASES: [Case; 22] = [
+const LAYOUT_CASES: [Case; 34] = [
     Case {
         id: "P3a",
         title: "P3a The start screen is titled with the election's name",
@@ -136,6 +136,18 @@ const LAYOUT_CASES: [Case; 22] = [
         title: "P14b One column lays the candidates out in one column",
         fields: r#"{"columns":1}"#,
     },
+    Case { id: "P15a", title: "P15a Subtypes are headed in their configured order", fields: r#"{}"# },
+    Case { id: "P15b", title: "P15b Swapping the subtypes' sort order swaps their headings", fields: r#"{}"# },
+    Case { id: "P16a", title: "P16a Unshuffled lists keep their configured order on every visit", fields: r#"{"shuffle_categories":false}"# },
+    Case { id: "P16b", title: "P16b Shuffled lists keep their set but not their order across visits", fields: r#"{"shuffle_categories":true}"# },
+    Case { id: "P17a", title: "P17a An election defaulting to French describes itself in French to an English reader", fields: r#"{}"# },
+    Case { id: "P17b", title: "P17b An election defaulting to English falls back to its plain description", fields: r#"{}"# },
+    Case { id: "P19a", title: "P19a Radio selection: marking Bob after Alice replaces her", fields: r#"{"over_vote_policy":"allowed-with-msg","candidates_selection_policy":"radio"}"# },
+    Case { id: "P19b", title: "P19b Cumulative selection: marking Bob after Alice keeps both", fields: r#"{"over_vote_policy":"allowed-with-msg","candidates_selection_policy":"cumulative"}"# },
+    Case { id: "P21a", title: "P21a A list named for shuffling shows its candidates in changing orders", fields: r#"{"candidates_order":"custom","shuffle_categories":false,"shuffle_category_list":["north"]}"# },
+    Case { id: "P21b", title: "P21b A list not named for shuffling keeps one candidate order", fields: r#"{"candidates_order":"custom","shuffle_categories":false,"shuffle_category_list":[]}"# },
+    Case { id: "P22a", title: "P22a The ballot heads a candidate list and a subtype with their keys, not their configured names", fields: r#"{}"# },
+    Case { id: "P22b", title: "P22b Lists and subtypes configured without names are headed with the same keys", fields: r#"{}"# },
 ];
 
 #[derive(Clone, Copy)]
@@ -162,7 +174,7 @@ impl Pack {
     fn observation(self) -> &'static str {
         match self {
             Self::Branding => "Read the exact branding from the live Voting Portal and challenge Alice",
-            Self::Layout => "Verify this case’s exact layout behavior in the live Voting Portal and challenge Alice",
+            Self::Layout => "Verify this case’s exact layout behavior in the live Voting Portal and challenge the selection",
         }
     }
 }
@@ -170,11 +182,11 @@ impl Pack {
 const STEPS: [&str; 3] = [
     "Import and publish the synthetic council ballot",
     "Read the live Voting Portal",
-    "Verify the opened ballot still selects Alice and no vote was stored",
+    "Verify the opened ballot selects the intended candidate and no vote was stored",
 ];
 
 fn is_contest_control(id: &str) -> bool {
-    ["P6", "P7", "P10", "P13", "P14"]
+    ["P6", "P7", "P10", "P13", "P14", "P16", "P19", "P21"]
         .iter()
         .any(|prefix| id.starts_with(*prefix))
 }
@@ -218,6 +230,65 @@ fn configure_layout(doc: &mut Value, id: &str) -> Result<()> {
             "south":{"name_i18n":{"en":"South ward"},"sort_order":1-north}
         });
     }
+    if matches!(id, "P15a" | "P15b" | "P22a" | "P22b") {
+        let candidates = doc["candidates"]
+            .as_array_mut()
+            .context("Missing subtype candidates")?;
+        ensure!(candidates.len() == 3);
+        candidates[0]["type"] = "north".into();
+        candidates[0]["presentation"]["subtype"] = "incumbent".into();
+        candidates[1]["type"] = "north".into();
+        candidates[1]["presentation"]["subtype"] = "newcomer".into();
+        candidates[2]["type"] = "south".into();
+        let types = match id {
+            "P15a" | "P15b" => {
+                let incumbent = u8::from(id == "P15b");
+                json!({"north":{"name_i18n":{"en":"North ward"},"sort_order":0,
+                    "subtypes_presentation":{
+                        "incumbent":{"name_i18n":{"en":"Incumbents"},"sort_order":incumbent},
+                        "newcomer":{"name_i18n":{"en":"Newcomers"},"sort_order":1-incumbent}}}})
+            }
+            "P22a" => json!({"north":{"name":"North ward","sort_order":0,"subtypes_presentation":{
+                "incumbent":{"name":"Incumbents","sort_order":0}}},
+                "south":{"name":"South ward","sort_order":1}}),
+            _ => {
+                json!({"north":{"sort_order":0,"subtypes_presentation":{"incumbent":{"sort_order":0}}},
+                "south":{"sort_order":1}})
+            }
+        };
+        doc["contests"][0]["presentation"]["types_presentation"] = types;
+    }
+    if id.starts_with("P16") || id.starts_with("P21") {
+        doc["elections"][0]["presentation"]["voting_screen_back_policy"] = "start-screen".into();
+        let candidates = doc["candidates"]
+            .as_array_mut()
+            .context("Missing shuffle candidates")?;
+        ensure!(candidates.len() == 3);
+        if id.starts_with("P16") {
+            for (candidate, kind) in candidates.iter_mut().zip(["north", "south", "east"]) {
+                candidate["type"] = kind.into();
+            }
+            doc["contests"][0]["presentation"]["types_presentation"] = json!({
+                "south":{"name_i18n":{"en":"South ward"},"sort_order":0},
+                "east":{"name_i18n":{"en":"East ward"},"sort_order":1},
+                "north":{"name_i18n":{"en":"North ward"},"sort_order":2}
+            });
+        } else {
+            for candidate in candidates {
+                candidate["type"] = "north".into();
+            }
+        }
+    }
+    if matches!(id, "P17a" | "P17b") {
+        let election = &mut doc["elections"][0];
+        election["description"] = "The council meets monthly.".into();
+        election["presentation"]["i18n"]["en"]["description"] = "".into();
+        election["presentation"]["i18n"]["fr"]["description"] =
+            "Choisissez le conseil municipal.".into();
+        election["presentation"]["language_conf"]["default_language_code"] =
+            if id == "P17a" { "fr" } else { "en" }.into();
+        election["presentation"]["start_screen_title_policy"] = "election".into();
+    }
     let named_election = match id {
         "P12a" => Some("Plain contest description"),
         "P12b" => Some("No contest description"),
@@ -225,6 +296,18 @@ fn configure_layout(doc: &mut Value, id: &str) -> Result<()> {
         "P13b" => Some("Square icons"),
         "P14a" => Some("Two columns"),
         "P14b" => Some("One column"),
+        "P15a" => Some("Subtypes in order"),
+        "P15b" => Some("Subtypes swapped"),
+        "P16a" => Some("Lists unshuffled"),
+        "P16b" => Some("Lists shuffled"),
+        "P17a" => Some("Default French"),
+        "P17b" => Some("Default English"),
+        "P19a" => Some("Radio marks"),
+        "P19b" => Some("Cumulative marks"),
+        "P21a" => Some("North list shuffled"),
+        "P21b" => Some("North list in place"),
+        "P22a" => Some("Lists with configured names"),
+        "P22b" => Some("Lists without names"),
         _ => None,
     };
     if let Some(title) = named_election {
@@ -319,6 +402,14 @@ fn manifest(out: &Path, case: Case, pack: Pack, completed: usize, state: &str) -
     Ok(())
 }
 
+fn expected_candidate(case: &str) -> &'static str {
+    if matches!(case, "P19a" | "P19b") {
+        "Bob"
+    } else {
+        "Alice"
+    }
+}
+
 fn run_case(out: &Path, case: Case, pack: Pack) -> Result<()> {
     let out = out.join(case.id);
     fs::create_dir(&out)?;
@@ -353,13 +444,14 @@ fn run_case(out: &Path, case: Case, pack: Pack) -> Result<()> {
                 "auditable_ballot":ballot,"ballot_style":style,"expected_ballot_id":text(&response["challenged"])?
             }),
         )?;
-        let alice = driver
+        let wanted = expected_candidate(case.id);
+        let candidate = driver
             .names
             .iter()
-            .find(|(_, name)| *name == "Alice")
-            .context("Missing Alice")?
+            .find(|(_, name)| name.as_str() == wanted)
+            .context("Missing expected synthetic candidate")?
             .0;
-        pc08::verify_opening(&verdict, &driver.contest, alice, false)?;
+        pc08::verify_opening(&verdict, &driver.contest, candidate, false)?;
         ensure!(array(&pc08::rows(&driver)?)?.is_empty());
         driver.scratch.close()?;
         manifest(&out, case, pack, 3, "passed")
@@ -404,7 +496,7 @@ pub(super) fn run(out: &Path, selected: Option<&str>, pack: Pack) -> Result<()> 
 mod tests {
     use super::*;
     #[test]
-    fn layout_controls_map_only_the_exact_twenty_two_original_cases() {
+    fn layout_controls_map_only_the_exact_thirty_four_original_cases() {
         let source =
             include_str!("../../../../scripts/e2e/robot/battery/portal/ballot-layout.robot");
         for case in LAYOUT_CASES {
@@ -464,6 +556,46 @@ mod tests {
         assert_eq!(
             reversed["candidates"][0]["presentation"]["subtype"],
             "incumbent"
+        );
+    }
+
+    #[test]
+    fn named_fixtures_distinguish_sorting_language_and_marks() {
+        let build = |id| {
+            document(
+                "000000000000",
+                *LAYOUT_CASES.iter().find(|case| case.id == id).unwrap(),
+                Pack::Layout,
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            build("P15b")["contests"][0]["presentation"]["types_presentation"]["north"]
+                ["subtypes_presentation"]["newcomer"]["sort_order"],
+            0
+        );
+        assert_eq!(build("P16b")["candidates"][2]["type"], "east");
+        assert_eq!(
+            build("P17a")["elections"][0]["presentation"]["language_conf"]["default_language_code"],
+            "fr"
+        );
+        assert_eq!(
+            build("P19b")["contests"][0]["presentation"]["over_vote_policy"],
+            "allowed-with-msg"
+        );
+        assert_eq!(expected_candidate("P19b"), "Bob");
+        assert_eq!(expected_candidate("P16b"), "Alice");
+        assert_eq!(
+            build("P21a")["contests"][0]["presentation"]["shuffle_category_list"],
+            json!(["north"])
+        );
+        assert_eq!(
+            build("P22a")["contests"][0]["presentation"]["types_presentation"]["north"]["name"],
+            "North ward"
+        );
+        assert!(
+            build("P22b")["contests"][0]["presentation"]["types_presentation"]["north"]["name"]
+                .is_null()
         );
     }
 

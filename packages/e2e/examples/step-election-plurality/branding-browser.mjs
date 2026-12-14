@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import {readFile, writeFile} from "node:fs/promises"
 import {readFileSync} from "node:fs"
 import {chromium} from "playwright-core"
-import {checkBackControl, checkBallotControls, checkStartControls, isLayoutCase, layoutLanguage} from "./layout-controls.mjs"
+import {checkBackControl, checkBallotControls, checkMarkingPolicy, checkStartControls, checkVisitOrders, isLayoutCase, layoutLanguage} from "./layout-controls.mjs"
 
 const portal = "http://localhost:3000"
 const issuer = "http://keycloak:8090"
@@ -143,19 +143,24 @@ async function journey(scratch) {
             stage = "Observe the live ballot layout at the configured stage"
             await checkBallotControls(page, name)
             await checkBackControl(page, name, startVoting)
+            stage = "Check stable or shuffled order over eight real portal visits"
+            await checkVisitOrders(page, name, startVoting)
+            stage = "Check radio or cumulative marks"
+            await checkMarkingPolicy(page, name)
         } else {
             await startVoting()
             stage = "Observe the event's expected branding in the real DOM"
             await verifyBranding(page, name, scratch)
         }
 
-        stage = "Review Alice only and download the challenge to private scratch"
-        await loc(title).filter({hasText: /^Alice$/}).click()
+        stage = "Review the expected single candidate and download the challenge privately"
+        const radioOrCumulative = name === "P19a" || name === "P19b"
+        if (!radioOrCumulative) await loc(title).filter({hasText: /^Alice$/}).click()
         await next.click()
         const review = ".review-screen"
         const audit = loc(".review-actions .actions-container .audit-button")
         await loc(review + " .hash-text").waitFor()
-        assert.deepEqual((await loc(review + " .contest .candidate-item .candidate-title").allInnerTexts()).map(s => s.trim()), ["Alice"])
+        assert.deepEqual((await loc(review + " .contest .candidate-item .candidate-title").allInnerTexts()).map(s => s.trim()), [radioOrCumulative ? "Bob" : "Alice"])
         const ids = (await loc(review + " .hash-text").innerText()).toLowerCase().match(/\b[0-9a-f]{16,}\b/g)
         assert.equal(ids?.length, 1)
         if (await audit.count()) {

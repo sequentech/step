@@ -9,11 +9,12 @@ scripts/e2e/run.sh --suite rust-ballot-layout
 scripts/e2e/run.sh --suite rust-ballot-layout --layout-case P6c
 ```
 
-This opt-in local pack preserves 22 exact Robot IDs and case titles from
+This opt-in local pack preserves 34 exact Robot IDs and case titles from
 `ballot-layout.robot`. Each imports and opens a fresh synthetic product
 election, observes its named behavior through the browser at the right
-stage, then challenges Alice alone. The release Rust verifier checks Alice's
-stored candidate identity and that the challenge never became a cast vote.
+stage, then challenges Alice alone (Bob alone in the two selection-policy
+cases). The release Rust verifier checks the exact stored candidate identity
+and that the challenge never became a cast vote.
 No auth data, opening, browser trace, or screenshot is exported.
 
 | Cases | Observation |
@@ -22,14 +23,18 @@ No auth data, opening, browser trace, or screenshot is exported.
 | P6a–c and P7a/b | List visibility and ARIA toggle state, or the list's separate checkbox |
 | P9a–c | English, French, and plain-text fallback from the correct screen |
 | P10a/b | Exact ordered list headings and the subtype heading |
-| P12a/b, P13a/b, P14a/b | Plain/missing contest descriptions, all three icon shapes, and computed columns |
+| P12a/b, P13a/b, P14a/b | Plain/missing contest descriptions, all three candidates' icon shapes, and computed columns |
+| P15a/b, P22a/b | Configured subtype order and key fallback when using legacy heading fields |
+| P16a/b, P21a/b | Eight real visits with exact complete sets and stable or changing order |
+| P17a/b | English-reader experience with French or English election defaults |
+| P19a/b | Radio replaces a mark; cumulative keeps two until the voter removes Alice |
 
-The P12–P14 fixtures recreate each named Robot election independently. They
-do not replace coverage of dispatching within Robot's shared contest-looks
-event. The broader 26 legacy layout cases are still Robot-only: P1a/b,
-P2a/b, P11a/b, P15a/b, P16a/b, P17a/b, P18a/b, P19a/b, P20a–c,
-P21a/b, P22a/b, S1a/b and S2. None of the ported cases has been accepted as
-an authoritative replacement.
+The named shared-event cases recreate the referenced Robot election
+independently. They do not replace coverage of dispatching among elections in
+the original shared contest-looks or orders-and-languages events. The 14
+remaining unported layout cases are Robot-only: P1a/b, P2a/b, P11a/b, P18a/b,
+P20a–c, S1a/b and S2. The separate K1a/b kiosk cases also stay in Robot. No
+ported case has been accepted as an authoritative replacement.
 
 The probes also run against a deliberately small synthetic DOM in the pinned
 private Chromium container. Those tests check that the probes distinguish

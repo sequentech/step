@@ -78,7 +78,7 @@ elif [[ -n $branding_case ]]; then
 fi
 if [[ $native_case == rust-ballot-layout ]]; then
     case "$layout_case" in
-        ''|P3a|P3b|P4a|P4b|P5a|P5b|P6a|P6b|P6c|P7a|P7b|P9a|P9b|P9c|P10a|P10b|P12a|P12b|P13a|P13b|P14a|P14b) ;;
+        ''|P3a|P3b|P4a|P4b|P5a|P5b|P6a|P6b|P6c|P7a|P7b|P9a|P9b|P9c|P10a|P10b|P12a|P12b|P13a|P13b|P14a|P14b|P15a|P15b|P16a|P16b|P17a|P17b|P19a|P19b|P21a|P21b|P22a|P22b) ;;
         *) echo 'Unknown native ballot layout case' >&2; exit 2 ;;
     esac
 elif [[ -n $layout_case ]]; then
