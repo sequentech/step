@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Native election stories, run only inside the bootstrapped disposable Compose driver.
+mod access;
 mod authoring;
 mod channels;
 mod contracts;
@@ -701,7 +702,9 @@ fn main() -> Result<()> {
             replay.is_none(),
             "Replay is only supported for the council story"
         );
-        return revote::run(Path::new(OUT));
+        let revotes = revote::run(Path::new(OUT));
+        let access = access::run(Path::new(OUT));
+        return revotes.and(access);
     }
     let size = first.as_deref().unwrap_or("5").parse()?;
     ensure!(

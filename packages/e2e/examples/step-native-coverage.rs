@@ -175,7 +175,7 @@ mod tests {
 
     #[test]
     fn known_plan_and_real_execution() {
-        assert_eq!(plan(PLAN).unwrap().len(), 774);
+        assert_eq!(plan(PLAN).unwrap().len(), 784);
         let p = plan("a\tplurality\n").unwrap();
         assert!(verify(
             &p,
