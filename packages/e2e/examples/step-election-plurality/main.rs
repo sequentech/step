@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Native election stories, run only inside the bootstrapped disposable Compose driver.
+mod authoring;
 mod contracts;
 mod downloads;
 mod fixture;

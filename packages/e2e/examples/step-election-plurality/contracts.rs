@@ -408,10 +408,11 @@ pub fn run(root: &Path) -> Result<()> {
             }
         }
     }
+    let authoring = crate::authoring::run(root);
     if passed != cases.len() {
         bail!("Only {passed} of {} event contracts passed", cases.len())
     }
-    Ok(())
+    authoring
 }
 
 #[cfg(test)]
