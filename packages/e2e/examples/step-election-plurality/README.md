@@ -60,3 +60,8 @@ publication. The packed and per-contest suites run one election per row,
 sharing an event, ceremony and tally per suite. They verify accepted casts,
 the stored ballot count and the actual persisted result. A voter marked
 "does not cast" makes no request; these are not browser prevention tests.
+
+The same lane runs twenty individual service stories: four additional
+council counts, two area-specific early voting cases, five election
+publication cases and nine event-policy checks. Reports contain only
+scenario titles and check descriptions, never raw service responses.

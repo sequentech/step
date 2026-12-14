@@ -34,7 +34,7 @@ struct Case {
     reason: Option<String>,
 }
 
-fn tasks(driver: &Driver, filter: Value, limit: usize) -> Result<Vec<Value>> {
+pub(super) fn tasks(driver: &Driver, filter: Value, limit: usize) -> Result<Vec<Value>> {
     let response = driver.query(
         None,
         "query($where:sequent_backend_tasks_execution_bool_exp!,$limit:Int!){

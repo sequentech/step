@@ -28,7 +28,7 @@ struct Case {
     stored: usize,
 }
 
-fn rejection(response: &Value, expected: &str) -> Result<()> {
+pub(super) fn rejection(response: &Value, expected: &str) -> Result<()> {
     let error = one(&response["errors"])?;
     ensure!(
         response["data"]["insert_cast_vote"].is_null(),

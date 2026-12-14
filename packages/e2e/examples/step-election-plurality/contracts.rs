@@ -19,7 +19,7 @@ struct Control {
     case: Case,
 }
 
-const EVENTS: &str =
+pub(super) const EVENTS: &str =
     include_str!("../../../../scripts/e2e/robot/battery/event/configured-events.json");
 const ELECTIONS: &str =
     include_str!("../../../../scripts/e2e/robot/battery/election/stack-events.json");

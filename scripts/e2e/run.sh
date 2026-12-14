@@ -485,7 +485,7 @@ if $native; then
     native_timeout=10m
     native_args=("${STEP_ROBOT_ELECTORATE:-1000}")
     if [[ -n $replay_to ]]; then native_args+=(--replay-to "$replay_to"); fi
-    if [[ $native_case == rust-ballot-service ]]; then native_args=(--ballot-service); native_timeout=40m; fi
+    if [[ $native_case == rust-ballot-service ]]; then native_args=(--ballot-service); native_timeout=55m; fi
     if [[ $native_case == rust-mayoral ]]; then native_args=(--mayoral); native_timeout=30m; fi
     if [[ $native_case == rust-import-checks ]]; then native_args=(--import-checks); fi
     if [[ $native_case == rust-event-contracts ]]; then

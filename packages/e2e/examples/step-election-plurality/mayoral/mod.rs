@@ -46,7 +46,7 @@ impl Event<'_> {
     }
 }
 impl Driver {
-    fn rejection(&self, args: &[&str], reason: &str, plain: bool) -> Result<()> {
+    pub(super) fn rejection(&self, args: &[&str], reason: &str, plain: bool) -> Result<()> {
         self.configure()?;
         let out = self.cli_output("step", args)?;
         let message = format!(

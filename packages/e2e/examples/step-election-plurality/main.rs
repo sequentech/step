@@ -17,6 +17,7 @@ mod mayoral;
 mod plurality_evidence;
 mod portal;
 mod revote;
+mod service;
 mod setup;
 
 use anyhow::{bail, ensure, Context, Result};
@@ -377,19 +378,7 @@ impl Driver {
         Ok(())
     }
 
-    fn import_census(&self) -> Result<()> {
-        let file = self.write(
-            "census.csv",
-            fixture::census(&self.tag, self.size, &self.external_id),
-        )?;
-        self.step(&[
-            "import-voters",
-            "--election-event-id",
-            &self.event,
-            "--file-path",
-            &file,
-            "--is-local",
-        ])?;
+    fn master_token(&self) -> Result<String> {
         let token: Value = self
             .http
             .post(format!(
@@ -405,6 +394,22 @@ impl Driver {
             .send()?
             .error_for_status()?
             .json()?;
+        Ok(text(&token["access_token"])?.to_string())
+    }
+
+    fn import_census(&self) -> Result<()> {
+        let file = self.write(
+            "census.csv",
+            fixture::census(&self.tag, self.size, &self.external_id),
+        )?;
+        self.step(&[
+            "import-voters",
+            "--election-event-id",
+            &self.event,
+            "--file-path",
+            &file,
+            "--is-local",
+        ])?;
         let count: usize = self
             .http
             .get(format!(
@@ -412,7 +417,7 @@ impl Driver {
                 self.realm(),
                 self.tag
             ))
-            .bearer_auth(text(&token["access_token"])?)
+            .bearer_auth(self.master_token()?)
             .send()?
             .error_for_status()?
             .json()?;
@@ -691,7 +696,9 @@ fn main() -> Result<()> {
     }
     if first.as_deref() == Some("--ballot-service") {
         ensure!(replay.is_none(), "Ballot service cases run to completion");
-        return ballot_service::run(Path::new(OUT));
+        let ballots = ballot_service::run(Path::new(OUT));
+        let services = service::run(Path::new(OUT));
+        return ballots.and(services);
     }
     if first.as_deref() == Some("--mayoral") {
         ensure!(replay.is_none(), "Mayoral contracts run to completion");
