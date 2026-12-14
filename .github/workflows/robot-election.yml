@@ -484,6 +484,7 @@ jobs:
         run: scripts/e2e/run.sh --suite rust-plurality --skip-images --skip-build
 
       - name: Check revote configuration in a fresh stack
+        id: native-revote
         if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
         env:
           STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-native-revote
@@ -491,6 +492,7 @@ jobs:
         run: scripts/e2e/run.sh --suite rust-revote-contract --skip-images --skip-build
 
       - name: Check Town Hall ballot-screen rules without services
+        id: native-ballot-screen
         if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
         run: |
           docker run --rm --network none --user "$(id -u):$(id -g)" \
@@ -510,9 +512,7 @@ jobs:
           fi
           report="$RUNNER_TEMP/election-test-explorer-native"
           node packages/election-test-explorer/index.mjs export "$NATIVE_RESULTS" "$report"
-          node packages/election-test-explorer/summary.mjs "$NATIVE_RESULTS" > "$report/summary.md"
           python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$report"
-          cat "$report/summary.md" >> "$GITHUB_STEP_SUMMARY"
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload the native Rust election report
@@ -524,6 +524,22 @@ jobs:
           path: ${{ runner.temp }}/election-test-explorer-native/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Summarize native test results on the run page
+        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
+        env:
+          PLURALITY_OUTCOME: ${{ steps.native-plurality.outcome }}
+          REVOTE_OUTCOME: ${{ steps.native-revote.outcome }}
+          BALLOT_SCREEN_OUTCOME: ${{ steps.native-ballot-screen.outcome }}
+        run: |
+          printf '### Native test execution\n\n- Five-ballot election: %s\n- Revote configuration: %s\n- Town Hall ballot screen: %s\n\n' \
+            "$PLURALITY_OUTCOME" "$REVOTE_OUTCOME" "$BALLOT_SCREEN_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+          summary_dir="$(mktemp -d)"
+          trap 'rm -rf "$summary_dir"' EXIT
+          summary="$summary_dir/summary.md"
+          node packages/election-test-explorer/summary.mjs "$NATIVE_RESULTS" > "$summary"
+          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$summary_dir"
+          cat "$summary" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Link the native Rust report
         if: ${{ !cancelled() && steps.native-upload.outcome == 'success' }}

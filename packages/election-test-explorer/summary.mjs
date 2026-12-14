@@ -20,27 +20,44 @@ export function summarize(rows) {
     const lines = ["## Election Test Explorer", ""]
     if (!rows.length) return lines.concat("No test recorded a result.", "").join("\n")
     lines.push(rows.length + (rows.length === 1 ? " scenario recorded." : " scenarios recorded."), "")
-    for (const row of rows) {
-        lines.push("### " + cell(row.title) + " · " + statuses[row.status], "")
-        lines.push("| Step | Result |", "| --- | --- |")
+    const totals = Object.keys(statuses).map(status =>
+        statuses[status] + ": " + rows.filter(row => row.status === status).length)
+    lines.push(totals.join(" · "), "")
+    const prioritized = [
+        ...rows.filter(row => row.status !== "passed"),
+        ...rows.filter(row => row.status === "passed"),
+    ]
+    let shown = 0
+    let bytes = Buffer.byteLength(lines.join("\n"))
+    for (const row of prioritized) {
+        const section = []
+        section.push("### " + cell(row.title) + " · " + statuses[row.status], "")
+        section.push("| Step | Result |", "| --- | --- |")
         for (const step of row.steps) {
-            lines.push("| " + cell(step.title) + " | " + statuses[step.status] + " |")
+            section.push("| " + cell(step.title) + " | " + statuses[step.status] + " |")
         }
-        lines.push("")
+        section.push("")
         for (const step of row.steps.filter(step => step.status === "failed")) {
-            lines.push("**Failed step:** " + cell(step.title), "")
+            section.push("**Failed step:** " + cell(step.title), "")
             for (const [key, name] of [["detail", "Why"], ["expected", "Expected"], ["actual", "Actual"]]) {
-                if (step[key]) lines.push("- **" + name + ":** " + cell(step[key]))
+                if (step[key]) section.push("- **" + name + ":** " + cell(step[key]))
             }
-            lines.push("")
+            section.push("")
         }
         if (row.tally && row.status === "passed") {
             const tally = Object.entries(row.tally.candidate_totals).map(([name, count]) => cell(name) + " " + count)
-            lines.push("**Tally:** " + tally.join(", "), "")
+            section.push("**Tally:** " + tally.join(", "), "")
         }
+        const size = Buffer.byteLength(section.join("\n")) + 1
+        if (bytes + size > 500 * 1024) break
+        lines.push(...section)
+        bytes += size
+        shown++
+    }
+    if (shown < rows.length) {
+        lines.push("Showing " + shown + " of " + rows.length + " scenarios. Download the full Explorer for all details.", "")
     }
     const markdown = lines.join("\n") + "\n"
-    if (Buffer.byteLength(markdown) > 512 * 1024) throw new Error("Summary is too large")
     return markdown
 }
 

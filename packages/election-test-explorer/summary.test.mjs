@@ -27,3 +27,20 @@ test("keeps links, mentions, HTML and table delimiters from becoming Markdown", 
     assert.doesNotMatch(summary, /<img>|@team|\[x\]|\n#new|Vote \| cast/)
     assert.match(summary, /Vote &#124; cast/)
 })
+
+test("summarizes a full-size suite without losing failures or the complete totals", () => {
+    const rows = Array.from({length: 1009}, (_, i) => ({
+        title: "Passing case " + i, status: "passed",
+        steps: Array.from({length: 12}, () => ({title: "Synthetic step ".repeat(12), status: "passed"})),
+    }))
+    rows.push({title: "Late failed case", status: "failed", steps: [
+        {title: "Compare tally", status: "failed", expected: "Four", actual: "Three"},
+    ]})
+    const summary = summarize(rows)
+    assert.ok(Buffer.byteLength(summary) < 512 * 1024)
+    assert.match(summary, /1010 scenarios recorded/)
+    assert.match(summary, /Passed: 1009 · Failed: 1/)
+    assert.match(summary, /Late failed case/)
+    assert.match(summary, /\*\*Actual:\*\* Three/)
+    assert.match(summary, /Showing \d+ of 1010 scenarios/)
+})
