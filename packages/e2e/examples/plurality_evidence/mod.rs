@@ -99,9 +99,7 @@ pub enum Observed {
     HttpStatus(u16),
     RequestFailed,
     InvalidResponse,
-    ReportArchiveUnreadable,
-    ReportArchiveTooLarge,
-    ReportEntryUnsafe,
+    ReportSessionMissing,
     ReportEntryInvalidSize,
     ReportNotUtf8,
     ReportWrongTitle,
@@ -156,10 +154,10 @@ impl fmt::Display for Observed {
             Self::Timeout => "timed out before success",
             Self::RequestFailed => "request failed before a usable response",
             Self::InvalidResponse => "response did not satisfy the test contract",
-            Self::ReportArchiveUnreadable => "could not read the tally archive",
-            Self::ReportArchiveTooLarge => "tally archive exceeds the fixture size limit",
-            Self::ReportEntryUnsafe => "matching report is not a regular archive member",
-            Self::ReportEntryInvalidSize => "matching report is empty, oversized, or truncated",
+            Self::ReportSessionMissing => "synthetic document-download session is unavailable",
+            Self::ReportEntryInvalidSize => {
+                "report bytes are empty or exceed the fixture size limit"
+            }
             Self::ReportNotUtf8 => "report is not UTF-8 HTML",
             Self::ReportWrongTitle => "report does not have the expected electoral results title",
             Self::ReportMissingCandidates => "report does not contain all three fixture candidates",

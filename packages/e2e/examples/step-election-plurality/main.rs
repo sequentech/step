@@ -503,7 +503,7 @@ impl Driver {
             candidate_id cast_votes winning_position
           }
         }",json!({"result":result,"contest":self.contest}))?;
-                Ok((id, results))
+                Ok((result.to_owned(), results))
             })(),
             Check::ReadResults,
         )
@@ -566,7 +566,7 @@ fn run(size: usize, step: &mut usize) -> Result<()> {
     advance(3)?;
     driver.cast_five()?;
     advance(4)?;
-    let (tally_id, results) = driver.tally()?;
+    let (result_id, results) = driver.tally()?;
     advance(5)?;
     verify_turnout(&results, size)?;
     advance(6)?;
@@ -583,7 +583,7 @@ fn run(size: usize, step: &mut usize) -> Result<()> {
     phase(driver.verify(&results), Check::Checkpoint)?;
     advance(8)?;
     phase(
-        downloads::stage_tally_report(&driver, &tally_id),
+        downloads::stage_tally_report(&driver, &result_id),
         Check::TallyReport,
     )?;
     driver
