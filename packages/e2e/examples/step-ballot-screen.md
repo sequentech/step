@@ -5,8 +5,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 # Native ballot-screen rules
 
-These two synthetic cases replay exact rows from
+These 13 synthetic cases replay every row stopped by the voting screen from
 [ballot-meaning.robot](../../../scripts/e2e/robot/battery/ballot/ballot-meaning.robot):
+
+Representative cases:
 
 | Native case ID | Original story | Expected result |
 | --- | --- | --- |
@@ -16,7 +18,7 @@ These two synthetic cases replay exact rows from
 The example reuses the Town Hall fixture and the release
 battery_audit_ballot helper. Each case generates a disposable key, builds
 the ballot style, checks all five policy settings and the published key, then
-runs the release screen rules. Both Robot stories stop at the screen: this
+runs the release screen rules. These stories stop at the screen: this
 port does not cast, open, or audit a ballot, launch a browser, or run a service.
 The existing Robot cases and strict coverage gate remain unchanged.
 

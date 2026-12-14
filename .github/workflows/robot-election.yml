@@ -490,7 +490,7 @@ jobs:
           STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/revote
         run: scripts/e2e/run.sh --suite rust-revote-contract --skip-images --skip-build
 
-      - name: Check two ballot-screen rules without services
+      - name: Check Town Hall ballot-screen rules without services
         if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
         run: |
           docker run --rm --network none --user "$(id -u):$(id -g)" \

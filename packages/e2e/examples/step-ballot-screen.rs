@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Native replay of two ordinary synthetic Town Hall voting-screen rules.
+//! Native replay of synthetic Town Hall cases that terminate at the voting screen.
 //! It never casts a ballot, connects to a server, or invokes the audit commands.
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
@@ -27,8 +27,7 @@ enum Intention {
     BothContestsEmpty,
 }
 
-// Independent inputs from ROW 14 and ROW 19 in the Robot suite. Robot keeps its
-// exact names and expectations; these stable IDs are for native reports only.
+// Exact Town Hall cases that terminate at the voting screen, without encryption.
 struct Story {
     id: &'static str,
     title: &'static str,
@@ -40,7 +39,27 @@ struct Story {
     intention: Intention,
 }
 
-const STORIES: [Story; 2] = [
+const STORIES: [Story; 13] = [
+    Story {
+        id: "ballot-meaning-row-04-bo",
+        title: "Row 04: Bo marks Mayor invalid and votes Y for Council",
+        blank_votes: "allowed",
+        invalid_votes: "not-allowed",
+        whole_blank: "disabled",
+        decline: "enabled",
+        layout: "multiple-contests",
+        intention: Intention::MayorInvalidAndCouncilY,
+    },
+    Story {
+        id: "ballot-meaning-row-09-bo",
+        title: "Row 09: Bo marks Mayor invalid and votes Y for Council",
+        blank_votes: "warn",
+        invalid_votes: "not-allowed",
+        whole_blank: "enabled",
+        decline: "disabled",
+        layout: "single-contest",
+        intention: Intention::MayorInvalidAndCouncilY,
+    },
     Story {
         id: "ballot-meaning-row-14-bo",
         title: "Row 14: Bo marks Mayor invalid and votes Y for Council",
@@ -52,6 +71,46 @@ const STORIES: [Story; 2] = [
         intention: Intention::MayorInvalidAndCouncilY,
     },
     Story {
+        id: "ballot-meaning-row-16-ed",
+        title: "Row 16: Ed leaves both contests empty",
+        blank_votes: "not-allowed",
+        invalid_votes: "allowed",
+        whole_blank: "enabled",
+        decline: "disabled",
+        layout: "multiple-contests",
+        intention: Intention::BothContestsEmpty,
+    },
+    Story {
+        id: "ballot-meaning-row-17-ed",
+        title: "Row 17: Ed leaves both contests empty",
+        blank_votes: "not-allowed",
+        invalid_votes: "warn",
+        whole_blank: "enabled",
+        decline: "disabled",
+        layout: "single-contest",
+        intention: Intention::BothContestsEmpty,
+    },
+    Story {
+        id: "ballot-meaning-row-18-ed",
+        title: "Row 18: Ed leaves both contests empty",
+        blank_votes: "not-allowed",
+        invalid_votes: "warn-invalid-implicit-and-explicit",
+        whole_blank: "disabled",
+        decline: "disabled",
+        layout: "single-contest",
+        intention: Intention::BothContestsEmpty,
+    },
+    Story {
+        id: "ballot-meaning-row-19-bo",
+        title: "Row 19: Bo marks Mayor invalid and votes Y for Council",
+        blank_votes: "not-allowed",
+        invalid_votes: "not-allowed",
+        whole_blank: "disabled",
+        decline: "disabled",
+        layout: "multiple-contests",
+        intention: Intention::MayorInvalidAndCouncilY,
+    },
+    Story {
         id: "ballot-meaning-row-19-ed",
         title: "Row 19: Ed leaves both contests empty",
         blank_votes: "not-allowed",
@@ -59,6 +118,56 @@ const STORIES: [Story; 2] = [
         whole_blank: "disabled",
         decline: "disabled",
         layout: "multiple-contests",
+        intention: Intention::BothContestsEmpty,
+    },
+    Story {
+        id: "ballot-meaning-row-20-ed",
+        title: "Row 20: Ed leaves both contests empty",
+        blank_votes: "not-allowed",
+        invalid_votes: "allowed-with-exclusive-explicit",
+        whole_blank: "enabled",
+        decline: "enabled",
+        layout: "multiple-contests",
+        intention: Intention::BothContestsEmpty,
+    },
+    Story {
+        id: "ballot-meaning-control-invalid-refused-bo",
+        title: "Control invalid refused: Bo marks Mayor invalid and votes Y for Council",
+        blank_votes: "allowed",
+        invalid_votes: "not-allowed",
+        whole_blank: "enabled",
+        decline: "enabled",
+        layout: "multiple-contests",
+        intention: Intention::MayorInvalidAndCouncilY,
+    },
+    Story {
+        id: "ballot-meaning-control-blank-refused-ed",
+        title: "Control blank refused: Ed leaves both contests empty",
+        blank_votes: "not-allowed",
+        invalid_votes: "allowed",
+        whole_blank: "enabled",
+        decline: "enabled",
+        layout: "multiple-contests",
+        intention: Intention::BothContestsEmpty,
+    },
+    Story {
+        id: "ballot-meaning-control-blank-refused-no-whole-blank-ed",
+        title: "Control blank refused no whole blank: Ed leaves both contests empty",
+        blank_votes: "not-allowed",
+        invalid_votes: "allowed",
+        whole_blank: "disabled",
+        decline: "enabled",
+        layout: "multiple-contests",
+        intention: Intention::BothContestsEmpty,
+    },
+    Story {
+        id: "ballot-meaning-control-per-contest-blank-refused-ed",
+        title: "Control per contest blank refused: Ed leaves both contests empty",
+        blank_votes: "not-allowed",
+        invalid_votes: "allowed",
+        whole_blank: "enabled",
+        decline: "enabled",
+        layout: "single-contest",
         intention: Intention::BothContestsEmpty,
     },
 ];
@@ -351,20 +460,25 @@ mod tests {
     #[test]
     fn story_ids_keep_exact_robot_sources() {
         let suite = include_str!("../../../scripts/e2e/robot/battery/ballot/ballot-meaning.robot");
-        for story in STORIES {
-            assert_eq!(
-                suite
-                    .lines()
-                    .filter(|line| line.starts_with(story.title))
-                    .count(),
-                1
-            );
-        }
+        let expected: std::collections::BTreeSet<_> = suite
+            .lines()
+            .filter(|line| line.ends_with("    must change the ballot    -    -    -    -"))
+            .map(|line| line.split("    ").next().unwrap())
+            .collect();
+        let titles: std::collections::BTreeSet<_> =
+            STORIES.iter().map(|story| story.title).collect();
+        let ids: std::collections::BTreeSet<_> = STORIES.iter().map(|story| story.id).collect();
+        assert_eq!(ids.len(), STORIES.len());
+        assert_eq!(titles.len(), STORIES.len());
+        assert_eq!(titles, expected);
     }
 
     #[test]
     fn screen_refusal_must_be_the_normal_rule_not_an_encoding_error() {
-        let story = &STORIES[0];
+        let story = STORIES
+            .iter()
+            .find(|story| story.layout == "single-contest")
+            .unwrap();
         let mut screen = json!({"layout":"single-contest","refusal":null,"next_refused":true});
         story.verify_screen(&screen).unwrap();
         screen["refusal"] = json!("could not encode");
