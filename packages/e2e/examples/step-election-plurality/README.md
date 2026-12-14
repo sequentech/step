@@ -24,3 +24,19 @@ Run from the repository root with Docker available:
 This starts a fresh disposable stack; use a separate output directory from any
 prior plurality run. The launcher prints the directory for the run. Pass its
 explorer subdirectory to the Explorer to browse the timeline.
+
+## Optional OVCS publication contracts
+
+Run `scripts/e2e/run.sh --suite rust-event-contracts` from the repository
+root on a disposable Docker host. This explicit suite is not part of the
+default run or required CI. It does not replace Robot coverage.
+
+The three suites under `scripts/e2e/robot/battery/event/` map one-to-one by
+title into `contracts.json`: candidates (44), event-record (25), and
+event-presentation-details (44). Each typed case points to a shared OVCS
+`configured-events.json` fixture (A, B, C, D, G or H). The runner imports
+each fixture once, completes a ceremony for A before publishing, and reads
+the real stored rows and published style. Results are separate Explorer
+records under the run's explorer directory. A failure in a shared stage
+marks all its dependent cases failed. The checks cover stored and published
+values, not browser behavior or execution of the scheduled policies.

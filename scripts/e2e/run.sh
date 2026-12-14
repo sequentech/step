@@ -4,7 +4,7 @@
 
 # Run the backend E2E journeys on a fresh, isolated compose stack.
 #
-#   scripts/e2e/run.sh [--suite journeys|robot|all|rust-plurality|rust-revote-contract] [--keep] [--skip-images] [--skip-build] [--build-only] [-k PATTERN]
+#   scripts/e2e/run.sh [--suite journeys|robot|all|rust-plurality|rust-revote-contract|rust-event-contracts] [--keep] [--skip-images] [--skip-build] [--build-only] [-k PATTERN]
 #   scripts/e2e/run.sh --suite battery ARGS...   runs scripts/e2e/run-battery.sh ARGS
 #
 #   --keep          leave the stack running (tear it down with --down)
@@ -96,8 +96,8 @@ while (($#)); do
         --replay-to) replay_to=${2:?--replay-to needs a checkpoint}; shift ;;
         --suite)
             case "${2:-}" in
-                journeys|robot|all|rust-plurality|rust-revote-contract) suite=$2; shift ;;
-                *) echo '--suite requires journeys, robot, all, battery, rust-plurality or rust-revote-contract' >&2; exit 2 ;;
+                journeys|robot|all|rust-plurality|rust-revote-contract|rust-event-contracts) suite=$2; shift ;;
+                *) echo '--suite requires journeys, robot, all, battery, rust-plurality, rust-revote-contract or rust-event-contracts' >&2; exit 2 ;;
             esac ;;
         -k)
             [[ $# -ge 2 && -n "$2" ]] || { echo '-k requires a pattern' >&2; exit 2; }
@@ -335,6 +335,11 @@ if [[ $suite == rust-* ]]; then
     }
     native_args=("${STEP_ROBOT_ELECTORATE:-1000}")
     if [[ -n $replay_to ]]; then native_args+=(--replay-to "$replay_to"); fi
+    native_timeout=10m
+    if [[ $suite == rust-event-contracts ]]; then
+        native_args=(--event-contracts)
+        native_timeout=30m
+    fi
     if [[ $suite == rust-revote-contract ]]; then native_args=(--revote-contract); fi
     if $keep; then
         printf 'Cleanup: STEP_E2E_OUTPUT_DIR=%q STEP_E2E_PROJECT=%q scripts/e2e/run.sh --down\n' "$OUTPUT" "$PROJECT"
@@ -342,7 +347,7 @@ if [[ $suite == rust-* ]]; then
     status=0
     compose run --rm --no-deps --entrypoint /usr/bin/timeout \
         --env STEP_E2E_NATIVE_PLURALITY=true --env "STEP_E2E_BUILD_SHA=$(git -C "$ROOT" rev-parse HEAD)" \
-        driver --kill-after=30s 10m /opt/step-e2e/bin/step-election-plurality "${native_args[@]}" || status=$?
+        driver --kill-after=30s "$native_timeout" /opt/step-e2e/bin/step-election-plurality "${native_args[@]}" || status=$?
     exit "$status"
 fi
 

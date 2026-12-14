@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Native election stories, run only inside the bootstrapped disposable Compose driver.
+mod contracts;
 mod downloads;
 mod fixture;
 #[path = "../plurality_evidence/mod.rs"]
@@ -320,7 +321,7 @@ impl Driver {
         let election = one(&rows["elections"])?;
         ensure!(
             election["external_id"] == doc["elections"][0]["external_id"]
-                && election["voting_channels"] == fixture::channels(),
+                && election["voting_channels"] == doc["elections"][0]["voting_channels"],
             "Imported election differs"
         );
         self.election = text(&election["id"])?.to_owned();
@@ -656,6 +657,10 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let first = args.next();
     let replay = replay_target(&args.collect::<Vec<_>>())?;
+    if first.as_deref() == Some("--event-contracts") {
+        ensure!(replay.is_none(), "Contracts do not support replay");
+        return contracts::run(Path::new(OUT));
+    }
     if first.as_deref() == Some("--revote-contract") {
         ensure!(
             replay.is_none(),
