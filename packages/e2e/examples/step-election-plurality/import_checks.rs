@@ -19,6 +19,7 @@ enum Kind {
     Task,
     File,
     Omit,
+    Slate,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,6 +27,7 @@ struct Case {
     id: String,
     title: String,
     kind: Kind,
+    suite: Option<String>,
     owner: Option<String>,
     path: Option<String>,
     value: Option<Value>,
@@ -48,6 +50,9 @@ fn tasks(driver: &Driver, filter: Value, limit: usize) -> Result<Vec<Value>> {
 impl Case {
     fn fixture(&self, tag: &str) -> Result<Value> {
         let overlay = match self.kind {
+            Kind::Slate => {
+                json!({"slates": self.value.as_ref().context("Missing slate")?.to_string()})
+            }
             Kind::Control | Kind::Omit => json!({}),
             _ => {
                 let owner = self.owner.as_deref().context("Missing owner")?;
@@ -185,12 +190,16 @@ pub fn run(root: &Path) -> Result<()> {
                 "Check that no election was stored",
             ]
         };
+        let suite = case
+            .suite
+            .as_ref()
+            .map(|name| format!("scripts/e2e/robot/battery/election/{name}.robot"));
         let report = |stage, state| {
             contracts::write_record(
                 root,
                 &case.id,
                 &case.title,
-                SUITE,
+                suite.as_deref().unwrap_or(SUITE),
                 titles.map(String::from),
                 stage,
                 state,
@@ -219,16 +228,35 @@ mod tests {
             "../../../../scripts/e2e/robot/battery/event/settings-refused-at-import.robot"
         );
         let cases: Vec<Case> = serde_json::from_str(CASES).unwrap();
-        assert_eq!(cases.len(), 52);
+        assert_eq!(cases.len(), 62);
         let titles = source
             .split_once("*** Test Cases ***")
             .unwrap()
             .1
             .lines()
             .filter(|s| !s.is_empty() && !s.starts_with(char::is_whitespace));
-        assert!(titles.eq(cases.iter().map(|c| c.title.as_str())));
+        assert!(titles.eq(cases
+            .iter()
+            .filter(|case| case.suite.is_none())
+            .map(|c| c.title.as_str())));
         for case in cases {
             let doc = case.fixture("test").unwrap();
+            if let Some(suite) = &case.suite {
+                let path = format!(
+                    "{}/../../scripts/e2e/robot/battery/election/{suite}.robot",
+                    env!("CARGO_MANIFEST_DIR")
+                );
+                assert!(std::fs::read_to_string(path)
+                    .unwrap()
+                    .lines()
+                    .any(|line| line == case.title));
+            }
+            if case.kind == Kind::Slate {
+                let encoded = doc["elections"][0]["annotations"]["sequent.slates"]
+                    .as_str()
+                    .unwrap();
+                assert!(!encoded.contains("{contest}") && !encoded.contains("{Alice}"));
+            }
             if case.kind == Kind::Omit {
                 assert!(doc["election_event"].get("encryption_protocol").is_none());
             }

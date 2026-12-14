@@ -730,3 +730,13 @@ event-check-the-import-refuses-an-archive-flag-that-is-not-yes-or-no	import-chec
 event-check-the-import-refuses-an-audit-flag-that-is-not-yes-or-no	import-checks
 event-check-the-import-refuses-a-candidate-visibility-flag-that-is-not-yes-or-no	import-checks
 event-check-the-import-refuses-an-event-file-without-an-encryption-protocol	import-checks
+election-check-import-refuses-a-keys-ceremony-reference-that-is-not-a-uuid	import-checks
+election-check-import-refuses-an-unknown-election-presentation-policy	import-checks
+election-check-import-refuses-a-slate-configuration-that-names-a-candidate-twice	import-checks
+election-check-import-refuses-an-unknown-contest-presentation-policy	import-checks
+election-check-import-refuses-a-slate-configuration-of-version-2	import-checks
+election-check-import-refuses-a-slate-id-that-starts-with-a-hyphen	import-checks
+election-check-import-refuses-a-slate-with-an-empty-english-name	import-checks
+election-check-import-refuses-a-slate-alias-of-121-characters	import-checks
+election-check-import-refuses-a-slate-description-of-1001-characters	import-checks
+election-check-import-refuses-a-slate-external-identifier-of-256-characters	import-checks

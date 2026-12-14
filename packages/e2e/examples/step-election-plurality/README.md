@@ -11,7 +11,7 @@ authoritative coverage gate, including these stories; this does not migrate OVCS
 | --- | --- | --- |
 | rust-plurality | plurality.robot | Import, synthetic electorate, two-trustee ceremony, publish/open, five independent authenticated portal casts and matching receipts, close/tally, persisted turnout, candidate totals (Alice 4, Bob 3, Carol 1), and elected order. |
 | rust-event-contracts | event-record, event-presentation-policies, event-presentation-details, candidates | Import eight named event fixtures once each, publish, then read the persisted event and candidates and the real ballot style. Another nine configurations exercise stored elections, contests, slate IDs and published settings, including exact slate member order after import. All 213 cases check product fields, not what a browser displays. |
-| rust-import-checks | settings-refused-at-import | Import one unchanged control and 51 single-field variations. Check the exact refusal reason and verify that no election was stored for each refused input. |
+| rust-import-checks | settings-refused-at-import | Import one unchanged control and 61 variations including slate configuration errors. Check the exact refusal reason and verify that no election was stored for each refused input. |
 | rust-revote-contract | battery/access/revote-limit.robot, all three cases | One synthetic voter; persisted limit of two ballots, online enabled and kiosk disabled, no grace, and cast confirmation; automatic ceremony and publication; published limit of two, no grace, and a one-mark contest. |
 
 The revote suite runs three isolated synthetic events. The third signs in
