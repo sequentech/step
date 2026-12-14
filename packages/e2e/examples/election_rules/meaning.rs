@@ -16,6 +16,7 @@ pub(super) struct Case {
     // blank, invalid, whole blank, decline, layout, portal whole-blank mark
     settings: [&'static str; 6],
     background: Option<[&'static str; 4]>,
+    audit: Option<&'static str>,
     codec: Option<&'static str>,
     // voter, screen, Mayor, Council, whole-election mark
     checks: Vec<[&'static str; 5]>,
@@ -281,9 +282,87 @@ impl Case {
         Ok(())
     }
 
+    fn check_audit(&self, helper: &Path, control: &str, stage: &mut usize) -> Result<()> {
+        let (style, _) = publish(helper, self.settings, None)?;
+        *stage = 1;
+        if control == "capacity" {
+            ensure!(
+                style["multi_contest_encoding_mode"] == "expanded-capacity",
+                "Expected expanded-capacity packed layout"
+            );
+            return Ok(());
+        }
+        let enc = Operation::Encrypt.run(
+            helper,
+            &json!({"ballot_style":style,"selections":selection(&style,"Ada",false)?}),
+        )?;
+        ensure!(
+            enc["encrypted"] == true,
+            "Could not encrypt synthetic challenge"
+        );
+        let ballot = &enc["auditable_ballot"];
+        *stage = 2;
+        match control {
+            "original" => {
+                let verified=Operation::Verify.run(helper,&json!({"auditable_ballot":ballot,"expected_ballot_id":text(&enc["ballot_id"])?}))?;
+                ensure!(
+                    verified["layout"] == self.settings[4],
+                    "Unexpected challenge layout"
+                );
+                ensure!(
+                    verified["ciphertext_verified"] == true
+                        && verified["ballot_id_matches_expected"] == true,
+                    "Challenge verification or ID mismatch"
+                );
+            }
+            "unrelated-key" => {
+                let other = Operation::Keygen.run(helper, &json!({}))?;
+                let decrypted = Operation::Decrypt.run(
+                    helper,
+                    &json!({"auditable_ballot":ballot,"private_key":other["private_key"]}),
+                )?;
+                ensure!(
+                    decrypted["plaintexts_match"] == false,
+                    "Unrelated key matched the opening"
+                );
+            }
+            "plaintext" | "randomness" => {
+                let inconsistent = Operation::IntegrityControl
+                    .run(helper, &json!({"auditable_ballot":ballot,"part":control}))?;
+                let checked = Operation::Verify.run(
+                    helper,
+                    &json!({"auditable_ballot":inconsistent["auditable_ballot"]}),
+                )?;
+                ensure!(
+                    checked["ciphertext_verified"] == false,
+                    "Inconsistent {control} was not rejected"
+                );
+            }
+            _ => bail!("Unknown integrity control"),
+        }
+        Ok(())
+    }
+
     pub fn run(&self, helper: &Path, out: &Path) -> Result<()> {
         fs::create_dir(out)?;
-        let (suite, steps): (&str, &[&str]) = if self.codec.is_some() {
+        let (suite, steps): (&str, &[&str]) = if let Some(control) = self.audit {
+            let suite = "scripts/e2e/robot/battery/ballot/audit-verification.robot";
+            if control == "capacity" {
+                (
+                    suite,
+                    &["Publish Town Hall", "Check expanded-capacity layout"],
+                )
+            } else {
+                (
+                    suite,
+                    &[
+                        "Publish Town Hall",
+                        "Encrypt disposable challenge",
+                        "Check challenge verification outcome",
+                    ],
+                )
+            }
+        } else if self.codec.is_some() {
             (
                 CODEC,
                 &[
@@ -311,6 +390,9 @@ impl Case {
         let mut stage = 0;
         manifest(self.id, self.title, suite, steps, out, stage, "running")?;
         let result = (|| {
+            if let Some(control) = self.audit {
+                return self.check_audit(helper, control, &mut stage);
+            }
             if let Some(codec) = self.codec {
                 return self.compare(helper, codec, &mut stage);
             }
@@ -358,7 +440,7 @@ mod tests {
         let mut source = reference.lines().filter(|s| s.contains("    accepted    "));
         for c in cases
             .iter()
-            .filter(|c| c.codec.is_none() && c.background.is_none())
+            .filter(|c| c.audit.is_none() && c.codec.is_none() && c.background.is_none())
         {
             let row = source.next().unwrap().split("    ").collect::<Vec<_>>();
             assert_eq!(c.title, row[0]);
@@ -405,6 +487,15 @@ mod tests {
             assert_eq!(c.checks, base);
         }
         assert_eq!(cases.iter().filter(|c| c.codec.is_some()).count(), 4);
-        assert_eq!(cases.len(), 125);
+        assert_eq!(cases.len(), 134);
+        let source =
+            include_str!("../../../../scripts/e2e/robot/battery/ballot/audit-verification.robot");
+        let titles = source
+            .split_once("*** Test Cases ***")
+            .unwrap()
+            .1
+            .lines()
+            .filter(|s| !s.is_empty() && !s.starts_with(char::is_whitespace));
+        assert!(titles.eq(cases.iter().filter(|c| c.audit.is_some()).map(|c| c.title)));
     }
 }

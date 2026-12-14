@@ -454,3 +454,12 @@ packed-codec-decline	ballot-screen
 packed-codec-whole-blank	ballot-screen
 packed-codec-confirmation	ballot-screen
 packed-codec-order	ballot-screen
+audit-verification-packed-original	ballot-screen
+audit-verification-per-contest-original	ballot-screen
+audit-verification-packed-plaintext	ballot-screen
+audit-verification-packed-randomness	ballot-screen
+audit-verification-per-contest-plaintext	ballot-screen
+audit-verification-per-contest-randomness	ballot-screen
+audit-verification-packed-unrelated-key	ballot-screen
+audit-verification-per-contest-unrelated-key	ballot-screen
+audit-verification-packed-capacity	ballot-screen
