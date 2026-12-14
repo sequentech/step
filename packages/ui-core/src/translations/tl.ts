@@ -73,12 +73,15 @@ const tagalogTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Error sa pag-convert ng write-in mula sa bytes patungo sa UTF-8 string: {{errorMessage}}",
                 ballotTooLarge: "Ang balota ay mas malaki kaysa sa inaasahan",
+                duplicatedSelection: "Ang parehong pagpipilian ay napili nang higit sa isang beses",
             },
             implicit: {
                 selectedMax:
                     "Overvote: Ang bilang ng mga pinili {{numSelected}} ay higit sa maximum {{max}}",
                 selectedMin:
                     "Ang bilang ng mga pinili {{numSelected}} ay mas mababa kaysa sa minimum {{min}}",
+                selectedDisabledCandidate:
+                    "Di-wastong boto! May napiling kandidatong hindi pinagana.",
             },
             explicit: {
                 notAllowed:
