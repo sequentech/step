@@ -13,6 +13,8 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
+// OVCS binds synthetic ballot keys to the same test ceremony as ReviewRules.py.
+const CEREMONY_ID: &str = "7b1c0000-0000-4000-8000-0000000000e1";
 const SUITE: &str = "scripts/e2e/robot/battery/ballot/ballot-meaning.robot";
 const FIXTURE: &str =
     include_str!("../../../scripts/e2e/robot/battery/ballot/fixtures/town-hall.json");
@@ -303,7 +305,8 @@ impl Story {
             "Wrong encoding layout"
         );
         ensure!(
-            style["public_key"] == json!({"public_key":key,"is_demo":false}),
+            style["public_key"]
+                == json!({"public_key":key,"is_demo":false,"keys_ceremony_id":CEREMONY_ID,"configuration_id":null}),
             "Published key does not match the test key"
         );
         Ok(())

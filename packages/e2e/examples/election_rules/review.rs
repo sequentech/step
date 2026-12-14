@@ -51,6 +51,7 @@ pub(super) fn cases() -> Result<Vec<Review>> {
 impl Review {
     fn request(&self, template: &Value, key: &str) -> Result<Value> {
         let mut doc = council::document(template, &["Alice", "Bob", "Carol"])?;
+        doc["elections"][0]["keys_ceremony_id"] = json!(super::CEREMONY_ID);
         let contest = &mut doc["contests"][0];
         contest["min_votes"] = json!(0);
         contest["max_votes"] = json!(self.max);
