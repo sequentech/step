@@ -52,6 +52,10 @@ pub enum ErrorCode {
     BallotPublicationValidation,
     TallyValidation,
     InvalidVotingChannels,
+    InvalidVoteNotificationSettings,
+    VoteNotificationsNotConfigured,
+    InvalidVoteNotificationKey,
+    VoteNotificationKeyExists,
     // Add any other needed error codes
 }
 

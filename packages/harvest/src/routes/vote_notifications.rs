@@ -5,6 +5,7 @@
 use crate::services::authorization::{
     authorize, authorize_election_event_permission_label,
 };
+use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use chrono::{DateTime, SecondsFormat, Utc};
 use deadpool_postgres::{Client as DbClient, Transaction};
 use rocket::http::Status;
@@ -72,10 +73,20 @@ pub struct VoteNotificationReconciliationOutput {
     document: String,
 }
 
-type RouteError = (Status, String);
+/// Errors are JSON: Hasura passes an action's refusal on to the caller only
+/// when it can read its message.
+type RouteError = JsonError;
 
 fn internal(error: impl std::fmt::Debug) -> RouteError {
-    (Status::InternalServerError, format!("{error:?}"))
+    ErrorResponse::new(
+        Status::InternalServerError,
+        &format!("{error:?}"),
+        ErrorCode::InternalServerError,
+    )
+}
+
+fn unauthorized((status, message): (Status, String)) -> RouteError {
+    ErrorResponse::new(status, &message, ErrorCode::Unauthorized)
 }
 
 /// The caller's tenant, once the caller is known to configure election
@@ -87,9 +98,14 @@ fn authorized_tenant(claims: &JwtClaims) -> Result<Uuid, RouteError> {
         true,
         Some(tenant_id.clone()),
         vec![Permissions::ELECTION_EVENT_WRITE],
-    )?;
+    )
+    .map_err(unauthorized)?;
     Uuid::parse_str(&tenant_id).map_err(|error| {
-        (Status::BadRequest, format!("Invalid tenant_id: {error}"))
+        ErrorResponse::new(
+            Status::BadRequest,
+            &format!("Invalid tenant_id: {error}"),
+            ErrorCode::UuidParseFailed,
+        )
     })
 }
 
@@ -109,7 +125,8 @@ async fn authorize_election_event(
         &tenant_id,
         &election_event_id,
     )
-    .await?;
+    .await
+    .map_err(unauthorized)?;
     get_election_event_by_id_if_exist(
         transaction,
         &tenant_id,
@@ -118,7 +135,11 @@ async fn authorize_election_event(
     .await
     .map_err(internal)?
     .ok_or_else(|| {
-        (Status::NotFound, "Election event not found".to_string())
+        ErrorResponse::new(
+            Status::NotFound,
+            "Election event not found",
+            ErrorCode::ElectionEventNotFound,
+        )
     })?;
     Ok(())
 }
@@ -132,12 +153,18 @@ async fn settings_of(
 ) -> Result<Settings, RouteError> {
     settings::load(transaction, tenant_id, election_event_id)
         .await
-        .map_err(|error| (Status::BadRequest, format!("{error:#}")))?
+        .map_err(|error| {
+            ErrorResponse::new(
+                Status::BadRequest,
+                &format!("{error:#}"),
+                ErrorCode::InvalidVoteNotificationSettings,
+            )
+        })?
         .ok_or_else(|| {
-            (
+            ErrorResponse::new(
                 Status::NotFound,
-                "The election event has no vote notification settings"
-                    .to_string(),
+                "The election event has no vote notification settings",
+                ErrorCode::VoteNotificationsNotConfigured,
             )
         })
 }
@@ -191,8 +218,15 @@ pub async fn generate_vote_notification_key(
 ) -> Result<Json<VoteNotificationPublicKey>, RouteError> {
     let tenant_id = authorized_tenant(&claims)?;
     let body = input.into_inner();
-    let key = key_config(&body.kid, &body.alg, &body.active_from)
-        .map_err(|error| (Status::BadRequest, error))?;
+    let key = key_config(&body.kid, &body.alg, &body.active_from).map_err(
+        |error| {
+            ErrorResponse::new(
+                Status::BadRequest,
+                &error,
+                ErrorCode::InvalidVoteNotificationKey,
+            )
+        },
+    )?;
 
     let mut client: DbClient =
         get_hasura_pool().await.get().await.map_err(internal)?;
@@ -210,12 +244,13 @@ pub async fn generate_vote_notification_key(
             .await
             .map_err(internal)?;
     if taken {
-        return Err((
+        return Err(ErrorResponse::new(
             Status::Conflict,
-            format!(
+            &format!(
                 "The election event already has a key {}; a signing key is never replaced",
                 key.kid
             ),
+            ErrorCode::VoteNotificationKeyExists,
         ));
     }
 
