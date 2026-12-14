@@ -66,6 +66,36 @@ const DOWNLOADS = new Map([
     ["tally-report.html", {label: "Tally report", format: "HTML", type: "text/html; charset=utf-8"}],
 ])
 
+const BALLOT_CASE = "pc08-voting-portal-ballot"
+const BALLOT_CAPTURE = "ballot-screen.png"
+
+// The browser ingester checks the exact Robot result, screenshot bounds and PNG CRCs.
+// Also reject anything but a metadata-free PNG here, even in a local results directory.
+function validateBallotCapture(data) {
+    const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    requireValid(data.subarray(0, 8).equals(signature))
+    let offset = 8
+    let hasData = false
+    while (offset + 12 <= data.length) {
+        const size = data.readUInt32BE(offset)
+        const kind = data.toString("ascii", offset + 4, offset + 8)
+        const end = offset + size + 12
+        requireValid(end <= data.length)
+        if (offset === 8 && kind === "IHDR" && size === 13) {
+            const width = data.readUInt32BE(offset + 8)
+            const height = data.readUInt32BE(offset + 12)
+            requireValid(width >= 120 && width <= 1280 && height >= 180 && height < 900)
+        } else if (offset !== 8 && kind === "IDAT" && size > 0) {
+            hasData = true
+        } else {
+            requireValid(kind === "IEND" && size === 0 && hasData && end === data.length)
+            return
+        }
+        offset = end
+    }
+    requireValid(false)
+}
+
 function validateSetup(contents) {
     const doc = JSON.parse(contents)
     const names = doc.candidates.map(candidate => candidate.presentation.i18n.en.name)
@@ -107,6 +137,10 @@ async function readDownload(dir, name) {
         }
         requireValid(offset === size)
         const data = buffer.subarray(0, size)
+        if (name === BALLOT_CAPTURE) {
+            validateBallotCapture(data)
+            return data
+        }
         const contents = new TextDecoder("utf-8", {fatal: true}).decode(data)
         if (name === "election-setup.json") validateSetup(contents)
         else requireValid(/^\s*(?:<!doctype html[^>]*>\s*)?<html[\s>]/i.test(contents)
@@ -149,6 +183,11 @@ async function readCase(dir, files) {
             row.downloads.push({label, format, name})
         }
     }
+    if (row.caseId === BALLOT_CASE && row.status === "passed"
+        && run.artifacts.some(file => file.path === BALLOT_CAPTURE && file.kind === "png")) {
+        files.set(BALLOT_CAPTURE, await readDownload(dir, BALLOT_CAPTURE))
+        row.preview = {label: "Actual browser capture", path: "./downloads/" + BALLOT_CAPTURE}
+    }
     return row
 }
 
@@ -187,6 +226,11 @@ async function page(rows) {
 export async function build(root, out) {
     const {rows, attachments} = await collectReport(root)
     requireValid(rows.length > 0)
+    // A relative file:// image is blocked by some browsers' CSP interpretation.
+    // Keep the offline preview self-contained and retain the original PNG alongside it.
+    for (const row of rows) {
+        if (row.preview) row.preview.dataUrl = "data:image/png;base64," + attachments.get(BALLOT_CAPTURE).toString("base64")
+    }
     const report = await page(rows)
     // Never mix a failed run with a stale report from another job.
     await mkdir(out)
@@ -217,14 +261,15 @@ export async function serve(root, port = 4178) {
         if (req.method !== "GET") return res.writeHead(405).end()
         if (req.url === "/") return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8"}).end(html)
         const requested = req.url?.startsWith("/downloads/") ? req.url.slice("/downloads/".length) : ""
-        if (req.url !== "/runs.json" && !DOWNLOADS.has(requested)) return res.writeHead(404).end()
+        const ballot = requested === BALLOT_CAPTURE
+        if (req.url !== "/runs.json" && !ballot && !DOWNLOADS.has(requested)) return res.writeHead(404).end()
         try {
             const {rows, attachments} = await collectReport(root)
             if (requested) {
                 if (!attachments.has(requested)) return res.writeHead(404).end()
                 return res.writeHead(200, {
-                    "Content-Type": DOWNLOADS.get(requested).type,
-                    "Content-Disposition": `attachment; filename="${requested}"`,
+                    "Content-Type": ballot ? "image/png" : DOWNLOADS.get(requested).type,
+                    "Content-Disposition": `${ballot ? "inline" : "attachment"}; filename="${requested}"`,
                     "Content-Security-Policy": "sandbox; default-src 'none'",
                 }).end(attachments.get(requested))
             }

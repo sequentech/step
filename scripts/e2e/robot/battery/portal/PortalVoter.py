@@ -37,6 +37,7 @@ TRANSLATIONS = Path(__file__).resolve().parents[5] / "packages/voting-portal/src
 START_VOTING = ".start-voting-button"
 DEMO_DIALOG = ".demo-dialog"
 ELIGIBILITY_CHECKBOX = ".security-confirmation-checkbox input[type=checkbox]"
+VOTING_SCREEN = ".voting-screen.screen"
 VOTING_CANDIDATE = ".voting-screen .contest .candidate-item"
 CANDIDATE_TITLE = ".candidate-title"
 CANDIDATE_INPUT = "input.candidate-input"
@@ -118,6 +119,18 @@ class PortalVoter:
         """
         mask = [AUDIT_DATA] if self.page.locator(".audit-screen").count() else []
         session.screenshot(self.page, f"browser/{name}", mask=mask)
+
+    @keyword("the unmarked council ballot is captured for the Explorer")
+    def capture_unmarked_council_ballot(self):
+        """Only the tested voting screen, never the surrounding account/header UI."""
+        self.check_order("Alice", "Bob", "Carol")
+        screen = self.page.locator(VOTING_SCREEN)
+        instructions = session.the_one(screen.locator(".contest-description"), "Council instructions")
+        if instructions.inner_text().strip() != "Vote for no more than 2":
+            raise AssertionError("The ballot does not display the two-selection instructions")
+        if screen.locator(f"{CANDIDATE_INPUT}:checked").count():
+            raise AssertionError("The Explorer only captures the unmarked council ballot")
+        session.screenshot(self.page, "browser/explorer-pc08/ballot-screen", element=screen)
 
     @keyword("a screenshot of the open dialog named ${name} is saved")
     def screenshot_dialog(self, name):

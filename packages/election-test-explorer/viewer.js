@@ -60,6 +60,20 @@ function downloads(files) {
     return panel
 }
 
+function ballotPreview(preview) {
+    const figure = make("figure", null, "ballot-preview")
+    const image = make("img")
+    image.src = preview.dataUrl || preview.path
+    image.alt = "Unmarked City council ballot showing Alice, Bob and Carol"
+    const save = make("a", "Download PNG")
+    save.href = preview.path
+    save.download = "ballot-screen.png"
+    const caption = make("figcaption")
+    caption.append(make("strong", preview.label), make("span", "PC-08 · Voting Portal · before marking"), save)
+    figure.append(caption, image)
+    return figure
+}
+
 function inspect(row) {
     const panel = byId("scenario")
     if (downloadUrl) URL.revokeObjectURL(downloadUrl)
@@ -74,6 +88,7 @@ function inspect(row) {
     meta.append(make("code", row.caseId), badge(row.status), timing(row.durationMs))
     if (row.sha) meta.append(make("code", row.sha.slice(0, 12)))
     panel.append(meta, make("h2", row.title))
+    if (row.preview) panel.append(ballotPreview(row.preview))
     const list = make("ol")
     row.steps.forEach((step, index) => {
         const node = make("li", null, step.status)

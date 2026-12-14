@@ -60,6 +60,11 @@ li.failed .diagnostic { background: #fff4f4; border-left: 3px solid #af2937 }
 .track, .bar { height: 9px; border-radius: 20px; background: var(--line) }
 .bar { background: #2464c3 }
 .tally a, .downloads a { display: inline-block; color: var(--blue); font-size: .92rem; margin-top: 20px; font-weight: 550 }
+.ballot-preview { margin: 18px 0; border: 1px solid var(--line); background: #f6f9fc; border-radius: 10px; overflow: hidden }
+.ballot-preview figcaption { display: flex; gap: 6px 12px; align-items: center; flex-wrap: wrap; padding: 12px; color: var(--subtle); font-size: .88rem }
+.ballot-preview figcaption strong { color: #172c44 }
+.ballot-preview a { color: var(--blue); margin-left: auto }
+.ballot-preview img { display: block; width: 100%; height: auto }
 .downloads { border-top: 1px solid var(--line); margin-top: 24px }
 .downloads a { margin: 0 16px 10px 0 }
 @media (max-width: 760px) {

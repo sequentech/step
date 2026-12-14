@@ -228,3 +228,58 @@ test("a Codespaces-style forwarded host can read the viewer on the private liste
     assert.equal(await read(hostName + "-" + port + "." + forwardDomain), 200)
     assert.equal(await read("other-" + port + "." + forwardDomain), 403)
 })
+
+function ballotPngChunk(name, contents = Buffer.alloc(0)) {
+    const header = Buffer.alloc(8)
+    header.writeUInt32BE(contents.length)
+    header.write(name, 4)
+    return Buffer.concat([header, contents, Buffer.alloc(4)])
+}
+
+function ballotPng(extra = Buffer.alloc(0)) {
+    // Structural fixture only; record_pc08.py separately verifies Chromium PNG CRCs.
+    const header = Buffer.alloc(13)
+    header.writeUInt32BE(120)
+    header.writeUInt32BE(180, 4)
+    return Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        ballotPngChunk("IHDR", header),
+        extra,
+        ballotPngChunk("IDAT", Buffer.from([1])),
+        ballotPngChunk("IEND"),
+    ])
+}
+
+test("ballot image is an offline preview and an exact read-only live route", async t => {
+    const dir = await fixture(t)
+    const pc08 = {
+        ...base, caseId: "pc08-voting-portal-ballot", title: "PC-08 voting portal",
+        artifacts: [{path: "ballot-screen.png", kind: "png"}],
+    }
+    const image = ballotPng()
+    await writeFile(join(dir, "run.json"), JSON.stringify(pc08))
+    await writeFile(join(dir, "ballot-screen.png"), image)
+
+    const out = join(dir, "artifact")
+    await build(dir, out)
+    const html = await readFile(join(out, "index.html"), "utf8")
+    const [row] = JSON.parse(html.match(/id="data">([\s\S]*?)<\/script>/)[1])
+    assert.equal(row.preview.label, "Actual browser capture")
+    assert.equal(row.preview.dataUrl, "data:image/png;base64," + image.toString("base64"))
+    assert.deepEqual(await readFile(join(out, "downloads", "ballot-screen.png")), image)
+
+    const server = await serve(dir, 0)
+    t.after(() => server.close())
+    if (!server.listening) await once(server, "listening")
+    const url = "http://127.0.0.1:" + server.address().port + "/downloads/ballot-screen.png"
+    const response = await fetch(url)
+    assert.equal(response.headers.get("content-type"), "image/png")
+    assert.match(response.headers.get("content-disposition"), /^inline;/)
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), image)
+
+    await writeFile(join(dir, "run.json"), JSON.stringify({...pc08, caseId: "unrelated-case"}))
+    assert.equal((await fetch(url)).status, 404)
+    await writeFile(join(dir, "run.json"), JSON.stringify(pc08))
+    await writeFile(join(dir, "ballot-screen.png"), ballotPng(ballotPngChunk("tEXt", Buffer.from("private"))))
+    assert.equal((await fetch(url)).status, 503)
+})

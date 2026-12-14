@@ -63,6 +63,29 @@ declared `tally-summary.json` counts are included. Unknown artifact paths,
 raw logs, credentials and ballot openings do not belong in these manifests.
 No arbitrary file server or public preview is required.
 
+## Actual Voting Portal capture
+
+PC-08 is a separate browser scenario, not a screenshot of the native
+five-ballot run. After the real portal displays the verified two-selection
+instructions and the unmarked Alice, Bob and Carol ballot, PC-08 captures only
+the ballot body. The account header, authentication screens, audit openings
+and cast receipts are not part of this Explorer preview.
+
+To reproduce on a disposable Linux stack with the existing portal overlay,
+set a fresh `STEP_E2E_OUTPUT_DIR` as above, then run:
+
+```sh
+STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml \
+  scripts/e2e/run.sh --suite robot --lanes browser --paths portal/cast-dialogs.robot --test 'PC-08*'
+python3 packages/election-test-explorer/record_pc08.py \
+  "$STEP_E2E_OUTPUT_DIR/robot/browser" "$STEP_E2E_OUTPUT_DIR/pc08" "$(git rev-parse HEAD)"
+node packages/election-test-explorer/index.mjs serve "$STEP_E2E_OUTPUT_DIR/pc08"
+```
+
+The importer refuses old full-page captures, unrelated tests and screenshots
+not backed by a passing PC-08 capture step. This is saved evidence, not a live
+Voting Portal or Admin Portal session.
+
 ## Downloads on a passed native run
 
 - **Election setup (JSON)**, when available, is the portable synthetic election

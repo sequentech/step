@@ -63,6 +63,9 @@ jobs:
       - name: Test the Election Test Explorer
         run: node --test packages/election-test-explorer/*.test.mjs
 
+      - name: Test the browser ballot preview importer
+        run: python3 -m unittest discover -s packages/election-test-explorer -p 'test_record_pc08.py' -v
+
       - name: Test the Rust election examples
         working-directory: packages
         run: cargo test --locked -p e2e --example step-election-checkpoint --example step-election-plurality --example step-ballot-screen
@@ -343,6 +346,41 @@ jobs:
           path: ${{ runner.temp }}/robot-upload/
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Build the actual Voting Portal ballot preview
+        id: explorer-ballot
+        if: ${{ !cancelled() && matrix.shard == 'browser-portal-voter' && steps.collect.outcome == 'success' }}
+        run: |
+          input="$RUNNER_TEMP/explorer-ballot-case"
+          output="$RUNNER_TEMP/explorer-ballot-report"
+          python3 packages/election-test-explorer/record_pc08.py \
+            "$RUNNER_TEMP/robot-upload/robot/browser" "$input" "$(git rev-parse HEAD)"
+          if [[ ! -f "$input/run.json" ]]; then
+            printf '### Voting Portal ballot preview\n\nNo verified PC-08 capture was available.\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          node packages/election-test-explorer/index.mjs export "$input" "$output"
+          node packages/election-test-explorer/summary.mjs "$input" > "$output/summary.md"
+          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$output"
+          cat "$output/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload actual ballot preview
+        id: upload-explorer-ballot
+        if: ${{ !cancelled() && steps.explorer-ballot.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: election-test-explorer-ballot-10-1
+          path: ${{ runner.temp }}/explorer-ballot-report/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Link the actual ballot preview
+        if: ${{ !cancelled() && steps.upload-explorer-ballot.outcome == 'success' }}
+        env:
+          ARTIFACT_URL: ${{ steps.upload-explorer-ballot.outputs.artifact-url }}
+        run: |
+          printf '[Download the Voting Portal ballot preview](%s). Extract and open index.html.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
 
   coverage:
     needs: battery

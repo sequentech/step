@@ -200,6 +200,8 @@ PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetica
     [Tags]    pr    four-corner
     Given an event with one election and one council contest for Alice, Bob and Carol
     And the council contest allows at most 2 selections
+    And the contest setting "description" is Vote for no more than 2
+    And the contest setting "presentation.i18n.en.description" is Vote for no more than 2
     And the council contest asks to confirm unfilled positions in review
     And the election asks for confirmation before casting
     And the audit button is shown inside the ballot ID help
@@ -210,7 +212,7 @@ PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetica
     Then a screenshot named demo-PC-08/01-after-login-election-list is saved
     When the voter starts voting
     Then the candidates should be listed as    Alice    Bob    Carol
-    And a screenshot named demo-PC-08/02-voting-screen-candidates is saved
+    And the unmarked council ballot is captured for the Explorer
     When the voter selects only Alice and continues to review
     Then no warning should appear before the review
     And the review should show only Alice

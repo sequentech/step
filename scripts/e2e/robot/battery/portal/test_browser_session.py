@@ -145,6 +145,41 @@ class ScreenshotArguments(unittest.TestCase):
         self.assertEqual(len(page.screenshot.call_args.kwargs["mask"]), 1)
 
 
+class ExplorerBallotCapture(unittest.TestCase):
+    def setUp(self):
+        from scripts.e2e.robot.battery.portal import PortalVoter as voter_module
+
+        self.portal = voter_module
+        self.voter = voter_module.PortalVoter()
+        self.voter.page = mock.Mock()
+        self.screen = self.voter.page.locator.return_value
+        self.instructions = mock.Mock()
+        self.instructions.count.return_value = 1
+        self.instructions.inner_text.return_value = "Vote for no more than 2"
+        self.marks = mock.Mock()
+        self.marks.count.return_value = 0
+        self.screen.locator.side_effect = {
+            ".contest-description": self.instructions,
+            f"{voter_module.CANDIDATE_INPUT}:checked": self.marks,
+        }.__getitem__
+
+    def test_only_the_unmarked_ballot_locator_is_captured(self):
+        with mock.patch.object(self.voter, "check_order") as order, mock.patch.object(session, "screenshot") as capture:
+            self.voter.capture_unmarked_council_ballot()
+        order.assert_called_once_with("Alice", "Bob", "Carol")
+        self.voter.page.locator.assert_called_once_with(self.portal.VOTING_SCREEN)
+        capture.assert_called_once_with(self.voter.page, "browser/explorer-pc08/ballot-screen", element=self.screen)
+
+    def test_old_instructions_and_selected_choices_prevent_capture(self):
+        for instructions, marks in [("Vote for no more than 1", 0), ("Vote for no more than 2", 1)]:
+            self.instructions.inner_text.return_value = instructions
+            self.marks.count.return_value = marks
+            with mock.patch.object(self.voter, "check_order"), mock.patch.object(session, "screenshot") as capture:
+                with self.assertRaises(AssertionError):
+                    self.voter.capture_unmarked_council_ballot()
+                capture.assert_not_called()
+
+
 class LoginError(unittest.TestCase):
     def test_visible_error_texts_only(self):
         page = Page({"#input-error": [Element(" Invalid  username or password. ")],

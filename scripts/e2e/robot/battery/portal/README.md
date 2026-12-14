@@ -103,7 +103,7 @@ before it asserted the state shown, and embedded in `log.html` at case teardown:
 | Case | File | Taken after |
 |---|---|---|
 | PC-08 | `browser/demo-PC-08/01-after-login-election-list.png` | sign-in reached the election list |
-| PC-08 | `browser/demo-PC-08/02-voting-screen-candidates.png` | candidates listed Alice, Bob, Carol |
+| PC-08 | `browser/explorer-pc08/ballot-screen.png` | real ballot body only, before any selections: Alice, Bob and Carol, with the two-selection instructions |
 | PC-08 | `browser/demo-PC-08/03-review.png` | review shows Alice only |
 | PC-08 | `browser/demo-PC-08/04-ballot-id-help-audit.png` | audit button found in the ballot ID help |
 | PC-08 | `browser/demo-PC-08/05-audit-screen.png` | challenged ballot verified, meaning and ballot ID checked |
