@@ -147,7 +147,15 @@ fn cast_vote_annotations(
     })?)
 }
 
-#[instrument(skip(hasura_transaction, content, cast_ballot_signature), err)]
+#[instrument(
+    skip(
+        hasura_transaction,
+        content,
+        cast_ballot_signature,
+        ciphertext_fingerprints
+    ),
+    err
+)]
 pub async fn insert_cast_vote(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &Uuid,
@@ -162,6 +170,7 @@ pub async fn insert_cast_vote(
     voter_country: &Option<String>,
     voting_channel: VotingStatusChannel,
     initial_status: CastVoteStatus,
+    ciphertext_fingerprints: &[String],
 ) -> Result<CastVote> {
     let status = initial_status.to_string();
     let statement = hasura_transaction
@@ -169,7 +178,7 @@ pub async fn insert_cast_vote(
             r#"
                 INSERT INTO
                     sequent_backend.cast_vote
-                (tenant_id, election_event_id, election_id, area_id, voter_id_string, ballot_id, content, cast_ballot_signature, annotations, status)
+                (tenant_id, election_event_id, election_id, area_id, voter_id_string, ballot_id, content, cast_ballot_signature, annotations, status, ciphertext_fingerprints)
                 VALUES(
                     $1,
                     $2,
@@ -180,7 +189,8 @@ pub async fn insert_cast_vote(
                     $7,
                     $8,
                     COALESCE($9::jsonb, '{}'),
-                    $10
+                    $10,
+                    $11
                 )
                 RETURNING
                     id, ballot_id, election_id, election_event_id, tenant_id,
@@ -206,6 +216,7 @@ pub async fn insert_cast_vote(
                 &cast_ballot_signature,
                 &annotations,
                 &status,
+                &ciphertext_fingerprints,
             ],
         )
         .await
@@ -442,14 +453,14 @@ pub async fn count_unresolved_cast_votes(
 /// unconditionally as part of the disable, regardless of whether the
 /// `SetNotVoted` notification to VoterView succeeds — a divergence between the
 /// platform and VoterView is caught by the separate manual reconciliation
-/// process. Returns the number of rows discarded.
+/// process. Returns the ids of the discarded ballots.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn discard_voter_cast_votes(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &Uuid,
     election_event_id: &Uuid,
     voter_id_string: &str,
-) -> Result<u64> {
+) -> Result<Vec<Uuid>> {
     let discarded_status = CastVoteStatus::Discarded.to_string();
     let active_statuses = vec![
         CastVoteStatus::Valid.to_string(),
@@ -467,12 +478,13 @@ pub async fn discard_voter_cast_votes(
                     election_event_id = $2 AND
                     voter_id_string = $3 AND
                     status = ANY($5)
+                RETURNING id
             "#,
         )
         .await?;
 
-    hasura_transaction
-        .execute(
+    let rows = hasura_transaction
+        .query(
             &statement,
             &[
                 tenant_id,
@@ -482,7 +494,10 @@ pub async fn discard_voter_cast_votes(
                 &active_statuses,
             ],
         )
-        .await
+        .await?;
+    rows.iter()
+        .map(|row| row.try_get("id"))
+        .collect::<std::result::Result<Vec<Uuid>, _>>()
         .map_err(Into::into)
 }
 
