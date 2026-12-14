@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import {test} from "node:test"
 import {chromium} from "playwright-core"
-import {checkBackControl, checkBallotControls, checkMarkingPolicy, checkStartControls, checkVisitOrders, isLayoutCase, layoutLanguage} from "./layout-controls.mjs"
+import {checkBackControl, checkBallotControls, checkMarkingPolicy, checkStartControls, checkVisitOrders, checkTwoContestReview, chooseExpectedSlate, isLayoutCase, layoutLanguage, layoutViewport, openCouncilElectionInExpectedOrder, selectAcrossContestPages} from "./layout-controls.mjs"
 
 test("private Chromium DOM probes distinguish P3/P4 states and reject swapped controls", async t => {
     const browser = await chromium.launch()
@@ -25,7 +25,7 @@ test("private Chromium DOM probes distinguish P3/P4 states and reject swapped co
         await checkStartControls(page, branch)
         await assert.rejects(checkStartControls(page, branch === "P4a" ? "P4b" : "P4a"))
     }
-    assert(!isLayoutCase("P11a"))
+    assert(!isLayoutCase("P18a"))
 })
 
 test("private Chromium DOM probes follow Back to the exact destination, then restart", async t => {
@@ -214,5 +214,97 @@ test("private DOM distinguishes radio from cumulative marking and ends with Bob 
         assert.deepEqual(await page.locator(".candidate-item:has(input:checked) .candidate-title").allInnerTexts(),["Bob"])
         await show(radio)
         await assert.rejects(checkMarkingPolicy(page,id === "P19a" ? "P19b" : "P19a"))
+    }
+})
+
+test("explicit invalid candidate appears in exactly the intended container", async t => {
+    const browser = await chromium.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage()
+    for (const [id, position] of [["P2a", "top"], ["P2b", "bottom"]]) {
+        await page.setContent(`<div class="voting-screen"><div class="candidates-${position}-blank-invalid">
+            <span class="candidate-title">Invalid vote</span></div></div>`)
+        await checkBallotControls(page, id)
+        await assert.rejects(checkBallotControls(page, id === "P2a" ? "P2b" : "P2a"))
+    }
+})
+
+test("grouped and separate contest pages visit real controls and verify per-contest selections", async t => {
+    const browser = await chromium.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage()
+    page.setDefaultTimeout(1200)
+    const council = ["Council seats", "Alice"]
+    const board = ["Board seats", "Dan"]
+    const contest = ([name, candidate]) => `<section class="contest"><div class="contest-title-text">${name}</div>
+        <label class="candidate-item"><input class="candidate-input" type="checkbox">
+        <span class="candidate-title">${candidate}</span></label></section>`
+    for (const [id, pages] of [["P1a", [[council, board]]], ["P1b", [[council], [board]]]]) {
+        const render = (questions, index) => `<div class="voting-screen" ${index === 0 ? "" : "hidden"}>
+            ${questions.map(contest).join("")}
+            <button class="next-button" onclick="this.parentElement.remove();document.querySelector('.voting-screen, .review-screen').hidden=false">Next</button>
+        </div>`
+        await page.setContent(pages.map(render).join("").replace(/ hidden>/g, " data-hidden>") + `
+            <div class="review-screen" hidden><div class="hash-text">Synthetic</div>
+            ${[council, board].map(contest).join("")}</div>`)
+        // Keep only the current page's controls in the DOM, as the real portal does.
+        await page.evaluate(() => {
+            const deferred = document.querySelector("[data-hidden]")
+            if (!deferred) return
+            deferred.remove()
+            document.querySelector(".next-button").addEventListener("click", () => {
+                document.body.prepend(deferred)
+                document.querySelector(".review-screen").hidden = true
+            }, {once: true})
+        })
+        await selectAcrossContestPages(page, id)
+        await checkTwoContestReview(page, "P20a")
+        await checkTwoContestReview(page, "P20c")
+        await assert.rejects(checkTwoContestReview(page, "P20b"))
+    }
+    await page.setContent(`<div class="review-screen">${[board, council].map(contest).join("")}</div>`)
+    await checkTwoContestReview(page, "P20b")
+    await assert.rejects(checkTwoContestReview(page, "P20a"))
+})
+
+test("mobile slate visibility and localized stable IDs choose the expected card", async t => {
+    const browser = await chromium.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage({viewport: layoutViewport("S1a")})
+    page.setDefaultTimeout(1200)
+    const show = (expanded, translated) => page.setContent(`<div class="voting-screen">
+        ${[["blue","Blue team"],["green",translated ? "Équipe verte" : "Green team"]].map(([key,name]) => `
+            <div class="slate-card" data-slate-id="${key}">
+            <span class="slate-name">${name}</span>
+            <button class="slate-candidate-list-toggle" aria-expanded="${expanded}">List</button>
+            <div class="slate-candidate-list" ${expanded ? "" : "hidden"}>Members</div>
+            <button class="slate-apply-button" onclick="document.querySelector('.slate-applied-notice-text').hidden=false;document.body.dataset.applied='${key}'">Choose</button>
+            </div>`).join("")}
+            <p class="slate-applied-notice-text" hidden>Slate applied</p>
+        </div>`)
+    await show(false, false)
+    await assert.rejects(chooseExpectedSlate(page, "S1b"))
+    await chooseExpectedSlate(page, "S1a")
+    assert.equal(await page.locator("body").getAttribute("data-applied"), "blue")
+    await show(true, false)
+    await chooseExpectedSlate(page, "S1b")
+    await assert.rejects(chooseExpectedSlate(page, "S2"))
+    await show(true, true)
+    await chooseExpectedSlate(page, "S2")
+    assert.equal(await page.locator("body").getAttribute("data-applied"), "green")
+})
+
+
+test("election order follows both configured orders; City council opens by label", async t => {
+    const browser = await chromium.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage()
+    for (const [id, names] of [["P11a", ["City council", "School board"]], ["P11b", ["School board", "City council"]]]) {
+        await page.setContent(names.map(name => `<div class="election-item"><h2 class="election-title">${name}</h2>
+            <button class="click-to-vote-button" onclick="document.body.dataset.opened=this.previousElementSibling.textContent">Vote</button>
+            </div>`).join(""))
+        await assert.rejects(openCouncilElectionInExpectedOrder(page, id === "P11a" ? "P11b" : "P11a"))
+        await openCouncilElectionInExpectedOrder(page, id)
+        assert.equal(await page.locator("body").getAttribute("data-opened"), "City council")
     }
 })

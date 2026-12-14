@@ -4,16 +4,21 @@
 import assert from "node:assert/strict"
 
 const ids = new Set([
-    "P3a", "P3b", "P4a", "P4b", "P5a", "P5b", "P6a", "P6b", "P6c", "P7a", "P7b",
+    "P11a", "P11b", "P1a", "P1b", "P20a", "P20b", "P20c", "P2a", "P2b", "S1a", "S1b", "S2", "P3a", "P3b", "P4a", "P4b", "P5a", "P5b", "P6a", "P6b", "P6c", "P7a", "P7b",
     "P9a", "P9b", "P9c", "P10a", "P10b", "P12a", "P12b", "P13a", "P13b", "P14a", "P14b",
     "P15a", "P15b", "P16a", "P16b", "P17a", "P17b", "P19a", "P19b", "P21a", "P21b", "P22a", "P22b",
 ])
 export const isLayoutCase = id => ids.has(id)
+export const isTwoContestCase = id => ["P1a", "P1b", "P20a", "P20b", "P20c"].includes(id)
+export const isSlateCase = id => ["S1a", "S1b", "S2"].includes(id)
+export const layoutViewport = id => ["S1a", "S1b"].includes(id)
+    ? {width: 390, height: 844} : {width: 1280, height: 900}
 const title = ".screen-title-text"
 const start = ".start-voting-button"
 const declaration = ".security-confirmation-checkbox"
 const next = ".voting-screen .next-button"
 const back = ".voting-screen .back-button"
+export const isElectionOrderCase = id => id === "P11a" || id === "P11b"
 const chooser = ".election-item .click-to-vote-button"
 const voting = ".voting-screen"
 const candidates = voting + " .contest .candidate-item"
@@ -92,6 +97,14 @@ export async function checkBallotControls(page, id) {
     const singleList = page.locator(list)
     const control = page.locator(toggle)
     switch (id) {
+        case "P2a":
+        case "P2b": {
+            const option = where => texts(page,
+                voting + " .candidates-" + where + "-blank-invalid .candidate-title")
+            assert.deepEqual(await option("top"), id === "P2a" ? ["Invalid vote"] : [])
+            assert.deepEqual(await option("bottom"), id === "P2b" ? ["Invalid vote"] : [])
+            return
+        }
         case "P6a":
         case "P6b":
         case "P6c":
@@ -212,4 +225,92 @@ export async function checkMarkingPolicy(page, id) {
         await label("Alice").click()
         assert.deepEqual(await marked(), ["Bob"])
     }
+}
+
+
+export async function chooseExpectedSlate(page, id) {
+    assert(isSlateCase(id))
+    const cards = page.locator(voting + " .slate-card")
+    await cards.first().waitFor()
+    assert.equal(await cards.count(), 2)
+    const names = [ "Blue team", id === "S2" ? "Équipe verte" : "Green team" ]
+    for (const [index, card] of (await cards.all()).entries()) {
+        assert.equal(await card.getAttribute("data-slate-id"), ["blue", "green"][index])
+        assert.equal((await card.locator(".slate-name").innerText()).trim(), names[index])
+        if (id !== "S2") {
+            const expanded = id === "S1b"
+            const control = card.locator(".slate-candidate-list-toggle")
+            assert.equal(await control.count(), 1)
+            assert.equal(await control.getAttribute("aria-expanded"), String(expanded))
+            assert.equal(await card.locator(".slate-candidate-list").isVisible(), expanded)
+        }
+    }
+    await cards.nth(id === "S2" ? 1 : 0).locator(".slate-apply-button").click()
+    await page.locator(".slate-applied-notice-text").waitFor()
+}
+
+
+const review = ".review-screen"
+const heading = ".contest-title-text"
+const council = "Council seats"
+const board = "Board seats"
+const titleOf = scope => scope + " .contest " + heading
+
+export async function selectAcrossContestPages(page, id) {
+    assert(isTwoContestCase(id))
+    const visits = []
+    const chosen = new Set()
+    for (let visit = 0; visit < 2; visit++) {
+        const current = await texts(page, titleOf(voting))
+        assert(current.length >= 1 && current.length <= 2)
+        visits.push(current)
+        for (const [index, question] of (await page.locator(voting + " .contest").all()).entries()) {
+            const name = current[index]
+            assert([council, board].includes(name) && !chosen.has(name))
+            const label = question.locator(".candidate-title").filter({hasText: name === council ? /^Alice$/ : /^Dan$/})
+            assert.equal(await label.count(), 1)
+            await label.click()
+            const checked = question.locator('.candidate-item:has(input.candidate-input:checked) .candidate-title')
+            assert.deepEqual((await checked.allInnerTexts()).map(s => s.trim()), [name === council ? "Alice" : "Dan"])
+            chosen.add(name)
+        }
+        await page.locator(next).click()
+        await page.waitForFunction(({current, review, heading}) => {
+            const shown = [...document.querySelectorAll(heading)].map(el => el.innerText.trim())
+            return document.querySelector(review)?.getClientRects().length
+                || document.querySelector(".ballot-validation-dialog .dialog-paper")?.getClientRects().length
+                || (shown.length > 0 && JSON.stringify(shown) !== JSON.stringify(current))
+        }, {current, review: review + " .hash-text", heading: titleOf(voting)})
+        assert.equal(await page.locator(".ballot-validation-dialog .dialog-paper").isVisible(), false)
+        if (await page.locator(review + " .hash-text").isVisible()) break
+    }
+    assert.equal(chosen.size, 2)
+    if (id === "P1a") assert.deepEqual(visits, [[council, board]])
+    if (id === "P1b") assert.deepEqual(visits, [[council], [board]])
+}
+
+export async function checkTwoContestReview(page, id) {
+    assert(isTwoContestCase(id))
+    const titles = await texts(page, titleOf(review))
+    if (id === "P20a") assert.deepEqual(titles, [council, board])
+    else if (id === "P20b") assert.deepEqual(titles, [board, council])
+    else assert.deepEqual([...titles].sort(), [board, council])
+    for (const [index, question] of (await page.locator(review + " .contest").all()).entries()) {
+        const names = (await question.locator(".candidate-item .candidate-title").allInnerTexts()).map(s => s.trim())
+        assert.deepEqual(names, [titles[index] === council ? "Alice" : "Dan"])
+    }
+}
+
+
+export async function openCouncilElectionInExpectedOrder(page, id) {
+    assert(isElectionOrderCase(id))
+    const selector = ".election-item .election-title"
+    await page.locator(selector).first().waitFor()
+    assert.deepEqual(await texts(page, selector), id === "P11a"
+        ? ["City council", "School board"] : ["School board", "City council"])
+    const city = page.locator(".election-item").filter({
+        has: page.locator(".election-title").filter({hasText: /^City council$/}),
+    })
+    assert.equal(await city.count(), 1)
+    await city.locator(".click-to-vote-button").click()
 }

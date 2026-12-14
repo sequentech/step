@@ -23,7 +23,22 @@ const CASES: [Case; 9] = [
     Case {id:"branding-event-css", title:"The event's style sheet changes how the voting portal shows candidate names", fields:r#"{"css":".candidate-title { letter-spacing: 7px; }"}"#},
     Case {id:"branding-default-css", title:"Without a style sheet the voting portal shows candidate names with the portal's default spacing", fields:r#"{"css":""}"#},
 ];
-const LAYOUT_CASES: [Case; 34] = [
+const LAYOUT_CASES: [Case; 46] = [
+    Case { id: "P11a", title: "P11a A custom election order lists City council before School board", fields: r#"{}"# },
+    Case { id: "P11b", title: "P11b Swapping the custom order lists School board before City council", fields: r#"{}"# },
+
+    Case { id: "P1a", title: "P1a Two contests with the same page name share the first voting page", fields: r#"{}"# },
+    Case { id: "P1b", title: "P1b Two contests with different page names get a voting page each", fields: r#"{}"# },
+    Case { id: "P20a", title: "P20a A custom contest order reviews Council seats before Board seats", fields: r#"{"contests_order":"custom"}"# },
+    Case { id: "P20b", title: "P20b An alphabetical contest order reviews Board seats before Council seats", fields: r#"{"contests_order":"alphabetical"}"# },
+    Case { id: "P20c", title: "P20c A random contest order reviews both contests; only the set is asserted, the review does not shuffle", fields: r#"{"contests_order":"random"}"# },
+
+    Case { id: "P2a", title: "P2a The explicit invalid option placed at the top is listed above the candidates", fields: r#"{}"# },
+    Case { id: "P2b", title: "P2b The explicit invalid option placed at the bottom is listed below the candidates", fields: r#"{}"# },
+    Case { id: "S1a", title: "S1a On a phone, slate candidate lists start collapsed when the election asks for it", fields: r#"{}"# },
+    Case { id: "S1b", title: "S1b On a phone, slate candidate lists start expanded when the election asks for it", fields: r#"{}"# },
+    Case { id: "S2", title: "S2 In a French-default election an English reader sees each slate card's id and its English name, or its French name when it has no English one", fields: r#"{}"# },
+
     Case {
         id: "P3a",
         title: "P3a The start screen is titled with the election's name",
@@ -289,7 +304,109 @@ fn configure_layout(doc: &mut Value, id: &str) -> Result<()> {
             if id == "P17a" { "fr" } else { "en" }.into();
         election["presentation"]["start_screen_title_policy"] = "election".into();
     }
+    if matches!(
+        id,
+        "P1a" | "P1b" | "P11a" | "P11b" | "P20a" | "P20b" | "P20c"
+    ) {
+        let mut board = doc["contests"][0].clone();
+        let id_for_board = uuid::Uuid::new_v4().to_string();
+        board["id"] = id_for_board.clone().into();
+        let external = doc["contests"][0]["external_id"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or("contest");
+        board["external_id"] = format!("{external}-2").into();
+        doc["contests"][0]["external_id"] = external.to_owned().into();
+        fixture::rename(&mut board, "Board seats")?;
+        if matches!(id, "P11a" | "P11b") {
+            let council_rank = u8::from(id == "P11b");
+            let mut school = doc["elections"][0].clone();
+            let school_id = uuid::Uuid::new_v4().to_string();
+            school["id"] = school_id.clone().into();
+            school["external_id"] = format!("{}-2", text(&school["external_id"])?).into();
+            fixture::rename(&mut school, "School board")?;
+            school["presentation"]["sort_order"] = (1 - council_rank).into();
+            doc["elections"][0]["presentation"]["sort_order"] = council_rank.into();
+            doc["election_event"]["presentation"]["elections_order"] = "custom".into();
+            board["election_id"] = school_id.into();
+            doc["elections"]
+                .as_array_mut()
+                .context("Missing elections")?
+                .push(school);
+        }
+        doc["contests"][0]["presentation"]["sort_order"] = 0.into();
+        board["presentation"]["sort_order"] = 1.into();
+        if id == "P1a" || id == "P1b" {
+            doc["contests"][0]["presentation"]["pagination_policy"] =
+                if id == "P1a" { "ballot" } else { "page-one" }.into();
+            board["presentation"]["pagination_policy"] =
+                if id == "P1a" { "ballot" } else { "page-two" }.into();
+        }
+        doc["contests"]
+            .as_array_mut()
+            .context("Missing contests")?
+            .push(board);
+        let mut link = doc["area_contests"][0].clone();
+        link["id"] = uuid::Uuid::new_v4().to_string().into();
+        link["contest_id"] = id_for_board.clone().into();
+        doc["area_contests"]
+            .as_array_mut()
+            .context("Missing area links")?
+            .push(link);
+        for name in ["Dan", "Eve"] {
+            let mut candidate = doc["candidates"][0].clone();
+            candidate["id"] = uuid::Uuid::new_v4().to_string().into();
+            candidate["contest_id"] = id_for_board.clone().into();
+            fixture::rename(&mut candidate, name)?;
+            doc["candidates"]
+                .as_array_mut()
+                .context("Missing candidates")?
+                .push(candidate);
+        }
+    }
+    if matches!(id, "P2a" | "P2b") {
+        let mut invalid = doc["candidates"][0].clone();
+        invalid["id"] = uuid::Uuid::new_v4().to_string().into();
+        fixture::rename(&mut invalid, "Invalid vote")?;
+        invalid["presentation"]["is_explicit_invalid"] = true.into();
+        invalid["presentation"]["invalid_vote_position"] =
+            if id == "P2a" { "top" } else { "bottom" }.into();
+        doc["candidates"]
+            .as_array_mut()
+            .context("Missing candidates")?
+            .push(invalid);
+    }
+    if matches!(id, "S1a" | "S1b" | "S2") {
+        let contest_id = text(&doc["contests"][0]["id"])?;
+        let alice = text(&doc["candidates"][0]["id"])?;
+        let bob = text(&doc["candidates"][1]["id"])?;
+        let (blue, green) = if id == "S2" {
+            (
+                json!({"en":"Blue team","fr":"Équipe bleue"}),
+                json!({"fr":"Équipe verte"}),
+            )
+        } else {
+            (json!({"en":"Blue team"}), json!({"en":"Green team"}))
+        };
+        let slates = json!({
+            "version":1, "mobile_candidate_lists":if id == "S1a" { "collapsed" } else { "expanded" },
+            "slates":[
+                {"id":"blue","name":blue,"members":{contest_id:[alice]}},
+                {"id":"green","name":green,"members":{contest_id:[bob]}}
+            ]
+        });
+        doc["elections"][0]["annotations"]["sequent.slates"] =
+            serde_json::to_string(&slates)?.into();
+        doc["elections"][0]["presentation"]["language_conf"]["default_language_code"] =
+            if id == "S2" { "fr" } else { "en" }.into();
+    }
     let named_election = match id {
+        "P20a" => Some("Custom contest order"),
+        "P20b" => Some("Alphabetical contest order"),
+        "P20c" => Some("Random contest order"),
+        "S1a" => Some("Slate lists collapsed"),
+        "S1b" => Some("Slate lists expanded"),
+        "S2" => Some("Slate names"),
         "P12a" => Some("Plain contest description"),
         "P12b" => Some("No contest description"),
         "P13a" => Some("Round icons"),
@@ -403,11 +520,25 @@ fn manifest(out: &Path, case: Case, pack: Pack, completed: usize, state: &str) -
 }
 
 fn expected_candidate(case: &str) -> &'static str {
-    if matches!(case, "P19a" | "P19b") {
+    if matches!(case, "P19a" | "P19b" | "S2") {
         "Bob"
     } else {
         "Alice"
     }
+}
+
+fn verify_two_openings(verdict: &Value, expected: [(&str, &str); 2]) -> Result<()> {
+    let contests = array(&verdict["contests"])?;
+    ensure!(contests.len() == 2 && expected[0].0 != expected[1].0);
+    for (id, candidate) in expected {
+        let mut single = verdict.clone();
+        single["contests"] = json!(contests
+            .iter()
+            .filter(|contest| contest["contest_id"] == id)
+            .collect::<Vec<_>>());
+        pc08::verify_opening(&single, id, candidate, false)?;
+    }
+    Ok(())
 }
 
 fn run_case(out: &Path, case: Case, pack: Pack) -> Result<()> {
@@ -421,10 +552,22 @@ fn run_case(out: &Path, case: Case, pack: Pack) -> Result<()> {
         };
         advance(0)?;
         let mut driver = Driver::new(1)?;
-        driver.import(&document(&driver.tag, case, pack)?)?;
+        let document = document(&driver.tag, case, pack)?;
+        let two_elections = matches!(case.id, "P11a" | "P11b");
+        if two_elections {
+            driver.import_configuration(&serde_json::to_vec(&document)?)?;
+            let authorized = array(&document["elections"])?
+                .iter()
+                .map(|election| text(&election["external_id"]))
+                .collect::<Result<Vec<_>>>()?
+                .join("|");
+            driver.import_census_for(&authorized)?;
+        } else {
+            driver.import(&document)?;
+        }
         driver.ceremony()?;
         driver.step(&["publish", "--election-event-id", &driver.event])?;
-        driver.voting("OPEN")?;
+        driver.voting_with_election_count("OPEN", if two_elections { 2 } else { 1 })?;
         let style = revote::published_style(&driver)?;
         advance(1)?;
         browser(&driver, case)?;
@@ -451,7 +594,26 @@ fn run_case(out: &Path, case: Case, pack: Pack) -> Result<()> {
             .find(|(_, name)| name.as_str() == wanted)
             .context("Missing expected synthetic candidate")?
             .0;
-        pc08::verify_opening(&verdict, &driver.contest, candidate, false)?;
+        if matches!(case.id, "P1a" | "P1b" | "P20a" | "P20b" | "P20c") {
+            let contests = array(&style["contests"])?;
+            ensure!(contests.len() == 2);
+            let board = contests
+                .iter()
+                .find(|contest| contest["id"] != driver.contest)
+                .context("Missing published Board contest")?;
+            let dan = driver
+                .names
+                .iter()
+                .find(|(_, name)| name.as_str() == "Dan")
+                .context("Missing expected synthetic Board candidate")?
+                .0;
+            verify_two_openings(
+                &verdict,
+                [(&driver.contest, candidate), (text(&board["id"])?, dan)],
+            )?;
+        } else {
+            pc08::verify_opening(&verdict, &driver.contest, candidate, false)?;
+        }
         ensure!(array(&pc08::rows(&driver)?)?.is_empty());
         driver.scratch.close()?;
         manifest(&out, case, pack, 3, "passed")
@@ -496,7 +658,7 @@ pub(super) fn run(out: &Path, selected: Option<&str>, pack: Pack) -> Result<()> 
 mod tests {
     use super::*;
     #[test]
-    fn layout_controls_map_only_the_exact_thirty_four_original_cases() {
+    fn layout_controls_map_only_the_exact_forty_six_original_cases() {
         let source =
             include_str!("../../../../scripts/e2e/robot/battery/portal/ballot-layout.robot");
         for case in LAYOUT_CASES {
@@ -596,6 +758,77 @@ mod tests {
         assert!(
             build("P22b")["contests"][0]["presentation"]["types_presentation"]["north"]["name"]
                 .is_null()
+        );
+    }
+
+    #[test]
+    fn multi_page_and_slate_fixtures_use_explicit_scoped_identities() {
+        let build = |id| {
+            document(
+                "000000000000",
+                *LAYOUT_CASES.iter().find(|case| case.id == id).unwrap(),
+                Pack::Layout,
+            )
+            .unwrap()
+        };
+        let two = build("P1b");
+        let list = build("P11b");
+        assert_eq!(
+            list["election_event"]["presentation"]["elections_order"],
+            "custom"
+        );
+        assert_eq!(list["elections"][0]["presentation"]["sort_order"], 1);
+        assert_eq!(list["elections"][1]["presentation"]["sort_order"], 0);
+        assert_eq!(
+            list["contests"][1]["election_id"],
+            list["elections"][1]["id"]
+        );
+        let board = &two["contests"][1];
+        assert_eq!(board["presentation"]["pagination_policy"], "page-two");
+        assert_eq!(
+            two["contests"][0]["presentation"]["pagination_policy"],
+            "page-one"
+        );
+        assert_eq!(two["area_contests"][1]["contest_id"], board["id"]);
+        assert_eq!(two["area_contests"][1]["area_id"], two["areas"][0]["id"]);
+        assert_eq!(two["candidates"][3]["contest_id"], board["id"]);
+        assert_ne!(board["external_id"], two["contests"][0]["external_id"]);
+        assert_eq!(
+            build("P2b")["candidates"][3]["presentation"]["invalid_vote_position"],
+            "bottom"
+        );
+        let slate = build("S2");
+        let slates: Value = serde_json::from_str(
+            slate["elections"][0]["annotations"]["sequent.slates"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        let contest = slate["contests"][0]["id"].as_str().unwrap();
+        assert_eq!(slates["slates"][1]["name"], json!({"fr":"Équipe verte"}));
+        assert_eq!(
+            slates["slates"][1]["members"][contest],
+            json!([slate["candidates"][1]["id"]])
+        );
+        assert_eq!(expected_candidate("S2"), "Bob");
+    }
+
+    #[test]
+    fn two_contest_verification_rejects_misassigned_or_missing_selections() {
+        let result = |id: &str, candidate: &str| {
+            json!({
+                "contest_id":id,"selected_candidate_ids":[candidate],"ranks":{candidate:0},
+                "invalid_errors":[],"invalid_alerts":[],"is_blank_ballot":false,
+                "is_explicit_invalid":false,"is_decline_to_vote":false
+            })
+        };
+        let verdict = json!({"ciphertext_verified":true, "ballot_id_matches_file":true,
+            "ballot_id_matches_expected":true,"ballot_style_matches":true,"decode_error":null,
+            "contests":[result("board","dan"),result("council","alice")]});
+        assert!(verify_two_openings(&verdict, [("council", "alice"), ("board", "dan")]).is_ok());
+        assert!(verify_two_openings(&verdict, [("council", "dan"), ("board", "alice")]).is_err());
+        assert!(
+            verify_two_openings(&verdict, [("council", "alice"), ("council", "alice")]).is_err()
         );
     }
 

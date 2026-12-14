@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import {readFile, writeFile} from "node:fs/promises"
 import {readFileSync} from "node:fs"
 import {chromium} from "playwright-core"
-import {checkBackControl, checkBallotControls, checkMarkingPolicy, checkStartControls, checkVisitOrders, isLayoutCase, layoutLanguage} from "./layout-controls.mjs"
+import {checkBackControl, checkBallotControls, checkMarkingPolicy, checkStartControls, checkVisitOrders, chooseExpectedSlate, checkTwoContestReview, isElectionOrderCase, isLayoutCase, isSlateCase, isTwoContestCase, layoutLanguage, layoutViewport, openCouncilElectionInExpectedOrder, selectAcrossContestPages} from "./layout-controls.mjs"
 
 const portal = "http://localhost:3000"
 const issuer = "http://keycloak:8090"
@@ -104,7 +104,7 @@ async function journey(scratch) {
         headers: {"x-playwright-launch-options": JSON.stringify({headless: true})},
     })
     try {
-        const context = await browser.newContext({viewport: {width: 1280, height: 900}, locale: "en-US", acceptDownloads: true})
+        const context = await browser.newContext({viewport: layoutViewport(name), locale: "en-US", acceptDownloads: true})
         // The fixture uses this reserved address only to inspect the rendered src/href.
         await context.route("https://example.invalid/**", r => r.abort())
         const page = await context.newPage()
@@ -123,7 +123,10 @@ async function journey(scratch) {
         await loc('input[name="username"]').fill(user)
         await loc('input[name="password"]').fill(user)
         await loc("#kc-login").click()
-        await loc(".election-item .click-to-vote-button").first().click()
+        if (isElectionOrderCase(name)) {
+            stage = "Verify both elections and select City council by its label"
+            await openCouncilElectionInExpectedOrder(page, name)
+        } else await loc(".election-item .click-to-vote-button").first().click()
         const start = loc(".start-voting-button")
         const next = loc(".voting-screen .next-button")
         const startVoting = async () => {
@@ -133,7 +136,8 @@ async function journey(scratch) {
             assert(await page.evaluate(() => window.isSecureContext))
             await start.click()
             await next.waitFor()
-            await loc(title).filter({hasText: /^Alice$/}).waitFor({state: name === "P6c" ? "attached" : "visible"})
+            if (isTwoContestCase(name)) await loc(".voting-screen .contest .contest-title-text").first().waitFor()
+            else if (!isSlateCase(name)) await loc(title).filter({hasText: /^Alice$/}).waitFor({state: name === "P6c" ? "attached" : "visible"})
         }
 
         if (isLayoutCase(name)) {
@@ -153,14 +157,20 @@ async function journey(scratch) {
             await verifyBranding(page, name, scratch)
         }
 
-        stage = "Review the expected single candidate and download the challenge privately"
-        const radioOrCumulative = name === "P19a" || name === "P19b"
-        if (!radioOrCumulative) await loc(title).filter({hasText: /^Alice$/}).click()
-        await next.click()
+        stage = "Verify the ballot selection and download the challenge privately"
+        const marksAlreadySet = name === "P19a" || name === "P19b"
+        if (isTwoContestCase(name)) {
+            await selectAcrossContestPages(page, name)
+        } else {
+            if (isSlateCase(name)) await chooseExpectedSlate(page, name)
+            else if (!marksAlreadySet) await loc(title).filter({hasText: /^Alice$/}).click()
+            await next.click()
+        }
         const review = ".review-screen"
         const audit = loc(".review-actions .actions-container .audit-button")
         await loc(review + " .hash-text").waitFor()
-        assert.deepEqual((await loc(review + " .contest .candidate-item .candidate-title").allInnerTexts()).map(s => s.trim()), [radioOrCumulative ? "Bob" : "Alice"])
+        if (isTwoContestCase(name)) await checkTwoContestReview(page, name)
+        else assert.deepEqual((await loc(review + " .contest .candidate-item .candidate-title").allInnerTexts()).map(s => s.trim()), [(marksAlreadySet || name === "S2") ? "Bob" : "Alice"])
         const ids = (await loc(review + " .hash-text").innerText()).toLowerCase().match(/\b[0-9a-f]{16,}\b/g)
         assert.equal(ids?.length, 1)
         if (await audit.count()) {

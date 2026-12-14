@@ -316,29 +316,62 @@ impl Driver {
         let rows = self.query(None,"query ($event: uuid!) {
           elections: sequent_backend_election(where:{election_event_id:{_eq:$event}}){id external_id voting_channels}
           contests: sequent_backend_contest(where:{election_event_id:{_eq:$event}}){
-            id counting_algorithm min_votes max_votes winning_candidates_num
+            id external_id counting_algorithm min_votes max_votes winning_candidates_num
           }
           candidates: sequent_backend_candidate(where:{election_event_id:{_eq:$event}}){id presentation}
         }", json!({"event":self.event}))?;
-        let election = one(&rows["elections"])?;
+        let (declared_elections, imported_elections) =
+            (array(&doc["elections"])?, array(&rows["elections"])?);
         ensure!(
-            election["external_id"] == doc["elections"][0]["external_id"]
-                && election["voting_channels"] == fixture::channels(),
-            "Imported election differs"
+            !declared_elections.is_empty() && imported_elections.len() == declared_elections.len(),
+            "Wrong election count"
         );
-        self.election = text(&election["id"])?.to_owned();
-        let contest = one(&rows["contests"])?;
-        self.contest = text(&contest["id"])?.to_owned();
-        for key in [
-            "counting_algorithm",
-            "min_votes",
-            "max_votes",
-            "winning_candidates_num",
-        ] {
+        for (index, declared) in declared_elections.iter().enumerate() {
+            let matches = imported_elections
+                .iter()
+                .filter(|e| e["external_id"] == declared["external_id"])
+                .collect::<Vec<_>>();
+            let [election] = matches.as_slice() else {
+                bail!("Imported election external ID is not unique");
+            };
             ensure!(
-                contest[key] == doc["contests"][0][key],
-                "Wrong persisted contest setting: {key}"
+                election["voting_channels"] == fixture::channels(),
+                "Imported voting channels differ"
             );
+            if index == 0 {
+                self.election = text(&election["id"])?.to_owned();
+            }
+        }
+        let (declared, stored) = (array(&doc["contests"])?, array(&rows["contests"])?);
+        ensure!(
+            !declared.is_empty() && stored.len() == declared.len(),
+            "Wrong contest count"
+        );
+        self.contest = String::new();
+        for (index, expected) in declared.iter().enumerate() {
+            let matches = stored
+                .iter()
+                .filter(|contest| {
+                    declared.len() == 1 || contest["external_id"] == expected["external_id"]
+                })
+                .collect::<Vec<_>>();
+            let [contest] = matches.as_slice() else {
+                bail!("Imported contest external ID is not unique");
+            };
+            if index == 0 {
+                self.contest = text(&contest["id"])?.to_owned();
+            }
+            for key in [
+                "counting_algorithm",
+                "min_votes",
+                "max_votes",
+                "winning_candidates_num",
+            ] {
+                ensure!(
+                    contest[key] == expected[key],
+                    "Wrong persisted contest setting: {key}"
+                );
+            }
         }
         for candidate in array(&rows["candidates"])? {
             let key = text(&candidate["id"])?;
@@ -350,12 +383,24 @@ impl Driver {
         }
         let mut names: Vec<_> = self.names.values().map(String::as_str).collect();
         names.sort();
-        ensure!(names == fixture::CANDIDATES, "Wrong candidate roster");
+        let mut expected = array(&doc["candidates"])?
+            .iter()
+            .map(|candidate| text(&candidate["presentation"]["i18n"]["en"]["name"]))
+            .collect::<Result<Vec<_>>>()?;
+        expected.sort_unstable();
+        ensure!(names == expected, "Wrong candidate roster");
         Ok(())
     }
 
     fn import_census(&self) -> Result<()> {
-        let file = self.write("census.csv", fixture::census(&self.tag, self.size))?;
+        self.import_census_for(&format!("council-{}", self.tag))
+    }
+
+    fn import_census_for(&self, authorized: &str) -> Result<()> {
+        let file = self.write(
+            "census.csv",
+            fixture::census_for(&self.tag, self.size, authorized),
+        )?;
         self.step(&[
             "import-voters",
             "--election-event-id",
@@ -457,6 +502,10 @@ impl Driver {
     }
 
     fn voting(&self, status: &str) -> Result<()> {
+        self.voting_with_election_count(status, 1)
+    }
+
+    fn voting_with_election_count(&self, status: &str, count: usize) -> Result<()> {
         self.step(&[
             "update-event-voting-status",
             "--election-event-id",
@@ -474,12 +523,15 @@ impl Driver {
         }",
             json!({"event":self.event}),
         )?;
-        for scope in ["events", "elections"] {
-            ensure!(
-                one(&data[scope])?["status"]["voting_status"] == status,
-                "Voting status did not change"
-            );
-        }
+        let elections = array(&data["elections"])?;
+        ensure!(
+            one(&data["events"])?["status"]["voting_status"] == status
+                && elections.len() == count
+                && elections
+                    .iter()
+                    .all(|e| e["status"]["voting_status"] == status),
+            "Voting status did not change"
+        );
         Ok(())
     }
 
