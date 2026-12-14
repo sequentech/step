@@ -4,12 +4,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::postgres;
 use crate::postgres::area::get_area_by_id;
+use crate::postgres::ballot_style::get_ballot_styles_by_elections;
 use crate::postgres::election::get_election_by_id;
 use crate::postgres::election::get_election_max_revotes;
 use crate::postgres::election_event::{get_election_event_by_id, ElectionEventDatafix};
 use crate::postgres::scheduled_event::find_scheduled_event_by_election_event_id;
 use crate::services::cast_votes::get_voter_signing_key;
-use crate::services::cast_votes::CastVote;
+use crate::services::cast_votes::{ciphertext_fingerprint, CastVote};
 use crate::services::database::{get_hasura_pool, get_keycloak_pool};
 use crate::services::datafix;
 use crate::services::datafix::types::SoapRequest;
@@ -21,16 +22,19 @@ use crate::services::protocol_manager::get_protocol_manager;
 use crate::services::users::{get_username_by_id, list_users, ListUsersFilter};
 use anyhow::{anyhow, Context, Result};
 use b3::messages::message::Signer;
+use base64::{engine::general_purpose, Engine as _};
 use chrono::{DateTime, Duration, Local};
 use deadpool_postgres::Client as DbClient;
 use deadpool_postgres::Transaction;
 use electoral_log::messages::newtypes::*;
 use futures::try_join;
+use sequent_core::ballot::BallotStyle;
 use sequent_core::ballot::ContestEncryptionPolicy;
 use sequent_core::ballot::EGracePeriodPolicy;
 
 use sequent_core::ballot::ElectionPresentation;
 use sequent_core::ballot::ElectionStatus;
+use sequent_core::ballot::PeriodDates;
 use sequent_core::ballot::VoterSigningPolicy;
 use sequent_core::ballot::VotingPeriodDates;
 use sequent_core::ballot::VotingStatus;
@@ -45,14 +49,15 @@ use sequent_core::serialization::deserialize_with_path::*;
 use sequent_core::services::date::ISO8601;
 use sequent_core::services::keycloak::get_event_realm;
 use sequent_core::services::keycloak::KeycloakAdminClient;
+use sequent_core::types::hasura::core::BallotStyle as PublishedBallotStyle;
 use sequent_core::types::hasura::core::{ElectionEvent, VotingChannels};
 use sequent_core::types::keycloak::{VOTED_CHANNEL, VOTED_CHANNEL_INTERNET_VALUE};
 use sequent_core::types::scheduled_event::*;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use strand::backend::ristretto::RistrettoCtx;
-use strand::hash::{hash_to_array, Hash, HashWrapper};
-use strand::serialization::StrandSerialize;
+use strand::elgamal::Ciphertext;
+use strand::hash::{Hash, HashWrapper};
 use strand::signature::StrandSignatureSk;
 use strand::util::StrandError;
 use strand::zkp::Zkp;
@@ -183,6 +188,12 @@ pub enum CastVoteError {
     #[serde(rename = "ballot_id_mismatch")]
     #[strum(to_string = "ballot_id_mismatch")]
     BallotIdMismatch(String),
+    #[serde(rename = "ciphertext_already_cast")]
+    #[strum(to_string = "ciphertext_already_cast")]
+    CiphertextAlreadyCast,
+    /// The contests of the ballot are not those of any published ballot style.
+    #[serde(rename = "ballot_style_mismatch")]
+    BallotStyleMismatch(String),
     #[serde(rename = "unknown_error")]
     UnknownError(String),
 }
@@ -196,6 +207,11 @@ impl CastVoteError {
     }
 }
 
+/// Checks a ballot cast by a voter and inserts it as a vote. The ballot has to
+/// carry exactly the contests of a ballot style published for the voter's area
+/// and election. A refusal that a retry cannot change is returned as
+/// `InsertCastVoteResult::SkipRetryFailure`, any other error is returned for
+/// the caller to retry.
 #[instrument(skip(input), err)]
 pub async fn try_insert_cast_vote(
     input: InsertCastVoteInput,
@@ -259,10 +275,31 @@ pub async fn try_insert_cast_vote(
         }
     }
 
-    let (pseudonym_h, vote_h) = if is_multi_contest {
-        deserialize_and_check_multi_ballot(&input.content, voter_id)?
+    let published_styles = match get_published_style_contest_ids(
+        &hasura_transaction,
+        tenant_id,
+        election_event_id,
+        &input.election_id.to_string(),
+        area_id,
+    )
+    .await
+    {
+        Ok(published_styles) => published_styles,
+        Err(error) => return error.into_cast_vote_result(),
+    };
+
+    let hash_result = if is_multi_contest {
+        deserialize_and_check_multi_ballot(&input.content, voter_id, &published_styles)
     } else {
-        deserialize_and_check_ballot(&input.content, voter_id)?
+        deserialize_and_check_ballot(&input.content, voter_id, &published_styles)
+    };
+
+    let (pseudonym_h, vote_h, ciphertext_fingerprints) = match hash_result {
+        Ok(hashes) => hashes,
+        Err(cv_err @ CastVoteError::BallotStyleMismatch(_)) => {
+            return Ok(InsertCastVoteResult::SkipRetryFailure(cv_err));
+        }
+        Err(cv_err) => return Err(cv_err),
     };
 
     let (electoral_log, signing_key) =
@@ -322,6 +359,7 @@ pub async fn try_insert_cast_vote(
         voter_ip,
         voter_country,
         &voter_signing_key,
+        &ciphertext_fingerprints,
     )
     .await;
 
@@ -472,7 +510,8 @@ pub async fn try_insert_cast_vote(
             }
 
             match cast_vote_err {
-                CastVoteError::InsertFailedExceedsAllowedRevotes => {
+                CastVoteError::InsertFailedExceedsAllowedRevotes
+                | CastVoteError::CiphertextAlreadyCast => {
                     Ok(InsertCastVoteResult::SkipRetryFailure(cast_vote_err))
                 }
                 _ => Err(cast_vote_err),
@@ -481,11 +520,15 @@ pub async fn try_insert_cast_vote(
     }
 }
 
-#[instrument(err)]
+/// Checks a ballot that encrypts each contest on its own: it carries exactly the
+/// contests of one of the `published_styles` and the proofs of knowledge hold.
+/// Returns the voter pseudonym hash and the ballot hash.
+#[instrument(skip(content, published_styles), err)]
 pub fn deserialize_and_check_ballot(
     content: &str,
     voter_id: &str,
-) -> Result<(PseudonymHash, CastVoteHash), CastVoteError> {
+    published_styles: &[HashSet<String>],
+) -> Result<(PseudonymHash, CastVoteHash, Vec<String>), CastVoteError> {
     let hashable_ballot: HashableBallot = deserialize_str(&content)
         .map_err(|e| CastVoteError::DeserializeBallotFailed(e.to_string()))?;
 
@@ -502,20 +545,38 @@ pub fn deserialize_and_check_ballot(
         .deserialize_contests()
         .map_err(|e| CastVoteError::DeserializeContestsFailed(e.to_string()))?;
 
+    check_ballot_contests(
+        hashable_ballot_contests
+            .iter()
+            .map(|contest| &contest.contest_id),
+        published_styles,
+    )?;
+
     hashable_ballot_contests
         .iter()
         .map(check_popk)
         .collect::<Result<Vec<()>>>()
         .map_err(|e| CastVoteError::PokValidationFailed(e.to_string()))?;
 
-    Ok((pseudonym_h, vote_h))
+    let mut ciphertext_fingerprints = hashable_ballot_contests
+        .iter()
+        .map(|contest| encoded_ciphertext_fingerprint(&contest.ciphertext))
+        .collect::<Result<Vec<String>, CastVoteError>>()?;
+    ciphertext_fingerprints.sort_unstable();
+    ciphertext_fingerprints.dedup();
+
+    Ok((pseudonym_h, vote_h, ciphertext_fingerprints))
 }
 
-#[instrument(skip(content), err)]
+/// Checks a ballot that encrypts all its contests together, as
+/// `deserialize_and_check_ballot` does for one that encrypts each contest on its
+/// own.
+#[instrument(skip(content, published_styles), err)]
 pub fn deserialize_and_check_multi_ballot(
     content: &str,
     voter_id: &str,
-) -> Result<(PseudonymHash, CastVoteHash), CastVoteError> {
+    published_styles: &[HashSet<String>],
+) -> Result<(PseudonymHash, CastVoteHash, Vec<String>), CastVoteError> {
     let hashable_multi_ballot: HashableMultiBallot = deserialize_str(content)
         .map_err(|e| CastVoteError::DeserializeBallotFailed(e.to_string()))?;
 
@@ -532,10 +593,19 @@ pub fn deserialize_and_check_multi_ballot(
         .deserialize_contests()
         .map_err(|e| CastVoteError::DeserializeContestsFailed(e.to_string()))?;
 
+    check_ballot_contests(
+        &hashable_multi_ballot_contests.contest_ids,
+        published_styles,
+    )?;
+
     check_popk_multi(&hashable_multi_ballot_contests)
         .map_err(|e| CastVoteError::PokValidationFailed(e.to_string()))?;
 
-    Ok((pseudonym_h, vote_h))
+    let ciphertext_fingerprints = vec![encoded_ciphertext_fingerprint(
+        &hashable_multi_ballot_contests.ciphertext,
+    )?];
+
+    Ok((pseudonym_h, vote_h, ciphertext_fingerprints))
 }
 
 #[instrument(skip(input, signing_key, voter_signing_key), err)]
@@ -567,7 +637,8 @@ pub async fn get_ballot_signature(
         hasura_transaction,
         election_event,
         signing_key,
-        voter_signing_key
+        voter_signing_key,
+        ciphertext_fingerprints
     ),
     err
 )]
@@ -582,6 +653,7 @@ pub async fn insert_cast_vote_and_commit<'a>(
     voter_ip: &Option<String>,
     voter_country: &Option<String>,
     voter_signing_key: &Option<StrandSignatureSk>,
+    ciphertext_fingerprints: &[String],
 ) -> Result<CastVote, CastVoteError> {
     let election_id_string = input.election_id.to_string();
     let election_id = election_id_string.as_str();
@@ -633,20 +705,10 @@ pub async fn insert_cast_vote_and_commit<'a>(
         &ballot_signature,
         &voter_ip,
         &voter_country,
+        ciphertext_fingerprints,
     );
 
-    let cast_vote = insert.await.map_err(|e| {
-        let err_str = e.to_string();
-        if err_str.contains(
-            CastVoteError::InsertFailedExceedsAllowedRevotes
-                .to_string()
-                .as_str(),
-        ) {
-            CastVoteError::InsertFailedExceedsAllowedRevotes
-        } else {
-            CastVoteError::InsertFailed(err_str)
-        }
-    })?;
+    let cast_vote = insert.await.map_err(map_insert_error)?;
 
     hasura_transaction
         .commit()
@@ -656,9 +718,34 @@ pub async fn insert_cast_vote_and_commit<'a>(
     Ok(cast_vote)
 }
 
+/// Maps the refusals the cast_vote triggers raise to their errors. The
+/// trigger's message is on the database error: a `tokio_postgres::Error` only
+/// prints "db error".
+fn map_insert_error(error: anyhow::Error) -> CastVoteError {
+    let message = error
+        .downcast_ref::<tokio_postgres::Error>()
+        .and_then(|error| error.as_db_error())
+        .filter(|error| error.code() == &tokio_postgres::error::SqlState::RAISE_EXCEPTION)
+        .map(|error| error.message());
+    match message {
+        Some("insert_failed_exceeds_allowed_revotes") => {
+            CastVoteError::InsertFailedExceedsAllowedRevotes
+        }
+        Some("ciphertext_already_cast") => CastVoteError::CiphertextAlreadyCast,
+        _ => CastVoteError::InsertFailed(format!("{error:#}")),
+    }
+}
+
+fn encoded_ciphertext_fingerprint(
+    ciphertext: &Ciphertext<RistrettoCtx>,
+) -> Result<String, CastVoteError> {
+    ciphertext_fingerprint(ciphertext)
+        .map(|fingerprint| general_purpose::STANDARD_NO_PAD.encode(fingerprint))
+        .map_err(|e| CastVoteError::SerializeBallotFailed(e.to_string()))
+}
+
 pub(crate) fn hash_voter_id(voter_id: &str) -> Result<Hash, StrandError> {
-    let bytes = voter_id.to_string().strand_serialize()?;
-    hash_to_array(&bytes)
+    electoral_log::messages::message::hash_voter_id(voter_id)
 }
 
 #[instrument(skip_all, err)]
@@ -691,6 +778,111 @@ async fn get_electoral_log(
     Ok((electoral_log?, sk.clone()))
 }
 
+/// The event-wide close that decides the grace period. Event-wide END
+/// schedules aren't unique and each one runs, so it is the latest one at or
+/// before the stop, which closed voting, or else the earliest one.
+fn event_close_date(
+    scheduled_events: &[ScheduledEvent],
+    tenant_id: &str,
+    election_event_id: &str,
+    dates: &PeriodDates,
+) -> Option<DateTime<Local>> {
+    let task = generate_manage_date_task_name(
+        tenant_id,
+        election_event_id,
+        None,
+        &EventProcessors::END_VOTING_PERIOD,
+    );
+    let mut closes: Vec<DateTime<Local>> = scheduled_events
+        .iter()
+        .filter(|schedule| {
+            schedule.tenant_id.as_deref() == Some(tenant_id)
+                && schedule.election_event_id.as_deref() == Some(election_event_id)
+                && schedule.task_id.as_deref() == Some(task.as_str())
+                && schedule.event_payload.as_ref().is_some_and(|payload| {
+                    payload
+                        .get("election_id")
+                        .map_or(true, serde_json::Value::is_null)
+                })
+        })
+        .filter_map(|schedule| schedule.cron_config.as_ref()?.scheduled_date.as_deref())
+        .filter_map(|date| ISO8601::to_date(date).ok())
+        .collect();
+    closes.sort();
+    dates
+        .last_stopped_at
+        .map(|stopped| stopped.with_timezone(&Local))
+        .and_then(|stopped| closes.iter().rev().find(|close| **close <= stopped))
+        .or(closes.first())
+        .copied()
+}
+
+/// Whether a CLOSED channel of an election without a close of its own still
+/// takes a ballot in the grace period. When its event has a close, that is
+/// the scheduled close: grace extends only voting open at it, so voting closed
+/// by hand before it gets none. Otherwise grace runs from the stop, for voting
+/// that was running until then.
+fn unscheduled_grace_applies(
+    now: DateTime<Local>,
+    auth_time: DateTime<Local>,
+    dates: &PeriodDates,
+    event_close_date: Option<DateTime<Local>>,
+    grace_period: Duration,
+) -> bool {
+    match event_close_date {
+        Some(close) => {
+            now > close
+                && now <= close + grace_period
+                && auth_time <= close
+                && was_open_at_scheduled_close(&VotingStatus::CLOSED, dates, close)
+        }
+        None => dates
+            .last_stopped_at
+            .map(|stopped| stopped.with_timezone(&Local))
+            .is_some_and(|stopped| {
+                was_running_until_stopped(dates)
+                    && now < stopped + grace_period
+                    && auth_time < stopped
+            }),
+    }
+}
+
+/// Whether voting ran without a pause from its last start until it stopped.
+/// Only such a close can be extended by the grace period: a channel paused
+/// before it was closed, by hand or by an event-wide schedule, gets none.
+fn was_running_until_stopped(dates: &PeriodDates) -> bool {
+    dates
+        .last_started_at
+        .is_some_and(|started| dates.last_paused_at.map_or(true, |paused| paused < started))
+}
+
+/// Whether voting was running at the scheduled close, so the grace period
+/// can extend it: it is still OPEN and was last started by the close, or it is
+/// CLOSED after running from a start by the close until a stop at or after
+/// the close (the scheduled end). Voting closed by hand before the close,
+/// paused at it, resumed or started after it, or never started gets no grace
+/// period, even when a later automatic close records a new stop time.
+fn was_open_at_scheduled_close(
+    current_voting_status: &VotingStatus,
+    dates: &PeriodDates,
+    close_date: DateTime<Local>,
+) -> bool {
+    let started_by_close = dates
+        .last_started_at
+        .map_or(true, |started| started.with_timezone(&Local) <= close_date);
+    match current_voting_status {
+        VotingStatus::OPEN => started_by_close,
+        VotingStatus::CLOSED => {
+            was_running_until_stopped(dates)
+                && started_by_close
+                && dates
+                    .last_stopped_at
+                    .is_some_and(|stopped| stopped.with_timezone(&Local) >= close_date)
+        }
+        VotingStatus::NOT_STARTED | VotingStatus::PAUSED => false,
+    }
+}
+
 #[instrument(skip_all, err)]
 async fn check_status(
     tenant_id: &str,
@@ -706,7 +898,6 @@ async fn check_status(
             "Election event is archived".to_string(),
         ));
     }
-    let now = ISO8601::now();
 
     let auth_time_local: DateTime<Local> = if let Some(auth_time_int) = *auth_time {
         if let Ok(auth_time_parsed) = ISO8601::timestamp_ms_utc_to_date_opt(auth_time_int) {
@@ -749,6 +940,9 @@ async fn check_status(
     )
     .await
     .map_err(|e| CastVoteError::CheckStatusInternalFailed(e.to_string()))?;
+    // Read the clock after the status: a close committed while it was being
+    // loaded must not find `now` still before that close.
+    let now = ISO8601::now();
 
     // these dates are used to check by scheduled event date
     // (even if the even hasn't been executed)
@@ -759,7 +953,6 @@ async fn check_status(
         Some(election_id),
     )
     .unwrap_or(Default::default());
-
     if VotingStatusChannel::ONLINE != voting_channel.clone() {
         dates.end_date = None;
     }
@@ -787,6 +980,18 @@ async fn check_status(
         .transpose()
         .map(|value| value.unwrap_or_default())
         .map_err(|e| CastVoteError::CheckStatusInternalFailed(e.to_string()))?;
+    // The event-wide close decides the grace period of a closed election
+    // without a close of its own (see `unscheduled_grace_applies`).
+    let event_close_date = if voting_channel == VotingStatusChannel::ONLINE {
+        event_close_date(
+            &scheduled_events,
+            tenant_id,
+            election_event_id,
+            &election_status.dates_by_channel(&VotingStatusChannel::ONLINE),
+        )
+    } else {
+        None
+    };
 
     let election_voting_channels: VotingChannels = election
         .voting_channels
@@ -844,6 +1049,21 @@ async fn check_status(
                     format!("Election voting status is not open (={current_voting_status:?}) while voting before the closing date of the election"),
                 ));
             }
+
+            // The grace period extends voting that was open at the scheduled
+            // close. Voting that was closed by hand before it, paused at it,
+            // or never opened, gets no grace.
+            if now > close_date_esq_event
+                && !was_open_at_scheduled_close(
+                    &current_voting_status,
+                    &dates_by_channel,
+                    close_date_esq_event,
+                )
+            {
+                return Err(CastVoteError::CheckStatusFailed(format!(
+                    "Voting for voting_channel={voting_channel:?} was not open at the scheduled close (status {current_voting_status:?}), so the grace period does not apply"
+                )));
+            }
         } else {
             // if grace period does not apply and there's a closing date, to
             // cast a vote you need to do it before the closing date
@@ -865,18 +1085,14 @@ async fn check_status(
 
     // if there's no closing date, election needs to be open to cast a vote
     } else {
-        let last_stopped_at = dates_by_channel
-            .last_stopped_at
-            .map(|val| val.with_timezone(&Local));
-
-        let allow_grace_period_voting = match last_stopped_at {
-            Some(close_date) => {
-                apply_grace_period
-                    && (now < (close_date + grace_period_duration))
-                    && auth_time_local < close_date
-            }
-            None => false,
-        };
+        let allow_grace_period_voting = apply_grace_period
+            && unscheduled_grace_applies(
+                now,
+                auth_time_local,
+                &dates_by_channel,
+                event_close_date,
+                grace_period_duration,
+            );
 
         match current_voting_status {
             VotingStatus::NOT_STARTED | VotingStatus::PAUSED => {
@@ -953,6 +1169,145 @@ async fn check_previous_votes(
     Ok(())
 }
 
+/// Why the contests of the published ballot styles could not be determined.
+#[derive(Debug)]
+enum PublishedStylesError {
+    /// The styles could not be read from the database, so a retry can succeed.
+    Lookup(CastVoteError),
+    /// A published ballot style cannot be used, so a retry finds the same data.
+    Unreadable(CastVoteError),
+}
+
+impl PublishedStylesError {
+    /// Wraps a failure to read the published ballot styles, which a retry can
+    /// fix.
+    fn lookup_failed(error: anyhow::Error) -> Self {
+        Self::Lookup(CastVoteError::CheckStatusInternalFailed(error.to_string()))
+    }
+
+    /// Maps the failure to the caller's retry contract: an unreadable style is
+    /// terminal and surfaced as `SkipRetryFailure`, a failed lookup propagates
+    /// for the normal retry path.
+    fn into_cast_vote_result(self) -> Result<InsertCastVoteResult, CastVoteError> {
+        match self {
+            Self::Unreadable(cv_err) => Ok(InsertCastVoteResult::SkipRetryFailure(cv_err)),
+            Self::Lookup(cv_err) => Err(cv_err),
+        }
+    }
+}
+
+/// The ids of the contests that a ballot has to carry for a ballot style, read
+/// from its EML.
+fn votable_contest_ids(ballot_eml: &str) -> Result<HashSet<String>, CastVoteError> {
+    let ballot_style: BallotStyle = deserialize_str(ballot_eml)
+        .map_err(|e| CastVoteError::CheckStatusInternalFailed(e.to_string()))?;
+    Ok(ballot_style
+        .contests
+        .into_iter()
+        .map(|contest| contest.id)
+        .collect())
+}
+
+/// The contest ids of a published ballot style, from the EML the lookup
+/// returned for it.
+fn read_style_contest_ids(
+    style: &PublishedBallotStyle,
+) -> Result<HashSet<String>, PublishedStylesError> {
+    let ballot_eml = style.ballot_eml.as_deref().ok_or_else(|| {
+        PublishedStylesError::Unreadable(CastVoteError::CheckStatusInternalFailed(format!(
+            "Published ballot style {} has no ballot EML",
+            style.id
+        )))
+    })?;
+    votable_contest_ids(ballot_eml).map_err(PublishedStylesError::Unreadable)
+}
+
+/// The contests of each ballot style published for this area and election.
+#[instrument(skip(hasura_transaction), err(Debug))]
+async fn get_published_style_contest_ids(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    election_id: &str,
+    area_id: &str,
+) -> Result<Vec<HashSet<String>>, PublishedStylesError> {
+    get_ballot_styles_by_elections(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        &vec![election_id.to_string()],
+        Some(area_id),
+    )
+    .await
+    .map_err(PublishedStylesError::lookup_failed)?
+    .iter()
+    .map(read_style_contest_ids)
+    .collect()
+}
+
+/// The tally reads one ciphertext for each contest of the ballot style
+/// published for the voter's area and election. A ballot has to carry exactly
+/// the contests of one of the published styles, each of them once.
+fn check_ballot_contests<'a>(
+    ballot_contest_ids: impl IntoIterator<Item = &'a String>,
+    published_styles: &[HashSet<String>],
+) -> Result<(), CastVoteError> {
+    if published_styles.is_empty() {
+        return Err(CastVoteError::BallotStyleMismatch(
+            "There is no ballot style published for the voter's area and election".to_string(),
+        ));
+    }
+
+    let mut ballot_contests: HashSet<&str> = HashSet::new();
+    let mut repeated: Vec<&str> = Vec::new();
+    for contest_id in ballot_contest_ids {
+        if !ballot_contests.insert(contest_id.as_str()) {
+            repeated.push(contest_id.as_str());
+        }
+    }
+    if !repeated.is_empty() {
+        repeated.sort();
+        repeated.dedup();
+        return Err(CastVoteError::BallotStyleMismatch(format!(
+            "The ballot includes contests {repeated:?} more than once"
+        )));
+    }
+
+    let matches_ballot = |style: &HashSet<String>| {
+        style.len() == ballot_contests.len()
+            && style
+                .iter()
+                .all(|contest_id| ballot_contests.contains(contest_id.as_str()))
+    };
+    if published_styles.iter().any(matches_ballot) {
+        return Ok(());
+    }
+
+    let (mut missing, mut unexpected): (Vec<&str>, Vec<&str>) = published_styles
+        .iter()
+        .map(|style| {
+            let missing: Vec<&str> = style
+                .iter()
+                .map(String::as_str)
+                .filter(|contest_id| !ballot_contests.contains(contest_id))
+                .collect();
+            let unexpected: Vec<&str> = ballot_contests
+                .iter()
+                .copied()
+                .filter(|contest_id| !style.contains(*contest_id))
+                .collect();
+            (missing, unexpected)
+        })
+        .min_by_key(|(missing, unexpected)| missing.len() + unexpected.len())
+        .unwrap_or_default();
+    missing.sort();
+    unexpected.sort();
+    Err(CastVoteError::BallotStyleMismatch(format!(
+        "The ballot does not match the contests of the voter's ballot style: \
+         missing {missing:?}, not part of the style {unexpected:?}"
+    )))
+}
+
 #[instrument(skip_all, err)]
 fn check_popk(ballot_contest: &HashableBallotContest<RistrettoCtx>) -> Result<()> {
     let zkp = Zkp::new(&RistrettoCtx);
@@ -1025,3 +1380,7 @@ pub fn verify_ballot_id_matches_content(
 
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "insert_cast_vote_tests.rs"]
+mod tests;

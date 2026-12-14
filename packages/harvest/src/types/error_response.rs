@@ -34,6 +34,7 @@ pub enum ErrorCode {
     InvalidEventProcessor,
     PrivateKeyDownloadUnavailable,
     BallotIdMismatch,
+    BallotStyleMismatch,
     // Add any other needed error codes
 }
 
@@ -49,7 +50,7 @@ pub struct ErrorResponse {
 }
 
 impl ErrorResponse {
-    #[instrument]
+    #[instrument(skip_all)]
     pub fn new(status: Status, message: &str, code: ErrorCode) -> JsonError {
         return Custom(
             status,

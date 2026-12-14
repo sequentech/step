@@ -49,6 +49,24 @@ impl PgConfig {
             .try_deserialize()
             .map_err(|err| anyhow!("error deserializing PgConfig: {}", err))
     }
+
+    /// Bounds a requested page size to `low_sql_limit`, rejecting values that
+    /// are not positive, as well as a `low_sql_limit` that is not.
+    pub fn page_limit(&self, requested: i64) -> Result<usize> {
+        if requested <= 0 {
+            return Err(anyhow!(
+                "Invalid page limit {requested}: it must be positive"
+            ));
+        }
+        if self.low_sql_limit <= 0 {
+            return Err(anyhow!(
+                "Invalid low_sql_limit {}: it must be positive",
+                self.low_sql_limit
+            ));
+        }
+        let limit = std::cmp::min(requested, i64::from(self.low_sql_limit));
+        usize::try_from(limit).map_err(|err| anyhow!("Invalid page limit {limit}: {err}"))
+    }
 }
 
 #[instrument(err)]
@@ -178,4 +196,22 @@ pub async fn get_keycloak_pool() -> Arc<Pool> {
 
 pub async fn get_hasura_pool() -> Arc<Pool> {
     HASURA_POOL.get().await.clone()
+}
+
+/// A pool for the PostgreSQL server that `HASURA_DB__*` names, for the tests
+/// that need one. It reads no other variable, unlike `PgConfig::from_env`.
+#[cfg(test)]
+pub(crate) fn hasura_test_pool() -> Pool {
+    #[derive(Deserialize)]
+    struct HasuraDb {
+        hasura_db: deadpool_postgres::Config,
+    }
+    Config::builder()
+        .add_source(Environment::default().separator("__"))
+        .build()
+        .and_then(|config| config.try_deserialize::<HasuraDb>())
+        .expect("HASURA_DB__* names a PostgreSQL server")
+        .hasura_db
+        .create_pool(Some(Runtime::Tokio1), tokio_postgres::NoTls)
+        .expect("a database pool")
 }
