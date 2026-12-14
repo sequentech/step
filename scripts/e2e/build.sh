@@ -61,8 +61,8 @@ docker run --rm --user "$(id -u):$(id -g)" --workdir /workspaces/step/packages \
             done
         done < "$tools"
         $SERVICES || exit 0
-        cargo build --locked -p e2e --example step-election-checkpoint --example step-election-plurality --example step-ballot-screen
-        for example in step-election-checkpoint step-election-plurality step-ballot-screen; do
+        cargo build --locked -p e2e --example step-election-checkpoint --example step-election-plurality --example step-ballot-screen --example step-native-coverage
+        for example in step-election-checkpoint step-election-plurality step-ballot-screen step-native-coverage; do
             install "/target/debug/examples/$example" "/out/$example"
         done
         cargo build --locked -p harvest -p windmill -p step-cli -p immu-board -p b3 \

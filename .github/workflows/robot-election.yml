@@ -68,7 +68,7 @@ jobs:
 
       - name: Test the Rust election examples
         working-directory: packages
-        run: cargo test --locked -p e2e --example step-election-checkpoint --example step-election-plurality --example step-ballot-screen
+        run: cargo test --locked -p e2e --example step-election-checkpoint --example step-election-plurality --example step-ballot-screen --example step-native-coverage
 
       - name: Check the fixture and isolation of the Compose project
         run: |
@@ -547,3 +547,7 @@ jobs:
           ARTIFACT_URL: ${{ steps.native-upload.outputs.artifact-url }}
         run: |
           printf '### [Download the native Election Test Explorer](%s)\n\nExtract the artifact and open index.html.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify every planned native case actually completed
+        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
+        run: '"$STEP_E2E_BIN_DIR/step-native-coverage" "$NATIVE_RESULTS" "$(git rev-parse HEAD)"'

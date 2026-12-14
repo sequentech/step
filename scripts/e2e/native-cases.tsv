@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+# Native case ID, then the CI lane (tab-separated). Not Robot parity.
+plurality-five-ballot	plurality
+revote-limit-configuration	revote
+ballot-meaning-row-04-bo	ballot-screen
+ballot-meaning-row-09-bo	ballot-screen
+ballot-meaning-row-14-bo	ballot-screen
+ballot-meaning-row-16-ed	ballot-screen
+ballot-meaning-row-17-ed	ballot-screen
+ballot-meaning-row-18-ed	ballot-screen
+ballot-meaning-row-19-bo	ballot-screen
+ballot-meaning-row-19-ed	ballot-screen
+ballot-meaning-row-20-ed	ballot-screen
+ballot-meaning-control-invalid-refused-bo	ballot-screen
+ballot-meaning-control-blank-refused-ed	ballot-screen
+ballot-meaning-control-blank-refused-no-whole-blank-ed	ballot-screen
+ballot-meaning-control-per-contest-blank-refused-ed	ballot-screen
