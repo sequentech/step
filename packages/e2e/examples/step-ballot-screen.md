@@ -77,3 +77,22 @@ This checks the release count, **not** approval filtering in Windmill.
     cargo run --locked -p e2e --example step-area-count -- \
       "$(pwd)/target/debug/velvet" "$report"
     node election-test-explorer/index.mjs serve "$report"
+
+## Accepted Town Hall ballots and packed codec
+
+The same runner also handles the 115 accepted cases in the Town Hall table,
+four comparisons of the release packed encoder, and six display backgrounds
+(reference, all changed and the four PR seed-1 selections). This is a
+fixed PR sample, not the variable-seed nightly generator. Each display
+background checks all five voters against the original base expectations.
+
+The [fixture](election_rules/meaning.json) keeps the five settings followed
+by the portal whole-blank flag. Each check lists the voter, screen outcome,
+Mayor, Council and whole-ballot mark. The synthetic challenge must pass both
+opening verification and trustee decryption, with the expected selections,
+errors, alerts and marks. Keys and challenge files never enter the report.
+
+    # From packages/, after building the helper above
+    cargo run --locked -p e2e --example step-ballot-screen -- \
+      "$(pwd)/target/debug/examples/battery_audit_ballot" \
+      "$(mktemp -d)/report" ballot-meaning-row-01-ada

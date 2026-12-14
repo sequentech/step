@@ -497,7 +497,7 @@ jobs:
             --volume "$STEP_E2E_BIN_DIR:/opt/step-e2e/bin:ro" \
             --volume "$NATIVE_RESULTS:/out" \
             --entrypoint /usr/bin/timeout "step-robot-10-1-cargo:$STEP_E2E_IMAGE_TAG" \
-            120s /opt/step-e2e/bin/step-ballot-screen /opt/step-e2e/bin/battery_audit_ballot /out/ballot-screen
+            600s /opt/step-e2e/bin/step-ballot-screen /opt/step-e2e/bin/battery_audit_ballot /out/ballot-screen
 
       - name: Check election and contest publication, marks, selection policies and slates without services
         id: native-contest-marks
@@ -553,7 +553,7 @@ jobs:
           AREA_COUNT_OUTCOME: ${{ steps.native-area-count.outcome }}
           CONTEST_MARKS_OUTCOME: ${{ steps.native-contest-marks.outcome }}
         run: |
-          printf '### Native test execution\n\n- Five-ballot election: %s\n- Revote configuration: %s\n- Ballot screen and core review: %s\n- Election, contest and slate rules: %s\n- Velvet area counts: %s\n\n' \
+          printf '### Native test execution\n\n- Five-ballot election: %s\n- Revote configuration: %s\n- Ballot screen, challenge meaning, packed codec and core review: %s\n- Election, contest and slate rules: %s\n- Velvet area counts: %s\n\n' \
             "$PLURALITY_OUTCOME" "$REVOTE_OUTCOME" "$BALLOT_SCREEN_OUTCOME" "$CONTEST_MARKS_OUTCOME" "$AREA_COUNT_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
           summary_dir="$(mktemp -d)"
           trap 'rm -rf "$summary_dir"' EXIT

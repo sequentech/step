@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Native replay of synthetic Town Hall cases that terminate at the voting screen.
-//! It never casts a ballot, connects to a server, or invokes the audit commands.
+//! Native synthetic Town Hall, packed codec and core review tests.
+//! No ballots are cast. Synthetic challenge material stays in temporary files.
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::{
@@ -199,6 +199,11 @@ enum Operation {
     Keygen,
     Publish,
     Screen,
+    Encrypt,
+    Verify,
+    Decrypt,
+    Compare,
+    IntegrityControl,
 }
 
 impl Operation {
@@ -207,6 +212,11 @@ impl Operation {
             Self::Keygen => "keygen",
             Self::Publish => "publish",
             Self::Screen => "screen",
+            Self::Encrypt => "encrypt",
+            Self::Verify => "verify",
+            Self::Decrypt => "decrypt",
+            Self::Compare => "packed_plaintexts_equal",
+            Self::IntegrityControl => "tamper",
         }
     }
 
@@ -388,6 +398,8 @@ impl Story {
 
 #[path = "election_rules/council.rs"]
 mod council;
+#[path = "election_rules/meaning.rs"]
+mod meaning;
 #[path = "election_rules/review.rs"]
 mod review;
 fn manifest(
@@ -457,7 +469,17 @@ fn main() -> Result<()> {
                 .is_none_or(|id| id == std::ffi::OsStr::new(&story.id))
         })
         .collect::<Vec<_>>();
-    ensure!(!cases.is_empty() || !reviews.is_empty(), "Unknown case ID");
+    let meanings = meaning::cases()?
+        .into_iter()
+        .filter(|case| {
+            id.as_deref()
+                .is_none_or(|id| id == std::ffi::OsStr::new(case.id))
+        })
+        .collect::<Vec<_>>();
+    ensure!(
+        !cases.is_empty() || !reviews.is_empty() || !meanings.is_empty(),
+        "Unknown case ID"
+    );
     let report = Path::new(&report);
     fs::create_dir(report).context("Use a new report directory")?;
     let mut failed = 0;
@@ -479,6 +501,15 @@ fn main() -> Result<()> {
                     eprintln!("{}: {error}", story.id);
                     failed += 1;
                 }
+            }
+        }
+    }
+    for case in meanings {
+        match case.run(&helper, &report.join(case.id)) {
+            Ok(()) => println!("{}: passed", case.id),
+            Err(error) => {
+                eprintln!("{}: {error}", case.id);
+                failed += 1;
             }
         }
     }
