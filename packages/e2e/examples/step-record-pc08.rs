@@ -10,6 +10,10 @@ use std::{env, fs, io::Read, os::unix::fs::MetadataExt, path::Path};
 const CASE: &str = "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog";
 const KEYWORD: &str = "the unmarked council ballot is captured for the explorer";
 const SCREEN: &str = "browser/explorer-pc08/ballot-screen.png";
+#[path = "plurality_evidence/pc08_png.rs"]
+mod png;
+use png::valid_png;
+#[cfg(test)]
 const MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 fn passed(node: Node<'_, '_>) -> bool {
@@ -69,36 +73,6 @@ fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
         "Evidence changed while reading"
     );
     Ok(data)
-}
-
-fn valid_png(data: &[u8]) -> bool {
-    let word = |bytes: &[u8]| u32::from_be_bytes(bytes[..4].try_into().unwrap());
-    let Some(mut rest) = data.strip_prefix(MAGIC) else {
-        return false;
-    };
-    let mut first = true;
-    let mut seen_data = false;
-    while rest.len() >= 12 {
-        let len = word(rest) as usize;
-        if len > rest.len() - 12 || crc32fast::hash(&rest[4..8 + len]) != word(&rest[8 + len..]) {
-            return false;
-        }
-        match &rest[4..8] {
-            b"IHDR" if first && len == 13 => {
-                if !(120..=1280).contains(&word(&rest[8..]))
-                    || !(180..900).contains(&word(&rest[12..]))
-                {
-                    return false;
-                }
-            }
-            b"IDAT" if !first && len > 0 => seen_data = true,
-            b"IEND" => return len == 0 && seen_data && rest.len() == 12,
-            _ => return false,
-        }
-        first = false;
-        rest = &rest[12 + len..];
-    }
-    false
 }
 
 fn record(root: &Path, out: &Path, sha: &str) -> Result<bool> {

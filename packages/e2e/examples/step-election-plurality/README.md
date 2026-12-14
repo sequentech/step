@@ -25,3 +25,21 @@ Run from the repository root with Docker available:
 This starts a fresh disposable stack; use a separate output directory from any
 prior plurality run. The launcher prints the directory for the run. Pass its
 explorer subdirectory to the Explorer to browse the timeline.
+
+### Native PC-08 browser pilot (not a coverage replacement yet)
+
+`step-election-plurality --pc08-browser` uses a disposable Compose stack and the
+real Voting Portal. Rust authors the one-voter fixture, verifies the published
+settings, proves the challenged ballot opens without being stored, checks the
+fresh receipt against the one saved ballot and verifies the tally. The
+Playwright helper runs only browser interactions in a fresh Chromium context.
+Only the unmarked ballot body can be attached, after the complete case passes.
+
+Before enabling the pilot in CI, install Node at `/usr/local/bin/node` and
+`pc08-browser.mjs` at `/opt/step-e2e/browser` with its matching Playwright Node
+dependency. The private server at `ws://voting-portal:3333/` must match that
+client's major/minor version; the existing Robot server and locked portal Node
+client currently differ. Never expose the browser service on a host port.
+Retain the Robot PC-08 in CI until both implementations are compared on the
+same release and disposable infrastructure. Native currently exports only the
+unmarked ballot body, not full-page Robot screenshots.

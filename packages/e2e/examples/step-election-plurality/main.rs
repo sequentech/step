@@ -4,6 +4,7 @@
 //! Native election stories, run only inside the bootstrapped disposable Compose driver.
 mod downloads;
 mod fixture;
+mod pc08;
 #[path = "../plurality_evidence/mod.rs"]
 mod plurality_evidence;
 mod portal;
@@ -656,6 +657,10 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let first = args.next();
     let replay = replay_target(&args.collect::<Vec<_>>())?;
+    if first.as_deref() == Some("--pc08-browser") {
+        ensure!(replay.is_none(), "PC-08 runs the entire browser journey");
+        return pc08::run(&Path::new(OUT).join("pc08-native-browser"));
+    }
     if first.as_deref() == Some("--revote-contract") {
         ensure!(
             replay.is_none(),

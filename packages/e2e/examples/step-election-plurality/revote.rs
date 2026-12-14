@@ -66,7 +66,7 @@ fn verify_published(style: &Value, election: &str) -> Result<()> {
     Ok(())
 }
 
-fn published_style(driver: &Driver) -> Result<Value> {
+pub(super) fn published_style(driver: &Driver) -> Result<Value> {
     let start = Instant::now();
     loop {
         let publications = driver.query(
