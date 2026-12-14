@@ -619,3 +619,97 @@ jobs:
           path: ${{ runner.temp }}/coverage/
           if-no-files-found: error
           retention-days: 30
+
+  optional-ovcs-services:
+    # Diagnostic only. Neither Robot nor the default 465-case gate consumes these results.
+    # Marking the PR alone cannot trigger it; the next same-repository sync must also build.
+    needs: [plan, build]
+    if: >-
+      ${{ github.repository == 'sequentech/step' && github.event_name == 'pull_request'
+      && github.event.action == 'synchronize' && github.base_ref == 'ovcs'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+      && contains(github.event.pull_request.body || '', '<!-- sequent-opt-in:ovcs-service-trial -->')
+      && needs.build.result == 'success' && needs.plan.outputs.full == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      NATIVE_RESULTS: ${{ github.workspace }}/.cache/robot-election/service-trial
+      STEP_E2E_MIN_FREE_GB: "3"
+      STEP_E2E_WARN_FREE_GB: "15"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Make room for the OVCS stack
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+
+      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4
+        with:
+          name: robot-election-binaries
+          path: ${{ env.STEP_E2E_BIN_DIR }}
+
+      - name: Restore the binaries' execute permission
+        run: find "$STEP_E2E_BIN_DIR" -maxdepth 1 -type f -exec chmod +x {} +
+
+      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4
+        with:
+          name: robot-election-images
+          path: ${{ env.STEP_E2E_IMAGES_DIR }}
+
+      - name: Load the shared stack for the native tests
+        id: native-images
+        run: |
+          archive="$STEP_E2E_IMAGES_DIR/stack-images.tar.zst"
+          zstd -dc -- "$archive" | docker load
+          rm -f -- "$archive"
+          mkdir -p "$NATIVE_RESULTS"
+
+      - name: Exercise five isolated OVCS service suites on the shared build
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          status=0
+          for lane in event-contracts election-contracts import-checks voting-checks access-checks; do
+            echo "::group::$lane"
+            STEP_E2E_PROJECT="step-ovcs-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$lane" \
+              STEP_E2E_OUTPUT_DIR="$NATIVE_RESULTS/$lane" \
+              scripts/e2e/run.sh --suite "rust-$lane" --skip-images --skip-build || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
+
+      - name: Require the 272 distinct service cases at this exact revision
+        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
+        run: '"$STEP_E2E_BIN_DIR/step-native-coverage" --service-trial "$NATIVE_RESULTS" "$GITHUB_SHA"'
+
+      - name: Build and scan the native Rust election report
+        id: native-explorer
+        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
+        run: |
+          if [[ -z "$(find "$NATIVE_RESULTS" -name run.json -type f -print -quit)" ]]; then
+            echo "### Native Election Test Explorer: no scenario recorded a result" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          report="$RUNNER_TEMP/election-test-explorer-service-trial"
+          node packages/election-test-explorer/index.mjs export "$NATIVE_RESULTS" "$report"
+          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$report"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the native Rust election report
+        id: native-upload
+        if: ${{ !cancelled() && steps.native-explorer.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: election-test-explorer-service-trial-ovcs
+          path: ${{ runner.temp }}/election-test-explorer-service-trial/
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Link the scanned OVCS service trial
+        if: ${{ !cancelled() && steps.native-upload.outcome == 'success' }}
+        env:
+          ARTIFACT_URL: ${{ steps.native-upload.outputs.artifact-url }}
+        run: |
+          printf '### [OVCS service trial](%s)\n\nOptional evidence only. Extract and open index.html.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
