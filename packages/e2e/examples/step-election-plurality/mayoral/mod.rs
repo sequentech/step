@@ -109,7 +109,7 @@ impl Case {
     fn nested(&self) -> bool {
         self.id == "mayoral-areas-nested" || self.family.as_ref().is_some_and(|f| f.nested)
     }
-    fn execute(&self, d: &mut Driver, stage: &mut usize) -> Result<()> {
+    fn execute(&self, d: &mut Driver, stage: &mut usize, seed: &crate::seed::Seed) -> Result<()> {
         let mut doc = document(
             &d.tag,
             if self.nested() {
@@ -118,8 +118,9 @@ impl Case {
                 &self.id
             },
         )?;
+        let background = (self.suite == "background_stack").then(|| counted::background(seed));
         if let Some(family) = &self.family {
-            family.configure(&mut doc, &self.suite);
+            family.configure(&mut doc, background.as_ref());
         }
         d.import_configuration(&serde_json::to_vec(&doc)?)?;
         *stage = 1;
@@ -144,7 +145,7 @@ impl Case {
         );
         *stage = 2;
         if let Some(family) = &self.family {
-            return family.check(&event, &self.suite, stage);
+            return family.check(&event, &self.suite, background.as_ref(), stage);
         }
         let key = self.id.rsplit('-').next().context("Missing case key")?;
         match self.suite.as_str() {
@@ -199,11 +200,18 @@ pub(super) fn archive(driver: &Driver) -> Result<()> {
     Ok(())
 }
 
-pub fn run(root: &Path) -> Result<()> {
+pub fn run(root: &Path, seed: &crate::seed::Seed) -> Result<()> {
     let mut failed = 0;
-    for case in serde_json::from_str::<Vec<Case>>(CASES)? {
+    for mut case in serde_json::from_str::<Vec<Case>>(CASES)? {
         let suite = format!("scripts/e2e/robot/battery/tally/{}.robot", case.suite);
-        let steps = case.steps()?;
+        let mut steps = case.steps()?;
+        if case.suite == "background_stack" {
+            case.id = format!("mayoral-count-seed{}", seed.digits);
+            steps[0] = format!(
+                "Import the mayoral election with area background seed {}",
+                seed.digits
+            );
+        }
         let report = |stage, state| {
             contracts::write_record(
                 root,
@@ -218,7 +226,7 @@ pub fn run(root: &Path) -> Result<()> {
         let mut stage = 0;
         report(stage, "running")?;
         let mut driver = Driver::new(0)?;
-        let result = case.execute(&mut driver, &mut stage);
+        let result = case.execute(&mut driver, &mut stage, seed);
         let cleanup = if !driver.event.is_empty() {
             archive(&driver)
         } else {

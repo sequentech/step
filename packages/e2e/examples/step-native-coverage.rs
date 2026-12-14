@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Exact run coverage for the migrated native cases, not the full Robot ledger.
+#[path = "background/seed.rs"]
+mod seed;
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use std::{
@@ -134,7 +136,18 @@ fn main() -> Result<()> {
         sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
         "Invalid build SHA"
     );
-    let expected = plan(PLAN)?;
+    let seed = seed::Seed::read()?;
+    println!("Background seed {} ({})", seed.digits, seed.source);
+    let seeded = PLAN
+        .replace(
+            "ballot-background-seed-1-",
+            &format!("ballot-background-seed-{}-", seed.digits),
+        )
+        .replace(
+            "mayoral-count-seed1\t",
+            &format!("mayoral-count-seed{}\t", seed.digits),
+        );
+    let expected = plan(&seeded)?;
     let dir = Path::new(dir);
     ensure!(
         fs::symlink_metadata(dir)?.is_dir(),

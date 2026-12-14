@@ -145,10 +145,12 @@ STEP_E2E_BIN_DIR=$(cd -- "$STEP_E2E_BIN_DIR" && pwd)
 STEP_E2E_OUTPUT_DIR=$(cd -- "$STEP_E2E_OUTPUT_DIR" && pwd)
 export STEP_E2E_UID=$(id -u) STEP_E2E_GID=$(id -g)
 # The seeded background suites read BACKGROUND_SEED; the seed and its replay commands are recorded.
-read -r background_seed seed_source < <(python3 scripts/e2e/background_seed.py ${seed:+--seed "$seed"} \
-    --record "$STEP_E2E_OUTPUT_DIR/background-seed.json") || exit 2
-[[ -n ${background_seed:-} ]] || exit 2
-echo "Background seed $background_seed ($seed_source); replay commands in $STEP_E2E_OUTPUT_DIR/background-seed.json"
+if ! $native; then
+    read -r background_seed seed_source < <(python3 scripts/e2e/background_seed.py ${seed:+--seed "$seed"} \
+        --record "$STEP_E2E_OUTPUT_DIR/background-seed.json") || exit 2
+    [[ -n ${background_seed:-} ]] || exit 2
+    echo "Background seed $background_seed ($seed_source); replay commands in $STEP_E2E_OUTPUT_DIR/background-seed.json"
+fi
 marker="$STEP_E2E_OUTPUT_DIR/.robot-project"
 files=(-f .devcontainer/docker-compose.yml -f .devcontainer/docker-compose-robot.yml)
 if [[ $native_case == rust-pc08-browser ]]; then
@@ -495,6 +497,7 @@ if $native; then
     if [[ $native_case == rust-revote-contract ]]; then native_args=(--revote-contract); fi
     if [[ $native_case == rust-pc08-browser ]]; then native_args=(--pc08-browser); fi
     compose run --rm --no-deps --entrypoint /usr/bin/timeout \
+        --env "STEP_E2E_SEED_FLAG=$seed" --env "STEP_ROBOT_BACKGROUND_SEED=${STEP_ROBOT_BACKGROUND_SEED:-}" \
         --env STEP_E2E_NATIVE_PLURALITY=true --env "STEP_E2E_BUILD_SHA=$(git rev-parse HEAD)" \
         driver --kill-after=30s "$native_timeout" "/opt/step-e2e/bin/$native_driver" "${native_args[@]}"
     exit 0

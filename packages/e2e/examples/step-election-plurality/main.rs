@@ -11,8 +11,8 @@ mod downloads;
 mod fixture;
 mod pc08;
 mod import_checks;
-mod period;
 mod mayoral;
+mod period;
 #[path = "../plurality_evidence/mod.rs"]
 mod plurality_evidence;
 mod portal;
@@ -20,6 +20,10 @@ mod revote;
 mod service;
 mod setup;
 
+#[path = "../background/sampling.rs"]
+mod sampling;
+#[path = "../background/seed.rs"]
+mod seed;
 use anyhow::{bail, ensure, Context, Result};
 use plurality_evidence::{Candidate, Check, Failure, Observed};
 use reqwest::{blocking::Client, redirect::Policy};
@@ -687,6 +691,8 @@ fn main() -> Result<()> {
             "Requires disposable Compose driver: {key}"
         );
     }
+    let background_seed = seed::Seed::read()?;
+    background_seed.record(Path::new("/out"))?;
     let mut args = env::args().skip(1);
     let first = args.next();
     let replay = replay_target(&args.collect::<Vec<_>>())?;
@@ -702,7 +708,7 @@ fn main() -> Result<()> {
     }
     if first.as_deref() == Some("--mayoral") {
         ensure!(replay.is_none(), "Mayoral contracts run to completion");
-        return mayoral::run(Path::new(OUT));
+        return mayoral::run(Path::new(OUT), &background_seed);
     }
     if first.as_deref() == Some("--import-checks") {
         ensure!(replay.is_none(), "Import checks run to completion");

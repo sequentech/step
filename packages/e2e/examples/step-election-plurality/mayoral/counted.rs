@@ -30,8 +30,15 @@ pub(super) struct Family {
     south: Option<[u32; 3]>,
 }
 
-fn background() -> Value {
-    json!({"type":"ward","description":"North and South ward","labels":{"region":"west","office":"mayor"},"presentation":{"allow_early_voting":"allow_early_voting"},"annotations":{"tally_operation":"process-ballots-all"}})
+pub(super) fn background(seed: &crate::seed::Seed) -> Value {
+    let (_, [kind, description, labels, early, annotations]) = crate::sampling::backgrounds(seed);
+    json!({
+        "type":(["ward","district"][kind]),
+        "description":(["North and South ward","Electoral area"][description]),
+        "labels":if labels==0{json!({"district":"north"})}else{json!({"region":"west","office":"mayor"})},
+        "presentation":{"allow_early_voting":(["allow_early_voting","no_early_voting"][early])},
+        "annotations":if annotations==0{Value::Null}else{json!({"tally_operation":"process-ballots-all"})}
+    })
 }
 
 fn census(d: &Driver) -> String {
@@ -108,7 +115,7 @@ impl Family {
         ]);
         steps
     }
-    pub(super) fn configure(&self, doc: &mut Value, suite: &str) {
+    pub(super) fn configure(&self, doc: &mut Value, background: Option<&Value>) {
         if self.ranked {
             doc["contests"][0]["counting_algorithm"] = json!("instant-runoff");
             doc["contests"][0]["max_votes"] = json!(3);
@@ -119,10 +126,15 @@ impl Family {
             let north = usize::from(self.nested);
             doc["areas"][north]["annotations"] = json!({"weight":self.weight});
         }
-        if suite == "background_stack" {
+        if let Some(background) = background {
             for i in 0..2 {
-                for (key, value) in background().as_object().unwrap() {
-                    doc["areas"][i][key] = value.clone();
+                for (key, value) in background.as_object().unwrap() {
+                    if key == "presentation" {
+                        doc["areas"][i][key]["allow_early_voting"] =
+                            value["allow_early_voting"].clone();
+                    } else if !value.is_null() {
+                        doc["areas"][i][key] = value.clone();
+                    }
                 }
             }
         }
@@ -241,12 +253,26 @@ impl Family {
         Ok(())
     }
 
-    pub(super) fn check(&self, event: &Event, suite: &str, stage: &mut usize) -> Result<()> {
+    pub(super) fn check(
+        &self,
+        event: &Event,
+        suite: &str,
+        background: Option<&Value>,
+        stage: &mut usize,
+    ) -> Result<()> {
         let d = event.d;
-        if suite == "background_stack" {
+        if let Some(background) = background {
             for name in ["North", "South"] {
-                for (k, v) in background().as_object().context("Missing background")? {
-                    ensure!(event.area(name)?[k] == *v, "Area background changed");
+                for (k, v) in background.as_object().context("Missing background")? {
+                    let row = event.area(name)?;
+                    if k == "presentation" {
+                        ensure!(
+                            row[k]["allow_early_voting"] == v["allow_early_voting"],
+                            "Early voting policy changed"
+                        );
+                    } else {
+                        ensure!(row.get(k) == Some(v), "Area background changed");
+                    }
                 }
             }
         }

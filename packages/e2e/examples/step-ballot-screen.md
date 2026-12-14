@@ -82,8 +82,9 @@ This checks the release count, **not** approval filtering in Windmill.
 
 The same runner also handles the 115 accepted cases in the Town Hall table,
 four comparisons of the release packed encoder, and six display backgrounds
-(reference, all changed and the four PR seed-1 selections). This is a
-fixed PR sample, not the variable-seed nightly generator. Each display
+(reference, all changed and four deterministic selections). The native drivers
+use the same seed as Robot: 1 on PRs, the run ID at night, or a dispatch override.
+Set STEP_ROBOT_BACKGROUND_SEED to replay a specific sample. Each display
 background checks all five voters against the original base expectations.
 
 The [fixture](election_rules/meaning.json) keeps the five settings followed
