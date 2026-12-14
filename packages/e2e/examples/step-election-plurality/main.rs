@@ -9,9 +9,9 @@ mod channels;
 mod contracts;
 mod downloads;
 mod fixture;
-mod pc08;
 mod import_checks;
 mod mayoral;
+mod pc08;
 mod period;
 #[path = "../plurality_evidence/mod.rs"]
 mod plurality_evidence;
@@ -721,6 +721,13 @@ fn main() -> Result<()> {
         return contracts::run(Path::new(OUT));
     }
     if first.as_deref() == Some("--revote-contract") {
+        ensure!(
+            replay.is_none(),
+            "Combined revote contract runs to completion"
+        );
+        return revote::baseline(Path::new(OUT));
+    }
+    if first.as_deref() == Some("--revote-stack") {
         ensure!(
             replay.is_none(),
             "Replay is only supported for the council story"

@@ -23,7 +23,7 @@ struct Case {
 
 const CASES: [Case; 3] = [
     Case {
-        id: "revote-limit-configuration",
+        id: "revote-limit-stored",
         title: "The import keeps the authored revote limit and the fixture's own cast confirmation",
         steps: &[
             "Import one voter with a two-ballot limit",
@@ -162,6 +162,12 @@ fn manifest(case: &Case, out: &Path, step: usize, state: &str) -> Result<()> {
     let sha = env::var("STEP_E2E_BUILD_SHA").unwrap_or_default();
     let mut value = json!({"schemaVersion":1,"caseId":case.id,"source":{"suite":"scripts/e2e/robot/battery/access/revote-limit.robot","case":case.title},
         "title":case.title,"steps":steps,"status":state,"artifacts":[]});
+    if case.id == BASELINE.id {
+        value
+            .as_object_mut()
+            .context("Expected a report object")?
+            .remove("source");
+    }
     if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
         value["buildSha"] = json!(sha);
     }
@@ -177,9 +183,7 @@ fn imported(size: usize) -> Result<Driver> {
     Ok(driver)
 }
 
-fn stored(advance: &mut dyn FnMut(usize) -> Result<()>) -> Result<()> {
-    let driver = imported(1)?;
-    advance(1)?;
+fn check_stored(driver: &Driver) -> Result<()> {
     let stored = driver.query(
             None,
             "query ($event: uuid!, $id: uuid!) {
@@ -189,7 +193,13 @@ fn stored(advance: &mut dyn FnMut(usize) -> Result<()>) -> Result<()> {
             }",
             json!({"event":driver.event,"id":driver.election}),
         )?;
-    verify_stored(one(&stored["rows"])?)?;
+    verify_stored(one(&stored["rows"])?)
+}
+
+fn stored(advance: &mut dyn FnMut(usize) -> Result<()>) -> Result<()> {
+    let driver = imported(1)?;
+    advance(1)?;
+    check_stored(&driver)?;
 
     driver.scratch.close()?;
     Ok(())
@@ -299,12 +309,49 @@ fn replacement(advance: &mut dyn FnMut(usize) -> Result<()>) -> Result<()> {
     Ok(())
 }
 
+// The baseline is one import and publication on the SAME event. Two
+// independently successful optional fixtures cannot stand in for it.
+const BASELINE: Case = Case {
+    id: "revote-limit-configuration",
+    title: "A two-ballot limit survives import and publication",
+    steps: &[
+        "Import one voter and check the stored revote limit, channels and presentation",
+        "Complete the key ceremony and publish the one-seat ballot",
+        "Check the published revote limit, grace policy and maximum marks",
+    ],
+    run: |advance| {
+        let driver = imported(1)?;
+        check_stored(&driver)?;
+        advance(1)?;
+        driver.ceremony()?;
+        driver.step(&["publish", "--election-event-id", &driver.event])?;
+        let style = published_style(&driver)?;
+        advance(2)?;
+        verify_published(&style, &driver.election)?;
+        driver.scratch.close()?;
+        Ok(())
+    },
+};
+
+pub fn baseline(out: &Path) -> Result<()> {
+    execute(out, &[BASELINE])
+}
+
 pub fn run(out: &Path) -> Result<()> {
+    execute(out, &CASES)
+}
+
+fn execute(out: &Path, cases: &[Case]) -> Result<()> {
     fs::create_dir_all(out)?;
     let mut failed = 0;
-    for case in &CASES {
-        let path = out.join(case.id);
-        fs::create_dir(&path)?;
+    for case in cases {
+        let path = if case.id == BASELINE.id {
+            out.to_path_buf()
+        } else {
+            let dir = out.join(case.id);
+            fs::create_dir(&dir)?;
+            dir
+        };
         let mut step = 0;
         manifest(case, &path, step, "running")?;
         let result = (case.run)(&mut |index| {
@@ -323,6 +370,20 @@ pub fn run(out: &Path) -> Result<()> {
     }
     ensure!(failed == 0, "{failed} native revote cases failed");
     Ok(())
+}
+
+#[test]
+fn baseline_is_the_combined_three_step_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    manifest(&BASELINE, dir.path(), 1, "failed").unwrap();
+    let report: Value =
+        serde_json::from_reader(fs::File::open(dir.path().join("run.json")).unwrap()).unwrap();
+    assert_eq!(report["caseId"], "revote-limit-configuration");
+    assert_eq!(report["steps"][0]["status"], "passed");
+    assert_eq!(report["steps"][1]["status"], "failed");
+    assert_eq!(report["steps"][2]["status"], "pending");
+    assert!(report.get("source").is_none());
+    assert!(CASES.iter().all(|c| c.id != BASELINE.id));
 }
 
 #[cfg(test)]

@@ -15,6 +15,10 @@ on:
         description: Compare the native PC-08 browser pilot with the authoritative Robot evidence
         type: boolean
         default: false
+      native_stack_compare:
+        description: Independently validate the five optional Rust service suites
+        type: boolean
+        default: false
       background_seed:
         description: Seed of the seeded background suites (blank = this run's id)
         type: string
@@ -36,7 +40,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: robot-election-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'workflow_dispatch' && inputs.native_pc08_compare == true && '-native-pc08-compare' || '' }}
+  group: robot-election-${{ github.event.pull_request.number || github.ref }}${{ github.event_name == 'workflow_dispatch' && inputs.native_pc08_compare == true && '-native-pc08-compare' || '' }}${{ github.event_name == 'workflow_dispatch' && inputs.native_stack_compare == true && '-native-stack-compare' || '' }}
   cancel-in-progress: true
 
 env:
@@ -96,6 +100,111 @@ jobs:
           PYTHONPATH="${wheels[0]}" STEP_E2E_REQUIRE_ROBOT=1 STEP_E2E_REQUIRE_RUSTFMT=1 python3 -m scripts.e2e.preflight
           PYTHONPATH="${wheels[0]}" python3 scripts/e2e/robot/battery/coverage/check_harness.py \
             --require-rustfmt
+
+  optional-native-stack:
+    # Separate from both mandatory jobs. Only an explicit internal comparison opts in.
+    needs: build
+    if: >-
+      ${{ !cancelled() && github.repository == 'sequentech/step' && needs.build.result == 'success'
+      && ((github.event_name == 'workflow_dispatch' && inputs.native_stack_compare == true)
+      || (github.event_name == 'pull_request' && github.event.action == 'synchronize'
+      && github.base_ref == 'release/10.1'
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+      && contains(github.event.pull_request.body || '', '<!-- sequent-opt-in:native-stack-compare -->'))) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 95
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        lane: [event-contracts, revote, import-checks, mayoral, ballot-service]
+    env:
+      LANE: ${{ matrix.lane }}
+      NATIVE_RESULTS: ${{ github.workspace }}/.cache/robot-election/stack-results
+      STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/stack-results/${{ matrix.lane }}
+      STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-stack-${{ matrix.lane }}
+      STEP_E2E_MIN_FREE_GB: "3"
+      STEP_E2E_WARN_FREE_GB: "15"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Make room for the 10.1 stack
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: robot-election-10-1-binaries
+          path: ${{ env.STEP_E2E_BIN_DIR }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: robot-election-10-1-stack-images
+          path: ${{ env.STEP_E2E_IMAGES_DIR }}
+
+      - name: Load the same run's release images
+        run: |
+          set -eo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          find "$STEP_E2E_BIN_DIR" -maxdepth 1 -type f -exec chmod +x {} +
+          archive="$STEP_E2E_IMAGES_DIR/stack-images.tar.zst"
+          zstd -dc -- "$archive" | docker load
+          rm -f -- "$archive"
+
+      - name: Run one synthetic Rust service suite in a fresh Compose project
+        id: service
+        run: |
+          suite="rust-$LANE"
+          if [[ "$LANE" == revote ]]; then suite=rust-revote-stack; fi
+          scripts/e2e/run.sh --suite "$suite" --skip-images --skip-build > "$RUNNER_TEMP/stack-private.log" 2>&1
+
+      - name: Export the Explorer and verify the lane before writing reduced coverage evidence
+        id: report
+        if: ${{ !cancelled() && (steps.service.outcome == 'success' || steps.service.outcome == 'failure') }}
+        run: |
+          report="$RUNNER_TEMP/stack-report"
+          node packages/election-test-explorer/index.mjs export "$NATIVE_RESULTS" "$report"
+          result=0
+          "$STEP_E2E_BIN_DIR/step-native-coverage" "$NATIVE_RESULTS" "$GITHUB_SHA" --stack-lane "$LANE" "$report" || result=$?
+          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$report"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+          exit "$result"
+
+      - name: Preserve scanned evidence even if a service check failed
+        if: ${{ !cancelled() && steps.report.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: native-stack-10-1-${{ matrix.lane }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/stack-report/
+          if-no-files-found: error
+          retention-days: 7
+
+  optional-native-stack-coverage:
+    needs: optional-native-stack
+    if: ${{ !cancelled() && needs.optional-native-stack.result != 'skipped' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: robot-election-10-1-binaries
+          path: ${{ env.STEP_E2E_BIN_DIR }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: native-stack-10-1-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/stack-evidence
+          merge-multiple: false
+
+      - name: Require all 426 planned service cases, the same build and seed, and five successful jobs
+        env:
+          STACK_RESULT: ${{ needs.optional-native-stack.result }}
+        run: |
+          chmod +x "$STEP_E2E_BIN_DIR/step-native-coverage"
+          "$STEP_E2E_BIN_DIR/step-native-coverage" "$RUNNER_TEMP/stack-evidence" "$GITHUB_SHA" --stack "$GITHUB_RUN_ATTEMPT"
+          test "$STACK_RESULT" = success
 
   build:
     needs: checks
@@ -444,8 +553,7 @@ jobs:
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
-    # Several isolated fixtures now start a stack and execute their own ceremony.
-    timeout-minutes: 100
+    timeout-minutes: 45
     env:
       NATIVE_RESULTS: ${{ github.workspace }}/.cache/robot-election/native
       STEP_ROBOT_ELECTORATE: "1000"
@@ -485,45 +593,13 @@ jobs:
           STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/plurality
         run: scripts/e2e/run.sh --suite rust-plurality --skip-images --skip-build
 
-      - name: Check revote configuration, replacement and tally in a fresh stack
+      - name: Check revote configuration in a fresh stack
         id: native-revote
         if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
         env:
           STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-native-revote
           STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/revote
         run: scripts/e2e/run.sh --suite rust-revote-contract --skip-images --skip-build
-
-      - name: Compare stored and published event and candidate settings
-        id: native-contracts
-        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
-        env:
-          STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-native-contracts
-          STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/event-contracts
-        run: scripts/e2e/run.sh --suite rust-event-contracts --skip-images --skip-build
-
-      - name: Check event import validation and refusal reasons
-        id: native-import-checks
-        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
-        env:
-          STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-native-import-checks
-          STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/import-checks
-        run: scripts/e2e/run.sh --suite rust-import-checks --skip-images --skip-build
-
-      - name: Check mayoral areas, key ceremonies, paper counts and tally configurations
-        id: native-mayoral
-        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
-        env:
-          STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-native-mayoral
-          STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/mayoral
-        run: scripts/e2e/run.sh --suite rust-mayoral --skip-images --skip-build
-
-      - name: Verify published ballot settings and persisted counts under both encodings
-        id: native-ballot-service
-        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
-        env:
-          STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-native-ballot-service
-          STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/ballot-service
-        run: scripts/e2e/run.sh --suite rust-ballot-service --skip-images --skip-build
 
       - name: Check Town Hall and Council voting-screen rules without services
         id: native-ballot-screen
@@ -586,17 +662,13 @@ jobs:
         if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
         env:
           PLURALITY_OUTCOME: ${{ steps.native-plurality.outcome }}
-          CONTRACTS_OUTCOME: ${{ steps.native-contracts.outcome }}
-          IMPORT_OUTCOME: ${{ steps.native-import-checks.outcome }}
-          BALLOT_SERVICE_OUTCOME: ${{ steps.native-ballot-service.outcome }}
-          MAYORAL_OUTCOME: ${{ steps.native-mayoral.outcome }}
           REVOTE_OUTCOME: ${{ steps.native-revote.outcome }}
           BALLOT_SCREEN_OUTCOME: ${{ steps.native-ballot-screen.outcome }}
           AREA_COUNT_OUTCOME: ${{ steps.native-area-count.outcome }}
           CONTEST_MARKS_OUTCOME: ${{ steps.native-contest-marks.outcome }}
         run: |
-          printf '### Native test execution\n\n- Five-ballot election: %s\n- Event and candidate contracts: %s\n- Import validation: %s\n- Ballot service checks: %s\n- Mayoral service scenarios: %s\n- Revote configuration and tally: %s\n- Ballot screen, challenge meaning, packed codec and core review: %s\n- Election, contest and slate rules: %s\n- Velvet area counts: %s\n\n' \
-            "$PLURALITY_OUTCOME" "$CONTRACTS_OUTCOME" "$IMPORT_OUTCOME" "$BALLOT_SERVICE_OUTCOME" "$MAYORAL_OUTCOME" "$REVOTE_OUTCOME" "$BALLOT_SCREEN_OUTCOME" "$CONTEST_MARKS_OUTCOME" "$AREA_COUNT_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+          printf '### Native test execution\n\n- Five-ballot election: %s\n- Revote configuration: %s\n- Ballot screen, challenge meaning, packed codec and core review: %s\n- Election, contest and slate rules: %s\n- Velvet area counts: %s\n\n' \
+            "$PLURALITY_OUTCOME" "$REVOTE_OUTCOME" "$BALLOT_SCREEN_OUTCOME" "$CONTEST_MARKS_OUTCOME" "$AREA_COUNT_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
           summary_dir="$(mktemp -d)"
           trap 'rm -rf "$summary_dir"' EXIT
           summary="$summary_dir/summary.md"

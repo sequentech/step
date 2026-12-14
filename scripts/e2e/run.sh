@@ -11,7 +11,7 @@ keep=false down=false images=true build=true dry_only=false nightly=false build_
 save_images='' load_images='' native_case='' replay_to=''
 lanes=core,plurality,stack,browser
 filters=() includes=() paths='' seed='' chosen=()
-usage='run.sh [--suite robot|rust-plurality|rust-revote-contract|rust-pc08-browser|rust-event-contracts|rust-import-checks|rust-mayoral|rust-ballot-service] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
+usage='run.sh [--suite robot|rust-plurality|rust-revote-contract|rust-revote-stack|rust-pc08-browser|rust-event-contracts|rust-import-checks|rust-mayoral|rust-ballot-service] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
        [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--replay-to imported|ceremony|open|cast|tally] [--skip-images]
        [--skip-build] [--build-only] [--save-images DIR] [--load-images DIR] [--dry-run-only] | --down'
 while (($#)); do
@@ -19,8 +19,8 @@ while (($#)); do
         --suite)
             case "${2:-}" in
                 robot) native=false; native_case='' ;;
-                rust-plurality|rust-revote-contract|rust-pc08-browser|rust-event-contracts|rust-import-checks|rust-mayoral|rust-ballot-service) native=true; native_case=$2 ;;
-                *) echo 'Use --suite robot, rust-plurality, rust-revote-contract, rust-pc08-browser, rust-event-contracts, rust-import-checks, rust-mayoral or rust-ballot-service' >&2; exit 2 ;;
+                rust-plurality|rust-revote-contract|rust-revote-stack|rust-pc08-browser|rust-event-contracts|rust-import-checks|rust-mayoral|rust-ballot-service) native=true; native_case=$2 ;;
+                *) echo 'Use --suite robot, rust-plurality, rust-revote-contract, rust-revote-stack, rust-pc08-browser, rust-event-contracts, rust-import-checks, rust-mayoral or rust-ballot-service' >&2; exit 2 ;;
             esac
             shift ;;
         --lanes) lanes=${2:?--lanes needs a list}; shift ;;
@@ -494,6 +494,7 @@ if $native; then
         native_args=(--event-contracts)
         native_timeout=20m
     fi
+    if [[ $native_case == rust-revote-stack ]]; then native_args=(--revote-stack); native_timeout=30m; fi
     if [[ $native_case == rust-revote-contract ]]; then native_args=(--revote-contract); fi
     if [[ $native_case == rust-pc08-browser ]]; then native_args=(--pc08-browser); fi
     compose run --rm --no-deps --entrypoint /usr/bin/timeout \
