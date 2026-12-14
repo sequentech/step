@@ -33,7 +33,7 @@ default run or required CI. It does not replace Robot coverage.
 
 The three suites under `scripts/e2e/robot/battery/event/` map one-to-one by
 title into `contracts.json`: candidates (44), event-record (25), and
-event-presentation-details (44). Each typed case points to a shared OVCS
+event-presentation-details (44). Two further cases verify stored voting-channel flags from voting-channels.robot. Each typed case points to a shared OVCS
 `configured-events.json` fixture (A, B, C, D, G or H). The runner imports
 each fixture once, completes a ceremony for A before publishing, and reads
 the real stored rows and published style. Results are separate Explorer
@@ -56,3 +56,23 @@ names without the release-only metadata. Six further branch-specific tests
 cover two candidate layouts, one election timezone, planned closes with
 and without a timezone, and the allowed over-vote encoding. These are
 opt-in service checks, not a claim of parity with the entire Robot suite.
+
+## Optional import, voting and access checks
+
+Use a fresh disposable stack per command:
+
+    scripts/e2e/run.sh --suite rust-import-checks
+    scripts/e2e/run.sh --suite rust-voting-checks
+    scripts/e2e/run.sh --suite rust-access-checks
+
+The import suite follows all 76 OVCS settings-refused-at-import cases.
+One unchanged control must import; each refused election must be absent
+by its synthetic external ID. For the 57 task refusals, both the step and
+the specific reason must be in the same fresh failed task log entry.
+Raw logs, CLI answers and request bodies are not exported.
+
+Voting checks cover four transitions each before and after publication,
+and two online ballot channel decisions. Access checks follow A1–A10,
+including the OVCS A6 outcome: missing initialization blocks opening
+but does not prevent closing. Both use the synthetic voter's own ballot
+list, not a release-only administrator table.

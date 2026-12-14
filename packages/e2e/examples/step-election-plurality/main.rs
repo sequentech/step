@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Native election stories, run only inside the bootstrapped disposable Compose driver.
+mod access;
+mod channels;
 mod contracts;
 mod downloads;
 mod fixture;
+mod import_checks;
+mod period;
 #[path = "../plurality_evidence/mod.rs"]
 mod plurality_evidence;
 mod portal;
@@ -211,13 +215,17 @@ impl Driver {
         format!("tenant-{}-event-{}", self.tenant, self.event)
     }
 
-    fn cli(&self, command: &str, args: &[&str]) -> Result<String> {
-        let output = Command::new(self.scratch.path().join("step-cli"))
+    fn cli_output(&self, command: &str, args: &[&str]) -> Result<std::process::Output> {
+        Ok(Command::new(self.scratch.path().join("step-cli"))
             .arg(command)
             .args(args)
             .env("HOME", self.scratch.path())
             .env("NO_COLOR", "1")
-            .output()?;
+            .output()?)
+    }
+
+    fn cli(&self, command: &str, args: &[&str]) -> Result<String> {
+        let output = self.cli_output(command, args)?;
         let stdout = String::from_utf8(output.stdout)?;
         // A few legacy commands print Error! but exit successfully. Neither
         // CLI diagnostics nor raw HTTP errors are safe Explorer artifacts.
@@ -232,7 +240,7 @@ impl Driver {
         Ok(stdout)
     }
 
-    fn step(&self, args: &[&str]) -> Result<String> {
+    fn configure(&self) -> Result<()> {
         self.cli(
             "step",
             &[
@@ -253,6 +261,11 @@ impl Driver {
                 &env::var("API_KEY_CLIENT_SECRET")?,
             ],
         )?;
+        Ok(())
+    }
+
+    fn step(&self, args: &[&str]) -> Result<String> {
+        self.configure()?;
         self.cli("step", args)
     }
 
@@ -303,7 +316,7 @@ impl Driver {
 
     fn import(&mut self, doc: &Value) -> Result<()> {
         self.import_configuration(&serde_json::to_vec(doc)?)?;
-        self.import_census()
+        self.import_census(text(&doc["elections"][0]["external_id"])?)
     }
 
     fn import_configuration(&mut self, bytes: &[u8]) -> Result<()> {
@@ -352,8 +365,11 @@ impl Driver {
         Ok(())
     }
 
-    fn import_census(&self) -> Result<()> {
-        let file = self.write("census.csv", fixture::census(&self.tag, self.size))?;
+    fn import_census(&self, external_id: &str) -> Result<()> {
+        let file = self.write(
+            "census.csv",
+            fixture::census(&self.tag, self.size, external_id)?,
+        )?;
         self.step(&[
             "import-voters",
             "--election-event-id",
@@ -657,6 +673,21 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let first = args.next();
     let replay = replay_target(&args.collect::<Vec<_>>())?;
+    if first.as_deref() == Some("--access-checks") {
+        ensure!(replay.is_none(), "Access checks do not support replay");
+        return access::run(Path::new(OUT));
+    }
+    if first.as_deref() == Some("--voting-checks") {
+        ensure!(replay.is_none(), "Voting checks do not support replay");
+        let periods = period::run(Path::new(OUT));
+        let channels = channels::run(Path::new(OUT));
+        periods?;
+        return channels;
+    }
+    if first.as_deref() == Some("--import-checks") {
+        ensure!(replay.is_none(), "Import checks do not support replay");
+        return import_checks::run(Path::new(OUT));
+    }
     if first.as_deref() == Some("--election-contracts") {
         ensure!(replay.is_none(), "Contracts do not support replay");
         return contracts::run_elections(Path::new(OUT));

@@ -455,7 +455,18 @@ mod tests {
     fn contracts_preserve_all_source_titles() {
         let events: Value = serde_json::from_str(EVENTS).unwrap();
         let cases: Vec<Case> = serde_json::from_str(CASES).unwrap();
-        assert_eq!(cases.len(), 113);
+        assert_eq!(cases.len(), 115);
+        let flags = cases
+            .iter()
+            .filter(|c| c.suite == "voting-channels")
+            .map(|c| c.title.as_str())
+            .collect::<Vec<_>>();
+        let channels =
+            include_str!("../../../../scripts/e2e/robot/battery/event/voting-channels.robot");
+        assert_eq!(flags.len(), 2);
+        assert!(flags
+            .iter()
+            .all(|title| channels.lines().any(|line| line == *title)));
         for suite in ["event-presentation-details", "event-record", "candidates"] {
             let source = fs::read_to_string(format!(
                 "{}/../../scripts/e2e/robot/battery/event/{suite}.robot",

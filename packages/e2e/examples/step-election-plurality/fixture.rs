@@ -115,17 +115,24 @@ pub fn voter(tag: &str, index: usize) -> String {
     format!("e2e-{tag}-a{index}")
 }
 
-pub fn census(tag: &str, size: usize) -> String {
+pub fn census(tag: &str, size: usize, external_id: &str) -> Result<String> {
+    ensure!(
+        !external_id.is_empty()
+            && external_id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-'),
+        "Invalid fixture election code"
+    );
     let mut csv = String::from(
         "username,area_name,email,email_verified,password,authorized-election-ids\r\n",
     );
     for i in 1..=size {
         let user = voter(tag, i);
         csv.push_str(&format!(
-            "{user},Council district,{user}@example.invalid,true,{user},council-{tag}\r\n"
+            "{user},Council district,{user}@example.invalid,true,{user},{external_id}\r\n"
         ));
     }
-    csv
+    Ok(csv)
 }
 
 pub fn choices(style: &Value, contest_id: &str, selected: &[&str]) -> Result<Value> {
@@ -168,10 +175,20 @@ mod tests {
         let doc = document("test").unwrap();
         assert_eq!(doc["elections"][0]["external_id"], "council-test");
         assert_eq!(doc["contests"][0]["max_votes"], 2);
-        assert_eq!(census("test", 1000).lines().count(), 1001);
+        assert_eq!(
+            census("test", 1000, "council-test")
+                .unwrap()
+                .lines()
+                .count(),
+            1001
+        );
         let mut style = doc.clone();
         style["contests"][0]["candidates"] = doc["candidates"].clone();
         let id = text(&doc["contests"][0]["id"]).unwrap();
+        assert!(census("test", 1, "north-council-2026")
+            .unwrap()
+            .ends_with(",north-council-2026\r\n"));
+        assert!(census("test", 1, "north,other").is_err());
         let mut totals = [0; 3];
         for ballot in BALLOTS {
             let enc = choices(&style, id, ballot).unwrap();
