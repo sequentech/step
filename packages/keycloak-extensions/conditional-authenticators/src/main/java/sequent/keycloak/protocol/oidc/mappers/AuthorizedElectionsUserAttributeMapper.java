@@ -216,7 +216,7 @@ public class AuthorizedElectionsUserAttributeMapper extends AbstractOIDCProtocol
       } else {
         // Priority 3: No explicit elections and no area-id - authorize all elections
         log.infov(
-            "No authorized elections or area_id found, authorizing all elections: {0}",
+            "No authorized elections or area-id found, authorizing all elections: {0}",
             electionsExternalIds.keySet().stream().collect(Collectors.joining("|")));
         authorizedElectionIds.addAll(electionsExternalIds.keySet());
       }
@@ -347,7 +347,8 @@ public class AuthorizedElectionsUserAttributeMapper extends AbstractOIDCProtocol
       CacheBuilder.newBuilder().expireAfterWrite(5, TimeUnit.MINUTES).build();
 
   /** The elections whose contests each area holds, and each area's parent. */
-  record AreaElections(Map<String, List<String>> electionsByArea, Map<String, String> parentByArea) {}
+  record AreaElections(
+      Map<String, List<String>> electionsByArea, Map<String, String> parentByArea) {}
 
   // Cache for area-based elections, key = "tenantId:electionEventId"
   private final Cache<String, AreaElections> areaElectionsCache =
