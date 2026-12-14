@@ -13,6 +13,8 @@ import {WidgetsContextProvider, useWidgetStore} from "@/providers/WidgetsContext
 const TASK_ID = "task-1"
 
 let mockTask: {type: string; execution_status: string; logs: Array<unknown>} | undefined
+// Like Apollo, return the same result object while the task is unchanged.
+let mockData: {sequent_backend_tasks_execution: Array<unknown>} | undefined
 
 jest.mock("@sequentech/ui-core", () => ({
     ETaskExecutionStatus: {
@@ -23,9 +25,15 @@ jest.mock("@sequentech/ui-core", () => ({
     },
 }))
 jest.mock("@apollo/client", () => ({
-    useQuery: (_query: unknown, options: {skip: boolean}) => ({
-        data: options.skip || !mockTask ? undefined : {sequent_backend_tasks_execution: [mockTask]},
-    }),
+    useQuery: (_query: unknown, options: {skip: boolean}) => {
+        if (options.skip || !mockTask) {
+            return {data: undefined}
+        }
+        if (mockData?.sequent_backend_tasks_execution[0] !== mockTask) {
+            mockData = {sequent_backend_tasks_execution: [mockTask]}
+        }
+        return {data: mockData}
+    },
 }))
 jest.mock("@/queries/GetTaskById", () => ({GET_TASK_BY_ID: "query"}))
 jest.mock("@/providers/SettingsContextProvider", () => ({
@@ -63,6 +71,7 @@ const renderWidgets = () =>
 
 beforeEach(() => {
     mockTask = undefined
+    mockData = undefined
 })
 
 afterEach(cleanup)
@@ -99,6 +108,27 @@ describe("Widget", () => {
             const {identifier} = addWidget(ETasksExecution.EXPORT_ELECTION_EVENT, undefined)
             setWidgetTaskId(identifier, TASK_ID)
         })
+
+        expect(screen.getByTestId("widget-status").textContent).toBe(ETaskExecutionStatus.SUCCESS)
+    })
+
+    it("keeps the polled task status when the request is marked failed after the task starts", () => {
+        renderWidgets()
+        const [addWidget, setWidgetTaskId, updateWidgetFail] = store
+        mockTask = {
+            type: ETasksExecution.IMPORT_USERS,
+            execution_status: ETaskExecutionStatus.SUCCESS,
+            logs: [],
+        }
+
+        let identifier = ""
+        act(() => {
+            identifier = addWidget(ETasksExecution.IMPORT_USERS, undefined).identifier
+            setWidgetTaskId(identifier, TASK_ID)
+        })
+        expect(screen.getByTestId("widget-status").textContent).toBe(ETaskExecutionStatus.SUCCESS)
+
+        act(() => updateWidgetFail(identifier))
 
         expect(screen.getByTestId("widget-status").textContent).toBe(ETaskExecutionStatus.SUCCESS)
     })
