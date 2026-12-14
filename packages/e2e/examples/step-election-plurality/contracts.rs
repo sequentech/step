@@ -12,6 +12,9 @@ use tempfile::NamedTempFile;
 
 pub(super) const EVENTS: &str =
     include_str!("../../../../scripts/e2e/robot/battery/event/configured-events.json");
+const ELECTIONS: &str =
+    include_str!("../../../../scripts/e2e/robot/battery/election/stack-events.json");
+const ELECTION_CASES: &str = include_str!("election-contracts.json");
 const CASES: &str = include_str!("contracts.json");
 
 #[derive(Deserialize)]
@@ -40,6 +43,8 @@ enum Kind {
     #[default]
     Equal,
     Absent,
+    Missing,
+    Members,
     Contest,
     #[serde(rename = "self")]
     Remapped,
@@ -69,6 +74,7 @@ pub(super) fn document(tag: &str, overlay: &Value) -> Result<Value> {
     doc["contests"][0]["winning_candidates_num"] = json!(1);
     for (owner, settings) in overlay.as_object().context("Missing event fixture")? {
         let row = match owner.as_str() {
+            "publish" | "slates" => continue,
             "area" => &mut doc["areas"][0],
             "contest" => &mut doc["contests"][0],
             "event" => &mut doc["election_event"],
@@ -95,6 +101,17 @@ pub(super) fn document(tag: &str, overlay: &Value) -> Result<Value> {
             *slot = value.clone();
         }
     }
+    if let Some(template) = overlay["slates"].as_str() {
+        let mut slate = template.replace("{contest}", text(&doc["contests"][0]["id"])?);
+        for name in fixture::CANDIDATES {
+            slate = slate.replace(
+                &format!("{{{name}}}"),
+                text(&named(&doc["candidates"], name)?["id"])?,
+            );
+        }
+        serde_json::from_str::<Value>(&slate)?;
+        doc["elections"][0]["annotations"]["sequent.slates"] = json!(slate);
+    }
     Ok(doc)
 }
 
@@ -105,25 +122,54 @@ struct Snapshot {
 fn needs_ceremony(overlay: &Value) -> bool {
     overlay.pointer("/event/presentation/ceremonies_policy") == Some(&json!("manual-ceremonies"))
 }
-fn prepare(overlay: &Value, stage: &mut usize) -> Result<Snapshot> {
+#[derive(Clone, Copy)]
+struct Plan {
+    ceremony: bool,
+    publish: bool,
+}
+
+impl Plan {
+    fn new(key: &str, overlay: &Value) -> Self {
+        let ceremony =
+            key == "contest-south" || overlay["publish"] == true || needs_ceremony(overlay);
+        Self {
+            ceremony,
+            publish: key.len() == 1 || ceremony,
+        }
+    }
+    fn stages(self) -> Vec<String> {
+        let mut steps = vec!["Import the event and its synthetic census".to_owned()];
+        if self.ceremony {
+            steps.push("Complete the trustee ceremony".to_owned());
+        }
+        if self.publish {
+            steps.push("Publish and read the ballot style".to_owned());
+        }
+        steps.push("Read stored event, election, contest and candidates".to_owned());
+        steps
+    }
+}
+fn prepare(plan: Plan, overlay: &Value, stage: &mut usize) -> Result<Snapshot> {
     let mut driver = Driver::new(1)?;
     let doc = document(&driver.tag, overlay)?;
     driver.import(&doc)?;
     *stage = 1;
-    if needs_ceremony(overlay) {
+    if plan.ceremony {
         driver.ceremony()?;
+        *stage += 1;
     }
-    *stage = 2;
-    let style = {
+    let style = if plan.publish {
         driver.step(&["publish", "--election-event-id", &driver.event])?;
         let style = revote::published_style(&driver)?;
         ensure!(
             style["election_id"] == driver.election,
             "Wrong published election"
         );
+        *stage += 1;
         style
+    } else {
+        Value::Null
     };
-    *stage = 3;
     let stored=driver.query(None,"query ($event: uuid!) {
         events: sequent_backend_election_event(where:{id:{_eq:$event}}){
             id annotations audit_election_event_id description encryption_protocol external_id is_audit labels presentation voting_channels
@@ -132,7 +178,11 @@ fn prepare(overlay: &Value, stage: &mut usize) -> Result<Snapshot> {
             id contest_id presentation annotations description external_id image_document_id is_public labels type
         }
         contests: sequent_backend_contest(where:{election_event_id:{_eq:$event}}){
-            id presentation
+            id presentation labels conditions image_document_id is_active tally_configuration voting_type is_encrypted annotations
+        }
+        elections: sequent_backend_election(where:{election_event_id:{_eq:$event}}){
+            id keys_ceremony_id presentation labels annotations eml permission_label description image_document_id external_id
+            is_consolidated_ballot_encoding spoil_ballot_option is_kiosk receipts voting_channels status
         }
     }",json!({"event":driver.event}))?;
     ensure!(
@@ -174,8 +224,37 @@ fn read(row: &Value, path: &str) -> Result<Option<Value>> {
 impl Assertion {
     fn verify(&self, snapshot: &Snapshot) -> Result<()> {
         let Snapshot { stored, style } = snapshot;
+        let config;
         let row = match self.owner.as_str() {
             "contest" => one(&stored["contests"])?,
+            "election" => one(&stored["elections"])?,
+            "stored-slates" => {
+                let stored_config: Value = serde_json::from_str(text(
+                    &one(&stored["elections"])?["annotations"]["sequent.slates"],
+                )?)?;
+                let ids = array(&stored_config["slates"])?
+                    .iter()
+                    .map(|r| text(&r["id"]))
+                    .collect::<Result<Vec<_>>>()?;
+                ensure!(json!(ids) == self.value, "Wrong stored slate order");
+                return Ok(());
+            }
+            owner if owner.starts_with("slate ") => {
+                config = serde_json::from_str::<Value>(text(
+                    &style["election_annotations"]["sequent.slates"],
+                )?)?;
+                if owner == "slate configuration" {
+                    &config
+                } else {
+                    let id = owner.strip_prefix("slate ").unwrap();
+                    let mut selected = array(&config["slates"])?
+                        .iter()
+                        .filter(|row| row["id"] == id);
+                    let item = selected.next().context("Missing published slate")?;
+                    ensure!(selected.next().is_none(), "Duplicate published slate");
+                    item
+                }
+            }
             "event" => one(&stored["events"])?,
             "style" => style,
             owner => named(
@@ -187,6 +266,18 @@ impl Assertion {
         };
         let actual = read(row, &self.path)?;
         match self.kind {
+            Kind::Missing => ensure!(actual.is_none(), "Expected omitted field, not null"),
+            Kind::Members => {
+                let contest = text(&one(&stored["contests"])?["id"])?;
+                let ids = array(&self.value)?
+                    .iter()
+                    .map(|name| text(&named(&stored["candidates"], text(name)?)?["id"]))
+                    .collect::<Result<Vec<_>>>()?;
+                ensure!(
+                    actual == Some(json!({(contest):ids})),
+                    "Incorrect imported slate members or order"
+                );
+            }
             Kind::Equal => ensure!(
                 actual.as_ref() == Some(&self.value),
                 "Value differs or is missing"
@@ -215,20 +306,19 @@ impl Assertion {
     }
 }
 
-fn report(root: &Path, case: &Case, stage: usize, state: &str) -> Result<()> {
-    let titles = [
-        "Import the event and its synthetic census",
-        "Complete the trustee ceremony if required",
-        "Publish and read the ballot style",
-        "Read stored event, contest and candidates",
-    ]
-    .map(String::from);
+fn report(root: &Path, case: &Case, plan: Plan, stage: usize, state: &str) -> Result<()> {
+    let titles = plan.stages();
     let all_titles = titles.into_iter().chain(
         case.checks
             .iter()
             .map(|check| format!("Check {}: {}", check.owner, check.path)),
     );
-    let suite = format!("scripts/e2e/robot/battery/event/{}.robot", case.suite);
+    let family = if case.event.len() == 1 {
+        "event"
+    } else {
+        "election"
+    };
+    let suite = format!("scripts/e2e/robot/battery/{family}/{}.robot", case.suite);
     write_record(
         root,
         &case.id,
@@ -283,9 +373,33 @@ pub(super) fn write_record(
     Ok(())
 }
 
+fn election_fixtures() -> Result<Value> {
+    let mut events: Value = serde_json::from_str(ELECTIONS)?;
+    // The standalone "allowed" variant uses an inline Robot fixture.
+    ensure!(
+        events.get("published-allowed").is_none(),
+        "Duplicate fixture"
+    );
+    events["published-allowed"] =
+        json!({"publish":true,"contest":{"presentation.over_vote_policy":"allowed"}});
+    Ok(events)
+}
+
 pub fn run(root: &Path) -> Result<()> {
-    let events: Value = serde_json::from_str(EVENTS)?;
-    let cases: Vec<Case> = serde_json::from_str(CASES)?;
+    run_cases(
+        root,
+        serde_json::from_str(EVENTS)?,
+        serde_json::from_str(CASES)?,
+    )
+}
+pub fn run_elections(root: &Path) -> Result<()> {
+    run_cases(
+        root,
+        election_fixtures()?,
+        serde_json::from_str(ELECTION_CASES)?,
+    )
+}
+fn run_cases(root: &Path, events: Value, cases: Vec<Case>) -> Result<()> {
     ensure!(
         !cases.is_empty()
             && cases
@@ -299,17 +413,19 @@ pub fn run(root: &Path) -> Result<()> {
         if group.is_empty() {
             continue;
         }
+        let plan = Plan::new(key, overlay);
         for case in &group {
-            report(root, case, 0, "running")?;
+            report(root, case, plan, 0, "running")?;
         }
         let mut stage = 0;
-        let snapshot = prepare(overlay, &mut stage);
+        let snapshot = prepare(plan, overlay, &mut stage);
+        let first_check = stage + 1;
         for case in group {
             let status = match &snapshot {
                 Err(_) => "failed",
                 Ok(snapshot) => {
                     let ok = case.checks.iter().enumerate().all(|(index, assertion)| {
-                        stage = 4 + index;
+                        stage = first_check + index;
                         assertion.verify(snapshot).is_ok()
                     });
                     if ok {
@@ -320,7 +436,7 @@ pub fn run(root: &Path) -> Result<()> {
                     }
                 }
             };
-            report(root, case, stage, status)?;
+            report(root, case, plan, stage, status)?;
             if status == "failed" {
                 eprintln!("{}: step {} failed", case.id, stage + 1);
             }
@@ -407,13 +523,61 @@ mod tests {
         for case in cases {
             assert!(ids.insert(case.id.clone()));
             assert_eq!(needs_ceremony(&events[&case.event]), case.event == "A");
-            report(root.path(), &case, 4, "failed").unwrap();
+            let plan = Plan::new(&case.event, &events[&case.event]);
+            let first_check = plan.stages().len();
+            report(root.path(), &case, plan, first_check, "failed").unwrap();
             let run: Value = serde_json::from_slice(
                 &fs::read(root.path().join(&case.id).join("run.json")).unwrap(),
             )
             .unwrap();
-            assert_eq!(run["steps"][4]["status"], "failed");
+            assert_eq!(run["steps"][first_check]["status"], "failed");
             assert_eq!(run["source"]["case"], case.title);
+        }
+    }
+    #[test]
+    fn configured_election_fixtures_and_stored_expectations() {
+        let events: Value = election_fixtures().unwrap();
+        let cases: Vec<Case> = serde_json::from_str(ELECTION_CASES).unwrap();
+        assert_eq!(cases.len(), 61);
+        let mut ids = std::collections::HashSet::new();
+        for case in cases {
+            assert!(ids.insert(case.id.clone()));
+            assert!(events.get(&case.event).is_some() && !case.checks.is_empty());
+            let source = fs::read_to_string(format!(
+                "{}/../../scripts/e2e/robot/battery/election/{}.robot",
+                env!("CARGO_MANIFEST_DIR"),
+                case.suite
+            ))
+            .unwrap();
+            assert!(source.lines().any(|line| line == case.title));
+            let plan = Plan::new(&case.event, &events[&case.event]);
+            let published = case.event.starts_with("published-") || case.event == "contest-south";
+            assert_eq!((plan.publish, plan.ceremony), (published, published));
+            let doc = document("test", &events[&case.event]).unwrap();
+            let fixture = Snapshot {
+                stored: json!({"candidates":doc["candidates"],"contests":doc["contests"],"elections":doc["elections"]}),
+                style: Value::Null,
+            };
+            for check in case.checks {
+                if matches!(
+                    check.owner.as_str(),
+                    "contest" | "election" | "stored-slates"
+                ) {
+                    assert!(
+                        check.verify(&fixture).is_ok(),
+                        "{}: {}",
+                        case.id,
+                        check.path
+                    );
+                }
+                if matches!(check.kind, Kind::Members) {
+                    let fake = Snapshot {
+                        stored: fixture.stored.clone(),
+                        style: json!({"election_annotations":doc["elections"][0]["annotations"]}),
+                    };
+                    check.verify(&fake).unwrap();
+                }
+            }
         }
     }
 }

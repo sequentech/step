@@ -40,3 +40,19 @@ the real stored rows and published style. Results are separate Explorer
 records under the run's explorer directory. A failure in a shared stage
 marks all its dependent cases failed. The checks cover stored and published
 values, not browser behavior or execution of the scheduled policies.
+
+## Optional election, contest and publication contracts
+
+Run `scripts/e2e/run.sh --suite rust-election-contracts` separately.
+The typed cases in `election-contracts.json` select 15 election_stack,
+5 contest_stack and 41 publication_stack cases. They use the original
+OVCS election/stack-events.json overlays, plus the inline "allowed" variant
+from publication_stack.robot. Import-only fixtures do not start a ceremony
+or publish. The contest-south tie-break check explicitly publishes, as do
+the fixtures marked for publication.
+
+54 titles match the 55-case release/10.1 batch. OVCS checks slate IDs and
+names without the release-only metadata. Six further branch-specific tests
+cover two candidate layouts, one election timezone, planned closes with
+and without a timezone, and the allowed over-vote encoding. These are
+opt-in service checks, not a claim of parity with the entire Robot suite.

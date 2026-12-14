@@ -657,6 +657,10 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let first = args.next();
     let replay = replay_target(&args.collect::<Vec<_>>())?;
+    if first.as_deref() == Some("--election-contracts") {
+        ensure!(replay.is_none(), "Contracts do not support replay");
+        return contracts::run_elections(Path::new(OUT));
+    }
     if first.as_deref() == Some("--event-contracts") {
         ensure!(replay.is_none(), "Contracts do not support replay");
         return contracts::run(Path::new(OUT));
