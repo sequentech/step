@@ -3,6 +3,7 @@
 
 //! Native election stories, run only inside the bootstrapped disposable Compose driver.
 mod admin_replay;
+mod branding;
 mod downloads;
 mod fixture;
 mod pc08;
@@ -661,7 +662,12 @@ fn main() -> Result<()> {
     }
     let mut args = env::args().skip(1);
     let first = args.next();
-    let replay = replay_target(&args.collect::<Vec<_>>())?;
+    let args = args.collect::<Vec<_>>();
+    if first.as_deref() == Some("--event-branding") {
+        ensure!(args.len() <= 1, "Choose at most one native branding case");
+        return branding::run(Path::new(OUT), args.first().map(String::as_str));
+    }
+    let replay = replay_target(&args)?;
     let inspect_admin = env::var("STEP_E2E_NATIVE_ADMIN_REPLAY").as_deref() == Ok("true");
     ensure!(
         !inspect_admin || replay == Some(1),

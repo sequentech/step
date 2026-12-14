@@ -84,7 +84,7 @@ impl Drop for Browser {
     }
 }
 
-fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(super) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let fd = fs::File::open(path)?;
     ensure!(fd.metadata()?.len() <= limit);
     let mut bytes = Vec::new();
@@ -107,7 +107,7 @@ fn pending(browser: &mut Browser, path: &Path) -> Result<Value> {
     }
 }
 
-fn audit(driver: &Driver, command: &str, request: Value) -> Result<Value> {
+pub(super) fn audit(driver: &Driver, command: &str, request: Value) -> Result<Value> {
     let input = driver.write("audit-request.json", serde_json::to_vec(&request)?)?;
     let output = driver.scratch.path().join("audit-response.json");
     if output.exists() {
@@ -126,6 +126,15 @@ fn audit(driver: &Driver, command: &str, request: Value) -> Result<Value> {
 }
 
 fn verify_challenge(verdict: &Value, contest_id: &str, alice: &str) -> Result<()> {
+    verify_opening(verdict, contest_id, alice, true)
+}
+
+pub(super) fn verify_opening(
+    verdict: &Value,
+    contest_id: &str,
+    alice: &str,
+    under_vote: bool,
+) -> Result<()> {
     for check in [
         "ciphertext_verified",
         "ballot_id_matches_file",
@@ -142,6 +151,7 @@ fn verify_challenge(verdict: &Value, contest_id: &str, alice: &str) -> Result<()
             && contest["ranks"] == json!({alice: 0})
             && contest["invalid_errors"] == json!([])
             && array(&contest["invalid_alerts"])?.contains(&json!("errors.implicit.underVote"))
+                == under_vote
             && [
                 "is_blank_ballot",
                 "is_explicit_invalid",
@@ -153,7 +163,7 @@ fn verify_challenge(verdict: &Value, contest_id: &str, alice: &str) -> Result<()
     Ok(())
 }
 
-fn rows(driver: &Driver) -> Result<Value> {
+pub(super) fn rows(driver: &Driver) -> Result<Value> {
     Ok(driver.query(
         None,
         "query ($event: uuid!) {
