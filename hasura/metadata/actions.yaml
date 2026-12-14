@@ -832,6 +832,49 @@ actions:
               version: 2
       permissions:
           - role: generate-preview
+    - name: generate_vote_notification_key
+      definition:
+          kind: synchronous
+          handler: http://{{HARVEST_DOMAIN}}/generate-vote-notification-key
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: election-event-write
+          - role: admin-user
+    - name: vote_notification_keys
+      definition:
+          kind: ""
+          handler: http://{{HARVEST_DOMAIN}}/vote-notification-keys
+          forward_client_headers: true
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: election-event-write
+          - role: admin-user
+    - name: vote_notification_reconciliation
+      definition:
+          kind: ""
+          handler: http://{{HARVEST_DOMAIN}}/vote-notification-reconciliation
+          forward_client_headers: true
+          timeout: 120
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: election-event-write
+          - role: admin-user
     - name: generate_report
       definition:
           kind: synchronous
@@ -2002,6 +2045,9 @@ custom_types:
         - name: ExportTallyResultsOutput
         - name: GenerateGoogleMeetOutput
         - name: GeneratePreviewUrlOutput
+        - name: VoteNotificationPublicKey
+        - name: VoteNotificationKeysOutput
+        - name: VoteNotificationReconciliationOutput
         - name: ImportCertificateAuthorityOutput
         - name: DeleteCertificateAuthorityOutput
         - name: PhoneBlacklistEntry

@@ -232,6 +232,24 @@ pub fn generate_private_key(alg: KeyAlgorithm, rsa_size: KeySize) -> Result<Stri
     Ok(encode_pem(PKCS8_PEM_TAG, der))
 }
 
+/// Whether the election event already has a private key called `kid`.
+pub async fn exists(
+    transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    kid: &str,
+) -> Result<bool> {
+    let secret = vault::read_secret(
+        transaction,
+        &tenant_id.to_string(),
+        Some(&election_event_id.to_string()),
+        &secret_name(tenant_id, election_event_id, kid),
+    )
+    .await
+    .with_context(|| format!("Error reading key {kid} from the secrets"))?;
+    Ok(secret.is_some())
+}
+
 /// Generates the key `config` names, stores its private key in the secrets
 /// and returns its public key. A key ID that already has a secret is an
 /// error, so a signing key is never replaced under the same name.

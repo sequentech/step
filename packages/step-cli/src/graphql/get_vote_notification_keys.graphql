@@ -1,0 +1,15 @@
+query GetVoteNotificationKeys(
+    $election_event_id: uuid!
+    ) {
+    vote_notification_keys(
+      election_event_id: $election_event_id
+      ) {
+          keys {
+              kid
+              alg
+              active_from
+              public_key
+              public_key_sha256
+          }
+      }
+    }

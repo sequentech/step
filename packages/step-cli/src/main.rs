@@ -70,6 +70,9 @@ enum StepCommands {
     ),
     DownloadTallyResults(commands::download_tally_results::DownloadTallyResults),
     GeneratePreviewUrl(commands::generate_preview::GeneratePreview),
+    GenerateVoteNotificationKey(commands::vote_notifications::GenerateVoteNotificationKey),
+    VoteNotificationKeys(commands::vote_notifications::VoteNotificationKeys),
+    VoteNotificationReconciliation(commands::vote_notifications::VoteNotificationReconciliation),
     ConfigureResultsWebsite(commands::results_publication::ConfigureResultsWebsite),
     PublishResults(commands::results_publication::PublishResults),
     RevokeResultsPublication(commands::results_publication::RevokeResultsPublication),
@@ -132,6 +135,11 @@ fn main() {
             }
             StepCommands::DownloadTallyResults(download) => download.run(),
             StepCommands::GeneratePreviewUrl(render) => render.run(),
+            StepCommands::GenerateVoteNotificationKey(generate) => exit_on_error(generate.run()),
+            StepCommands::VoteNotificationKeys(keys) => exit_on_error(keys.run()),
+            StepCommands::VoteNotificationReconciliation(reconciliation) => {
+                exit_on_error(reconciliation.run())
+            }
             StepCommands::ConfigureResultsWebsite(configure_results_website) => {
                 configure_results_website.run()
             }

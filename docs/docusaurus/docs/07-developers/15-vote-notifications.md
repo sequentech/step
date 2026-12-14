@@ -245,17 +245,19 @@ They are kept in the platform's secrets, under
 `vote_notification_signing_key-<tenant>-<election event>-<kid>`, and never
 appear in the settings.
 
-The `vote_notifications` command of Windmill manages them. It runs with
-Windmill's environment (its database and `SECRETS_BACKEND` settings).
-`generate-key` creates a key, stores its private part and prints its entry
-for the `keys` setting with its public key (SPKI PEM and SHA-256
-fingerprint). The private key is never printed, and an existing key is never
-replaced:
+Keys are managed with `step-cli`, by an administrator with the
+`election-event-write` permission. `generate-vote-notification-key` creates
+a key, stores its private part and prints its entry for the `keys` setting
+with its public key (SPKI PEM and SHA-256 fingerprint). The private key is
+never printed, and an existing key is never replaced:
 
 ```bash
-vote_notifications --tenant-id <tenant> --election-event-id <election event> \
-  generate-key --kid 2026-02 --alg ES256 --active-from 2026-02-01T00:00:00Z
+cli step generate-vote-notification-key \
+  --election-event-id <election event> \
+  --kid 2026-02 --alg ES256 --active-from 2026-02-01T00:00:00Z
 ```
+
+A key ID has up to 64 letters, digits, `-`, `_` or `.`.
 
 The newest key whose `active_from` has passed signs. To rotate, generate the
 new key with a future `active_from`, add it to the settings, hand its public
@@ -263,15 +265,18 @@ key to the receiver, and remove the old key from the settings once it no
 longer signs. Print the public key of every key in the settings with:
 
 ```bash
-vote_notifications --tenant-id <tenant> --election-event-id <election event> keys
+cli step vote-notification-keys --election-event-id <election event>
 ```
 
 ## Reconciliation
 
 ```bash
-vote_notifications --tenant-id <tenant> --election-event-id <election event> \
-  reconcile --output reconciliation.jws
+cli step vote-notification-reconciliation \
+  --election-event-id <election event> --output reconciliation.jws
 ```
+
+The command needs the same permission as the keys. The document is built
+while the command waits, for up to two minutes.
 
 The file is one compact JWS, signed like a notification, with `iss`, `aud`,
 `iat`, `reconciliation_id`, `election_event_id`, `realm`, `generated_at`,

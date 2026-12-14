@@ -1,0 +1,19 @@
+mutation GenerateVoteNotificationKeyMutation(
+    $election_event_id: uuid!
+    $kid: String!
+    $alg: String!
+    $active_from: String!
+    ) {
+    generate_vote_notification_key(
+      election_event_id: $election_event_id
+      kid: $kid
+      alg: $alg
+      active_from: $active_from
+      ) {
+          kid
+          alg
+          active_from
+          public_key
+          public_key_sha256
+      }
+    }

@@ -554,6 +554,53 @@ cli step hash-passwords \
 
 ---
 
+## Generate Vote Notification Key
+
+Generates a signing key for the election event's [vote notifications](../../15-vote-notifications.md), stores its private key in the platform's secrets and prints the key's entry for the `keys` setting with its public key. Requires the `election-event-write` permission.
+
+```bash
+cli step generate-vote-notification-key \
+  --election-event-id <ELECTION_EVENT_ID> \
+  --kid <KEY_ID> \
+  --alg <ALGORITHM> \
+  --active-from <ACTIVE_FROM>
+```
+
+* `--election-event-id` – Election event ID **(required)**
+* `--kid` – Key ID: up to 64 letters, digits, `-`, `_` or `.` **(required)**
+* `--alg` – `RS256` or `ES256` **(required)**
+* `--active-from` – When the key starts signing, as an RFC 3339 time such as `2026-02-01T00:00:00Z` **(required)**
+
+---
+
+## Vote Notification Keys
+
+Prints the public key of every signing key in the election event's vote notification settings, as JSON. Requires the `election-event-write` permission.
+
+```bash
+cli step vote-notification-keys \
+  --election-event-id <ELECTION_EVENT_ID>
+```
+
+* `--election-event-id` – Election event ID **(required)**
+
+---
+
+## Vote Notification Reconciliation
+
+Writes the election event's signed reconciliation document, one compact JWS that lists every voter who cast all their ballots. Requires the `election-event-write` permission.
+
+```bash
+cli step vote-notification-reconciliation \
+  --election-event-id <ELECTION_EVENT_ID> \
+  --output <FILE>
+```
+
+* `--election-event-id` – Election event ID **(required)**
+* `--output` – File the document is written to **(required)**
+
+---
+
 ## Export Cast Votes CSV
 This command accesses immudb bulletin board and exports in a csv file the casted ballots ballot_id.
 ```bash
