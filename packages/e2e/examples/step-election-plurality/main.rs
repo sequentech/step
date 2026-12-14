@@ -1,9 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The five-ballot story, run only inside the bootstrapped disposable Compose driver.
+//! Native election stories, run only inside the bootstrapped disposable Compose driver.
 mod fixture;
 mod portal;
+mod revote;
 
 use anyhow::{bail, ensure, Context, Result};
 use reqwest::{blocking::Client, redirect::Policy};
@@ -181,9 +182,8 @@ impl Driver {
         Ok(response["data"].take())
     }
 
-    fn import(&mut self) -> Result<()> {
-        let doc = fixture::document(&self.tag)?;
-        let file = self.write("event.json", serde_json::to_vec(&doc)?)?;
+    fn import(&mut self, doc: &Value) -> Result<()> {
+        let file = self.write("event.json", serde_json::to_vec(doc)?)?;
         self.event =
             last_id(&self.step(&["import-election", "--file-path", &file, "--is-local"])?)?;
         let rows = self.query(None,"query ($event: uuid!) {
@@ -200,13 +200,19 @@ impl Driver {
             "Imported election differs"
         );
         self.election = text(&election["id"])?.to_owned();
-        let mut contest = one(&rows["contests"])?.clone();
+        let contest = one(&rows["contests"])?;
         self.contest = text(&contest["id"])?.to_owned();
-        contest
-            .as_object_mut()
-            .context("Missing contest")?
-            .remove("id");
-        ensure!(contest == fixture::rules(), "Imported contest rules differ");
+        for key in [
+            "counting_algorithm",
+            "min_votes",
+            "max_votes",
+            "winning_candidates_num",
+        ] {
+            ensure!(
+                contest[key] == doc["contests"][0][key],
+                "Wrong persisted contest setting: {key}"
+            );
+        }
         for candidate in array(&rows["candidates"])? {
             let key = text(&candidate["id"])?;
             let name = text(&candidate["presentation"]["i18n"]["en"]["name"])?;
@@ -408,7 +414,7 @@ fn run(size: usize, step: &mut usize) -> Result<()> {
     };
     advance(0)?;
     let mut driver = Driver::new(size)?;
-    driver.import()?;
+    driver.import(&fixture::document(&driver.tag)?)?;
     advance(1)?;
     driver.ceremony()?;
     advance(2)?;
@@ -461,7 +467,16 @@ fn main() -> Result<()> {
             "Requires disposable Compose driver: {key}"
         );
     }
-    let size = env::args().nth(1).unwrap_or_else(|| "5".into()).parse()?;
+    let mut args = env::args().skip(1);
+    let first = args.next();
+    ensure!(
+        args.next().is_none(),
+        "Use one electorate size or --revote-contract"
+    );
+    if first.as_deref() == Some("--revote-contract") {
+        return revote::run(Path::new(OUT));
+    }
+    let size = first.as_deref().unwrap_or("5").parse()?;
     ensure!(
         (5..=1000).contains(&size),
         "Provide 5 to 1000 eligible voters"
