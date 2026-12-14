@@ -502,7 +502,7 @@ jobs:
             --entrypoint /usr/bin/timeout "step-robot-10-1-cargo:$STEP_E2E_IMAGE_TAG" \
             120s /opt/step-e2e/bin/step-ballot-screen /opt/step-e2e/bin/battery_audit_ballot /out/ballot-screen
 
-      - name: Check contest minimum and maximum marks without services
+      - name: Check election and contest publication, marks, selection policies and slates without services
         id: native-contest-marks
         if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
         run: |
