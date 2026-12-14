@@ -10,13 +10,13 @@ authoritative coverage gate, including these stories; this does not migrate OVCS
 | Rust suite | Existing case | What the native story checks |
 | --- | --- | --- |
 | rust-plurality | plurality.robot | Import, synthetic electorate, two-trustee ceremony, publish/open, five independent authenticated portal casts and matching receipts, close/tally, persisted turnout, candidate totals (Alice 4, Bob 3, Carol 1), and elected order. |
-| rust-revote-contract | battery/access/revote-limit.robot, first two cases | One synthetic voter; persisted limit of two ballots, online enabled and kiosk disabled, no grace, and cast confirmation; automatic ceremony and publication; published limit of two, no grace, and a one-mark contest. |
+| rust-revote-contract | battery/access/revote-limit.robot, all three cases | One synthetic voter; persisted limit of two ballots, online enabled and kiosk disabled, no grace, and cast confirmation; automatic ceremony and publication; published limit of two, no grace, and a one-mark contest. |
 
-The revote contract story does not cast a ballot or verify a rejected third
-attempt or results. The third revote case stays in Robot. Its native report
-contains assertion statuses, not raw imported documents or service responses.
-The revote story is available locally and still needs live stack parity; it
-does not add a hosted job.
+The revote suite runs three isolated synthetic events. The third signs in
+one of two eligible voters, accepts Alice then Bob, rejects Carol at the
+two-ballot limit, checks both persisted receipts and tallies Bob alone.
+Each event has a separate Explorer record. No raw ballots or service
+responses are exported. Keep the Robot gate until stack parity is verified.
 
 Run from the repository root with Docker available:
 

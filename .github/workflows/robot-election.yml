@@ -484,7 +484,7 @@ jobs:
           STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/plurality
         run: scripts/e2e/run.sh --suite rust-plurality --skip-images --skip-build
 
-      - name: Check revote configuration in a fresh stack
+      - name: Check revote configuration, replacement and tally in a fresh stack
         id: native-revote
         if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
         env:
@@ -557,7 +557,7 @@ jobs:
           AREA_COUNT_OUTCOME: ${{ steps.native-area-count.outcome }}
           CONTEST_MARKS_OUTCOME: ${{ steps.native-contest-marks.outcome }}
         run: |
-          printf '### Native test execution\n\n- Five-ballot election: %s\n- Revote configuration: %s\n- Ballot screen, challenge meaning, packed codec and core review: %s\n- Election, contest and slate rules: %s\n- Velvet area counts: %s\n\n' \
+          printf '### Native test execution\n\n- Five-ballot election: %s\n- Revote configuration and tally: %s\n- Ballot screen, challenge meaning, packed codec and core review: %s\n- Election, contest and slate rules: %s\n- Velvet area counts: %s\n\n' \
             "$PLURALITY_OUTCOME" "$REVOTE_OUTCOME" "$BALLOT_SCREEN_OUTCOME" "$CONTEST_MARKS_OUTCOME" "$AREA_COUNT_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
           summary_dir="$(mktemp -d)"
           trap 'rm -rf "$summary_dir"' EXIT

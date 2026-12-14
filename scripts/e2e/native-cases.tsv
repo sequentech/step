@@ -3,6 +3,8 @@
 # Native case ID, then the CI lane (tab-separated). Not Robot parity.
 plurality-five-ballot	plurality
 revote-limit-configuration	revote
+revote-limit-publication	revote
+revote-limit-replacement	revote
 ballot-meaning-row-04-bo	ballot-screen
 ballot-meaning-row-09-bo	ballot-screen
 ballot-meaning-row-14-bo	ballot-screen
