@@ -2,16 +2,16 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::services::authorization::authorize;
+use crate::services::authorization::{
+    authorize, authorize_election_event_permission_label,
+};
 use anyhow::{Context, Result};
 use deadpool_postgres::Client as DbClient;
 use rocket::http::Status;
 use rocket::serde::json::Json;
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::services::tally_sheet_validation::validate_area_contest_results;
-use sequent_core::types::ceremonies::{
-    AutomaticRecountPolicy, TallyExecutionStatus,
-};
+use sequent_core::types::ceremonies::AutomaticRecountPolicy;
 use sequent_core::types::hasura::core::{TallySession, TallySheet};
 use sequent_core::types::permissions::Permissions;
 use sequent_core::types::tally_sheet_import::{
@@ -109,6 +109,13 @@ pub async fn create_new_tally_sheet(
         .transaction()
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    authorize_election_event_permission_label(
+        &hasura_transaction,
+        &claims,
+        &claims.hasura_claims.tenant_id,
+        &input.election_event_id,
+    )
+    .await?;
 
     let contest_opt = get_contest_by_id(
         &hasura_transaction,
@@ -270,6 +277,13 @@ pub async fn review_tally_sheet(
         .transaction()
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    authorize_election_event_permission_label(
+        &hasura_transaction,
+        &claims,
+        &claims.hasura_claims.tenant_id,
+        &input.election_event_id,
+    )
+    .await?;
 
     let review_outcome = tally_sheet::review_tally_sheet_status(
         &hasura_transaction,
@@ -341,6 +355,13 @@ pub async fn preview_tally_sheet_import(
         .transaction()
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    authorize_election_event_permission_label(
+        &hasura_transaction,
+        &claims,
+        &claims.hasura_claims.tenant_id,
+        &input.election_event_id,
+    )
+    .await?;
     let (_document, source_bytes) = read_import_document(
         &hasura_transaction,
         &claims.hasura_claims.tenant_id,
@@ -408,6 +429,13 @@ pub async fn create_tally_sheet_import(
         .transaction()
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    authorize_election_event_permission_label(
+        &hasura_transaction,
+        &claims,
+        &claims.hasura_claims.tenant_id,
+        &input.election_event_id,
+    )
+    .await?;
     let (document, source_bytes) = read_import_document(
         &hasura_transaction,
         &claims.hasura_claims.tenant_id,
@@ -488,6 +516,13 @@ pub async fn review_tally_sheet_import(
         .transaction()
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    authorize_election_event_permission_label(
+        &hasura_transaction,
+        &claims,
+        &claims.hasura_claims.tenant_id,
+        &election_event_id,
+    )
+    .await?;
 
     let import = review_tally_sheet_import_service(
         &hasura_transaction,
@@ -605,9 +640,7 @@ async fn maybe_trigger_automatic_recount_for_import(
     let sessions_to_recount: Vec<TallySession> = tally_sessions
         .into_iter()
         .filter(|session| {
-            session.is_execution_completed
-                && session.execution_status.as_deref()
-                    == Some(TallyExecutionStatus::SUCCESS.to_string().as_str())
+            windmill::services::ceremonies::result_readiness::is_numerically_complete(session)
         })
         .filter(|session| {
             session

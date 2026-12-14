@@ -465,9 +465,11 @@ const catalanTranslation: TranslationType = {
             },
             edit: {
                 general: "General",
+                permissionLabel: "Etiqueta de permís",
                 dates: "Dates",
                 customUrls: "Prefix d'URL personalitzats",
                 language: "Idiomes",
+                languageAndRegion: "Idioma i regió",
                 votingPeriod: "Període de votació",
                 allowed: "Canals de Vot Permesos",
                 materials: "Materials de Suport",
@@ -578,6 +580,19 @@ const catalanTranslation: TranslationType = {
                 materialTitle: "Títol",
                 materialSubTitle: "Subtítol",
                 logoUrl: "URL del Logotip",
+                faviconUrl: "URL de la icona de la pestanya del navegador",
+                pageTitle: "Títol de la pestanya del navegador",
+                faviconUrlInvalid:
+                    "Fes servir una adreça http o https, o una ruta del portal de votació.",
+                platformBrandingPolicy: {
+                    policyLabel: "Marca de la plataforma",
+                    helperText:
+                        "S'aplica al portal de votació: el logotip i la icona de pestanya de la plataforma quan l'esdeveniment no en defineix, el peu «desenvolupat per» i l'etiqueta de versió. Els canvis arriben al portal de votació amb la propera publicació.",
+                    options: {
+                        show: "Mostra",
+                        hide: "Amaga",
+                    },
+                },
                 userVerification:
                     "Podeu introduir una plantilla personalitzada que s'utilitzarà per verificar manualment els votants",
                 redirectFinishUrl: "URL de redirecció en finalitzar",
@@ -705,6 +720,12 @@ const catalanTranslation: TranslationType = {
                         "browser-detect": "Detectar del navegador",
                         "force-default": "Forçar per defecte",
                     },
+                },
+                numberFormatPolicy: {
+                    policyLabel: "Política de format de nombres",
+                    helperText:
+                        "S'aplica als nombres dels resultats, els taulers de control i els informes.",
+                    unknownPolicy: "Format desconegut '{{policy}}', es mostra com a {{sample}}",
                 },
             },
             error: {
@@ -1849,6 +1870,9 @@ const catalanTranslation: TranslationType = {
                         archive: "Estàs segur de que vols arxivar aquest element?",
                         unarchive: "Estàs segur de que vols desarxivar aquest element?",
                         delete: "Estàs segur de que vols eliminar aquest element?",
+                        archiveNamed: 'Estàs segur de que vols arxivar "{{name}}"?',
+                        unarchiveNamed: 'Estàs segur de que vols desarxivar "{{name}}"?',
+                        deleteNamed: 'Estàs segur de que vols eliminar "{{name}}"?',
                     },
                     notification: {
                         success: {
@@ -2173,6 +2197,8 @@ const catalanTranslation: TranslationType = {
             },
         },
         tally: {
+            numericResultsReportsPending:
+                "Els resultats numèrics estan complets. Els informes encara s’estan generant.",
             errorUploadingSignature: "S'ha produït un error en carregar la signatura",
             downloadTransmissionPackage: "Descarregar paquet",
             resultsPublication: {
@@ -2639,6 +2665,14 @@ const catalanTranslation: TranslationType = {
                     "El total de vots invàlids ({{totalInvalid}}) ha de ser igual als vots invàlids implícits ({{implicitInvalid}}) més els vots invàlids explícits ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "El total de vots ({{totalVotes}}) ha de ser igual al total de vots vàlids ({{totalValidVotes}}) més el total de vots invàlids ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Aquest recompte ({{count}}) és més gran del que admet un escrutini ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Els vots dels candidats sumen {{count}}, més del que admet un escrutini ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Els vots invàlids implícits més els explícits sumen {{count}}, més del que admet un escrutini ({{limit}})",
+                totalVotesOutOfRange:
+                    "El total de vots vàlids més el total de vots invàlids suma {{count}}, més del que admet un escrutini ({{limit}})",
                 unknownCountingAlgorithm:
                     "L'algorisme de recompte d'aquesta pregunta ({{countingAlgorithm}}) no es reconeix, de manera que no es pot determinar el nombre permès de vots de candidats. Reviseu la configuració de la pregunta.",
                 blankBallotsInconsistent:

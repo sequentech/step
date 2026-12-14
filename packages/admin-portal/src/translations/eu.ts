@@ -465,10 +465,12 @@ const basqueTranslation: TranslationType = {
             },
             edit: {
                 general: "Orokorra",
+                permissionLabel: "Baimen Etiketa",
                 dates: "Datak",
                 customUrls: "URL Aurrizki Pertsonalizatuak",
                 votingPeriod: "Bozketa Aldia",
                 language: "Hizkuntza",
+                languageAndRegion: "Hizkuntza eta eskualdea",
                 allowed: "Baimendutako Bozketa Kanalak",
                 materials: "Laguntza Materialak",
                 ballotDesign: "Bozketa Diseinua",
@@ -570,6 +572,19 @@ const basqueTranslation: TranslationType = {
                 materialTitle: "Izenburua",
                 materialSubTitle: "Azpititulua",
                 logoUrl: "Logo URLa",
+                faviconUrl: "Nabigatzailearen fitxaren ikonoaren URLa",
+                pageTitle: "Nabigatzailearen fitxaren izenburua",
+                faviconUrlInvalid:
+                    "Erabili http edo https helbide bat, edo bozketa-atariko bide bat.",
+                platformBrandingPolicy: {
+                    policyLabel: "Plataformaren marka",
+                    helperText:
+                        "Bozketa-atariari aplikatzen zaio: plataformaren logotipoa eta fitxaren ikonoa ekitaldiak bereak zehazten ez dituenean, «honek garatua» oina eta bertsio-etiketa. Aldaketak hurrengo argitalpenarekin iristen dira bozketa-atarira.",
+                    options: {
+                        show: "Erakutsi",
+                        hide: "Ezkutatu",
+                    },
+                },
                 userVerification:
                     "Bozkatzaileak eskuz egiaztatzeko erabiliko den txantiloi pertsonalizatu bat sar dezakezu",
                 redirectFinishUrl: "Berbideratu Amaiera URLa",
@@ -696,6 +711,13 @@ const basqueTranslation: TranslationType = {
                         "browser-detect": "Arakatzailetik detektatu",
                         "force-default": "Lehenetsia behartu",
                     },
+                },
+                numberFormatPolicy: {
+                    policyLabel: "Zenbakien formatuaren politika",
+                    helperText:
+                        "Emaitzetako, paneletako eta txostenetako zenbakiei aplikatzen zaie.",
+                    unknownPolicy:
+                        "'{{policy}}' formatu ezezaguna, honela erakusten da: {{sample}}",
                 },
             },
             error: {
@@ -1825,6 +1847,9 @@ const basqueTranslation: TranslationType = {
                         archive: "Ziur zaude elementu hau artxibatu nahi duzula?",
                         unarchive: "Ziur zaude elementu hau desartxibatu nahi duzula?",
                         delete: "Ziur zaude elementu hau ezabatu nahi duzula?",
+                        archiveNamed: 'Ziur zaude "{{name}}" artxibatu nahi duzula?',
+                        unarchiveNamed: 'Ziur zaude "{{name}}" desartxibatu nahi duzula?',
+                        deleteNamed: 'Ziur zaude "{{name}}" ezabatu nahi duzula?',
                     },
                     notification: {
                         success: {
@@ -2152,6 +2177,8 @@ const basqueTranslation: TranslationType = {
             },
         },
         tally: {
+            numericResultsReportsPending:
+                "Zenbakizko emaitzak osatuta daude. Txostenak sortzen ari dira oraindik.",
             errorUploadingSignature: "Errorea izan da sinadura igotzean",
             downloadTransmissionPackage: "Deskargatu Transmisio Paketea",
             resultsPublication: {
@@ -2614,6 +2641,14 @@ const basqueTranslation: TranslationType = {
                     "Boto baliogabeen guztizkoak ({{totalInvalid}}) boto baliogabe inplizituen ({{implicitInvalid}}) eta boto baliogabe esplizituen ({{explicitInvalid}}) baturaren berdina izan behar du",
                 totalVotesDoesNotMatch:
                     "Boto guztizkoak ({{totalVotes}}) boto baliodun guztizkoen ({{totalValidVotes}}) eta boto baliogabe guztizkoen ({{totalInvalid}}) baturaren berdina izan behar du",
+                tallyCountOutOfRange:
+                    "Zenbaketa hau ({{count}}) kontaketa batek onar dezakeena baino handiagoa da ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Hautagaien botoen batura {{count}} da, kontaketa batek onar dezakeena baino handiagoa ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Boto baliogabe inplizituen eta esplizituen batura {{count}} da, kontaketa batek onar dezakeena baino handiagoa ({{limit}})",
+                totalVotesOutOfRange:
+                    "Boto baliodun guztizkoen eta boto baliogabe guztizkoen batura {{count}} da, kontaketa batek onar dezakeena baino handiagoa ({{limit}})",
                 unknownCountingAlgorithm:
                     "Galdera honen zenbaketa-algoritmoa ({{countingAlgorithm}}) ez da ezaguna, beraz ezin da zehaztu hautagaien botoen baimendutako kopurua. Egiaztatu galderaren konfigurazioa.",
                 blankBallotsInconsistent:

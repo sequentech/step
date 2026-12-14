@@ -8,7 +8,9 @@ use super::counting_algorithm::{
     CountingAlgorithm,
 };
 use super::error::{Error, Result};
-use super::{BlankVotes, CandidateResult, ContestResult, ExtendedMetricsContest, InvalidVotes};
+use super::{
+    add_count, BlankVotes, CandidateResult, ContestResult, ExtendedMetricsContest, InvalidVotes,
+};
 use crate::pipes::error::Error as PipesError;
 use crate::pipes::pipe_name::PipeName;
 use crate::utils::parse_file;
@@ -27,11 +29,54 @@ use std::{fs, path::PathBuf};
 use strum_macros::{Display, EnumString};
 use tracing::instrument;
 
+/// A file of decoded ballots and how they count. `weight` is the area weight,
+/// which scales the votes a ballot gives the candidates it selects.
+/// `multiplier` is how many ballots each one in the file stands for: a
+/// voter-weighted area's batch for bit `n` counts every ballot `2^n` times.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BallotsFile {
+    pub path: PathBuf,
+    pub weight: Weight,
+    pub multiplier: u64,
+}
+
+impl BallotsFile {
+    /// A file whose ballots each count once.
+    pub fn new(path: PathBuf, weight: Weight) -> Self {
+        Self {
+            path,
+            weight,
+            multiplier: 1,
+        }
+    }
+}
+
+/// A decoded ballot and how it counts; see [`BallotsFile`]. Counting a ballot
+/// with multiplier `m` gives exactly the result of counting `m` copies of it,
+/// without holding `m` copies in memory.
+#[derive(Debug, Clone)]
+pub struct TallyBallot {
+    pub vote: DecodedVoteContest,
+    pub weight: Weight,
+    pub multiplier: u64,
+}
+
+impl TallyBallot {
+    /// A ballot counted once.
+    pub fn new(vote: DecodedVoteContest, weight: Weight) -> Self {
+        Self {
+            vote,
+            weight,
+            multiplier: 1,
+        }
+    }
+}
+
 pub struct Tally {
     pub id: CountingAlgType,
     pub scope_operation: ScopeOperation,
     pub contest: Contest,
-    pub ballots: Vec<(DecodedVoteContest, Weight)>,
+    pub ballots: Vec<TallyBallot>,
     pub census: u64,
     pub auditable_votes: u64,
     pub tally_sheet_results: Vec<ContestResult>,
@@ -43,15 +88,14 @@ impl Tally {
     pub fn new(
         contest: &Contest,
         scope_operation: ScopeOperation,
-        ballots_files: Vec<(PathBuf, Weight)>,
+        ballots_files: Vec<BallotsFile>,
         census: u64,
         auditable_votes: u64,
         tally_sheet_results: Vec<ContestResult>,
         tally_results: Vec<ContestResult>,
     ) -> Result<Self> {
         let contest = contest.clone();
-        let ballots_with_weights: Vec<(DecodedVoteContest, Weight)> =
-            Self::get_ballots(ballots_files)?;
+        let ballots_with_weights: Vec<TallyBallot> = Self::get_ballots(ballots_files)?;
         let id = Self::get_tally_type(&contest)?;
 
         Ok(Self {
@@ -74,21 +118,29 @@ impl Tally {
     }
 
     #[instrument(err, skip_all)]
-    fn get_ballots(files: Vec<(PathBuf, Weight)>) -> Result<Vec<(DecodedVoteContest, Weight)>> {
+    fn get_ballots(files: Vec<BallotsFile>) -> Result<Vec<TallyBallot>> {
         let mut res = vec![];
 
-        for (f, weight) in files {
-            let f = fs::File::open(&f).map_err(|e| PipesError::FileAccess(f, e))?;
+        for file in files {
+            // A multiplier of zero would drop every ballot in the file.
+            if file.multiplier == 0 {
+                return Err(format!(
+                    "Ballots file {} has a batch multiplier of zero",
+                    file.path.display()
+                )
+                .into());
+            }
+            let f = fs::File::open(&file.path)
+                .map_err(|e| PipesError::FileAccess(file.path.clone(), e))?;
             let votes: Vec<DecodedVoteContest> = parse_file(f)?;
-            let votes_with_weight: Vec<(DecodedVoteContest, Weight)> =
-                votes.into_iter().map(|v| (v, weight)).collect();
-            res.push(votes_with_weight);
+            res.extend(votes.into_iter().map(|vote| TallyBallot {
+                vote,
+                weight: file.weight,
+                multiplier: file.multiplier,
+            }));
         }
 
-        Ok(res
-            .into_iter()
-            .flatten()
-            .collect::<Vec<(DecodedVoteContest, Weight)>>())
+        Ok(res)
     }
 
     #[instrument(skip_all)]
@@ -101,7 +153,7 @@ impl Tally {
         let aggregated = self
             .tally_results
             .iter()
-            .fold(contest_result, |acc, x| acc.aggregate(x, true));
+            .try_fold(contest_result, |acc, x| acc.aggregate(x, true))?;
         Ok(aggregated)
     }
 
@@ -232,7 +284,7 @@ impl Tally {
         let count_blank = blank_votes.total();
 
         // Calculate percentages
-        let total_votes = count_valid + count_invalid;
+        let total_votes = add_count(count_valid, count_invalid, "votes")?;
         let total_votes_base = cmp::max(1, total_votes) as f64;
 
         let census_base = cmp::max(1, self.census) as f64;
@@ -290,7 +342,11 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
         invalid_votes.explicit_invalid.unwrap_or(0),
         invalid_votes.implicit_invalid.unwrap_or(0),
     );
-    let count_invalid: u64 = count_invalid_votes.explicit + count_invalid_votes.implicit;
+    let count_invalid = add_count(
+        count_invalid_votes.explicit,
+        count_invalid_votes.implicit,
+        "invalid votes",
+    )?;
     let blank_votes = BlankVotes::new(0, content.total_blank_votes.unwrap_or(0));
     let count_blank = blank_votes.total();
 
@@ -314,26 +370,61 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
         })
         .collect::<Result<Vec<CandidateResult>>>()?;
 
-    let votes_for_candidates: u64 = candidate_results
+    // Every candidate count is added up again when the results aggregate.
+    candidate_results
         .iter()
-        .map(|candidate_result| candidate_result.total_count)
-        .sum();
-    let total_valid_marks: u64 = match contest.get_counting_algorithm() {
-        CountingAlgType::PluralityAtLarge => candidate_results
-            .iter()
-            .filter(|candidate_result| {
-                !candidate_result.candidate.is_explicit_blank()
-                    && !candidate_result.candidate.is_explicit_invalid()
-            })
-            .map(|candidate_result| candidate_result.total_count)
-            .sum(),
+        .try_fold(0, |sum, candidate_result| {
+            add_count(sum, candidate_result.total_count, "candidate votes")
+        })?;
+    // Explicit blank and invalid candidates are left out: their votes are
+    // already in the blank and invalid counts.
+    let candidate_marks = candidate_results
+        .iter()
+        .filter(|candidate_result| {
+            !candidate_result.candidate.is_explicit_blank()
+                && !candidate_result.candidate.is_explicit_invalid()
+        })
+        .try_fold(0, |sum, candidate_result| {
+            add_count(sum, candidate_result.total_count, "valid marks")
+        })?;
+    // Without the sheet's valid-ballot total, take its ballot total minus the
+    // invalid ballots. Marks count ballots only when a ballot holds one mark.
+    let count_valid: u64 = match (content.total_valid_votes, content.total_votes) {
+        (Some(total_valid_votes), _) => total_valid_votes,
+        (None, Some(total_votes)) => {
+            let valid_votes = total_votes.checked_sub(count_invalid).ok_or_else(|| {
+                format!(
+                    "tally sheet total_votes ({total_votes}) is smaller than its invalid votes ({count_invalid})"
+                )
+            })?;
+            // Blank ballots are valid ballots.
+            if valid_votes < count_blank {
+                return Err(format!(
+                    "tally sheet valid votes ({valid_votes}, total_votes minus invalid votes) are fewer than its blank votes ({count_blank})"
+                )
+                .into());
+            }
+            valid_votes
+        }
+        (None, None) if contest.max_marks_per_ballot() <= 1 => add_count(candidate_marks, count_blank, "valid votes")?,
+        // No marks and no blank votes: no valid ballots, whatever the mark limit.
+        (None, None) if candidate_marks == 0 && count_blank == 0 => 0,
+        (None, None) => {
+            return Err(
+                "tally sheet has no total_valid_votes or total_votes, and a ballot may mark several candidates in this contest"
+                    .into(),
+            )
+        }
+    };
+    // The candidate percentage base, in the unit the electronic tally sums into total_weight:
+    // marks for plurality, one per non-blank ballot for instant runoff.
+    let total_weight: u64 = match contest.get_counting_algorithm() {
+        CountingAlgType::PluralityAtLarge => candidate_marks,
+        CountingAlgType::InstantRunoff => count_valid.saturating_sub(count_blank),
         _ => 0,
     };
-    let count_valid: u64 = content
-        .total_valid_votes
-        .unwrap_or(votes_for_candidates.saturating_add(count_blank));
 
-    let total_votes = count_valid + count_invalid;
+    let total_votes = add_count(count_valid, count_invalid, "votes")?;
     let channel: VotingChannel = tally_sheet.channel.clone().into();
     let votes_by_channel =
         VotesByChannel::from([(ParticipationChannel::from(channel), total_votes)]);
@@ -362,7 +453,7 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
         extended_metrics: Some(ExtendedMetricsContest {
             votes_by_channel,
             total_blank_ballots: content.blank_ballots.unwrap_or(0),
-            total_weight: total_valid_marks,
+            total_weight,
             ..Default::default()
         }),
         process_results: None,
@@ -374,7 +465,7 @@ pub fn process_tally_sheet(tally_sheet: &TallySheet, contest: &Contest) -> Resul
 pub fn create_tally(
     contest: &Contest,
     scope_operation: ScopeOperation,
-    ballots_files: Vec<(PathBuf, Weight)>, // (path, weight)
+    ballots_files: Vec<BallotsFile>,
     census: u64,
     auditable_votes: u64,
     tally_sheet_results: Vec<ContestResult>,
@@ -387,20 +478,19 @@ pub fn create_tally(
         return Ok(Box::new(Acclaimed::new(contest)));
     }
 
-    let ballots_files: Vec<(PathBuf, Weight)> = ballots_files
-        .iter()
-        .filter(|(f, _weight)| {
-            let exist = f.exists();
+    let ballots_files: Vec<BallotsFile> = ballots_files
+        .into_iter()
+        .filter(|file| {
+            let exist = file.path.exists();
             if !exist {
                 println!(
                     "[{}] File not found: {} -- Not processed",
                     PipeName::DoTally.as_ref(),
-                    f.display()
+                    file.path.display()
                 )
             }
             exist
         })
-        .map(|(p, weight)| (PathBuf::from(p.as_path()), weight.clone()))
         .collect();
 
     let tally = Tally::new(
@@ -600,7 +690,10 @@ mod tests {
             let result = create_tally(
                 &acclaimed_contest(),
                 scope_operation,
-                vec![(invalid_ballots.path().to_path_buf(), Weight::default())],
+                vec![BallotsFile::new(
+                    invalid_ballots.path().to_path_buf(),
+                    Weight::default(),
+                )],
                 500,
                 100,
                 vec![input_result.clone()],
@@ -617,6 +710,131 @@ mod tests {
             assert_eq!(result.candidate_result[0].total_count, 0);
             assert_eq!(result.process_results, None);
         }
+    }
+
+    #[test]
+    fn process_tally_sheet_without_any_total_counts_one_mark_per_ballot() {
+        let mut sheet = tally_sheet(4, 2);
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = None;
+            content.total_votes = None;
+        }
+
+        let result =
+            process_tally_sheet(&sheet, &contest()).expect("the sheet should be processed");
+
+        assert_eq!(result.total_valid_votes, 6);
+    }
+
+    #[test]
+    fn process_tally_sheet_without_valid_votes_takes_the_ballot_total_minus_invalid_votes() {
+        // Two ballots and three marks: one ballot marked both candidates.
+        let mut sheet = multi_selection_tally_sheet();
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = None;
+        }
+
+        let result = process_tally_sheet(&sheet, &multi_selection_contest())
+            .expect("the sheet should be processed");
+
+        assert_eq!(result.total_valid_votes, 2);
+        assert_eq!(result.total_votes, 2);
+    }
+
+    #[test]
+    fn process_tally_sheet_without_any_total_rejects_a_multi_selection_sheet() {
+        // Marks do not count ballots when a ballot may hold several.
+        let mut sheet = multi_selection_tally_sheet();
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = None;
+            content.total_votes = None;
+        }
+
+        assert!(process_tally_sheet(&sheet, &multi_selection_contest()).is_err());
+    }
+
+    #[test]
+    fn process_tally_sheet_without_any_total_counts_an_empty_multi_selection_sheet() {
+        // No marks and no blank votes mean no valid ballots, even when a
+        // ballot may hold several marks.
+        let mut sheet = multi_selection_tally_sheet();
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = None;
+            content.total_votes = None;
+            for candidate_result in content.candidate_results.values_mut() {
+                candidate_result.total_votes = Some(0);
+            }
+        }
+
+        let result = process_tally_sheet(&sheet, &multi_selection_contest())
+            .expect("the sheet should be processed");
+
+        assert_eq!(result.total_valid_votes, 0);
+        assert_eq!(result.total_votes, 0);
+    }
+
+    #[test]
+    fn process_tally_sheet_rejects_fewer_valid_than_blank_votes() {
+        // 2 ballots, 1 invalid: the one valid ballot cannot hold 2 blank votes.
+        let mut sheet = tally_sheet(4, 2);
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = None;
+            content.total_votes = Some(2);
+        }
+
+        assert!(process_tally_sheet(&sheet, &contest()).is_err());
+    }
+
+    #[test]
+    fn process_tally_sheet_rejects_fewer_votes_than_invalid_votes() {
+        let mut sheet = tally_sheet(4, 2);
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = None;
+            content.total_votes = Some(0);
+        }
+
+        assert!(process_tally_sheet(&sheet, &contest()).is_err());
+    }
+
+    #[test]
+    fn process_tally_sheet_rejects_derived_valid_votes_beyond_the_counter_range() {
+        // Without either total, candidate + blank votes pass the counter
+        // range though each fits. No invalid votes, so the later total-votes
+        // sum could not catch it.
+        let mut sheet = tally_sheet(4, 1);
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = None;
+            content.total_votes = None;
+            content.invalid_votes = None;
+            for candidate in content.candidate_results.values_mut() {
+                candidate.total_votes = Some(crate::pipes::do_tally::MAX_COUNT);
+            }
+        }
+
+        let error = process_tally_sheet(&sheet, &contest())
+            .expect_err("derived valid votes beyond the counter range must fail");
+        assert!(error.to_string().contains("valid votes"), "{error}");
+    }
+
+    #[test]
+    fn process_tally_sheet_without_valid_votes_counts_explicit_blank_votes_once() {
+        let mut contest = multi_selection_contest();
+        contest.max_votes = 1;
+        contest.candidates[1].presentation = Some(sequent_core::ballot::CandidatePresentation {
+            is_explicit_blank: Some(true),
+            ..Default::default()
+        });
+        // 2 marks for candidate-a and 1 explicit blank vote, also counted as blank.
+        let mut sheet = multi_selection_tally_sheet();
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = None;
+            content.total_votes = None;
+            content.total_blank_votes = Some(1);
+        }
+
+        let result = process_tally_sheet(&sheet, &contest).expect("the sheet should be processed");
+
+        assert_eq!(result.total_valid_votes, 3);
     }
 
     #[test]
@@ -690,19 +908,20 @@ mod tests {
     }
 
     #[test]
-    fn process_tally_sheet_does_not_set_mark_weight_for_instant_runoff() {
+    fn process_tally_sheet_weighs_instant_runoff_by_non_blank_ballots() {
         let mut contest = contest();
         contest.counting_algorithm = Some(CountingAlgType::InstantRunoff);
 
         let result =
             process_tally_sheet(&tally_sheet(4, 2), &contest).expect("tally sheet should process");
 
+        // 6 valid ballots, 2 of them blank, so the same base as electronic ballots at weight 1.
         assert_eq!(
             result
                 .extended_metrics
                 .expect("extended metrics should exist")
                 .total_weight,
-            0
+            4
         );
     }
 
@@ -732,9 +951,21 @@ mod tests {
             ..ContestResult::default()
         };
 
-        let result = electronic_result.aggregate(&tally_sheet_result, false);
+        let result = electronic_result
+            .aggregate(&tally_sheet_result, false)
+            .expect("aggregate should not overflow");
 
         assert_percentage(candidate_percentage(&result, "candidate-a"), 60.0);
         assert_percentage(candidate_percentage(&result, "candidate-b"), 40.0);
+    }
+
+    #[test]
+    fn process_tally_sheet_rejects_vote_totals_beyond_the_counter_range() {
+        let mut sheet = tally_sheet(4, 2);
+        if let Some(content) = sheet.content.as_mut() {
+            content.total_valid_votes = Some(u64::MAX);
+        }
+
+        assert!(process_tally_sheet(&sheet, &contest()).is_err());
     }
 }

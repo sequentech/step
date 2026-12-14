@@ -465,10 +465,12 @@ const dutchTranslation: TranslationType = {
             },
             edit: {
                 general: "Algemeen",
+                permissionLabel: "Machtigingslabel",
                 dates: "Datums",
                 customUrls: "Aangepaste URL-prefix",
                 votingPeriod: "Stemperiode",
                 language: "Taal",
+                languageAndRegion: "Taal en regio",
                 allowed: "Toegestane stemkanalen",
                 materials: "Ondersteunend materiaal",
                 ballotDesign: "Ontwerp stembiljet",
@@ -577,6 +579,19 @@ const dutchTranslation: TranslationType = {
                 materialTitle: "Titel",
                 materialSubTitle: "Ondertitel",
                 logoUrl: "Logo-URL",
+                faviconUrl: "URL van het browsertabpictogram",
+                pageTitle: "Titel van het browsertabblad",
+                faviconUrlInvalid:
+                    "Gebruik een http- of https-adres, of een pad op het stemportaal.",
+                platformBrandingPolicy: {
+                    policyLabel: "Platformbranding",
+                    helperText:
+                        "Geldt voor het stemportaal: het logo en tabpictogram van het platform wanneer het evenement er geen instelt, de voettekst “mogelijk gemaakt door” en het versielabel. Wijzigingen komen bij de volgende publicatie in het stemportaal.",
+                    options: {
+                        show: "Tonen",
+                        hide: "Verbergen",
+                    },
+                },
                 userVerification:
                     "U kunt een aangepast sjabloon invoeren dat zal worden gebruikt om kiezers handmatig te verifiëren",
                 redirectFinishUrl: "Doorschakel-URL na voltooiing",
@@ -702,6 +717,11 @@ const dutchTranslation: TranslationType = {
                         "browser-detect": "Detecteren via browser",
                         "force-default": "Standaard afdwingen",
                     },
+                },
+                numberFormatPolicy: {
+                    policyLabel: "Getalnotatiebeleid",
+                    helperText: "Geldt voor de getallen in resultaten, dashboards en rapporten.",
+                    unknownPolicy: "Onbekende notatie '{{policy}}', weergegeven als {{sample}}",
                 },
             },
             error: {
@@ -1833,6 +1853,9 @@ const dutchTranslation: TranslationType = {
                         archive: "Weet u zeker dat u dit item wilt archiveren?",
                         unarchive: "Weet u zeker dat u dit item wilt dearchiveren?",
                         delete: "Weet u zeker dat u dit item wilt verwijderen?",
+                        archiveNamed: 'Weet u zeker dat u "{{name}}" wilt archiveren?',
+                        unarchiveNamed: 'Weet u zeker dat u "{{name}}" wilt dearchiveren?',
+                        deleteNamed: 'Weet u zeker dat u "{{name}}" wilt verwijderen?',
                     },
                     notification: {
                         success: {
@@ -2158,6 +2181,8 @@ const dutchTranslation: TranslationType = {
             },
         },
         tally: {
+            numericResultsReportsPending:
+                "De numerieke resultaten zijn compleet. De rapporten worden nog gegenereerd.",
             errorUploadingSignature: "Er was een fout bij het uploaden van de handtekening",
             downloadTransmissionPackage: "Transmissiepakket Downloaden",
             resultsPublication: {
@@ -2624,6 +2649,14 @@ const dutchTranslation: TranslationType = {
                     "Het totaal aantal ongeldige stemmen ({{totalInvalid}}) moet gelijk zijn aan impliciet ongeldige stemmen ({{implicitInvalid}}) plus expliciet ongeldige stemmen ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Het totaal aantal stemmen ({{totalVotes}}) moet gelijk zijn aan het totaal aantal geldige stemmen ({{totalValidVotes}}) plus het totaal aantal ongeldige stemmen ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Dit aantal ({{count}}) is groter dan een telling kan bevatten ({{limit}})",
+                candidateVotesOutOfRange:
+                    "De stemmen op kandidaten tellen op tot {{count}}, meer dan een telling kan bevatten ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Impliciet plus expliciet ongeldige stemmen tellen op tot {{count}}, meer dan een telling kan bevatten ({{limit}})",
+                totalVotesOutOfRange:
+                    "Het totaal aantal geldige plus ongeldige stemmen telt op tot {{count}}, meer dan een telling kan bevatten ({{limit}})",
                 unknownCountingAlgorithm:
                     "Het telalgoritme van deze stemming ({{countingAlgorithm}}) wordt niet herkend, waardoor het toegestane aantal kandidaatstemmen niet kan worden bepaald. Controleer de configuratie van de stemming.",
                 blankBallotsInconsistent:

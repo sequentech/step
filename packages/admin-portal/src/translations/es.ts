@@ -465,10 +465,12 @@ const spanishTranslation: TranslationType = {
             },
             edit: {
                 general: "General",
+                permissionLabel: "Etiqueta de permiso",
                 dates: "Fechas",
                 customUrls: "Prefixo de URLs personalizados",
                 votingPeriod: "Período de votación",
                 language: "Idiomas",
+                languageAndRegion: "Idioma y región",
                 allowed: "Canales de Voto Permitidos",
                 materials: "Materiales de Soporte",
                 ballotDesign: "Diseño de la Papeleta",
@@ -577,6 +579,19 @@ const spanishTranslation: TranslationType = {
                 materialTitle: "Titulo",
                 materialSubTitle: "Subtitulo",
                 logoUrl: "URL del logotipo",
+                faviconUrl: "URL del icono de la pestaña del navegador",
+                pageTitle: "Título de la pestaña del navegador",
+                faviconUrlInvalid:
+                    "Usa una dirección http o https, o una ruta del portal de votación.",
+                platformBrandingPolicy: {
+                    policyLabel: "Marca de la plataforma",
+                    helperText:
+                        "Se aplica al portal de votación: el logotipo y el icono de pestaña de la plataforma cuando el evento no define los suyos, el pie «desarrollado por» y la etiqueta de versión. Los cambios llegan al portal de votación con la próxima publicación.",
+                    options: {
+                        show: "Mostrar",
+                        hide: "Ocultar",
+                    },
+                },
                 userVerification:
                     "Puede introducir una plantilla personalizada que se utilizará para verificar manualmente a los votantes",
                 redirectFinishUrl: "URL de redirección al finalizar",
@@ -704,6 +719,12 @@ const spanishTranslation: TranslationType = {
                         "browser-detect": "Detectar desde el navegador",
                         "force-default": "Forzar predeterminado",
                     },
+                },
+                numberFormatPolicy: {
+                    policyLabel: "Política de formato de números",
+                    helperText:
+                        "Se aplica a los números de los resultados, los paneles de control y los informes.",
+                    unknownPolicy: "Formato desconocido '{{policy}}', se muestra como {{sample}}",
                 },
             },
             error: {
@@ -1837,6 +1858,9 @@ const spanishTranslation: TranslationType = {
                         archive: "¿Está seguro de que desea archivar este elemento?",
                         unarchive: "¿Está seguro de que desea desarchivar este elemento?",
                         delete: "¿Está seguro de que desea eliminar este elemento?",
+                        archiveNamed: '¿Está seguro de que desea archivar "{{name}}"?',
+                        unarchiveNamed: '¿Está seguro de que desea desarchivar "{{name}}"?',
+                        deleteNamed: '¿Está seguro de que desea eliminar "{{name}}"?',
                     },
                     notification: {
                         success: {
@@ -2164,6 +2188,8 @@ const spanishTranslation: TranslationType = {
             },
         },
         tally: {
+            numericResultsReportsPending:
+                "Los resultados numéricos están completos. Los informes aún se están generando.",
             errorUploadingSignature: "Hubo un error al subir la firma",
             downloadTransmissionPackage: "Descargar paquete",
             resultsPublication: {
@@ -2631,6 +2657,14 @@ const spanishTranslation: TranslationType = {
                     "El total de votos inválidos ({{totalInvalid}}) debe ser igual a los votos inválidos implícitos ({{implicitInvalid}}) más los votos inválidos explícitos ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "El total de votos ({{totalVotes}}) debe ser igual al total de votos válidos ({{totalValidVotes}}) más el total de votos inválidos ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Este recuento ({{count}}) es mayor de lo que admite un escrutinio ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Los votos de los candidatos suman {{count}}, más de lo que admite un escrutinio ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Los votos inválidos implícitos más los explícitos suman {{count}}, más de lo que admite un escrutinio ({{limit}})",
+                totalVotesOutOfRange:
+                    "El total de votos válidos más el total de votos inválidos suma {{count}}, más de lo que admite un escrutinio ({{limit}})",
                 unknownCountingAlgorithm:
                     "El algoritmo de recuento de esta pregunta ({{countingAlgorithm}}) no se reconoce, por lo que no se puede determinar el número permitido de votos de candidatos. Revise la configuración de la pregunta.",
                 blankBallotsInconsistent:

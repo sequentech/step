@@ -9,13 +9,16 @@ use handlebars::{
     RenderErrorReason, Renderable, ScopedJson,
 };
 use handlebars_chrono::HandlebarsChronoDateTime;
-use num_format::{Locale, ToFormattedString};
 use serde_json::{json, to_string, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 use tracing::{info, instrument, warn};
 
-fn get_registry<'reg>() -> Handlebars<'reg> {
+use crate::types::number_format::{
+    NumberFormatPolicy, NUMBER_FORMAT_POLICY_VARIABLE,
+};
+
+fn get_registry<'reg>(policy: NumberFormatPolicy) -> Handlebars<'reg> {
     let mut reg = Handlebars::new();
     reg.set_strict_mode(false);
     reg.register_helper(
@@ -24,19 +27,43 @@ fn get_registry<'reg>() -> Handlebars<'reg> {
     );
     reg.register_helper(
         "format_u64",
-        helper_wrapper_or(Box::new(format_u64), String::from("-")),
+        helper_wrapper_or(Box::new(FormatU64(policy)), String::from("-")),
     );
     reg.register_helper(
         "format_percentage",
-        helper_wrapper_or(Box::new(format_percentage), String::from("-")),
+        helper_wrapper_or(
+            Box::new(FormatDecimal {
+                name: "format_percentage",
+                policy,
+                decimals: 2,
+                from_fraction: false,
+            }),
+            String::from("-"),
+        ),
     );
     reg.register_helper(
         "format_percentage_one",
-        helper_wrapper_or(Box::new(format_percentage_one), String::from("-")),
+        helper_wrapper_or(
+            Box::new(FormatDecimal {
+                name: "format_percentage_one",
+                policy,
+                decimals: 1,
+                from_fraction: false,
+            }),
+            String::from("-"),
+        ),
     );
     reg.register_helper(
         "format_dec_percentage",
-        helper_wrapper_or(Box::new(format_dec_percentage), String::from("-")),
+        helper_wrapper_or(
+            Box::new(FormatDecimal {
+                name: "format_dec_percentage",
+                policy,
+                decimals: 2,
+                from_fraction: true,
+            }),
+            String::from("-"),
+        ),
     );
     reg.register_helper(
         "format_date",
@@ -90,7 +117,28 @@ fn get_registry<'reg>() -> Handlebars<'reg> {
     reg.register_helper("next", Box::new(next));
     reg.register_helper("eq", Box::new(eq));
     reg.register_helper("is_some", Box::new(is_some));
+    reg.register_helper("concat", Box::new(concat));
+    reg.register_helper("format_pattern", Box::new(format_pattern));
+    reg.register_helper("upper", Box::new(upper));
     reg
+}
+
+/// The number format `variables_map` asks for under
+/// [`NUMBER_FORMAT_POLICY_VARIABLE`], or the default when it names none.
+fn number_format_policy(
+    variables_map: &Map<String, Value>,
+) -> NumberFormatPolicy {
+    match variables_map.get(NUMBER_FORMAT_POLICY_VARIABLE) {
+        None | Some(Value::Null) => NumberFormatPolicy::default(),
+        Some(value) => {
+            serde_json::from_value(value.clone()).unwrap_or_else(|_| {
+                warn!(
+                    "Unknown number format policy {value}, using the default"
+                );
+                NumberFormatPolicy::default()
+            })
+        }
+    }
 }
 
 #[instrument(skip_all, err)]
@@ -98,7 +146,7 @@ pub fn render_template_text(
     template: &str,
     variables_map: Map<String, Value>,
 ) -> Result<String, RenderError> {
-    let reg = get_registry();
+    let reg = get_registry(number_format_policy(&variables_map));
 
     // render handlebars template
     reg.render_template(template, &json!(variables_map))
@@ -110,7 +158,7 @@ pub fn render_template(
     template_map: HashMap<String, String>,
     variables_map: Map<String, Value>,
 ) -> Result<String, RenderError> {
-    let mut reg = get_registry();
+    let mut reg = get_registry(number_format_policy(&variables_map));
 
     for (name, file) in template_map {
         reg.register_template_string(&name, &file)?;
@@ -119,6 +167,84 @@ pub fn render_template(
     // render handlebars template
     reg.render(template_name, &json!(variables_map))
 }
+
+/// Fills each `placeholder` in `pattern` with the next character of `value`
+/// and copies every other pattern character as is. Returns `None` unless
+/// `value` has exactly one character per placeholder.
+pub fn fill_pattern(
+    mut value: impl Iterator<Item = char>,
+    pattern: &str,
+    placeholder: char,
+) -> Option<String> {
+    let mut formatted = String::with_capacity(pattern.len());
+    for token in pattern.chars() {
+        if token == placeholder {
+            formatted.push(value.next()?);
+        } else {
+            formatted.push(token);
+        }
+    }
+    value.next().is_none().then_some(formatted)
+}
+
+/// The trimmed text of a scalar template value, or `None` when the value is
+/// missing, null, blank or not a scalar.
+fn template_text(value: &Value) -> Option<String> {
+    let text = match value {
+        Value::String(text) => text.trim().to_string(),
+        Value::Number(number) => number.to_string(),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Null | Value::Array(_) | Value::Object(_) => return None,
+    };
+    (!text.is_empty()).then_some(text)
+}
+
+fn collect_template_text(value: &Value, parts: &mut Vec<String>) {
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .for_each(|item| collect_template_text(item, parts)),
+        _ => parts.extend(template_text(value)),
+    }
+}
+
+// Typed parameters would make these helpers fail on a missing value, so they
+// read their raw arguments and never return an error.
+handlebars_helper!(concat: |*args, **kwargs| {
+    let separator = kwargs
+        .get("sep")
+        .and_then(|separator| separator.as_str())
+        .unwrap_or(" ");
+    let mut parts = Vec::new();
+    for value in args {
+        collect_template_text(value, &mut parts);
+    }
+    parts.join(separator).trim().to_string()
+});
+
+handlebars_helper!(format_pattern: |*args| {
+    let value = args
+        .first()
+        .and_then(|value| template_text(value))
+        .unwrap_or_default();
+    let pattern = args
+        .get(1)
+        .and_then(|pattern| pattern.as_str())
+        .unwrap_or_default();
+    fill_pattern(
+        value.chars().filter(|character| !character.is_whitespace()),
+        pattern,
+        '#',
+    )
+    .unwrap_or(value)
+});
+
+handlebars_helper!(upper: |*args| {
+    args.first()
+        .and_then(|value| template_text(value))
+        .unwrap_or_default()
+        .to_uppercase()
+});
 
 pub fn helper_wrapper_or<'a>(
     func: Box<dyn HelperDef + Send + Sync + 'a>,
@@ -329,23 +455,80 @@ fn parse_u64_value(value: &JsonValue) -> Result<u64, RenderError> {
     }
 }
 
-pub fn format_u64(
-    helper: &Helper,
-    _: &Handlebars,
-    _: &Context,
-    _: &mut RenderContext,
-    out: &mut dyn Output,
-) -> HelperResult {
-    let unformatted_val = helper
-        .param(0)
-        .ok_or(RenderErrorReason::ParamNotFoundForIndex("format_u64", 0))?
-        .value();
-    let unformatted_number: u64 = parse_u64_value(unformatted_val)?;
+/// `{{format_u64 value}}`: an integer grouped in thousands. A negative one,
+/// such as a change in votes between rounds, keeps its sign.
+struct FormatU64(NumberFormatPolicy);
 
-    let formatted_number = unformatted_number.to_formatted_string(&Locale::en);
-    out.write(&formatted_number)?;
+impl HelperDef for FormatU64 {
+    fn call<'reg: 'rc, 'rc>(
+        &self,
+        helper: &Helper<'rc>,
+        _: &'reg Handlebars<'reg>,
+        _: &'rc Context,
+        _: &mut RenderContext<'reg, 'rc>,
+        out: &mut dyn Output,
+    ) -> HelperResult {
+        let value = helper
+            .param(0)
+            .ok_or(RenderErrorReason::ParamNotFoundForIndex("format_u64", 0))?
+            .value();
+        let formatted = match parse_u64_value(value) {
+            Ok(unsigned) => self.0.format_integer(unsigned),
+            Err(error) => self
+                .0
+                .format_integer(parse_i64_value(value).map_err(|_| error)?),
+        };
+        out.write(&formatted)?;
+        Ok(())
+    }
+}
 
-    Ok(())
+fn parse_i64_value(value: &JsonValue) -> Result<i64, RenderError> {
+    match value {
+        JsonValue::Number(n) => n.as_i64().ok_or_else(|| {
+            RenderError::new(format!(
+                "Expected i64 but got invalid number: {n}"
+            ))
+        }),
+        JsonValue::String(s) => s.parse::<i64>().map_err(|_| {
+            RenderError::new(format!("Failed to parse '{}' as i64", s))
+        }),
+        _ => Err(RenderError::new(
+            "Expected i64 or a string representing an i64",
+        )),
+    }
+}
+
+/// `{{name value}}`: a percentage with `decimals` places. With
+/// `from_fraction`, `value` is a fraction of one and is written as a
+/// percentage between 0 and 100.
+struct FormatDecimal {
+    name: &'static str,
+    policy: NumberFormatPolicy,
+    decimals: usize,
+    from_fraction: bool,
+}
+
+impl HelperDef for FormatDecimal {
+    fn call<'reg: 'rc, 'rc>(
+        &self,
+        helper: &Helper<'rc>,
+        _: &'reg Handlebars<'reg>,
+        _: &'rc Context,
+        _: &mut RenderContext<'reg, 'rc>,
+        out: &mut dyn Output,
+    ) -> HelperResult {
+        let value = helper
+            .param(0)
+            .ok_or(RenderErrorReason::ParamNotFoundForIndex(self.name, 0))?
+            .value();
+        let mut value = parse_f64_value(value)?;
+        if self.from_fraction {
+            value = (value * 100.0).clamp(0.0, 100.0);
+        }
+        out.write(&self.policy.format_decimal(value, self.decimals))?;
+        Ok(())
+    }
 }
 
 fn parse_f64_value(value: &JsonValue) -> Result<f64, RenderError> {
@@ -557,77 +740,6 @@ impl HelperDef for parse_i64 {
 
         Ok(ScopedJson::Derived(json!(num_i64)))
     }
-}
-
-pub fn format_dec_percentage(
-    helper: &Helper,
-    _: &Handlebars,
-    _: &Context,
-    _: &mut RenderContext,
-    out: &mut dyn Output,
-) -> HelperResult {
-    let val_json = helper
-        .param(0)
-        .ok_or(RenderErrorReason::ParamNotFoundForIndex(
-            "format_dec_percentage",
-            0,
-        ))?
-        .value();
-
-    let val = parse_f64_value(val_json)?;
-
-    let val = (val * 100.0).clamp(0.00, 100.00);
-
-    let formatted_number = format!("{:.2}", val);
-
-    out.write(&formatted_number)?;
-
-    Ok(())
-}
-
-pub fn format_percentage(
-    helper: &Helper,
-    _: &Handlebars,
-    _: &Context,
-    _: &mut RenderContext,
-    out: &mut dyn Output,
-) -> HelperResult {
-    let val_json = helper
-        .param(0)
-        .ok_or(RenderErrorReason::ParamNotFoundForIndex(
-            "format_percentage",
-            0,
-        ))?
-        .value();
-
-    let val = parse_f64_value(val_json)?;
-
-    let formatted_number = format!("{:.2}", val);
-
-    out.write(&formatted_number)?;
-
-    Ok(())
-}
-
-pub fn format_percentage_one(
-    helper: &Helper,
-    _: &Handlebars,
-    _: &Context,
-    _: &mut RenderContext,
-    out: &mut dyn Output,
-) -> HelperResult {
-    let val_json = helper
-        .param(0)
-        .ok_or(RenderErrorReason::ParamNotFoundForIndex(
-            "format_percentage_one",
-            0,
-        ))?
-        .value();
-
-    let val = parse_f64_value(val_json)?;
-    out.write(&format!("{val:.1}"))?;
-
-    Ok(())
 }
 
 pub fn format_date(
@@ -856,8 +968,96 @@ impl HelperDef for is_some {
 
 #[cfg(test)]
 mod tests {
-    use super::render_template_text;
+    use super::{fill_pattern, render_template_text};
+    use crate::types::number_format::NUMBER_FORMAT_POLICY_VARIABLE;
     use serde_json::{json, Map};
+
+    const FIGURES: &str = "{{format_u64 votes}} {{format_percentage share}} \
+        {{format_percentage_one share}} {{format_dec_percentage fraction}}\
+        {{#each rows}} {{format_u64 this}}{{/each}}";
+
+    fn figures(policy: Option<serde_json::Value>) -> String {
+        let mut variables = Map::new();
+        variables.insert("votes".to_string(), json!(8_589_934_591u64));
+        variables.insert("share".to_string(), json!(1234.5678));
+        variables.insert("fraction".to_string(), json!(0.123456));
+        variables.insert("rows".to_string(), json!([1_000, 12_000_000]));
+        if let Some(policy) = policy {
+            variables.insert(NUMBER_FORMAT_POLICY_VARIABLE.to_string(), policy);
+        }
+        render_template_text(FIGURES, variables).expect("template renders")
+    }
+
+    #[test]
+    fn number_helpers_keep_comma_grouping_without_a_policy() {
+        assert_eq!(
+            figures(None),
+            "8,589,934,591 1,234.57 1,234.6 12.35 1,000 12,000,000"
+        );
+    }
+
+    #[test]
+    fn number_helpers_follow_the_number_format_policy() {
+        assert_eq!(
+            figures(Some(json!("period-comma"))),
+            "8.589.934.591 1.234,57 1.234,6 12,35 1.000 12.000.000"
+        );
+        assert_eq!(
+            figures(Some(json!("apostrophe-period"))),
+            "8\u{2019}589\u{2019}934\u{2019}591 1\u{2019}234.57 1\u{2019}234.6 \
+             12.35 1\u{2019}000 12\u{2019}000\u{2019}000"
+        );
+    }
+
+    #[test]
+    fn divide_shows_hundredths_of_a_weighted_total() {
+        let shown = |votes: u64| {
+            let mut variables = Map::new();
+            variables.insert("votes".to_string(), json!(votes));
+            render_template_text("{{divide votes 100}}", variables)
+                .expect("template renders")
+        };
+        assert_eq!(shown(2_550), "25.5");
+        assert_eq!(shown(1_099_999_900), "10999999.0");
+        assert_eq!(shown(1_200_000_000), "12000000.0");
+        assert_eq!(shown(858_993_459_100), "8589934591.0");
+        assert_eq!(shown(9_007_199_254_740_993), "90071992547409.92");
+    }
+
+    #[test]
+    fn an_unknown_number_format_policy_renders_with_the_default() {
+        assert_eq!(figures(Some(json!("unknown"))), figures(None));
+        assert_eq!(figures(Some(json!(null))), figures(None));
+    }
+
+    fn signed_counts(policy: Option<serde_json::Value>) -> String {
+        let mut variables = Map::new();
+        variables.insert("gained".to_string(), json!(1_234_567));
+        variables.insert("lost".to_string(), json!(-1_234_567));
+        variables.insert("written".to_string(), json!("-1234"));
+        variables.insert("lowest".to_string(), json!(i64::MIN));
+        if let Some(policy) = policy {
+            variables.insert(NUMBER_FORMAT_POLICY_VARIABLE.to_string(), policy);
+        }
+        render_template_text(
+            "{{format_u64 gained}} {{format_u64 lost}} {{format_u64 written}} \
+             {{format_u64 lowest}} {{format_u64 missing}}",
+            variables,
+        )
+        .expect("template renders")
+    }
+
+    #[test]
+    fn format_u64_keeps_the_sign_of_a_negative_integer() {
+        assert_eq!(
+            signed_counts(None),
+            "1,234,567 -1,234,567 -1,234 -9,223,372,036,854,775,808 -"
+        );
+        assert_eq!(
+            signed_counts(Some(json!("period-comma"))),
+            "1.234.567 -1.234.567 -1.234 -9.223.372.036.854.775.808 -"
+        );
+    }
 
     #[test]
     fn url_encode_keeps_dynamic_data_in_one_query_value() {
@@ -885,5 +1085,191 @@ mod tests {
         assert!(
             render_template_text("{{url_encode value}}", variables).is_err()
         );
+    }
+
+    fn render(template: &str, variables: serde_json::Value) -> String {
+        let serde_json::Value::Object(variables) = variables else {
+            panic!("variables must be a JSON object");
+        };
+        render_template_text(template, variables)
+            .expect("template should render")
+    }
+
+    #[test]
+    fn concat_joins_present_values_with_a_space() {
+        assert_eq!(
+            render(
+                "{{concat first middle last}}",
+                json!({"first": "Jane", "middle": "Q", "last": "Doe"}),
+            ),
+            "Jane Q Doe"
+        );
+    }
+
+    #[test]
+    fn concat_skips_missing_null_empty_and_blank_values() {
+        assert_eq!(
+            render(
+                "[{{concat first missing nothing empty blank last}}]",
+                json!({
+                    "first": "Jane",
+                    "nothing": null,
+                    "empty": "",
+                    "blank": "   ",
+                    "last": "Doe",
+                }),
+            ),
+            "[Jane Doe]"
+        );
+    }
+
+    #[test]
+    fn concat_trims_each_value() {
+        assert_eq!(
+            render(
+                "[{{concat first last sep=\",\"}}]",
+                json!({"first": "  Jane ", "last": "\tDoe\n"}),
+            ),
+            "[Jane,Doe]"
+        );
+    }
+
+    #[test]
+    fn concat_uses_a_custom_separator_only_between_present_values() {
+        assert_eq!(
+            render(
+                "[{{concat unit missing city province sep=\", \"}}]",
+                json!({"unit": "", "city": "Denbigh", "province": "ON"}),
+            ),
+            "[Denbigh, ON]"
+        );
+    }
+
+    #[test]
+    fn concat_flattens_arrays_and_skips_their_empty_items() {
+        assert_eq!(
+            render(
+                "{{concat user.attributes.names last}}",
+                json!({
+                    "user": {"attributes": {"names": ["Jane", "", null, " Q "]}},
+                    "last": "Doe",
+                }),
+            ),
+            "Jane Q Doe"
+        );
+    }
+
+    #[test]
+    fn concat_renders_numbers_and_literals() {
+        assert_eq!(
+            render("{{concat number \"Main St\" 7}}", json!({"number": 1234}),),
+            "1234 Main St 7"
+        );
+    }
+
+    #[test]
+    fn concat_renders_nothing_when_every_value_is_missing() {
+        assert_eq!(
+            render(
+                "[{{concat missing nothing blank sep=\", \"}}]",
+                json!({"nothing": null, "blank": " "}),
+            ),
+            "[]"
+        );
+        assert_eq!(render("[{{concat}}]", json!({})), "[]");
+    }
+
+    #[test]
+    fn format_pattern_fills_each_placeholder_with_the_next_character() {
+        assert_eq!(
+            render(
+                "{{format_pattern code \"### ###\"}}",
+                json!({"code": "K0H1L0"}),
+            ),
+            "K0H 1L0"
+        );
+    }
+
+    #[test]
+    fn format_pattern_ignores_spaces_in_the_value() {
+        assert_eq!(
+            render(
+                "{{format_pattern code \"### ###\"}}",
+                json!({"code": " K0H 1L0 "}),
+            ),
+            "K0H 1L0"
+        );
+    }
+
+    #[test]
+    fn format_pattern_returns_the_trimmed_value_when_counts_differ() {
+        assert_eq!(
+            render(
+                "[{{format_pattern code \"### ###\"}}]",
+                json!({"code": " 90210 "}),
+            ),
+            "[90210]"
+        );
+        assert_eq!(
+            render(
+                "[{{format_pattern code \"### ###\"}}]",
+                json!({"code": "K0H1L0X"}),
+            ),
+            "[K0H1L0X]"
+        );
+    }
+
+    #[test]
+    fn format_pattern_renders_nothing_for_missing_values() {
+        assert_eq!(
+            render(
+                "[{{format_pattern missing \"### ###\"}}{{format_pattern nothing \"### ###\"}}]",
+                json!({"nothing": null}),
+            ),
+            "[]"
+        );
+    }
+
+    #[test]
+    fn upper_uppercases_values_and_renders_nothing_for_missing_ones() {
+        assert_eq!(
+            render(
+                "[{{upper country}}][{{upper missing}}]",
+                json!({"country": "Ca"}),
+            ),
+            "[CA][]"
+        );
+    }
+
+    #[test]
+    fn helpers_compose_as_subexpressions() {
+        let template = "{{concat user.corr_city user.corr_province (format_pattern user.corr_postal_code \"### ###\") (upper user.corr_country_name)}}";
+
+        assert_eq!(
+            render(
+                template,
+                json!({"user": {
+                    "corr_city": "Denbigh",
+                    "corr_province": "ON",
+                    "corr_postal_code": "K0H1L0",
+                    "corr_country_name": "Ca",
+                }}),
+            ),
+            "Denbigh ON K0H 1L0 CA"
+        );
+        assert_eq!(
+            render(template, json!({"user": {"corr_city": "Denbigh"}})),
+            "Denbigh"
+        );
+    }
+
+    #[test]
+    fn fill_pattern_treats_other_pattern_characters_as_literals() {
+        assert_eq!(
+            fill_pattern("12345678".chars(), "dddd-dddd", 'd'),
+            Some("1234-5678".to_string())
+        );
+        assert_eq!(fill_pattern("123".chars(), "dddd", 'd'), None);
+        assert_eq!(fill_pattern("12345".chars(), "dddd", 'd'), None);
     }
 }

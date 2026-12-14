@@ -461,10 +461,12 @@ const englishTranslation = {
             },
             edit: {
                 general: "General",
+                permissionLabel: "Permission Label",
                 dates: "Dates",
                 customUrls: "Custom URLs Prefix",
                 votingPeriod: "Voting Period",
                 language: "Language",
+                languageAndRegion: "Language & Region",
                 allowed: "Voting Channels Allowed",
                 materials: "Support Materials",
                 ballotDesign: "Ballot Design",
@@ -567,6 +569,18 @@ const englishTranslation = {
                 materialTitle: "Title",
                 materialSubTitle: "Subtitle",
                 logoUrl: "Logo URL",
+                faviconUrl: "Browser tab icon URL",
+                pageTitle: "Browser tab title",
+                faviconUrlInvalid: "Use an http or https address, or a path on the voting portal.",
+                platformBrandingPolicy: {
+                    policyLabel: "Platform branding",
+                    helperText:
+                        "Applies to the voting portal: the platform's logo and tab icon where the event sets none, the “powered by” footer and the version label. Changes reach the voting portal with the next publication.",
+                    options: {
+                        show: "Show",
+                        hide: "Hide",
+                    },
+                },
                 userVerification:
                     "You can introduce a custom template that will be used to manually verify the voters",
                 redirectFinishUrl: "Redirect Finish URL",
@@ -694,6 +708,11 @@ const englishTranslation = {
                         "browser-detect": "Browser Detect",
                         "force-default": "Force Default",
                     },
+                },
+                numberFormatPolicy: {
+                    policyLabel: "Number Format Policy",
+                    helperText: "Applies to the numbers shown in results, dashboards and reports.",
+                    unknownPolicy: "Unknown format '{{policy}}', shown as {{sample}}",
                 },
             },
             error: {
@@ -1810,6 +1829,9 @@ const englishTranslation = {
                         archive: "Are you sure to archive this item?",
                         unarchive: "Are you sure to unarchive this item?",
                         delete: "Are you sure to delete this item?",
+                        archiveNamed: 'Are you sure you want to archive "{{name}}"?',
+                        unarchiveNamed: 'Are you sure you want to unarchive "{{name}}"?',
+                        deleteNamed: 'Are you sure you want to delete "{{name}}"?',
                     },
                     notification: {
                         success: {
@@ -2136,6 +2158,8 @@ const englishTranslation = {
             },
         },
         tally: {
+            numericResultsReportsPending:
+                "Numeric results are complete. Reports are still being generated.",
             errorUploadingSignature: "There was an error uploading signature",
             downloadTransmissionPackage: "Download Transmission Package",
             resultsPublication: {
@@ -2598,6 +2622,14 @@ const englishTranslation = {
                     "Total invalid votes ({{totalInvalid}}) must equal implicit invalid votes ({{implicitInvalid}}) plus explicit invalid votes ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Total votes ({{totalVotes}}) must equal total valid votes ({{totalValidVotes}}) plus total invalid votes ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "This count ({{count}}) is larger than a tally can hold ({{limit}})",
+                candidateVotesOutOfRange:
+                    "The candidate votes add up to {{count}}, more than a tally can hold ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Implicit plus explicit invalid votes add up to {{count}}, more than a tally can hold ({{limit}})",
+                totalVotesOutOfRange:
+                    "Total valid votes plus total invalid votes add up to {{count}}, more than a tally can hold ({{limit}})",
                 unknownCountingAlgorithm:
                     "This contest's counting algorithm ({{countingAlgorithm}}) is not recognised, so the allowed number of candidate votes cannot be determined. Check the contest configuration.",
                 blankBallotsInconsistent:

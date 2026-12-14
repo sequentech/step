@@ -20,6 +20,7 @@ export * from "./services/WasmContext"
 export {
     stringToHtml,
     stringToText,
+    escapeHtml,
     escapeTranslationValues,
     translateHtml,
 } from "./services/stringToHtml"
@@ -45,11 +46,15 @@ export type {BallotErrorOptions} from "./services/ballotErrorMessages"
 export * from "./services/votingPortalDateTime"
 export * from "./types/ElectionEventPresentation"
 export * from "./services/percentFormatter"
+export * from "./services/numberFormat"
+export * from "./services/NumberFormatContext"
 export * from "./services/cssClassNameFormatter"
 export * from "./services/wasm"
 export * from "./services/presentationOrder"
 export * from "./services/translationScopes"
 export * from "./services/sanitizeFilename"
+export * from "./services/sanitizePresentationCss"
+export * from "./services/pageBranding"
 export * from "./types/AreaPresentation"
 export * from "./services/candidatePresentation"
 export * from "./services/categoryService"

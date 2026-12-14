@@ -8,11 +8,12 @@ use crate::postgres::election_event::{
 };
 use crate::postgres::tally_results_publication::{
     get_active_publication_for_route, get_publication_by_id, insert_publishing_publication,
-    list_active_public_publications, list_superseded_publications, mark_publication_failed,
-    mark_publication_published, mark_publication_superseded, revoke_publication,
-    set_publication_finalization_error, validate_new_publication_source,
+    list_active_public_publications, list_superseded_publications, lock_publication_for_publishing,
+    mark_publication_failed, mark_publication_published, mark_publication_superseded,
+    revoke_publication, set_publication_finalization_error, validate_new_publication_source,
     NewTallyResultsPublication, TallyResultsPublication,
 };
+use crate::postgres::tally_session::lock_tally_session_for_update;
 use crate::postgres::tally_session_execution::get_tally_session_execution_documents;
 use crate::services::celery_app::get_celery_app;
 use crate::services::database::get_hasura_pool;
@@ -21,6 +22,7 @@ use crate::services::documents::{
     upload_and_return_public_event_document,
 };
 use crate::services::election_event_board::get_election_event_board;
+use crate::services::election_event_presentation::change_presentation;
 use crate::services::electoral_log::ElectoralLog;
 use crate::services::tasks_execution::post;
 use crate::types::results_publication::{
@@ -49,15 +51,20 @@ use sequent_core::ballot::{
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::services::keycloak::get_event_realm;
 use sequent_core::services::s3;
-use sequent_core::sqlite::election_event::replace_election_event_translation_overrides_sqlite;
+use sequent_core::sqlite::election_event::{
+    replace_election_event_number_format_policy_sqlite,
+    replace_election_event_translation_overrides_sqlite,
+};
 use sequent_core::temp_path::{generate_temp_file, get_file_size};
 use sequent_core::types::permissions::Permissions;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 use thiserror::Error;
+use tracing::error;
 
 const RESULTS_PORTAL_CLIENT_ID: &str = "results-portal";
 const LEGACY_RESULTS_PORTAL_CLIENT_ID: &str = "voting-portal";
@@ -220,22 +227,19 @@ pub async fn configure_results_website_policy(
     let election_event = get_election_event_by_id(tx, tenant_id, &input.election_event_id)
         .await
         .map_err(|err| ResultsPublicationServiceError::BadRequest(err.to_string()))?;
-    let mut presentation = election_event
-        .get_presentation()
-        .map_err(|err| ResultsPublicationServiceError::BadRequest(err.to_string()))?
-        .unwrap_or_default();
-    presentation.results_website = Some(
-        serde_json::to_string(&input.policy())
-            .context("Failed to serialize results website policy")?,
-    );
-    update_election_event_presentation(
-        tx,
-        tenant_id,
-        &input.election_event_id,
-        serde_json::to_value(presentation)
-            .context("Failed to serialize election event presentation")?,
+    let presentation = change_presentation(
+        election_event.presentation.unwrap_or_default(),
+        ElectionEventPresentation {
+            results_website: Some(
+                serde_json::to_string(&input.policy())
+                    .context("Failed to serialize results website policy")?,
+            ),
+            ..Default::default()
+        },
     )
-    .await?;
+    .map_err(|err| ResultsPublicationServiceError::BadRequest(err.to_string()))?;
+    update_election_event_presentation(tx, tenant_id, &input.election_event_id, presentation)
+        .await?;
     Ok(ConfigureResultsWebsitePolicyOutput {
         election_event_id: input.election_event_id.clone(),
         status: input.status,
@@ -1129,6 +1133,42 @@ async fn source_sqlite_file(
     get_document_as_temp_file(&publication.tenant_id, &document).await
 }
 
+/// The settings of an event's presentation that its published results take
+/// from the event as it is now.
+#[derive(Default, Deserialize)]
+struct CurrentPresentationSettings {
+    i18n: Option<Value>,
+    number_format_policy: Option<Value>,
+}
+
+/// The tally stored the event's presentation as it was then. Its translations
+/// and number format may have changed since, and the published results use
+/// the current ones, as the event stores them: a number format this version
+/// doesn't know still reaches a results website that knows it, and a setting
+/// this version can't read doesn't stop the publication.
+fn refresh_presentation_snapshot(
+    source_path: &Path,
+    election_event_id: &str,
+    current_presentation: Option<Value>,
+) -> Result<()> {
+    let current_settings: CurrentPresentationSettings = current_presentation
+        .map(serde_json::from_value)
+        .transpose()
+        .context("Failed to read the event's presentation")?
+        .unwrap_or_default();
+    let source_connection = Connection::open(source_path)?;
+    replace_election_event_translation_overrides_sqlite(
+        &source_connection,
+        election_event_id,
+        current_settings.i18n.as_ref(),
+    )?;
+    replace_election_event_number_format_policy_sqlite(
+        &source_connection,
+        election_event_id,
+        current_settings.number_format_policy.as_ref(),
+    )
+}
+
 fn publication_base_path(publication: &TallyResultsPublication) -> String {
     match publication.route_scope {
         ResultsRouteScope::Election => format!(
@@ -1432,6 +1472,10 @@ pub async fn publish_results_website_artifacts(
     election_event_id: &str,
     publication_id: &str,
 ) -> Result<()> {
+    // One attempt per publication at a time: a second worker waits here and
+    // then sees the stored status, so it never uploads to the same public
+    // paths or deletes artifacts another attempt published.
+    lock_publication_for_publishing(tx, tenant_id, election_event_id, publication_id).await?;
     let publication =
         get_publication_by_id(tx, tenant_id, election_event_id, publication_id).await?;
     match publication.publication_status {
@@ -1447,24 +1491,20 @@ pub async fn publish_results_website_artifacts(
         }
     }
     let selected_contests = selected_contest_ids(&publication)?;
+    // Cheap early refusal without the tally-session lock. The source is checked
+    // again under the lock right before activation.
+    validate_publication_source(tx, &publication, &selected_contests).await?;
     let source_sqlite = source_sqlite_file(tx, &publication).await?;
     let source_path: PathBuf = source_sqlite.path().to_path_buf();
     let current_presentation =
         get_election_event_by_id(tx, &publication.tenant_id, &publication.election_event_id)
             .await?
-            .get_presentation()?
-            .unwrap_or_default();
-    let current_translation_overrides = current_presentation
-        .i18n
-        .map(serde_json::to_value)
-        .transpose()?;
-    let source_connection = Connection::open(&source_path)?;
-    replace_election_event_translation_overrides_sqlite(
-        &source_connection,
+            .presentation;
+    refresh_presentation_snapshot(
+        &source_path,
         &publication.election_event_id,
-        current_translation_overrides.as_ref(),
+        current_presentation,
     )?;
-    drop(source_connection);
     let contests = query_manifest_contests(&source_path, &publication, &selected_contests)?;
     let custom_css = query_manifest_custom_css(&source_path, &publication)?;
     let language_config = query_manifest_language_config(&source_path, &publication)?;
@@ -1493,6 +1533,35 @@ pub async fn publish_results_website_artifacts(
         .await?
     };
 
+    // The artifacts are uploaded without the tally-session row lock, which
+    // recount creation and post-tally finalization also take. Lock only now,
+    // check the source is still final and current, and activate.
+    let activation = async {
+        lock_tally_session_for_update(
+            tx,
+            &publication.tenant_id,
+            &publication.election_event_id,
+            &publication.tally_session_id,
+        )
+        .await?;
+        validate_publication_source(tx, &publication, &selected_contests).await
+    }
+    .await;
+    if let Err(err) = activation {
+        let uploaded = TallyResultsPublication {
+            documents: documents.clone(),
+            ..publication.clone()
+        };
+        if let Err(cleanup_err) = delete_superseded_publication_artifacts(tx, &uploaded).await {
+            error!(
+                error = ?cleanup_err,
+                publication_id = publication.id,
+                "Failed to delete the artifacts of a publication whose source changed"
+            );
+        }
+        return Err(err);
+    }
+
     mark_publication_published(
         tx,
         &publication,
@@ -1501,6 +1570,34 @@ pub async fn publish_results_website_artifacts(
     )
     .await?;
     Ok(())
+}
+
+async fn validate_publication_source(
+    tx: &Transaction<'_>,
+    publication: &TallyResultsPublication,
+    selected_contests: &[String],
+) -> Result<()> {
+    validate_new_publication_source(
+        tx,
+        &publication.tenant_id,
+        &publication.election_event_id,
+        &publication.tally_session_id,
+        &publication.tally_session_execution_id,
+        &publication.results_event_id,
+        &publication.election_ids,
+        selected_contests,
+        publication.route_election_id.as_deref(),
+    )
+    .await
+    .with_context(|| {
+        format!(
+            "Invalid source for publication {}: tally session {}, execution {}, results event {}",
+            publication.id,
+            publication.tally_session_id,
+            publication.tally_session_execution_id,
+            publication.results_event_id
+        )
+    })
 }
 
 async fn upload_latest_public_manifest(publication: &TallyResultsPublication) -> Result<()> {
@@ -2176,6 +2273,7 @@ pub async fn refresh_results_publication_index_request(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sequent_core::types::number_format::NumberFormatPolicy;
 
     fn row_count(conn: &Connection, table: &str) -> Result<i64> {
         Ok(
@@ -2253,6 +2351,134 @@ mod tests {
             error_message: None,
             published_by_user_id: None,
         }
+    }
+
+    fn tally_snapshot_with_event_presentation(presentation: &str) -> Result<NamedTempFile> {
+        let source = generate_temp_file("results-publication-source", ".sqlite")?;
+        let conn = Connection::open(source.path())?;
+        conn.execute_batch("CREATE TABLE election_event (id TEXT, presentation TEXT);")?;
+        conn.execute(
+            "INSERT INTO election_event VALUES ('event-1', ?)",
+            [presentation],
+        )?;
+        Ok(source)
+    }
+
+    fn published_event_presentation(
+        publication: &TallyResultsPublication,
+        source: &NamedTempFile,
+    ) -> Result<Value> {
+        let target = copy_filtered_sqlite(
+            source.path(),
+            publication,
+            &publication.published_contest_ids,
+            None,
+        )?;
+        let presentation: String = Connection::open(target.path())?.query_row(
+            "SELECT presentation FROM election_event",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(serde_json::from_str(&presentation)?)
+    }
+
+    #[test]
+    fn published_results_use_the_events_current_number_format() -> Result<()> {
+        let publication = test_publication();
+        let source = tally_snapshot_with_event_presentation(
+            r#"{"css":"tally-css","i18n":{"en":{"resultsPortal:key":"tally"}}}"#,
+        )?;
+
+        refresh_presentation_snapshot(
+            source.path(),
+            &publication.election_event_id,
+            Some(json!({"number_format_policy": "period-comma"})),
+        )?;
+        let published = published_event_presentation(&publication, &source)?;
+
+        assert_eq!(
+            serde_json::from_value::<ElectionEventPresentation>(published.clone())?
+                .number_format_policy,
+            Some(NumberFormatPolicy::PeriodComma)
+        );
+        assert_eq!(
+            published,
+            json!({"css": "tally-css", "number_format_policy": "period-comma"})
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn published_results_drop_a_number_format_the_event_no_longer_sets() -> Result<()> {
+        let publication = test_publication();
+        for current_presentation in [
+            None,
+            Some(json!({})),
+            Some(json!({"number_format_policy": null})),
+        ] {
+            let source = tally_snapshot_with_event_presentation(
+                r#"{"css":"tally-css","number_format_policy":"space-comma"}"#,
+            )?;
+
+            refresh_presentation_snapshot(
+                source.path(),
+                &publication.election_event_id,
+                current_presentation,
+            )?;
+
+            assert_eq!(
+                published_event_presentation(&publication, &source)?,
+                json!({"css": "tally-css"})
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn published_results_keep_a_number_format_this_version_does_not_know() -> Result<()> {
+        let publication = test_publication();
+        let source = tally_snapshot_with_event_presentation(
+            r#"{"css":"tally-css","number_format_policy":"space-comma"}"#,
+        )?;
+
+        refresh_presentation_snapshot(
+            source.path(),
+            &publication.election_event_id,
+            Some(json!({"number_format_policy": "a-newer-format"})),
+        )?;
+
+        assert_eq!(
+            published_event_presentation(&publication, &source)?,
+            json!({"css": "tally-css", "number_format_policy": "a-newer-format"})
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn published_results_take_the_current_settings_of_a_presentation_this_version_cannot_read(
+    ) -> Result<()> {
+        let publication = test_publication();
+        let source = tally_snapshot_with_event_presentation(r#"{"css":"tally-css"}"#)?;
+
+        refresh_presentation_snapshot(
+            source.path(),
+            &publication.election_event_id,
+            Some(json!({
+                "locked_down": "a-newer-lockdown",
+                "i18n": {"en": {"resultsPortal:key": "current"}},
+                "number_format_policy": "period-comma",
+            })),
+        )?;
+
+        assert_eq!(
+            published_event_presentation(&publication, &source)?,
+            json!({
+                "css": "tally-css",
+                "i18n": {"en": {"resultsPortal:key": "current"}},
+                "number_format_policy": "period-comma",
+            })
+        );
+        Ok(())
     }
 
     #[test]
