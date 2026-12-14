@@ -559,6 +559,7 @@ jobs:
           ARTIFACT_URL: ${{ steps.native-upload.outputs.artifact-url }}
         run: |
           printf '### [Download the native Election Test Explorer](%s)\n\nExtract the artifact and open index.html.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
+          printf '\nOr open it from this checkout using a signed-in GitHub CLI, with no manual ZIP step:\n\n```sh\nnode packages/election-test-explorer/index.mjs actions %s\n```\n' "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify every planned native case actually completed
         if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
