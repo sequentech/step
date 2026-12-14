@@ -20,6 +20,9 @@ const STEPS: [&str; 6] = [
 
 fn document(tag: &str) -> Result<Value> {
     let mut doc = fixture::document(tag)?;
+    // The fixture otherwise renders a structured PIN field, not the standard
+    // synthetic account/password form used by the original PC-08.
+    doc["keycloak_event_realm"]["attributes"]["credential-input-policy"] = "standard".into();
     let election = &mut doc["elections"][0]["presentation"];
     election["cast_vote_confirm"] = true.into();
     election["audit_button_cfg"] = "show-in-help".into();
@@ -171,8 +174,7 @@ fn manifest(out: &Path, completed: usize, state: &str) -> Result<()> {
     let mut data = json!({"schemaVersion":1, "caseId":"pc08-native-browser",
         "title":"PC-08: City council ballot, audit and confirmation (native)", "status":state, "steps":steps});
     if state == "passed" {
-        data["artifacts"] =
-            json!([{"label":"Actual unmarked ballot", "path":"pc08-native-ballot.png", "kind":"png"}]);
+        data["artifacts"] = json!([{"label":"Actual unmarked ballot", "path":"pc08-native-ballot.png", "kind":"png"}]);
     }
     let mut file = tempfile::NamedTempFile::new_in(out)?;
     file.write_all(&serde_json::to_vec(&data)?)?;
@@ -280,6 +282,22 @@ pub fn run(out: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixture_preserves_the_standard_synthetic_login_and_review_policy() {
+        let doc = document("000000000000").unwrap();
+        assert_eq!(
+            doc["keycloak_event_realm"]["attributes"]["credential-input-policy"],
+            "standard"
+        );
+        assert_eq!(
+            doc["contests"][0]["presentation"]["under_vote_policy"],
+            "warn-and-confirm-in-review"
+        );
+        assert_eq!(doc["contests"][0]["min_votes"], 0);
+        assert_eq!(doc["contests"][0]["max_votes"], 2);
+        assert_eq!(doc["contests"][0]["winning_candidates_num"], 1);
+    }
 
     #[test]
     fn challenge_checks_selection_identity_rank_alert_and_receipt_reference() {

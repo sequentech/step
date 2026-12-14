@@ -54,6 +54,9 @@ async function journey(path) {
         const identityUrl = new URL(page.url());
         assert.equal(identityUrl.origin, issuer);
         assert(identityUrl.pathname.startsWith(realmPath));
+        const action = new URL(await loc("#kc-form-login").getAttribute("action"), identityUrl);
+        assert.equal(action.origin, issuer);
+        assert.equal(action.pathname, realmPath + "login-actions/authenticate");
         await loc('input[name="username"]').fill(user);
         await loc('input[name="password"]').fill(user);
         await login.click();
