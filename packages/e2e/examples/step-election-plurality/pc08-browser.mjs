@@ -153,4 +153,3 @@ journey(process.argv[2]).catch(() => {
     process.stderr.write(checkpoint + "\n");
     process.exitCode = 1;
 });
-
