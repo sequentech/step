@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Native election stories, run only inside the bootstrapped disposable Compose driver.
+mod contracts;
 mod downloads;
 mod fixture;
 mod pc08;
@@ -321,7 +322,7 @@ impl Driver {
         let election = one(&rows["elections"])?;
         ensure!(
             election["external_id"] == doc["elections"][0]["external_id"]
-                && election["voting_channels"] == fixture::channels(),
+                && election["voting_channels"] == doc["elections"][0]["voting_channels"],
             "Imported election differs"
         );
         self.election = text(&election["id"])?.to_owned();
@@ -660,6 +661,10 @@ fn main() -> Result<()> {
     if first.as_deref() == Some("--pc08-browser") {
         ensure!(replay.is_none(), "PC-08 runs the entire browser journey");
         return pc08::run(&Path::new(OUT).join("pc08-native-browser"));
+    }
+    if first.as_deref() == Some("--event-contracts") {
+        ensure!(replay.is_none(), "Event contracts run to completion");
+        return contracts::run(Path::new(OUT));
     }
     if first.as_deref() == Some("--revote-contract") {
         ensure!(

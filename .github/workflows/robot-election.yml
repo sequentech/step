@@ -492,6 +492,14 @@ jobs:
           STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/revote
         run: scripts/e2e/run.sh --suite rust-revote-contract --skip-images --skip-build
 
+      - name: Compare stored and published event and candidate settings
+        id: native-contracts
+        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
+        env:
+          STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-native-contracts
+          STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/event-contracts
+        run: scripts/e2e/run.sh --suite rust-event-contracts --skip-images --skip-build
+
       - name: Check Town Hall and Council voting-screen rules without services
         id: native-ballot-screen
         if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
@@ -552,13 +560,14 @@ jobs:
         if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
         env:
           PLURALITY_OUTCOME: ${{ steps.native-plurality.outcome }}
+          CONTRACTS_OUTCOME: ${{ steps.native-contracts.outcome }}
           REVOTE_OUTCOME: ${{ steps.native-revote.outcome }}
           BALLOT_SCREEN_OUTCOME: ${{ steps.native-ballot-screen.outcome }}
           AREA_COUNT_OUTCOME: ${{ steps.native-area-count.outcome }}
           CONTEST_MARKS_OUTCOME: ${{ steps.native-contest-marks.outcome }}
         run: |
-          printf '### Native test execution\n\n- Five-ballot election: %s\n- Revote configuration and tally: %s\n- Ballot screen, challenge meaning, packed codec and core review: %s\n- Election, contest and slate rules: %s\n- Velvet area counts: %s\n\n' \
-            "$PLURALITY_OUTCOME" "$REVOTE_OUTCOME" "$BALLOT_SCREEN_OUTCOME" "$CONTEST_MARKS_OUTCOME" "$AREA_COUNT_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+          printf '### Native test execution\n\n- Five-ballot election: %s\n- Event and candidate contracts: %s\n- Revote configuration and tally: %s\n- Ballot screen, challenge meaning, packed codec and core review: %s\n- Election, contest and slate rules: %s\n- Velvet area counts: %s\n\n' \
+            "$PLURALITY_OUTCOME" "$CONTRACTS_OUTCOME" "$REVOTE_OUTCOME" "$BALLOT_SCREEN_OUTCOME" "$CONTEST_MARKS_OUTCOME" "$AREA_COUNT_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
           summary_dir="$(mktemp -d)"
           trap 'rm -rf "$summary_dir"' EXIT
           summary="$summary_dir/summary.md"
