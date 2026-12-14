@@ -99,6 +99,15 @@ pub enum Observed {
     HttpStatus(u16),
     RequestFailed,
     InvalidResponse,
+    ReportArchiveUnreadable,
+    ReportArchiveTooLarge,
+    ReportEntryUnsafe,
+    ReportEntryInvalidSize,
+    ReportNotUtf8,
+    ReportWrongTitle,
+    ReportMissingCandidates,
+    ReportWriteFailed,
+    ReportScratchCleanupFailed,
     Unavailable,
 }
 
@@ -147,6 +156,17 @@ impl fmt::Display for Observed {
             Self::Timeout => "timed out before success",
             Self::RequestFailed => "request failed before a usable response",
             Self::InvalidResponse => "response did not satisfy the test contract",
+            Self::ReportArchiveUnreadable => "could not read the tally archive",
+            Self::ReportArchiveTooLarge => "tally archive exceeds the fixture size limit",
+            Self::ReportEntryUnsafe => "matching report is not a regular archive member",
+            Self::ReportEntryInvalidSize => "matching report is empty, oversized, or truncated",
+            Self::ReportNotUtf8 => "report is not UTF-8 HTML",
+            Self::ReportWrongTitle => "report does not have the expected electoral results title",
+            Self::ReportMissingCandidates => "report does not contain all three fixture candidates",
+            Self::ReportWriteFailed => {
+                "could not stage the report in the Explorer output directory"
+            }
+            Self::ReportScratchCleanupFailed => "report staged but private scratch cleanup failed",
             Self::Unavailable => "step did not finish",
         };
         f.write_str(label)

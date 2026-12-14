@@ -586,7 +586,10 @@ fn run(size: usize, step: &mut usize) -> Result<()> {
         downloads::stage_tally_report(&driver, &tally_id),
         Check::TallyReport,
     )?;
-    driver.scratch.close()?;
+    driver
+        .scratch
+        .close()
+        .map_err(|_| Failure::new(Check::TallyReport, Observed::ReportScratchCleanupFailed))?;
     manifest(8, "passed", None)
 }
 
