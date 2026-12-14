@@ -16,3 +16,13 @@ ballot-meaning-control-invalid-refused-bo	ballot-screen
 ballot-meaning-control-blank-refused-ed	ballot-screen
 ballot-meaning-control-blank-refused-no-whole-blank-ed	ballot-screen
 ballot-meaning-control-per-contest-blank-refused-ed	ballot-screen
+contest-marks-min-below	contest-marks
+contest-marks-min-at	contest-marks
+contest-marks-min-above	contest-marks
+contest-marks-min-zero	contest-marks
+contest-marks-min-negative	contest-marks
+contest-marks-max-below	contest-marks
+contest-marks-max-at	contest-marks
+contest-marks-max-above	contest-marks
+contest-marks-max-zero	contest-marks
+contest-marks-max-negative	contest-marks
