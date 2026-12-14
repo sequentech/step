@@ -1,6 +1,10 @@
 table:
     name: tally_session_execution
     schema: sequent_backend
+configuration:
+    column_config:
+        run_reason:
+            comment: "TallyRunReason: NORMAL | RECOUNT | TIE_BREAK_RERUN. NULL means NORMAL."
 insert_permissions:
     - comment: ""
       permission:
