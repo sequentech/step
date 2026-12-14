@@ -30,13 +30,17 @@ pub(super) fn check(event: &Event, key: &str, stage: &mut usize) -> Result<()> {
         args.extend(["--election-id", &d.election]);
     }
     let id = if threshold != "2" {
-        event.rejection(&args, "Failed to start Keys Ceremony", true)?;
+        event
+            .d
+            .rejection(&args, "Failed to start Keys Ceremony", true)?;
         None
     } else {
         let id = crate::last_id(&d.step(&args)?)?;
         if key == "duplicate" {
             args[6] = "Second";
-            event.rejection(&args, "Failed to start Keys Ceremony", true)?;
+            event
+                .d
+                .rejection(&args, "Failed to start Keys Ceremony", true)?;
         }
         Some(id)
     };

@@ -79,7 +79,7 @@ pub(super) fn check(event: &Event, key: &str, stage: &mut usize) -> Result<()> {
         "paper" => "Approved tally sheets cannot be counted when voter-weighted voting is enabled",
         _ => return saved(event, key),
     };
-    event.rejection(
+    event.d.rejection(
         &[
             "start-tally",
             "--election-event-id",

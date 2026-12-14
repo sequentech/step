@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Isolated North/South mayoral service scenarios. No census or online
-//! ballots in these cases; tally results are tested separately.
+//! North/South area controls, nine-voter elections and single-contest tallies.
+//! Every case starts from a new synthetic event in the disposable Compose stack.
 mod areas;
 mod ceremony;
 mod configuration;
 mod counted;
 mod sheets;
+mod single;
 use crate::{array, contracts, one, text, Driver};
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
@@ -43,9 +44,11 @@ impl Event<'_> {
             .step(&["publish", "--election-event-id", &self.d.event])?;
         Ok(())
     }
+}
+impl Driver {
     fn rejection(&self, args: &[&str], reason: &str, plain: bool) -> Result<()> {
-        self.d.configure()?;
-        let out = self.d.cli_output("step", args)?;
+        self.configure()?;
+        let out = self.cli_output("step", args)?;
         let message = format!(
             "{}\n{}",
             String::from_utf8_lossy(&out.stdout),
@@ -235,8 +238,9 @@ pub fn run(root: &Path) -> Result<()> {
         cleanup?;
         driver.scratch.close()?;
     }
+    let single_result = single::run(root);
     ensure!(failed == 0, "{failed} mayoral checks failed");
-    Ok(())
+    single_result
 }
 
 #[cfg(test)]

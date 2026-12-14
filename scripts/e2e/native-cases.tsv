@@ -826,3 +826,15 @@ mayoral-count-s10	mayoral
 mayoral-count-s11	mayoral
 mayoral-count-corrected	mayoral
 mayoral-count-seed1	mayoral
+contest-count-random	mayoral
+contest-count-external	mayoral
+contest-count-two-seats	mayoral
+contest-count-one-seat	mayoral
+contest-count-invalid	mayoral
+contest-count-blank	mayoral
+contest-count-overvote	mayoral
+contest-count-disabled	mayoral
+contest-count-waiting	mayoral
+contest-count-closed	mayoral
+contest-count-acclaimed	mayoral
+contest-count-ordinary	mayoral

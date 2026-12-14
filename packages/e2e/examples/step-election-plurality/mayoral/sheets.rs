@@ -65,7 +65,9 @@ pub(super) fn create(
         &file,
     ];
     if inconsistent {
-        event.rejection(&args, "Failed to create tally sheet", true)?;
+        event
+            .d
+            .rejection(&args, "Failed to create tally sheet", true)?;
         return Ok(String::new());
     }
     d.step(&args)?;
@@ -88,7 +90,9 @@ pub(super) fn review(event: &Event, id: &str, status: &str, repeat: bool) -> Res
         status,
     ];
     if repeat {
-        event.rejection(&args, "Failed to review tally sheet", true)?;
+        event
+            .d
+            .rejection(&args, "Failed to review tally sheet", true)?;
     } else {
         event.d.step(&args)?;
     }
