@@ -36,6 +36,9 @@ jest.mock("@apollo/client", () => ({
     },
 }))
 jest.mock("@/queries/GetTaskById", () => ({GET_TASK_BY_ID: "query"}))
+jest.mock("@/providers/AuthContextProvider", () => ({
+    AuthContext: require("react").createContext({hasRole: () => true}),
+}))
 jest.mock("@/providers/SettingsContextProvider", () => ({
     SettingsContext: require("react").createContext({
         globalSettings: {QUERY_FAST_POLL_INTERVAL_MS: 1000, QUERY_POLL_INTERVAL_MS: 5000},
