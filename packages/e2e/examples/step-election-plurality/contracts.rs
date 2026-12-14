@@ -12,6 +12,9 @@ use tempfile::NamedTempFile;
 
 const EVENTS: &str =
     include_str!("../../../../scripts/e2e/robot/battery/event/configured-events.json");
+const ELECTIONS: &str =
+    include_str!("../../../../scripts/e2e/robot/battery/election/stack-events.json");
+const ELECTION_CASES: &str = include_str!("election-contracts.json");
 const CASES: &str = include_str!("contracts.json");
 
 #[derive(Deserialize)]
@@ -40,6 +43,8 @@ enum Kind {
     #[default]
     Equal,
     Absent,
+    Missing,
+    Members,
     Contest,
     #[serde(rename = "self")]
     Remapped,
@@ -69,6 +74,9 @@ fn document(tag: &str, overlay: &Value) -> Result<Value> {
     doc["contests"][0]["winning_candidates_num"] = json!(1);
     for (owner, settings) in overlay.as_object().context("Missing event fixture")? {
         let row = match owner.as_str() {
+            "publish" | "slates" => continue,
+            "area" => &mut doc["areas"][0],
+            "contest" => &mut doc["contests"][0],
             "event" => &mut doc["election_event"],
             "election" => &mut doc["elections"][0],
             _ => {
@@ -81,9 +89,28 @@ fn document(tag: &str, overlay: &Value) -> Result<Value> {
             }
         };
         // Each configured top-level value replaces its field, never deep merges.
-        row.as_object_mut()
-            .context("Missing fixture row")?
-            .extend(settings.as_object().context("Missing assignments")?.clone());
+        for (path, value) in settings.as_object().context("Missing assignments")? {
+            let mut slot = &mut *row;
+            for field in path.split('.') {
+                slot = slot
+                    .as_object_mut()
+                    .context("Missing fixture object")?
+                    .entry(field)
+                    .or_insert(json!({}));
+            }
+            *slot = value.clone();
+        }
+    }
+    if let Some(template) = overlay["slates"].as_str() {
+        let mut slate = template.replace("{contest}", text(&doc["contests"][0]["id"])?);
+        for name in fixture::CANDIDATES {
+            slate = slate.replace(
+                &format!("{{{name}}}"),
+                text(&named(&doc["candidates"], name)?["id"])?,
+            );
+        }
+        serde_json::from_str::<Value>(&slate)?;
+        doc["elections"][0]["annotations"]["sequent.slates"] = json!(slate);
     }
     Ok(doc)
 }
@@ -92,16 +119,39 @@ struct Snapshot {
     stored: Value,
     style: Value,
 }
-fn prepare(overlay: &Value, stage: &mut usize) -> Result<Snapshot> {
+#[derive(Clone, Copy, PartialEq)]
+enum Mode {
+    Store,
+    Publish,
+    Ceremony,
+}
+fn mode(key: &str) -> Mode {
+    if key.len() == 1 {
+        Mode::Publish
+    } else if key.starts_with("published-") || key == "contest-south" {
+        Mode::Ceremony
+    } else {
+        Mode::Store
+    }
+}
+fn prepare(key: &str, overlay: &Value, stage: &mut usize) -> Result<Snapshot> {
     let mut driver = Driver::new(1)?;
     driver.import(&document(&driver.tag, overlay)?)?;
     *stage = 1;
-    driver.step(&["publish", "--election-event-id", &driver.event])?;
-    let style = revote::published_style(&driver)?;
-    ensure!(
-        style["election_id"] == driver.election,
-        "Wrong published election"
-    );
+    let style = if mode(key) == Mode::Store {
+        Value::Null
+    } else {
+        if mode(key) == Mode::Ceremony {
+            driver.ceremony()?;
+        }
+        driver.step(&["publish", "--election-event-id", &driver.event])?;
+        let style = revote::published_style(&driver)?;
+        ensure!(
+            style["election_id"] == driver.election,
+            "Wrong published election"
+        );
+        style
+    };
     *stage = 2;
     let stored=driver.query(None,"query ($event: uuid!) {
         events: sequent_backend_election_event(where:{id:{_eq:$event}}){
@@ -110,7 +160,13 @@ fn prepare(overlay: &Value, stage: &mut usize) -> Result<Snapshot> {
         candidates: sequent_backend_candidate(where:{election_event_id:{_eq:$event}}){
             id contest_id presentation annotations description external_id image_document_id is_public labels type
         }
-        contests: sequent_backend_contest(where:{election_event_id:{_eq:$event}}){id presentation}
+        contests: sequent_backend_contest(where:{election_event_id:{_eq:$event}}){
+            id presentation labels conditions image_document_id is_active tally_configuration voting_type is_encrypted annotations
+        }
+        elections: sequent_backend_election(where:{election_event_id:{_eq:$event}}){
+            id presentation labels annotations eml permission_label description image_document_id external_id
+            is_consolidated_ballot_encoding spoil_ballot_option is_kiosk receipts voting_channels status
+        }
     }",json!({"event":driver.event}))?;
     ensure!(
         one(&stored["events"])?["id"] == driver.event,
@@ -151,7 +207,37 @@ fn read(row: &Value, path: &str) -> Result<Option<Value>> {
 impl Assertion {
     fn verify(&self, snapshot: &Snapshot) -> Result<()> {
         let Snapshot { stored, style } = snapshot;
+        let config;
         let row = match self.owner.as_str() {
+            "contest" => one(&stored["contests"])?,
+            "election" => one(&stored["elections"])?,
+            "stored-slates" => {
+                let stored_config: Value = serde_json::from_str(text(
+                    &one(&stored["elections"])?["annotations"]["sequent.slates"],
+                )?)?;
+                let ids = array(&stored_config["slates"])?
+                    .iter()
+                    .map(|r| text(&r["id"]))
+                    .collect::<Result<Vec<_>>>()?;
+                ensure!(json!(ids) == self.value, "Wrong stored slate order");
+                return Ok(());
+            }
+            owner if owner.starts_with("slate ") => {
+                config = serde_json::from_str::<Value>(text(
+                    &style["election_annotations"]["sequent.slates"],
+                )?)?;
+                if owner == "slate configuration" {
+                    &config
+                } else {
+                    let id = owner.strip_prefix("slate ").unwrap();
+                    let mut selected = array(&config["slates"])?
+                        .iter()
+                        .filter(|row| row["id"] == id);
+                    let item = selected.next().context("Missing published slate")?;
+                    ensure!(selected.next().is_none(), "Duplicate published slate");
+                    item
+                }
+            }
             "event" => one(&stored["events"])?,
             "style" => style,
             owner => named(
@@ -163,6 +249,18 @@ impl Assertion {
         };
         let actual = read(row, &self.path)?;
         match self.kind {
+            Kind::Missing => ensure!(actual.is_none(), "Expected omitted field, not null"),
+            Kind::Members => {
+                let contest = text(&one(&stored["contests"])?["id"])?;
+                let ids = array(&self.value)?
+                    .iter()
+                    .map(|name| text(&named(&stored["candidates"], text(name)?)?["id"]))
+                    .collect::<Result<Vec<_>>>()?;
+                ensure!(
+                    actual == Some(json!({(contest):ids})),
+                    "Incorrect imported slate members or order"
+                );
+            }
             Kind::Equal => ensure!(
                 actual.as_ref() == Some(&self.value),
                 "Value differs or is missing"
@@ -196,8 +294,12 @@ fn report(root: &Path, case: &Case, stage: usize, state: &str) -> Result<()> {
     fs::create_dir_all(&dir)?;
     let titles = [
         "Import the event and its synthetic census",
-        "Publish and read the ballot style",
-        "Read persisted event, contests and candidates",
+        match mode(&case.event) {
+            Mode::Publish => "Publish and read the ballot style",
+            Mode::Ceremony => "Complete the automatic ceremony and publish",
+            Mode::Store => "Check the imported election and contest roster",
+        },
+        "Read stored event, election, contests and candidates",
     ]
     .map(String::from);
     let steps: Vec<_> = titles
@@ -219,7 +321,7 @@ fn report(root: &Path, case: &Case, stage: usize, state: &str) -> Result<()> {
             json!({"title":title,"status":status})
         })
         .collect();
-    let mut run = json!({"schemaVersion":1,"caseId":case.id,"title":case.title,"status":state,"source":{"suite":format!("scripts/e2e/robot/battery/event/{}.robot",case.suite),"case":case.title},"steps":steps,"artifacts":[]});
+    let mut run = json!({"schemaVersion":1,"caseId":case.id,"title":case.title,"status":state,"source":{"suite":format!("scripts/e2e/robot/battery/{}/{}.robot",if case.event.len()==1{"event"}else{"election"},case.suite),"case":case.title},"steps":steps,"artifacts":[]});
     if let Ok(sha) = env::var("STEP_E2E_BUILD_SHA") {
         if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
             run["buildSha"] = json!(sha);
@@ -232,8 +334,15 @@ fn report(root: &Path, case: &Case, stage: usize, state: &str) -> Result<()> {
 }
 
 pub fn run(root: &Path) -> Result<()> {
-    let events: Value = serde_json::from_str(EVENTS)?;
-    let cases: Vec<Case> = serde_json::from_str(CASES)?;
+    let mut events: Value = serde_json::from_str(EVENTS)?;
+    events
+        .as_object_mut()
+        .context("Missing events")?
+        .extend(serde_json::from_str::<serde_json::Map<String, Value>>(
+            ELECTIONS,
+        )?);
+    let mut cases: Vec<Case> = serde_json::from_str(CASES)?;
+    cases.extend(serde_json::from_str::<Vec<Case>>(ELECTION_CASES)?);
     let mut passed = 0;
     for (key, overlay) in events.as_object().context("Invalid configured events")? {
         let group: Vec<_> = cases.iter().filter(|case| &case.event == key).collect();
@@ -241,7 +350,7 @@ pub fn run(root: &Path) -> Result<()> {
             report(root, case, 0, "running")?;
         }
         let mut stage = 0;
-        let snapshot = prepare(overlay, &mut stage);
+        let snapshot = prepare(key, overlay, &mut stage);
         for case in group {
             let status = match &snapshot {
                 Err(_) => "failed",
@@ -346,5 +455,46 @@ mod tests {
         );
         assert_eq!(read(&row, "candidates[Bob].urls.0.title").unwrap(), None);
         assert!(read(&row, "candidates[Alice].urls.0.title").is_err());
+    }
+
+    #[test]
+    fn configured_election_fixtures_and_stored_expectations() {
+        let events: Value = serde_json::from_str(ELECTIONS).unwrap();
+        let cases: Vec<Case> = serde_json::from_str(ELECTION_CASES).unwrap();
+        assert_eq!(cases.len(), 55);
+        for case in cases {
+            let source = fs::read_to_string(format!(
+                "{}/../../scripts/e2e/robot/battery/election/{}.robot",
+                env!("CARGO_MANIFEST_DIR"),
+                case.suite
+            ))
+            .unwrap();
+            assert!(source.lines().any(|line| line == case.title));
+            let doc = document("test", &events[&case.event]).unwrap();
+            let fixture = Snapshot {
+                stored: json!({"candidates":doc["candidates"],"contests":doc["contests"],"elections":doc["elections"]}),
+                style: Value::Null,
+            };
+            for check in case.checks {
+                if matches!(
+                    check.owner.as_str(),
+                    "contest" | "election" | "stored-slates"
+                ) {
+                    assert!(
+                        check.verify(&fixture).is_ok(),
+                        "{}: {}",
+                        case.id,
+                        check.path
+                    );
+                }
+                if matches!(check.kind, Kind::Members) {
+                    let fake = Snapshot {
+                        stored: fixture.stored.clone(),
+                        style: json!({"election_annotations":doc["elections"][0]["annotations"]}),
+                    };
+                    check.verify(&fake).unwrap();
+                }
+            }
+        }
     }
 }

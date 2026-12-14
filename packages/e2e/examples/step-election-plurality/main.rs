@@ -178,6 +178,7 @@ struct Driver {
     size: usize,
     event: String,
     election: String,
+    external_id: String,
     contest: String,
     names: BTreeMap<String, String>,
 }
@@ -203,6 +204,7 @@ impl Driver {
             tag: Uuid::new_v4().simple().to_string()[..12].to_owned(),
             event: String::new(),
             election: String::new(),
+            external_id: String::new(),
             contest: String::new(),
             names: BTreeMap::new(),
         })
@@ -326,6 +328,13 @@ impl Driver {
             "Imported election differs"
         );
         self.election = text(&election["id"])?.to_owned();
+        self.external_id = text(&election["external_id"])?.to_owned();
+        ensure!(
+            self.external_id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-'),
+            "Invalid fixture election code"
+        );
         let contest = one(&rows["contests"])?;
         self.contest = text(&contest["id"])?.to_owned();
         for key in [
@@ -354,7 +363,10 @@ impl Driver {
     }
 
     fn import_census(&self) -> Result<()> {
-        let file = self.write("census.csv", fixture::census(&self.tag, self.size))?;
+        let file = self.write(
+            "census.csv",
+            fixture::census(&self.tag, self.size, &self.external_id),
+        )?;
         self.step(&[
             "import-voters",
             "--election-event-id",
