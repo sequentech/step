@@ -5,6 +5,7 @@
 import { strict as assert } from "node:assert";
 import { readFile, writeFile } from "node:fs/promises";
 import { chromium } from "playwright-core";
+import { castThroughExpectedDialog } from "./cast-dialog-controls.mjs";
 
 const portal = "http://localhost:3000";
 const issuer = "http://keycloak:8090";
@@ -14,9 +15,6 @@ const title = ".candidate-title";
 const input = "input.candidate-input";
 const review = ".review-screen";
 const help = ".review-ballot-id-help-dialog";
-const confirm = ".confirm-cast-ballot-dialog .ok-button";
-const unfilled = ".unfilled-contests-dialog";
-const receipt = ".confirmation-screen .ballot-id-value-desktop";
 const id = text => {
     const ids = text.toLowerCase().match(/\b[0-9a-f]{16,}\b/g);
     assert.equal(ids?.length, 1);
@@ -24,7 +22,10 @@ const id = text => {
 };
 
 async function journey(path) {
-    const { tenant, event, user } = JSON.parse(await readFile(path + "/browser-input.json"));
+    const { tenant, event, user, case: name, dialog, custom, help: inHelp } = JSON.parse(await readFile(path + "/browser-input.json"));
+    assert(/^PC-0[1-8]$/.test(name) && typeof custom === "boolean" && typeof inHelp === "boolean");
+    assert(["none", "confirm", "unfilled"].includes(dialog));
+    const capture = name === "PC-08";
     const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
     assert(uuid.test(tenant) && uuid.test(event) && /^e2e-[0-9a-f]{12}-a1$/.test(user));
     assert.equal(process.env.STEP_E2E_NATIVE_PLURALITY, "true");
@@ -73,18 +74,20 @@ async function journey(path) {
             await startButton.click();
             await wait(loc(".voting-screen .next-button"));
             await wait(loc(candidate).first());
-            assert.deepEqual(await names(candidate + " " + title), ["Alice", "Bob", "Carol"]);
+            assert.deepEqual(await names(candidate + " " + title), custom ? ["Carol", "Alice", "Bob"] : ["Alice", "Bob", "Carol"]);
         };
         checkpoint = "Check the published ballot and capture its unmarked body";
         await start();
-        const screen = loc(".voting-screen.screen");
-        const captureUrl = new URL(page.url());
-        assert.equal(captureUrl.origin, portal);
-        assert(!/code=|state=|token|session_state|password/i.test(captureUrl.search + captureUrl.hash));
-        assert.equal(await loc('input[type="password"]').count(), 0);
-        assert.equal((await screen.locator(".contest-description").innerText()).trim(), "Vote for no more than 2");
-        assert.equal(await screen.locator(input + ":checked").count(), 0);
-        await screen.screenshot({path: path + "/ballot-screen.png", animations: "disabled"});
+        if (capture) {
+            const screen = loc(".voting-screen.screen");
+            const captureUrl = new URL(page.url());
+            assert.equal(captureUrl.origin, portal);
+            assert(!/code=|state=|token|session_state|password/i.test(captureUrl.search + captureUrl.hash));
+            assert.equal(await loc('input[type="password"]').count(), 0);
+            assert.equal((await screen.locator(".contest-description").innerText()).trim(), "Vote for no more than 2");
+            assert.equal(await screen.locator(input + ":checked").count(), 0);
+            await screen.screenshot({path: path + "/ballot-screen.png", animations: "disabled"});
+        }
 
         const reviewAlice = async () => {
             await loc(candidate).filter({hasText: "Alice"}).locator(title).click();
@@ -97,11 +100,16 @@ async function journey(path) {
             assert.deepEqual(await names(review + " .contest .candidate-item " + title), ["Alice"]);
             return id(await loc(review + " .hash-text").innerText());
         };
-        checkpoint = "Review Alice only and find Audit in ballot ID help";
+        checkpoint = "Review Alice only and check the configured Audit location";
         const challenged = await reviewAlice();
-        assert.equal(await loc(".review-actions .actions-container .audit-button").count(), 0);
-        await loc(review + " .hash-help-button").click();
-        await loc(help + " .audit-button").click();
+        const direct = loc(".review-actions .actions-container .audit-button");
+        assert.equal(await direct.count(), inHelp ? 0 : 1);
+        if (inHelp) {
+            await loc(review + " .hash-help-button").click();
+            await loc(help + " .audit-button").click();
+        } else {
+            await direct.click();
+        }
         await loc(".audit-ballot-dialog .ok-button").click();
         checkpoint = "Download the challenge privately";
         const downloadButton = loc(".audit-screen .download-auditable-ballot-button");
@@ -124,22 +132,13 @@ async function journey(path) {
             await new Promise(resolve => setTimeout(resolve, 100));
         }
 
-        checkpoint = "Accept exactly the unfilled-positions dialog";
+        checkpoint = "Cast after exactly the configured dialog";
         await loc(".audit-screen .restart-voting-button").click();
         await start();
         const fresh = await reviewAlice();
         assert.notEqual(fresh, challenged);
-        await loc(review + " .cast-ballot-button").click();
-        const item = loc(unfilled + " .unfilled-contest");
-        await wait(item.or(loc(confirm)).or(loc(receipt)).first());
-        assert(!(await loc(confirm).isVisible()) && !(await loc(receipt).isVisible()));
-        assert.equal(await item.count(), 1);
-        assert.equal((await item.locator(".unfilled-contest-name").innerText()).trim(), "Council seats");
-        assert.match(await item.locator(".unfilled-contest-count").innerText(), /\b1\s+of\s+2\b/);
-        await loc(unfilled + " .ok-button").click();
-        await wait(loc(confirm).or(loc(receipt)).first());
-        assert(!(await loc(confirm).isVisible()));
-        const received = id(await loc(receipt).innerText());
+        const result = await castThroughExpectedDialog(page, dialog, wait);
+        const received = id(await result.innerText());
         assert.equal(received, fresh);
         await writeFile(path + "/receipt.json", JSON.stringify({received}), {flag: "wx", mode: 0o600});
     } finally {

@@ -727,6 +727,13 @@ fn main() -> Result<()> {
         );
         return branding::run(Path::new(OUT), args.first().map(String::as_str), pack);
     }
+    if first.as_deref() == Some("--cast-dialogs") {
+        ensure!(
+            args.len() <= 1,
+            "Choose at most one native cast-dialog case"
+        );
+        return pc08::run_dialogs(Path::new(OUT), args.first().map(String::as_str));
+    }
     let replay = replay_target(&args)?;
     let inspect_admin = env::var("STEP_E2E_NATIVE_ADMIN_REPLAY").as_deref() == Ok("true");
     ensure!(
