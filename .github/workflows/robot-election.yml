@@ -344,37 +344,6 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
-      - name: Run the native Rust council election in a fresh stack
-        id: native-plurality
-        if: matrix.shard == 'core-plurality'
-        env:
-          STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-native-plurality
-          STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/native-plurality
-        run: scripts/e2e/run.sh --suite rust-plurality --skip-images --skip-build
-
-      - name: Build and scan the native Rust election report
-        id: native-explorer
-        if: always() && steps.native-plurality.outcome != 'skipped' && matrix.shard == 'core-plurality'
-        run: |
-          input="$GITHUB_WORKSPACE/.cache/robot-election/native-plurality/explorer"
-          if [[ ! -f "$input/run.json" ]]; then
-            echo "### Native Election Test Explorer: no plurality run was recorded" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-          report="$RUNNER_TEMP/election-test-explorer-native"
-          node packages/election-test-explorer/index.mjs export "$input" "$report"
-          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$report"
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-
-      - name: Upload the native Rust election report
-        if: always() && steps.native-explorer.outputs.ready == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: election-test-explorer-native-10-1
-          path: ${{ runner.temp }}/election-test-explorer-native/
-          if-no-files-found: error
-          retention-days: 14
-
   coverage:
     needs: battery
     # After failed shards, not after a cancelled run.
@@ -430,3 +399,69 @@ jobs:
           path: ${{ runner.temp }}/coverage/
           if-no-files-found: warn
           retention-days: 30
+
+  native-plurality:
+    # A sibling of the Robot shards: a failed Robot case is not a native test result.
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-native-plurality
+      STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/native-plurality
+      STEP_ROBOT_ELECTORATE: "1000"
+      STEP_E2E_MIN_FREE_GB: "3"
+      STEP_E2E_WARN_FREE_GB: "15"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Make room for the 10.1 stack
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: robot-election-10-1-binaries
+          path: ${{ env.STEP_E2E_BIN_DIR }}
+
+      - name: Restore the binaries' execute permission
+        run: find "$STEP_E2E_BIN_DIR" -maxdepth 1 -type f -exec chmod +x {} +
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: robot-election-10-1-stack-images
+          path: ${{ env.STEP_E2E_IMAGES_DIR }}
+
+      - name: Run the native Rust council election in a fresh stack
+        id: native-plurality
+        run: scripts/e2e/run.sh --suite rust-plurality --load-images "$STEP_E2E_IMAGES_DIR" --skip-build
+
+      - name: Build and scan the native Rust election report
+        id: native-explorer
+        if: ${{ !cancelled() && (steps.native-plurality.outcome == 'success' || steps.native-plurality.outcome == 'failure') }}
+        run: |
+          input="$STEP_E2E_OUTPUT_DIR/explorer"
+          if [[ ! -f "$input/run.json" ]]; then
+            echo "### Native Election Test Explorer: the scenario did not write a manifest" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          report="$RUNNER_TEMP/election-test-explorer-native"
+          node packages/election-test-explorer/index.mjs export "$input" "$report"
+          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$report"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the native Rust election report
+        id: native-upload
+        if: ${{ !cancelled() && steps.native-explorer.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: election-test-explorer-native-10-1
+          path: ${{ runner.temp }}/election-test-explorer-native/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Link the native Rust report
+        if: ${{ !cancelled() && steps.native-upload.outcome == 'success' }}
+        env:
+          ARTIFACT_URL: ${{ steps.native-upload.outputs.artifact-url }}
+        run: |
+          printf '### [Download the native Election Test Explorer](%s)\n\nExtract the artifact and open index.html.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"

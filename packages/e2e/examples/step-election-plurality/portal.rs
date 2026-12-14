@@ -256,13 +256,28 @@ fn check_receipt(
     receipt: &Value,
     vote: &Value,
 ) -> Result<()> {
+    ensure!(receipt["election_id"] == election, "Wrong receipt election");
+    ensure!(receipt["election_event_id"] == event, "Wrong receipt event");
     ensure!(
-        receipt["election_id"] == election
-            && receipt["election_event_id"] == event
-            && receipt["ballot_id"] == ballot["ballotId"]
-            && receipt["content"] == ballot["content"]
-            && text(&receipt["cast_ballot_signature"]).is_ok(),
-        "Mismatched or unsigned receipt"
+        receipt["ballot_id"] == ballot["ballotId"],
+        "Wrong receipt ballot ID"
+    );
+    ensure!(
+        receipt["content"] == ballot["content"],
+        "Wrong receipt contents"
+    );
+    // Harvest returns the Postgres bytea column as Option<Vec<u8>> through the
+    // action. The synthetic fixture uses with-signature, so the absent-signature
+    // sentinel ([0; 64]) is not a valid response for this story.
+    let signature =
+        array(&receipt["cast_ballot_signature"]).context("Expected receipt signature bytes")?;
+    ensure!(
+        signature.len() == 64
+            && signature
+                .iter()
+                .all(|b| b.as_u64().is_some_and(|i| i <= u8::MAX.into()))
+            && signature.iter().any(|b| b.as_u64().is_some_and(|i| i != 0)),
+        "Invalid receipt signature bytes"
     );
     ensure!(
         vote["id"] == text(&receipt["id"])?
@@ -292,7 +307,7 @@ mod tests {
     #[test]
     fn reject_substitution_or_mismatched_vote() {
         let ballot = json!({"ballotId":"b","content":"encrypted"});
-        let receipt = json!({"id":"id","election_id":"e","election_event_id":"ev","ballot_id":"b","content":"encrypted","cast_ballot_signature":"s"});
+        let receipt = json!({"id":"id","election_id":"e","election_event_id":"ev","ballot_id":"b","content":"encrypted","cast_ballot_signature":vec![1u8;64]});
         let vote = json!({"id":"id","election_event_id":"ev","election_id":"e","status":"valid"});
         check_receipt("ev", "e", &ballot, &receipt, &vote).unwrap();
         for key in [
@@ -307,5 +322,18 @@ mod tests {
             changed[key] = Value::Null;
             assert!(check_receipt("ev", "e", &ballot, &changed, &vote).is_err());
         }
+        for signature in [
+            json!(vec![0u8; 64]),
+            json!(vec![1u8; 63]),
+            json!(vec![256u16; 64]),
+            json!("s"),
+        ] {
+            let mut changed = receipt.clone();
+            changed["cast_ballot_signature"] = signature;
+            assert!(check_receipt("ev", "e", &ballot, &changed, &vote).is_err());
+        }
+        let mut changed = vote.clone();
+        changed["status"] = json!("discarded");
+        assert!(check_receipt("ev", "e", &ballot, &receipt, &changed).is_err());
     }
 }
