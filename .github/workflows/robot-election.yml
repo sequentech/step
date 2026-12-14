@@ -517,6 +517,14 @@ jobs:
           STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/mayoral
         run: scripts/e2e/run.sh --suite rust-mayoral --skip-images --skip-build
 
+      - name: Verify published ballot settings and persisted counts under both encodings
+        id: native-ballot-service
+        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
+        env:
+          STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-native-ballot-service
+          STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/ballot-service
+        run: scripts/e2e/run.sh --suite rust-ballot-service --skip-images --skip-build
+
       - name: Check Town Hall and Council voting-screen rules without services
         id: native-ballot-screen
         if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
@@ -579,14 +587,15 @@ jobs:
           PLURALITY_OUTCOME: ${{ steps.native-plurality.outcome }}
           CONTRACTS_OUTCOME: ${{ steps.native-contracts.outcome }}
           IMPORT_OUTCOME: ${{ steps.native-import-checks.outcome }}
+          BALLOT_SERVICE_OUTCOME: ${{ steps.native-ballot-service.outcome }}
           MAYORAL_OUTCOME: ${{ steps.native-mayoral.outcome }}
           REVOTE_OUTCOME: ${{ steps.native-revote.outcome }}
           BALLOT_SCREEN_OUTCOME: ${{ steps.native-ballot-screen.outcome }}
           AREA_COUNT_OUTCOME: ${{ steps.native-area-count.outcome }}
           CONTEST_MARKS_OUTCOME: ${{ steps.native-contest-marks.outcome }}
         run: |
-          printf '### Native test execution\n\n- Five-ballot election: %s\n- Event and candidate contracts: %s\n- Import validation: %s\n- Mayoral service scenarios: %s\n- Revote configuration and tally: %s\n- Ballot screen, challenge meaning, packed codec and core review: %s\n- Election, contest and slate rules: %s\n- Velvet area counts: %s\n\n' \
-            "$PLURALITY_OUTCOME" "$CONTRACTS_OUTCOME" "$IMPORT_OUTCOME" "$MAYORAL_OUTCOME" "$REVOTE_OUTCOME" "$BALLOT_SCREEN_OUTCOME" "$CONTEST_MARKS_OUTCOME" "$AREA_COUNT_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+          printf '### Native test execution\n\n- Five-ballot election: %s\n- Event and candidate contracts: %s\n- Import validation: %s\n- Ballot service checks: %s\n- Mayoral service scenarios: %s\n- Revote configuration and tally: %s\n- Ballot screen, challenge meaning, packed codec and core review: %s\n- Election, contest and slate rules: %s\n- Velvet area counts: %s\n\n' \
+            "$PLURALITY_OUTCOME" "$CONTRACTS_OUTCOME" "$IMPORT_OUTCOME" "$BALLOT_SERVICE_OUTCOME" "$MAYORAL_OUTCOME" "$REVOTE_OUTCOME" "$BALLOT_SCREEN_OUTCOME" "$CONTEST_MARKS_OUTCOME" "$AREA_COUNT_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
           summary_dir="$(mktemp -d)"
           trap 'rm -rf "$summary_dir"' EXIT
           summary="$summary_dir/summary.md"

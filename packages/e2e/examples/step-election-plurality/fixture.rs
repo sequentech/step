@@ -24,7 +24,7 @@ pub fn rules() -> Value {
            "max_votes":2,"winning_candidates_num":2})
 }
 
-fn rename(row: &mut Value, name: &str) -> Result<()> {
+pub(super) fn rename(row: &mut Value, name: &str) -> Result<()> {
     let translations = row["presentation"]["i18n"]
         .as_object_mut()
         .context("Expected translations")?;

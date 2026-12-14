@@ -60,7 +60,7 @@ enum Kind {
     Reference,
 }
 
-fn english(row: &Value) -> Option<&str> {
+pub(super) fn english(row: &Value) -> Option<&str> {
     [
         row.get("name"),
         row.pointer("/name_i18n/en"),

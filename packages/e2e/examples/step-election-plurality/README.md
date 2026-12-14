@@ -52,3 +52,11 @@ runs beside the portal on the Compose network; there are no new host ports.
 Retain Robot PC-08 in CI until both implementations are compared on the same
 release and disposable infrastructure. Native exports only the unmarked ballot
 body, not full-page Robot screenshots.
+
+### Ballot service
+Run `scripts/e2e/run.sh --suite rust-ballot-service` in the isolated test stack.
+Two opposite contest configurations check ten settings in storage and in
+publication. The packed and per-contest suites run one election per row,
+sharing an event, ceremony and tally per suite. They verify accepted casts,
+the stored ballot count and the actual persisted result. A voter marked
+"does not cast" makes no request; these are not browser prevention tests.

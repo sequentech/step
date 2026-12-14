@@ -4,6 +4,7 @@
 //! Native election stories, run only inside the bootstrapped disposable Compose driver.
 mod access;
 mod authoring;
+mod ballot_service;
 mod channels;
 mod contracts;
 mod downloads;
@@ -687,6 +688,10 @@ fn main() -> Result<()> {
     if first.as_deref() == Some("--pc08-browser") {
         ensure!(replay.is_none(), "PC-08 runs the entire browser journey");
         return pc08::run(&Path::new(OUT).join("pc08-native-browser"));
+    }
+    if first.as_deref() == Some("--ballot-service") {
+        ensure!(replay.is_none(), "Ballot service cases run to completion");
+        return ballot_service::run(Path::new(OUT));
     }
     if first.as_deref() == Some("--mayoral") {
         ensure!(replay.is_none(), "Mayoral contracts run to completion");

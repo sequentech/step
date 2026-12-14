@@ -190,7 +190,7 @@ impl Case {
     }
 }
 
-fn archive(driver: &Driver) -> Result<()> {
+pub(super) fn archive(driver: &Driver) -> Result<()> {
     let data=driver.query(None,"mutation($event:uuid!){result:update_sequent_backend_election_event(where:{id:{_eq:$event}},_set:{is_archived:true}){affected_rows}}",json!({"event":driver.event}))?;
     ensure!(
         data["result"]["affected_rows"] == 1,
