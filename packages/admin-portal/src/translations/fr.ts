@@ -1816,6 +1816,9 @@ const frenchTranslation: TranslationType = {
                         archive: "Êtes-vous sûr de vouloir archiver cet élément ?",
                         unarchive: "Êtes-vous sûr de vouloir désarchiver cet élément ?",
                         delete: "Êtes-vous sûr de vouloir supprimer cet élément ?",
+                        archiveNamed: 'Êtes-vous sûr de vouloir archiver "{{name}}" ?',
+                        unarchiveNamed: 'Êtes-vous sûr de vouloir désarchiver "{{name}}" ?',
+                        deleteNamed: 'Êtes-vous sûr de vouloir supprimer "{{name}}" ?',
                     },
                     notification: {
                         success: {
@@ -2577,6 +2580,14 @@ const frenchTranslation: TranslationType = {
                     "Le total des votes invalides ({{totalInvalid}}) doit être égal aux votes invalides implicites ({{implicitInvalid}}) plus les votes invalides explicites ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Le total des votes ({{totalVotes}}) doit être égal au total des votes valides ({{totalValidVotes}}) plus le total des votes invalides ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Ce décompte ({{count}}) dépasse ce qu'un dépouillement peut contenir ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Les votes des candidats totalisent {{count}}, plus qu'un dépouillement ne peut contenir ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Les votes invalides implicites et explicites totalisent {{count}}, plus qu'un dépouillement ne peut contenir ({{limit}})",
+                totalVotesOutOfRange:
+                    "Le total des votes valides plus le total des votes invalides donne {{count}}, plus qu'un dépouillement ne peut contenir ({{limit}})",
                 unknownCountingAlgorithm:
                     "L'algorithme de dépouillement de ce scrutin ({{countingAlgorithm}}) n'est pas reconnu, le nombre autorisé de votes de candidats ne peut donc pas être déterminé. Vérifiez la configuration du scrutin.",
                 blankBallotsInconsistent:

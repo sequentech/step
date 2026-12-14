@@ -1808,6 +1808,9 @@ const tagalogTranslation: TranslationType = {
                         archive: "Sigurado ka bang i-archive ang item na ito?",
                         unarchive: "Sigurado ka bang i-unarchive ang item na ito?",
                         delete: "Sigurado ka bang tanggalin ang item na ito?",
+                        archiveNamed: 'Sigurado ka bang i-archive ang "{{name}}"?',
+                        unarchiveNamed: 'Sigurado ka bang i-unarchive ang "{{name}}"?',
+                        deleteNamed: 'Sigurado ka bang tanggalin ang "{{name}}"?',
                     },
                     notification: {
                         success: {
@@ -2569,6 +2572,14 @@ const tagalogTranslation: TranslationType = {
                     "Ang kabuuang bilang ng mga di-balidong boto ({{totalInvalid}}) ay dapat katumbas ng implicit na di-balidong boto ({{implicitInvalid}}) kasama ang explicit na di-balidong boto ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Ang kabuuang bilang ng boto ({{totalVotes}}) ay dapat katumbas ng kabuuang balidong boto ({{totalValidVotes}}) kasama ang kabuuang di-balidong boto ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Ang bilang na ito ({{count}}) ay mas malaki kaysa kayang hawakan ng tally ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Ang kabuuan ng boto ng mga kandidato ay {{count}}, higit sa kayang hawakan ng tally ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Ang implicit at explicit na di-balidong boto ay umaabot sa {{count}}, higit sa kayang hawakan ng tally ({{limit}})",
+                totalVotesOutOfRange:
+                    "Ang kabuuang balidong boto kasama ang kabuuang di-balidong boto ay umaabot sa {{count}}, higit sa kayang hawakan ng tally ({{limit}})",
                 unknownCountingAlgorithm:
                     "Hindi nakikilala ang counting algorithm ng paligsahang ito ({{countingAlgorithm}}), kaya hindi matukoy ang pinapayagang bilang ng mga boto ng kandidato. Suriin ang konpigurasyon ng paligsahan.",
                 blankBallotsInconsistent:

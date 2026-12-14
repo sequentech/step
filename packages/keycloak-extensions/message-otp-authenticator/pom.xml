@@ -18,7 +18,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 	<properties>
 		<project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 		<aws.version>2.33.9</aws.version>
-		<keycloak.version>26.6.1</keycloak.version>
+		<keycloak.version>26.7.0</keycloak.version>
 		<maven.compiler.release>17</maven.compiler.release>
 		<maven.compiler.version>3.14.0</maven.compiler.version>
 		<maven.shade.version>3.6.1</maven.shade.version>
@@ -125,6 +125,16 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<scope>test</scope>
 		</dependency>
 
+		<!-- The real DefaultBruteForceProtector runs its off-thread work through
+			 KeycloakModelUtils, which links against jakarta.enterprise's
+			 ContextNotActiveException; a Keycloak server provides it, a unit test doesn't. -->
+		<dependency>
+			<groupId>jakarta.enterprise</groupId>
+			<artifactId>jakarta.enterprise.cdi-api</artifactId>
+			<version>4.0.1</version>
+			<scope>test</scope>
+		</dependency>
+
 		<!-- Provides a jakarta.ws.rs.ext.RuntimeDelegate for tests exercising
 			 AbstractDirectGrantAuthenticator#errorResponse (Response.status(...)),
 			 not otherwise available outside a running Keycloak server. -->
@@ -170,6 +180,16 @@ SPDX-License-Identifier: AGPL-3.0-only
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-surefire-plugin</artifactId>
 				<version>3.5.2</version>
+				<configuration>
+					<systemPropertyVariables>
+						<org.jboss.logging.provider>jdk</org.jboss.logging.provider>
+					</systemPropertyVariables>
+					<environmentVariables>
+						<TWILIO_ACCOUNT_SID>test-account</TWILIO_ACCOUNT_SID>
+						<TWILIO_SERVICE_SID>test-service</TWILIO_SERVICE_SID>
+						<TWILIO_AUTH_TOKEN>synthetic-provider-secret</TWILIO_AUTH_TOKEN>
+					</environmentVariables>
+				</configuration>
 			</plugin>
 			<plugin>
 			<groupId>com.diffplug.spotless</groupId>

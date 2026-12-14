@@ -423,32 +423,18 @@ async fn process_plaintexts(
         found_area_contests.len()
     );
 
-    let filtered_area_contests: Vec<AreaContestDataType> = almost_vec
-        .clone()
-        .into_iter()
-        .filter(|area_contest| {
-            event!(Level::WARN, "find_path_to_area {}", area_contest.area.id);
-            let Some(tree_path) = areas_tree.find_path_to_area(&area_contest.area.id) else {
-                event!(Level::WARN, "NOT FOUND");
-                return false;
-            };
-            /*tree_path.iter().all(|tree_node| {
-                found_area_contests
-                    .contains(&(tree_node.id.clone(), area_contest.contest.id.clone()))
-            })*/
-            true
-        })
-        .collect();
-    event!(
-        Level::WARN,
-        "Num filtered_area_contests = {}",
-        filtered_area_contests.len()
-    );
+    if let Some(area_contest) = almost_vec.iter().find(|area_contest| {
+        areas_tree
+            .find_path_to_area(&area_contest.area.id)
+            .is_none()
+    }) {
+        return Err(anyhow!("Area {} not found in the area tree", area_contest.area.id).into());
+    }
 
-    Ok(filtered_area_contests)
+    Ok(almost_vec)
 }
 
-#[instrument]
+#[instrument(skip_all)]
 fn get_execution_status(execution_status: Option<String>) -> Option<TallyExecutionStatus> {
     let Some(execution_status_str) = execution_status.clone() else {
         event!(Level::INFO, "Missing execution status");
@@ -845,6 +831,18 @@ async fn map_plaintext_data(
 
     // convert board messages into messages
     let messages: Vec<Message> = protocol_manager::convert_board_messages(&board_messages)?;
+    let manager =
+        protocol_manager::get_protocol_manager::<strand::backend::ristretto::RistrettoCtx>(
+            hasura_transaction,
+            &tenant_id,
+            Some(&election_event_id),
+            &bulletin_board,
+        )
+        .await?;
+    let manager_pk = strand::signature::StrandSignaturePk::from_sk(&manager.signing_key)?;
+    let trusted_config = b3::messages::trusted_board::verify_board::<
+        strand::backend::ristretto::RistrettoCtx,
+    >(&messages, &manager_pk)?;
     print_messages(&messages, &bulletin_board)?;
 
     // `create_tally_ceremony` refuses this combination when a session is
@@ -1094,10 +1092,12 @@ async fn map_plaintext_data(
 
     event!(Level::INFO, "Num batch_ids {}", batch_ids.len());
 
+    let agreed_plaintexts =
+        b3::messages::trusted_board::agreed_plaintexts(&messages, &trusted_config);
+
     // find if there are new plaintexs (= with equal/higher timestamp) that have the batch ids we need
-    let has_next_plaintext = messages.iter().any(|message| {
+    let has_next_plaintext = agreed_plaintexts.iter().any(|message| {
         message.statement.get_timestamp() >= next_timestamp
-            && message.statement.get_kind() == StatementType::Plaintexts
             && batch_ids.contains(&(message.statement.get_batch_number() as i64))
     });
 
@@ -1113,6 +1113,7 @@ async fn map_plaintext_data(
         tally_session.clone(),
         tally_session_contest.clone(),
         &messages,
+        &agreed_plaintexts,
     )
     .await?;
     let mut new_logs = generate_logs(&messages, next_timestamp, &batch_ids)?;
@@ -1150,12 +1151,10 @@ async fn map_plaintext_data(
     event!(Level::INFO, "Num ballot_styles {}", ballot_styles.len());
 
     // find all plaintexs (even with lower ids/timestamps) for this tally session/batch ids
-    let relevant_plaintexts: Vec<&Message> = messages
+    let relevant_plaintexts: Vec<&Message> = agreed_plaintexts
         .iter()
-        .filter(|message| {
-            message.statement.get_kind() == StatementType::Plaintexts
-                && batch_ids.contains(&(message.statement.get_batch_number() as i64))
-        })
+        .copied()
+        .filter(|message| batch_ids.contains(&(message.statement.get_batch_number() as i64)))
         .collect();
     event!(
         Level::INFO,

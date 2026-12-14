@@ -1799,6 +1799,9 @@ const basqueTranslation: TranslationType = {
                         archive: "Ziur zaude elementu hau artxibatu nahi duzula?",
                         unarchive: "Ziur zaude elementu hau desartxibatu nahi duzula?",
                         delete: "Ziur zaude elementu hau ezabatu nahi duzula?",
+                        archiveNamed: 'Ziur zaude "{{name}}" artxibatu nahi duzula?',
+                        unarchiveNamed: 'Ziur zaude "{{name}}" desartxibatu nahi duzula?',
+                        deleteNamed: 'Ziur zaude "{{name}}" ezabatu nahi duzula?',
                     },
                     notification: {
                         success: {
@@ -2551,6 +2554,14 @@ const basqueTranslation: TranslationType = {
                     "Boto baliogabeen guztizkoak ({{totalInvalid}}) boto baliogabe inplizituen ({{implicitInvalid}}) eta boto baliogabe esplizituen ({{explicitInvalid}}) baturaren berdina izan behar du",
                 totalVotesDoesNotMatch:
                     "Boto guztizkoak ({{totalVotes}}) boto baliodun guztizkoen ({{totalValidVotes}}) eta boto baliogabe guztizkoen ({{totalInvalid}}) baturaren berdina izan behar du",
+                tallyCountOutOfRange:
+                    "Zenbaketa hau ({{count}}) kontaketa batek onar dezakeena baino handiagoa da ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Hautagaien botoen batura {{count}} da, kontaketa batek onar dezakeena baino handiagoa ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Boto baliogabe inplizituen eta esplizituen batura {{count}} da, kontaketa batek onar dezakeena baino handiagoa ({{limit}})",
+                totalVotesOutOfRange:
+                    "Boto baliodun guztizkoen eta boto baliogabe guztizkoen batura {{count}} da, kontaketa batek onar dezakeena baino handiagoa ({{limit}})",
                 unknownCountingAlgorithm:
                     "Lehiaketa honen zenbaketa-algoritmoa ({{countingAlgorithm}}) ez da ezaguna, beraz ezin da zehaztu hautagaien botoen baimendutako kopurua. Egiaztatu lehiaketaren konfigurazioa.",
                 blankBallotsInconsistent:
