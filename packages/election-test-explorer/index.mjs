@@ -3,7 +3,8 @@
 
 // One read-only renderer for an extracted Actions artifact and a private Codespace.
 import {createServer} from "node:http"
-import {lstat, mkdir, readFile, readdir, realpath, writeFile} from "node:fs/promises"
+import {constants} from "node:fs"
+import {lstat, mkdir, open, readFile, readdir, realpath, writeFile} from "node:fs/promises"
 import {join} from "node:path"
 import {pathToFileURL} from "node:url"
 
@@ -58,7 +59,66 @@ function tallySummary(data) {
     }
 }
 
-async function readCase(dir) {
+// These are fixed outputs from the isolated Rust plurality scenario, not
+// arbitrary archive entries, product realm dumps, or input paths from a URL.
+const DOWNLOADS = new Map([
+    ["election-setup.json", {label: "Election setup", format: "JSON", type: "application/json"}],
+    ["tally-report.html", {label: "Tally report", format: "HTML", type: "text/html; charset=utf-8"}],
+])
+
+function validateSetup(contents) {
+    const doc = JSON.parse(contents)
+    const names = doc.candidates.map(candidate => candidate.presentation.i18n.en.name)
+    const tag = /^Council election ([a-f0-9]{12})$/.exec(doc.election_event.presentation.i18n.en.name)?.[1]
+    requireValid(tag && doc.elections.length === 1 && doc.elections[0].external_id === "council-" + tag
+        && doc.contests.length === 1 && doc.contests[0].counting_algorithm === "plurality-at-large"
+        && doc.areas.length === 1 && doc.areas[0].name === "Council district"
+        && names.sort().join(",") === "Alice,Bob,Carol")
+    // A portable setup uses the destination's default realm. Never include even
+    // a synthetic realm, account, report package or completed ceremony.
+    requireValid(doc.keycloak_event_realm == null
+        && ["keys_ceremonies", "reports", "applications", "scheduled_events"].every(
+            key => doc[key] == null || Array.isArray(doc[key]) && doc[key].length === 0))
+    const pending = [doc]
+    while (pending.length) {
+        for (const [key, value] of Object.entries(pending.pop())) {
+            if (value == null) continue
+            if (/^(?:password|credentials|api[-_]?key|private[-_]?key|secret|client[-_]?secret|access[-_]?token|refresh[-_]?token|users|voters)$/i.test(key)) {
+                requireValid(typeof value === "string" && !value || Array.isArray(value) && !value.length)
+            }
+            if (typeof value === "object") pending.push(value)
+        }
+    }
+}
+
+async function readDownload(dir, name) {
+    const handle = await open(join(dir, name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+    try {
+        const info = await handle.stat()
+        const {size, nlink} = info
+        // Bound memory even if a cooperating test producer replaces a file mid-read.
+        requireValid(nlink === 1 && size > 0 && size <= 2 * 1024 * 1024 && info.isFile())
+        const buffer = Buffer.alloc(size + 1)
+        let offset = 0
+        while (offset < buffer.length) {
+            const {bytesRead} = await handle.read(buffer, offset, buffer.length - offset, offset)
+            if (!bytesRead) break
+            offset += bytesRead
+        }
+        requireValid(offset === size)
+        const data = buffer.subarray(0, size)
+        const contents = new TextDecoder("utf-8", {fatal: true}).decode(data)
+        if (name === "election-setup.json") validateSetup(contents)
+        else requireValid(/^\s*(?:<!doctype html[^>]*>\s*)?<html[\s>]/i.test(contents)
+            && contents.includes("<title>Electoral Results</title>")
+            && ["Alice", "Bob", "Carol"].every(candidate => contents.includes(candidate)))
+        return data
+    } finally {
+        await handle.close()
+    }
+}
+
+async function readCase(dir, files) {
     const run = await readJson(dir, "run.json")
     requireValid(run.schemaVersion === 1 && Array.isArray(run.steps) && Array.isArray(run.artifacts))
     const steps = run.steps.map(step => ({
@@ -81,15 +141,24 @@ async function readCase(dir) {
     if (run.artifacts.some(file => file.path === "tally-summary.json")) {
         row.tally = tallySummary(await readJson(dir, "tally-summary.json"))
     }
+    if (row.caseId === "plurality-five-ballot" && row.status === "passed") {
+        for (const [name, {label, format}] of DOWNLOADS) {
+            if (!run.artifacts.some(artifact => artifact.path === name)) continue
+            files.set(name, await readDownload(dir, name))
+            row.downloads ??= []
+            row.downloads.push({label, format, name})
+        }
+    }
     return row
 }
 
-export async function snapshot(root) {
+async function collectReport(root) {
     const rows = []
+    const attachments = new Map()
     async function collect(dir, depth) {
         const files = await readdir(dir, {withFileTypes: true})
         if (files.some(file => file.name === "run.json")) {
-            rows.push(await readCase(dir))
+            rows.push(await readCase(dir, attachments))
             return
         }
         for (const entry of files) {
@@ -98,7 +167,11 @@ export async function snapshot(root) {
     }
     await collect(root, 0)
     requireValid(new Set(rows.map(row => row.caseId)).size === rows.length)
-    return rows.sort((a, b) => a.caseId.localeCompare(b.caseId))
+    return {rows: rows.sort((a, b) => a.caseId.localeCompare(b.caseId)), attachments}
+}
+
+export async function snapshot(root) {
+    return (await collectReport(root)).rows
 }
 
 async function page(rows) {
@@ -112,11 +185,18 @@ async function page(rows) {
 }
 
 export async function build(root, out) {
-    const rows = await snapshot(root)
+    const {rows, attachments} = await collectReport(root)
     requireValid(rows.length > 0)
     const report = await page(rows)
     // Never mix a failed run with a stale report from another job.
     await mkdir(out)
+    if (attachments.size) {
+        const downloads = join(out, "downloads")
+        await mkdir(downloads)
+        for (const [name, data] of attachments) {
+            await writeFile(join(downloads, name), data, {flag: "wx"})
+        }
+    }
     await writeFile(join(out, "index.html"), report, {flag: "wx"})
 }
 
@@ -127,17 +207,27 @@ export async function serve(root, port = 4178) {
         res.setHeader("X-Content-Type-Options", "nosniff")
         res.setHeader("Cross-Origin-Resource-Policy", "same-origin")
         const {host} = req.headers
-        const local = ["localhost", "127.0.0.1"].some(ip => host === ip + ":" + server.address().port)
+        const boundPort = server.address().port
+        const local = ["localhost", "127.0.0.1"].some(ip => host === ip + ":" + boundPort)
         const codespace = process.env.CODESPACE_NAME
         const domain = process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN || "app.github.dev"
-        if (!local && !(codespace && host === codespace + "-" + port + "." + domain)) {
+        if (!local && !(codespace && host === codespace + "-" + boundPort + "." + domain)) {
             return res.writeHead(403).end()
         }
         if (req.method !== "GET") return res.writeHead(405).end()
         if (req.url === "/") return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8"}).end(html)
-        if (req.url !== "/runs.json") return res.writeHead(404).end()
+        const requested = req.url?.startsWith("/downloads/") ? req.url.slice("/downloads/".length) : ""
+        if (req.url !== "/runs.json" && !DOWNLOADS.has(requested)) return res.writeHead(404).end()
         try {
-            const rows = await snapshot(root)
+            const {rows, attachments} = await collectReport(root)
+            if (requested) {
+                if (!attachments.has(requested)) return res.writeHead(404).end()
+                return res.writeHead(200, {
+                    "Content-Type": DOWNLOADS.get(requested).type,
+                    "Content-Disposition": `attachment; filename="${requested}"`,
+                    "Content-Security-Policy": "sandbox; default-src 'none'",
+                }).end(attachments.get(requested))
+            }
             res.writeHead(200, {"Content-Type": "application/json"}).end(JSON.stringify(rows))
         } catch {
             res.writeHead(503).end()

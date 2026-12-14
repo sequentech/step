@@ -53,7 +53,9 @@ li.failed .marker { color: white; background: #af2937 }
 .candidate { margin-top: 14px; font-size: .95rem; display: grid; grid-template-columns: 48px 1fr 24px 66px; gap: 8px }
 .track, .bar { height: 9px; border-radius: 20px; background: var(--line) }
 .bar { background: #2464c3 }
-.tally a { display: inline-block; color: var(--blue); font-size: .92rem; margin-top: 20px; font-weight: 550 }
+.tally a, .downloads a { display: inline-block; color: var(--blue); font-size: .92rem; margin-top: 20px; font-weight: 550 }
+.downloads { border-top: 1px solid var(--line); margin-top: 24px }
+.downloads a { margin: 0 16px 10px 0 }
 @media (max-width: 760px) {
     main { grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 16px }
     header { gap: 6px 10px }

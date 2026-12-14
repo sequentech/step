@@ -4,7 +4,8 @@
 import {strict as assert} from "node:assert"
 import {execFileSync} from "node:child_process"
 import {once} from "node:events"
-import {mkdir, mkdtemp, readFile, rm, symlink, writeFile} from "node:fs/promises"
+import {get} from "node:http"
+import {link, mkdir, mkdtemp, readFile, rm, symlink, writeFile} from "node:fs/promises"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {test} from "node:test"
@@ -104,4 +105,112 @@ test("local server only serves the viewer and current snapshot, with no write AP
     assert.equal((await fetch(url + "/runs.json", {method: "POST"})).status, 405)
     await writeFile(join(dir, "run.json"), "{")
     assert.equal((await fetch(url + "/runs.json")).status, 503)
+})
+
+const setup = JSON.stringify({
+    keycloak_event_realm: null,
+    election_event: {presentation: {i18n: {en: {name: "Council election 123456789abc"}}}},
+    elections: [{external_id: "council-123456789abc"}],
+    contests: [{counting_algorithm: "plurality-at-large"}],
+    areas: [{name: "Council district"}],
+    candidates: ["Alice", "Bob", "Carol"].map(name => ({presentation: {i18n: {en: {name}}}})),
+})
+const productReport = Buffer.from("<!doctype html>\r\n<html><title>Electoral Results</title><h1>City council</h1>Alice 4, Bob 3, Carol 1</html>")
+const attachments = [{path: "election-setup.json"}, {path: "tally-report.html"}]
+
+async function addDownloads(dir, manifest = {}) {
+    await writeFile(join(dir, "run.json"), JSON.stringify({
+        ...base, artifacts: [...base.artifacts, ...attachments, {path: "realm-export.json"}],
+        ...manifest,
+    }))
+    await writeFile(join(dir, "election-setup.json"), setup)
+    await writeFile(join(dir, "tally-report.html"), productReport)
+    await writeFile(join(dir, "realm-export.json"), '{"users":[{"password":"refuse"}]}')
+}
+
+test("offline export preserves approved file bytes without re-rendering original reports", async t => {
+    const dir = await fixture(t)
+    await addDownloads(dir)
+    const out = join(dir, "artifact")
+    execFileSync(process.execPath, [cli, "export", dir, out])
+    assert.deepEqual(await readFile(join(out, "downloads", "tally-report.html")), productReport)
+    assert.equal(await readFile(join(out, "downloads", "election-setup.json"), "utf8"), setup)
+    const html = await readFile(join(out, "index.html"), "utf8")
+    const [row] = JSON.parse(html.match(/id="data">([\s\S]*?)<\/script>/)[1])
+    assert.deepEqual(row.downloads.map(file => file.name), ["election-setup.json", "tally-report.html"])
+    assert.doesNotMatch(html, /Alice 4, Bob 3, Carol 1|realm-export/)
+    await assert.rejects(readFile(join(out, "downloads", "realm-export.json")), {code: "ENOENT"})
+})
+
+test("only a passing synthetic scenario can publish its declared files", async t => {
+    const dir = await fixture(t)
+    await addDownloads(dir, {caseId: "another-case"})
+    assert.equal((await snapshot(dir))[0].downloads, undefined)
+    await addDownloads(dir, {status: "failed", steps: [{title: "Tally", status: "failed"}], artifacts: attachments})
+    assert.equal((await snapshot(dir))[0].downloads, undefined)
+    await addDownloads(dir)
+    await writeFile(join(dir, "election-setup.json"), JSON.stringify({
+        ...JSON.parse(setup), keycloak_event_realm: {clients: [{secret: "private"}]},
+    }))
+    await assert.rejects(snapshot(dir))
+    await writeFile(join(dir, "election-setup.json"), JSON.stringify({
+        ...JSON.parse(setup), contests: [{counting_algorithm: "plurality-at-large", "api-key": "refuse"}],
+    }))
+    await assert.rejects(snapshot(dir))
+    await addDownloads(dir)
+    await rm(join(dir, "tally-report.html"))
+    await link(join(dir, "run.json"), join(dir, "tally-report.html"))
+    await assert.rejects(snapshot(dir))
+    await rm(join(dir, "tally-report.html"))
+    await symlink(join(dir, "run.json"), join(dir, "tally-report.html"))
+    await assert.rejects(snapshot(dir))
+})
+
+test("live HTML is an attachment, not same-origin application content", async t => {
+    const dir = await fixture(t)
+    await addDownloads(dir)
+    const server = await serve(dir, 0)
+    t.after(() => server.close())
+    if (!server.listening) await once(server, "listening")
+    const url = "http://127.0.0.1:" + server.address().port
+    const response = await fetch(url + "/downloads/tally-report.html")
+    assert.equal(response.status, 200)
+    assert.match(response.headers.get("content-disposition"), /^attachment;/)
+    assert.equal(response.headers.get("content-security-policy"), "sandbox; default-src 'none'")
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), productReport)
+    assert.equal((await fetch(url + "/downloads/realm-export.json")).status, 404)
+    assert.equal((await fetch(url + "/downloads/tally-report.html?raw=1")).status, 404)
+    assert.equal((await fetch(url + "/downloads/tally-report.html", {method: "POST"})).status, 405)
+    await addDownloads(dir, {artifacts: []})
+    assert.equal((await fetch(url + "/downloads/tally-report.html")).status, 404)
+})
+
+test("a Codespaces-style forwarded host can read the viewer on the private listener", async t => {
+    const dir = await fixture(t)
+    const hostName = "council-test"
+    const forwardDomain = "app.github.dev"
+    const envKeys = {
+        CODESPACE_NAME: hostName,
+        GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN: forwardDomain,
+    }
+    for (const [key, value] of Object.entries(envKeys)) {
+        const previous = process.env[key]
+        process.env[key] = value
+        t.after(() => {
+            if (previous === undefined) delete process.env[key]
+            else process.env[key] = previous
+        })
+    }
+    const server = await serve(dir, 0)
+    t.after(() => server.close())
+    if (!server.listening) await once(server, "listening")
+    const port = server.address().port
+    const read = host => new Promise((resolve, reject) => {
+        get({hostname: "127.0.0.1", port, headers: {host}}, response => {
+            response.resume()
+            resolve(response.statusCode)
+        }).on("error", reject)
+    })
+    assert.equal(await read(hostName + "-" + port + "." + forwardDomain), 200)
+    assert.equal(await read("other-" + port + "." + forwardDomain), 403)
 })

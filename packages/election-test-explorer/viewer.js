@@ -48,6 +48,18 @@ function results(tally) {
     return panel
 }
 
+function downloads(files) {
+    const panel = make("section", null, "downloads")
+    panel.append(make("h3", "Downloads"))
+    for (const {label, format, name} of files) {
+        const link = make("a", label + " (" + format + ")")
+        link.href = "./downloads/" + name
+        link.download = name
+        panel.append(link)
+    }
+    return panel
+}
+
 function inspect(row) {
     const panel = byId("scenario")
     if (downloadUrl) URL.revokeObjectURL(downloadUrl)
@@ -77,6 +89,7 @@ function inspect(row) {
     panel.append(make("h3", "Timeline"), list)
     if (!row.steps.length) panel.append(make("p", "No steps recorded."))
     if (row.tally) panel.append(results(row.tally))
+    if (row.downloads?.length) panel.append(downloads(row.downloads))
 }
 
 function render() {

@@ -62,3 +62,23 @@ subdirectories with distinct case IDs. Only approved synthetic fields and the
 declared `tally-summary.json` counts are included. Unknown artifact paths,
 raw logs, credentials and ballot openings do not belong in these manifests.
 No arbitrary file server or public preview is required.
+
+## Downloads on a passed native run
+
+- **Election setup (JSON)**, when available, is the portable synthetic election
+  configuration, not an Admin Portal export ZIP or a backup. To recreate the configuration in a
+  disposable 10.1 test environment with a configured Step CLI, run:
+
+  ```sh
+  step-cli step import-election --file-path election-setup.json --is-local
+  ```
+
+  It uses the destination's default Keycloak realm. It does not contain the
+  roster, ballots, ceremony keys or tally state.
+- **Tally report (HTML)**, when available, is the original aggregate report
+  produced by the product. Download it and open it on your computer; the
+  Explorer does not execute report content in the app.
+
+Keep the extracted `downloads/` folder beside `index.html`. The pilot does not
+publish raw tally archives, realm exports, or PDFs. CI scans the standalone
+HTML and each original text download before uploading.

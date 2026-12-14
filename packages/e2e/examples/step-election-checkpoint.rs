@@ -119,16 +119,26 @@ const STEPS: [&str; 8] = [
 ];
 
 fn manifest(args: &[std::ffi::OsString]) -> Result<(), Box<dyn std::error::Error>> {
-    let [out, state, step, sha] = args else {
+    let [out, state, step, sha, mode @ ..] = args else {
         return Err(
-            "usage: step-election-checkpoint manifest OUT STATE STEP_INDEX BUILD_SHA".into(),
+            "usage: step-election-checkpoint manifest OUT STATE STEP_INDEX BUILD_SHA [--native]"
+                .into(),
         );
     };
+    let native = match mode {
+        [] => false,
+        [arg] if arg == "--native" => true,
+        _ => return Err("Invalid manifest mode".into()),
+    };
+    let mut titles = STEPS.to_vec();
+    if native {
+        titles.push("Save the product's aggregate tally report");
+    }
     let state = state.to_str().ok_or("Invalid state")?;
     let step: usize = step.to_str().ok_or("Invalid step")?.parse()?;
-    if step >= STEPS.len()
+    if step >= titles.len()
         || !matches!(state, "running" | "failed" | "passed")
-        || (state == "passed" && step + 1 != STEPS.len())
+        || (state == "passed" && step + 1 != titles.len())
     {
         return Err("Invalid manifest transition".into());
     }
@@ -136,7 +146,7 @@ fn manifest(args: &[std::ffi::OsString]) -> Result<(), Box<dyn std::error::Error
         .to_str()
         .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
     let out = Path::new(out);
-    let steps: Vec<_> = STEPS
+    let steps: Vec<_> = titles
         .iter()
         .enumerate()
         .map(|(i, title)| {
@@ -154,9 +164,16 @@ fn manifest(args: &[std::ffi::OsString]) -> Result<(), Box<dyn std::error::Error
         if !out.join("tally-summary.json").is_file() {
             return Err("A passing manifest requires the Rust tally summary".into());
         }
-        vec![
+        let mut files = vec![
             serde_json::json!({"label":"Recorded tally summary","path":"tally-summary.json","kind":"json"}),
-        ]
+        ];
+        if native {
+            if !out.join("tally-report.html").is_file() {
+                return Err("A passing native manifest requires the original tally report".into());
+            }
+            files.push(serde_json::json!({"label":"Tally report","path":"tally-report.html","kind":"html"}));
+        }
+        files
     } else {
         vec![]
     };

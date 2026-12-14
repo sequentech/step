@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Native election stories, run only inside the bootstrapped disposable Compose driver.
+mod downloads;
 mod fixture;
 mod portal;
 mod revote;
@@ -351,7 +352,7 @@ impl Driver {
         Ok(())
     }
 
-    fn tally(&self) -> Result<Value> {
+    fn tally(&self) -> Result<(String, Value)> {
         self.voting("CLOSED")?;
         let id = last_id(&self.step(&[
             "start-tally",
@@ -366,14 +367,15 @@ impl Driver {
             results_event_id:{_is_null:false}},order_by:{current_message_id:desc},limit:1){results_event_id}
         }",json!({"session":id}))?;
         let result = text(&one(&data["executions"])?["results_event_id"])?;
-        self.query(None,"query ($result:uuid!, $contest:uuid!){
+        let results = self.query(None,"query ($result:uuid!, $contest:uuid!){
           contests: sequent_backend_results_contest(where:{results_event_id:{_eq:$result},contest_id:{_eq:$contest}}){
             eligible:elegible_census total_votes total_valid_votes total_blank_votes total_invalid_votes
           }
           candidates: sequent_backend_results_contest_candidate(where:{results_event_id:{_eq:$result},contest_id:{_eq:$contest}}){
             candidate_id cast_votes winning_position
           }
-        }",json!({"result":result,"contest":self.contest}))
+        }",json!({"result":result,"contest":self.contest}))?;
+        Ok((id, results))
     }
 
     fn verify(&self, results: &Value) -> Result<()> {
@@ -399,7 +401,7 @@ fn manifest(step: usize, state: &str) -> Result<()> {
     let sha = env::var("STEP_E2E_BUILD_SHA").unwrap_or_default();
     ensure!(
         Command::new(CHECKPOINT)
-            .args(["manifest", OUT, state, &step.to_string(), &sha])
+            .args(["manifest", OUT, state, &step.to_string(), &sha, "--native"])
             .status()?
             .success(),
         "Explorer manifest failed"
@@ -423,7 +425,7 @@ fn run(size: usize, step: &mut usize) -> Result<()> {
     advance(3)?;
     driver.cast_five()?;
     advance(4)?;
-    let results = driver.tally()?;
+    let (tally_id, results) = driver.tally()?;
     advance(5)?;
     ensure!(
         one(&results["contests"])?
@@ -448,8 +450,10 @@ fn run(size: usize, step: &mut usize) -> Result<()> {
     );
     advance(7)?;
     driver.verify(&results)?;
+    advance(8)?;
+    downloads::stage_tally_report(&driver, &tally_id)?;
     driver.scratch.close()?;
-    manifest(7, "passed")
+    manifest(8, "passed")
 }
 
 fn main() -> Result<()> {
