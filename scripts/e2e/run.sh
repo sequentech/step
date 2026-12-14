@@ -397,12 +397,37 @@ report() {
         fi
     fi
 }
+# Only machine state from the disposable project's known services. The health
+# probe result codes (including -1 for some Docker probe errors) are enough to
+# distinguish a never-ready, restarted, or crashed service without raw logs.
+service_health() {
+    local service id info
+    local pattern='^(created|running|paused|restarting|removing|exited|dead) -?[0-9]+ (true|false) [0-9]+ (starting|healthy|unhealthy|none) [0-9]+( -?[0-9]+){0,5}$'
+    printf 'service state exit oom restarts health failures last_probe_exit_codes\n'
+    for service in graphql-engine postgres configure-minio windmill b3 postgres-b3 immudb; do
+        id=$(compose ps --all --quiet "$service" 2>/dev/null) || id=''
+        if [[ $id =~ ^[[:xdigit:]]{12,64}$ ]]; then
+            info=$(docker inspect --type container --format \
+                '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}} {{.RestartCount}}{{if .State.Health}} {{.State.Health.Status}} {{.State.Health.FailingStreak}}{{range .State.Health.Log}} {{.ExitCode}}{{end}}{{else}} none 0{{end}}' \
+                "$id" 2>/dev/null) || info=''
+            if [[ $info =~ $pattern ]]; then
+                printf '%s %s\n' "$service" "$info"
+                continue
+            fi
+        fi
+        printf '%s unavailable\n' "$service"
+    done
+}
+
 finish() {
     status=$?
     trap - EXIT
     if $stack_lanes; then
         compose ps --all --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}' \
             > "$STEP_E2E_OUTPUT_DIR/services.txt" || true
+        if (( status != 0 || ${#failed[@]} )); then
+            service_health | tee -a "$STEP_E2E_OUTPUT_DIR/services.txt" || true
+        fi
     fi
     if $native; then
         python3 "$battery/coverage/scan_artifacts.py" "$STEP_E2E_OUTPUT_DIR" || failed+=(secret-scan)
