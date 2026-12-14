@@ -226,7 +226,7 @@ PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetica
     Then the candidates should be listed as    Alice    Bob    Carol
     And the contest instruction should read "Vote for no more than 2"
     And the contest legend should read "Council seats Select up to 2 options"
-    And a screenshot named demo-PC-08/02-voting-screen-candidates is saved
+    And the unmarked council ballot is captured for the Explorer
     When the voter selects only Alice and continues to review
     Then no warning should appear before the review
     And the review should show only Alice

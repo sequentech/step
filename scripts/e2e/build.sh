@@ -122,6 +122,13 @@ $DOCKER run --rm \
                     fi
                 done
             done < /workspaces/step/scripts/e2e/robot/battery/common/core-tools.txt
+            examples=(step-election-checkpoint step-election-plurality step-ballot-screen step-native-coverage step-contest-marks step-record-pc08 step-area-count)
+            flags=(-p e2e)
+            for name in "${examples[@]}"; do flags+=(--example "$name"); done
+            build "${flags[@]}"
+            for name in "${examples[@]}"; do
+                install -m 0755 "$CARGO_TARGET_DIR/debug/examples/$name" "/out/$name"
+            done
             chown "$OUT_UID:$OUT_GID" /out/*
             exit 0
         fi

@@ -4,7 +4,7 @@
 
 # Run the backend E2E journeys on a fresh, isolated compose stack.
 #
-#   scripts/e2e/run.sh [--suite journeys|robot|all] [--keep] [--skip-images] [--skip-build] [--build-only] [-k PATTERN]
+#   scripts/e2e/run.sh [--suite journeys|robot|all|rust-plurality|rust-revote-contract] [--keep] [--skip-images] [--skip-build] [--build-only] [-k PATTERN]
 #   scripts/e2e/run.sh --suite battery ARGS...   runs scripts/e2e/run-battery.sh ARGS
 #
 #   --keep          leave the stack running (tear it down with --down)
@@ -82,7 +82,7 @@ if $battery_suite; then
     exec "$ROOT/scripts/e2e/run-battery.sh" ${battery_args[@]+"${battery_args[@]}"}
 fi
 keep=false images=true build=true build_only=false down_only=false bootstrap_only=false pattern=()
-suite=journeys
+suite=journeys replay_to=""
 service_logs=true
 while (($#)); do
     case "$1" in
@@ -93,10 +93,11 @@ while (($#)); do
         --build-only) build_only=true ;;
         --bootstrap-only) bootstrap_only=true ;;
         --no-service-logs) service_logs=false ;;
+        --replay-to) replay_to=${2:?--replay-to needs a checkpoint}; shift ;;
         --suite)
             case "${2:-}" in
-                journeys|robot|all) suite=$2; shift ;;
-                *) echo '--suite requires journeys, robot, all or battery' >&2; exit 2 ;;
+                journeys|robot|all|rust-plurality|rust-revote-contract) suite=$2; shift ;;
+                *) echo '--suite requires journeys, robot, all, battery, rust-plurality or rust-revote-contract' >&2; exit 2 ;;
             esac ;;
         -k)
             [[ $# -ge 2 && -n "$2" ]] || { echo '-k requires a pattern' >&2; exit 2; }
@@ -109,6 +110,24 @@ done
 if [[ "$suite" == robot && ${#pattern[@]} -gt 0 ]]; then
     echo '-k selects Python journeys; use --suite robot without -k' >&2
     exit 2
+fi
+
+if [[ -n $replay_to ]]; then
+    if [[ $suite != rust-plurality || -n ${CI:-} || -n ${GITHUB_ACTIONS:-} ]] || ! $keep || $down_only || $build_only; then
+        echo 'Replay requires a local --suite rust-plurality --keep run outside CI.' >&2
+        exit 2
+    fi
+    case "$replay_to" in
+        imported|ceremony|open|cast|tally) ;;
+        *) echo 'Unknown replay checkpoint' >&2; exit 2 ;;
+    esac
+fi
+if [[ $suite == rust-* ]]; then
+    service_logs=false
+    if ((${#pattern[@]})) || $coverage || $bootstrap_only; then
+        echo 'Native stories do not take journey filters, coverage instrumentation or bootstrap-only.' >&2
+        exit 2
+    fi
 fi
 
 # Resolve caller-relative overrides before builds, ownership checks or cleanup.
@@ -264,6 +283,9 @@ fi
 if $build; then
     phase "Building backend binaries"
     STEP_E2E_RUNTIME_IMAGE=$RUNTIME_IMAGE DOCKER=$DOCKER "$ROOT/scripts/e2e/build.sh"
+    if [[ $suite == rust-* ]]; then
+        STEP_E2E_RUNTIME_IMAGE=$RUNTIME_IMAGE STEP_E2E_BINARIES=battery DOCKER=$DOCKER "$ROOT/scripts/e2e/build.sh"
+    fi
 fi
 if $build_only; then
     phase "Build complete"
@@ -304,6 +326,24 @@ fi
 if $bootstrap_only; then
     phase "Bootstrap complete"
     exit 0
+fi
+
+if [[ $suite == rust-* ]]; then
+    [[ -x "$STEP_E2E_BIN_DIR/step-election-plurality" && -x "$STEP_E2E_BIN_DIR/step-election-checkpoint" ]] || {
+        echo 'Missing native election binaries; rebuild the battery tools.' >&2
+        exit 1
+    }
+    native_args=("${STEP_ROBOT_ELECTORATE:-1000}")
+    if [[ -n $replay_to ]]; then native_args+=(--replay-to "$replay_to"); fi
+    if [[ $suite == rust-revote-contract ]]; then native_args=(--revote-contract); fi
+    if $keep; then
+        printf 'Cleanup: STEP_E2E_OUTPUT_DIR=%q STEP_E2E_PROJECT=%q scripts/e2e/run.sh --down\n' "$OUTPUT" "$PROJECT"
+    fi
+    status=0
+    compose run --rm --no-deps --entrypoint /usr/bin/timeout \
+        --env STEP_E2E_NATIVE_PLURALITY=true --env "STEP_E2E_BUILD_SHA=$(git -C "$ROOT" rev-parse HEAD)" \
+        driver --kill-after=30s 10m /opt/step-e2e/bin/step-election-plurality "${native_args[@]}" || status=$?
+    exit "$status"
 fi
 
 # Only the Robot driver needs this pure-Python dependency. The service images
