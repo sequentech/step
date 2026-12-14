@@ -101,6 +101,8 @@ const catalanTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Error convertint bytes d'opció de vot escrita a cadena UTF-8: {{errorMessage}}",
                 ballotTooLarge: "Vot més gran de l'esperat",
+                duplicatedSelection: "La mateixa opció s'ha seleccionat més d'una vegada",
+                blankBallotWithSelections: "Vot marcat com en blanc però la pregunta té seleccions",
             },
             implicit: {
                 selectedMax:
@@ -117,6 +119,8 @@ const catalanTranslation: TranslationType = {
                 preferenceOrderWithGaps: "Vot invàlid! L'ordre de preferència té un o més buits.",
                 duplicatedPosition:
                     "Vot invàlid! La mateixa posició va ser seleccionada per a dos o més candidats.",
+                selectedDisabledCandidate:
+                    "Vot invàlid! S'ha seleccionat un candidat deshabilitat.",
             },
             explicit: {
                 notAllowed: "Vot marcat explícitament com a invàlid però la pregunta no ho permet",

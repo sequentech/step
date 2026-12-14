@@ -102,6 +102,9 @@ const tagalogTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Error sa pag-convert ng write-in mula bytes patungong UTF-8 na string: {{errorMessage}}",
                 ballotTooLarge: "Ang balota ay mas malaki kaysa sa inaasahan",
+                duplicatedSelection: "Ang parehong pagpipilian ay napili nang higit sa isang beses",
+                blankBallotWithSelections:
+                    "Ang balota ay minarkahang blangko ngunit may mga napili sa tanong",
             },
             implicit: {
                 selectedMax:
@@ -119,6 +122,8 @@ const tagalogTranslation: TranslationType = {
                     "Di-wastong boto! Ang pagkakasunod-sunod ng kagustuhan ay may isa o higit pang puwang.",
                 duplicatedPosition:
                     "Di-wastong boto! Ang parehong posisyon ay napili para sa dalawa o higit pang kandidato.",
+                selectedDisabledCandidate:
+                    "Di-wastong boto! May napiling kandidatong hindi pinagana.",
             },
             explicit: {
                 notAllowed:
