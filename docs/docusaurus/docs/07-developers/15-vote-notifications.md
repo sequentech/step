@@ -47,6 +47,7 @@ annotation. Its value is JSON, written as a string like any other annotation:
 | `webhook.endpoint` | Where notifications are posted. |
 | `webhook.issuer` | The `iss` claim: a name agreed with the receiver, not the realm's URL. |
 | `webhook.audience` | The `aud` claim. |
+| `webhook.retryable_unauthorized_codes` | Optional. The `code`s of the `401` answers that are sent again, for example `["bad_signature", "signature_expired"]`. Without it every `401` is sent again. |
 
 Unknown fields are refused. The settings are in the annotations and not in
 the presentation because voters can read the presentation.
@@ -75,7 +76,8 @@ The request never carries the area, the ballot, its content or its tracker.
 | Answer | Effect |
 |---|---|
 | `2xx` | Delivered. Final. |
-| `429`, `5xx`, `401` | Sent again: after the `Retry-After` of a `429` (seconds or an HTTP date), otherwise after a backoff that doubles from 1 second up to 5 minutes, with jitter. |
+| `429`, `5xx` | Sent again: after the `Retry-After` of a `429` (seconds or an HTTP date), otherwise after a backoff that doubles from 1 second up to 5 minutes, with jitter. |
+| `401` | Sent again after the backoff, since the next attempt is signed again. With `webhook.retryable_unauthorized_codes`, only when the answer's `code` is in the list; a `401` with another code, or with none, is then final, and an empty list makes every `401` final. |
 | Any other `4xx` | Failed. Final, not sent again. |
 
 A JSON answer can carry a `code`, which is logged with the attempt. A

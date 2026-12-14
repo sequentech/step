@@ -36,6 +36,11 @@ pub struct WebhookConfig {
     pub issuer: String,
     /// The `aud` claim.
     pub audience: String,
+    /// The `code`s of the `401` answers that are tried again. Without it
+    /// every `401` is; with it, a `401` with any other code, or none, is
+    /// final.
+    #[serde(default)]
+    pub retryable_unauthorized_codes: Option<Vec<String>>,
 }
 
 pub struct Webhook {
@@ -134,8 +139,10 @@ fn retry_after(value: &str, now: DateTime<Utc>) -> Option<Duration> {
 /// Reads a response: 2xx is delivered; `429`, `5xx` and `401` are tried
 /// again, since a later attempt is signed again and can get past a clock
 /// difference or keys the receiver has not loaded yet; any other answer is
-/// final. The code is the `code` of a JSON body, or the status of a refusal.
-pub fn classify(response: &Response, now: DateTime<Utc>) -> Outcome {
+/// final. The settings can name the codes of the `401` answers worth trying
+/// again, and then the others are final too. The code is the `code` of a
+/// JSON body, or the status of a refusal.
+pub fn classify(response: &Response, config: &WebhookConfig, now: DateTime<Utc>) -> Outcome {
     let code = serde_json::from_slice::<Value>(&response.body)
         .ok()
         .and_then(|body| body.get("code")?.as_str().map(str::to_string));
@@ -148,8 +155,16 @@ pub fn classify(response: &Response, now: DateTime<Utc>) -> Outcome {
                 .find(|(name, _)| name.eq_ignore_ascii_case(RETRY_AFTER))
                 .and_then(|(_, value)| retry_after(value, now)),
         ),
-        401 | 500..=599 => Outcome::Retry(None),
+        500..=599 => Outcome::Retry(None),
+        401 if retries_unauthorized(config, code.as_deref()) => Outcome::Retry(None),
         status => Outcome::Failed(code.or_else(|| Some(status.to_string()))),
+    }
+}
+
+fn retries_unauthorized(config: &WebhookConfig, code: Option<&str>) -> bool {
+    match &config.retryable_unauthorized_codes {
+        None => true,
+        Some(codes) => code.is_some_and(|code| codes.iter().any(|listed| listed == code)),
     }
 }
 
@@ -215,7 +230,7 @@ impl Contract for Webhook {
     }
 
     async fn classify_response(&self, response: &Response) -> Result<Outcome> {
-        Ok(classify(response, Utc::now()))
+        Ok(classify(response, &self.config, Utc::now()))
     }
 
     async fn build_reconciliation(
@@ -342,7 +357,13 @@ mod tests {
 
     #[test]
     fn retry_after_is_read_as_seconds_or_as_a_date() {
-        let retry = |value: &str| classify(&response(429, &[("Retry-After", value)], ""), now());
+        let retry = |value: &str| {
+            classify(
+                &response(429, &[("Retry-After", value)], ""),
+                &config(),
+                now(),
+            )
+        };
         let wait = |secs| Outcome::Retry(Some(Duration::from_secs(secs)));
         assert_eq!(retry(" 120 "), wait(120));
         // `now()` is 2026-01-02T03:04:10Z.
@@ -357,7 +378,7 @@ mod tests {
     #[test]
     fn part_of_a_second_until_the_retry_date_counts_as_a_whole_one() {
         let date = response(429, &[("Retry-After", "Fri, 02 Jan 2026 03:04:12 GMT")], "");
-        let wait = |now: &str| classify(&date, now.parse().unwrap());
+        let wait = |now: &str| classify(&date, &config(), now.parse().unwrap());
         let secs = |secs| Outcome::Retry(Some(Duration::from_secs(secs)));
         assert_eq!(wait("2026-01-02T03:04:10.400Z"), secs(2));
         // Less than a millisecond is still a wait.
@@ -367,7 +388,8 @@ mod tests {
 
     #[test]
     fn responses_are_read_as_documented() {
-        let read = |status: u16, body: &str| classify(&response(status, &[], body), now());
+        let read =
+            |status: u16, body: &str| classify(&response(status, &[], body), &config(), now());
         let some = |code: &str| Some(code.to_string());
         assert_eq!(
             read(202, r#"{"code":"accepted"}"#),
@@ -448,6 +470,47 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_choose_which_unauthorized_answers_are_retried() {
+        let read = |codes: Value, body: &str| {
+            let mut settings = json!({"endpoint": "x", "issuer": "i", "audience": "a"});
+            if !codes.is_null() {
+                settings["retryable_unauthorized_codes"] = codes;
+            }
+            let config: WebhookConfig = serde_json::from_value(settings).unwrap();
+            classify(&response(401, &[], body), &config, now())
+        };
+        let failed = |code: &str| Outcome::Failed(Some(code.to_string()));
+        let listed = || json!(["bad_signature", "signature_expired"]);
+        const EXPIRED: &str = r#"{"code":"signature_expired"}"#;
+        const UNKNOWN_KEY: &str = r#"{"code":"unknown_key"}"#;
+
+        assert_eq!(read(Value::Null, UNKNOWN_KEY), Outcome::Retry(None));
+        assert_eq!(read(Value::Null, ""), Outcome::Retry(None));
+
+        assert_eq!(read(listed(), EXPIRED), Outcome::Retry(None));
+        assert_eq!(read(listed(), UNKNOWN_KEY), failed("unknown_key"));
+        assert_eq!(read(listed(), ""), failed("401"));
+        assert_eq!(read(listed(), r#"{"code":7}"#), failed("401"));
+
+        assert_eq!(read(json!([]), EXPIRED), failed("signature_expired"));
+        assert_eq!(read(json!([]), ""), failed("401"));
+    }
+
+    #[test]
+    fn the_list_of_codes_does_not_change_other_answers() {
+        let config: WebhookConfig = serde_json::from_value(json!({
+            "endpoint": "x", "issuer": "i", "audience": "a",
+            "retryable_unauthorized_codes": [],
+        }))
+        .unwrap();
+        let read = |status: u16| classify(&response(status, &[], ""), &config, now());
+        assert_eq!(read(204), Outcome::Delivered(None));
+        assert_eq!(read(429), Outcome::Retry(None));
+        assert_eq!(read(503), Outcome::Retry(None));
+        assert_eq!(read(403), Outcome::Failed(Some("403".to_string())));
+    }
+
+    #[test]
     fn unknown_configuration_is_refused() {
         let parse = |value: Value| serde_json::from_value::<WebhookConfig>(value);
         assert!(parse(json!({"endpoint": "x", "issuer": "i"})).is_err());
@@ -455,5 +518,12 @@ mod tests {
             parse(json!({"endpoint": "x", "issuer": "i", "audience": "a", "receipt": true}))
                 .is_err()
         );
+        assert!(parse(json!({
+            "endpoint": "x", "issuer": "i", "audience": "a",
+            "retryable_unauthorized_codes": "bad_signature",
+        }))
+        .is_err());
+        let plain = parse(json!({"endpoint": "x", "issuer": "i", "audience": "a"})).unwrap();
+        assert_eq!(plain.retryable_unauthorized_codes, None);
     }
 }
