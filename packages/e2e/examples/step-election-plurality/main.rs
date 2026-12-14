@@ -8,6 +8,7 @@ mod fixture;
 mod plurality_evidence;
 mod portal;
 mod revote;
+mod setup;
 
 use anyhow::{bail, ensure, Context, Result};
 use plurality_evidence::{Candidate, Check, Failure, Observed};
@@ -300,7 +301,13 @@ impl Driver {
     }
 
     fn import(&mut self, doc: &Value) -> Result<()> {
-        let file = self.write("event.json", serde_json::to_vec(doc)?)?;
+        self.import_configuration(&serde_json::to_vec(doc)?)?;
+        self.import_census()
+    }
+
+    fn import_configuration(&mut self, bytes: &[u8]) -> Result<()> {
+        let doc: Value = serde_json::from_slice(bytes)?;
+        let file = self.write("event.json", bytes)?;
         self.event =
             last_id(&self.step(&["import-election", "--file-path", &file, "--is-local"])?)?;
         let rows = self.query(None,"query ($event: uuid!) {
@@ -341,6 +348,10 @@ impl Driver {
         let mut names: Vec<_> = self.names.values().map(String::as_str).collect();
         names.sort();
         ensure!(names == fixture::CANDIDATES, "Wrong candidate roster");
+        Ok(())
+    }
+
+    fn import_census(&self) -> Result<()> {
         let file = self.write("census.csv", fixture::census(&self.tag, self.size))?;
         self.step(&[
             "import-voters",
@@ -586,11 +597,13 @@ fn run(size: usize, step: &mut usize) -> Result<()> {
         downloads::stage_tally_report(&driver, &result_id),
         Check::TallyReport,
     )?;
+    advance(9)?;
+    phase(setup::verify_and_stage(&driver), Check::SetupImport)?;
     driver
         .scratch
         .close()
         .map_err(|_| Failure::new(Check::TallyReport, Observed::ReportScratchCleanupFailed))?;
-    manifest(8, "passed", None)
+    manifest(9, "passed", None)
 }
 
 fn main() -> Result<()> {

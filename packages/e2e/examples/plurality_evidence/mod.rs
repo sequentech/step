@@ -42,6 +42,8 @@ pub enum Check {
     WinnerPosition(Candidate),
     Checkpoint,
     TallyReport,
+    SetupImport,
+    SetupLinks,
     Stage,
 }
 
@@ -286,6 +288,14 @@ impl Check {
             Self::Checkpoint => (
                 "independent tally checkpoint",
                 "persisted turnout, totals and winner order agree",
+            ),
+            Self::SetupImport => (
+                "portable setup import",
+                "a new event with matching channel, candidates and contest rules is imported and staged",
+            ),
+            Self::SetupLinks => (
+                "portable setup relationships",
+                "the district and all candidates refer to the imported contest, with one revote allowed",
             ),
             Self::TallyReport => (
                 "aggregate tally report",

@@ -121,14 +121,8 @@ test("local server only serves the viewer and current snapshot, with no write AP
     assert.equal((await fetch(url + "/runs.json")).status, 503)
 })
 
-const setup = JSON.stringify({
-    keycloak_event_realm: null,
-    election_event: {presentation: {i18n: {en: {name: "Council election 123456789abc"}}}},
-    elections: [{external_id: "council-123456789abc"}],
-    contests: [{counting_algorithm: "plurality-at-large"}],
-    areas: [{name: "Council district"}],
-    candidates: ["Alice", "Bob", "Carol"].map(name => ({presentation: {i18n: {en: {name}}}})),
-})
+const setup = (await readFile(new URL("council-setup.json", import.meta.url), "utf8"))
+    .replaceAll("{{tag}}", "123456789abc")
 const productReport = Buffer.from("<!doctype html>\r\n<html><title>Electoral Results</title><h1>City council</h1>Alice 4, Bob 3, Carol 1</html>")
 const attachments = [{path: "election-setup.json"}, {path: "tally-report.html"}]
 
@@ -151,6 +145,11 @@ test("offline export preserves approved file bytes without re-rendering original
     assert.equal(await readFile(join(out, "downloads", "election-setup.json"), "utf8"), setup)
     const html = await readFile(join(out, "index.html"), "utf8")
     const [row] = JSON.parse(html.match(/id="data">([\s\S]*?)<\/script>/)[1])
+    assert.deepEqual(row.setup, {
+        event: "Council election 123456789abc", election: "City council", district: "Council district",
+        channels: ["online"], revotes: 1, contest: "Council seats", seats: 2,
+        method: "plurality-at-large", min: 1, max: 2, candidates: ["Alice", "Bob", "Carol"],
+    })
     assert.deepEqual(row.downloads.map(file => file.name), ["election-setup.json", "tally-report.html"])
     assert.doesNotMatch(html, /Alice 4, Bob 3, Carol 1|realm-export/)
     await assert.rejects(readFile(join(out, "downloads", "realm-export.json")), {code: "ENOENT"})
@@ -178,6 +177,21 @@ test("only a passing synthetic scenario can publish its declared files", async t
     await rm(join(dir, "tally-report.html"))
     await symlink(join(dir, "run.json"), join(dir, "tally-report.html"))
     await assert.rejects(snapshot(dir))
+})
+
+test("only the exact synthetic demo bytes are portable", async t => {
+    const dir = await fixture(t)
+    await addDownloads(dir)
+    for (const invalid of [
+        setup.replace("{", '{"notes":"unexpected",'),
+        setup.replace("{", '{"keycloak_event_realm":{"secret":"sensitive"},'),
+        setup.replace("Council election 123456789abc", "Council election 000000000000"),
+        setup.replace('"max_votes": 2', '"max_votes": 3'),
+        "\ufeff" + setup,
+    ]) {
+        await writeFile(join(dir, "election-setup.json"), invalid)
+        await assert.rejects(snapshot(dir))
+    }
 })
 
 test("live HTML is an attachment, not same-origin application content", async t => {

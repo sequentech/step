@@ -96,28 +96,27 @@ function validateBallotCapture(data) {
     requireValid(false)
 }
 
-function validateSetup(contents) {
-    const doc = JSON.parse(contents)
-    const names = doc.candidates.map(candidate => candidate.presentation.i18n.en.name)
-    const tag = /^Council election ([a-f0-9]{12})$/.exec(doc.election_event.presentation.i18n.en.name)?.[1]
-    requireValid(tag && doc.elections.length === 1 && doc.elections[0].external_id === "council-" + tag
-        && doc.contests.length === 1 && doc.contests[0].counting_algorithm === "plurality-at-large"
-        && doc.areas.length === 1 && doc.areas[0].name === "Council district"
-        && names.sort().join(",") === "Alice,Bob,Carol")
-    // A portable setup uses the destination's default realm. Never include even
-    // a synthetic realm, account, report package or completed ceremony.
-    requireValid(doc.keycloak_event_realm == null
-        && ["keys_ceremonies", "reports", "applications", "scheduled_events"].every(
-            key => doc[key] == null || Array.isArray(doc[key]) && doc[key].length === 0))
-    const pending = [doc]
-    while (pending.length) {
-        for (const [key, value] of Object.entries(pending.pop())) {
-            if (value == null) continue
-            if (/^(?:password|credentials|api[-_]?key|private[-_]?key|secret|client[-_]?secret|access[-_]?token|refresh[-_]?token|users|voters)$/i.test(key)) {
-                requireValid(typeof value === "string" && !value || Array.isArray(value) && !value.length)
-            }
-            if (typeof value === "object") pending.push(value)
-        }
+// Verify *bytes*, not just parsed keys: duplicate JSON properties, extra metadata
+// and alternate encodings cannot sneak into a portable download. The driver
+// imports this exact synthetic template and verifies its persisted relationships.
+const template = await readFile(new URL("council-setup.json", import.meta.url), "utf8")
+
+function verifySetup(bytes) {
+    const tag = /"name": "Council election ([a-f0-9]{12})"/.exec(bytes.toString("utf8"))?.[1]
+    requireValid(tag && bytes.equals(Buffer.from(template.replaceAll("{{tag}}", tag))))
+}
+
+function eventOverview(bytes) {
+    const doc = JSON.parse(bytes)
+    const title = row => row.presentation.i18n.en.name
+    const [election] = doc.elections
+    const [contest] = doc.contests
+    return {
+        event: title(doc.election_event), election: title(election), district: doc.areas[0].name,
+        channels: Object.keys(election.voting_channels).filter(key => election.voting_channels[key]),
+        revotes: election.num_allowed_revotes, contest: title(contest), seats: contest.winning_candidates_num,
+        method: contest.counting_algorithm, min: contest.min_votes, max: contest.max_votes,
+        candidates: doc.candidates.map(title),
     }
 }
 
@@ -142,7 +141,7 @@ async function readDownload(dir, name) {
             return data
         }
         const contents = new TextDecoder("utf-8", {fatal: true}).decode(data)
-        if (name === "election-setup.json") validateSetup(contents)
+        if (name === "election-setup.json") verifySetup(data)
         else requireValid(/^\s*(?:<!doctype html[^>]*>\s*)?<html[\s>]/i.test(contents)
             && contents.includes("<title>Electoral Results</title>")
             && ["Alice", "Bob", "Carol"].every(candidate => contents.includes(candidate)))
@@ -178,7 +177,9 @@ async function readCase(dir, files) {
     if (row.caseId === "plurality-five-ballot" && row.status === "passed") {
         for (const [name, {label, format}] of DOWNLOADS) {
             if (!run.artifacts.some(artifact => artifact.path === name)) continue
-            files.set(name, await readDownload(dir, name))
+            const bytes = await readDownload(dir, name)
+            files.set(name, bytes)
+            if (name === "election-setup.json") row.setup = eventOverview(bytes)
             row.downloads ??= []
             row.downloads.push({label, format, name})
         }

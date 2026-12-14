@@ -137,6 +137,7 @@ fn manifest(args: &[std::ffi::OsString]) -> Result<(), Box<dyn std::error::Error
     let mut titles = STEPS.to_vec();
     if native {
         titles.push("Save the product's aggregate tally report");
+        titles.push("Reimport the portable setup and verify its district, rules and candidates");
     }
     let state = state.to_str().ok_or("Invalid state")?;
     let step: usize = step.to_str().ok_or("Invalid step")?.parse()?;
@@ -193,6 +194,10 @@ fn manifest(args: &[std::ffi::OsString]) -> Result<(), Box<dyn std::error::Error
             if !out.join("tally-report.html").is_file() {
                 return Err("A passing native manifest requires the original tally report".into());
             }
+            if !out.join("election-setup.json").is_file() {
+                return Err("A passing native manifest requires a verified portable setup".into());
+            }
+            files.push(serde_json::json!({"label":"Election setup","path":"election-setup.json","kind":"json"}));
             files.push(serde_json::json!({"label":"Tally report","path":"tally-report.html","kind":"html"}));
         }
         files
