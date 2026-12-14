@@ -91,3 +91,12 @@ li.failed .diagnostic { background: #fff4f4; border-left: 3px solid #af2937 }
 .event-preview p, .event-preview output { font-size: .84rem; color: var(--subtle); margin-top: 6px }
 .event-preview output { display: inline-block; margin: 14px 8px 6px 0; color: #172c44 }
 .event-preview button { font-size: .8rem; padding: 4px 8px }
+.history { border: 1px solid var(--line); border-radius: 10px; margin: 16px 0; padding: 16px }
+.history h3 { margin: 0 0 10px }
+.milestones { display: flex; flex-wrap: wrap; gap: 6px }
+.milestones button { font-size: .9rem; padding: 6px 12px }
+.milestones button[aria-pressed=true] { color: white; background: #12468e }
+.history p { margin: 10px 0; color: var(--subtle) }
+.history details { font-size: .87rem }
+.history summary { color: var(--blue); cursor: pointer }
+.history code { display: block; padding: 10px; background: #f6f9fc; user-select: all }

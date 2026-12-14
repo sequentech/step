@@ -561,22 +561,43 @@ fn manifest(step: usize, state: &str, failure: Option<&Failure>) -> Result<()> {
     Ok(())
 }
 
-fn run(size: usize, step: &mut usize) -> Result<()> {
+fn replay_target(args: &[String]) -> Result<Option<usize>> {
+    match args {
+        [] => Ok(None),
+        [flag, name] if flag == "--replay-to" => plurality_evidence::REPLAY
+            .iter()
+            .find_map(|(step, value)| (*value == name).then_some(Some(*step)))
+            .context("Invalid replay checkpoint"),
+        _ => bail!("Use --replay-to with a single named checkpoint"),
+    }
+}
+
+fn run(size: usize, step: &mut usize, replay: Option<usize>) -> Result<()> {
     let mut advance = |index| {
         *step = index;
-        manifest(index, "running", None)
+        let stop = replay == Some(index);
+        manifest(index, if stop { "skipped" } else { "running" }, None)?;
+        Ok::<bool, anyhow::Error>(stop)
     };
     advance(0)?;
     let mut driver = Driver::new(size)?;
     driver.import(&fixture::document(&driver.tag)?)?;
-    advance(1)?;
+    if advance(1)? {
+        return Ok(());
+    }
     driver.ceremony()?;
-    advance(2)?;
+    if advance(2)? {
+        return Ok(());
+    }
     driver.step(&["publish", "--election-event-id", &driver.event])?;
     driver.voting("OPEN")?;
-    advance(3)?;
+    if advance(3)? {
+        return Ok(());
+    }
     driver.cast_five()?;
-    advance(4)?;
+    if advance(4)? {
+        return Ok(());
+    }
     let (result_id, results) = driver.tally()?;
     advance(5)?;
     verify_turnout(&results, size)?;
@@ -592,7 +613,9 @@ fn run(size: usize, step: &mut usize) -> Result<()> {
     advance(7)?;
     verify_winners(&rows)?;
     phase(driver.verify(&results), Check::Checkpoint)?;
-    advance(8)?;
+    if advance(8)? {
+        return Ok(());
+    }
     phase(
         downloads::stage_tally_report(&driver, &result_id),
         Check::TallyReport,
@@ -623,11 +646,12 @@ fn main() -> Result<()> {
     }
     let mut args = env::args().skip(1);
     let first = args.next();
-    ensure!(
-        args.next().is_none(),
-        "Use one electorate size or --revote-contract"
-    );
+    let replay = replay_target(&args.collect::<Vec<_>>())?;
     if first.as_deref() == Some("--revote-contract") {
+        ensure!(
+            replay.is_none(),
+            "Replay is only supported for the council story"
+        );
         return revote::run(Path::new(OUT));
     }
     let size = first.as_deref().unwrap_or("5").parse()?;
@@ -637,7 +661,7 @@ fn main() -> Result<()> {
     );
     fs::create_dir_all(OUT)?;
     let mut step = 0;
-    if let Err(error) = run(size, &mut step) {
+    if let Err(error) = run(size, &mut step, replay) {
         let failure = safe_failure(&error, Check::Stage);
         // Do not publish arbitrary errors, URLs, or product values.
         if manifest(step, "failed", Some(&failure)).is_err() {
@@ -651,6 +675,25 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn replay_is_opt_in_and_stops_only_after_verified_milestones() {
+        assert_eq!(replay_target(&[]).unwrap(), None);
+        for (name, completed) in [
+            ("imported", 1),
+            ("ceremony", 2),
+            ("open", 3),
+            ("cast", 4),
+            ("tally", 8),
+        ] {
+            assert_eq!(
+                replay_target(&["--replay-to".into(), name.into()]).unwrap(),
+                Some(completed)
+            );
+        }
+        assert!(replay_target(&["--replay-to".into(), "passed".into()]).is_err());
+        assert!(replay_target(&["--replay-to".into()]).is_err());
+    }
+
     #[test]
     fn only_accept_exact_row_and_cli_id() {
         assert!(one(&json!([])).is_err());

@@ -141,8 +141,10 @@ fn manifest(args: &[std::ffi::OsString]) -> Result<(), Box<dyn std::error::Error
     }
     let state = state.to_str().ok_or("Invalid state")?;
     let step: usize = step.to_str().ok_or("Invalid step")?.parse()?;
+    let replay =
+        native && state == "skipped" && plurality_evidence::REPLAY.iter().any(|(i, _)| *i == step);
     if step >= titles.len()
-        || !matches!(state, "running" | "failed" | "passed")
+        || (!replay && !matches!(state, "running" | "failed" | "passed"))
         || (state == "passed" && step + 1 != titles.len())
     {
         return Err("Invalid manifest transition".into());
@@ -165,6 +167,13 @@ fn manifest(args: &[std::ffi::OsString]) -> Result<(), Box<dyn std::error::Error
             serde_json::json!({"title":title, "status":status})
         })
         .collect();
+    if native {
+        for (completed, name) in plurality_evidence::REPLAY {
+            if completed <= step {
+                steps[completed - 1]["replay"] = serde_json::json!(name);
+            }
+        }
+    }
     if native && state == "failed" {
         // Only this intended internal pipe may augment reports. It accepts a
         // bounded allowlisted type, never the runtime's arbitrary error text.
@@ -183,14 +192,14 @@ fn manifest(args: &[std::ffi::OsString]) -> Result<(), Box<dyn std::error::Error
         steps[step]["expected"] = serde_json::json!(failure.expected());
         steps[step]["actual"] = serde_json::json!(failure.actual_label());
     }
-    let artifacts = if state == "passed" {
+    let artifacts = if state == "passed" || (replay && step == STEPS.len()) {
         if !out.join("tally-summary.json").is_file() {
             return Err("A passing manifest requires the Rust tally summary".into());
         }
         let mut files = vec![
             serde_json::json!({"label":"Recorded tally summary","path":"tally-summary.json","kind":"json"}),
         ];
-        if native {
+        if native && !replay {
             if !out.join("tally-report.html").is_file() {
                 return Err("A passing native manifest requires the original tally report".into());
             }
@@ -261,6 +270,49 @@ mod tests {
             ]
           }
         }"#).unwrap()
+    }
+
+    #[test]
+    fn partial_replays_do_not_satisfy_coverage_or_leak_downloads() {
+        let out = tempfile::tempdir().unwrap();
+        let run = |index: &str, native: bool| {
+            let mut args = vec![
+                out.path().as_os_str().to_owned(),
+                "skipped".into(),
+                index.into(),
+                "".into(),
+            ];
+            if native {
+                args.push("--native".into());
+            }
+            manifest(&args)
+        };
+        assert!(run("0", true).is_err());
+        assert!(run("3", false).is_err());
+        assert!(run("9", true).is_err());
+        assert!(run("8", true).is_err());
+        run("3", true).unwrap();
+        let read = || {
+            serde_json::from_slice::<serde_json::Value>(
+                &fs::read(out.path().join("run.json")).unwrap(),
+            )
+            .unwrap()
+        };
+        let row = read();
+        assert_eq!(row["status"], "skipped");
+        assert_eq!(row["steps"][2]["replay"], "open");
+        assert_eq!(row["steps"][2]["status"], "passed");
+        assert_eq!(row["steps"][3]["status"], "skipped");
+        assert_eq!(row["steps"][4]["status"], "pending");
+        assert_eq!(row["artifacts"], serde_json::json!([]));
+        atomic_json(
+            &out.path().join("tally-summary.json"),
+            &verify(fixture(), 1000).unwrap(),
+        )
+        .unwrap();
+        run("8", true).unwrap();
+        assert_eq!(read()["artifacts"].as_array().unwrap().len(), 1);
+        assert_eq!(read()["artifacts"][0]["path"], "tally-summary.json");
     }
 
     #[test]

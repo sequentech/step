@@ -123,6 +123,39 @@ function exploreSetup(setup) {
     return panel
 }
 
+function eventHistory(row) {
+    const panel = make("section", null, "history")
+    const checkpoints = row.steps.filter(step => step.replay)
+    const controls = make("div", null, "milestones")
+    const note = make("p")
+    const command = make("code")
+    const snapshots = {
+        imported: ["Import", "City council · Online voting configured · Three candidates, two seats · Census verified"],
+        ceremony: ["Keys", "Automatic ceremony · Both trustees confirmed key generation · Threshold 2 of 2"],
+        open: ["Open", "Ballot published · Online voting confirmed open for both the event and election"],
+        cast: ["Votes", "Five ballots cast · Receipts verified · No individual voter data shown"],
+        tally: ["Tally", "Voting closed · Turnout, totals and winner order verified"],
+    }
+    function select(name) {
+        for (const child of controls.children) child.setAttribute("aria-pressed", child.value === name)
+        note.textContent = snapshots[name][1]
+        command.textContent = "scripts/e2e/run.sh --suite rust-plurality --keep --replay-to " + name
+    }
+    for (const {replay} of checkpoints) {
+        const button = make("button", snapshots[replay][0])
+        button.value = replay
+        button.onclick = () => select(replay)
+        controls.append(button)
+    }
+    select(checkpoints.at(-1).replay)
+    const replay = make("details")
+    replay.append(make("summary", "Replay to this point in a fresh local stack"),
+        make("p", "Run in a fresh output directory. This keeps the disposable stack for inspection. Use the printed cleanup command afterwards."), command)
+    panel.append(make("h3", row.status === "skipped" ? "Partial replay · not a full pass" : "Verified checkpoints"),
+        controls, note, replay)
+    return panel
+}
+
 function inspect(row) {
     const panel = byId("scenario")
     if (downloadUrl) URL.revokeObjectURL(downloadUrl)
@@ -137,6 +170,7 @@ function inspect(row) {
     meta.append(make("code", row.caseId), badge(row.status), timing(row.durationMs))
     if (row.sha) meta.append(make("code", row.sha.slice(0, 12)))
     panel.append(meta, make("h2", row.title))
+    if (row.steps.some(step => step.replay)) panel.append(eventHistory(row))
     if (row.setup) panel.append(exploreSetup(row.setup))
     if (row.preview) panel.append(ballotPreview(row.preview))
     const list = make("ol")

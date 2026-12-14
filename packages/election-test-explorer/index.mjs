@@ -154,7 +154,12 @@ async function readDownload(dir, name) {
 async function readCase(dir, files) {
     const run = await readJson(dir, "run.json")
     requireValid(run.schemaVersion === 1 && Array.isArray(run.steps) && Array.isArray(run.artifacts))
-    const steps = run.steps.map(step => ({
+    const milestones = ["imported", "ceremony", "open", "cast", null, null, null, "tally"]
+    const firstUnfinished = run.steps.findIndex(step => step.status !== "passed")
+    const steps = run.steps.map((step, index) => ({
+        // Only offer fixed local commands for reached native story checkpoints.
+        ...(run.caseId === "plurality-five-ballot" && (firstUnfinished < 0 || index < firstUnfinished) &&
+            milestones[index] && step.replay === milestones[index] ? {replay: step.replay} : {}),
         title: label(step.title),
         status: status(step.status),
         detail: step.detail ? label(step.detail) : undefined,
@@ -171,7 +176,8 @@ async function readCase(dir, files) {
         durationMs: duration(run.durationMs),
         steps,
     }
-    if (run.artifacts.some(file => file.path === "tally-summary.json")) {
+    const replay = row.status === "skipped" && steps[7]?.replay === "tally"
+    if ((replay || row.status === "passed") && run.artifacts.some(file => file.path === "tally-summary.json")) {
         row.tally = tallySummary(await readJson(dir, "tally-summary.json"))
     }
     if (row.caseId === "plurality-five-ballot" && row.status === "passed") {

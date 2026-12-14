@@ -355,3 +355,25 @@ test("the Actions reader trusts only validated data and known files, never remot
     assert.doesNotMatch(await readFile(join(trusted, "index.html"), "utf8"), /injected/)
     assert.deepEqual(await readFile(join(trusted, "downloads", "tally-report.html")), productReport)
 })
+
+test("replay commands are limited to completed council milestones; partial replay never passes", async t => {
+    const dir = await fixture(t)
+    const path = join(dir, "run.json")
+    const steps = ["imported", "ceremony", "open", "cast", "", "", "", "tally"].map(replay =>
+        ({title: "Step", status: "passed", replay}))
+    await writeFile(path, JSON.stringify({...base, status: "skipped", steps}))
+    const [row] = await snapshot(dir)
+    assert.equal(row.status, "skipped")
+    assert.deepEqual(row.tally, tally)
+    assert.equal(row.steps[7].replay, "tally")
+    steps[7].status = "failed"
+    steps[0].replay = "imported; unsafe"
+    await writeFile(path, JSON.stringify({...base, status: "failed", steps}))
+    const [failed] = await snapshot(dir)
+    assert.equal(failed.steps[0].replay, undefined)
+    assert.equal(failed.steps[1].replay, "ceremony")
+    assert.equal(failed.steps[7].replay, undefined)
+    assert.equal(failed.tally, undefined)
+    await writeFile(path, JSON.stringify({...base, caseId: "unrelated", status: "failed", steps}))
+    assert.equal((await snapshot(dir))[0].steps[1].replay, undefined)
+})

@@ -8,11 +8,11 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$root"
 original=("$@")
 keep=false down=false images=true build=true dry_only=false nightly=false build_only=false native=false
-save_images='' load_images='' native_case=''
+save_images='' load_images='' native_case='' replay_to=''
 lanes=core,plurality,stack,browser
 filters=() includes=() paths='' seed='' chosen=()
 usage='run.sh [--suite robot|rust-plurality|rust-revote-contract] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
-       [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--skip-images]
+       [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--replay-to imported|ceremony|open|cast|tally] [--skip-images]
        [--skip-build] [--build-only] [--save-images DIR] [--load-images DIR] [--dry-run-only] | --down'
 while (($#)); do
     case "$1" in
@@ -33,6 +33,7 @@ while (($#)); do
         --dry-run-only) dry_only=true ;;
         --build-only) build_only=true ;;
         --keep) keep=true ;;
+        --replay-to) replay_to=${2:?--replay-to needs a checkpoint}; shift ;;
         --down) down=true ;;
         --skip-images) images=false ;;
         --save-images) save_images=${2:?--save-images needs a directory}; shift ;;
@@ -43,6 +44,16 @@ while (($#)); do
     esac
     shift
 done
+if [[ -n $replay_to ]]; then
+    if [[ $native_case != rust-plurality || -n ${CI:-} || -n ${GITHUB_ACTIONS:-} ]] || ! $keep || $down || $build_only; then
+        echo 'Replay requires a local --suite rust-plurality --keep run outside CI.' >&2
+        exit 2
+    fi
+    case "$replay_to" in
+        imported|ceremony|open|cast|tally) ;;
+        *) echo 'Unknown replay checkpoint' >&2; exit 2 ;;
+    esac
+fi
 if $native; then
     if [[ -n $paths || ${#filters[@]} -ne 0 || ${#includes[@]} -ne 0 ]] || $nightly || $dry_only; then
         echo 'A native suite runs a fixed story; Robot filters do not apply.' >&2
@@ -400,7 +411,8 @@ finish() {
         ((status)) || status=1
     fi
     if $keep; then
-        echo "Retained $STEP_E2E_PROJECT. Run STEP_E2E_PROJECT=$STEP_E2E_PROJECT scripts/e2e/run.sh --down to remove it."
+        printf 'Retained %s. To remove: STEP_E2E_OUTPUT_DIR=%q STEP_E2E_PROJECT=%q scripts/e2e/run.sh --down\n' \
+            "$STEP_E2E_PROJECT" "$STEP_E2E_OUTPUT_DIR" "$STEP_E2E_PROJECT"
     else
         teardown > "$STEP_E2E_OUTPUT_DIR/down.log" 2>&1 || status=1
     fi
@@ -443,6 +455,7 @@ if $native; then
         exit 1
     }
     native_args=("${STEP_ROBOT_ELECTORATE:-1000}")
+    if [[ -n $replay_to ]]; then native_args+=(--replay-to "$replay_to"); fi
     if [[ $native_case == rust-revote-contract ]]; then native_args=(--revote-contract); fi
     compose run --rm --no-deps --entrypoint /usr/bin/timeout \
         --env STEP_E2E_NATIVE_PLURALITY=true --env "STEP_E2E_BUILD_SHA=$(git rev-parse HEAD)" \

@@ -125,3 +125,20 @@ Voting Portal or Admin Portal session.
 Keep the extracted `downloads/` folder beside `index.html`. The pilot does not
 publish raw tally archives, realm exports, or PDFs. CI scans the standalone
 HTML and each original text download before uploading.
+
+## Replay a verified checkpoint locally
+
+Use the live viewer directions above, substituting the command shown under
+**Verified checkpoints** in the council case. For example:
+
+```sh
+scripts/e2e/run.sh --suite rust-plurality --keep --replay-to open
+```
+
+Each replay starts a fresh disposable election. Pick `imported`, `ceremony`,
+`open`, `cast` or `tally`. The driver stops after verifying that milestone;
+it does not roll back or resume a saved run. The Explorer shows the verified
+history, and at `tally` the checked totals. A replay is **skipped** for
+coverage, never a full pass. The CLI rejects replays in CI and without
+`--keep`. No Admin or voting credentials or service ports are exposed.
+Use the cleanup command printed by the launcher to remove the retained stack.

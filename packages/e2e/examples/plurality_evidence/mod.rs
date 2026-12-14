@@ -6,6 +6,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
 
+// Number of *completed* steps. A replay never completes the full manifest.
+pub const REPLAY: [(usize, &str); 5] = [
+    (1, "imported"),
+    (2, "ceremony"),
+    (3, "open"),
+    (4, "cast"),
+    (8, "tally"),
+];
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 pub enum Check {
     SignIn,
