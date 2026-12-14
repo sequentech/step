@@ -70,7 +70,7 @@ pub async fn reconcile_votes(
         .ok_or_else(|| anyhow!("The election event has no vote notification settings"))?;
     let keys: Arc<dyn Signer> =
         Arc::new(KeyRing::load(&transaction, tenant_id, election_event_id, &settings.keys).await?);
-    let contract = contract_for(&settings).await?;
+    let contract = contract_for(&settings);
     let records = records(&transaction, &*contract, votes, usernames).await?;
     contract
         .build_reconciliation(tenant_id, election_event_id, &records, &keys)

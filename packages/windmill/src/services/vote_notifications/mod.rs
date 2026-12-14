@@ -11,8 +11,8 @@
 //! once it is committed. The task builds the vote's [`event`] from the
 //! committed votes, asks the [`contract`] whether it is notified of, and
 //! [`notify`] sends the request, signed with the election event's [`keys`],
-//! and writes the outcome in the marker. The contract is the [`plugin`] the
-//! settings name, so no receiver's contract is in here.
+//! and writes the outcome in the marker. The contract is the [`webhook`]: a
+//! signed JWT posted to the endpoint the settings name.
 //!
 //! No table is added: the marker is the notification's state. A vote whose
 //! task could not be sent or was lost keeps a pending marker, and the
@@ -25,9 +25,9 @@ pub mod event;
 pub mod keys;
 pub mod marker;
 pub mod notify;
-pub mod plugin;
 pub mod reconcile;
 pub mod settings;
+pub mod webhook;
 
 #[cfg(test)]
 pub(crate) mod tests;

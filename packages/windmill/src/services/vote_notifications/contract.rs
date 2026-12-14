@@ -8,8 +8,8 @@
 
 use crate::services::vote_notifications::event::VoterEvent;
 use crate::services::vote_notifications::marker::Status;
-use crate::services::vote_notifications::plugin::PluginContract;
 use crate::services::vote_notifications::settings::Settings;
+use crate::services::vote_notifications::webhook::Webhook;
 use anyhow::Result;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -109,11 +109,8 @@ pub trait Contract: Send + Sync {
     ) -> Result<Vec<u8>>;
 }
 
-/// The contract of an election event with these settings: the plugin they
-/// name. The only place that knows where contracts come from. Fails when the
-/// plugin is not loaded.
-pub async fn contract_for(settings: &Settings) -> Result<Arc<dyn Contract>> {
-    Ok(Arc::new(
-        PluginContract::load(&settings.plugin, settings.config.clone()).await?,
-    ))
+/// The contract of an election event with these settings. The only place
+/// that knows which contracts exist.
+pub fn contract_for(settings: &Settings) -> Arc<dyn Contract> {
+    Arc::new(Webhook::new(settings.webhook.clone()))
 }

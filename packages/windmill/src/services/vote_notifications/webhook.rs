@@ -2,27 +2,34 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The example's contract, apart from the plugin interface so that it can be
-//! tested natively: one notification per voter, when the voter has cast all
-//! their ballots, posted as a signed JWT.
+//! The vote completion webhook, the built-in contract: one notification per
+//! voter, when the voter has cast all their ballots, posted as a signed JWT.
 
+use crate::services::vote_notifications::contract::{
+    Contract, Outcome, Record, Refused, Request, Response, Signer,
+};
+use crate::services::vote_notifications::event::{VoterEvent, VoterEventType};
+use anyhow::Result;
+use async_trait::async_trait;
 use chrono::{DateTime, NaiveDateTime, SecondsFormat, TimeDelta, Utc};
+use sequent_core::services::keycloak::get_event_realm;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::sync::Arc;
+use std::time::Duration;
+use uuid::Uuid;
 
-pub const PLUGIN_NAME: &str = "vote-notification-example";
-pub const VOTE_CAST: &str = "vote_cast";
+pub const NAME: &str = "vote-completion-webhook";
 /// Seconds a signed notification is valid for.
 pub const SIGNATURE_LIFETIME_SECS: i64 = 300;
-pub const REQUEST_TIMEOUT_MS: u64 = 10_000;
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 pub const JWS_CONTENT_TYPE: &str = "application/jose";
 pub const JWT_TYPE: &str = "JWT";
 const RETRY_AFTER: &str = "retry-after";
 
-/// The `config` of the election event's settings.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Config {
+pub struct WebhookConfig {
     /// Where notifications are posted.
     pub endpoint: String,
     /// The `iss` claim: a name agreed with the receiver, not the realm's URL.
@@ -31,37 +38,14 @@ pub struct Config {
     pub audience: String,
 }
 
-/// What the plugin reads of a voter event.
-#[derive(Debug, Clone, Deserialize)]
-pub struct VoterEvent {
-    #[serde(rename = "type")]
-    pub event_type: String,
-    pub tenant_id: String,
-    pub election_event_id: String,
-    pub voter_id: String,
-    pub username: Option<String>,
-    pub cast_at: DateTime<Utc>,
-    pub all_ballots_cast: bool,
+pub struct Webhook {
+    config: WebhookConfig,
 }
 
-/// A notification as a reconciliation lists it.
-#[derive(Debug, Clone, Deserialize)]
-pub struct Record {
-    pub notification_id: String,
-    pub event: VoterEvent,
-}
-
-/// How a response is read.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Reading {
-    Delivered(Option<String>),
-    /// Send again after these seconds, or after the host's backoff.
-    Retry(Option<u64>),
-    Failed(Option<String>),
-}
-
-fn realm(tenant_id: &str, election_event_id: &str) -> String {
-    format!("tenant-{tenant_id}-event-{election_event_id}")
+impl Webhook {
+    pub fn new(config: WebhookConfig) -> Self {
+        Self { config }
+    }
 }
 
 /// ISO 8601 in UTC with milliseconds and `Z`.
@@ -71,19 +55,19 @@ fn timestamp(time: &DateTime<Utc>) -> String {
 
 /// The receiver knows the voter by their username, not by the platform's
 /// user ID.
-fn receiver_voter_id(event: &VoterEvent) -> Result<&str, String> {
+fn receiver_voter_id(event: &VoterEvent) -> Result<&str, Refused> {
     event
         .username
         .as_deref()
         .filter(|username| !username.is_empty())
-        .ok_or_else(|| "The voter event has no username".to_string())
+        .ok_or_else(|| Refused("The voter event has no username".to_string()))
 }
 
 /// One notification per voter, when the voter has cast all their ballots. A
 /// voter the receiver could not be told about (no username) is refused, so
 /// neither a request nor a reconciliation ever meets one.
-pub fn notification_key(event: &VoterEvent) -> Result<Option<String>, String> {
-    if event.event_type != VOTE_CAST || !event.all_ballots_cast {
+pub fn notification_key(event: &VoterEvent) -> Result<Option<String>> {
+    if event.event_type != VoterEventType::VoteCast || !event.all_ballots_cast {
         return Ok(None);
     }
     receiver_voter_id(event)?;
@@ -93,11 +77,11 @@ pub fn notification_key(event: &VoterEvent) -> Result<Option<String>, String> {
 /// The claims of a notification signed at `now`. Nothing about the area, the
 /// elections, the ballots or their trackers is included.
 pub fn notification_claims(
-    notification_id: &str,
+    notification_id: &Uuid,
     event: &VoterEvent,
-    config: &Config,
+    config: &WebhookConfig,
     now: DateTime<Utc>,
-) -> Result<Value, String> {
+) -> Result<Value> {
     Ok(json!({
         "iss": config.issuer,
         "aud": config.audience,
@@ -106,7 +90,10 @@ pub fn notification_claims(
         "jti": notification_id,
         "notification_id": notification_id,
         "election_event_id": event.election_event_id,
-        "realm": realm(&event.tenant_id, &event.election_event_id),
+        "realm": get_event_realm(
+            &event.tenant_id.to_string(),
+            &event.election_event_id.to_string(),
+        ),
         "voter_id": receiver_voter_id(event)?,
         "voted_at": timestamp(&event.cast_at),
     }))
@@ -127,59 +114,55 @@ fn http_date(value: &str) -> Option<DateTime<Utc>> {
     })
 }
 
-/// `Retry-After` as seconds to wait from `now`: a number of seconds or an
-/// HTTP date (RFC 9110). A date in the past is no wait, and part of a second
-/// counts as a whole one, so the next attempt is never early.
-fn retry_after(value: &str, now: DateTime<Utc>) -> Option<u64> {
+/// `Retry-After` as a wait from `now`: a number of seconds or an HTTP date
+/// (RFC 9110). A date in the past is no wait, and part of a second counts as
+/// a whole one, so the next attempt is never early.
+fn retry_after(value: &str, now: DateTime<Utc>) -> Option<Duration> {
     let value = value.trim();
     if let Ok(seconds) = value.parse() {
-        return Some(seconds);
+        return Some(Duration::from_secs(seconds));
     }
     let wait = http_date(value)?.signed_duration_since(now);
     if wait <= TimeDelta::zero() {
-        return Some(0);
+        return Some(Duration::ZERO);
     }
     let whole = wait.num_seconds();
     let seconds = whole + i64::from(wait > TimeDelta::seconds(whole));
-    Some(seconds.unsigned_abs())
+    Some(Duration::from_secs(seconds.unsigned_abs()))
 }
 
 /// Reads a response: 2xx is delivered; `429`, `5xx` and `401` are tried
 /// again, since a later attempt is signed again and can get past a clock
 /// difference or keys the receiver has not loaded yet; any other answer is
 /// final. The code is the `code` of a JSON body, or the status of a refusal.
-pub fn classify(
-    status: u16,
-    headers: &[(String, String)],
-    body: &str,
-    now: DateTime<Utc>,
-) -> Reading {
-    let code = serde_json::from_str::<Value>(body)
+pub fn classify(response: &Response, now: DateTime<Utc>) -> Outcome {
+    let code = serde_json::from_slice::<Value>(&response.body)
         .ok()
         .and_then(|body| body.get("code")?.as_str().map(str::to_string));
-    match status {
-        200..=299 => Reading::Delivered(code),
-        429 => Reading::Retry(
-            headers
+    match response.status {
+        200..=299 => Outcome::Delivered(code),
+        429 => Outcome::Retry(
+            response
+                .headers
                 .iter()
                 .find(|(name, _)| name.eq_ignore_ascii_case(RETRY_AFTER))
                 .and_then(|(_, value)| retry_after(value, now)),
         ),
-        401 | 500..=599 => Reading::Retry(None),
-        status => Reading::Failed(code.or_else(|| Some(status.to_string()))),
+        401 | 500..=599 => Outcome::Retry(None),
+        status => Outcome::Failed(code.or_else(|| Some(status.to_string()))),
     }
 }
 
 /// The claims of the reconciliation: every voter who cast all their ballots,
 /// whether or not their notification was delivered.
 pub fn reconciliation_claims(
-    tenant_id: &str,
-    election_event_id: &str,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
     records: &[Record],
-    config: &Config,
-    reconciliation_id: &str,
+    config: &WebhookConfig,
+    reconciliation_id: &Uuid,
     now: DateTime<Utc>,
-) -> Result<Value, String> {
+) -> Result<Value> {
     let votes = records
         .iter()
         .map(|record| {
@@ -189,29 +172,83 @@ pub fn reconciliation_claims(
                 "voted_at": timestamp(&record.event.cast_at),
             }))
         })
-        .collect::<Result<Vec<_>, String>>()?;
+        .collect::<Result<Vec<_>>>()?;
     Ok(json!({
         "iss": config.issuer,
         "aud": config.audience,
         "iat": now.timestamp(),
         "reconciliation_id": reconciliation_id,
         "election_event_id": election_event_id,
-        "realm": realm(tenant_id, election_event_id),
+        "realm": get_event_realm(&tenant_id.to_string(), &election_event_id.to_string()),
         "generated_at": timestamp(&now),
         "total_voters": votes.len(),
         "votes": votes,
     }))
 }
 
+#[async_trait]
+impl Contract for Webhook {
+    fn name(&self) -> &str {
+        NAME
+    }
+
+    async fn notification_key(&self, event: &VoterEvent) -> Result<Option<String>> {
+        notification_key(event)
+    }
+
+    async fn build_request(
+        &self,
+        notification_id: &Uuid,
+        event: &VoterEvent,
+        signer: &Arc<dyn Signer>,
+    ) -> Result<Request> {
+        let claims = notification_claims(notification_id, event, &self.config, Utc::now())?;
+        Ok(Request {
+            method: "POST".to_string(),
+            url: self.config.endpoint.clone(),
+            headers: vec![("Content-Type".to_string(), JWS_CONTENT_TYPE.to_string())],
+            body: signer
+                .jws_sign(&claims.to_string(), Some(JWT_TYPE))?
+                .into_bytes(),
+            timeout: REQUEST_TIMEOUT,
+        })
+    }
+
+    async fn classify_response(&self, response: &Response) -> Result<Outcome> {
+        Ok(classify(response, Utc::now()))
+    }
+
+    async fn build_reconciliation(
+        &self,
+        tenant_id: &Uuid,
+        election_event_id: &Uuid,
+        records: &[Record],
+        signer: &Arc<dyn Signer>,
+    ) -> Result<Vec<u8>> {
+        let claims = reconciliation_claims(
+            tenant_id,
+            election_event_id,
+            records,
+            &self.config,
+            &Uuid::new_v4(),
+            Utc::now(),
+        )?;
+        Ok(signer
+            .jws_sign(&claims.to_string(), Some(JWT_TYPE))?
+            .into_bytes())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::vote_notifications::marker::Status;
 
     const TENANT: &str = "11111111-1111-4111-8111-111111111111";
     const EVENT: &str = "22222222-2222-4222-8222-222222222222";
     const NOTIFICATION: &str = "33333333-3333-4333-8333-333333333333";
 
-    fn config() -> Config {
+    fn config() -> WebhookConfig {
         serde_json::from_value(json!({
             "endpoint": "https://receiver.invalid/v1/vote-notifications",
             "issuer": "voting",
@@ -222,11 +259,11 @@ mod tests {
 
     fn event(all_ballots_cast: bool) -> Value {
         json!({
-            "event_id": "00000000-0000-0000-0000-000000000000",
+            "event_id": Uuid::nil(),
             "type": "vote_cast",
             "tenant_id": TENANT,
             "election_event_id": EVENT,
-            "election_id": "00000000-0000-0000-0000-000000000000",
+            "election_id": Uuid::nil(),
             "voter_id": "user-1",
             "username": "voter-username-1",
             "cast_at": "2026-01-02T03:04:05.678901Z",
@@ -242,11 +279,15 @@ mod tests {
         "2026-01-02T03:04:10Z".parse().unwrap()
     }
 
-    fn headers(headers: &[(&str, &str)]) -> Vec<(String, String)> {
-        headers
-            .iter()
-            .map(|(name, value)| (name.to_string(), value.to_string()))
-            .collect()
+    fn response(status: u16, headers: &[(&str, &str)], body: &str) -> Response {
+        Response {
+            status,
+            headers: headers
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.to_string()))
+                .collect(),
+            body: body.as_bytes().to_vec(),
+        }
     }
 
     fn realm() -> String {
@@ -264,8 +305,8 @@ mod tests {
 
     #[test]
     fn the_claims_are_the_documented_ones_and_nothing_else() {
-        let claims =
-            notification_claims(NOTIFICATION, &voter_event(event(true)), &config(), now()).unwrap();
+        let id: Uuid = NOTIFICATION.parse().unwrap();
+        let claims = notification_claims(&id, &voter_event(event(true)), &config(), now()).unwrap();
         assert_eq!(
             claims,
             json!({
@@ -289,8 +330,9 @@ mod tests {
             let mut completed = event(true);
             completed["username"] = username.clone();
             let completed = voter_event(completed);
-            assert!(notification_key(&completed).is_err());
-            assert!(notification_claims(NOTIFICATION, &completed, &config(), now()).is_err());
+            let refusal = notification_key(&completed).unwrap_err();
+            assert!(refusal.is::<Refused>());
+            assert!(notification_claims(&Uuid::nil(), &completed, &config(), now()).is_err());
             // Until the voter has finished, the username does not matter.
             let mut unfinished = event(false);
             unfinished["username"] = username;
@@ -300,13 +342,13 @@ mod tests {
 
     #[test]
     fn retry_after_is_read_as_seconds_or_as_a_date() {
-        let retry = |value: &str| classify(429, &headers(&[("Retry-After", value)]), "", now());
-        let wait = |secs| Reading::Retry(Some(secs));
+        let retry = |value: &str| classify(&response(429, &[("Retry-After", value)], ""), now());
+        let wait = |secs| Outcome::Retry(Some(Duration::from_secs(secs)));
         assert_eq!(retry(" 120 "), wait(120));
         // `now()` is 2026-01-02T03:04:10Z.
         assert_eq!(retry("Fri, 02 Jan 2026 03:05:10 GMT"), wait(60));
         assert_eq!(retry("Fri, 02 Jan 2026 03:00:00 GMT"), wait(0));
-        assert_eq!(retry("soon"), Reading::Retry(None));
+        assert_eq!(retry("soon"), Outcome::Retry(None));
         // The two obsolete formats, one minute after `now()`.
         assert_eq!(retry("Friday, 02-Jan-26 03:05:10 GMT"), wait(60));
         assert_eq!(retry("Fri Jan  2 03:05:10 2026"), wait(60));
@@ -314,9 +356,9 @@ mod tests {
 
     #[test]
     fn part_of_a_second_until_the_retry_date_counts_as_a_whole_one() {
-        let date = headers(&[("Retry-After", "Fri, 02 Jan 2026 03:04:12 GMT")]);
-        let wait = |now: &str| classify(429, &date, "", now.parse().unwrap());
-        let secs = |secs| Reading::Retry(Some(secs));
+        let date = response(429, &[("Retry-After", "Fri, 02 Jan 2026 03:04:12 GMT")], "");
+        let wait = |now: &str| classify(&date, now.parse().unwrap());
+        let secs = |secs| Outcome::Retry(Some(Duration::from_secs(secs)));
         assert_eq!(wait("2026-01-02T03:04:10.400Z"), secs(2));
         // Less than a millisecond is still a wait.
         assert_eq!(wait("2026-01-02T03:04:11.9999995Z"), secs(1));
@@ -325,68 +367,89 @@ mod tests {
 
     #[test]
     fn responses_are_read_as_documented() {
-        let read = |status: u16, body: &str| classify(status, &[], body, now());
+        let read = |status: u16, body: &str| classify(&response(status, &[], body), now());
         let some = |code: &str| Some(code.to_string());
         assert_eq!(
             read(202, r#"{"code":"accepted"}"#),
-            Reading::Delivered(some("accepted"))
+            Outcome::Delivered(some("accepted"))
         );
-        assert_eq!(read(204, ""), Reading::Delivered(None));
-        assert_eq!(read(429, ""), Reading::Retry(None));
-        assert_eq!(read(503, "<html>"), Reading::Retry(None));
+        assert_eq!(read(204, ""), Outcome::Delivered(None));
+        assert_eq!(read(429, ""), Outcome::Retry(None));
+        assert_eq!(read(503, "<html>"), Outcome::Retry(None));
         assert_eq!(
             read(401, r#"{"code":"bad_signature"}"#),
-            Reading::Retry(None)
+            Outcome::Retry(None)
         );
-        assert_eq!(read(401, ""), Reading::Retry(None));
+        assert_eq!(read(401, ""), Outcome::Retry(None));
         assert_eq!(
             read(400, r#"{"code":"unknown_realm"}"#),
-            Reading::Failed(some("unknown_realm"))
+            Outcome::Failed(some("unknown_realm"))
         );
-        assert_eq!(read(422, ""), Reading::Failed(some("422")));
+        assert_eq!(read(422, ""), Outcome::Failed(some("422")));
         // Redirects are not followed.
-        assert_eq!(read(302, ""), Reading::Failed(some("302")));
+        assert_eq!(read(302, ""), Outcome::Failed(some("302")));
     }
 
     #[test]
     fn the_reconciliation_lists_every_voter_who_finished() {
         let mut second = event(true);
         second["username"] = json!("voter-username-2");
-        let records: Vec<Record> = serde_json::from_value(json!([
-            {"notification_id": "n-1", "key": "user-1", "event": event(true),
-             "status": "delivered", "delivered_at": "2026-01-02T03:04:06Z"},
-            {"notification_id": "n-2", "key": "user-2", "event": second,
-             "status": "expired", "delivered_at": null},
-        ]))
+        let record = |id: u128, status: Status, event: Value| Record {
+            notification_id: Uuid::from_u128(id),
+            key: String::new(),
+            event: voter_event(event),
+            status: Some(status),
+            delivered_at: None,
+        };
+        let records = [
+            record(1, Status::Delivered, event(true)),
+            record(2, Status::Expired, second),
+        ];
+        let (tenant, election_event): (Uuid, Uuid) =
+            (TENANT.parse().unwrap(), EVENT.parse().unwrap());
+        let claims = reconciliation_claims(
+            &tenant,
+            &election_event,
+            &records,
+            &config(),
+            &Uuid::from_u128(9),
+            now(),
+        )
         .unwrap();
-        let claims =
-            reconciliation_claims(TENANT, EVENT, &records, &config(), "r-9", now()).unwrap();
         assert_eq!(
             claims,
             json!({
                 "iss": "voting",
                 "aud": "receiver",
                 "iat": 1_767_323_050,
-                "reconciliation_id": "r-9",
+                "reconciliation_id": Uuid::from_u128(9),
                 "election_event_id": EVENT,
                 "realm": realm(),
                 "generated_at": "2026-01-02T03:04:10.000Z",
                 "total_voters": 2,
                 "votes": [
-                    {"notification_id": "n-1", "voter_id": "voter-username-1",
+                    {"notification_id": Uuid::from_u128(1), "voter_id": "voter-username-1",
                      "voted_at": "2026-01-02T03:04:05.678Z"},
-                    {"notification_id": "n-2", "voter_id": "voter-username-2",
+                    {"notification_id": Uuid::from_u128(2), "voter_id": "voter-username-2",
                      "voted_at": "2026-01-02T03:04:05.678Z"},
                 ],
             })
         );
-        let empty = reconciliation_claims(TENANT, EVENT, &[], &config(), "r-0", now()).unwrap();
+        let empty = reconciliation_claims(
+            &tenant,
+            &election_event,
+            &[],
+            &config(),
+            &Uuid::nil(),
+            now(),
+        )
+        .unwrap();
         assert_eq!(empty["total_voters"], json!(0));
     }
 
     #[test]
     fn unknown_configuration_is_refused() {
-        let parse = |value: Value| serde_json::from_value::<Config>(value);
+        let parse = |value: Value| serde_json::from_value::<WebhookConfig>(value);
         assert!(parse(json!({"endpoint": "x", "issuer": "i"})).is_err());
         assert!(
             parse(json!({"endpoint": "x", "issuer": "i", "audience": "a", "receipt": true}))

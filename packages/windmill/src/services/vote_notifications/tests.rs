@@ -5,12 +5,9 @@
 //! Vote notifications against a real PostgreSQL and a mock endpoint, with
 //! synthetic data: settings in an election event's annotation, keys in the
 //! secrets, synthetic votes with their markers, the attempts of the
-//! notification task, the review's scan and the reconciliation, with the
-//! example plugin
-//! (`packages/plugins/vote_notification_example`) as the contract. Run with
-//! `CAST_VOTE_TEST_DATABASE_URL=… VOTE_NOTIFICATIONS_TEST_PLUGIN_WASM=…
-//! cargo test -p windmill --lib services::vote_notifications --
-//! --include-ignored --test-threads=1`. The database has no foreign keys
+//! notification task, the review's scan and the reconciliation. Run with
+//! `CAST_VOTE_TEST_DATABASE_URL=… cargo test -p windmill --lib
+//! services::vote_notifications -- --include-ignored --test-threads=1`. The database has no foreign keys
 //! enforced: the votes name areas that have no row.
 
 use super::backoff::{BASE_DELAY, MAX_DELAY};
@@ -20,8 +17,8 @@ use super::marker::{take_overdue, Marker, Status, OVERDUE_AFTER};
 use super::notify::{http_client, notification_id, notify_vote_cast, Notified, VoteCast};
 use super::reconcile::{reconcile_votes, records, valid_votes};
 use super::settings::{self, ANNOTATION};
+use super::webhook::{NAME as WEBHOOK, SIGNATURE_LIFETIME_SECS};
 use crate::services::cast_votes::CastVoteStatus;
-use crate::services::plugins_manager::plugin_manager::init_plugin_manager_with;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use deadpool_postgres::Pool;
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
@@ -37,20 +34,6 @@ const MASTER_SECRET: &str = "000102030405060708090a0b0c0d0e0f1011121314151617181
 pub(super) const DAY: u64 = 86_400;
 /// What the mock endpoint's `429` asks to wait.
 const RETRY_AFTER_SECS: u64 = 7;
-/// The name of the example plugin, and so of its contract.
-pub(crate) const EXAMPLE_PLUGIN: &str = "vote-notification-example";
-/// Seconds a notification signed by the example plugin is valid for.
-const SIGNATURE_LIFETIME_SECS: i64 = 300;
-
-/// Loads the built example plugin into the plugins manager, in place of the
-/// plugins of the buckets.
-pub(crate) async fn load_example_plugin() {
-    let path = std::env::var("VOTE_NOTIFICATIONS_TEST_PLUGIN_WASM")
-        .expect("the path of the built example plugin");
-    let wasm = std::fs::read(&path).expect("the built example plugin");
-    init_plugin_manager_with(vec![(path, wasm)]).await.unwrap();
-}
-
 struct Received {
     head: String,
     body: String,
@@ -158,7 +141,6 @@ impl Fixture {
     /// An election event whose annotation sends to `url`, with `keys`
     /// generated and stored in the secrets.
     pub(super) async fn new(url: &str, keys: Vec<KeyConfig>, retry_window_secs: u64) -> Self {
-        load_example_plugin().await;
         std::env::set_var("SECRETS_BACKEND", "EnvVarMasterSecret");
         std::env::set_var("MASTER_SECRET", MASTER_SECRET);
         let mut config = deadpool_postgres::Config::new();
@@ -195,8 +177,7 @@ impl Fixture {
         let settings = json!({
             "retry_window_secs": retry_window_secs,
             "keys": keys,
-            "plugin": EXAMPLE_PLUGIN,
-            "config": {"endpoint": url, "issuer": "voting", "audience": "receiver"},
+            "webhook": {"endpoint": url, "issuer": "voting", "audience": "receiver"},
         });
         fixture
             .client
@@ -403,10 +384,10 @@ impl Fixture {
         notify_vote_cast(&self.pool, &http_client().unwrap(), cast).await
     }
 
-    /// The ID of the notification of `voter`, whom the example plugin keys
+    /// The ID of the notification of `voter`, whom the webhook keys
     /// notifications by.
     fn notification_id(&self, voter: &str) -> String {
-        notification_id(&self.event, EXAMPLE_PLUGIN, voter).to_string()
+        notification_id(&self.event, WEBHOOK, voter).to_string()
     }
 
     async fn annotations(&self) -> Value {
@@ -705,7 +686,7 @@ async fn an_unreachable_endpoint_is_retried_until_the_window_ends() {
     // review sends late.
     let endpoint = MockEndpoint::start(&[]).await;
     fixture
-        .change_settings(|settings| settings["config"]["endpoint"] = json!(endpoint.url))
+        .change_settings(|settings| settings["webhook"]["endpoint"] = json!(endpoint.url))
         .await;
     fixture.reopen(vote).await;
     fixture.age(vote, 20.0).await;
@@ -748,12 +729,12 @@ async fn a_new_key_signs_from_its_active_from() {
 
 #[tokio::test]
 #[ignore = "requires the disposable database fixture"]
-async fn election_events_sign_with_their_own_keys_through_the_one_plugin() {
+async fn election_events_sign_with_their_own_keys() {
     let endpoints = [
         MockEndpoint::start(&[]).await,
         MockEndpoint::start(&[]).await,
     ];
-    // Two election events with the same plugin and a key of the same name.
+    // Two election events with a key of the same name.
     let first = Fixture::new(&endpoints[0].url, one_key(), DAY).await;
     let second = Fixture::new(&endpoints[1].url, one_key(), DAY).await;
     let mut attempts = Vec::new();
@@ -800,7 +781,7 @@ async fn election_events_sign_with_their_own_keys_through_the_one_plugin() {
 
 #[tokio::test]
 #[ignore = "requires the disposable database fixture"]
-async fn a_notification_waits_while_its_settings_its_key_or_its_plugin_are_missing() {
+async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
     let endpoint = MockEndpoint::start(&[]).await;
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
     let vote = fixture.vote("voter-1", fixture.election).await;
@@ -814,10 +795,12 @@ async fn a_notification_waits_while_its_settings_its_key_or_its_plugin_are_missi
         fixture.notify(vote, "voter-1").await,
         Notified::Retry(MAX_DELAY)
     );
-    // They name a plugin that is not loaded.
+    // They have no webhook.
     fixture.set_annotations(annotations.clone()).await;
     fixture
-        .change_settings(|settings| settings["plugin"] = json!("not-loaded"))
+        .change_settings(|settings| {
+            settings.as_object_mut().unwrap().remove("webhook");
+        })
         .await;
     assert_eq!(
         fixture.notify(vote, "voter-1").await,
@@ -981,7 +964,7 @@ async fn the_reconciliation_lists_every_voter_who_finished_whatever_became_of_th
         .await
         .unwrap()
         .unwrap();
-    let contract = contract_for(&settings).await.unwrap();
+    let contract = contract_for(&settings);
     let listed = records(&fixture.client, &*contract, votes, &usernames)
         .await
         .unwrap();
@@ -1050,7 +1033,7 @@ async fn the_reconciliation_counts_the_elections_a_voter_was_authorized_for() {
         .await
         .unwrap()
         .unwrap();
-    let contract = contract_for(&settings).await.unwrap();
+    let contract = contract_for(&settings);
     let usernames: HashMap<String, String> = ["scoped", "unscoped", "early"]
         .iter()
         .map(|voter| (voter.to_string(), username_of(voter)))

@@ -4,7 +4,6 @@
 use crate::services::plugins_manager::plugin_db_manager::{
     PluginDbManager, PluginTransactionsManager, TxnHost,
 };
-use crate::services::vote_notifications::contract::Signer;
 use anyhow::{anyhow, Context, Result};
 use core::{option::Option::None, result::Result::Err};
 use sequent_core::{
@@ -13,9 +12,6 @@ use sequent_core::{
             add_to_linker as add_auth_to_linker, Host as HostAuth,
         },
         plugin_bindings::{plugins_manager::common::types::Manifest, Plugin as PluginInterface},
-        signing_bindings::plugins_manager::signing::jws::{
-            add_to_linker as add_signing_to_linker, Host as HostSigning,
-        },
         transactions_manager_bindings::plugins_manager::transactions_manager::transaction::add_to_linker as add_transaction_linker,
     },
     services::{authorization::authorize, jwt::JwtClaims},
@@ -140,7 +136,6 @@ pub struct PluginStore {
     pub resource_table: ResourceTable,
     pub transactions_manager: PluginTransactionsManager,
     pub plugin_auth: PluginAuth,
-    pub plugin_signing: PluginSigning,
 }
 
 impl WasiView for PluginStore {
@@ -185,7 +180,6 @@ impl Plugin {
             wasi: wasi,
             transactions_manager,
             plugin_auth: PluginAuth::new(),
-            plugin_signing: PluginSigning::default(),
         };
 
         let mut store = Store::new(engine, plugin_store);
@@ -196,10 +190,6 @@ impl Plugin {
 
         add_auth_to_linker::<_, AuthHost>(&mut linker, |store: &mut PluginStore| {
             &mut store.plugin_auth
-        })?;
-
-        add_signing_to_linker::<_, SigningHost>(&mut linker, |store: &mut PluginStore| {
-            &mut store.plugin_signing
         })?;
 
         let instance = linker.instantiate_async(&mut store, &component).await?;
@@ -244,47 +234,11 @@ impl Plugin {
         args: Vec<HookValue>,
         expected_result: Vec<HookValue>,
     ) -> Result<Vec<HookValue>> {
-        self.call_hook_signing(hook, args, expected_result, None)
-            .await
-    }
-
-    /// Calls a hook that may ask the host for signatures. `signer` answers
-    /// the plugin's `jws.sign` for this call only: it is set and cleared
-    /// under the instance's lock, so a call never signs with the signer of
-    /// another.
-    pub async fn call_hook_signing(
-        &self,
-        hook: &str,
-        args: Vec<HookValue>,
-        expected_result: Vec<HookValue>,
-        signer: Option<Arc<dyn Signer>>,
-    ) -> Result<Vec<HookValue>> {
         let mut guard = self.instance.lock().await;
         let (store, instance) = &mut *guard;
-        store.data_mut().plugin_signing.signer = signer;
-        // Cleared when the guard goes, also when the call panics or its
-        // future is dropped before it ends.
-        let signing = ClearSigner(store);
-        Self::call_locked(
-            &self.component,
-            &mut *signing.0,
-            instance,
-            hook,
-            args,
-            expected_result,
-        )
-        .await
-    }
 
-    async fn call_locked(
-        component: &Component,
-        store: &mut Store<PluginStore>,
-        instance: &mut Instance,
-        hook: &str,
-        args: Vec<HookValue>,
-        expected_result: Vec<HookValue>,
-    ) -> Result<Vec<HookValue>> {
-        let func_index = component
+        let func_index = self
+            .component
             .get_export_index(None, hook)
             .context(anyhow!("Export {hook} not found in component"))?;
 
@@ -306,39 +260,6 @@ impl Plugin {
             .into_iter()
             .map(HookValue::from_val)
             .collect::<Result<Vec<_>>>()
-    }
-}
-
-/// Removes the signer of a hook call from the plugin's store when dropped.
-struct ClearSigner<'a>(&'a mut Store<PluginStore>);
-
-impl Drop for ClearSigner<'_> {
-    fn drop(&mut self) {
-        self.0.data_mut().plugin_signing.signer = None;
-    }
-}
-
-/// The signer of the hook call in progress, if it has one.
-#[derive(Default)]
-pub struct PluginSigning {
-    signer: Option<Arc<dyn Signer>>,
-}
-
-struct SigningHost;
-
-impl HasData for SigningHost {
-    type Data<'a> = &'a mut PluginSigning;
-}
-
-impl HostSigning for PluginSigning {
-    async fn sign(&mut self, payload: String, typ: Option<String>) -> Result<String, String> {
-        let signer = self
-            .signer
-            .as_ref()
-            .ok_or("This hook has no signing keys")?;
-        signer
-            .jws_sign(&payload, typ.as_deref())
-            .map_err(|err| format!("{err:#}"))
     }
 }
 

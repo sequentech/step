@@ -261,7 +261,7 @@ async fn attempt_once(
         if !vote.is_valid() {
             return Ok(Notified::Nothing("vote_not_valid"));
         }
-        let contract = contract_for(&settings).await?;
+        let contract = contract_for(&settings);
         detail.contract = Some(contract.name().to_string());
         let authorized = marker.authorized_election_ids.as_deref();
         let required = required_elections(&transaction, &vote, authorized).await?;

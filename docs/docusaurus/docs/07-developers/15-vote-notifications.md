@@ -9,15 +9,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 An election event can tell a system outside the platform that a voter has
-finished voting. Windmill sends a signed HTTP request when a plugin asks for
-one. What is sent, to whom, and how the answer is read are the plugin's: the
-contract with the receiver. Signing keys, sending and retrying are Windmill's,
-and are the same for any plugin.
-
-A typical plugin notifies once per voter, when the voter has cast every
-ballot available to them. The example plugin in
-`packages/plugins/vote_notification_example` does so; see
-[Writing a vote notification plugin](./16-writing-a-vote-notification-plugin.md).
+finished voting. Windmill sends a signed HTTP request, once per voter, when
+the voter has cast every ballot available to them. The receiver's endpoint
+and the names it expects in the token are settings of the election event.
 
 The browser redirect at the end of voting is best effort, because the voter
 can close the tab before it happens. A notification does not depend on the
@@ -38,8 +32,7 @@ annotation. Its value is JSON, written as a string like any other annotation:
   "keys": [
     {"kid": "2026-01", "alg": "ES256", "active_from": "2026-01-01T00:00:00Z"}
   ],
-  "plugin": "vote-notification-example",
-  "config": {
+  "webhook": {
     "endpoint": "https://example.org/vote-notifications",
     "issuer": "voting",
     "audience": "receiver"
@@ -51,37 +44,17 @@ annotation. Its value is JSON, written as a string like any other annotation:
 |---|---|
 | `retry_window_secs` | How long a notification is retried, counted from its vote. Default 86,400 (24 hours), at most 10 years. |
 | `keys` | The signing keys, without their private part (see [Keys](#keys)). |
-| `plugin` | The name of the plugin that holds the contract, as its manifest gives it. |
-| `config` | The plugin's own settings. Windmill passes them to the plugin as they are. |
+| `webhook.endpoint` | Where notifications are posted. |
+| `webhook.issuer` | The `iss` claim: a name agreed with the receiver, not the realm's URL. |
+| `webhook.audience` | The `aud` claim. |
 
 Unknown fields are refused. The settings are in the annotations and not in
 the presentation because voters can read the presentation.
 
-## Plugins
-
-A vote notification plugin is a plugin of the
-[plugins manager](./10-tutorials/04-plugins-manager-guide.md) that declares
-the four vote notification hooks. Windmill calls the hooks of the one plugin
-the settings name, never of every plugin that declares them.
-
-Plugins are loaded when a process starts, from the `plugins/` prefix of the
-public bucket and of the private bucket. A plugin with a contract that must
-not be downloadable goes in the private bucket. Only files with a `.wasm`
-name are loaded. Plugin names are unique: the public bucket is read first,
-and a second file that registers a name already taken is not loaded and is
-reported in the log. Every Windmill worker that runs the notification task,
-and the `vote_notifications` command, loads them; a new or changed plugin
-file needs those processes restarted. While the plugin of an election event
-is not loaded, its notifications are retried every 5 minutes until their
-retry window ends.
-
-The Windmill beat must run too: it schedules the review that sends again the
+The Windmill beat must run: it schedules the review that sends again the
 votes whose task was lost (see [How it works](#how-it-works)).
 
-A plugin never sees a private key. It asks the host to sign, and the host
-signs with the active key of the election event the hook was called for.
-
-## The example plugin's contract
+## The request
 
 Each notification is a `POST` to the endpoint with `Content-Type:
 application/jose`. The body is a compact JWS signed with `RS256` or `ES256`,
@@ -91,7 +64,7 @@ with the key's `kid` in its header and these claims:
 |---|---|
 | `iss`, `aud` | From the settings. |
 | `iat`, `exp` | When the request was signed, and 300 seconds later. |
-| `jti`, `notification_id` | The notification's ID. It is made of the election event, the plugin's name and the key, so it is the same on every attempt, on a repeat and in the reconciliation. |
+| `jti`, `notification_id` | The notification's ID. It is made of the election event and the voter, so it is the same on every attempt, on a repeat and in the reconciliation. |
 | `election_event_id` | The election event. |
 | `realm` | The election event's Keycloak realm. |
 | `voter_id` | The voter's username. |
@@ -106,7 +79,8 @@ The request never carries the area, the ballot, its content or its tracker.
 | Any other `4xx` | Failed. Final, not sent again. |
 
 A JSON answer can carry a `code`, which is logged with the attempt. A
-network error or a timeout (10 seconds) is retried with the backoff. A delay
+network error or a timeout (10 seconds) is retried with the backoff.
+Redirects are not followed. A delay
 the receiver asks for is kept between 1 second and 5 minutes. The request is
 signed again for every attempt.
 
@@ -123,13 +97,13 @@ can arrive more than once.
 2. **The task.** It reads the vote and its marker, and goes on only when the
    marker is pending and counts the attempts the task was sent with. It
    builds the voter event from the committed votes: the event's `event_id`
-   is the vote's ID and its `cast_at` the vote's time. It asks the plugin
-   for the event's key. With no key there is no notification. If the voter's
-   previous vote already gave the same key, that vote sent the notification
-   and this one is a duplicate: a voter who votes again after finishing is
-   not notified of again.
-3. **The request.** The task asks the plugin for the request, signs it, sends
-   it outside any transaction and gives the answer to the plugin to read.
+   is the vote's ID and its `cast_at` the vote's time. Unless the voter has
+   cast all their ballots there is no notification. If the voter's previous
+   vote already left them finished, that vote sent the notification and
+   this one is a duplicate: a voter who votes again after finishing is not
+   notified of again.
+3. **The request.** The task builds the request, signs it, sends it outside
+   any transaction and reads the answer.
 4. **The outcome.** The task writes it in the marker: `delivered`, `failed`,
    `expired`, or `not_due` with the reason when the vote gives no
    notification.
@@ -179,7 +153,7 @@ The marker is the `vote_notification` key of the vote's `annotations`:
 | `attempts` | The attempts made so far. A vote that was just cast has 0. |
 | `next_attempt_at` | While pending, when the next attempt is due. |
 | `updated_at` | When the marker was last written by an attempt. For a delivered notification, when it was delivered. |
-| `reason` | For `not_due`, why: `no_notification` (the plugin gave no key, for example because the voter has ballots left), `duplicate`, `refused` (by the plugin), `no_settings` (the annotation was removed) or `vote_not_valid` (the vote was discarded). |
+| `reason` | For `not_due`, why: `no_notification` (the voter has ballots left), `duplicate`, `refused` (the voter has no username to send), `no_settings` (the annotation was removed) or `vote_not_valid` (the vote was discarded). |
 | `authorized_election_ids` | The elections the voter's session was authorized for, when the session was restricted to some. |
 
 A marker is written only while it is pending and counts the attempts the
@@ -214,8 +188,8 @@ cannot be read, is waited for.
 
 A vote that waits for an external confirmation (still in progress) is
 retried until the vote is valid; a vote that was discarded gives no
-notification. While the settings or a signing key cannot be read, or the
-plugin is not loaded, the vote is retried every 5 minutes. If the annotation
+notification. While the settings or a signing key cannot be read, the vote
+is retried every 5 minutes. If the annotation
 was removed, the marker is settled as `not_due` with nothing sent.
 
 ### Delivery guarantee
@@ -299,21 +273,18 @@ vote_notifications --tenant-id <tenant> --election-event-id <election event> \
   reconcile --output reconciliation.jws
 ```
 
-The file is what the plugin's reconciliation hook answers. With the example
-plugin it is one compact JWS, signed like a notification, with `iss`, `aud`,
+The file is one compact JWS, signed like a notification, with `iss`, `aud`,
 `iat`, `reconciliation_id`, `election_event_id`, `realm`, `generated_at`,
 `total_voters` and `votes`: the `notification_id`, `voter_id` and `voted_at`
 of every notification the votes on record give.
 
 The document is built from the election event's valid votes, replayed in
-order: one entry per key, of the first vote that gave it, whether or not its
-notification was delivered. Usernames are read from the identity provider's
+order: one entry per voter who cast all their ballots, of the vote that
+completed them, whether or not their notification was delivered. Usernames are read from the identity provider's
 database. Its IDs are the ones the notifications carried.
 
-The plugin is given, with each entry, the `status` of that vote's marker and
-its `delivered_at`, so a document can tell delivered notifications from the
-rest. The example plugin lists every entry and leaves both out. A vote
-without a marker has no status.
+The document does not say which notifications were delivered. That is in
+the [marker](#the-marker) of each entry's vote.
 
 The elections a session was authorized for are read from the vote's marker.
 A voter whose vote has no marker is taken to have a ballot in all the
@@ -341,9 +312,7 @@ WHERE annotations->'vote_notification'->>'status' = 'pending';
 The tests need a disposable PostgreSQL database with the migrations of
 `hasura/migrations/backend-db` applied and the foreign keys of the
 `sequent_backend` schema dropped: their fixture inserts an election without
-its tenant. They also need the example plugin built (see
-[Writing a vote notification plugin](./16-writing-a-vote-notification-plugin.md)).
-To drop the foreign keys:
+its tenant. To drop the foreign keys:
 
 ```sql
 DO $$ DECLARE r record; BEGIN
@@ -356,7 +325,6 @@ END $$;
 
 ```bash
 export CAST_VOTE_TEST_DATABASE_URL=…
-export VOTE_NOTIFICATIONS_TEST_PLUGIN_WASM=…/wasm32-wasip2/release/vote_notification_example.wasm
 
 # The vote's event and its task
 cargo test -p windmill --lib \
