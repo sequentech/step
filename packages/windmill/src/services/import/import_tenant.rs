@@ -64,7 +64,9 @@ pub async fn process_record(
     old_tenant_id: &str,
     record: &StringRecord,
 ) -> Result<()> {
-    info!("record: {:?}", record);
+    // The row holds the tenant settings; a CSV exported before the Google
+    // key moved to the vault still carries the private key there.
+    info!(columns = record.len(), "restoring the tenant record");
 
     let slug = record
         .get(1)
