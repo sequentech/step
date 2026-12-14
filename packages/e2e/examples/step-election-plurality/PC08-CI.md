@@ -3,18 +3,17 @@
 
 # Optional native PC-08 Actions comparison
 
-This is a proposal, not an enabled CI job. The pinned Playwright client/server
+The optional CI job is enabled only when the `native_pc08_compare` dispatch
+input is explicitly selected. The pinned Playwright client/server
 has rendered a page inside an isolated Docker container with networking
 disabled; the complete election journey has not been run in Actions.
 
 ## Reuse the same run's release build
 
-1. Add a boolean dispatch input, `native_pc08_compare`, default false, to the
-   existing `robot-election.yml`. The new sibling job runs only on
-   `workflow_dispatch` with this input true and `needs.build.result == 'success'`.
-   Do not append it to the default PR matrix or its coverage gate. Include the
-   dispatch choice in the concurrency group so this opt-in run does not cancel a
-   regular branch/PR test.
+1. Dispatch the existing `robot-election.yml` with `native_pc08_compare` set
+   to true. The sibling requires a successful build and waits for the Robot
+   shard artifacts, but neither the default PR matrix nor its coverage gate
+   waits for it. Its dedicated concurrency group leaves ordinary runs alone.
 2. Check out the same SHA and use the existing binary and image tags from the
    shared build job. Download the three same-run artifacts
    `robot-election-10-1-binaries`, `robot-election-10-1-stack-images`, and
@@ -39,9 +38,11 @@ disabled; the complete election journey has not been run in Actions.
 
 ## What counts as comparison evidence
 
-Use the standard Robot browser shard in the same dispatch run. Record build
-SHA, browser versions, each implementation's passed milestones, the exact
-stored ballot count and candidate totals. Compare the unmarked ballot content
+The job checks both scanned Explorer reports are from this exact build and
+both reported pass with their unmarked ballot capture. This is a comparison
+of the recorded evidence, not automatic pixel or stage parity. For human
+review, inspect both browser versions, each implementation’s milestones, and
+the asserted ballot count and candidate totals. Compare the unmarked ballot content
 and candidate order, not pixel hashes across Chromium releases. The native
 result must reflect actual Voting Portal login, review, audit and cast, as
 well as persisted receipt/tally checks; a browser connectivity smoke is not
