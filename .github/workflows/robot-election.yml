@@ -63,12 +63,9 @@ jobs:
       - name: Test the Election Test Explorer
         run: node --test packages/election-test-explorer/*.test.mjs
 
-      - name: Test the browser ballot preview importer
-        run: python3 -m unittest discover -s packages/election-test-explorer -p 'test_record_pc08.py' -v
-
       - name: Test the Rust election examples
         working-directory: packages
-        run: cargo test --locked -p e2e --example step-election-checkpoint --example step-election-plurality --example step-ballot-screen --example step-native-coverage --example step-contest-marks
+        run: cargo test --locked -p e2e --example step-election-checkpoint --example step-election-plurality --example step-ballot-screen --example step-native-coverage --example step-contest-marks --example step-record-pc08
 
       - name: Check the fixture and isolation of the Compose project
         run: |
@@ -353,7 +350,7 @@ jobs:
         run: |
           input="$RUNNER_TEMP/explorer-ballot-case"
           output="$RUNNER_TEMP/explorer-ballot-report"
-          python3 packages/election-test-explorer/record_pc08.py \
+          "$STEP_E2E_BIN_DIR/step-record-pc08" \
             "$RUNNER_TEMP/robot-upload/robot/browser" "$input" "$(git rev-parse HEAD)"
           if [[ ! -f "$input/run.json" ]]; then
             printf '### Voting Portal ballot preview\n\nNo verified PC-08 capture was available.\n' >> "$GITHUB_STEP_SUMMARY"
