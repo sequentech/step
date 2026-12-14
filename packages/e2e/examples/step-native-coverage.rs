@@ -46,6 +46,7 @@ fn plan(text: &str) -> Result<BTreeMap<&str, &str>> {
                         | "contest-marks"
                         | "area-count"
                         | "event-contracts"
+                        | "import-checks"
                 ),
             "Invalid case or lane"
         );
@@ -174,7 +175,7 @@ mod tests {
 
     #[test]
     fn known_plan_and_real_execution() {
-        assert_eq!(plan(PLAN).unwrap().len(), 673);
+        assert_eq!(plan(PLAN).unwrap().len(), 729);
         let p = plan("a\tplurality\n").unwrap();
         assert!(verify(
             &p,

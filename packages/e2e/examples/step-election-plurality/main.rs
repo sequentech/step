@@ -6,6 +6,7 @@ mod contracts;
 mod downloads;
 mod fixture;
 mod pc08;
+mod import_checks;
 #[path = "../plurality_evidence/mod.rs"]
 mod plurality_evidence;
 mod portal;
@@ -214,13 +215,17 @@ impl Driver {
         format!("tenant-{}-event-{}", self.tenant, self.event)
     }
 
-    fn cli(&self, command: &str, args: &[&str]) -> Result<String> {
+    fn cli_output(&self, command: &str, args: &[&str]) -> Result<std::process::Output> {
         let output = Command::new(self.scratch.path().join("step-cli"))
             .arg(command)
             .args(args)
             .env("HOME", self.scratch.path())
             .env("NO_COLOR", "1")
             .output()?;
+        Ok(output)
+    }
+    fn cli(&self, command: &str, args: &[&str]) -> Result<String> {
+        let output = self.cli_output(command, args)?;
         let stdout = String::from_utf8(output.stdout)?;
         // A few legacy commands print Error! but exit successfully. Neither
         // CLI diagnostics nor raw HTTP errors are safe Explorer artifacts.
@@ -235,7 +240,7 @@ impl Driver {
         Ok(stdout)
     }
 
-    fn step(&self, args: &[&str]) -> Result<String> {
+    fn configure(&self) -> Result<()> {
         self.cli(
             "step",
             &[
@@ -256,6 +261,10 @@ impl Driver {
                 &env::var("API_KEY_CLIENT_SECRET")?,
             ],
         )?;
+        Ok(())
+    }
+    fn step(&self, args: &[&str]) -> Result<String> {
+        self.configure()?;
         self.cli("step", args)
     }
 
@@ -673,6 +682,10 @@ fn main() -> Result<()> {
     if first.as_deref() == Some("--pc08-browser") {
         ensure!(replay.is_none(), "PC-08 runs the entire browser journey");
         return pc08::run(&Path::new(OUT).join("pc08-native-browser"));
+    }
+    if first.as_deref() == Some("--import-checks") {
+        ensure!(replay.is_none(), "Import checks run to completion");
+        return import_checks::run(Path::new(OUT));
     }
     if first.as_deref() == Some("--event-contracts") {
         ensure!(replay.is_none(), "Event contracts run to completion");

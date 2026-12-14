@@ -68,7 +68,7 @@ fn named<'a>(rows: &'a Value, name: &str) -> Result<&'a Value> {
     Ok(result)
 }
 
-fn document(tag: &str, overlay: &Value) -> Result<Value> {
+pub(super) fn document(tag: &str, overlay: &Value) -> Result<Value> {
     let mut doc = fixture::document(tag)?;
     doc["contests"][0]["max_votes"] = json!(1);
     doc["contests"][0]["winning_candidates_num"] = json!(1);
@@ -290,8 +290,6 @@ impl Assertion {
 }
 
 fn report(root: &Path, case: &Case, stage: usize, state: &str) -> Result<()> {
-    let dir = root.join(&case.id);
-    fs::create_dir_all(&dir)?;
     let titles = [
         "Import the event and its synthetic census",
         match mode(&case.event) {
@@ -302,13 +300,50 @@ fn report(root: &Path, case: &Case, stage: usize, state: &str) -> Result<()> {
         "Read stored event, election, contests and candidates",
     ]
     .map(String::from);
+    let all_titles = titles.into_iter().chain(
+        case.checks
+            .iter()
+            .map(|check| format!("Check {}: {}", check.owner, check.path)),
+    );
+    let suite = format!(
+        "scripts/e2e/robot/battery/{}/{}.robot",
+        if case.event.len() == 1 {
+            "event"
+        } else {
+            "election"
+        },
+        case.suite
+    );
+    write_record(
+        root,
+        &case.id,
+        &case.title,
+        &suite,
+        all_titles,
+        stage,
+        state,
+    )
+}
+
+pub(super) fn write_record(
+    root: &Path,
+    id: &str,
+    title: &str,
+    suite: &str,
+    titles: impl IntoIterator<Item = String>,
+    stage: usize,
+    state: &str,
+) -> Result<()> {
+    ensure!(
+        id.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && !id.is_empty(),
+        "Invalid case id"
+    );
+    let dir = root.join(id);
+    fs::create_dir_all(&dir)?;
     let steps: Vec<_> = titles
         .into_iter()
-        .chain(
-            case.checks
-                .iter()
-                .map(|check| format!("Check {}: {}", check.owner, check.path)),
-        )
         .enumerate()
         .map(|(index, title)| {
             let status = if index < stage {
@@ -321,7 +356,7 @@ fn report(root: &Path, case: &Case, stage: usize, state: &str) -> Result<()> {
             json!({"title":title,"status":status})
         })
         .collect();
-    let mut run = json!({"schemaVersion":1,"caseId":case.id,"title":case.title,"status":state,"source":{"suite":format!("scripts/e2e/robot/battery/{}/{}.robot",if case.event.len()==1{"event"}else{"election"},case.suite),"case":case.title},"steps":steps,"artifacts":[]});
+    let mut run = json!({"schemaVersion":1,"caseId":id,"title":title,"status":state,"source":{"suite":suite,"case":title},"steps":steps,"artifacts":[]});
     if let Ok(sha) = env::var("STEP_E2E_BUILD_SHA") {
         if sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
             run["buildSha"] = json!(sha);
@@ -386,8 +421,9 @@ mod tests {
     fn contracts_preserve_all_source_titles() {
         let events: Value = serde_json::from_str(EVENTS).unwrap();
         let cases: Vec<Case> = serde_json::from_str(CASES).unwrap();
-        assert_eq!(cases.len(), 154);
+        assert_eq!(cases.len(), 158);
         for suite in [
+            "event-settings-from-newer-versions",
             "event-presentation-policies",
             "event-presentation-details",
             "event-record",

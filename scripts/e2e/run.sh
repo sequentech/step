@@ -11,7 +11,7 @@ keep=false down=false images=true build=true dry_only=false nightly=false build_
 save_images='' load_images='' native_case='' replay_to=''
 lanes=core,plurality,stack,browser
 filters=() includes=() paths='' seed='' chosen=()
-usage='run.sh [--suite robot|rust-plurality|rust-revote-contract|rust-pc08-browser|rust-event-contracts] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
+usage='run.sh [--suite robot|rust-plurality|rust-revote-contract|rust-pc08-browser|rust-event-contracts|rust-import-checks] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
        [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--replay-to imported|ceremony|open|cast|tally] [--skip-images]
        [--skip-build] [--build-only] [--save-images DIR] [--load-images DIR] [--dry-run-only] | --down'
 while (($#)); do
@@ -19,8 +19,8 @@ while (($#)); do
         --suite)
             case "${2:-}" in
                 robot) native=false; native_case='' ;;
-                rust-plurality|rust-revote-contract|rust-pc08-browser|rust-event-contracts) native=true; native_case=$2 ;;
-                *) echo 'Use --suite robot, rust-plurality, rust-revote-contract, rust-pc08-browser or rust-event-contracts' >&2; exit 2 ;;
+                rust-plurality|rust-revote-contract|rust-pc08-browser|rust-event-contracts|rust-import-checks) native=true; native_case=$2 ;;
+                *) echo 'Use --suite robot, rust-plurality, rust-revote-contract, rust-pc08-browser, rust-event-contracts or rust-import-checks' >&2; exit 2 ;;
             esac
             shift ;;
         --lanes) lanes=${2:?--lanes needs a list}; shift ;;
@@ -484,6 +484,7 @@ if $native; then
     }
     native_args=("${STEP_ROBOT_ELECTORATE:-1000}")
     if [[ -n $replay_to ]]; then native_args+=(--replay-to "$replay_to"); fi
+    if [[ $native_case == rust-import-checks ]]; then native_args=(--import-checks); fi
     if [[ $native_case == rust-event-contracts ]]; then native_args=(--event-contracts); fi
     if [[ $native_case == rust-revote-contract ]]; then native_args=(--revote-contract); fi
     if [[ $native_case == rust-pc08-browser ]]; then native_args=(--pc08-browser); fi
