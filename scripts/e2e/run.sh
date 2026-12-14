@@ -482,15 +482,19 @@ if $native; then
         echo 'Missing the Linux native plurality driver or tally checkpoint; rebuild the driver binaries.' >&2
         exit 1
     }
+    native_timeout=10m
     native_args=("${STEP_ROBOT_ELECTORATE:-1000}")
     if [[ -n $replay_to ]]; then native_args+=(--replay-to "$replay_to"); fi
     if [[ $native_case == rust-import-checks ]]; then native_args=(--import-checks); fi
-    if [[ $native_case == rust-event-contracts ]]; then native_args=(--event-contracts); fi
+    if [[ $native_case == rust-event-contracts ]]; then
+        native_args=(--event-contracts)
+        native_timeout=20m
+    fi
     if [[ $native_case == rust-revote-contract ]]; then native_args=(--revote-contract); fi
     if [[ $native_case == rust-pc08-browser ]]; then native_args=(--pc08-browser); fi
     compose run --rm --no-deps --entrypoint /usr/bin/timeout \
         --env STEP_E2E_NATIVE_PLURALITY=true --env "STEP_E2E_BUILD_SHA=$(git rev-parse HEAD)" \
-        driver --kill-after=30s 10m "/opt/step-e2e/bin/$native_driver" "${native_args[@]}"
+        driver --kill-after=30s "$native_timeout" "/opt/step-e2e/bin/$native_driver" "${native_args[@]}"
     exit 0
 fi
 if selected plurality; then

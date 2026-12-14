@@ -444,7 +444,8 @@ jobs:
     needs: build
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Several isolated fixtures now start a stack and execute their own ceremony.
+    timeout-minutes: 70
     env:
       NATIVE_RESULTS: ${{ github.workspace }}/.cache/robot-election/native
       STEP_ROBOT_ELECTORATE: "1000"
