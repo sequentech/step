@@ -28,6 +28,8 @@ clap = { version = "4.0", features = ["derive"] }
 
 # The synthetic election driver is a release-workspace example.
 [dev-dependencies]
+crc32fast = "1.5"
+roxmltree = "0.20"
 base64 = "0.22"
 flate2 = "1.0"
 html5ever = "0.35"
