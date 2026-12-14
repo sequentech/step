@@ -1,0 +1,499 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The five-ballot story, run only inside the bootstrapped disposable Compose driver.
+mod fixture;
+mod portal;
+
+use anyhow::{bail, ensure, Context, Result};
+use reqwest::{blocking::Client, redirect::Policy};
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeMap, HashSet},
+    env, fs,
+    path::Path,
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+use tempfile::TempDir;
+use uuid::Uuid;
+
+const HASURA: &str = "http://graphql-engine:8080/v1/graphql";
+const KEYCLOAK: &str = "http://keycloak:8090";
+const PORTAL: &str = "http://localhost:3000";
+const S3: &str = "http://minio:9000";
+const OUT: &str = "/out/explorer";
+const CHECKPOINT: &str = "/opt/step-e2e/bin/step-election-checkpoint";
+
+fn array(value: &Value) -> Result<&[Value]> {
+    value
+        .as_array()
+        .map(Vec::as_slice)
+        .context("Expected array")
+}
+fn one(value: &Value) -> Result<&Value> {
+    let [row] = array(value)? else {
+        bail!("Expected exactly one row")
+    };
+    Ok(row)
+}
+fn text(value: &Value) -> Result<&str> {
+    value
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .context("Expected nonempty string")
+}
+
+fn last_id(output: &str) -> Result<String> {
+    output
+        .split(|c: char| !c.is_ascii_hexdigit() && c != '-')
+        .rev()
+        .find(|s| s.len() == 36 && Uuid::parse_str(s).is_ok())
+        .map(str::to_owned)
+        .context("Missing Step ID")
+}
+
+struct Driver {
+    http: Client,
+    scratch: TempDir,
+    tenant: String,
+    tag: String,
+    size: usize,
+    event: String,
+    election: String,
+    contest: String,
+    names: BTreeMap<String, String>,
+}
+
+impl Driver {
+    fn new(size: usize) -> Result<Self> {
+        let scratch = tempfile::tempdir()?;
+        let cli = Path::new("/opt/step-e2e/bin/step-cli");
+        let target = scratch.path().join("step-cli");
+        // The CLI stores its authentication state beside its executable.
+        if fs::hard_link(cli, &target).is_err() {
+            fs::copy(cli, &target)?;
+        }
+        Ok(Self {
+            http: Client::builder()
+                .redirect(Policy::none())
+                .no_proxy()
+                .timeout(Duration::from_secs(120))
+                .build()?,
+            scratch,
+            size,
+            tenant: Uuid::parse_str(&env::var("SUPER_ADMIN_TENANT_ID")?)?.to_string(),
+            tag: Uuid::new_v4().simple().to_string()[..12].to_owned(),
+            event: String::new(),
+            election: String::new(),
+            contest: String::new(),
+            names: BTreeMap::new(),
+        })
+    }
+
+    fn realm(&self) -> String {
+        format!("tenant-{}-event-{}", self.tenant, self.event)
+    }
+
+    fn cli(&self, command: &str, args: &[&str]) -> Result<String> {
+        let output = Command::new(self.scratch.path().join("step-cli"))
+            .arg(command)
+            .args(args)
+            .env("HOME", self.scratch.path())
+            .env("NO_COLOR", "1")
+            .output()?;
+        let stdout = String::from_utf8(output.stdout)?;
+        // A few legacy commands print Error! but exit successfully. Neither
+        // CLI diagnostics nor raw HTTP errors are safe Explorer artifacts.
+        ensure!(
+            output.status.success()
+                && !stdout
+                    .lines()
+                    .chain(String::from_utf8_lossy(&output.stderr).lines())
+                    .any(|line| line.trim_start().starts_with("Error!")),
+            "Step CLI command failed"
+        );
+        Ok(stdout)
+    }
+
+    fn step(&self, args: &[&str]) -> Result<String> {
+        self.cli(
+            "step",
+            &[
+                "config",
+                "--tenant-id",
+                &self.tenant,
+                "--endpoint-url",
+                HASURA,
+                "--keycloak-url",
+                KEYCLOAK,
+                "--keycloak-user",
+                &env::var("ADMIN_USERNAME")?,
+                "--keycloak-password",
+                &env::var("ADMIN_PASSWORD")?,
+                "--keycloak-client-id",
+                "api-key-client",
+                "--keycloak-client-secret",
+                &env::var("API_KEY_CLIENT_SECRET")?,
+            ],
+        )?;
+        self.cli("step", args)
+    }
+
+    fn write(&self, name: &str, data: impl AsRef<[u8]>) -> Result<String> {
+        let path = self.scratch.path().join(name);
+        fs::write(&path, data)?;
+        Ok(path
+            .to_str()
+            .context("Invalid scratch directory")?
+            .to_owned())
+    }
+
+    fn encrypt(&self, style: &Value, choices: &Value) -> Result<Value> {
+        let style = self.write("style.json", serde_json::to_vec(style)?)?;
+        let choices = self.write("choices.json", serde_json::to_vec(choices)?)?;
+        Ok(serde_json::from_str(
+            &self.cli("load", &["encrypt", &style, &choices, "1"])?,
+        )?)
+    }
+
+    fn execute(&self, token: Option<&str>, query: &str, variables: Value) -> Result<Value> {
+        let post = self
+            .http
+            .post(HASURA)
+            .json(&json!({"query":query,"variables":variables}));
+        let post = match token {
+            Some(token) => post.bearer_auth(token),
+            None => post.header("x-hasura-admin-secret", env::var("HASURA_ADMIN_SECRET")?),
+        };
+        let response = post.send()?;
+        ensure!(response.status() == 200, "Hasura HTTP failure");
+        Ok(response.json()?)
+    }
+
+    fn query(&self, token: Option<&str>, query: &str, variables: Value) -> Result<Value> {
+        let mut response = self.execute(token, query, variables)?;
+        ensure!(
+            response["errors"].is_null() && response["data"].is_object(),
+            "GraphQL request failed"
+        );
+        Ok(response["data"].take())
+    }
+
+    fn import(&mut self) -> Result<()> {
+        let doc = fixture::document(&self.tag)?;
+        let file = self.write("event.json", serde_json::to_vec(&doc)?)?;
+        self.event =
+            last_id(&self.step(&["import-election", "--file-path", &file, "--is-local"])?)?;
+        let rows = self.query(None,"query ($event: uuid!) {
+          elections: sequent_backend_election(where:{election_event_id:{_eq:$event}}){id external_id voting_channels}
+          contests: sequent_backend_contest(where:{election_event_id:{_eq:$event}}){
+            id counting_algorithm min_votes max_votes winning_candidates_num
+          }
+          candidates: sequent_backend_candidate(where:{election_event_id:{_eq:$event}}){id presentation}
+        }", json!({"event":self.event}))?;
+        let election = one(&rows["elections"])?;
+        ensure!(
+            election["external_id"] == doc["elections"][0]["external_id"]
+                && election["voting_channels"] == fixture::channels(),
+            "Imported election differs"
+        );
+        self.election = text(&election["id"])?.to_owned();
+        let mut contest = one(&rows["contests"])?.clone();
+        self.contest = text(&contest["id"])?.to_owned();
+        contest
+            .as_object_mut()
+            .context("Missing contest")?
+            .remove("id");
+        ensure!(contest == fixture::rules(), "Imported contest rules differ");
+        for candidate in array(&rows["candidates"])? {
+            let key = text(&candidate["id"])?;
+            let name = text(&candidate["presentation"]["i18n"]["en"]["name"])?;
+            ensure!(
+                self.names.insert(key.to_owned(), name.to_owned()).is_none(),
+                "Duplicate candidate"
+            );
+        }
+        let mut names: Vec<_> = self.names.values().map(String::as_str).collect();
+        names.sort();
+        ensure!(names == fixture::CANDIDATES, "Wrong candidate roster");
+        let file = self.write("census.csv", fixture::census(&self.tag, self.size))?;
+        self.step(&[
+            "import-voters",
+            "--election-event-id",
+            &self.event,
+            "--file-path",
+            &file,
+            "--is-local",
+        ])?;
+        let token: Value = self
+            .http
+            .post(format!(
+                "{KEYCLOAK}/realms/master/protocol/openid-connect/token"
+            ))
+            .form(&[
+                ("grant_type", "password"),
+                ("client_id", "admin-cli"),
+                ("username", &env::var("KEYCLOAK_ADMIN")?),
+                ("password", &env::var("KEYCLOAK_ADMIN_PASSWORD")?),
+                ("scope", "openid"),
+            ])
+            .send()?
+            .error_for_status()?
+            .json()?;
+        let count: usize = self
+            .http
+            .get(format!(
+                "{KEYCLOAK}/admin/realms/{}/users/count?search=e2e-{}-a",
+                self.realm(),
+                self.tag
+            ))
+            .bearer_auth(text(&token["access_token"])?)
+            .send()?
+            .error_for_status()?
+            .json()?;
+        ensure!(count == self.size, "Wrong census count");
+        Ok(())
+    }
+
+    fn completed(&self, table: &str, id: &str, seconds: u64) -> Result<()> {
+        let query = format!(
+            "query ($id:uuid!) {{ rows: {table}(where:{{id:{{_eq:$id}}}}) {{execution_status}} }}"
+        );
+        let start = Instant::now();
+        loop {
+            let data = self.query(None, &query, json!({"id":id}))?;
+            match text(&one(&data["rows"])?["execution_status"])? {
+                "SUCCESS" => return Ok(()),
+                "FAILED" | "CANCELLED" => bail!("Backend operation failed"),
+                _ => ensure!(
+                    start.elapsed() < Duration::from_secs(seconds),
+                    "Backend operation timed out"
+                ),
+            }
+            thread::sleep(Duration::from_secs(3));
+        }
+    }
+
+    fn ceremony(&self) -> Result<()> {
+        let id = last_id(&self.step(&[
+            "start-key-ceremony",
+            "--election-event-id",
+            &self.event,
+            "--threshold",
+            "2",
+            "--automatic",
+        ])?)?;
+        self.completed("sequent_backend_keys_ceremony", &id, 600)?;
+        let data = self.query(None,"query ($id:uuid!) {
+          keys: sequent_backend_keys_ceremony(where:{id:{_eq:$id}}){threshold trustee_ids settings status}
+        }",json!({"id":id}))?;
+        let row = one(&data["keys"])?;
+        let ids = array(&row["trustee_ids"])?
+            .iter()
+            .map(text)
+            .collect::<Result<HashSet<_>>>()?;
+        ensure!(
+            row["threshold"] == 2
+                && ids.len() == 2
+                && row["settings"]["policy"] == "automated-ceremonies",
+            "Wrong trustee quorum or policy"
+        );
+        let status = &row["status"];
+        ensure!(
+            !status["public_key"].is_null() && status["public_key"] != "",
+            "Missing public key"
+        );
+        let mut trustees = vec![];
+        for trustee in array(&status["trustees"])? {
+            ensure!(
+                trustee["status"] == "KEY_GENERATED",
+                "Trustee did not confirm"
+            );
+            trustees.push(text(&trustee["name"])?);
+        }
+        trustees.sort();
+        ensure!(trustees == ["trustee1", "trustee2"], "Wrong trustees");
+        Ok(())
+    }
+
+    fn voting(&self, status: &str) -> Result<()> {
+        self.step(&[
+            "update-event-voting-status",
+            "--election-event-id",
+            &self.event,
+            "--voting-status",
+            status,
+            "--voting-channel",
+            "ONLINE",
+        ])?;
+        let data = self.query(
+            None,
+            "query ($event:uuid!) {
+          events: sequent_backend_election_event(where:{id:{_eq:$event}}){status}
+          elections: sequent_backend_election(where:{election_event_id:{_eq:$event}}){status}
+        }",
+            json!({"event":self.event}),
+        )?;
+        for scope in ["events", "elections"] {
+            ensure!(
+                one(&data[scope])?["status"]["voting_status"] == status,
+                "Voting status did not change"
+            );
+        }
+        Ok(())
+    }
+
+    fn tally(&self) -> Result<Value> {
+        self.voting("CLOSED")?;
+        let id = last_id(&self.step(&[
+            "start-tally",
+            "--election-event-id",
+            &self.event,
+            "--tally-type",
+            "ELECTORAL_RESULTS",
+        ])?)?;
+        self.completed("sequent_backend_tally_session", &id, 900)?;
+        let data = self.query(None,"query ($session:uuid!){
+          executions: sequent_backend_tally_session_execution(where:{tally_session_id:{_eq:$session},
+            results_event_id:{_is_null:false}},order_by:{current_message_id:desc},limit:1){results_event_id}
+        }",json!({"session":id}))?;
+        let result = text(&one(&data["executions"])?["results_event_id"])?;
+        self.query(None,"query ($result:uuid!, $contest:uuid!){
+          contests: sequent_backend_results_contest(where:{results_event_id:{_eq:$result},contest_id:{_eq:$contest}}){
+            eligible:elegible_census total_votes total_valid_votes total_blank_votes total_invalid_votes
+          }
+          candidates: sequent_backend_results_contest_candidate(where:{results_event_id:{_eq:$result},contest_id:{_eq:$contest}}){
+            candidate_id cast_votes winning_position
+          }
+        }",json!({"result":result,"contest":self.contest}))
+    }
+
+    fn verify(&self, results: &Value) -> Result<()> {
+        let mut child = Command::new(CHECKPOINT)
+            .arg(self.size.to_string())
+            .arg(Path::new(OUT).join("tally-summary.json"))
+            .stdin(Stdio::piped())
+            .spawn()?;
+        let sent = serde_json::to_writer(
+            child.stdin.take().context("Missing checkpoint pipe")?,
+            &json!({"candidate_names":self.names,"results":results}),
+        );
+        ensure!(
+            child.wait()?.success(),
+            "Rust checkpoint rejected persisted results"
+        );
+        sent?;
+        Ok(())
+    }
+}
+
+fn manifest(step: usize, state: &str) -> Result<()> {
+    let sha = env::var("STEP_E2E_BUILD_SHA").unwrap_or_default();
+    ensure!(
+        Command::new(CHECKPOINT)
+            .args(["manifest", OUT, state, &step.to_string(), &sha])
+            .status()?
+            .success(),
+        "Explorer manifest failed"
+    );
+    Ok(())
+}
+
+fn run(size: usize, step: &mut usize) -> Result<()> {
+    let mut advance = |index| {
+        *step = index;
+        manifest(index, "running")
+    };
+    advance(0)?;
+    let mut driver = Driver::new(size)?;
+    driver.import()?;
+    advance(1)?;
+    driver.ceremony()?;
+    advance(2)?;
+    driver.step(&["publish", "--election-event-id", &driver.event])?;
+    driver.voting("OPEN")?;
+    advance(3)?;
+    driver.cast_five()?;
+    advance(4)?;
+    let results = driver.tally()?;
+    advance(5)?;
+    ensure!(
+        one(&results["contests"])?
+            == &json!({"eligible":size,"total_votes":5,
+        "total_valid_votes":5,"total_blank_votes":0,"total_invalid_votes":0}),
+        "Wrong turnout"
+    );
+    advance(6)?;
+    let rows = array(&results["candidates"])?;
+    ensure!(rows.len() == 3, "Unexpected number of candidates");
+    let mut votes = BTreeMap::new();
+    for row in rows {
+        let name = driver
+            .names
+            .get(text(&row["candidate_id"])?)
+            .context("Unexpected candidate")?;
+        votes.insert(name, row["cast_votes"].clone());
+    }
+    ensure!(
+        json!(votes) == json!({"Alice":4,"Bob":3,"Carol":1}),
+        "Wrong candidate totals"
+    );
+    advance(7)?;
+    driver.verify(&results)?;
+    driver.scratch.close()?;
+    manifest(7, "passed")
+}
+
+fn main() -> Result<()> {
+    for (key, expected) in [
+        ("STEP_E2E_NATIVE_PLURALITY", "true"),
+        ("STEP_E2E_OUTPUT_DIR", "/out"),
+        ("STEP_E2E_BIN_DIR", "/opt/step-e2e/bin"),
+        ("KEYCLOAK_URL", KEYCLOAK),
+        ("HASURA_ENDPOINT", HASURA),
+        ("VOTING_PORTAL_URL", PORTAL),
+        ("AWS_S3_PRIVATE_URI", S3),
+    ] {
+        ensure!(
+            env::var(key).as_deref() == Ok(expected),
+            "Requires disposable Compose driver: {key}"
+        );
+    }
+    let size = env::args().nth(1).unwrap_or_else(|| "5".into()).parse()?;
+    ensure!(
+        (5..=1000).contains(&size),
+        "Provide 5 to 1000 eligible voters"
+    );
+    fs::create_dir_all(OUT)?;
+    let mut step = 0;
+    if let Err(error) = run(size, &mut step) {
+        let _ = manifest(step, "failed");
+        // Never include URLs, tokens, form values or CLI diagnostics in stdout.
+        let reason = error
+            .chain()
+            .find_map(|e| e.downcast_ref::<reqwest::Error>());
+        if reason.is_some() {
+            bail!("Native step {step}: HTTP request failed");
+        }
+        bail!("Native step {step}: {error}");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_accept_exact_row_and_cli_id() {
+        assert!(one(&json!([])).is_err());
+        assert!(one(&json!([{}, {}])).is_err());
+        assert!(last_id("Success!").is_err());
+        let id = Uuid::new_v4().to_string();
+        assert_eq!(
+            last_id(&format!("{} Success! ID {id}", Uuid::new_v4())).unwrap(),
+            id
+        );
+    }
+}

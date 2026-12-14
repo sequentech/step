@@ -7,16 +7,22 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$root"
 original=("$@")
-keep=false down=false images=true build=true dry_only=false nightly=false build_only=false
+keep=false down=false images=true build=true dry_only=false nightly=false build_only=false native=false
 save_images='' load_images=''
 lanes=core,plurality,stack,browser
 filters=() includes=() paths='' seed='' chosen=()
-usage='run.sh [--suite robot] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
+usage='run.sh [--suite robot|rust-plurality] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
        [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--skip-images]
        [--skip-build] [--build-only] [--save-images DIR] [--load-images DIR] [--dry-run-only] | --down'
 while (($#)); do
     case "$1" in
-        --suite) [[ ${2:-} == robot ]] || { echo 'Use --suite robot' >&2; exit 2; }; shift ;;
+        --suite)
+            case "${2:-}" in
+                robot) native=false ;;
+                rust-plurality) native=true ;;
+                *) echo 'Use --suite robot or rust-plurality' >&2; exit 2 ;;
+            esac
+            shift ;;
         --lanes) lanes=${2:?--lanes needs a list}; shift ;;
         --paths) paths=${2:?--paths needs battery directories}; shift ;;
         --include) includes+=("${2:?--include needs a tag}"); chosen+=(--include "$2"); shift ;;
@@ -37,6 +43,13 @@ while (($#)); do
     esac
     shift
 done
+if $native; then
+    if [[ -n $paths || ${#filters[@]} -ne 0 || ${#includes[@]} -ne 0 ]] || $nightly || $dry_only; then
+        echo 'The native plurality pilot runs a single fixed story; Robot filters do not apply.' >&2
+        exit 2
+    fi
+    lanes=plurality
+fi
 selected() { [[ ",$lanes," == *",$1,"* ]]; }
 for lane in ${lanes//,/ }; do
     case "$lane" in core|plurality|stack|browser) ;; *) echo "Unknown lane: $lane" >&2; exit 2 ;; esac
@@ -181,9 +194,11 @@ for resource in container network volume; do
     if [[ -n $found ]]; then echo "Compose project $STEP_E2E_PROJECT is in use" >&2; exit 1; fi
 done
 [[ -f .devcontainer/.env ]] || cp .devcontainer/.env.development .devcontainer/.env
-install_robot "$libraries"
-dry_run "$libraries"
-if selected browser && [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then install_browser "$libraries"; fi
+if ! $native; then
+    install_robot "$libraries"
+    dry_run "$libraries"
+    if selected browser && [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then install_browser "$libraries"; fi
+fi
 
 # Services an overlay adds start with the stack unless STEP_E2E_EXTRA_SERVICES names them.
 if [[ -z ${STEP_E2E_EXTRA_SERVICES+set} && -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then
@@ -375,7 +390,11 @@ finish() {
         compose ps --all --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}' \
             > "$STEP_E2E_OUTPUT_DIR/services.txt" || true
     fi
-    report
+    if $native; then
+        python3 "$battery/coverage/scan_artifacts.py" "$STEP_E2E_OUTPUT_DIR" || failed+=(secret-scan)
+    else
+        report
+    fi
     if ((${#failed[@]})); then
         echo "Failed: ${failed[*]}" >&2
         ((status)) || status=1
@@ -415,6 +434,18 @@ else
     compose restart graphql-engine
     compose up --detach --wait --wait-timeout 300 graphql-engine
     bootstrap
+fi
+if $native; then
+    stack_ready plurality || exit 1
+    native_driver=step-election-plurality
+    [[ -x "$STEP_E2E_BIN_DIR/$native_driver" && -x "$STEP_E2E_BIN_DIR/step-election-checkpoint" ]] || {
+        echo 'Missing the Linux native plurality driver or tally checkpoint; rebuild the driver binaries.' >&2
+        exit 1
+    }
+    compose run --rm --no-deps --entrypoint /usr/bin/timeout \
+        --env STEP_E2E_NATIVE_PLURALITY=true --env "STEP_E2E_BUILD_SHA=$(git rev-parse HEAD)" \
+        driver --kill-after=30s 10m "/opt/step-e2e/bin/$native_driver" "${STEP_ROBOT_ELECTORATE:-1000}"
+    exit 0
 fi
 if selected plurality; then
     stack_ready plurality || exit 1

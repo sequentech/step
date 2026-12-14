@@ -3,9 +3,10 @@
 
 # Sequent Election Test Explorer
 
-The 10.1 pilot follows **Five ballots elect two council members**. Robot still
-drives the services. Rust records progress and independently checks the stored
-results. The Explorer shows the steps and, on success, the actual turnout,
+The 10.1 pilot follows **Five ballots elect two council members**.
+A native Rust driver runs the same story separately from the existing Robot
+coverage gate. Both paths record progress and independently check the stored
+results with the Rust checkpoint. The Explorer shows the steps and, on success, the actual turnout,
 candidate totals and winners. It does not run shell commands from the browser.
 
 ## Codespace or local development
@@ -22,7 +23,7 @@ mkdir -p .cache
 export STEP_E2E_OUTPUT_DIR="$(mktemp -d "$PWD/.cache/council.XXXXXX")"
 mkdir "$STEP_E2E_OUTPUT_DIR/explorer"
 echo "$STEP_E2E_OUTPUT_DIR/explorer"
-STEP_E2E_RUST_PARITY=true STEP_ROBOT_ELECTORATE=1000 scripts/e2e/run.sh --suite robot --lanes plurality
+scripts/e2e/run.sh --suite rust-plurality
 ```
 
 Terminal 2, using the path printed above in place of RUN_DIR:
@@ -37,9 +38,13 @@ setup and refreshes automatically. It shows a timeline, not a live browser
 stream. Stop the viewer with Ctrl+C. If setup fails before the first snapshot,
 check the runner rather than treating an empty screen as a passing test.
 
+The shared Compose launcher and bootstrap still use existing Python helpers.
+The native lifecycle itself does not invoke Robot or Python.
+
 ## GitHub Actions
 
-Download `election-test-explorer-10-1` from the run, extract the archive
+Download `election-test-explorer-native-10-1` (native Rust) or
+`election-test-explorer-10-1` (Robot reference) from the run, extract the archive
 and open `index.html` directly. It needs no server or internet connection.
 In a saved report, **Incomplete** means the runner had not recorded a final
 status at export. A failed checkpoint does not publish an unverified tally.

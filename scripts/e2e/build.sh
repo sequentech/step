@@ -61,8 +61,10 @@ docker run --rm --user "$(id -u):$(id -g)" --workdir /workspaces/step/packages \
             done
         done < "$tools"
         $SERVICES || exit 0
-        cargo build --locked --manifest-path ../scripts/e2e/rust/Cargo.toml
-        install /target/debug/step-election-checkpoint /out/step-election-checkpoint
+        cargo build --locked -p e2e --example step-election-checkpoint --example step-election-plurality
+        for example in step-election-checkpoint step-election-plurality; do
+            install "/target/debug/examples/$example" "/out/$example"
+        done
         cargo build --locked -p harvest -p windmill -p step-cli -p immu-board -p b3 \
             --features b3/server,b3/sqlcopy --bin harvest --bin main --bin beat \
             --bin step-cli --bin bb_helper --bin server

@@ -25,3 +25,11 @@ rand = "0.9"
 uuid = { version = "1.5", features = ["v4", "fast-rng"] }
 reqwest = { version = "0.12", features = ["blocking", "json"] }
 clap = { version = "4.0", features = ["derive"] }
+
+# The synthetic election driver is a release-workspace example.
+[dev-dependencies]
+base64 = "0.22"
+html5ever = "0.35"
+sha2 = "0.10"
+tempfile = "3"
+url = "2"
