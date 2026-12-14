@@ -43,6 +43,22 @@ The native lifecycle itself does not invoke Robot or Python.
 
 ## GitHub Actions
 
+To open a run **without handling a ZIP**, from this checkout in a Codespace or locally:
+
+```sh
+node packages/election-test-explorer/index.mjs actions RUN_ID
+```
+
+Use the numeric run ID from the GitHub Actions URL. With GitHub CLI signed in
+for Actions read access to sequentech/step and `unzip` installed, open private
+port 4178 as above. The local viewer combines the available native scenarios and
+PC-08 ballot capture. It verifies the downloaded archive digests, reads only
+known files, deletes temporary files and renders the data with **local** code.
+GitHub still stores the authenticated ZIP; this does not deploy a public site.
+Restart the command to pick up a later artifact.
+
+Alternatively:
+
 Download `election-test-explorer-native-10-1` (native Rust) or
 `election-test-explorer-10-1` (Robot reference) from the run, extract the archive
 and open `index.html` directly. It needs no server or internet connection.
@@ -96,7 +112,11 @@ Voting Portal or Admin Portal session.
   step-cli step import-election --file-path election-setup.json --is-local
   ```
 
-  It uses the destination's default Keycloak realm. It does not contain the
+  The native driver imports these exact synthetic bytes as a second event and
+  checks the saved contest, candidates, area assignment, channel and revote limit
+  before declaring the download. The configuration panel lets you try selecting
+  candidates without casting anything. It is not a live Admin Portal session.
+  The setup uses the destination's default Keycloak realm. It does not contain the
   roster, ballots, ceremony keys or tally state.
 - **Tally report (HTML)**, when available, is the original aggregate report
   produced by the product. Download it and open it on your computer; the

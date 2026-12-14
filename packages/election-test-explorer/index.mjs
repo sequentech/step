@@ -246,7 +246,17 @@ export async function build(root, out) {
 }
 
 export async function serve(root, port = 4178) {
-    const html = await page(null)
+    return serveReport(() => collectReport(root), port)
+}
+
+export async function serveActions(id, port = 4178) {
+    const {loadRun} = await import("./actions.mjs")
+    const report = await loadRun(id, collectReport)
+    return serveReport(() => report, port, report.rows)
+}
+
+async function serveReport(readReport, port, saved = null) {
+    const html = await page(saved)
     const server = createServer(async (req, res) => {
         res.setHeader("Cache-Control", "no-store")
         res.setHeader("X-Content-Type-Options", "nosniff")
@@ -265,7 +275,7 @@ export async function serve(root, port = 4178) {
         const ballot = requested === BALLOT_CAPTURE
         if (req.url !== "/runs.json" && !ballot && !DOWNLOADS.has(requested)) return res.writeHead(404).end()
         try {
-            const {rows, attachments} = await collectReport(root)
+            const {rows, attachments} = await readReport()
             if (requested) {
                 if (!attachments.has(requested)) return res.writeHead(404).end()
                 return res.writeHead(200, {
@@ -286,10 +296,10 @@ if (process.argv[1] && import.meta.url === pathToFileURL(await realpath(process.
     const [cmd, input, out] = process.argv.slice(2)
     if (cmd === "export" && input && out) {
         await build(await realpath(input), out)
-    } else if (cmd === "serve" && input) {
-        const server = await serve(await realpath(input))
+    } else if (["serve", "actions"].includes(cmd) && input) {
+        const server = cmd === "actions" ? await serveActions(input) : await serve(await realpath(input))
         server.once("listening", () => console.log("Election Test Explorer: http://127.0.0.1:4178"))
     } else {
-        throw new Error("Usage: node index.mjs serve RUN_DIR | export RUN_DIR NEW_REPORT_DIR")
+        throw new Error("Usage: node index.mjs serve RUN_DIR | actions RUN_ID | export RUN_DIR NEW_REPORT_DIR")
     }
 }
