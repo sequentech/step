@@ -220,6 +220,147 @@ jobs:
           compression-level: 0
           retention-days: 1
 
+  native-plurality:
+    # A sibling of the Robot shards: a failed Robot case is not a native test result.
+    needs: [plan, build]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.plan.outputs.full == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      NATIVE_RESULTS: ${{ github.workspace }}/.cache/robot-election/native
+      STEP_ROBOT_ELECTORATE: "1000"
+      STEP_E2E_MIN_FREE_GB: "3"
+      STEP_E2E_WARN_FREE_GB: "15"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Make room for the OVCS stack
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+
+      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4
+        with:
+          name: robot-election-binaries
+          path: ${{ env.STEP_E2E_BIN_DIR }}
+
+      - name: Restore the binaries' execute permission
+        run: find "$STEP_E2E_BIN_DIR" -maxdepth 1 -type f -exec chmod +x {} +
+
+      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4
+        with:
+          name: robot-election-images
+          path: ${{ env.STEP_E2E_IMAGES_DIR }}
+
+      - name: Load the shared stack for the native tests
+        id: native-images
+        run: |
+          archive="$STEP_E2E_IMAGES_DIR/stack-images.tar.zst"
+          zstd -dc -- "$archive" | docker load
+          rm -f -- "$archive"
+          mkdir -p "$NATIVE_RESULTS"
+
+      - name: Run the native Rust council election in a fresh stack
+        id: native-plurality
+        env:
+          STEP_E2E_PROJECT: step-robot-ovcs-${{ github.run_id }}-${{ github.run_attempt }}-native-plurality
+          STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/plurality
+        run: scripts/e2e/run.sh --suite rust-plurality --skip-images --skip-build
+
+      - name: Check revote configuration in a fresh stack
+        id: native-revote
+        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
+        env:
+          STEP_E2E_PROJECT: step-robot-ovcs-${{ github.run_id }}-${{ github.run_attempt }}-native-revote
+          STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/revote
+        run: scripts/e2e/run.sh --suite rust-revote-contract --skip-images --skip-build
+
+      - name: Check Town Hall and Council voting-screen rules without services
+        id: native-ballot-screen
+        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
+        run: |
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --env STEP_E2E_BUILD_SHA="$(git rev-parse HEAD)" \
+            --volume "$STEP_E2E_BIN_DIR:/opt/step-e2e/bin:ro" \
+            --volume "$NATIVE_RESULTS:/out" \
+            --entrypoint /usr/bin/timeout "step-backend-e2e-cargo-packages:local" \
+            600s /opt/step-e2e/bin/step-ballot-screen /opt/step-e2e/bin/battery_audit_ballot /out/ballot-screen
+
+      - name: Check election and contest publication, marks, selection policies and slates without services
+        id: native-contest-marks
+        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
+        run: |
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --env STEP_E2E_BUILD_SHA="$(git rev-parse HEAD)" \
+            --volume "$STEP_E2E_BIN_DIR:/opt/step-e2e/bin:ro" \
+            --volume "$NATIVE_RESULTS:/out" \
+            --entrypoint /usr/bin/timeout "step-backend-e2e-cargo-packages:local" \
+            120s /opt/step-e2e/bin/step-contest-marks /opt/step-e2e/bin/battery_rules /out/contest-marks
+
+      - name: Check decoded area counts, roll-ups and tally sheets with Velvet
+        id: native-area-count
+        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
+        run: |
+          docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --env STEP_E2E_BUILD_SHA="$(git rev-parse HEAD)" \
+            --volume "$STEP_E2E_BIN_DIR:/opt/step-e2e/bin:ro" \
+            --volume "$NATIVE_RESULTS:/out" \
+            --entrypoint /usr/bin/timeout "step-backend-e2e-cargo-packages:local" \
+            300s /opt/step-e2e/bin/step-area-count /opt/step-e2e/bin/velvet /out/area-count
+
+      - name: Build and scan the native Rust election report
+        id: native-explorer
+        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
+        run: |
+          if [[ -z "$(find "$NATIVE_RESULTS" -name run.json -type f -print -quit)" ]]; then
+            echo "### Native Election Test Explorer: no scenario recorded a result" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          report="$RUNNER_TEMP/election-test-explorer-native"
+          node packages/election-test-explorer/index.mjs export "$NATIVE_RESULTS" "$report"
+          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$report"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the native Rust election report
+        id: native-upload
+        if: ${{ !cancelled() && steps.native-explorer.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: election-test-explorer-native-ovcs
+          path: ${{ runner.temp }}/election-test-explorer-native/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Summarize native test results on the run page
+        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
+        env:
+          PLURALITY_OUTCOME: ${{ steps.native-plurality.outcome }}
+          REVOTE_OUTCOME: ${{ steps.native-revote.outcome }}
+          BALLOT_SCREEN_OUTCOME: ${{ steps.native-ballot-screen.outcome }}
+          AREA_COUNT_OUTCOME: ${{ steps.native-area-count.outcome }}
+          CONTEST_MARKS_OUTCOME: ${{ steps.native-contest-marks.outcome }}
+        run: |
+          printf '### Native test execution\n\n- Five-ballot election: %s\n- Revote configuration: %s\n- Ballot screen, challenge meaning, packed codec and core review: %s\n- Election, contest and slate rules: %s\n- Velvet area counts: %s\n\n' \
+            "$PLURALITY_OUTCOME" "$REVOTE_OUTCOME" "$BALLOT_SCREEN_OUTCOME" "$CONTEST_MARKS_OUTCOME" "$AREA_COUNT_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+          summary_dir="$(mktemp -d)"
+          trap 'rm -rf "$summary_dir"' EXIT
+          summary="$summary_dir/summary.md"
+          node packages/election-test-explorer/summary.mjs "$NATIVE_RESULTS" > "$summary"
+          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$summary_dir"
+          cat "$summary" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Link the native Rust report
+        if: ${{ !cancelled() && steps.native-upload.outcome == 'success' }}
+        env:
+          ARTIFACT_URL: ${{ steps.native-upload.outputs.artifact-url }}
+        run: |
+          printf '### [Download the native Election Test Explorer](%s)\n\nExtract the artifact and open index.html.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
+          printf '\nOr open it from this checkout using a signed-in GitHub CLI, with no manual ZIP step:\n\n```sh\nnode packages/election-test-explorer/index.mjs actions %s\n```\n' "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify every planned native case actually completed
+        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
+        run: '"$STEP_E2E_BIN_DIR/step-native-coverage" "$NATIVE_RESULTS" "$(git rev-parse HEAD)"'
+
   battery:
     needs: [plan, build]
     runs-on: ubuntu-24.04
@@ -388,147 +529,6 @@ jobs:
           ARTIFACT_URL: ${{ steps.upload-explorer-ballot.outputs.artifact-url }}
         run: |
           printf '[Download the Voting Portal ballot preview](%s). Extract and open index.html.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
-
-  native-plurality:
-    # A sibling of the Robot shards: a failed Robot case is not a native test result.
-    needs: [plan, build]
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.plan.outputs.full == 'true' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    env:
-      NATIVE_RESULTS: ${{ github.workspace }}/.cache/robot-election/native
-      STEP_ROBOT_ELECTORATE: "1000"
-      STEP_E2E_MIN_FREE_GB: "3"
-      STEP_E2E_WARN_FREE_GB: "15"
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Make room for the OVCS stack
-        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
-
-      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4
-        with:
-          name: robot-election-binaries
-          path: ${{ env.STEP_E2E_BIN_DIR }}
-
-      - name: Restore the binaries' execute permission
-        run: find "$STEP_E2E_BIN_DIR" -maxdepth 1 -type f -exec chmod +x {} +
-
-      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4
-        with:
-          name: robot-election-images
-          path: ${{ env.STEP_E2E_IMAGES_DIR }}
-
-      - name: Load the shared stack for the native tests
-        id: native-images
-        run: |
-          archive="$STEP_E2E_IMAGES_DIR/stack-images.tar.zst"
-          zstd -dc -- "$archive" | docker load
-          rm -f -- "$archive"
-          mkdir -p "$NATIVE_RESULTS"
-
-      - name: Run the native Rust council election in a fresh stack
-        id: native-plurality
-        env:
-          STEP_E2E_PROJECT: step-robot-ovcs-${{ github.run_id }}-${{ github.run_attempt }}-native-plurality
-          STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/plurality
-        run: scripts/e2e/run.sh --suite rust-plurality --skip-images --skip-build
-
-      - name: Check revote configuration in a fresh stack
-        id: native-revote
-        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
-        env:
-          STEP_E2E_PROJECT: step-robot-ovcs-${{ github.run_id }}-${{ github.run_attempt }}-native-revote
-          STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/revote
-        run: scripts/e2e/run.sh --suite rust-revote-contract --skip-images --skip-build
-
-      - name: Check Town Hall and Council voting-screen rules without services
-        id: native-ballot-screen
-        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
-        run: |
-          docker run --rm --network none --user "$(id -u):$(id -g)" \
-            --env STEP_E2E_BUILD_SHA="$(git rev-parse HEAD)" \
-            --volume "$STEP_E2E_BIN_DIR:/opt/step-e2e/bin:ro" \
-            --volume "$NATIVE_RESULTS:/out" \
-            --entrypoint /usr/bin/timeout "step-backend-e2e-cargo-packages:local" \
-            600s /opt/step-e2e/bin/step-ballot-screen /opt/step-e2e/bin/battery_audit_ballot /out/ballot-screen
-
-      - name: Check election and contest publication, marks, selection policies and slates without services
-        id: native-contest-marks
-        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
-        run: |
-          docker run --rm --network none --user "$(id -u):$(id -g)" \
-            --env STEP_E2E_BUILD_SHA="$(git rev-parse HEAD)" \
-            --volume "$STEP_E2E_BIN_DIR:/opt/step-e2e/bin:ro" \
-            --volume "$NATIVE_RESULTS:/out" \
-            --entrypoint /usr/bin/timeout "step-backend-e2e-cargo-packages:local" \
-            120s /opt/step-e2e/bin/step-contest-marks /opt/step-e2e/bin/battery_rules /out/contest-marks
-
-      - name: Check decoded area counts, roll-ups and tally sheets with Velvet
-        id: native-area-count
-        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
-        run: |
-          docker run --rm --network none --user "$(id -u):$(id -g)" \
-            --env STEP_E2E_BUILD_SHA="$(git rev-parse HEAD)" \
-            --volume "$STEP_E2E_BIN_DIR:/opt/step-e2e/bin:ro" \
-            --volume "$NATIVE_RESULTS:/out" \
-            --entrypoint /usr/bin/timeout "step-backend-e2e-cargo-packages:local" \
-            300s /opt/step-e2e/bin/step-area-count /opt/step-e2e/bin/velvet /out/area-count
-
-      - name: Build and scan the native Rust election report
-        id: native-explorer
-        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
-        run: |
-          if [[ -z "$(find "$NATIVE_RESULTS" -name run.json -type f -print -quit)" ]]; then
-            echo "### Native Election Test Explorer: no scenario recorded a result" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          report="$RUNNER_TEMP/election-test-explorer-native"
-          node packages/election-test-explorer/index.mjs export "$NATIVE_RESULTS" "$report"
-          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$report"
-          echo "ready=true" >> "$GITHUB_OUTPUT"
-
-      - name: Upload the native Rust election report
-        id: native-upload
-        if: ${{ !cancelled() && steps.native-explorer.outputs.ready == 'true' }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: election-test-explorer-native-ovcs
-          path: ${{ runner.temp }}/election-test-explorer-native/
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: Summarize native test results on the run page
-        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
-        env:
-          PLURALITY_OUTCOME: ${{ steps.native-plurality.outcome }}
-          REVOTE_OUTCOME: ${{ steps.native-revote.outcome }}
-          BALLOT_SCREEN_OUTCOME: ${{ steps.native-ballot-screen.outcome }}
-          AREA_COUNT_OUTCOME: ${{ steps.native-area-count.outcome }}
-          CONTEST_MARKS_OUTCOME: ${{ steps.native-contest-marks.outcome }}
-        run: |
-          printf '### Native test execution\n\n- Five-ballot election: %s\n- Revote configuration: %s\n- Ballot screen, challenge meaning, packed codec and core review: %s\n- Election, contest and slate rules: %s\n- Velvet area counts: %s\n\n' \
-            "$PLURALITY_OUTCOME" "$REVOTE_OUTCOME" "$BALLOT_SCREEN_OUTCOME" "$CONTEST_MARKS_OUTCOME" "$AREA_COUNT_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
-          summary_dir="$(mktemp -d)"
-          trap 'rm -rf "$summary_dir"' EXIT
-          summary="$summary_dir/summary.md"
-          node packages/election-test-explorer/summary.mjs "$NATIVE_RESULTS" > "$summary"
-          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$summary_dir"
-          cat "$summary" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Link the native Rust report
-        if: ${{ !cancelled() && steps.native-upload.outcome == 'success' }}
-        env:
-          ARTIFACT_URL: ${{ steps.native-upload.outputs.artifact-url }}
-        run: |
-          printf '### [Download the native Election Test Explorer](%s)\n\nExtract the artifact and open index.html.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
-          printf '\nOr open it from this checkout using a signed-in GitHub CLI, with no manual ZIP step:\n\n```sh\nnode packages/election-test-explorer/index.mjs actions %s\n```\n' "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Verify every planned native case actually completed
-        if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
-        run: '"$STEP_E2E_BIN_DIR/step-native-coverage" "$NATIVE_RESULTS" "$(git rev-parse HEAD)"'
 
   coverage:
     needs: [plan, checks, build, battery]
