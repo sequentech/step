@@ -4,12 +4,16 @@
 //! Rust parity checkpoint for the persisted five-ballot tally. This is not an
 //! election provisioner: input is the result read by the real-stack scenario.
 
+// The producer uses additional constructors; this writer only renders the wire types.
+#[allow(dead_code)]
+mod plurality_evidence;
+
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     env,
     fs::{self, File},
-    io::{self, Write},
+    io::{self, Read, Write},
     path::Path,
 };
 
@@ -146,7 +150,7 @@ fn manifest(args: &[std::ffi::OsString]) -> Result<(), Box<dyn std::error::Error
         .to_str()
         .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()));
     let out = Path::new(out);
-    let steps: Vec<_> = titles
+    let mut steps: Vec<_> = titles
         .iter()
         .enumerate()
         .map(|(i, title)| {
@@ -160,6 +164,24 @@ fn manifest(args: &[std::ffi::OsString]) -> Result<(), Box<dyn std::error::Error
             serde_json::json!({"title":title, "status":status})
         })
         .collect();
+    if native && state == "failed" {
+        // Only this intended internal pipe may augment reports. It accepts a
+        // bounded allowlisted type, never the runtime's arbitrary error text.
+        let mut wire = Vec::new();
+        io::stdin().lock().take(1025).read_to_end(&mut wire)?;
+        let failure = match wire.len() {
+            0 => plurality_evidence::Failure::new(
+                plurality_evidence::Check::Stage,
+                plurality_evidence::Observed::Unavailable,
+            ),
+            1..=1024 => serde_json::from_slice::<plurality_evidence::Failure>(&wire)
+                .map_err(|_| "Invalid native report evidence")?,
+            _ => return Err("Native report evidence exceeds its limit".into()),
+        };
+        steps[step]["detail"] = serde_json::json!(failure.detail());
+        steps[step]["expected"] = serde_json::json!(failure.expected());
+        steps[step]["actual"] = serde_json::json!(failure.actual_label());
+    }
     let artifacts = if state == "passed" {
         if !out.join("tally-summary.json").is_file() {
             return Err("A passing manifest requires the Rust tally summary".into());

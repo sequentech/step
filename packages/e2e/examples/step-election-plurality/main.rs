@@ -4,10 +4,13 @@
 //! Native election stories, run only inside the bootstrapped disposable Compose driver.
 mod downloads;
 mod fixture;
+#[path = "../plurality_evidence/mod.rs"]
+mod plurality_evidence;
 mod portal;
 mod revote;
 
 use anyhow::{bail, ensure, Context, Result};
+use plurality_evidence::{Candidate, Check, Failure, Observed};
 use reqwest::{blocking::Client, redirect::Policy};
 use serde_json::{json, Value};
 use std::{
@@ -45,6 +48,114 @@ fn text(value: &Value) -> Result<&str> {
         .as_str()
         .filter(|s| !s.is_empty())
         .context("Expected nonempty string")
+}
+
+fn safe_failure(error: &anyhow::Error, fallback: Check) -> Failure {
+    if let Some(failure) = error.downcast_ref::<Failure>() {
+        return if matches!(failure.check, Check::Stage) {
+            Failure {
+                check: fallback,
+                ..*failure
+            }
+        } else {
+            *failure
+        };
+    }
+    let actual = error
+        .downcast_ref::<reqwest::Error>()
+        .map_or(Observed::Unavailable, |http| {
+            if let Some(status) = http.status() {
+                Observed::HttpStatus(status.as_u16())
+            } else if http.is_timeout() {
+                Observed::Timeout
+            } else if http.is_decode() {
+                Observed::InvalidResponse
+            } else {
+                Observed::RequestFailed
+            }
+        });
+    Failure::new(fallback, actual)
+}
+
+fn phase<T>(result: Result<T>, check: Check) -> Result<T> {
+    result.map_err(|err| safe_failure(&err, check).into())
+}
+
+fn expect_rows(value: Option<&Value>, count: usize, check: Check) -> Result<&[Value]> {
+    let rows = value
+        .and_then(Value::as_array)
+        .ok_or_else(|| Failure::new(check, Observed::kind(value)))?;
+    if rows.len() != count {
+        return Err(Failure::new(check, Observed::count(rows.len() as u64)).into());
+    }
+    Ok(rows)
+}
+
+fn expect_count(value: Option<&Value>, expected: u64, check: Check) -> Result<()> {
+    match value.and_then(Value::as_u64) {
+        Some(count) if count == expected => Ok(()),
+        Some(count) => Err(Failure::new(check, Observed::count(count)).into()),
+        None => Err(Failure::new(check, Observed::kind(value)).into()),
+    }
+}
+
+fn verify_turnout(results: &Value, electorate: usize) -> Result<()> {
+    let rows = expect_rows(results.get("contests"), 1, Check::ContestRows)?;
+    for (field, number, check) in [
+        (
+            "eligible",
+            electorate as u64,
+            Check::Electorate(electorate as u16),
+        ),
+        ("total_votes", 5, Check::TotalBallots),
+        ("total_valid_votes", 5, Check::ValidBallots),
+        ("total_blank_votes", 0, Check::BlankBallots),
+        ("total_invalid_votes", 0, Check::InvalidBallots),
+    ] {
+        expect_count(rows[0].get(field), number, check)?;
+    }
+    Ok(())
+}
+
+fn named_rows<'a>(
+    results: &'a Value,
+    names: &BTreeMap<String, String>,
+) -> Result<Vec<(Candidate, &'a Value)>> {
+    let rows = expect_rows(results.get("candidates"), 3, Check::CandidateRows)?;
+    let mut seen = HashSet::new();
+    rows.iter()
+        .map(|row| {
+            let name = row["candidate_id"]
+                .as_str()
+                .and_then(|id| names.get(id))
+                .map(String::as_str);
+            let candidate = Candidate::ALL
+                .into_iter()
+                .find(|c| Some(c.name()) == name)
+                .ok_or_else(|| Failure::new(Check::CandidateRoster, Observed::Mismatch))?;
+            if !seen.insert(candidate.name()) {
+                return Err(Failure::new(Check::CandidateRoster, Observed::Duplicate).into());
+            }
+            Ok((candidate, row))
+        })
+        .collect()
+}
+
+fn verify_winners(rows: &[(Candidate, &Value)]) -> Result<()> {
+    for (candidate, row) in rows {
+        let position = row.get("winning_position");
+        let check = Check::WinnerPosition(*candidate);
+        if let Some(expected) = candidate.position() {
+            expect_count(position, expected, check)?;
+        } else if position != Some(&Value::Null) {
+            let actual = position
+                .and_then(Value::as_u64)
+                .map(Observed::count)
+                .unwrap_or_else(|| Observed::kind(position));
+            return Err(Failure::new(check, actual).into());
+        }
+    }
+    Ok(())
 }
 
 fn last_id(output: &str) -> Result<String> {
@@ -170,16 +281,21 @@ impl Driver {
             None => post.header("x-hasura-admin-secret", env::var("HASURA_ADMIN_SECRET")?),
         };
         let response = post.send()?;
-        ensure!(response.status() == 200, "Hasura HTTP failure");
+        if response.status() != 200 {
+            return Err(Failure::new(
+                Check::Stage,
+                Observed::HttpStatus(response.status().as_u16()),
+            )
+            .into());
+        }
         Ok(response.json()?)
     }
 
     fn query(&self, token: Option<&str>, query: &str, variables: Value) -> Result<Value> {
         let mut response = self.execute(token, query, variables)?;
-        ensure!(
-            response["errors"].is_null() && response["data"].is_object(),
-            "GraphQL request failed"
-        );
+        if !response["errors"].is_null() || !response["data"].is_object() {
+            return Err(Failure::new(Check::Stage, Observed::InvalidResponse).into());
+        }
         Ok(response["data"].take())
     }
 
@@ -273,11 +389,12 @@ impl Driver {
             let data = self.query(None, &query, json!({"id":id}))?;
             match text(&one(&data["rows"])?["execution_status"])? {
                 "SUCCESS" => return Ok(()),
-                "FAILED" | "CANCELLED" => bail!("Backend operation failed"),
-                _ => ensure!(
-                    start.elapsed() < Duration::from_secs(seconds),
-                    "Backend operation timed out"
-                ),
+                "FAILED" => return Err(Failure::new(Check::Stage, Observed::Failed).into()),
+                "CANCELLED" => return Err(Failure::new(Check::Stage, Observed::Cancelled).into()),
+                _ if start.elapsed() >= Duration::from_secs(seconds) => {
+                    return Err(Failure::new(Check::Stage, Observed::Timeout).into())
+                }
+                _ => (),
             }
             thread::sleep(Duration::from_secs(3));
         }
@@ -353,21 +470,31 @@ impl Driver {
     }
 
     fn tally(&self) -> Result<(String, Value)> {
-        self.voting("CLOSED")?;
-        let id = last_id(&self.step(&[
-            "start-tally",
-            "--election-event-id",
-            &self.event,
-            "--tally-type",
-            "ELECTORAL_RESULTS",
-        ])?)?;
-        self.completed("sequent_backend_tally_session", &id, 900)?;
-        let data = self.query(None,"query ($session:uuid!){
+        phase(self.voting("CLOSED"), Check::Close)?;
+        let id = phase(
+            (|| {
+                last_id(&self.step(&[
+                    "start-tally",
+                    "--election-event-id",
+                    &self.event,
+                    "--tally-type",
+                    "ELECTORAL_RESULTS",
+                ])?)
+            })(),
+            Check::StartTally,
+        )?;
+        phase(
+            self.completed("sequent_backend_tally_session", &id, 900),
+            Check::WaitTally,
+        )?;
+        phase(
+            (|| {
+                let data = self.query(None,"query ($session:uuid!){
           executions: sequent_backend_tally_session_execution(where:{tally_session_id:{_eq:$session},
             results_event_id:{_is_null:false}},order_by:{current_message_id:desc},limit:1){results_event_id}
         }",json!({"session":id}))?;
-        let result = text(&one(&data["executions"])?["results_event_id"])?;
-        let results = self.query(None,"query ($result:uuid!, $contest:uuid!){
+                let result = text(&one(&data["executions"])?["results_event_id"])?;
+                let results = self.query(None,"query ($result:uuid!, $contest:uuid!){
           contests: sequent_backend_results_contest(where:{results_event_id:{_eq:$result},contest_id:{_eq:$contest}}){
             eligible:elegible_census total_votes total_valid_votes total_blank_votes total_invalid_votes
           }
@@ -375,7 +502,10 @@ impl Driver {
             candidate_id cast_votes winning_position
           }
         }",json!({"result":result,"contest":self.contest}))?;
-        Ok((id, results))
+                Ok((id, results))
+            })(),
+            Check::ReadResults,
+        )
     }
 
     fn verify(&self, results: &Value) -> Result<()> {
@@ -397,22 +527,32 @@ impl Driver {
     }
 }
 
-fn manifest(step: usize, state: &str) -> Result<()> {
+fn manifest(step: usize, state: &str, failure: Option<&Failure>) -> Result<()> {
     let sha = env::var("STEP_E2E_BUILD_SHA").unwrap_or_default();
-    ensure!(
-        Command::new(CHECKPOINT)
-            .args(["manifest", OUT, state, &step.to_string(), &sha, "--native"])
-            .status()?
-            .success(),
-        "Explorer manifest failed"
-    );
+    let mut child = Command::new(CHECKPOINT)
+        .args(["manifest", OUT, state, &step.to_string(), &sha, "--native"])
+        .stdin(if failure.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .spawn()?;
+    let sent = failure.map(|failure| -> Result<()> {
+        serde_json::to_writer(
+            child.stdin.take().context("Missing evidence pipe")?,
+            failure,
+        )?;
+        Ok(())
+    });
+    ensure!(child.wait()?.success(), "Explorer manifest failed");
+    sent.transpose()?;
     Ok(())
 }
 
 fn run(size: usize, step: &mut usize) -> Result<()> {
     let mut advance = |index| {
         *step = index;
-        manifest(index, "running")
+        manifest(index, "running", None)
     };
     advance(0)?;
     let mut driver = Driver::new(size)?;
@@ -427,33 +567,26 @@ fn run(size: usize, step: &mut usize) -> Result<()> {
     advance(4)?;
     let (tally_id, results) = driver.tally()?;
     advance(5)?;
-    ensure!(
-        one(&results["contests"])?
-            == &json!({"eligible":size,"total_votes":5,
-        "total_valid_votes":5,"total_blank_votes":0,"total_invalid_votes":0}),
-        "Wrong turnout"
-    );
+    verify_turnout(&results, size)?;
     advance(6)?;
-    let rows = array(&results["candidates"])?;
-    ensure!(rows.len() == 3, "Unexpected number of candidates");
-    let mut votes = BTreeMap::new();
-    for row in rows {
-        let name = driver
-            .names
-            .get(text(&row["candidate_id"])?)
-            .context("Unexpected candidate")?;
-        votes.insert(name, row["cast_votes"].clone());
+    let rows = named_rows(&results, &driver.names)?;
+    for (candidate, row) in &rows {
+        expect_count(
+            row.get("cast_votes"),
+            candidate.count(),
+            Check::CandidateVotes(*candidate),
+        )?;
     }
-    ensure!(
-        json!(votes) == json!({"Alice":4,"Bob":3,"Carol":1}),
-        "Wrong candidate totals"
-    );
     advance(7)?;
-    driver.verify(&results)?;
+    verify_winners(&rows)?;
+    phase(driver.verify(&results), Check::Checkpoint)?;
     advance(8)?;
-    downloads::stage_tally_report(&driver, &tally_id)?;
+    phase(
+        downloads::stage_tally_report(&driver, &tally_id),
+        Check::TallyReport,
+    )?;
     driver.scratch.close()?;
-    manifest(8, "passed")
+    manifest(8, "passed", None)
 }
 
 fn main() -> Result<()> {
@@ -488,15 +621,12 @@ fn main() -> Result<()> {
     fs::create_dir_all(OUT)?;
     let mut step = 0;
     if let Err(error) = run(size, &mut step) {
-        let _ = manifest(step, "failed");
-        // Never include URLs, tokens, form values or CLI diagnostics in stdout.
-        let reason = error
-            .chain()
-            .find_map(|e| e.downcast_ref::<reqwest::Error>());
-        if reason.is_some() {
-            bail!("Native step {step}: HTTP request failed");
+        let failure = safe_failure(&error, Check::Stage);
+        // Do not publish arbitrary errors, URLs, or product values.
+        if manifest(step, "failed", Some(&failure)).is_err() {
+            eprintln!("Could not update the Explorer manifest");
         }
-        bail!("Native step {step}: {error}");
+        bail!("Native step {}: {failure}", step + 1);
     }
     Ok(())
 }
@@ -513,6 +643,24 @@ mod tests {
         assert_eq!(
             last_id(&format!("{} Success! ID {id}", Uuid::new_v4())).unwrap(),
             id
+        );
+    }
+    #[test]
+    fn observes_tally_count_and_winner_position_without_identifiers() {
+        let results = json!({"contests":[{"eligible":1000,"total_votes":4,"total_valid_votes":4,
+            "total_blank_votes":0,"total_invalid_votes":0,"private":"not-for-report"}]});
+        let error = verify_turnout(&results, 1000).unwrap_err();
+        let failure = safe_failure(&error, Check::Stage);
+        assert_eq!(failure.detail(), "total ballots");
+        assert_eq!(failure.expected(), "5");
+        assert_eq!(failure.actual_label(), "4");
+        assert!(!failure.to_string().contains("not-for-report"));
+
+        let row = json!({"winning_position":2,"candidate_id":"private-candidate"});
+        let error = verify_winners(&[(Candidate::Alice, &row)]).unwrap_err();
+        assert_eq!(
+            safe_failure(&error, Check::Stage).to_string(),
+            "Alice's winner position (expected 1; observed 2)"
         );
     }
 }
