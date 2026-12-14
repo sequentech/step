@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::{Driver, OUT};
+use crate::{Check, Driver, Failure, Observed, OUT};
 use anyhow::{ensure, Context, Result};
 use std::{
     fs::File,
@@ -19,16 +19,19 @@ pub fn stage_tally_report(driver: &Driver, tally_id: &str) -> Result<()> {
         .path()
         .to_str()
         .context("Invalid tally scratch directory")?;
-    driver.step(&[
-        "download-tally-results",
-        "--tally-id",
-        tally_id,
-        "--election-event-id",
-        &driver.event,
-        "--output-dir",
-        dir,
-    ])?;
-    let archive = File::open(driver.scratch.path().join("tally.tar.gz"))?;
+    driver
+        .step(&[
+            "download-tally-results",
+            "--tally-id",
+            tally_id,
+            "--election-event-id",
+            &driver.event,
+            "--output-dir",
+            dir,
+        ])
+        .map_err(|_| Failure::new(Check::TallyReport, Observed::RequestFailed))?;
+    let archive = File::open(driver.scratch.path().join("tally.tar.gz"))
+        .map_err(|_| Failure::new(Check::TallyReport, Observed::Missing))?;
     ensure!(
         archive.metadata()?.len() <= ARCHIVE_LIMIT,
         "Tally archive is too large"
@@ -79,7 +82,7 @@ fn aggregate_report(mut source: impl BufRead, election: &str) -> Result<Vec<u8>>
         );
         report = Some(bytes);
     }
-    report.context("Tally archive lacks the synthetic council aggregate report")
+    report.ok_or_else(|| Failure::new(Check::TallyReport, Observed::Missing).into())
 }
 
 fn is_aggregate_path(path: &Path, election: &str) -> bool {
@@ -87,12 +90,26 @@ fn is_aggregate_path(path: &Path, election: &str) -> bool {
     if parts.peek() == Some(&Component::CurDir) {
         parts.next();
     }
-    let (Some(Component::Normal(folder)), Some(Component::Normal(file)), None) =
-        (parts.next(), parts.next(), parts.next())
+    let (
+        Some(Component::Normal(output)),
+        Some(Component::Normal(reports)),
+        Some(Component::Normal(folder)),
+        Some(Component::Normal(file)),
+        None,
+    ) = (
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+        parts.next(),
+    )
     else {
         return false;
     };
-    file == "report.html"
+    // Windmill archives the full tally workspace, not the reports directory.
+    output == "output"
+        && reports == "velvet-generate-reports"
+        && file == "report.html"
         && (folder == format!("election__{election}").as_str()
             || folder == format!("election__City_council__{election}").as_str())
 }
@@ -104,7 +121,7 @@ mod tests {
     const ELECTION: &str = "6613b8ad-9700-4ef2-85a5-d0b72597f575";
     const GOOD: &[u8] = b"<html><title>Electoral Results</title>Alice, Bob, Carol</html>";
     const RENAMED: &str =
-        "election__City_council__6613b8ad-9700-4ef2-85a5-d0b72597f575/report.html";
+        "output/velvet-generate-reports/election__City_council__6613b8ad-9700-4ef2-85a5-d0b72597f575/report.html";
 
     fn tar_with(files: &[(&str, &[u8])]) -> Vec<u8> {
         let mut builder = tar::Builder::new(Vec::new());
@@ -121,7 +138,14 @@ mod tests {
     #[test]
     fn uses_only_the_elections_original_aggregate_bytes() {
         let bytes = tar_with(&[
-            ("election__other/report.html", b"not this election"),
+            (
+                "output/velvet-generate-reports/election__other/report.html",
+                b"not this election",
+            ),
+            (
+                "election__City_council__6613b8ad-9700-4ef2-85a5-d0b72597f575/report.html",
+                b"not the product path",
+            ),
             ("area__district/report.html", b"not aggregate"),
             (RENAMED, GOOD),
             ("results.db", b"not a report"),
