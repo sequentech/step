@@ -9,6 +9,7 @@ mod downloads;
 mod fixture;
 mod pc08;
 mod import_checks;
+mod period;
 #[path = "../plurality_evidence/mod.rs"]
 mod plurality_evidence;
 mod portal;
@@ -687,7 +688,9 @@ fn main() -> Result<()> {
     }
     if first.as_deref() == Some("--import-checks") {
         ensure!(replay.is_none(), "Import checks run to completion");
-        return import_checks::run(Path::new(OUT));
+        let imported = import_checks::run(Path::new(OUT));
+        let period = period::run(Path::new(OUT));
+        return imported.and(period);
     }
     if first.as_deref() == Some("--event-contracts") {
         ensure!(replay.is_none(), "Event contracts run to completion");
