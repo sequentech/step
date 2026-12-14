@@ -81,9 +81,15 @@ function inspect(row) {
         label.append(make("span", index + 1, "marker"), make("strong", step.title),
             timing(step.durationMs), badge(step.status))
         node.append(label)
-        if (step.detail) node.append(make("p", step.detail))
-        if (step.expected) node.append(make("p", "Expected: " + step.expected))
-        if (step.actual) node.append(make("p", "Observed: " + step.actual))
+        if (step.detail || step.expected || step.actual) {
+            const diagnostic = make("div", null, "diagnostic")
+            if (step.detail) diagnostic.append(make("p", step.detail, "diagnostic-detail"))
+            const comparison = make("dl")
+            if (step.expected) comparison.append(make("dt", "Expected"), make("dd", step.expected))
+            if (step.actual) comparison.append(make("dt", "Observed"), make("dd", step.actual))
+            if (comparison.children.length) diagnostic.append(comparison)
+            node.append(diagnostic)
+        }
         list.append(node)
     })
     panel.append(make("h3", "Timeline"), list)

@@ -53,17 +53,31 @@ test("the Actions CLI embeds usable, read-only results in one offline file", asy
 test("failed steps survive, markup is inert, unknown data and paths stay out", async t => {
     const dir = await fixture(t)
     const out = join(dir, "artifact")
+    const diagnostic = {
+        title: "Cast five distinct ballots and verify voter receipts",
+        status: "failed",
+        detail: "Ballot 2 of 5: receipt signature",
+        expected: "64 bytes and not all zero",
+        actual: "JSON string",
+    }
     const failure = {
         ...base, status: "failed", title: "</script><img src=x>",
-        steps: [{title: "Tally", status: "failed", detail: "Unexpected total", logs: "private"}],
+        steps: [{...diagnostic, logs: "private-log", rawReceipt: "private-receipt",
+            signature: "private-signature", request: {cookie: "private-cookie"}}],
         artifacts: [{path: "../private"}, {path: "/etc/passwd"}],
     }
     await writeFile(join(dir, "run.json"), JSON.stringify(failure))
+    assert.deepEqual((await snapshot(dir))[0].steps, [{...diagnostic, durationMs: undefined}])
     await build(dir, out)
     const html = await readFile(join(out, "index.html"), "utf8")
-    assert.match(html, /"status":"failed"/)
-    assert.match(html, /Unexpected total/)
-    assert.doesNotMatch(html, /<img|private|\/etc\/passwd|candidate_totals":/)
+    const [row] = JSON.parse(html.match(/id="data">([\s\S]*?)<\/script>/)[1])
+    assert.equal(row.status, "failed")
+    assert.deepEqual(row.steps, [diagnostic])
+    assert.doesNotMatch(html, /<img|private-|rawReceipt|\/etc\/passwd|candidate_totals":/)
+    await writeFile(join(dir, "run.json"), JSON.stringify({
+        ...failure, steps: [{...diagnostic, actual: {raw: "not safe display text"}}],
+    }))
+    await assert.rejects(snapshot(dir), /Invalid or unsupported/)
 })
 
 test("invalid, inconsistent, linked or duplicate cases cannot become green", async t => {

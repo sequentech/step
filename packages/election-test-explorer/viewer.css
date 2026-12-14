@@ -48,6 +48,12 @@ li { border-top: 1px solid var(--line); padding: 14px 0 }
 .marker { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 50%; color: var(--subtle); background: #f0f4f8; font-size: .85rem; font-variant-numeric: tabular-nums }
 li p { margin: 6px 0 0 37px }
 li.failed .marker { color: white; background: #af2937 }
+.diagnostic { margin: 10px 0 0 37px; padding: 10px 12px; background: #f6f9fc; border-radius: 8px; font-size: .88rem }
+li.failed .diagnostic { background: #fff4f4; border-left: 3px solid #af2937 }
+.diagnostic .diagnostic-detail { margin: 0; font-weight: 600; color: inherit }
+.diagnostic dl { margin: 5px 0 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 10px }
+.diagnostic dt { font-weight: 600 }
+.diagnostic dd { margin: 0 }
 .tally { padding: 18px 20px; margin-top: 18px; background: #f6f9fc; border-radius: 10px }
 .tally h3 { margin: 0 0 4px }
 .candidate { margin-top: 14px; font-size: .95rem; display: grid; grid-template-columns: 48px 1fr 24px 66px; gap: 8px }
@@ -63,6 +69,6 @@ li.failed .marker { color: white; background: #af2937 }
     nav { max-height: 230px }
     .line { gap: 7px }
     .line .time { display: none }
-    li p { margin-left: 32px }
+    .diagnostic { margin-left: 32px }
     .tally { padding: 14px }
 }
