@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Optional original P8 branding and P3–P5 layout stories, through the real browser.
+//! Optional original P8 branding and ordinary layout stories, through the real browser.
 use super::*;
 use std::io::Write;
 
@@ -23,7 +23,7 @@ const CASES: [Case; 9] = [
     Case {id:"branding-event-css", title:"The event's style sheet changes how the voting portal shows candidate names", fields:r#"{"css":".candidate-title { letter-spacing: 7px; }"}"#},
     Case {id:"branding-default-css", title:"Without a style sheet the voting portal shows candidate names with the portal's default spacing", fields:r#"{"css":""}"#},
 ];
-const LAYOUT_CASES: [Case; 6] = [
+const LAYOUT_CASES: [Case; 22] = [
     Case {
         id: "P3a",
         title: "P3a The start screen is titled with the election's name",
@@ -54,6 +54,88 @@ const LAYOUT_CASES: [Case; 6] = [
         title: "P5b Back on the voting screen returns to the election list",
         fields: r#"{"voting_screen_back_policy":"election-selection-screen"}"#,
     },
+    Case {
+        id: "P6a",
+        title: "P6a Lists that cannot collapse show their candidates without a toggle",
+        fields: r#"{"collapsible_lists":"disabled"}"#,
+    },
+    Case {
+        id: "P6b",
+        title: "P6b Collapsible lists that start expanded show their candidates",
+        fields: r#"{"collapsible_lists":"enabled-expanded"}"#,
+    },
+    Case {
+        id: "P6c",
+        title: "P6c Collapsible lists that start collapsed hide their candidates until expanded",
+        fields: r#"{"collapsible_lists":"enabled-collapsed"}"#,
+    },
+    Case {
+        id: "P7a",
+        title: "P7a Lists and candidates both checkable: the list has a checkbox of its own",
+        fields: r#"{"enable_checkable_lists":"allow-selecting-candidates-and-lists"}"#,
+    },
+    Case {
+        id: "P7b",
+        title: "P7b Only candidates checkable: the list has no checkbox of its own",
+        fields: r#"{"enable_checkable_lists":"allow-selecting-candidates"}"#,
+    },
+    Case {
+        id: "P9a",
+        title: "P9a Descriptions in English come from the election's and contest's English texts",
+        fields: r#"{}"#,
+    },
+    Case {
+        id: "P9b",
+        title: "P9b Descriptions in French come from the election's and contest's French texts",
+        fields: r#"{}"#,
+    },
+    Case {
+        id: "P9c",
+        title:
+            "P9c Without translated text the start screen shows the election's plain description",
+        fields: r#"{}"#,
+    },
+    Case {
+        id: "P10a",
+        title:
+            "P10a Candidate lists and subtypes are headed and ordered as the contest presents them",
+        fields: r#"{}"#,
+    },
+    Case {
+        id: "P10b",
+        title: "P10b Reversing the lists' sort order reverses their headings and nothing else",
+        fields: r#"{}"#,
+    },
+    Case {
+        id: "P12a",
+        title: "P12a Without an English translation the contest shows its plain description",
+        fields: r#"{}"#,
+    },
+    Case {
+        id: "P12b",
+        title: "P12b Without any description the contest shows none",
+        fields: r#"{}"#,
+    },
+    Case {
+        id: "P13a",
+        title: "P13a Round checkbox icons mark every candidate with a circle",
+        fields: r#"{"candidates_icon_checkbox_policy":"round-checkbox"}"#,
+    },
+    Case {
+        id: "P13b",
+        title: "P13b Square checkbox icons mark every candidate with a box",
+        fields: r#"{"candidates_icon_checkbox_policy":"square-checkbox"}"#,
+    },
+    Case {
+        id: "P14a",
+        title: "P14a Two columns lay the candidates out in two columns on a wide screen",
+        fields: r#"{"columns":2}"#,
+    },
+    Case {
+        id: "P14b",
+        title: "P14b One column lays the candidates out in one column",
+        fields: r#"{"columns":1}"#,
+    },
 ];
 
 #[derive(Clone, Copy)]
@@ -80,7 +162,7 @@ impl Pack {
     fn observation(self) -> &'static str {
         match self {
             Self::Branding => "Read the exact branding from the live Voting Portal and challenge Alice",
-            Self::Layout => "Verify the configured title, declaration or Back behavior in the live Voting Portal and challenge Alice",
+            Self::Layout => "Verify this case’s exact layout behavior in the live Voting Portal and challenge Alice",
         }
     }
 }
@@ -91,27 +173,107 @@ const STEPS: [&str; 3] = [
     "Verify the opened ballot still selects Alice and no vote was stored",
 ];
 
+fn is_contest_control(id: &str) -> bool {
+    ["P6", "P7", "P10", "P13", "P14"]
+        .iter()
+        .any(|prefix| id.starts_with(*prefix))
+}
+
+fn configure_layout(doc: &mut Value, id: &str) -> Result<()> {
+    if id == "P3b" {
+        doc["election_event"]["presentation"]["i18n"]["en"]["name"] = "Spring council vote".into();
+    }
+    if id.starts_with("P6") || id.starts_with("P7") {
+        for candidate in doc["candidates"]
+            .as_array_mut()
+            .context("Missing list candidates")?
+        {
+            candidate["type"] = "council-list".into();
+        }
+    }
+    if matches!(id, "P9a" | "P9b") {
+        let election = &mut doc["elections"][0]["presentation"]["i18n"];
+        election["en"]["description"] = "Choose the city council.".into();
+        election["fr"]["description"] = "Choisissez le conseil municipal.".into();
+        let contest = &mut doc["contests"][0]["presentation"]["i18n"];
+        contest["en"]["description"] = "Choose one councillor.".into();
+        contest["fr"]["description"] = "Choisissez un conseiller.".into();
+    } else if id == "P9c" {
+        doc["elections"][0]["description"] = "The council meets monthly.".into();
+        doc["elections"][0]["presentation"]["i18n"]["en"]["description"] = "".into();
+    }
+    if matches!(id, "P10a" | "P10b") {
+        let candidates = doc["candidates"]
+            .as_array_mut()
+            .context("Missing list candidates")?;
+        ensure!(candidates.len() == 3);
+        candidates[0]["type"] = "north".into();
+        candidates[0]["presentation"]["subtype"] = "incumbent".into();
+        candidates[1]["type"] = "north".into();
+        candidates[2]["type"] = "south".into();
+        let north = u8::from(id == "P10b");
+        doc["contests"][0]["presentation"]["types_presentation"] = json!({
+            "north":{"name_i18n":{"en":"North ward"},"sort_order":north,
+                "subtypes_presentation":{"incumbent":{"name_i18n":{"en":"Incumbents"},"sort_order":0}}},
+            "south":{"name_i18n":{"en":"South ward"},"sort_order":1-north}
+        });
+    }
+    let named_election = match id {
+        "P12a" => Some("Plain contest description"),
+        "P12b" => Some("No contest description"),
+        "P13a" => Some("Round icons"),
+        "P13b" => Some("Square icons"),
+        "P14a" => Some("Two columns"),
+        "P14b" => Some("One column"),
+        _ => None,
+    };
+    if let Some(title) = named_election {
+        doc["elections"][0]["presentation"]["i18n"]["en"]["name"] = title.into();
+    }
+    if matches!(id, "P12a" | "P12b") {
+        doc["contests"][0]["description"] = if id == "P12a" {
+            "Choose one councillor."
+        } else {
+            ""
+        }
+        .into();
+        doc["contests"][0]["presentation"]["i18n"]["en"]
+            .as_object_mut()
+            .context("Missing English contest presentation")?
+            .remove("description");
+    }
+    Ok(())
+}
+
 fn document(tag: &str, case: Case, pack: Pack) -> Result<Value> {
     let mut doc = fixture::document(tag)?;
     let fields: serde_json::Map<String, Value> = serde_json::from_str(case.fields)?;
     let presentation = match pack {
         Pack::Branding => &mut doc["election_event"]["presentation"],
+        Pack::Layout if is_contest_control(case.id) => &mut doc["contests"][0]["presentation"],
         Pack::Layout => &mut doc["elections"][0]["presentation"],
     };
     presentation
         .as_object_mut()
         .context("Missing presentation")?
         .extend(fields);
-    if case.id == "P3b" {
-        doc["election_event"]["presentation"]["i18n"]["en"]["name"] = "Spring council vote".into();
-    }
     doc["keycloak_event_realm"]["attributes"]["credential-input-policy"] = "standard".into();
+    // Match the original fixture's voting rules. The P8 reference overrides its
+    // minimum and audit location, whereas P3-P14 leave these values unchanged.
     let contest = &mut doc["contests"][0];
-    contest["min_votes"] = 0.into();
     contest["max_votes"] = 1.into();
     contest["winning_candidates_num"] = 1.into();
-    contest["presentation"]["under_vote_policy"] = "allowed".into();
-    doc["elections"][0]["presentation"]["audit_button_cfg"] = "show".into();
+    match pack {
+        Pack::Branding => {
+            contest["min_votes"] = 0.into();
+            contest["presentation"]["under_vote_policy"] = "allowed".into();
+            doc["elections"][0]["presentation"]["audit_button_cfg"] = "show".into();
+        }
+        Pack::Layout => {
+            contest["min_votes"] = 1.into();
+            configure_layout(&mut doc, case.id)?;
+        }
+    }
     Ok(doc)
 }
 
@@ -242,7 +404,7 @@ pub(super) fn run(out: &Path, selected: Option<&str>, pack: Pack) -> Result<()> 
 mod tests {
     use super::*;
     #[test]
-    fn layout_controls_map_only_the_exact_six_original_cases() {
+    fn layout_controls_map_only_the_exact_twenty_two_original_cases() {
         let source =
             include_str!("../../../../scripts/e2e/robot/battery/portal/ballot-layout.robot");
         for case in LAYOUT_CASES {
@@ -250,7 +412,12 @@ mod tests {
             let document = document("000000000000", case, Pack::Layout).unwrap();
             let fields: serde_json::Map<String, Value> = serde_json::from_str(case.fields).unwrap();
             for (key, expected) in fields {
-                assert_eq!(document["elections"][0]["presentation"][key], expected);
+                let scoped = if is_contest_control(case.id) {
+                    &document["contests"][0]["presentation"]
+                } else {
+                    &document["elections"][0]["presentation"]
+                };
+                assert_eq!(scoped[key], expected);
             }
             if case.id == "P3b" {
                 assert_eq!(
@@ -259,6 +426,45 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn layout_fixture_preserves_fallback_language_lists_and_one_mark() {
+        let build = |id| {
+            document(
+                "000000000000",
+                *LAYOUT_CASES.iter().find(|case| case.id == id).unwrap(),
+                Pack::Layout,
+            )
+            .unwrap()
+        };
+        let french = build("P9b");
+        assert_eq!(
+            french["contests"][0]["presentation"]["i18n"]["fr"]["description"],
+            "Choisissez un conseiller."
+        );
+        assert_eq!(french["contests"][0]["min_votes"], 1);
+        assert_eq!(french["contests"][0]["max_votes"], 1);
+        assert_eq!(
+            build("P9c")["elections"][0]["presentation"]["i18n"]["en"]["description"],
+            ""
+        );
+        assert!(build("P12a")["contests"][0]["presentation"]["i18n"]["en"]
+            .get("description")
+            .is_none());
+        assert!(array(&build("P6c")["candidates"])
+            .unwrap()
+            .iter()
+            .all(|c| c["type"] == "council-list"));
+        let reversed = build("P10b");
+        assert_eq!(
+            reversed["contests"][0]["presentation"]["types_presentation"]["north"]["sort_order"],
+            1
+        );
+        assert_eq!(
+            reversed["candidates"][0]["presentation"]["subtype"],
+            "incumbent"
+        );
     }
 
     #[test]

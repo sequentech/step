@@ -5,7 +5,7 @@ import assert from "node:assert/strict"
 import {readFile, writeFile} from "node:fs/promises"
 import {readFileSync} from "node:fs"
 import {chromium} from "playwright-core"
-import {checkBackControl, checkStartControls, isLayoutCase} from "./layout-controls.mjs"
+import {checkBackControl, checkBallotControls, checkStartControls, isLayoutCase, layoutLanguage} from "./layout-controls.mjs"
 
 const portal = "http://localhost:3000"
 const issuer = "http://keycloak:8090"
@@ -111,7 +111,7 @@ async function journey(scratch) {
         const loc = selector => page.locator(selector)
         page.setDefaultTimeout(30000)
         stage = "Sign in and open the live synthetic ballot"
-        await page.goto(portal + "/tenant/" + tenant + "/event/" + event + "/login?lang=en")
+        await page.goto(portal + "/tenant/" + tenant + "/event/" + event + "/login?lang=" + layoutLanguage(name))
         await loc("#kc-login").waitFor()
         const current = new URL(page.url())
         const realm = "/realms/tenant-" + tenant + "-event-" + event + "/"
@@ -133,14 +133,15 @@ async function journey(scratch) {
             assert(await page.evaluate(() => window.isSecureContext))
             await start.click()
             await next.waitFor()
-            await loc(title).filter({hasText: /^Alice$/}).waitFor()
+            await loc(title).filter({hasText: /^Alice$/}).waitFor({state: name === "P6c" ? "attached" : "visible"})
         }
 
         if (isLayoutCase(name)) {
             stage = "Check the live start-screen controls before voting"
             await checkStartControls(page, name)
             await startVoting()
-            stage = "Check the live first-ballot Back controls"
+            stage = "Observe the live ballot layout at the configured stage"
+            await checkBallotControls(page, name)
             await checkBackControl(page, name, startVoting)
         } else {
             await startVoting()
@@ -153,11 +154,17 @@ async function journey(scratch) {
         await next.click()
         const review = ".review-screen"
         const audit = loc(".review-actions .actions-container .audit-button")
-        await audit.waitFor()
+        await loc(review + " .hash-text").waitFor()
         assert.deepEqual((await loc(review + " .contest .candidate-item .candidate-title").allInnerTexts()).map(s => s.trim()), ["Alice"])
         const ids = (await loc(review + " .hash-text").innerText()).toLowerCase().match(/\b[0-9a-f]{16,}\b/g)
         assert.equal(ids?.length, 1)
-        await audit.click()
+        if (await audit.count()) {
+            await audit.click()
+        } else {
+            assert(isLayoutCase(name))
+            await loc(review + " .hash-help-button").click()
+            await loc(".review-ballot-id-help-dialog .audit-button").click()
+        }
         await loc(".audit-ballot-dialog .ok-button").click()
         const button = loc(".audit-screen .download-auditable-ballot-button")
         await button.waitFor()
