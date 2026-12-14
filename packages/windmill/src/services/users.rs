@@ -8,6 +8,7 @@ use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::keycloak_realm::find_realm_id;
 use crate::services::cast_votes::{get_users_with_vote_info, CastVoteStatus};
 use crate::services::database::PgConfig;
+use crate::services::election::is_election_event_locked_down;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use futures::TryStreamExt;
@@ -432,6 +433,16 @@ pub fn census_change_refusal(
     ))
 }
 
+/// Why an edit changing `changed` must be refused on a locked-down election
+/// event.
+pub fn census_change_locked_down_refusal(changed: &[CensusAttribute]) -> String {
+    let names: Vec<String> = changed.iter().map(ToString::to_string).collect();
+    format!(
+        "Cannot change {} while the election event is locked down",
+        names.join(", ")
+    )
+}
+
 /// The delegates whose delegator count an edit of `current` changes. A
 /// delegate's ballot counts once for each voter delegating to them, so
 /// these are the ballots a delegation change reweights.
@@ -483,6 +494,9 @@ pub async fn census_edit_refusal(
     let changed = changed_census_attributes(current, enabled, attributes);
     if changed.is_empty() {
         return Ok(None);
+    }
+    if is_election_event_locked_down(tenant_id, election_event_id).await? {
+        return Ok(Some(census_change_locked_down_refusal(&changed)));
     }
     let user_id = current
         .id
@@ -2470,6 +2484,14 @@ mod tests {
                 Some("Cannot change area-id, vote-weight of a voter who has cast a ballot")
             );
         }
+    }
+
+    #[test]
+    fn a_locked_down_event_refuses_the_census_change_naming_it() {
+        assert_eq!(
+            census_change_locked_down_refusal(&[CensusAttribute::Enabled, CensusAttribute::AreaId]),
+            "Cannot change enabled, area-id while the election event is locked down"
+        );
     }
 
     #[test]
