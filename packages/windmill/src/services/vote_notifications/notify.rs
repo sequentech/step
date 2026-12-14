@@ -6,7 +6,9 @@
 //! vote's [`marker`](crate::services::vote_notifications::marker).
 
 use crate::services::vote_notifications::backoff::{retry_delay, MAX_DELAY};
-use crate::services::vote_notifications::event::{all_ballots_cast, load_vote, required_elections};
+use crate::services::vote_notifications::event::{
+    finishing_vote, load_vote, required_elections, Finishing,
+};
 use crate::services::vote_notifications::keys::KeyRing;
 use crate::services::vote_notifications::marker::{self, Marker, Status};
 use crate::services::vote_notifications::settings::{self, DEFAULT_RETRY_WINDOW_SECS};
@@ -243,7 +245,8 @@ async fn attempt_once(
         }
         let authorized = marker.authorized_election_ids.as_deref();
         let required = required_elections(&transaction, &vote, authorized).await?;
-        if !all_ballots_cast(&transaction, &vote, &required, false).await? {
+        let finishing = finishing_vote(&transaction, &vote, &required).await?;
+        if finishing == Finishing::None {
             return Ok(Notified::Nothing("no_notification"));
         }
         // The receiver knows the voter by their username, so a voter
@@ -254,9 +257,10 @@ async fn attempt_once(
         };
         let id = notification_id(&cast.election_event_id, &vote.voter_id);
         detail.notification_id = Some(id);
-        // The voter had finished before this vote: an earlier vote sent the
-        // notification, and a voter who votes again is not notified of again.
-        if all_ballots_cast(&transaction, &vote, &required, true).await? {
+        // Another vote of the voter is the one that finished them, and it
+        // sends the notification: a voter who votes again is not notified of
+        // again, and neither is one whose earlier votes are sent late.
+        if !finishing.notifies() {
             return Ok(Notified::Nothing("duplicate"));
         }
         if Utc::now() >= window_ends {

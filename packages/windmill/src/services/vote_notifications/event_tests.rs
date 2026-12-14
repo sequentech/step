@@ -6,7 +6,7 @@
 //! the tests of [`super::tests`], whose fixture these use.
 
 use super::event::tests::style_eml;
-use super::event::{all_ballots_cast, load_vote, required_elections, Vote};
+use super::event::{finishing_vote, load_vote, required_elections, Finishing, Vote};
 use super::notify::Notified;
 use super::tests::{one_key, Fixture, MockEndpoint, DAY};
 use crate::services::cast_votes::CastVoteStatus;
@@ -30,13 +30,12 @@ impl Fixture {
         let required = required_elections(&self.client, &vote, authorized)
             .await
             .unwrap();
+        let finishing = finishing_vote(&self.client, &vote, &required)
+            .await
+            .unwrap();
         (
-            all_ballots_cast(&self.client, &vote, &required, false)
-                .await
-                .unwrap(),
-            all_ballots_cast(&self.client, &vote, &required, true)
-                .await
-                .unwrap(),
+            finishing != Finishing::None,
+            finishing == Finishing::Earlier,
         )
     }
 

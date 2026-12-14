@@ -564,6 +564,33 @@ async fn a_voter_is_notified_of_by_the_vote_that_finishes_and_not_by_a_revote() 
     }
     assert_eq!(endpoint.bodies().len(), 1);
 
+    // Votes whose tasks were lost are all sent late, in any order: only the
+    // one that finished the voter notifies.
+    let first = fixture.vote("voter-3", fixture.election).await;
+    let last = fixture.vote("voter-3", second).await;
+    let revote = fixture.vote("voter-3", fixture.election).await;
+    for vote in [revote, first] {
+        assert_eq!(
+            fixture.notify(vote, "voter-3").await,
+            Notified::Nothing("duplicate")
+        );
+    }
+    assert_eq!(fixture.notify(last, "voter-3").await, Notified::Delivered);
+    assert_eq!(endpoint.bodies().len(), 2);
+
+    // The finishing vote's task ran before an earlier vote was committed
+    // and gave nothing: the earlier vote notifies in its place.
+    let early = fixture.vote("voter-5", fixture.election).await;
+    let late = fixture.vote("voter-5", second).await;
+    fixture
+        .set_marker(
+            late,
+            Some(&Marker::pending(None).settled(Status::NotDue, Some("no_notification"))),
+        )
+        .await;
+    assert_eq!(fixture.notify(early, "voter-5").await, Notified::Delivered);
+    assert_eq!(endpoint.bodies().len(), 3);
+
     // A voter the receiver cannot be told about is refused.
     let http = http_client().unwrap();
     let finishing = fixture.vote("voter-4", fixture.election).await;
@@ -576,7 +603,7 @@ async fn a_voter_is_notified_of_by_the_vote_that_finishes_and_not_by_a_revote() 
             Notified::Nothing("refused")
         );
     }
-    assert_eq!(endpoint.bodies().len(), 1);
+    assert_eq!(endpoint.bodies().len(), 3);
 }
 
 #[tokio::test]

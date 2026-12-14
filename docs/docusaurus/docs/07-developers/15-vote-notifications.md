@@ -99,10 +99,13 @@ can arrive more than once.
 2. **The task.** It reads the vote and its marker, and goes on only when the
    marker is pending and counts the attempts the task was sent with. It
    reads the voter's committed votes. Unless the voter has
-   cast all their ballots there is no notification. If the voter's previous
-   vote already left them finished, that vote sent the notification and
-   this one is a duplicate: a voter who votes again after finishing is not
-   notified of again.
+   cast all their ballots there is no notification. The vote that notifies
+   is the one that finished the voter: the first, in the order they were
+   cast, that left a vote in every election. Any other vote of the voter is
+   a duplicate, so a voter who votes again after finishing is not notified
+   of again, and votes whose tasks run late or out of order give one
+   notification. An earlier vote notifies in place of the finishing one
+   only when that one was already settled as `not_due`.
 3. **The request.** The task builds the request, signs it, sends it outside
    any transaction and reads the answer.
 4. **The outcome.** The task writes it in the marker: `delivered`, `failed`,
@@ -154,7 +157,7 @@ The marker is the `vote_notification` key of the vote's `annotations`:
 | `attempts` | The attempts made so far. A vote that was just cast has 0. |
 | `next_attempt_at` | While pending, when the next attempt is due. |
 | `updated_at` | When the marker was last written by an attempt. For a delivered notification, when it was delivered. |
-| `reason` | For `not_due`, why: `no_notification` (the voter has ballots left), `duplicate`, `refused` (the voter has no username to send), `no_settings` (the annotation was removed) or `vote_not_valid` (the vote was discarded). |
+| `reason` | For `not_due`, why: `no_notification` (the voter has ballots left), `duplicate` (another vote of the voter is the one that notifies), `refused` (the voter has no username to send), `no_settings` (the annotation was removed) or `vote_not_valid` (the vote was discarded). |
 | `authorized_election_ids` | The elections the voter's session was authorized for, when the session was restricted to some. |
 
 A marker is written only while it is pending and counts the attempts the

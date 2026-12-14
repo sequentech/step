@@ -7,7 +7,7 @@
 //! the committed votes when it is needed, so it is not stored.
 
 use crate::services::cast_votes::CastVoteStatus;
-use crate::services::vote_notifications::marker::Marker;
+use crate::services::vote_notifications::marker::{Marker, Status};
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::GenericClient;
@@ -173,38 +173,89 @@ pub fn all_cast(required: &[Uuid], voted: &HashSet<Uuid>) -> bool {
     !required.is_empty() && required.iter().all(|election| voted.contains(election))
 }
 
-/// Whether the voter of `vote` has a valid vote in every one of `required`.
-/// With `before_vote`, only the votes cast before `vote` count: what was true
-/// before it.
-pub async fn all_ballots_cast(
+/// Which of a voter's votes finishes them: the first, in the order they
+/// were cast, that leaves a valid vote in every required election.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Finishing {
+    /// The voter has ballots left.
+    None,
+    /// A vote cast before this one: the voter had finished already.
+    Earlier,
+    This,
+    /// A vote cast after this one, with the status of its marker.
+    Later(Option<Status>),
+}
+
+impl Finishing {
+    /// Whether the vote it was read for is the one to notify. That is the
+    /// finishing vote. An earlier vote stands in for it only when the
+    /// finishing one was settled as giving no notification: its task ran
+    /// before this vote was committed, and did not see the voter finished.
+    pub fn notifies(self) -> bool {
+        matches!(
+            self,
+            Finishing::This | Finishing::Later(None | Some(Status::NotDue))
+        )
+    }
+}
+
+/// Which of `votes`, a voter's valid votes in the order they were cast as
+/// (vote, election, marker status), finishes the voter for the vote `this`.
+pub fn finishing(
+    required: &[Uuid],
+    votes: &[(Uuid, Uuid, Option<Status>)],
+    this: &Uuid,
+) -> Finishing {
+    let mut voted = HashSet::new();
+    let mut after_this = false;
+    for (vote, election, status) in votes {
+        voted.insert(*election);
+        if all_cast(required, &voted) {
+            return match (vote == this, after_this) {
+                (true, _) => Finishing::This,
+                (false, true) => Finishing::Later(*status),
+                (false, false) => Finishing::Earlier,
+            };
+        }
+        after_this |= vote == this;
+    }
+    Finishing::None
+}
+
+/// Which of the valid votes of the voter of `vote` finishes them, with a
+/// vote in every one of `required`.
+pub async fn finishing_vote(
     client: &impl GenericClient,
     vote: &Vote,
     required: &[Uuid],
-    before_vote: bool,
-) -> Result<bool> {
+) -> Result<Finishing> {
     let rows = client
         .query(
-            "SELECT DISTINCT election_id FROM sequent_backend.cast_vote \
+            "SELECT id, election_id, annotations FROM sequent_backend.cast_vote \
              WHERE tenant_id = $1 AND election_event_id = $2 \
                AND voter_id_string = $3 AND status = $4 AND election_id IS NOT NULL \
-               AND (NOT $5::bool OR (created_at, id) < ($6::timestamptz, $7::uuid))",
+             ORDER BY created_at, id",
             &[
                 &vote.tenant_id,
                 &vote.election_event_id,
                 &vote.voter_id,
                 &CastVoteStatus::Valid.to_string(),
-                &before_vote,
-                &vote.created_at,
-                &vote.id,
             ],
         )
         .await
-        .context("Error reading the elections the voter has voted in")?;
-    let voted = rows
+        .context("Error reading the voter's votes")?;
+    let votes = rows
         .iter()
-        .map(|row| row.try_get(0))
-        .collect::<Result<HashSet<Uuid>, _>>()?;
-    Ok(all_cast(required, &voted))
+        .map(|row| {
+            let marker = Marker::of(row.try_get::<_, Option<Value>>(2)?.as_ref());
+            Ok((
+                row.try_get(0)?,
+                row.try_get(1)?,
+                marker.map(|marker| marker.status),
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(finishing(required, &votes, &vote.id))
 }
 
 #[cfg(test)]
@@ -269,5 +320,38 @@ pub(crate) mod tests {
             [first]
         );
         assert_eq!(authorized_only(vec![first, second], None), [first, second]);
+    }
+
+    #[test]
+    fn one_vote_of_a_voter_is_the_one_to_notify() {
+        let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+        let [a, b, c] = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+        let required = [first, second];
+        let pending = Some(Status::Pending);
+        let votes = [
+            (a, first, pending),
+            (b, second, pending),
+            (c, first, pending),
+        ];
+        assert_eq!(finishing(&required, &votes[..1], &a), Finishing::None);
+        // Whatever the order the votes are read in, only the second notifies.
+        assert_eq!(finishing(&required, &votes, &a), Finishing::Later(pending));
+        assert_eq!(finishing(&required, &votes, &b), Finishing::This);
+        assert_eq!(finishing(&required, &votes, &c), Finishing::Earlier);
+        let notifying: Vec<bool> = [a, b, c]
+            .iter()
+            .map(|vote| finishing(&required, &votes, vote).notifies())
+            .collect();
+        assert_eq!(notifying, [false, true, false]);
+        // The finishing vote gave nothing: the earlier one notifies.
+        for (status, notifies) in [
+            (Some(Status::NotDue), true),
+            (None, true),
+            (Some(Status::Delivered), false),
+            (Some(Status::Failed), false),
+            (Some(Status::Expired), false),
+        ] {
+            assert_eq!(Finishing::Later(status).notifies(), notifies);
+        }
     }
 }
