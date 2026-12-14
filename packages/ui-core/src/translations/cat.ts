@@ -72,12 +72,15 @@ const catalanTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Error convertint bytes d'opció de vot escrita a cadena UTF-8: {{errorMessage}}",
                 ballotTooLarge: "Vot més gran del que s'esperava",
+                duplicatedSelection: "La mateixa opció s'ha seleccionat més d'una vegada",
             },
             implicit: {
                 selectedMax:
                     "El nombre d'opcions seleccionades {{numSelected}} és major que el màxim {{max}}",
                 selectedMin:
                     "El nombre d'opcions seleccionades {{numSelected}} és menor que el màxim {{min}}",
+                selectedDisabledCandidate:
+                    "Vot invàlid! S'ha seleccionat un candidat deshabilitat.",
             },
             explicit: {
                 notAllowed: "Vot marcat explícitament com a invàlid però la pregunta no ho permet",

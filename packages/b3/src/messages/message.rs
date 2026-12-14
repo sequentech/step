@@ -15,6 +15,47 @@ use crate::messages::statement::StatementType;
 
 use crate::messages::newtypes::*;
 
+#[cfg(test)]
+mod authentication_tests {
+    use super::*;
+    use crate::messages::protocol_manager::ProtocolManager;
+    use std::marker::PhantomData;
+    use strand::backend::ristretto::RistrettoCtx;
+
+    #[test]
+    fn verification_rejects_modified_artifact_with_valid_statement_signature() {
+        let manager = ProtocolManager::<RistrettoCtx>::new(StrandSignatureSk::gen().unwrap());
+        let trustees = (0..2)
+            .map(|_| StrandSignaturePk::from_sk(&StrandSignatureSk::gen().unwrap()).unwrap())
+            .collect();
+        let cfg = Configuration::<RistrettoCtx>::new(
+            1,
+            StrandSignaturePk::from_sk(&manager.signing_key).unwrap(),
+            trustees,
+            2,
+            PhantomData,
+        );
+        let mut selected = [NULL_TRUSTEE; MAX_TRUSTEES];
+        selected[0] = 1;
+        selected[1] = 2;
+        let mut message = Message::ballots_msg(
+            &cfg,
+            1,
+            &Ballots::new(vec![]),
+            selected,
+            PublicKeyHash([0; 64]),
+            &manager,
+        )
+        .unwrap();
+        assert!(message.verify(&cfg).is_ok());
+        message.artifact.as_mut().unwrap().push(1);
+        assert!(
+            message.verify(&cfg).is_err(),
+            "the artifact must match its signed hash"
+        );
+    }
+}
+
 ///////////////////////////////////////////////////////////////////////////
 // Message
 ///////////////////////////////////////////////////////////////////////////
@@ -332,53 +373,36 @@ impl Message {
                 "Received message with mismatched configuration hash"
             ));
         }
-        assert_eq!(config_hash, st_cfg_h);
-
-        // Statement-only message
-        if self.artifact.is_none() {
-            return Ok(VerifiedMessage::new(trustee, self.statement.clone(), None));
+        // Privileged statement kinds must be authorized even without an artifact.
+        if matches!(kind, StatementType::Configuration | StatementType::Ballots)
+            && trustee != PROTOCOL_MANAGER_INDEX
+        {
+            return Err(anyhow!(
+                "Configuration and ballots must be signed by protocol manager"
+            ));
         }
-        let artifact = self.artifact.as_ref().expect("impossible");
-        // Use this to move the bytes out of self to avoid copying below (artifact.clone())
-        // This will require taking ownership of self in the method signature
-        // let artifact = self.artifact.take().unwrap();
 
-        // Artifact present
-
-        let artifact_hash = strand::hash::hash_to_array(&artifact)?;
-        // If the cfg_h field matches the artifact, the artifact must be Configuration
-        if st_cfg_h == artifact_hash {
-            assert!(kind == StatementType::Configuration);
-            if trustee != PROTOCOL_MANAGER_INDEX {
-                return Err(anyhow!("Configuration must be signed by protocol manager"));
+        if let Some(artifact) = &self.artifact {
+            let expected = match &self.statement {
+                Statement::Configuration(_, h) => h.0,
+                Statement::Channel(_, _, h) => h.0,
+                Statement::Shares(_, _, h) => h.0,
+                Statement::PublicKey(_, _, h, _, _) => h.0,
+                Statement::Ballots(_, _, _, h, _, _) => h.0,
+                Statement::Mix(_, _, _, _, h, _) => h.0,
+                Statement::DecryptionFactors(_, _, _, h, _, _) => h.0,
+                Statement::Plaintexts(_, _, _, h, _, _, _) => h.0,
+                _ => return Err(anyhow!("Artifact is not allowed for this statement type")),
+            };
+            if strand::hash::hash_to_array(artifact)? != expected {
+                return Err(anyhow!("Artifact does not match its signed hash"));
             }
-
-            // FIXME remove this potentially expensive clone
-            // See above line: let artifact = self.artifact.take().unwrap();
-            Ok(VerifiedMessage::new(
-                trustee,
-                self.statement.clone(),
-                Some(artifact.clone()),
-            ))
-        } else {
-            // If the statement type were configuration, cfg_hash should have matched the artifact above
-            assert!(kind != StatementType::Configuration);
-
-            if kind == StatementType::Ballots {
-                if trustee != PROTOCOL_MANAGER_INDEX {
-                    return Err(anyhow!("Ballots must be signed by protocol manager"));
-                }
-            }
-
-            let _ = verify_artifact(&configuration, &kind, &artifact)?;
-            // FIXME remove this potentially expensive clone
-            // See above line: let artifact = self.artifact.take().unwrap();
-            Ok(VerifiedMessage::new(
-                trustee,
-                self.statement.clone(),
-                Some(artifact.clone()),
-            ))
         }
+        Ok(VerifiedMessage::new(
+            trustee,
+            self.statement.clone(),
+            self.artifact.clone(),
+        ))
     }
 
     /// Clone this message.
@@ -394,27 +418,6 @@ impl Message {
 
         Ok(ret)
     }
-}
-
-// Placeholder for possible further verifications
-fn verify_artifact<C: Ctx>(
-    _cfg: &Configuration<C>,
-    kind: &StatementType,
-    _data: &Vec<u8>,
-) -> Result<()> {
-    match kind {
-        StatementType::Ballots => {}
-        StatementType::Channel => {}
-        StatementType::DecryptionFactors => {}
-        StatementType::Mix => {}
-        StatementType::Plaintexts => {}
-        StatementType::PublicKey => {}
-        StatementType::Shares => {}
-        StatementType::Configuration => {}
-        _ => {}
-    }
-
-    Ok(())
 }
 
 ///////////////////////////////////////////////////////////////////////////
@@ -503,5 +506,104 @@ impl std::fmt::Debug for VerifiedMessage {
             self.statement,
             self.artifact.is_some()
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::messages::protocol_manager::ProtocolManager;
+    use std::marker::PhantomData;
+    use strand::backend::ristretto::RistrettoCtx;
+
+    struct TestTrustee {
+        signing_key: StrandSignatureSk,
+    }
+
+    impl Signer for TestTrustee {
+        fn get_signing_key(&self) -> &StrandSignatureSk {
+            &self.signing_key
+        }
+        fn get_name(&self) -> String {
+            "Test trustee".to_string()
+        }
+    }
+
+    struct TestSetup {
+        cfg: Configuration<RistrettoCtx>,
+        cfg_bytes: Vec<u8>,
+        cfg_h: ConfigurationHash,
+        pm: ProtocolManager<RistrettoCtx>,
+        trustee: TestTrustee,
+    }
+
+    fn setup() -> TestSetup {
+        let pm = ProtocolManager::<RistrettoCtx>::new(StrandSignatureSk::gen().unwrap());
+        let trustees: Vec<TestTrustee> = (0..2)
+            .map(|_| TestTrustee {
+                signing_key: StrandSignatureSk::gen().unwrap(),
+            })
+            .collect();
+        let trustee_pks = trustees
+            .iter()
+            .map(|t| StrandSignaturePk::from_sk(&t.signing_key).unwrap())
+            .collect();
+        let cfg = Configuration::<RistrettoCtx>::new(
+            0,
+            StrandSignaturePk::from_sk(&pm.signing_key).unwrap(),
+            trustee_pks,
+            2,
+            PhantomData,
+        );
+        let cfg_bytes = cfg.strand_serialize().unwrap();
+        let cfg_h = ConfigurationHash(strand::hash::hash_to_array(&cfg_bytes).unwrap());
+        let trustee = trustees.into_iter().next().unwrap();
+
+        TestSetup {
+            cfg,
+            cfg_bytes,
+            cfg_h,
+            pm,
+            trustee,
+        }
+    }
+
+    #[test]
+    fn verify_accepts_configuration_signed_by_protocol_manager() {
+        let setup = setup();
+        let message = Message::bootstrap_msg(&setup.cfg, &setup.pm).unwrap();
+
+        let verified = message.verify(&setup.cfg).unwrap();
+
+        assert_eq!(verified.signer_position, PROTOCOL_MANAGER_INDEX);
+        assert_eq!(verified.artifact, Some(setup.cfg_bytes));
+    }
+
+    #[test]
+    fn verify_returns_for_non_configuration_statement_with_configuration_artifact() {
+        // This used to panic on an assert. The artifact is checked against the
+        // hash its own statement signs, so a channel statement whose hash is the
+        // configuration's carries a matching artifact.
+        let setup = setup();
+        let statement = Statement::channel_stmt(setup.cfg_h, ChannelHash(setup.cfg_h.0));
+        let message = setup
+            .trustee
+            .sign(statement, Some(setup.cfg_bytes.clone()))
+            .unwrap();
+
+        let verified = message.verify(&setup.cfg).unwrap();
+
+        assert_eq!(verified.signer_position, 0);
+    }
+
+    #[test]
+    fn verify_rejects_configuration_statement_with_other_artifact() {
+        let setup = setup();
+        let statement = Statement::configuration_stmt(setup.cfg_h);
+        let message = setup.pm.sign(statement, Some(vec![1, 2, 3])).unwrap();
+
+        let result = message.verify(&setup.cfg);
+
+        assert!(result.is_err());
     }
 }
