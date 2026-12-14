@@ -1,0 +1,246 @@
+[
+  {
+    "id": "velvet-f01",
+    "title": "F01 Velvet counts plurality, areas side by side, weight 1, PAPER count pending, so not handed to velvet",
+    "algorithm": "plurality-at-large",
+    "nested": false,
+    "weight": 1,
+    "pending": "PAPER",
+    "expect": {"contest":[4,3,2],"winner":"Alice","north":[3,1,0],"weight":1}
+  },
+  {
+    "id": "velvet-f02",
+    "title": "F02 Velvet counts plurality, areas side by side, weight 1, approved PAPER count",
+    "algorithm": "plurality-at-large",
+    "nested": false,
+    "weight": 1,
+    "sheets": {"PAPER":[0,2,0]},
+    "expect": {"contest":[4,5,2],"winner":"Bob","north":[3,1,0],"weight":1}
+  },
+  {
+    "id": "velvet-f03",
+    "title": "F03 Velvet counts plurality, areas side by side, weight 1, approved POSTAL count",
+    "algorithm": "plurality-at-large",
+    "nested": false,
+    "weight": 1,
+    "sheets": {"POSTAL":[0,2,0]},
+    "expect": {"contest":[4,5,2],"winner":"Bob","north":[3,1,0],"weight":1}
+  },
+  {
+    "id": "velvet-f04",
+    "title": "F04 Velvet counts plurality, areas side by side, North weight 3, PAPER count pending, so not handed to velvet",
+    "algorithm": "plurality-at-large",
+    "nested": false,
+    "weight": 3,
+    "pending": "PAPER",
+    "expect": {"contest":[10,5,2],"winner":"Alice","north":[9,3,0],"weight":3}
+  },
+  {
+    "id": "velvet-f05",
+    "title": "F05 Velvet counts plurality, areas side by side, North weight 3, approved PAPER count",
+    "algorithm": "plurality-at-large",
+    "nested": false,
+    "weight": 3,
+    "sheets": {"PAPER":[0,2,0]},
+    "expect": {"contest":[10,7,2],"winner":"Alice","north":[9,3,0],"weight":3}
+  },
+  {
+    "id": "velvet-f06",
+    "title": "F06 Velvet counts plurality, areas side by side, North weight 3, approved POSTAL count",
+    "algorithm": "plurality-at-large",
+    "nested": false,
+    "weight": 3,
+    "sheets": {"POSTAL":[0,2,0]},
+    "expect": {"contest":[10,7,2],"winner":"Alice","north":[9,3,0],"weight":3}
+  },
+  {
+    "id": "velvet-f07",
+    "title": "F07 Velvet counts plurality, areas inside Region, weight 1, PAPER count pending, so not handed to velvet",
+    "algorithm": "plurality-at-large",
+    "nested": true,
+    "weight": 1,
+    "pending": "PAPER",
+    "expect": {"contest":[4,3,2],"winner":"Alice","north":[3,1,0],"rollup":[4,3,2],"weight":1}
+  },
+  {
+    "id": "velvet-f08",
+    "title": "F08 Velvet counts plurality, areas inside Region, weight 1, approved PAPER count",
+    "algorithm": "plurality-at-large",
+    "nested": true,
+    "weight": 1,
+    "sheets": {"PAPER":[0,2,0]},
+    "expect": {"contest":[4,5,2],"winner":"Bob","north":[3,1,0],"rollup":[4,5,2],"weight":1}
+  },
+  {
+    "id": "velvet-f09",
+    "title": "F09 Velvet counts plurality, areas inside Region, weight 1, approved POSTAL count",
+    "algorithm": "plurality-at-large",
+    "nested": true,
+    "weight": 1,
+    "sheets": {"POSTAL":[0,2,0]},
+    "expect": {"contest":[4,5,2],"winner":"Bob","north":[3,1,0],"rollup":[4,5,2],"weight":1}
+  },
+  {
+    "id": "velvet-f10",
+    "title": "F10 Velvet counts plurality, areas inside Region, North weight 3, POSTAL count pending, so not handed to velvet",
+    "algorithm": "plurality-at-large",
+    "nested": true,
+    "weight": 3,
+    "pending": "POSTAL",
+    "expect": {"contest":[10,5,2],"winner":"Alice","north":[9,3,0],"rollup":[10,5,2],"weight":3}
+  },
+  {
+    "id": "velvet-f11",
+    "title": "F11 Velvet counts plurality, areas inside Region, North weight 3, approved PAPER count",
+    "algorithm": "plurality-at-large",
+    "nested": true,
+    "weight": 3,
+    "sheets": {"PAPER":[0,2,0]},
+    "expect": {"contest":[10,7,2],"winner":"Alice","north":[9,3,0],"rollup":[10,7,2],"weight":3}
+  },
+  {
+    "id": "velvet-f12",
+    "title": "F12 Velvet counts plurality, areas inside Region, North weight 3, approved POSTAL count",
+    "algorithm": "plurality-at-large",
+    "nested": true,
+    "weight": 3,
+    "sheets": {"POSTAL":[0,2,0]},
+    "expect": {"contest":[10,7,2],"winner":"Alice","north":[9,3,0],"rollup":[10,7,2],"weight":3}
+  },
+  {
+    "id": "velvet-f13",
+    "title": "F13 Velvet counts instant runoff, areas side by side, weight 1, PAPER count pending, so not handed to velvet",
+    "algorithm": "instant-runoff",
+    "nested": false,
+    "weight": 1,
+    "pending": "PAPER",
+    "expect": {"contest":[4,5,0],"winner":"Bob","north":[],"weight":1}
+  },
+  {
+    "id": "velvet-f14",
+    "title": "F14 Velvet counts instant runoff, areas side by side, North weight 3, PAPER count pending, so not handed to velvet",
+    "algorithm": "instant-runoff",
+    "nested": false,
+    "weight": 3,
+    "pending": "PAPER",
+    "expect": {"contest":[10,5,2],"winner":"Alice","north":[],"weight":3}
+  },
+  {
+    "id": "velvet-f15",
+    "title": "F15 Velvet counts instant runoff, areas inside Region, weight 1, POSTAL count pending, so not handed to velvet",
+    "algorithm": "instant-runoff",
+    "nested": true,
+    "weight": 1,
+    "pending": "POSTAL",
+    "expect": {"contest":[4,5,0],"winner":"Bob","north":[],"rollup":[],"weight":1}
+  },
+  {
+    "id": "velvet-f16",
+    "title": "F16 Velvet counts instant runoff, areas inside Region, North weight 3, POSTAL count pending, so not handed to velvet",
+    "algorithm": "instant-runoff",
+    "nested": true,
+    "weight": 3,
+    "pending": "POSTAL",
+    "expect": {"contest":[10,5,2],"winner":"Alice","north":[],"rollup":[],"weight":3}
+  },
+  {
+    "id": "velvet-f17",
+    "title": "F17 Recorded behaviour: velvet counts instant runoff, areas side by side, weight 1, approved PAPER count adds to the final round",
+    "algorithm": "instant-runoff",
+    "nested": false,
+    "weight": 1,
+    "sheets": {"PAPER":[0,2,0]},
+    "expect": {"contest":[4,7,0],"winner":"Bob","north":[],"weight":1}
+  },
+  {
+    "id": "velvet-f18",
+    "title": "F18 Recorded behaviour: velvet counts instant runoff, areas side by side, North weight 3, approved POSTAL count adds to the final round",
+    "algorithm": "instant-runoff",
+    "nested": false,
+    "weight": 3,
+    "sheets": {"POSTAL":[0,2,0]},
+    "expect": {"contest":[10,7,2],"winner":"Alice","north":[],"weight":3}
+  },
+  {
+    "id": "velvet-f19",
+    "title": "F19 Recorded behaviour: velvet counts instant runoff, areas inside Region, weight 1, approved POSTAL count is the only candidate total in the Region roll-up",
+    "algorithm": "instant-runoff",
+    "nested": true,
+    "weight": 1,
+    "sheets": {"POSTAL":[0,2,0]},
+    "expect": {"contest":[4,7,0],"winner":"Bob","north":[],"rollup":[0,2,0],"weight":1}
+  },
+  {
+    "id": "velvet-f20",
+    "title": "F20 Recorded behaviour: velvet counts instant runoff, areas inside Region, North weight 3, approved PAPER count is the only candidate total in the Region roll-up",
+    "algorithm": "instant-runoff",
+    "nested": true,
+    "weight": 3,
+    "sheets": {"PAPER":[0,2,0]},
+    "expect": {"contest":[10,7,2],"winner":"Alice","north":[],"rollup":[0,2,0],"weight":3}
+  },
+  {
+    "id": "velvet-f21",
+    "title": "F21 Velvet counts plurality, areas side by side, weight 1, POSTAL count pending, so not handed to velvet",
+    "algorithm": "plurality-at-large",
+    "nested": false,
+    "weight": 1,
+    "pending": "POSTAL",
+    "expect": {"contest":[4,3,2],"winner":"Alice","north":[3,1,0],"weight":1}
+  },
+  {
+    "id": "velvet-area-01",
+    "title": "Velvet counts every ballot of an area without tally settings once",
+    "algorithm": "plurality-at-large",
+    "expect": {"weight":1,"north":[3,1,0],"contest":[4,3,2]}
+  },
+  {
+    "id": "velvet-area-02",
+    "title": "Velvet gives an instant-runoff area set to process all ballots its own candidate totals",
+    "algorithm": "instant-runoff",
+    "north_operation": "process-ballots-all",
+    "expect": {"north":[3,1,0],"south":[],"contest":[4,5,0]}
+  },
+  {
+    "id": "velvet-area-03",
+    "title": "Velvet hides the candidate totals of a plurality area set to skip candidate results",
+    "algorithm": "plurality-at-large",
+    "south_operation": "skip-candidate-results",
+    "expect": {"south":[],"north":[3,1,0],"valid":9}
+  },
+  {
+    "id": "velvet-area-04",
+    "title": "Velvet refuses the aggregate results operation for a plurality area",
+    "algorithm": "plurality-at-large",
+    "south_operation": "aggregate-results",
+    "expect": {"refused":"is not supported for PluralityAtLarge at Area level"}
+  },
+  {
+    "id": "velvet-area-05",
+    "title": "Velvet refuses the aggregate results operation for an instant-runoff area",
+    "algorithm": "instant-runoff",
+    "south_operation": "aggregate-results",
+    "expect": {"refused":"is not supported for InstantRunoff at Area level"}
+  },
+  {
+    "id": "velvet-area-06",
+    "title": "Velvet reports a parent area's roll-up of its children",
+    "algorithm": "plurality-at-large",
+    "nested": true,
+    "expect": {"rollup":[4,3,2],"region":[0,0,0]}
+  },
+  {
+    "id": "velvet-area-07",
+    "title": "Velvet reports an approved IN_PERSON paper count under its own channel",
+    "algorithm": "plurality-at-large",
+    "sheets": {"IN_PERSON":[0,2,0]},
+    "expect": {"contest":[4,5,2]}
+  },
+  {
+    "id": "velvet-area-08",
+    "title": "Velvet reports approved PAPER and POSTAL counts under separate channels",
+    "algorithm": "plurality-at-large",
+    "sheets": {"PAPER":[0,2,0],"POSTAL":[1,0,0]},
+    "expect": {"contest":[5,5,2]}
+  }
+]

@@ -1,0 +1,400 @@
+[
+  {
+    "id": "election-publication-01",
+    "title": "The ballot style carries audit button shown",
+    "settings": {"/elections/0/presentation/audit_button_cfg":"show"},
+    "published": {"/election_presentation/audit_button_cfg":"show"}
+  },
+  {
+    "id": "election-publication-02",
+    "title": "The ballot style carries audit button hidden",
+    "settings": {"/elections/0/presentation/audit_button_cfg":"not-show"},
+    "published": {"/election_presentation/audit_button_cfg":"not-show"}
+  },
+  {
+    "id": "election-publication-03",
+    "title": "The ballot style carries audit button inside help",
+    "settings": {"/elections/0/presentation/audit_button_cfg":"show-in-help"},
+    "published": {"/election_presentation/audit_button_cfg":"show-in-help"}
+  },
+  {
+    "id": "election-publication-04",
+    "title": "An unknown audit button setting is refused by the ballot style builder",
+    "refused": "unknown variant `sometimes`",
+    "settings": {"/elections/0/presentation/audit_button_cfg":"sometimes"}
+  },
+  {
+    "id": "election-publication-05",
+    "title": "The ballot style carries asking for cast confirmation",
+    "settings": {"/elections/0/presentation/cast_vote_confirm":true},
+    "published": {"/election_presentation/cast_vote_confirm":true}
+  },
+  {
+    "id": "election-publication-06",
+    "title": "The ballot style carries not asking for cast confirmation",
+    "settings": {"/elections/0/presentation/cast_vote_confirm":false},
+    "published": {"/election_presentation/cast_vote_confirm":false}
+  },
+  {
+    "id": "election-publication-07",
+    "title": "A cast confirmation that is not true or false is refused by the ballot style builder",
+    "refused": "expected a boolean",
+    "settings": {"/elections/0/presentation/cast_vote_confirm":"yes"}
+  },
+  {
+    "id": "election-publication-08",
+    "title": "The ballot style carries gold level authentication for casting",
+    "settings": {"/elections/0/presentation/cast_vote_gold_level":"gold-level"},
+    "published": {"/election_presentation/cast_vote_gold_level":"gold-level"}
+  },
+  {
+    "id": "election-publication-09",
+    "title": "The ballot style carries no gold level for casting",
+    "settings": {"/elections/0/presentation/cast_vote_gold_level":"no-gold-level"},
+    "published": {"/election_presentation/cast_vote_gold_level":"no-gold-level"}
+  },
+  {
+    "id": "election-publication-10",
+    "title": "An unknown gold level policy is refused by the ballot style builder",
+    "refused": "unknown variant `platinum`",
+    "settings": {"/elections/0/presentation/cast_vote_gold_level":"platinum"}
+  },
+  {
+    "id": "election-publication-11",
+    "title": "The ballot style carries generating the consolidated report",
+    "settings": {"/elections/0/presentation/consolidated_report_policy":"generate"},
+    "published": {"/election_presentation/consolidated_report_policy":"generate"}
+  },
+  {
+    "id": "election-publication-12",
+    "title": "The ballot style carries not generating the consolidated report",
+    "settings": {"/elections/0/presentation/consolidated_report_policy":"do-not-generate"},
+    "published": {"/election_presentation/consolidated_report_policy":"do-not-generate"}
+  },
+  {
+    "id": "election-publication-13",
+    "title": "The ballot style carries alphabetical contest order",
+    "settings": {"/elections/0/presentation/contests_order":"alphabetical"},
+    "published": {"/election_presentation/contests_order":"alphabetical"}
+  },
+  {
+    "id": "election-publication-14",
+    "title": "The ballot style carries custom contest order",
+    "settings": {"/elections/0/presentation/contests_order":"custom"},
+    "published": {"/election_presentation/contests_order":"custom"}
+  },
+  {
+    "id": "election-publication-15",
+    "title": "The ballot style carries random contest order",
+    "settings": {"/elections/0/presentation/contests_order":"random"},
+    "published": {"/election_presentation/contests_order":"random"}
+  },
+  {
+    "id": "election-publication-16",
+    "title": "An unknown contest order is refused by the ballot style builder",
+    "refused": "unknown variant `by-size`",
+    "settings": {"/elections/0/presentation/contests_order":"by-size"}
+  },
+  {
+    "id": "election-publication-17",
+    "title": "The ballot style carries election style sheet text",
+    "settings": {"/elections/0/presentation/css":".ballot { color: black; }"},
+    "published": {"/election_presentation/css":".ballot { color: black; }"}
+  },
+  {
+    "id": "election-publication-18",
+    "title": "The ballot style carries election voting period dates",
+    "settings": {"/elections/0/presentation/dates":{"start_date":"2026-11-02T08:00:00Z","end_date":"2026-11-02T20:00:00Z"}},
+    "published": {"/election_presentation/dates":{"start_date":"2026-11-02T08:00:00Z","end_date":"2026-11-02T20:00:00Z"}}
+  },
+  {
+    "id": "election-publication-19",
+    "title": "The ballot style carries election translations",
+    "settings": {"/elections/0/presentation/i18n":{"en":{"name":"City council"},"fr":{"name":"Conseil municipal"}}},
+    "published": {"/election_presentation/i18n":{"en":{"name":"City council"},"fr":{"name":"Conseil municipal"}}}
+  },
+  {
+    "id": "election-publication-20",
+    "title": "The ballot style carries no grace period",
+    "settings": {"/elections/0/presentation/grace_period_policy":"no-grace-period"},
+    "published": {"/election_presentation/grace_period_policy":"no-grace-period"}
+  },
+  {
+    "id": "election-publication-21",
+    "title": "The ballot style carries a grace period without alert",
+    "settings": {"/elections/0/presentation/grace_period_policy":"grace-period-without-alert"},
+    "published": {"/election_presentation/grace_period_policy":"grace-period-without-alert"}
+  },
+  {
+    "id": "election-publication-22",
+    "title": "An unknown grace period policy is refused by the ballot style builder",
+    "refused": "unknown variant `grace-period-with-alert`",
+    "settings": {"/elections/0/presentation/grace_period_policy":"grace-period-with-alert"}
+  },
+  {
+    "id": "election-publication-23",
+    "title": "The ballot style carries a grace period of zero seconds",
+    "settings": {"/elections/0/presentation/grace_period_secs":0},
+    "published": {"/election_presentation/grace_period_secs":0}
+  },
+  {
+    "id": "election-publication-24",
+    "title": "The ballot style carries a grace period of fifteen minutes",
+    "settings": {"/elections/0/presentation/grace_period_secs":900},
+    "published": {"/election_presentation/grace_period_secs":900}
+  },
+  {
+    "id": "election-publication-25",
+    "title": "A negative grace period is refused by the ballot style builder",
+    "refused": "invalid value: integer `-1`",
+    "settings": {"/elections/0/presentation/grace_period_secs":-1}
+  },
+  {
+    "id": "election-publication-30",
+    "title": "The ballot style carries requiring the initialization report",
+    "settings": {"/elections/0/presentation/initialization_report_policy":"required"},
+    "published": {"/election_presentation/initialization_report_policy":"required"}
+  },
+  {
+    "id": "election-publication-31",
+    "title": "The ballot style carries not requiring the initialization report",
+    "settings": {"/elections/0/presentation/initialization_report_policy":"not-required"},
+    "published": {"/election_presentation/initialization_report_policy":"not-required"}
+  },
+  {
+    "id": "election-publication-36",
+    "title": "The ballot style carries no security confirmation",
+    "settings": {"/elections/0/presentation/security_confirmation_policy":"none"},
+    "published": {"/election_presentation/security_confirmation_policy":"none"}
+  },
+  {
+    "id": "election-publication-37",
+    "title": "The ballot style carries a mandatory security confirmation",
+    "settings": {"/elections/0/presentation/security_confirmation_policy":"mandatory"},
+    "published": {"/election_presentation/security_confirmation_policy":"mandatory"}
+  },
+  {
+    "id": "election-publication-38",
+    "title": "The ballot style carries the election position among elections",
+    "settings": {"/elections/0/presentation/sort_order":3},
+    "published": {"/election_presentation/sort_order":3}
+  },
+  {
+    "id": "election-publication-39",
+    "title": "The ballot style carries the election name as start screen title",
+    "settings": {"/elections/0/presentation/start_screen_title_policy":"election"},
+    "published": {"/election_presentation/start_screen_title_policy":"election"}
+  },
+  {
+    "id": "election-publication-40",
+    "title": "The ballot style carries the event name as start screen title",
+    "settings": {"/elections/0/presentation/start_screen_title_policy":"election-event"},
+    "published": {"/election_presentation/start_screen_title_policy":"election-event"}
+  },
+  {
+    "id": "election-publication-43",
+    "title": "The ballot style carries ending the voting period allowed",
+    "settings": {"/elections/0/presentation/voting_period_end":"allowed"},
+    "published": {"/election_presentation/voting_period_end":"allowed"}
+  },
+  {
+    "id": "election-publication-44",
+    "title": "The ballot style carries ending the voting period disallowed",
+    "settings": {"/elections/0/presentation/voting_period_end":"disallowed"},
+    "published": {"/election_presentation/voting_period_end":"disallowed"}
+  },
+  {
+    "id": "election-publication-45",
+    "title": "The ballot style carries back from voting to the election list",
+    "settings": {"/elections/0/presentation/voting_screen_back_policy":"election-selection-screen"},
+    "published": {"/election_presentation/voting_screen_back_policy":"election-selection-screen"}
+  },
+  {
+    "id": "election-publication-46",
+    "title": "The ballot style carries back from voting to the start screen",
+    "settings": {"/elections/0/presentation/voting_screen_back_policy":"start-screen"},
+    "published": {"/election_presentation/voting_screen_back_policy":"start-screen"}
+  },
+  {
+    "id": "election-time-37",
+    "settings": {"/elections/0/presentation/timezone":"Asia/Dubai"},
+    "published": {"/election_presentation/timezone":"Asia/Dubai"},
+    "title": "The ballot style carries the election's time zone"
+  },
+  {
+    "id": "election-time-38",
+    "settings": {"/elections/0/presentation/timezone":"<absent>"},
+    "published": {"/election_presentation/timezone":null},
+    "title": "The ballot style gives an election without a time zone a null zone"
+  },
+  {
+    "id": "election-time-39",
+    "settings": {"/elections/0/presentation/planned_voting_close":{"scheduled_at":"2027-03-01T20:00:00Z","timezone":"Asia/Dubai"}},
+    "published": {"/election_presentation/planned_voting_close":{"scheduled_at":"2027-03-01T20:00:00Z","timezone":"Asia/Dubai"}},
+    "title": "The ballot style carries a planned voting close with its zone"
+  },
+  {
+    "id": "election-time-40",
+    "settings": {"/elections/0/presentation/planned_voting_close":{"scheduled_at":"2027-03-01T20:00:00Z"}},
+    "published": {"/election_presentation/planned_voting_close":{"scheduled_at":"2027-03-01T20:00:00Z"}},
+    "title": "The ballot style carries a planned voting close without a zone and writes no zone"
+  },
+  {
+    "id": "election-time-41",
+    "settings": {"/elections/0/presentation/planned_voting_close":"<absent>"},
+    "published": {"/election_presentation/planned_voting_close":"<absent>"},
+    "title": "The ballot style writes no planned voting close for an election without one"
+  },
+  {
+    "id": "election-time-42",
+    "settings": {"/elections/0/presentation/planned_voting_close":{"timezone":"Asia/Dubai"}},
+    "refused": "missing field `scheduled_at`",
+    "title": "A planned voting close without its date is refused by the ballot style builder"
+  },
+  {
+    "id": "election-publication-47",
+    "title": "The release ballot style gives an election without presentation the release defaults",
+    "settings": {"/elections/0/presentation":"<absent>"},
+    "published": {"/election_presentation/init_report":"allowed","/election_presentation/manual_start_voting_period":"allowed","/election_presentation/voting_period_end":"disallowed","/election_presentation/tally":"always-allow","/election_presentation/cast_vote_gold_level":"no-gold-level","/election_presentation/start_screen_title_policy":"election","/election_presentation/consolidated_report_policy":"do-not-generate"}
+  },
+  {
+    "id": "election-publication-48",
+    "title": "French as the election's default language gives the ballot style the French contest name",
+    "settings": {"/contests/0/presentation/i18n":{"en":{"name":"Council"},"fr":{"name":"Conseil"}},"/elections/0/presentation/language_conf":{"default_language_code":"fr","enabled_language_codes":["en","fr"]}},
+    "published": {"/contests/0/name":"Conseil","/election_presentation/language_conf/default_language_code":"fr"}
+  },
+  {
+    "id": "election-publication-49",
+    "title": "English as the election's default language gives the ballot style the English contest name",
+    "settings": {"/contests/0/presentation/i18n":{"en":{"name":"Council"},"fr":{"name":"Conseil"}},"/elections/0/presentation/language_conf":{"default_language_code":"en","enabled_language_codes":["en","fr"]}},
+    "published": {"/contests/0/name":"Council"}
+  },
+  {
+    "id": "election-publication-50",
+    "title": "Ballot encryption accepts a declined ballot when the election enables declining",
+    "settings": {"/election_event/presentation/contest_encryption_policy":"multiple-contests","/elections/0/presentation/decline_to_vote_policy":"enabled"},
+    "published": {"/election_presentation/decline_to_vote_policy":"enabled"},
+    "ballot": {"decline":true,"expect":{"/encryption/accepted":true}}
+  },
+  {
+    "id": "election-publication-51",
+    "title": "Ballot encryption refuses a declined ballot when the election disables declining",
+    "settings": {"/election_event/presentation/contest_encryption_policy":"multiple-contests","/elections/0/presentation/decline_to_vote_policy":"disabled"},
+    "ballot": {"decline":true,"encryption_error":"Decline to vote is not enabled for this election"}
+  },
+  {
+    "id": "election-publication-52",
+    "title": "Ballot encryption accepts an entirely blank ballot when the election enables blank ballots",
+    "settings": {"/election_event/presentation/contest_encryption_policy":"multiple-contests","/elections/0/presentation/blank_ballots_policy":"enabled"},
+    "published": {"/election_presentation/blank_ballots_policy":"enabled"},
+    "ballot": {"blank":true,"expect":{"/encryption/accepted":true}}
+  },
+  {
+    "id": "election-publication-53",
+    "title": "Ballot encryption refuses an entirely blank ballot when the election disables blank ballots",
+    "settings": {"/election_event/presentation/contest_encryption_policy":"multiple-contests","/elections/0/presentation/blank_ballots_policy":"disabled"},
+    "ballot": {"blank":true,"encryption_error":"Blank ballots is not enabled for this election"}
+  },
+  {
+    "id": "election-publication-54",
+    "title": "The ballot style carries the election description",
+    "settings": {"/elections/0/description":"Elect two councillors"},
+    "published": {"/description":"Elect two councillors"}
+  },
+  {
+    "id": "election-publication-55",
+    "title": "The ballot style carries unlimited revotes as zero",
+    "settings": {"/elections/0/num_allowed_revotes":0},
+    "published": {"/num_allowed_revotes":0}
+  },
+  {
+    "id": "election-publication-56",
+    "title": "The ballot style carries two allowed votes",
+    "settings": {"/elections/0/num_allowed_revotes":2},
+    "published": {"/num_allowed_revotes":2}
+  },
+  {
+    "id": "election-publication-57",
+    "title": "The ballot style carries a missing revote limit as missing",
+    "settings": {"/elections/0/num_allowed_revotes":"<absent>"},
+    "published": {"/num_allowed_revotes":null}
+  },
+  {
+    "id": "election-publication-58",
+    "title": "The ballot style carries election annotations as text values",
+    "settings": {"/elections/0/annotations":{"ivr:i18n":"{\"en\":{}}"}},
+    "published": {"/election_annotations":{"ivr:i18n":"{\"en\":{}}"}}
+  },
+  {
+    "id": "election-publication-59",
+    "title": "The ballot style carries the IVR translation annotation of an election as text",
+    "settings": {"/elections/0/annotations":{"ivr:i18n":"{\"fr\":{\"name\":\"Conseil\"}}"}},
+    "published": {"/election_annotations":{"ivr:i18n":"{\"fr\":{\"name\":\"Conseil\"}}"}}
+  },
+  {
+    "id": "election-publication-60",
+    "title": "An election annotation that is not text is refused by the ballot style builder",
+    "refused": "Error parsing election annotations",
+    "settings": {"/elections/0/annotations":{"ivr:i18n":{"en":{}}}}
+  },
+  {
+    "id": "election-publication-26",
+    "title": "The ballot style carries the grace period flag true",
+    "settings": {"/elections/0/presentation/is_grace_priod":true},
+    "published": {"/election_presentation/is_grace_priod":true}
+  },
+  {
+    "id": "election-publication-27",
+    "title": "The ballot style carries the grace period flag false",
+    "settings": {"/elections/0/presentation/is_grace_priod":false},
+    "published": {"/election_presentation/is_grace_priod":false}
+  },
+  {
+    "id": "election-publication-28",
+    "title": "The ballot style carries allowing the initialization report",
+    "settings": {"/elections/0/presentation/init_report":"allowed"},
+    "published": {"/election_presentation/init_report":"allowed"}
+  },
+  {
+    "id": "election-publication-29",
+    "title": "The ballot style carries disallowing the initialization report",
+    "settings": {"/elections/0/presentation/init_report":"disallowed"},
+    "published": {"/election_presentation/init_report":"disallowed"}
+  },
+  {
+    "id": "election-publication-32",
+    "title": "An initialization report flag inside the election presentation is dropped by the ballot style builder",
+    "settings": {"/elections/0/presentation/initialization_report_generated":"required"},
+    "published": {"/election_presentation/initialization_report_generated":"<absent>"}
+  },
+  {
+    "id": "election-publication-33",
+    "title": "An initialization report flag not-required inside the election presentation is dropped by the ballot style builder",
+    "settings": {"/elections/0/presentation/initialization_report_generated":"not-required"},
+    "published": {"/election_presentation/initialization_report_generated":"<absent>"}
+  },
+  {
+    "id": "election-publication-34",
+    "title": "The ballot style carries manual start always allowed",
+    "settings": {"/elections/0/presentation/manual_start_voting_period":"allowed"},
+    "published": {"/election_presentation/manual_start_voting_period":"allowed"}
+  },
+  {
+    "id": "election-publication-35",
+    "title": "The ballot style carries manual start only after the initialization report",
+    "settings": {"/elections/0/presentation/manual_start_voting_period":"only-when-initialization-report-has-been-performed"},
+    "published": {"/election_presentation/manual_start_voting_period":"only-when-initialization-report-has-been-performed"}
+  },
+  {
+    "id": "election-publication-41",
+    "title": "The ballot style carries tally always allowed",
+    "settings": {"/elections/0/presentation/tally":"always-allow"},
+    "published": {"/election_presentation/tally":"always-allow"}
+  },
+  {
+    "id": "election-publication-42",
+    "title": "The ballot style carries tally allowed when the voting period ends",
+    "settings": {"/elections/0/presentation/tally":"allow-when-voting-period-ends"},
+    "published": {"/election_presentation/tally":"allow-when-voting-period-ends"}
+  }
+]

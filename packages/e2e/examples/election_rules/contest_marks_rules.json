@@ -1,0 +1,154 @@
+[
+  {
+    "id": "contest-marks-min-below",
+    "title": "The ballot rules count an empty contest below a minimum of one as invalid without stopping the voter",
+    "settings": {"/contests/0/min_votes":1},
+    "ballot": {"marks":{},"state":"invalid","expect":{"/contests/0/errors":["errors.implicit.selectedMin"],"/blocks_next":false}}
+  },
+  {
+    "id": "contest-marks-min-at",
+    "title": "One mark meets a minimum of one",
+    "settings": {"/contests/0/min_votes":1},
+    "ballot": {"marks":{"Alice":1},"state":"valid","expect":{"/contests/0/errors":[]}}
+  },
+  {
+    "id": "contest-marks-min-above",
+    "title": "Two marks are above a minimum of one and valid",
+    "settings": {"/contests/0/min_votes":1},
+    "ballot": {"marks":{"Alice":1,"Bob":1},"state":"valid","expect":{"/contests/0/errors":[]}}
+  },
+  {
+    "id": "contest-marks-min-zero",
+    "title": "With a minimum of zero an empty contest is a blank vote",
+    "ballot": {"marks":{},"state":"blank","expect":{"/contests/0/errors":[]}}
+  },
+  {
+    "id": "contest-marks-min-negative",
+    "title": "The ballot rules stop the voter with an encoding error for a negative minimum",
+    "settings": {"/contests/0/min_votes":-1},
+    "ballot": {"marks":{"Alice":1},"state":"invalid","expect":{"/contests/0/errors":["errors.encoding.invalidMinVotes"],"/blocks_next":true}}
+  },
+  {
+    "id": "contest-marks-max-below",
+    "title": "One mark is below a maximum of two and valid",
+    "ballot": {"marks":{"Carol":1},"state":"valid","expect":{"/contests/0/errors":[]}}
+  },
+  {
+    "id": "contest-marks-max-at",
+    "title": "Two marks reach a maximum of two and are valid",
+    "ballot": {"marks":{"Bob":1,"Carol":1},"state":"valid","expect":{"/contests/0/errors":[]}}
+  },
+  {
+    "id": "contest-marks-max-above",
+    "title": "Three marks exceed a maximum of two and make the contest invalid",
+    "ballot": {"marks":{"Alice":1,"Bob":1,"Carol":1},"state":"invalid","expect":{"/contests/0/errors":["errors.implicit.selectedMax"]}}
+  },
+  {
+    "id": "contest-marks-max-zero",
+    "title": "With a maximum of zero any mark is an over-vote",
+    "settings": {"/contests/0/max_votes":0},
+    "ballot": {"marks":{"Alice":1},"state":"invalid","expect":{"/contests/0/errors":["errors.implicit.selectedMax"]}}
+  },
+  {
+    "id": "contest-marks-max-negative",
+    "title": "The ballot rules stop the voter with an encoding error for a negative maximum",
+    "settings": {"/contests/0/max_votes":-1},
+    "ballot": {"marks":{"Alice":1},"expect":{"/contests/0/errors":["errors.encoding.invalidMaxVotes"],"/blocks_next":true}}
+  },
+  {
+    "id": "contest-marks-plurality",
+    "title": "The ballot codec records every plurality-at-large mark as a first choice",
+    "settings": {"/contests/0/max_votes":3,"/contests/0/counting_algorithm":"plurality-at-large"},
+    "ballot": {"marks":{"Alice":1,"Bob":2},"decoded":{"Alice":1,"Bob":1},"state":"valid","expect":{"/encryption/accepted":true}}
+  },
+  {
+    "id": "contest-marks-irv",
+    "title": "The ballot codec keeps the order of an instant-runoff ranking",
+    "settings": {"/contests/0/max_votes":3,"/contests/0/counting_algorithm":"instant-runoff"},
+    "ballot": {"marks":{"Alice":1,"Bob":2},"decoded":{"Alice":1,"Bob":2},"state":"valid","expect":{"/encryption/accepted":true}}
+  },
+  {
+    "id": "contest-marks-duplicate-warn",
+    "title": "The ballot rules open the warning dialog for a duplicated rank under duplicated rank policy allowed-warn-and-dialog",
+    "settings": {"/contests/0/max_votes":3,"/contests/0/counting_algorithm":"instant-runoff","/contests/0/presentation/duplicated_rank_policy":"allowed-warn-and-dialog"},
+    "ballot": {"marks":{"Alice":1,"Bob":1},"expect":{"/contests/0/errors":["errors.implicit.duplicatedPosition"],"/blocks_next":false,"/warns_at_next":true}}
+  },
+  {
+    "id": "contest-marks-duplicate-block",
+    "title": "The ballot rules stop the voter on a duplicated rank under duplicated rank policy not-allowed-warn-and-dialog",
+    "settings": {"/contests/0/max_votes":3,"/contests/0/counting_algorithm":"instant-runoff","/contests/0/presentation/duplicated_rank_policy":"not-allowed-warn-and-dialog"},
+    "ballot": {"marks":{"Alice":1,"Bob":1},"expect":{"/contests/0/errors":["errors.implicit.duplicatedPosition"],"/blocks_next":true,"/warns_at_next":false}}
+  },
+  {
+    "id": "contest-marks-gap-warn",
+    "title": "The ballot rules open the warning dialog for a gap in the ranking under preference gaps policy allowed-warn-and-dialog",
+    "settings": {"/contests/0/max_votes":3,"/contests/0/counting_algorithm":"instant-runoff","/contests/0/presentation/preference_gaps_policy":"allowed-warn-and-dialog"},
+    "ballot": {"marks":{"Alice":1,"Bob":3},"expect":{"/contests/0/errors":["errors.implicit.preferenceOrderWithGaps"],"/blocks_next":false,"/warns_at_next":true}}
+  },
+  {
+    "id": "contest-marks-gap-block",
+    "title": "The ballot rules stop the voter on a gap in the ranking under preference gaps policy not-allowed-warn-and-dialog",
+    "settings": {"/contests/0/max_votes":3,"/contests/0/counting_algorithm":"instant-runoff","/contests/0/presentation/preference_gaps_policy":"not-allowed-warn-and-dialog"},
+    "ballot": {"marks":{"Alice":1,"Bob":3},"expect":{"/contests/0/errors":["errors.implicit.preferenceOrderWithGaps"],"/blocks_next":true,"/warns_at_next":false}}
+  },
+  {
+    "id": "contest-marks-type-limit-one",
+    "title": "Two councillors exceed a limit of one selection per candidate type",
+    "settings": {"/contests/0/max_votes":3,"/candidates/0/type":"councillor","/candidates/1/type":"councillor","/contests/0/presentation/max_selections_per_type":1},
+    "ballot": {"marks":{"Alice":1,"Bob":1},"state":"invalid","expect":{"/contests/0/errors":["errors.implicit.maxSelectionsPerType"]}}
+  },
+  {
+    "id": "contest-marks-type-limit-two",
+    "title": "Two councillors fit a limit of two selections per candidate type",
+    "settings": {"/contests/0/max_votes":3,"/candidates/0/type":"councillor","/candidates/1/type":"councillor","/contests/0/presentation/max_selections_per_type":2},
+    "ballot": {"marks":{"Alice":1,"Bob":1},"state":"valid","expect":{"/contests/0/errors":[]}}
+  },
+  {
+    "id": "contest-marks-type-limit-absent",
+    "title": "Without a per-type limit two councillors are valid",
+    "settings": {"/contests/0/max_votes":3,"/candidates/0/type":"councillor","/candidates/1/type":"councillor","/contests/0/presentation/max_selections_per_type":"<absent>"},
+    "ballot": {"marks":{"Alice":1,"Bob":1},"state":"valid","expect":{"/contests/0/errors":[]}}
+  },
+  {
+    "id": "contest-marks-base32",
+    "title": "A base32 write-in is recorded in capital letters",
+    "settings": {"/contests/0/max_votes":1,"/contests/0/presentation/allow_writeins":true,"/contests/0/presentation/base32_writeins":true},
+    "ballot": {"write_in":"Jane Doe","marks":{"Write-in":1},"written":"JANE DOE"}
+  },
+  {
+    "id": "contest-marks-base32-refusal",
+    "title": "A base32 write-in cannot hold a letter outside its alphabet",
+    "settings": {"/contests/0/max_votes":1,"/contests/0/presentation/allow_writeins":true,"/contests/0/presentation/base32_writeins":true},
+    "ballot": {"write_in":"Zoë","marks":{"Write-in":1},"encoding_error":"cannot be mapped to byte"}
+  },
+  {
+    "id": "contest-marks-utf8",
+    "title": "A UTF-8 write-in keeps its letters and case",
+    "settings": {"/contests/0/max_votes":1,"/contests/0/presentation/allow_writeins":true,"/contests/0/presentation/base32_writeins":false},
+    "ballot": {"write_in":"Zoë","marks":{"Write-in":1},"written":"Zoë"}
+  },
+  {
+    "id": "contest-marks-write-ins-disabled",
+    "title": "With write-ins not allowed the written name is not recorded",
+    "settings": {"/contests/0/max_votes":1,"/contests/0/presentation/allow_writeins":false},
+    "ballot": {"write_in":"Jane","marks":{"Write-in":1},"written":"<absent>"}
+  },
+  {
+    "id": "contest-marks-write-ins-enabled",
+    "title": "With write-ins allowed the written name is recorded",
+    "settings": {"/contests/0/max_votes":1,"/contests/0/presentation/allow_writeins":true},
+    "ballot": {"write_in":"Jane","marks":{"Write-in":1},"written":"JANE"}
+  },
+  {
+    "id": "contest-marks-points-three",
+    "title": "A cumulative contest with three checkboxes records three points for one candidate",
+    "settings": {"/contests/0/max_votes":3,"/contests/0/counting_algorithm":"cumulative","/contests/0/presentation/candidates_selection_policy":"cumulative","/contests/0/presentation/cumulative_number_of_checkboxes":3},
+    "ballot": {"marks":{"Alice":3},"decoded":{"Alice":3},"expect":{"/encryption/accepted":true}}
+  },
+  {
+    "id": "contest-marks-points-two",
+    "title": "A cumulative contest with two checkboxes records two points and one point",
+    "settings": {"/contests/0/max_votes":3,"/contests/0/counting_algorithm":"cumulative","/contests/0/presentation/candidates_selection_policy":"cumulative","/contests/0/presentation/cumulative_number_of_checkboxes":2},
+    "ballot": {"marks":{"Alice":2,"Bob":1},"decoded":{"Alice":2,"Bob":1},"state":"valid","expect":{"/encryption/accepted":true}}
+  }
+]

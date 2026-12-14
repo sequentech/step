@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io> -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+    <title>Election Test Explorer · Sequent</title>
+    <style>/* styles */</style>
+</head>
+<body>
+    <header>
+        <span class="brand">Sequent</span>
+        <h1>Election Test Explorer</h1>
+        <span id="mode"></span>
+    </header>
+    <div id="notice" role="status" hidden></div>
+    <main>
+        <aside>
+            <h2>Scenarios <span id="count"></span></h2>
+            <input type="search" id="search" aria-label="Find a scenario" placeholder="Search name or ID">
+            <div id="filters" role="group" aria-label="Filter by status"></div>
+            <nav aria-label="Scenarios" id="cases"></nav>
+        </aside>
+        <article aria-label="Selected scenario" id="scenario"></article>
+    </main>
+    <script type="application/json" id="data">/* results */</script>
+    <script>/* script */</script>
+</body>
+</html>
