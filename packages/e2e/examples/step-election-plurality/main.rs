@@ -11,6 +11,7 @@ mod fixture;
 mod pc08;
 mod import_checks;
 mod period;
+mod mayoral;
 #[path = "../plurality_evidence/mod.rs"]
 mod plurality_evidence;
 mod portal;
@@ -686,6 +687,10 @@ fn main() -> Result<()> {
     if first.as_deref() == Some("--pc08-browser") {
         ensure!(replay.is_none(), "PC-08 runs the entire browser journey");
         return pc08::run(&Path::new(OUT).join("pc08-native-browser"));
+    }
+    if first.as_deref() == Some("--mayoral") {
+        ensure!(replay.is_none(), "Mayoral contracts run to completion");
+        return mayoral::run(Path::new(OUT));
     }
     if first.as_deref() == Some("--import-checks") {
         ensure!(replay.is_none(), "Import checks run to completion");

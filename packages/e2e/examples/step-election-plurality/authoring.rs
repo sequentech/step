@@ -49,6 +49,27 @@ fn save(driver: &Driver, token: &str, field: &str, value: &Value) -> Result<()> 
     Ok(())
 }
 
+pub(super) fn admin_token(driver: &Driver) -> Result<String> {
+    // Never fall back to the Hasura admin secret for tenant reads or writes.
+    let grant: Value = driver
+        .http
+        .post(format!(
+            "{KEYCLOAK}/realms/tenant-{}/protocol/openid-connect/token",
+            driver.tenant
+        ))
+        .form(&[
+            ("grant_type", "password"),
+            ("client_id", "api-key-client"),
+            ("username", &env::var("ADMIN_USERNAME")?),
+            ("password", &env::var("ADMIN_PASSWORD")?),
+            ("client_secret", &env::var("API_KEY_CLIENT_SECRET")?),
+        ])
+        .send()?
+        .error_for_status()?
+        .json()?;
+    Ok(text(&grant["access_token"])?.to_owned())
+}
+
 impl Case {
     fn edit(&self, driver: &mut Driver, stage: &mut usize) -> Result<()> {
         let field = match self.column {
@@ -56,24 +77,8 @@ impl Case {
             Column::Annotations => "annotations",
             Column::Website => return self.website(driver, stage),
         };
-        // Never fall back to the Hasura admin secret for tenant reads or writes.
-        let grant: Value = driver
-            .http
-            .post(format!(
-                "{KEYCLOAK}/realms/tenant-{}/protocol/openid-connect/token",
-                driver.tenant
-            ))
-            .form(&[
-                ("grant_type", "password"),
-                ("client_id", "api-key-client"),
-                ("username", &env::var("ADMIN_USERNAME")?),
-                ("password", &env::var("ADMIN_PASSWORD")?),
-                ("client_secret", &env::var("API_KEY_CLIENT_SECRET")?),
-            ])
-            .send()?
-            .error_for_status()?
-            .json()?;
-        let token = text(&grant["access_token"])?;
+        let access = admin_token(driver)?;
+        let token = access.as_str();
         let original = tenant(driver, token)?;
         let mut value = original
             .get(field)
