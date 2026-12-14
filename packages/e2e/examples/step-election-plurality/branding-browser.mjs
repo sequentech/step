@@ -5,6 +5,7 @@ import assert from "node:assert/strict"
 import {readFile, writeFile} from "node:fs/promises"
 import {readFileSync} from "node:fs"
 import {chromium} from "playwright-core"
+import {checkBackControl, checkStartControls, isLayoutCase} from "./layout-controls.mjs"
 
 const portal = "http://localhost:3000"
 const issuer = "http://keycloak:8090"
@@ -124,17 +125,28 @@ async function journey(scratch) {
         await loc("#kc-login").click()
         await loc(".election-item .click-to-vote-button").first().click()
         const start = loc(".start-voting-button")
-        await start.waitFor()
-        const eligibility = loc(".security-confirmation-checkbox input[type=checkbox]")
-        if (await eligibility.isVisible()) await eligibility.check()
-        assert(await page.evaluate(() => window.isSecureContext))
-        await start.click()
         const next = loc(".voting-screen .next-button")
-        await next.waitFor()
-        await loc(title).filter({hasText: /^Alice$/}).waitFor()
+        const startVoting = async () => {
+            await start.waitFor()
+            const eligibility = loc(".security-confirmation-checkbox input[type=checkbox]")
+            if (await eligibility.isVisible()) await eligibility.check()
+            assert(await page.evaluate(() => window.isSecureContext))
+            await start.click()
+            await next.waitFor()
+            await loc(title).filter({hasText: /^Alice$/}).waitFor()
+        }
 
-        stage = "Observe the event's expected branding in the real DOM"
-        await verifyBranding(page, name, scratch)
+        if (isLayoutCase(name)) {
+            stage = "Check the live start-screen controls before voting"
+            await checkStartControls(page, name)
+            await startVoting()
+            stage = "Check the live first-ballot Back controls"
+            await checkBackControl(page, name, startVoting)
+        } else {
+            await startVoting()
+            stage = "Observe the event's expected branding in the real DOM"
+            await verifyBranding(page, name, scratch)
+        }
 
         stage = "Review Alice only and download the challenge to private scratch"
         await loc(title).filter({hasText: /^Alice$/}).click()
@@ -161,6 +173,6 @@ try {
     await journey(process.argv[2])
 } catch {
     // Never send screenshot bytes, credential-bearing URLs, ids, or raw browser traces.
-    console.error("Branding browser check failed: " + stage)
+    console.error("Voting Portal browser check failed: " + stage)
     process.exitCode = 1
 }

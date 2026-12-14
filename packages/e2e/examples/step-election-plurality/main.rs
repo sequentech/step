@@ -663,9 +663,17 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let first = args.next();
     let args = args.collect::<Vec<_>>();
-    if first.as_deref() == Some("--event-branding") {
-        ensure!(args.len() <= 1, "Choose at most one native branding case");
-        return branding::run(Path::new(OUT), args.first().map(String::as_str));
+    let pack = match first.as_deref() {
+        Some("--event-branding") => Some(branding::Pack::Branding),
+        Some("--ballot-layout") => Some(branding::Pack::Layout),
+        _ => None,
+    };
+    if let Some(pack) = pack {
+        ensure!(
+            args.len() <= 1,
+            "Choose at most one native voting portal case"
+        );
+        return branding::run(Path::new(OUT), args.first().map(String::as_str), pack);
     }
     let replay = replay_target(&args)?;
     let inspect_admin = env::var("STEP_E2E_NATIVE_ADMIN_REPLAY").as_deref() == Ok("true");

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Nine original P8 synthetic event-branding stories, through the real browser.
+//! Optional original P8 branding and P3–P5 layout stories, through the real browser.
 use super::*;
 use std::io::Write;
 
@@ -23,20 +23,88 @@ const CASES: [Case; 9] = [
     Case {id:"branding-event-css", title:"The event's style sheet changes how the voting portal shows candidate names", fields:r#"{"css":".candidate-title { letter-spacing: 7px; }"}"#},
     Case {id:"branding-default-css", title:"Without a style sheet the voting portal shows candidate names with the portal's default spacing", fields:r#"{"css":""}"#},
 ];
+const LAYOUT_CASES: [Case; 6] = [
+    Case {
+        id: "P3a",
+        title: "P3a The start screen is titled with the election's name",
+        fields: r#"{"start_screen_title_policy":"election"}"#,
+    },
+    Case {
+        id: "P3b",
+        title: "P3b The start screen is titled with the event's name",
+        fields: r#"{"start_screen_title_policy":"election-event"}"#,
+    },
+    Case {
+        id: "P4a",
+        title: "P4a A mandatory declaration holds Start Voting until it is ticked",
+        fields: r#"{"security_confirmation_policy":"mandatory"}"#,
+    },
+    Case {
+        id: "P4b",
+        title: "P4b Without a declaration Start Voting is available at once",
+        fields: r#"{"security_confirmation_policy":"none"}"#,
+    },
+    Case {
+        id: "P5a",
+        title: "P5a Back on the voting screen returns to the start screen",
+        fields: r#"{"voting_screen_back_policy":"start-screen"}"#,
+    },
+    Case {
+        id: "P5b",
+        title: "P5b Back on the voting screen returns to the election list",
+        fields: r#"{"voting_screen_back_policy":"election-selection-screen"}"#,
+    },
+];
+
+#[derive(Clone, Copy)]
+pub(super) enum Pack {
+    Branding,
+    Layout,
+}
+
+impl Pack {
+    fn cases(self) -> &'static [Case] {
+        match self {
+            Self::Branding => &CASES,
+            Self::Layout => &LAYOUT_CASES,
+        }
+    }
+
+    fn guard(self) -> &'static str {
+        match self {
+            Self::Branding => "STEP_E2E_NATIVE_BRANDING",
+            Self::Layout => "STEP_E2E_NATIVE_LAYOUT",
+        }
+    }
+
+    fn observation(self) -> &'static str {
+        match self {
+            Self::Branding => "Read the exact branding from the live Voting Portal and challenge Alice",
+            Self::Layout => "Verify the configured title, declaration or Back behavior in the live Voting Portal and challenge Alice",
+        }
+    }
+}
+
 const STEPS: [&str; 3] = [
     "Import and publish the synthetic council ballot",
-    "Read the exact branding from the live Voting Portal and challenge Alice",
+    "Read the live Voting Portal",
     "Verify the opened ballot still selects Alice and no vote was stored",
 ];
 
-fn document(tag: &str, case: Case) -> Result<Value> {
+fn document(tag: &str, case: Case, pack: Pack) -> Result<Value> {
     let mut doc = fixture::document(tag)?;
-    let event = &mut doc["election_event"]["presentation"];
     let fields: serde_json::Map<String, Value> = serde_json::from_str(case.fields)?;
-    event
+    let presentation = match pack {
+        Pack::Branding => &mut doc["election_event"]["presentation"],
+        Pack::Layout => &mut doc["elections"][0]["presentation"],
+    };
+    presentation
         .as_object_mut()
-        .context("Missing event presentation")?
+        .context("Missing presentation")?
         .extend(fields);
+    if case.id == "P3b" {
+        doc["election_event"]["presentation"]["i18n"]["en"]["name"] = "Spring council vote".into();
+    }
     doc["keycloak_event_realm"]["attributes"]["credential-input-policy"] = "standard".into();
     let contest = &mut doc["contests"][0];
     contest["min_votes"] = 0.into();
@@ -77,9 +145,9 @@ fn browser(driver: &Driver, case: Case) -> Result<()> {
     Ok(())
 }
 
-fn manifest(out: &Path, case: Case, completed: usize, state: &str) -> Result<()> {
+fn manifest(out: &Path, case: Case, pack: Pack, completed: usize, state: &str) -> Result<()> {
     let steps = STEPS.iter().enumerate().map(|(i, title)| json!({
-        "title":title,"status":if i < completed {"passed"} else if i == completed {state} else {"pending"}
+        "title":if i == 1 {pack.observation()} else {*title},"status":if i < completed {"passed"} else if i == completed {state} else {"pending"}
     })).collect::<Vec<_>>();
     let row = json!({"schemaVersion":1,"caseId":case.id,"title":case.title,"status":state,
         "buildSha":env::var("STEP_E2E_BUILD_SHA").unwrap_or_default(),"steps":steps,"artifacts":[]});
@@ -89,18 +157,18 @@ fn manifest(out: &Path, case: Case, completed: usize, state: &str) -> Result<()>
     Ok(())
 }
 
-fn run_case(out: &Path, case: Case) -> Result<()> {
+fn run_case(out: &Path, case: Case, pack: Pack) -> Result<()> {
     let out = out.join(case.id);
     fs::create_dir(&out)?;
     let mut step = 0;
     let result = (|| -> Result<()> {
         let mut advance = |completed| {
             step = completed;
-            manifest(&out, case, completed, "running")
+            manifest(&out, case, pack, completed, "running")
         };
         advance(0)?;
         let mut driver = Driver::new(1)?;
-        driver.import(&document(&driver.tag, case)?)?;
+        driver.import(&document(&driver.tag, case, pack)?)?;
         driver.ceremony()?;
         driver.step(&["publish", "--election-event-id", &driver.event])?;
         driver.voting("OPEN")?;
@@ -132,12 +200,12 @@ fn run_case(out: &Path, case: Case) -> Result<()> {
         pc08::verify_opening(&verdict, &driver.contest, alice, false)?;
         ensure!(array(&pc08::rows(&driver)?)?.is_empty());
         driver.scratch.close()?;
-        manifest(&out, case, 3, "passed")
+        manifest(&out, case, pack, 3, "passed")
     })();
     if result.is_err() {
-        let _ = manifest(&out, case, step, "failed");
+        let _ = manifest(&out, case, pack, step, "failed");
         bail!(
-            "Native branding case {} failed at step {}",
+            "Native voting portal case {} failed at step {}",
             case.id,
             step + 1
         );
@@ -145,32 +213,54 @@ fn run_case(out: &Path, case: Case) -> Result<()> {
     Ok(())
 }
 
-pub fn run(out: &Path, selected: Option<&str>) -> Result<()> {
+pub(super) fn run(out: &Path, selected: Option<&str>, pack: Pack) -> Result<()> {
     ensure!(
-        env::var("STEP_E2E_NATIVE_BRANDING").as_deref() == Ok("true")
+        env::var(pack.guard()).as_deref() == Ok("true")
             && env::var("PORTAL_BROWSER_WS_ENDPOINT").as_deref() == Ok("ws://voting-portal:3333/")
             && env::var_os("CI").is_none()
             && env::var_os("GITHUB_ACTIONS").is_none()
     );
-    ensure!(selected.is_none() || CASES.iter().any(|case| Some(case.id) == selected));
+    ensure!(selected.is_none() || pack.cases().iter().any(|case| Some(case.id) == selected));
     fs::create_dir_all(out)?;
     let mut all_passed = true;
-    for case in CASES
-        .into_iter()
+    for case in pack
+        .cases()
+        .iter()
+        .copied()
         .filter(|case| selected.is_none() || Some(case.id) == selected)
     {
-        if let Err(error) = run_case(out, case) {
+        if let Err(error) = run_case(out, case, pack) {
             eprintln!("{error}");
             all_passed = false;
         }
     }
-    ensure!(all_passed, "Native browser branding pack did not pass");
+    ensure!(all_passed, "Native voting portal pack did not pass");
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn layout_controls_map_only_the_exact_six_original_cases() {
+        let source =
+            include_str!("../../../../scripts/e2e/robot/battery/portal/ballot-layout.robot");
+        for case in LAYOUT_CASES {
+            assert!(source.lines().any(|line| line == case.title));
+            let document = document("000000000000", case, Pack::Layout).unwrap();
+            let fields: serde_json::Map<String, Value> = serde_json::from_str(case.fields).unwrap();
+            for (key, expected) in fields {
+                assert_eq!(document["elections"][0]["presentation"][key], expected);
+            }
+            if case.id == "P3b" {
+                assert_eq!(
+                    document["election_event"]["presentation"]["i18n"]["en"]["name"],
+                    "Spring council vote"
+                );
+            }
+        }
+    }
+
     #[test]
     fn all_nine_exact_robot_cases_keep_the_same_vote() {
         let baseline = include_str!(
@@ -192,7 +282,7 @@ mod tests {
             9
         );
         for case in CASES {
-            let doc = document("000000000000", case).unwrap();
+            let doc = document("000000000000", case, Pack::Branding).unwrap();
             assert_eq!(doc["contests"][0]["max_votes"], 1);
             assert_eq!(doc["contests"][0]["min_votes"], 0);
             assert_eq!(

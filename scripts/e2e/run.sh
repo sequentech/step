@@ -8,19 +8,19 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$root"
 original=("$@")
 keep=false down=false images=true build=true dry_only=false nightly=false build_only=false native=false
-save_images='' load_images='' native_case='' replay_to='' inspect_admin=false branding_case=''
+save_images='' load_images='' native_case='' replay_to='' inspect_admin=false branding_case='' layout_case=''
 lanes=core,plurality,stack,browser
 filters=() includes=() paths='' seed='' chosen=()
-usage='run.sh [--suite robot|rust-plurality|rust-revote-contract|rust-pc08-browser|rust-event-branding] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
-       [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--replay-to imported|ceremony|open|cast|tally] [--inspect-admin-replay] [--branding-case ID] [--skip-images]
+usage='run.sh [--suite robot|rust-plurality|rust-revote-contract|rust-pc08-browser|rust-event-branding|rust-ballot-layout] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
+       [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--replay-to imported|ceremony|open|cast|tally] [--inspect-admin-replay] [--branding-case ID] [--layout-case ID] [--skip-images]
        [--skip-build] [--build-only] [--save-images DIR] [--load-images DIR] [--dry-run-only] | --down'
 while (($#)); do
     case "$1" in
         --suite)
             case "${2:-}" in
                 robot) native=false; native_case='' ;;
-                rust-plurality|rust-revote-contract|rust-pc08-browser|rust-event-branding) native=true; native_case=$2 ;;
-                *) echo 'Use --suite robot, rust-plurality, rust-revote-contract, rust-pc08-browser or rust-event-branding' >&2; exit 2 ;;
+                rust-plurality|rust-revote-contract|rust-pc08-browser|rust-event-branding|rust-ballot-layout) native=true; native_case=$2 ;;
+                *) echo 'Use --suite robot, rust-plurality, rust-revote-contract, rust-pc08-browser, rust-event-branding or rust-ballot-layout' >&2; exit 2 ;;
             esac
             shift ;;
         --lanes) lanes=${2:?--lanes needs a list}; shift ;;
@@ -33,6 +33,7 @@ while (($#)); do
         --dry-run-only) dry_only=true ;;
         --build-only) build_only=true ;;
         --keep) keep=true ;;
+        --layout-case) layout_case=${2:?--layout-case needs an id}; shift ;;
         --branding-case) branding_case=${2:?--branding-case needs an id}; shift ;;
         --inspect-admin-replay) inspect_admin=true ;;
         --replay-to) replay_to=${2:?--replay-to needs a checkpoint}; shift ;;
@@ -60,17 +61,28 @@ if $inspect_admin && { [[ $replay_to != imported || -n ${STEP_E2E_COMPOSE_OVERLA
     echo 'Admin inspection requires the local imported replay with its own private overlay.' >&2
     exit 2
 fi
-if [[ $native_case == rust-event-branding ]]; then
+if [[ $native_case == rust-event-branding || $native_case == rust-ballot-layout ]]; then
     if [[ -n ${CI:-} || -n ${GITHUB_ACTIONS:-} || -n ${STEP_E2E_COMPOSE_OVERLAY:-} || -n ${STEP_E2E_EXTRA_SERVICES+set} ]] || $keep || $down || $build_only; then
-        echo 'Branding requires a fresh local stack with its private browser overlay.' >&2
+        echo 'Native voting portal cases require a fresh local stack with its private browser overlay.' >&2
         exit 2
     fi
+fi
+if [[ $native_case == rust-event-branding ]]; then
     case "$branding_case" in
         ''|branding-event-logo|branding-platform-logo|branding-blank-logo|branding-page-title|branding-event-icon|branding-platform-icon|branding-blank-icon|branding-event-css|branding-default-css) ;;
         *) echo 'Unknown native branding case' >&2; exit 2 ;;
     esac
 elif [[ -n $branding_case ]]; then
     echo '--branding-case is only for the native event branding suite.' >&2
+    exit 2
+fi
+if [[ $native_case == rust-ballot-layout ]]; then
+    case "$layout_case" in
+        ''|P3a|P3b|P4a|P4b|P5a|P5b) ;;
+        *) echo 'Unknown native ballot layout case' >&2; exit 2 ;;
+    esac
+elif [[ -n $layout_case ]]; then
+    echo '--layout-case is only for the native ballot layout suite.' >&2
     exit 2
 fi
 if $native; then
@@ -170,7 +182,7 @@ read -r background_seed seed_source < <(python3 scripts/e2e/background_seed.py $
 echo "Background seed $background_seed ($seed_source); replay commands in $STEP_E2E_OUTPUT_DIR/background-seed.json"
 marker="$STEP_E2E_OUTPUT_DIR/.robot-project"
 files=(-f .devcontainer/docker-compose.yml -f .devcontainer/docker-compose-robot.yml)
-if [[ $native_case == rust-pc08-browser || $native_case == rust-event-branding ]] || $inspect_admin; then
+if [[ $native_case == rust-pc08-browser || $native_case == rust-event-branding || $native_case == rust-ballot-layout ]] || $inspect_admin; then
     STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-native-pc08.yml
 fi
 if [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then files+=(-f "$STEP_E2E_COMPOSE_OVERLAY"); fi
@@ -489,6 +501,11 @@ if $native; then
         native_args=(--event-branding)
         if [[ -n $branding_case ]]; then native_args+=("$branding_case"); fi
         native_env+=(--env STEP_E2E_NATIVE_BRANDING=true)
+    elif [[ $native_case == rust-ballot-layout ]]; then
+        native_limit=30m
+        native_args=(--ballot-layout)
+        if [[ -n $layout_case ]]; then native_args+=("$layout_case"); fi
+        native_env+=(--env STEP_E2E_NATIVE_LAYOUT=true)
     fi
     if $inspect_admin; then native_env+=(--env STEP_E2E_NATIVE_ADMIN_REPLAY=true); fi
     compose run --rm --no-deps --entrypoint /usr/bin/timeout \
