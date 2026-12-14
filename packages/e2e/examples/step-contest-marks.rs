@@ -18,22 +18,29 @@ use tempfile::NamedTempFile;
 const FIXTURE: &str = include_str!("../../voting-load/fixtures/election.json");
 const SUITES: &[(&str, &str)] = &[
     (
-        "contest_marks_rules",
+        "election/contest_marks_rules",
         include_str!("election_rules/contest_marks_rules.json"),
     ),
     (
-        "contest_selection_rules",
+        "election/contest_selection_rules",
         include_str!("election_rules/contest_selection_rules.json"),
     ),
     (
-        "contest_publication",
+        "election/contest_publication",
         include_str!("election_rules/contest_publication.json"),
     ),
     (
-        "election_publication",
+        "election/election_publication",
         include_str!("election_rules/election_publication.json"),
     ),
-    ("slates", include_str!("election_rules/slates.json")),
+    (
+        "election/slates",
+        include_str!("election_rules/slates.json"),
+    ),
+    (
+        "event/settings-refused-by-ballot-builder",
+        include_str!("election_rules/builder_refusals.json"),
+    ),
 ];
 type Fields = BTreeMap<String, Value>;
 type Marks = BTreeMap<String, i64>;
@@ -128,7 +135,7 @@ fn named(item: &mut Value, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn document(case: &Case, template: &Value) -> Result<Value> {
+fn document(permissive: bool, case: &Case, template: &Value) -> Result<Value> {
     let mut doc = template.clone();
     named(&mut doc["election_event"], "Council election native")?;
     named(&mut doc["elections"][0], "City council")?;
@@ -142,15 +149,17 @@ fn document(case: &Case, template: &Value) -> Result<Value> {
         .as_str()
         .context("Missing contest ID")?
         .to_owned();
-    contest["min_votes"] = json!(0);
-    contest["max_votes"] = json!(2);
-    for key in [
-        "invalid_vote_policy",
-        "blank_vote_policy",
-        "under_vote_policy",
-        "over_vote_policy",
-    ] {
-        contest["presentation"][key] = json!("allowed");
+    if permissive {
+        contest["min_votes"] = json!(0);
+        contest["max_votes"] = json!(2);
+        for key in [
+            "invalid_vote_policy",
+            "blank_vote_policy",
+            "under_vote_policy",
+            "over_vote_policy",
+        ] {
+            contest["presentation"][key] = json!("allowed");
+        }
     }
     let mut names = vec!["Alice", "Bob", "Carol"];
     if let Some(b) = &case.ballot {
@@ -435,17 +444,24 @@ fn verify_slate(s: &Slate, contest: &Value, result: &Value) -> Result<()> {
     }
     Ok(())
 }
-fn run_case(case: &Case, template: &Value, helper: &Path, step: &mut usize) -> Result<()> {
+fn run_case(
+    permissive: bool,
+    case: &Case,
+    template: &Value,
+    helper: &Path,
+    step: &mut usize,
+) -> Result<()> {
     let work = tempfile::tempdir()?;
     let dir = work.path();
-    let doc = document(case, template)?;
+    let doc = document(permissive, case, template)?;
     serde_json::to_writer(File::create(dir.join("doc.json"))?, &doc)?;
     let result = invoke(helper, dir, &["publish", "doc.json"], false)?;
     if let Some(reason) = &case.refused {
         ensure!(
-            result["refused"]
-                .as_str()
-                .is_some_and(|s| s.contains(reason)),
+            result["refused"].as_str().is_some_and(|s| {
+                // Event presentation errors use the debug form of serde's message.
+                s.contains(reason) || (!permissive && s.replace("\\\"", "\"").contains(reason))
+            }),
             "Publication did not return the expected refusal"
         );
         return Ok(());
@@ -548,7 +564,13 @@ fn main() -> Result<()> {
             if case.malformed {
                 titles.push("Confirm that malformed JSON causes runner exit 1");
             }
-            let result = run_case(&case, &template, &helper, &mut step);
+            let result = run_case(
+                suite.starts_with("election/"),
+                &case,
+                &template,
+                &helper,
+                &mut step,
+            );
             let verdict = if result.is_ok() { "passed" } else { "failed" };
             let mut steps: Vec<_> = titles
                 .into_iter()
@@ -583,7 +605,7 @@ fn main() -> Result<()> {
                 println!("{id}: passed");
             }
             let report = json!({"schemaVersion":1,"caseId":id,"title":case.title,"status":verdict,"steps":steps,
-            "source":{"suite":format!("scripts/e2e/robot/battery/election/{suite}.robot"),"case":case.title},"artifacts":[],"buildSha":env::var("STEP_E2E_BUILD_SHA").ok()});
+            "source":{"suite":format!("scripts/e2e/robot/battery/{suite}.robot"),"case":case.title},"artifacts":[],"buildSha":env::var("STEP_E2E_BUILD_SHA").ok()});
             let mut file = NamedTempFile::new_in(&dir)?;
             serde_json::to_writer(&mut file, &report)?;
             file.persist(dir.join("run.json"))?;
@@ -601,7 +623,7 @@ mod tests {
         let mut ids = vec![];
         for (suite, data) in SUITES {
             let path = format!(
-                "{}/../../scripts/e2e/robot/battery/election/{suite}.robot",
+                "{}/../../scripts/e2e/robot/battery/{suite}.robot",
                 env!("CARGO_MANIFEST_DIR")
             );
             let reference = fs::read_to_string(path).unwrap();
