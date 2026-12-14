@@ -5,7 +5,7 @@
 const initial = JSON.parse(document.getElementById("data").textContent)
 const live = initial === null
 const byId = id => document.getElementById(id)
-let rows = [], selectedId, filter = "all", downloadUrl
+let inspected, rows = [], selectedId, filter = "all", downloadUrl
 
 function make(tag, text, className) {
     const node = document.createElement(tag)
@@ -74,6 +74,55 @@ function ballotPreview(preview) {
     return figure
 }
 
+// Recreate the verified demo's selection rules only. No network or vote submission.
+function exploreSetup(setup) {
+    const panel = make("section", null, "event-preview")
+    const details = make("div", null, "event-details")
+    const fields = make("dl")
+    for (const [label, value] of [
+        ["Event", setup.event], ["Election", setup.election], ["Area", setup.district],
+        ["Voting", setup.channels.join(", ")], ["Revotes", setup.revotes],
+        ["Counting", setup.method], ["Seats", setup.seats],
+    ]) fields.append(make("dt", label), make("dd", value))
+    const download = make("a", "Download verified setup (JSON)")
+    download.href = "./downloads/election-setup.json"
+    download.download = "election-setup.json"
+    details.append(make("h3", "Demo configuration"), fields, download,
+        make("p", "Reimported separately. No census, keys, ballots or results."))
+    const ballot = make("fieldset")
+    const feedback = make("output")
+    feedback.setAttribute("aria-live", "polite")
+    const reset = make("button", "Clear")
+    reset.type = "button"
+    ballot.append(make("legend", setup.contest),
+        make("p", "Try the ballot · Select " + setup.min + " to " + setup.max))
+    const inputs = setup.candidates.map(name => {
+        const label = make("label")
+        const checkbox = make("input")
+        checkbox.type = "checkbox"
+        checkbox.onchange = update
+        label.append(checkbox, make("span", name))
+        ballot.append(label)
+        return checkbox
+    })
+    function update() {
+        const count = inputs.filter(input => input.checked).length
+        for (const input of inputs) input.disabled = !input.checked && count >= setup.max
+        reset.disabled = count === 0
+        feedback.textContent = count + " selected · " + (count < setup.min ? "Choose at least " + setup.min :
+            count === setup.max ? "Limit reached" : "Valid selection")
+    }
+    reset.onclick = () => {
+        for (const input of inputs) input.checked = false
+        update()
+        inputs[0].focus()
+    }
+    update()
+    ballot.append(feedback, reset, make("p", "Simulation only. Nothing is cast or saved."))
+    panel.append(details, ballot)
+    return panel
+}
+
 function inspect(row) {
     const panel = byId("scenario")
     if (downloadUrl) URL.revokeObjectURL(downloadUrl)
@@ -88,6 +137,7 @@ function inspect(row) {
     meta.append(make("code", row.caseId), badge(row.status), timing(row.durationMs))
     if (row.sha) meta.append(make("code", row.sha.slice(0, 12)))
     panel.append(meta, make("h2", row.title))
+    if (row.setup) panel.append(exploreSetup(row.setup))
     if (row.preview) panel.append(ballotPreview(row.preview))
     const list = make("ol")
     row.steps.forEach((step, index) => {
@@ -141,7 +191,12 @@ function render() {
         return button
     }))
     if (active && !active.isConnected) nav.querySelector('[aria-current="true"]')?.focus({preventScroll: true})
-    inspect(selected)
+    // Polling unrelated scenarios must not reset ballot selections or keyboard focus.
+    const state = JSON.stringify([selected, Boolean(rows.length)])
+    if (state !== inspected) {
+        inspected = state
+        inspect(selected)
+    }
 }
 
 for (const key of ["all", "failed", "passed"]) {

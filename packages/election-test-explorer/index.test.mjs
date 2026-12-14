@@ -297,3 +297,36 @@ test("ballot image is an offline preview and an exact read-only live route", asy
     await writeFile(join(dir, "ballot-screen.png"), ballotPng(ballotPngChunk("tEXt", Buffer.from("private"))))
     assert.equal((await fetch(url)).status, 503)
 })
+
+test("a demo ballot enforces its two-seat limit without sending or retaining a vote", async t => {
+    const dir = await fixture(t)
+    await addDownloads(dir)
+    const [row] = await snapshot(dir)
+    const script = await readFile(new URL("viewer.js", import.meta.url), "utf8")
+    const elements = []
+    const context = {
+        document: {createElement(tag) {
+            const element = {tag, append() {}, setAttribute() {}, focus() {}, checked: false}
+            elements.push(element)
+            return element
+        }},
+        setup: row.setup,
+    }
+    new Script(script.slice(script.indexOf("function make("), script.indexOf("function inspect(")) +
+        "\nexploreSetup(setup)").runInNewContext(context)
+    const [alice, bob, carol] = elements.filter(el => el.tag === "input")
+    const output = elements.find(el => el.tag === "output")
+    assert.match(output.textContent, /Choose at least 1/)
+    alice.checked = true
+    alice.onchange()
+    assert.match(output.textContent, /Valid selection/)
+    bob.checked = true
+    bob.onchange()
+    assert.equal(carol.disabled, true)
+    assert.equal(alice.disabled, false)
+    assert.match(output.textContent, /Limit reached/)
+    elements.find(el => el.tag === "button").onclick()
+    assert.equal(alice.checked || bob.checked || carol.disabled, false)
+    const summary = execFileSync(process.execPath, [join(cli, "..", "summary.mjs"), dir], {encoding: "utf8"})
+    assert.match(summary, /Select 1 to 2 from Alice, Bob, Carol/)
+})

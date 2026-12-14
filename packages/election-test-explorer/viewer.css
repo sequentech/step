@@ -77,3 +77,17 @@ li.failed .diagnostic { background: #fff4f4; border-left: 3px solid #af2937 }
     .diagnostic { margin-left: 32px }
     .tally { padding: 14px }
 }
+.event-preview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); background: #f6f9fc; padding: 18px; border-radius: 12px; gap: 18px; margin: 20px 0 }
+.event-preview h3 { margin-top: 0 }
+.event-details dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: .92rem }
+.event-details dt { color: var(--subtle) }
+.event-details dd { margin: 0; font-weight: 550 }
+.event-details a { color: var(--blue); font-weight: 600; font-size: .92rem }
+.event-preview fieldset { min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; background: white }
+.event-preview legend { font-weight: 650; padding: 0 6px }
+.event-preview label { display: flex; gap: 10px; align-items: center; cursor: pointer; padding: 10px 6px; border-bottom: 1px solid var(--line) }
+.event-preview input { width: 18px; height: 18px; accent-color: var(--blue) }
+.event-preview input:disabled + span { color: var(--subtle) }
+.event-preview p, .event-preview output { font-size: .84rem; color: var(--subtle); margin-top: 6px }
+.event-preview output { display: inline-block; margin: 14px 8px 6px 0; color: #172c44 }
+.event-preview button { font-size: .8rem; padding: 4px 8px }

@@ -44,6 +44,12 @@ export function summarize(rows) {
             }
             section.push("")
         }
+        if (row.setup && row.status === "passed") {
+            const {election, district, method, seats, min, max, candidates} = row.setup
+            section.push("**Verified demo:** " + [election, district, method].map(cell).join(" · ") +
+                " · " + seats + " seats", "",
+                "**Ballot:** Select " + min + " to " + max + " from " + candidates.map(cell).join(", "), "")
+        }
         if (row.tally && row.status === "passed") {
             const tally = Object.entries(row.tally.candidate_totals).map(([name, count]) => cell(name) + " " + count)
             section.push("**Tally:** " + tally.join(", "), "")
