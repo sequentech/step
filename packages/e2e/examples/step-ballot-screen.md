@@ -35,3 +35,30 @@ Append a native case ID to the runner invocation to run only that case. The
 report has one Explorer manifest per case, with statuses and original test
 names. It does not contain any generated keys, ballot selections, or helper
 responses.
+
+## Council review decisions
+
+The same command also runs 32 synthetic Council review combinations and
+two publication refusals. Append `core-review-r25` to inspect one case:
+Alice is the only selection, Next must not warn, and the release checker
+must report an unfilled seat for review. These are **core decisions**, not
+proof of the rendered portal dialog. See [the review cases](election_rules/review.json).
+
+## Election rules
+
+The companion example runs 250 service-free cases using the release
+`battery_rules` helper. From `packages/`:
+
+    cargo build --locked -p sequent-core --features default_features --example battery_rules
+    report="$(mktemp -d)/election"
+    cargo run --locked -p e2e --example step-contest-marks -- \
+      "$(pwd)/target/debug/examples/battery_rules" "$report"
+    node election-test-explorer/index.mjs serve "$report"
+
+The [rule files](election_rules/) pair synthetic inputs with literal expected
+outputs. Paths are JSON pointers; `<absent>` means omit the property, not
+set it to null. Marks, ranks and points are one-based. The five election
+suites start with permissive contest policies and bounds 0–2. The 43 event
+and candidate refusals start with the original Council policy defaults.
+They check why the ballot builder refused a setting, not whether import
+or another service refused it.

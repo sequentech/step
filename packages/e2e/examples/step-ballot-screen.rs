@@ -349,33 +349,7 @@ impl Story {
     }
 
     fn manifest(&self, out: &Path, step: usize, status: &str) -> Result<()> {
-        let steps: Vec<_> = STEPS
-            .iter()
-            .enumerate()
-            .map(|(i, title)| {
-                let state = if i < step {
-                    "passed"
-                } else if i == step {
-                    status
-                } else {
-                    "pending"
-                };
-                json!({"title":title,"status":state})
-            })
-            .collect();
-        let mut value = json!({
-            "schemaVersion":1,"caseId":self.id,"title":self.title,"status":status,
-            "source":{"suite":SUITE,"case":self.title},"steps":steps,"artifacts":[]
-        });
-        if let Ok(sha) = env::var("STEP_E2E_BUILD_SHA") {
-            if sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                value["buildSha"] = json!(sha);
-            }
-        }
-        let file = NamedTempFile::new_in(out)?;
-        serde_json::to_writer(&file, &value)?;
-        file.persist(out.join("run.json"))?;
-        Ok(())
+        manifest(self.id, self.title, SUITE, &STEPS, out, step, status)
     }
 
     fn run(&self, helper: &Path, out: &Path) -> Result<()> {
@@ -412,6 +386,48 @@ impl Story {
     }
 }
 
+#[path = "election_rules/council.rs"]
+mod council;
+#[path = "election_rules/review.rs"]
+mod review;
+fn manifest(
+    id: &str,
+    title: &str,
+    suite: &str,
+    titles: &[&str],
+    out: &Path,
+    step: usize,
+    status: &str,
+) -> Result<()> {
+    let steps: Vec<_> = titles
+        .iter()
+        .enumerate()
+        .map(|(i, title)| {
+            let state = if i < step {
+                "passed"
+            } else if i == step {
+                status
+            } else {
+                "pending"
+            };
+            json!({"title":title,"status":state})
+        })
+        .collect();
+    let mut value = json!({
+        "schemaVersion":1,"caseId":id,"title":title,"status":status,
+        "source":{"suite":suite,"case":title},"steps":steps,"artifacts":[]
+    });
+    if let Ok(sha) = env::var("STEP_E2E_BUILD_SHA") {
+        if sha.len() == 40 && sha.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            value["buildSha"] = json!(sha);
+        }
+    }
+    let file = NamedTempFile::new_in(out)?;
+    serde_json::to_writer(&file, &value)?;
+    file.persist(out.join("run.json"))?;
+    Ok(())
+}
+
 fn main() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let helper = args
@@ -434,7 +450,14 @@ fn main() -> Result<()> {
                 .is_none_or(|id| id == std::ffi::OsStr::new(story.id))
         })
         .collect();
-    ensure!(!cases.is_empty(), "Unknown case ID");
+    let reviews = review::cases()?
+        .into_iter()
+        .filter(|story| {
+            id.as_deref()
+                .is_none_or(|id| id == std::ffi::OsStr::new(&story.id))
+        })
+        .collect::<Vec<_>>();
+    ensure!(!cases.is_empty() || !reviews.is_empty(), "Unknown case ID");
     let report = Path::new(&report);
     fs::create_dir(report).context("Use a new report directory")?;
     let mut failed = 0;
@@ -444,6 +467,18 @@ fn main() -> Result<()> {
             Err(error) => {
                 eprintln!("{}: {error}", story.id);
                 failed += 1;
+            }
+        }
+    }
+    if !reviews.is_empty() {
+        let template = council::template()?;
+        for story in reviews {
+            match story.run(&helper, &report.join(&story.id), &template) {
+                Ok(()) => println!("{}: passed", story.id),
+                Err(error) => {
+                    eprintln!("{}: {error}", story.id);
+                    failed += 1;
+                }
             }
         }
     }

@@ -15,7 +15,8 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-const FIXTURE: &str = include_str!("../../voting-load/fixtures/election.json");
+#[path = "election_rules/council.rs"]
+mod council;
 const SUITES: &[(&str, &str)] = &[
     (
         "election/contest_marks_rules",
@@ -115,40 +116,18 @@ fn check(actual: &Value, expected: &Fields) -> Result<()> {
     Ok(())
 }
 
-fn named(item: &mut Value, name: &str) -> Result<()> {
-    item["annotations"] = json!({});
-    for (key, field) in item.as_object_mut().context("Missing record")? {
-        if key.ends_with("_document_id") {
-            *field = Value::Null;
-        }
-    }
-    for translation in item["presentation"]["i18n"]
-        .as_object_mut()
-        .context("Missing translations")?
-        .values_mut()
-    {
-        translation["name"] = json!(name);
-        if !translation["alias"].is_null() {
-            translation["alias"] = json!(name);
-        }
-    }
-    Ok(())
-}
-
 fn document(permissive: bool, case: &Case, template: &Value) -> Result<Value> {
-    let mut doc = template.clone();
-    named(&mut doc["election_event"], "Council election native")?;
-    named(&mut doc["elections"][0], "City council")?;
-    doc["elections"][0]["external_id"] = json!("council-native");
-    doc["elections"][0]["presentation"]["grace_period_policy"] = json!("no-grace-period");
-    doc["elections"][0]["presentation"]["grace_period_secs"] = json!(0);
-    doc["areas"][0]["name"] = json!("Council district");
+    let mut names = vec!["Alice", "Bob", "Carol"];
+    if let Some(b) = &case.ballot {
+        if b.write_in.is_some() {
+            names.push("Write-in");
+        }
+        if b.marks.contains_key("Spoil") {
+            names.push("Spoil");
+        }
+    }
+    let mut doc = council::document(template, &names)?;
     let contest = &mut doc["contests"][0];
-    named(contest, "Council seats")?;
-    let contest_id = contest["id"]
-        .as_str()
-        .context("Missing contest ID")?
-        .to_owned();
     if permissive {
         contest["min_votes"] = json!(0);
         contest["max_votes"] = json!(2);
@@ -161,38 +140,19 @@ fn document(permissive: bool, case: &Case, template: &Value) -> Result<Value> {
             contest["presentation"][key] = json!("allowed");
         }
     }
-    let mut names = vec!["Alice", "Bob", "Carol"];
-    if let Some(b) = &case.ballot {
-        if b.write_in.is_some() {
-            names.push("Write-in");
+    if let Some(slates) = &case.slates {
+        let mut text = slates.to_string().replace(
+            "{contest}",
+            contest["id"].as_str().context("Missing contest ID")?,
+        );
+        for (i, name) in names.iter().enumerate() {
+            text = text.replace(
+                &format!("{{{name}}}"),
+                doc["candidates"][i]["id"]
+                    .as_str()
+                    .context("Missing candidate ID")?,
+            );
         }
-        if b.marks.contains_key("Spoil") {
-            names.push("Spoil");
-        }
-    }
-    let mut slates = case
-        .slates
-        .as_ref()
-        .map(|v| v.to_string().replace("{contest}", &contest_id));
-    let mut candidates = vec![];
-    for (i, name) in names.iter().enumerate() {
-        let mut candidate = doc["candidates"][0].clone();
-        let id = format!("00000000-0000-4000-8000-{:012}", i + 1);
-        candidate["id"] = json!(id);
-        candidate["contest_id"] = json!(contest_id);
-        named(&mut candidate, name)?;
-        match *name {
-            "Write-in" => candidate["presentation"]["is_write_in"] = json!(true),
-            "Spoil" => candidate["presentation"]["is_explicit_invalid"] = json!(true),
-            _ => {}
-        }
-        candidates.push(candidate);
-        if let Some(text) = &mut slates {
-            *text = text.replace(&format!("{{{name}}}"), &id);
-        }
-    }
-    doc["candidates"] = Value::Array(candidates);
-    if let Some(text) = slates {
         doc["elections"][0]["annotations"]["sequent.slates"] = json!(text);
     }
     for (path, value) in &case.settings {
@@ -521,21 +481,7 @@ fn main() -> Result<()> {
     let helper = Path::new(helper).canonicalize()?;
     let out = Path::new(out);
     fs::create_dir(out)?;
-    let mut template: Value = serde_json::from_str(FIXTURE)?;
-    template
-        .as_object_mut()
-        .context("Missing election fixture")?
-        .retain(|k, _| {
-            matches!(
-                k.as_str(),
-                "election_event"
-                    | "elections"
-                    | "contests"
-                    | "areas"
-                    | "area_contests"
-                    | "candidates"
-            )
-        });
+    let template = council::template()?;
     let mut failed = 0;
     for (suite, data) in SUITES {
         for case in serde_json::from_str::<Vec<Case>>(data)? {

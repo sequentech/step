@@ -491,7 +491,7 @@ jobs:
           STEP_E2E_OUTPUT_DIR: ${{ env.NATIVE_RESULTS }}/revote
         run: scripts/e2e/run.sh --suite rust-revote-contract --skip-images --skip-build
 
-      - name: Check Town Hall ballot-screen rules without services
+      - name: Check Town Hall and Council voting-screen rules without services
         id: native-ballot-screen
         if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
         run: |
@@ -544,7 +544,7 @@ jobs:
           BALLOT_SCREEN_OUTCOME: ${{ steps.native-ballot-screen.outcome }}
           CONTEST_MARKS_OUTCOME: ${{ steps.native-contest-marks.outcome }}
         run: |
-          printf '### Native test execution\n\n- Five-ballot election: %s\n- Revote configuration: %s\n- Town Hall ballot screen: %s\n- Contest mark limits: %s\n\n' \
+          printf '### Native test execution\n\n- Five-ballot election: %s\n- Revote configuration: %s\n- Ballot screen and core review: %s\n- Election, contest and slate rules: %s\n\n' \
             "$PLURALITY_OUTCOME" "$REVOTE_OUTCOME" "$BALLOT_SCREEN_OUTCOME" "$CONTEST_MARKS_OUTCOME" >> "$GITHUB_STEP_SUMMARY"
           summary_dir="$(mktemp -d)"
           trap 'rm -rf "$summary_dir"' EXIT
