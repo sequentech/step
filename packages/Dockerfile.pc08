@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
 
-ARG STEP_E2E_RUNTIME_IMAGE
+ARG STEP_E2E_RUNTIME_IMAGE=step-robot-10-1-cargo:local
 FROM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS node-deps
 WORKDIR /opt/step-e2e/browser
 COPY e2e/examples/step-election-plurality/pc08-package.json ./package.json
