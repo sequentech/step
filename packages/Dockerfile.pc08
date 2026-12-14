@@ -15,3 +15,4 @@ FROM ${STEP_E2E_RUNTIME_IMAGE} AS driver
 COPY --from=node-deps /usr/local/bin/node /usr/local/bin/node
 COPY --from=node-deps /opt/step-e2e/browser/node_modules /opt/step-e2e/browser/node_modules
 COPY e2e/examples/step-election-plurality/pc08-browser.mjs /opt/step-e2e/browser/pc08-browser.mjs
+COPY e2e/examples/step-election-plurality/admin-replay.mjs /opt/step-e2e/browser/admin-replay.mjs

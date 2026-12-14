@@ -1,0 +1,9 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Loaded only in addition to the private native browser overlay.
+services:
+  admin-portal:
+    extends:
+      file: docker-compose-robot-portal.yml
+      service: admin-portal

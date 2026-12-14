@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Native election stories, run only inside the bootstrapped disposable Compose driver.
+mod admin_replay;
 mod downloads;
 mod fixture;
 mod pc08;
@@ -593,6 +594,10 @@ fn run(size: usize, step: &mut usize, replay: Option<usize>) -> Result<()> {
     driver.import(&fixture::document(&driver.tag)?)?;
     setup::verify_persisted(&driver)?;
     if advance(1)? {
+        if env::var("STEP_E2E_NATIVE_ADMIN_REPLAY").as_deref() == Ok("true") {
+            admin_replay::inspect(&driver)
+                .map_err(|_| anyhow::anyhow!("Private Admin Portal inspection failed"))?;
+        }
         return Ok(());
     }
     driver.ceremony()?;
@@ -657,6 +662,11 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let first = args.next();
     let replay = replay_target(&args.collect::<Vec<_>>())?;
+    let inspect_admin = env::var("STEP_E2E_NATIVE_ADMIN_REPLAY").as_deref() == Ok("true");
+    ensure!(
+        !inspect_admin || replay == Some(1),
+        "Admin check only supports private import replay"
+    );
     if first.as_deref() == Some("--pc08-browser") {
         ensure!(replay.is_none(), "PC-08 runs the entire browser journey");
         return pc08::run(&Path::new(OUT).join("pc08-native-browser"));
@@ -676,6 +686,10 @@ fn main() -> Result<()> {
     fs::create_dir_all(OUT)?;
     let mut step = 0;
     if let Err(error) = run(size, &mut step, replay) {
+        // The round-trip read is a local proof, not a full election test result.
+        if inspect_admin && step == 1 {
+            bail!("Could not verify the private Admin Portal replay");
+        }
         let failure = safe_failure(&error, Check::Stage);
         // Do not publish arbitrary errors, URLs, or product values.
         if manifest(step, "failed", size, Some(&failure)).is_err() {

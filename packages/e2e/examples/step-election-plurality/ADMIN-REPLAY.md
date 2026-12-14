@@ -36,6 +36,28 @@ point a user's browser directly at an overlay service.
   the proxy must not use a Hasura admin secret. Public asset links use the
   Compose-only MinIO endpoint unless deliberately rewritten for the browser.
 
+## Run the opt-in imported checkpoint proof
+
+In a Docker-capable private workspace with the pinned release test stack:
+
+```sh
+scripts/e2e/run.sh --suite rust-plurality --keep --replay-to imported --inspect-admin-replay
+```
+
+Only this flag adds the private Admin Portal overlay and uses the browser
+probe. It is not available to CI, to other checkpoints, or with a custom
+Compose overlay. It uses the known isolated synthetic tenant’s existing OTP
+test mode only for the sign-in, restoring the original config even if the
+browser check fails. Failures or interruptions tear down this opted-in stack
+instead of retaining it. No browser screenshots, IDs, URLs, or auth details
+are emitted. A success prints the fixed message that the exact synthetic
+event was seen in Admin, separately from the replay's skipped coverage result.
+
+The full check still needs a product-stack run on an approved private Docker
+host. Required evidence is a successful tenant login, the real Admin route
+for that newly replayed event, the event-specific Data tab, the matching
+event name in the live UI, and restored test-tenant OTP settings.
+
 ## Smallest proof and optional next step
 
 1. Start the already-authorized, fresh, synthetic replay **with the browser

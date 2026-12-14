@@ -8,11 +8,11 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$root"
 original=("$@")
 keep=false down=false images=true build=true dry_only=false nightly=false build_only=false native=false
-save_images='' load_images='' native_case='' replay_to=''
+save_images='' load_images='' native_case='' replay_to='' inspect_admin=false
 lanes=core,plurality,stack,browser
 filters=() includes=() paths='' seed='' chosen=()
 usage='run.sh [--suite robot|rust-plurality|rust-revote-contract|rust-pc08-browser] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
-       [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--replay-to imported|ceremony|open|cast|tally] [--skip-images]
+       [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--replay-to imported|ceremony|open|cast|tally] [--inspect-admin-replay] [--skip-images]
        [--skip-build] [--build-only] [--save-images DIR] [--load-images DIR] [--dry-run-only] | --down'
 while (($#)); do
     case "$1" in
@@ -33,6 +33,7 @@ while (($#)); do
         --dry-run-only) dry_only=true ;;
         --build-only) build_only=true ;;
         --keep) keep=true ;;
+        --inspect-admin-replay) inspect_admin=true ;;
         --replay-to) replay_to=${2:?--replay-to needs a checkpoint}; shift ;;
         --down) down=true ;;
         --skip-images) images=false ;;
@@ -53,6 +54,10 @@ if [[ -n $replay_to ]]; then
         imported|ceremony|open|cast|tally) ;;
         *) echo 'Unknown replay checkpoint' >&2; exit 2 ;;
     esac
+fi
+if $inspect_admin && { [[ $replay_to != imported || -n ${STEP_E2E_COMPOSE_OVERLAY:-} || -n ${STEP_E2E_EXTRA_SERVICES+set} ]]; }; then
+    echo 'Admin inspection requires the local imported replay with its own private overlay.' >&2
+    exit 2
 fi
 if $native; then
     if [[ -n $paths || ${#filters[@]} -ne 0 || ${#includes[@]} -ne 0 ]] || $nightly || $dry_only; then
@@ -151,10 +156,11 @@ read -r background_seed seed_source < <(python3 scripts/e2e/background_seed.py $
 echo "Background seed $background_seed ($seed_source); replay commands in $STEP_E2E_OUTPUT_DIR/background-seed.json"
 marker="$STEP_E2E_OUTPUT_DIR/.robot-project"
 files=(-f .devcontainer/docker-compose.yml -f .devcontainer/docker-compose-robot.yml)
-if [[ $native_case == rust-pc08-browser ]]; then
+if [[ $native_case == rust-pc08-browser ]] || $inspect_admin; then
     STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-native-pc08.yml
 fi
 if [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then files+=(-f "$STEP_E2E_COMPOSE_OVERLAY"); fi
+if $inspect_admin; then files+=(-f .devcontainer/docker-compose-native-admin-replay.yml); fi
 # Overlay services mount the Robot libraries, so they exist before any Compose call.
 libraries=$(mktemp -d)
 trap 'rm -rf -- "$libraries"' EXIT
@@ -413,7 +419,8 @@ finish() {
         echo "Failed: ${failed[*]}" >&2
         ((status)) || status=1
     fi
-    if $keep; then
+    # A failed or interrupted Admin proof cannot retain a possibly modified test realm.
+    if $keep && { ! $inspect_admin || ((status == 0)); }; then
         printf 'Retained %s. To remove: STEP_E2E_OUTPUT_DIR=%q STEP_E2E_PROJECT=%q scripts/e2e/run.sh --down\n' \
             "$STEP_E2E_PROJECT" "$STEP_E2E_OUTPUT_DIR" "$STEP_E2E_PROJECT"
     else
@@ -461,8 +468,10 @@ if $native; then
     if [[ -n $replay_to ]]; then native_args+=(--replay-to "$replay_to"); fi
     if [[ $native_case == rust-revote-contract ]]; then native_args=(--revote-contract); fi
     if [[ $native_case == rust-pc08-browser ]]; then native_args=(--pc08-browser); fi
+    native_env=()
+    if $inspect_admin; then native_env+=(--env STEP_E2E_NATIVE_ADMIN_REPLAY=true); fi
     compose run --rm --no-deps --entrypoint /usr/bin/timeout \
-        --env STEP_E2E_NATIVE_PLURALITY=true --env "STEP_E2E_BUILD_SHA=$(git rev-parse HEAD)" \
+        ${native_env[@]+"${native_env[@]}"} --env STEP_E2E_NATIVE_PLURALITY=true --env "STEP_E2E_BUILD_SHA=$(git rev-parse HEAD)" \
         driver --kill-after=30s 10m "/opt/step-e2e/bin/$native_driver" "${native_args[@]}"
     exit 0
 fi
