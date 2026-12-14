@@ -135,7 +135,7 @@ mod tests {
     #[test]
     fn settings_are_read_from_a_string_or_an_object_with_a_default_window() {
         let text = format!(
-            r#"{{{WEBHOOK}, "keys": [{{"kid": "k", "alg": "ES256", "active_from": "2026-01-01T00:00:00Z"}}]}}"#
+            r#"{{{WEBHOOK}, "keys": [{{"kid": "k", "alg": "RS256", "active_from": "2026-01-01T00:00:00Z"}}]}}"#
         );
         let from_string = Settings::parse(&json!(text)).unwrap();
         assert_eq!(from_string.retry_window_secs, DEFAULT_RETRY_WINDOW_SECS);

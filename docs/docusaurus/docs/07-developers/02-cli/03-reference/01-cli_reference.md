@@ -556,7 +556,7 @@ cli step hash-passwords \
 
 ## Generate Vote Notification Key
 
-Generates a signing key for the election event's [vote notifications](../../15-vote-notifications.md), stores its private key in the platform's secrets and prints the key's entry for the `keys` setting with its public key. Requires the `election-event-write` permission.
+Generates a signing key for the election event's [vote notifications](../../15-vote-notifications.md), stores its private key in the platform's secrets and prints it as JSON (`kid`, `alg`, `active_from`, `public_key`, `public_key_sha256`). Requires the `election-event-write` permission.
 
 ```bash
 cli step generate-vote-notification-key \
@@ -568,14 +568,14 @@ cli step generate-vote-notification-key \
 
 * `--election-event-id` – Election event ID **(required)**
 * `--kid` – Key ID: up to 64 letters, digits, `-`, `_` or `.` **(required)**
-* `--alg` – `RS256` or `ES256` **(required)**
+* `--alg` – `RS256` **(required)**
 * `--active-from` – When the key starts signing, as an RFC 3339 time such as `2026-02-01T00:00:00Z` **(required)**
 
 ---
 
 ## Vote Notification Keys
 
-Prints the public key of every signing key in the election event's vote notification settings, as JSON. Requires the `election-event-write` permission.
+Prints the public key of every signing key in the election event's vote notification settings, as a JSON object with a `keys` list of `kid`, `alg`, `active_from`, `public_key` and `public_key_sha256`. Requires the `election-event-write` permission.
 
 ```bash
 cli step vote-notification-keys \

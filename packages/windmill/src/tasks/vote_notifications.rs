@@ -4,12 +4,12 @@
 
 use crate::services::celery_app::get_celery_app;
 use crate::services::database::{get_hasura_pool, get_keycloak_pool, PgConfig};
+use crate::services::users::get_username_by_id;
 use crate::services::vote_notifications::event::load_vote;
 use crate::services::vote_notifications::marker::{take_overdue, OVERDUE_AFTER};
 use crate::services::vote_notifications::notify::{
     http_client, notify_vote_cast as notify, Notified, VoteCast,
 };
-use crate::services::vote_notifications::reconcile::usernames;
 use crate::types::error::Result;
 use anyhow::{anyhow, Context};
 use celery::error::TaskError;
@@ -35,8 +35,7 @@ fn http() -> std::result::Result<&'static reqwest::Client, TaskError> {
     Ok(HTTP.get_or_init(|| http))
 }
 
-/// Notifies of an accepted vote, if the election event's vote notification
-/// contract asks for it. It calls a service outside the platform, so it runs
+/// Notifies of an accepted vote, if it is the one that finishes its voter. It calls a service outside the platform, so it runs
 /// on the communication queue.
 ///
 /// The vote's marker is the notification's state, and `attempts` is what the
@@ -113,16 +112,16 @@ async fn username_of(cast: &VoteCast) -> anyhow::Result<Option<String>> {
         }
     };
     let keycloak = get_keycloak_pool().await;
-    let keycloak = keycloak
+    let mut keycloak = keycloak
         .get()
         .await
         .context("Error getting the Keycloak DB pool")?;
+    let transaction = keycloak.transaction().await?;
     let realm = get_event_realm(
         &cast.tenant_id.to_string(),
         &cast.election_event_id.to_string(),
     );
-    let mut usernames = usernames(&keycloak, &realm, std::slice::from_ref(&voter_id)).await?;
-    Ok(usernames.remove(&voter_id))
+    get_username_by_id(&transaction, &realm, &voter_id).await
 }
 
 /// Sends the task of a vote: of an accepted vote after its commit, or of a

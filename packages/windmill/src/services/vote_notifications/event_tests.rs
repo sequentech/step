@@ -5,11 +5,11 @@
 //! says it, against a real PostgreSQL with synthetic data only. Run with
 //! the tests of [`super::tests`], whose fixture these use.
 
+use super::event::tests::style_eml;
 use super::event::{all_ballots_cast, load_vote, required_elections, Vote};
 use super::notify::Notified;
-use super::tests::{one_key, username_of, Fixture, MockEndpoint, DAY};
+use super::tests::{one_key, Fixture, MockEndpoint, DAY};
 use crate::services::cast_votes::CastVoteStatus;
-use serde_json::json;
 use uuid::Uuid;
 
 /// An endpoint nothing is sent to: these tests read the event only.
@@ -43,22 +43,12 @@ impl Fixture {
     /// Sets the contests of the ballot styles of `election`, each acclaimed
     /// or not.
     async fn set_contests(&self, election: Uuid, acclaimed: &[bool]) {
-        let contests: Vec<_> = acclaimed
-            .iter()
-            .enumerate()
-            .map(|(index, is_acclaimed)| {
-                json!({"id": format!("contest-{index}"), "is_acclaimed": is_acclaimed})
-            })
-            .collect();
+        let acclaimed: Vec<_> = acclaimed.iter().copied().map(Some).collect();
         self.client
             .execute(
                 "UPDATE sequent_backend.ballot_style SET ballot_eml = $3 \
                  WHERE election_event_id = $1 AND election_id = $2",
-                &[
-                    &self.event,
-                    &election,
-                    &json!({"contests": contests}).to_string(),
-                ],
+                &[&self.event, &election, &style_eml(&acclaimed)],
             )
             .await
             .unwrap();
@@ -89,18 +79,6 @@ async fn a_voter_has_finished_once_every_election_published_for_the_area_has_a_v
     expected.sort();
     assert_eq!(required, expected);
     assert_eq!(fixture.finished(vote, None).await, (false, false));
-
-    // The event names the voter and the election, never the area.
-    let event = loaded.event(Some(username_of("voter-1")), false);
-    assert_eq!(event.event_id, vote);
-    assert_eq!(event.election_id, first);
-    assert_eq!(event.tenant_id, fixture.tenant);
-    assert_eq!(event.election_event_id, fixture.event);
-    assert_eq!(event.voter_id, "voter-1");
-    assert_eq!(event.cast_at, loaded.created_at);
-    assert!(!serde_json::to_string(&event)
-        .unwrap()
-        .contains(&fixture.area.to_string()));
 
     // Another voter's vote in the second election finishes nobody.
     let other = fixture.vote("voter-2", second).await;

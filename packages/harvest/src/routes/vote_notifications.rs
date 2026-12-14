@@ -13,7 +13,6 @@ use rocket::serde::json::Json;
 use sequent_core::services::jwt::JwtClaims;
 use sequent_core::types::permissions::Permissions;
 use serde::{Deserialize, Serialize};
-use std::str::FromStr;
 use tracing::instrument;
 use uuid::Uuid;
 use windmill::postgres::election_event::get_election_event_by_id_if_exist;
@@ -32,8 +31,8 @@ const MAX_KID_LENGTH: usize = 64;
 pub struct GenerateVoteNotificationKeyInput {
     election_event_id: Uuid,
     kid: String,
-    alg: String,
-    active_from: String,
+    alg: KeyAlgorithm,
+    active_from: DateTime<Utc>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -109,6 +108,23 @@ fn authorized_tenant(claims: &JwtClaims) -> Result<Uuid, RouteError> {
     })
 }
 
+/// Refuses an election event the caller's permission labels do not cover.
+async fn authorize_permission_label(
+    transaction: &Transaction<'_>,
+    claims: &JwtClaims,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+) -> Result<(), RouteError> {
+    authorize_election_event_permission_label(
+        transaction,
+        claims,
+        &tenant_id.to_string(),
+        &election_event_id.to_string(),
+    )
+    .await
+    .map_err(unauthorized)
+}
+
 /// Refuses an election event the caller may not see or the tenant does not
 /// have.
 async fn authorize_election_event(
@@ -117,20 +133,17 @@ async fn authorize_election_event(
     tenant_id: &Uuid,
     election_event_id: &Uuid,
 ) -> Result<(), RouteError> {
-    let (tenant_id, election_event_id) =
-        (tenant_id.to_string(), election_event_id.to_string());
-    authorize_election_event_permission_label(
+    authorize_permission_label(
         transaction,
         claims,
-        &tenant_id,
-        &election_event_id,
+        tenant_id,
+        election_event_id,
     )
-    .await
-    .map_err(unauthorized)?;
+    .await?;
     get_election_event_by_id_if_exist(
         transaction,
-        &tenant_id,
-        &election_event_id,
+        &tenant_id.to_string(),
+        &election_event_id.to_string(),
     )
     .await
     .map_err(internal)?
@@ -173,38 +186,12 @@ fn timestamp(time: &DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::AutoSi, true)
 }
 
-/// The key the input asks for, or what is wrong with the input.
-fn key_config(
-    kid: &str,
-    alg: &str,
-    active_from: &str,
-) -> Result<KeyConfig, String> {
+/// Whether a key ID can name a secret and travel in a signature header.
+fn valid_kid(kid: &str) -> bool {
     let allowed = |character: char| {
         character.is_ascii_alphanumeric() || "-_.".contains(character)
     };
-    if kid.is_empty() || kid.len() > MAX_KID_LENGTH || !kid.chars().all(allowed)
-    {
-        return Err(format!(
-            "kid must be 1 to {MAX_KID_LENGTH} characters: letters, digits, '-', '_' or '.'"
-        ));
-    }
-    let alg = KeyAlgorithm::from_str(alg).map_err(|_| {
-        format!(
-            "alg must be {} or {}",
-            KeyAlgorithm::RS256,
-            KeyAlgorithm::ES256
-        )
-    })?;
-    let active_from = DateTime::parse_from_rfc3339(active_from)
-        .map_err(|error| {
-            format!("active_from must be an RFC 3339 time: {error}")
-        })?
-        .with_timezone(&Utc);
-    Ok(KeyConfig {
-        kid: kid.to_string(),
-        alg,
-        active_from,
-    })
+    !kid.is_empty() && kid.len() <= MAX_KID_LENGTH && kid.chars().all(allowed)
 }
 
 /// Generates a signing key for the election event's vote notifications and
@@ -218,15 +205,20 @@ pub async fn generate_vote_notification_key(
 ) -> Result<Json<VoteNotificationPublicKey>, RouteError> {
     let tenant_id = authorized_tenant(&claims)?;
     let body = input.into_inner();
-    let key = key_config(&body.kid, &body.alg, &body.active_from).map_err(
-        |error| {
-            ErrorResponse::new(
-                Status::BadRequest,
-                &error,
-                ErrorCode::InvalidVoteNotificationKey,
-            )
-        },
-    )?;
+    if !valid_kid(&body.kid) {
+        return Err(ErrorResponse::new(
+            Status::BadRequest,
+            &format!(
+                "kid must be 1 to {MAX_KID_LENGTH} characters: letters, digits, '-', '_' or '.'"
+            ),
+            ErrorCode::InvalidVoteNotificationKey,
+        ));
+    }
+    let key = KeyConfig {
+        kid: body.kid,
+        alg: body.alg,
+        active_from: body.active_from,
+    };
 
     let mut client: DbClient =
         get_hasura_pool().await.get().await.map_err(internal)?;
@@ -279,7 +271,7 @@ pub async fn vote_notification_keys(
     let mut client: DbClient =
         get_hasura_pool().await.get().await.map_err(internal)?;
     let transaction = client.transaction().await.map_err(internal)?;
-    authorize_election_event(
+    authorize_permission_label(
         &transaction,
         &claims,
         &tenant_id,
@@ -317,7 +309,7 @@ pub async fn vote_notification_reconciliation(
     {
         let mut client: DbClient = pool.get().await.map_err(internal)?;
         let transaction = client.transaction().await.map_err(internal)?;
-        authorize_election_event(
+        authorize_permission_label(
             &transaction,
             &claims,
             &tenant_id,
@@ -338,36 +330,14 @@ pub async fn vote_notification_reconciliation(
 mod tests {
     use super::*;
 
-    const ACTIVE_FROM: &str = "2026-02-01T00:00:00Z";
-
-    #[test]
-    fn reads_a_key_with_either_algorithm_and_any_offset() {
-        let key = key_config("2026-02", "ES256", ACTIVE_FROM).unwrap();
-        assert_eq!(key.kid, "2026-02");
-        assert_eq!(key.alg, KeyAlgorithm::ES256);
-        assert_eq!(timestamp(&key.active_from), ACTIVE_FROM);
-        let key =
-            key_config("k_1.a", "RS256", "2026-02-01T02:00:00+02:00").unwrap();
-        assert_eq!(key.alg, KeyAlgorithm::RS256);
-        assert_eq!(timestamp(&key.active_from), ACTIVE_FROM);
-    }
-
     #[test]
     fn refuses_a_key_id_that_could_not_name_a_secret() {
         let long = "k".repeat(MAX_KID_LENGTH + 1);
-        for kid in ["", " ", "a b", "a/b", "clé", long.as_str()] {
-            assert!(key_config(kid, "ES256", ACTIVE_FROM).is_err(), "{kid}");
+        for kid in ["", " ", "a b", "a/b", "cl\u{e9}", long.as_str()] {
+            assert!(!valid_kid(kid), "{kid}");
         }
-        assert!(key_config(&long[1..], "ES256", ACTIVE_FROM).is_ok());
-    }
-
-    #[test]
-    fn refuses_an_unknown_algorithm_and_a_time_without_an_offset() {
-        for alg in ["", "es256", "HS256", "none"] {
-            assert!(key_config("k", alg, ACTIVE_FROM).is_err(), "{alg}");
-        }
-        for active_from in ["", "2026-02-01", "2026-02-01T00:00:00", "soon"] {
-            assert!(key_config("k", "ES256", active_from).is_err());
-        }
+        assert!(valid_kid(&long[1..]));
+        assert!(valid_kid("2026-02"));
+        assert!(valid_kid("k_1.a"));
     }
 }

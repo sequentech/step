@@ -152,29 +152,32 @@ pub struct Overdue {
 /// The condition on the status is the one of the
 /// `idx_cast_vote_notification_pending` index.
 pub async fn take_overdue(client: &impl GenericClient, limit: i64) -> Result<Vec<Overdue>> {
+    // The annotation and the status are written into the statement, not
+    // passed to it, so that the planner can match the index's condition.
+    let pending = Status::Pending;
+    let statement = format!(
+        "WITH overdue AS ( \
+             SELECT tenant_id, election_event_id, id \
+             FROM sequent_backend.cast_vote \
+             WHERE annotations->'{ANNOTATION}'->>'status' = '{pending}' \
+               AND COALESCE( \
+                       (annotations->'{ANNOTATION}'->>'next_attempt_at')::timestamptz, \
+                       created_at) < now() - make_interval(secs => $1) \
+             ORDER BY created_at \
+             LIMIT $2 \
+             FOR UPDATE SKIP LOCKED) \
+         UPDATE sequent_backend.cast_vote AS vote \
+         SET annotations = jsonb_set(vote.annotations, \
+                 '{{{ANNOTATION},next_attempt_at}}', to_jsonb(now())) \
+         FROM overdue \
+         WHERE vote.tenant_id = overdue.tenant_id \
+           AND vote.election_event_id = overdue.election_event_id \
+           AND vote.id = overdue.id \
+         RETURNING vote.tenant_id, vote.election_event_id, vote.id, \
+             COALESCE((vote.annotations->'{ANNOTATION}'->>'attempts')::bigint, 0)"
+    );
     let rows = client
-        .query(
-            "WITH overdue AS ( \
-                 SELECT tenant_id, election_event_id, id \
-                 FROM sequent_backend.cast_vote \
-                 WHERE annotations->'vote_notification'->>'status' = 'pending' \
-                   AND COALESCE( \
-                           (annotations->'vote_notification'->>'next_attempt_at')::timestamptz, \
-                           created_at) < now() - make_interval(secs => $1) \
-                 ORDER BY created_at \
-                 LIMIT $2 \
-                 FOR UPDATE SKIP LOCKED) \
-             UPDATE sequent_backend.cast_vote AS vote \
-             SET annotations = jsonb_set(vote.annotations, \
-                     '{vote_notification,next_attempt_at}', to_jsonb(now())) \
-             FROM overdue \
-             WHERE vote.tenant_id = overdue.tenant_id \
-               AND vote.election_event_id = overdue.election_event_id \
-               AND vote.id = overdue.id \
-             RETURNING vote.tenant_id, vote.election_event_id, vote.id, \
-                 COALESCE((vote.annotations->'vote_notification'->>'attempts')::bigint, 0)",
-            &[&OVERDUE_AFTER.as_secs_f64(), &limit],
-        )
+        .query(&statement, &[&OVERDUE_AFTER.as_secs_f64(), &limit])
         .await
         .context("Error taking the votes with an overdue notification")?;
     rows.iter()

@@ -10,11 +10,10 @@
 //! a name made of the tenant, the election event and the key ID.
 
 use crate::services::vault;
-use crate::services::vote_notifications::contract::Signer;
 use anyhow::{anyhow, bail, Context, Result};
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::rsa::KeySize;
-use aws_lc_rs::signature::{EcdsaKeyPair, KeyPair as _, ECDSA_P256_SHA256_FIXED_SIGNING};
+use aws_lc_rs::signature::KeyPair as _;
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
@@ -30,14 +29,12 @@ const SECRET_KEY_PREFIX: &str = "vote_notification_signing_key";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Display, EnumString)]
 pub enum KeyAlgorithm {
     RS256,
-    ES256,
 }
 
 impl From<KeyAlgorithm> for Algorithm {
     fn from(algorithm: KeyAlgorithm) -> Self {
         match algorithm {
             KeyAlgorithm::RS256 => Algorithm::RS256,
-            KeyAlgorithm::ES256 => Algorithm::ES256,
         }
     }
 }
@@ -141,18 +138,6 @@ impl KeyRing {
                     public.as_ref().to_vec(),
                 )
             }
-            KeyAlgorithm::ES256 => {
-                let pair =
-                    EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, parsed.contents())
-                        .map_err(|err| anyhow!("Not a P-256 key: {err}"))?;
-                let public =
-                    AsDer::<aws_lc_rs::encoding::PublicKeyX509Der>::as_der(pair.public_key())
-                        .map_err(|err| anyhow!("Error encoding the public key: {err}"))?;
-                (
-                    EncodingKey::from_ec_pem(private_key_pem.as_bytes())?,
-                    public.as_ref().to_vec(),
-                )
-            }
         };
         self.keys.push(SigningKey {
             kid: kid.to_string(),
@@ -188,6 +173,11 @@ impl KeyRing {
         Ok(jsonwebtoken::encode(&header, &payload, &key.encoding)?)
     }
 
+    /// A compact JWS of `payload`, a JSON object, signed with the active key.
+    pub fn jws_sign(&self, payload: &str, typ: Option<&str>) -> Result<String> {
+        self.jws_sign_at(payload, typ, Utc::now())
+    }
+
     pub fn public_keys(&self) -> Vec<PublicKey> {
         self.keys
             .iter()
@@ -196,18 +186,9 @@ impl KeyRing {
                 alg: key.alg,
                 active_from: key.active_from,
                 pem: encode_pem(SPKI_PEM_TAG, key.public_key_der.clone()),
-                sha256: Sha256::digest(&key.public_key_der)
-                    .iter()
-                    .map(|byte| format!("{byte:02x}"))
-                    .collect(),
+                sha256: hex::encode(Sha256::digest(&key.public_key_der)),
             })
             .collect()
-    }
-}
-
-impl Signer for KeyRing {
-    fn jws_sign(&self, payload: &str, typ: Option<&str>) -> Result<String> {
-        self.jws_sign_at(payload, typ, Utc::now())
     }
 }
 
@@ -222,12 +203,6 @@ pub fn generate_private_key(alg: KeyAlgorithm, rsa_size: KeySize) -> Result<Stri
                 .as_ref()
                 .to_vec()
         }
-        KeyAlgorithm::ES256 => EcdsaKeyPair::generate(&ECDSA_P256_SHA256_FIXED_SIGNING)
-            .map_err(|err| anyhow!("Error generating a P-256 key: {err}"))?
-            .to_pkcs8v1()
-            .map_err(|err| anyhow!("Error encoding the key: {err}"))?
-            .as_ref()
-            .to_vec(),
     };
     Ok(encode_pem(PKCS8_PEM_TAG, der))
 }
@@ -251,8 +226,8 @@ pub async fn exists(
 }
 
 /// Generates the key `config` names, stores its private key in the secrets
-/// and returns its public key. A key ID that already has a secret is an
-/// error, so a signing key is never replaced under the same name.
+/// and returns its public key. The secrets refuse a name they already hold,
+/// so a signing key is never replaced under the same key ID.
 pub async fn generate_and_store(
     transaction: &Transaction<'_>,
     tenant_id: &Uuid,
@@ -294,11 +269,7 @@ mod tests {
     use jsonwebtoken::{decode, decode_header, DecodingKey, Validation};
 
     fn verify(jws: &str, key: &PublicKey) -> serde_json::Value {
-        let decoding = match key.alg {
-            KeyAlgorithm::RS256 => DecodingKey::from_rsa_pem(key.pem.as_bytes()),
-            KeyAlgorithm::ES256 => DecodingKey::from_ec_pem(key.pem.as_bytes()),
-        }
-        .unwrap();
+        let decoding = DecodingKey::from_rsa_pem(key.pem.as_bytes()).unwrap();
         let mut validation = Validation::new(key.alg.into());
         validation.required_spec_claims.clear();
         validation.validate_exp = false;
@@ -310,7 +281,7 @@ mod tests {
 
     #[test]
     fn signatures_verify_with_the_exported_public_key() {
-        for alg in [KeyAlgorithm::RS256, KeyAlgorithm::ES256] {
+        for alg in [KeyAlgorithm::RS256] {
             let mut ring = KeyRing::default();
             ring.add("k1", alg, Utc::now(), &testing::generate(alg))
                 .unwrap();
@@ -331,7 +302,7 @@ mod tests {
     fn the_newest_active_key_signs_and_a_future_key_waits() {
         let now = Utc::now();
         let mut ring = KeyRing::default();
-        let alg = KeyAlgorithm::ES256;
+        let alg = KeyAlgorithm::RS256;
         ring.add(
             "old",
             alg,
@@ -367,9 +338,6 @@ mod tests {
         assert!(ring.jws_sign("{}", None).is_err());
         let rsa = testing::generate(KeyAlgorithm::RS256);
         assert!(ring
-            .add("k", KeyAlgorithm::ES256, Utc::now(), &rsa)
-            .is_err());
-        assert!(ring
             .add("k", KeyAlgorithm::RS256, Utc::now(), "not a key")
             .is_err());
         ring.add("k", KeyAlgorithm::RS256, Utc::now(), &rsa)
@@ -382,10 +350,10 @@ mod tests {
 
     #[test]
     fn generated_keys_load_and_their_secret_names_differ_per_key() {
-        for alg in [KeyAlgorithm::RS256, KeyAlgorithm::ES256] {
-            let pem = generate_private_key(alg, KeySize::Rsa2048).unwrap();
-            KeyRing::default().add("k", alg, Utc::now(), &pem).unwrap();
-        }
+        let pem = generate_private_key(KeyAlgorithm::RS256, KeySize::Rsa2048).unwrap();
+        KeyRing::default()
+            .add("k", KeyAlgorithm::RS256, Utc::now(), &pem)
+            .unwrap();
         let (tenant, event) = (Uuid::new_v4(), Uuid::new_v4());
         assert_ne!(
             secret_name(&tenant, &event, "2026-01"),

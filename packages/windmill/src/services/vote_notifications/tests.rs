@@ -11,13 +11,12 @@
 //! enforced: the votes name areas that have no row.
 
 use super::backoff::{BASE_DELAY, MAX_DELAY};
-use super::contract::contract_for;
 use super::keys::{generate_and_store, secret_name, KeyAlgorithm, KeyConfig, PublicKey};
 use super::marker::{take_overdue, Marker, Status, OVERDUE_AFTER};
 use super::notify::{http_client, notification_id, notify_vote_cast, Notified, VoteCast};
-use super::reconcile::{reconcile_votes, records, valid_votes};
-use super::settings::{self, ANNOTATION};
-use super::webhook::{NAME as WEBHOOK, SIGNATURE_LIFETIME_SECS};
+use super::reconcile::{notifications, reconcile_votes, valid_votes};
+use super::settings::ANNOTATION;
+use super::webhook::SIGNATURE_LIFETIME_SECS;
 use crate::services::cast_votes::CastVoteStatus;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use deadpool_postgres::Pool;
@@ -124,7 +123,7 @@ pub(super) struct Fixture {
 fn key(kid: &str, active_from: DateTime<Utc>) -> KeyConfig {
     KeyConfig {
         kid: kid.to_string(),
-        alg: KeyAlgorithm::ES256,
+        alg: KeyAlgorithm::RS256,
         active_from,
     }
 }
@@ -387,7 +386,7 @@ impl Fixture {
     /// The ID of the notification of `voter`, whom the webhook keys
     /// notifications by.
     fn notification_id(&self, voter: &str) -> String {
-        notification_id(&self.event, WEBHOOK, voter).to_string()
+        notification_id(&self.event, voter).to_string()
     }
 
     async fn annotations(&self) -> Value {
@@ -433,12 +432,12 @@ fn is_backoff(outcome: &Notified, attempt: u32) -> bool {
 }
 
 fn verified_claims(jws: &str, key: &PublicKey) -> Value {
-    verified(jws, key, Validation::new(Algorithm::ES256))
+    verified(jws, key, Validation::new(Algorithm::RS256))
 }
 
 /// A reconciliation is a record, not a request: it has no expiry.
 fn verified_reconciliation(jws: &str, key: &PublicKey) -> Value {
-    let mut validation = Validation::new(Algorithm::ES256);
+    let mut validation = Validation::new(Algorithm::RS256);
     validation.set_required_spec_claims(&["iss", "aud"]);
     validation.validate_exp = false;
     verified(jws, key, validation)
@@ -448,7 +447,7 @@ fn verified(jws: &str, key: &PublicKey, mut validation: Validation) -> Value {
     validation.set_audience(&["receiver"]);
     decode::<Value>(
         jws,
-        &DecodingKey::from_ec_pem(key.pem.as_bytes()).unwrap(),
+        &DecodingKey::from_rsa_pem(key.pem.as_bytes()).unwrap(),
         &validation,
     )
     .unwrap()
@@ -565,7 +564,7 @@ async fn a_voter_is_notified_of_by_the_vote_that_finishes_and_not_by_a_revote() 
     }
     assert_eq!(endpoint.bodies().len(), 1);
 
-    // A voter the receiver cannot be told about is refused by the contract.
+    // A voter the receiver cannot be told about is refused.
     let http = http_client().unwrap();
     let finishing = fixture.vote("voter-4", fixture.election).await;
     let last = fixture.vote("voter-4", second).await;
@@ -643,7 +642,7 @@ async fn temporary_answers_are_retried_and_a_refusal_is_final() {
     );
     assert!(is_backoff(&fixture.notify(vote, "voter-1").await, 3));
     assert_eq!(fixture.notify(vote, "voter-1").await, Notified::Delivered);
-    // Every attempt is signed again and names the same notification.
+    // Every attempt names the same notification.
     let bodies = endpoint.bodies();
     assert_eq!(bodies.len(), 4);
     for jws in &bodies {
@@ -652,7 +651,6 @@ async fn temporary_answers_are_retried_and_a_refusal_is_final() {
             json!(fixture.notification_id("voter-1"))
         );
     }
-    assert_ne!(bodies[0], bodies[1]);
 
     let refused = fixture.vote("voter-2", fixture.election).await;
     assert_eq!(fixture.notify(refused, "voter-2").await, Notified::Failed);
@@ -751,11 +749,11 @@ async fn election_events_sign_with_their_own_keys() {
     }
 
     let decodes = |jws: &str, key: &PublicKey| {
-        let mut validation = Validation::new(Algorithm::ES256);
+        let mut validation = Validation::new(Algorithm::RS256);
         validation.set_audience(&["receiver"]);
         decode::<Value>(
             jws,
-            &DecodingKey::from_ec_pem(key.pem.as_bytes()).unwrap(),
+            &DecodingKey::from_rsa_pem(key.pem.as_bytes()).unwrap(),
             &validation,
         )
         .is_ok()
@@ -959,36 +957,6 @@ async fn the_reconciliation_lists_every_voter_who_finished_whatever_became_of_th
         .unwrap();
     assert_eq!(voted_at.timestamp_millis(), finished_at.timestamp_millis());
 
-    // The contract is given what the marker of each of those votes says.
-    let settings = settings::load(&fixture.client, &fixture.tenant, &fixture.event)
-        .await
-        .unwrap()
-        .unwrap();
-    let contract = contract_for(&settings);
-    let listed = records(&fixture.client, &*contract, votes, &usernames)
-        .await
-        .unwrap();
-    assert_eq!(
-        listed
-            .iter()
-            .map(|record| (record.event.event_id, record.status))
-            .collect::<Vec<_>>(),
-        [
-            (refused, Some(Status::Failed)),
-            (delivered, Some(Status::Delivered)),
-            (unsent, Some(Status::Pending)),
-        ]
-    );
-    let delivered_at = fixture.marker(delivered).await.unwrap().updated_at;
-    assert!(delivered_at.is_some());
-    assert_eq!(
-        listed
-            .iter()
-            .map(|record| record.delivered_at)
-            .collect::<Vec<_>>(),
-        [None, delivered_at, None]
-    );
-
     // An election event without settings has no reconciliation.
     assert!(reconcile_votes(
         &fixture.pool,
@@ -1019,8 +987,7 @@ async fn the_reconciliation_counts_the_elections_a_voter_was_authorized_for() {
         .await;
     fixture.vote("unscoped", fixture.election).await;
     // Votes from before the election event had vote notifications have no
-    // marker: their voter has all the area's elections to vote in, and the
-    // notification no status.
+    // marker: their voter has all the area's elections to vote in.
     let early = fixture.vote("early", fixture.election).await;
     fixture.set_marker(early, None).await;
     let early = fixture.vote("early", second).await;
@@ -1029,29 +996,39 @@ async fn the_reconciliation_counts_the_elections_a_voter_was_authorized_for() {
     let votes = valid_votes(&fixture.client, &fixture.tenant, &fixture.event)
         .await
         .unwrap();
-    let settings = settings::load(&fixture.client, &fixture.tenant, &fixture.event)
-        .await
-        .unwrap()
-        .unwrap();
-    let contract = contract_for(&settings);
     let usernames: HashMap<String, String> = ["scoped", "unscoped", "early"]
         .iter()
         .map(|voter| (voter.to_string(), username_of(voter)))
         .collect();
-    let listed = records(&fixture.client, &*contract, votes, &usernames)
+    let listed = notifications(&fixture.client, votes, &usernames)
         .await
         .unwrap();
     assert_eq!(
         listed
             .iter()
-            .map(|record| (record.event.event_id, record.status, record.delivered_at))
+            .map(|notification| (notification.username.clone(), notification.id.to_string()))
             .collect::<Vec<_>>(),
-        [(finished, Some(Status::Pending), None), (early, None, None)]
+        [
+            (username_of("scoped"), fixture.notification_id("scoped")),
+            (username_of("early"), fixture.notification_id("early")),
+        ]
     );
-    assert_eq!(
-        listed[0].notification_id.to_string(),
-        fixture.notification_id("scoped")
-    );
+    let voted_at = |vote: Uuid| {
+        let fixture = &fixture;
+        async move {
+            fixture
+                .client
+                .query_one(
+                    "SELECT created_at FROM sequent_backend.cast_vote WHERE id = $1",
+                    &[&vote],
+                )
+                .await
+                .unwrap()
+                .get::<_, DateTime<Utc>>(0)
+        }
+    };
+    assert_eq!(listed[0].voted_at, voted_at(finished).await);
+    assert_eq!(listed[1].voted_at, voted_at(early).await);
 }
 
 #[tokio::test]

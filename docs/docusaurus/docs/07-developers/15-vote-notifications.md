@@ -30,7 +30,7 @@ annotation. Its value is JSON, written as a string like any other annotation:
 {
   "retry_window_secs": 86400,
   "keys": [
-    {"kid": "2026-01", "alg": "ES256", "active_from": "2026-01-01T00:00:00Z"}
+    {"kid": "2026-01", "alg": "RS256", "active_from": "2026-01-01T00:00:00Z"}
   ],
   "webhook": {
     "endpoint": "https://example.org/vote-notifications",
@@ -58,7 +58,7 @@ votes whose task was lost (see [How it works](#how-it-works)).
 ## The request
 
 Each notification is a `POST` to the endpoint with `Content-Type:
-application/jose`. The body is a compact JWS signed with `RS256` or `ES256`,
+application/jose`. The body is a compact JWS signed with `RS256`,
 with the key's `kid` in its header and these claims:
 
 | Claim | Value |
@@ -76,7 +76,7 @@ The request never carries the area, the ballot, its content or its tracker.
 | Answer | Effect |
 |---|---|
 | `2xx` | Delivered. Final. |
-| `429`, `5xx` | Sent again: after the `Retry-After` of a `429` (seconds or an HTTP date), otherwise after a backoff that doubles from 1 second up to 5 minutes, with jitter. |
+| `429`, `5xx` | Sent again: after the `Retry-After` of a `429` given as a number of seconds (an HTTP date is ignored), otherwise after a backoff that doubles from 1 second up to 5 minutes, with jitter. |
 | `401` | Sent again after the backoff, since the next attempt is signed again. With `webhook.retryable_unauthorized_codes`, only when the answer's `code` is in the list; a `401` with another code, or with none, is then final, and an empty list makes every `401` final. |
 | Any other `4xx` | Failed. Final, not sent again. |
 
@@ -98,8 +98,7 @@ can arrive more than once.
    nothing. The vote stands whatever happens to the task.
 2. **The task.** It reads the vote and its marker, and goes on only when the
    marker is pending and counts the attempts the task was sent with. It
-   builds the voter event from the committed votes: the event's `event_id`
-   is the vote's ID and its `cast_at` the vote's time. Unless the voter has
+   reads the voter's committed votes. Unless the voter has
    cast all their ballots there is no notification. If the voter's previous
    vote already left them finished, that vote sent the notification and
    this one is a duplicate: a voter who votes again after finishing is not
@@ -220,11 +219,11 @@ receiver must accept repeats by `notification_id`:
 - A task of an earlier vote runs late, after the voter's later vote
   finished them. It reads the votes as they are then, finds all ballots
   cast and sends the notification too, with the earlier vote's time as
-  `cast_at`.
+  `voted_at`.
 
 Every attempt logs one line, `Vote notification attempt`, with
-`cast_vote_id`, `election_event_id`, `notification_id`, `contract`,
-`attempt`, `http_status`, `code`, `error`, `retry_in_secs` and `outcome`:
+`cast_vote_id`, `election_event_id`, `notification_id`, `attempt`,
+`http_status`, `code`, `error`, `retry_in_secs` and `outcome`:
 
 | `outcome` | Meaning |
 |---|---|
@@ -242,21 +241,22 @@ metrics for notifications.
 
 ## Keys
 
-Private keys are PKCS#8 in PEM, `RS256` (RSA, 3,072 bits) or `ES256` (P-256).
+Private keys are PKCS#8 in PEM, `RS256` (RSA, 3,072 bits).
 They are kept in the platform's secrets, under
 `vote_notification_signing_key-<tenant>-<election event>-<kid>`, and never
 appear in the settings.
 
 Keys are managed with `step-cli`, by an administrator with the
 `election-event-write` permission. `generate-vote-notification-key` creates
-a key, stores its private part and prints its entry for the `keys` setting
-with its public key (SPKI PEM and SHA-256 fingerprint). The private key is
-never printed, and an existing key is never replaced:
+a key, stores its private part and prints it as JSON, with the fields
+`kid`, `alg`, `active_from` (the entry for the `keys` setting),
+`public_key` (SPKI PEM) and `public_key_sha256` (the fingerprint). The
+private key is never printed, and an existing key is never replaced:
 
 ```bash
 cli step generate-vote-notification-key \
   --election-event-id <election event> \
-  --kid 2026-02 --alg ES256 --active-from 2026-02-01T00:00:00Z
+  --kid 2026-02 --alg RS256 --active-from 2026-02-01T00:00:00Z
 ```
 
 A key ID has up to 64 letters, digits, `-`, `_` or `.`.
@@ -264,7 +264,8 @@ A key ID has up to 64 letters, digits, `-`, `_` or `.`.
 The newest key whose `active_from` has passed signs. To rotate, generate the
 new key with a future `active_from`, add it to the settings, hand its public
 key to the receiver, and remove the old key from the settings once it no
-longer signs. Print the public key of every key in the settings with:
+longer signs. Print the public key of every key in the settings, as a JSON
+object whose `keys` list has the same fields, with:
 
 ```bash
 cli step vote-notification-keys --election-event-id <election event>

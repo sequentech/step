@@ -8,7 +8,6 @@ use clap::Args;
 use graphql_client::{GraphQLQuery, QueryBody, Response};
 use sequent_core::types::permissions::Permissions;
 use serde::{de::DeserializeOwned, Serialize};
-use serde_json::{json, Value};
 use std::path::PathBuf;
 use windmill::services::vote_notifications::keys::KeyAlgorithm;
 
@@ -30,7 +29,7 @@ pub struct GenerateVoteNotificationKey {
     #[arg(long)]
     kid: String,
 
-    /// Algorithm - RS256 or ES256
+    /// Algorithm - RS256
     #[arg(long)]
     alg: KeyAlgorithm,
 
@@ -89,53 +88,6 @@ pub struct GetVoteNotificationKeys;
 )]
 pub struct GetVoteNotificationReconciliation;
 
-type GeneratedKey =
-    generate_vote_notification_key_mutation::GenerateVoteNotificationKeyMutationGenerateVoteNotificationKey;
-type ListedKey = get_vote_notification_keys::GetVoteNotificationKeysVoteNotificationKeysKeys;
-
-/// A public key as the receiving side is given it.
-fn public_key(kid: &str, alg: &str, active_from: &str, pem: &str, sha256: &str) -> Value {
-    json!({
-        "kid": kid,
-        "alg": alg,
-        "active_from": active_from,
-        "pem": pem,
-        "sha256": sha256,
-    })
-}
-
-/// A generated key's entry for the `keys` setting and its public key.
-fn generated(key: &GeneratedKey) -> Value {
-    json!({
-        "key": {
-            "kid": key.kid,
-            "alg": key.alg,
-            "active_from": key.active_from,
-        },
-        "public_key": public_key(
-            &key.kid,
-            &key.alg,
-            &key.active_from,
-            &key.public_key,
-            &key.public_key_sha256,
-        ),
-    })
-}
-
-fn listed(keys: &[ListedKey]) -> Value {
-    keys.iter()
-        .map(|key| {
-            public_key(
-                &key.kid,
-                &key.alg,
-                &key.active_from,
-                &key.public_key,
-                &key.public_key_sha256,
-            )
-        })
-        .collect()
-}
-
 /// Sends an operation as an administrator who configures election events.
 fn send<V: Serialize, D: DeserializeOwned>(request_body: &QueryBody<V>) -> CommandResult<D> {
     let config = read_config()?;
@@ -181,7 +133,7 @@ impl GenerateVoteNotificationKey {
         let key = data
             .generate_vote_notification_key
             .ok_or("No key was returned")?;
-        println!("{}", serde_json::to_string_pretty(&generated(&key))?);
+        println!("{}", serde_json::to_string_pretty(&key)?);
         Ok(())
     }
 }
@@ -194,11 +146,8 @@ impl VoteNotificationKeys {
         };
         let data: get_vote_notification_keys::ResponseData =
             send(&GetVoteNotificationKeys::build_query(variables))?;
-        let keys = data
-            .vote_notification_keys
-            .ok_or("No keys were returned")?
-            .keys;
-        println!("{}", serde_json::to_string_pretty(&listed(&keys))?);
+        let keys = data.vote_notification_keys.ok_or("No keys were returned")?;
+        println!("{}", serde_json::to_string_pretty(&keys)?);
         Ok(())
     }
 }
@@ -218,56 +167,5 @@ impl VoteNotificationReconciliation {
         std::fs::write(&self.output, document)
             .map_err(|error| format!("Error writing {}: {error}", self.output.display()))?;
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const KID: &str = "2026-02";
-    const ACTIVE_FROM: &str = "2026-02-01T00:00:00Z";
-    const PEM: &str = "-----BEGIN PUBLIC KEY-----\n";
-    const SHA256: &str = "ab";
-
-    fn expected_public_key() -> Value {
-        json!({
-            "kid": KID,
-            "alg": "ES256",
-            "active_from": ACTIVE_FROM,
-            "pem": PEM,
-            "sha256": SHA256,
-        })
-    }
-
-    #[test]
-    fn a_generated_key_prints_its_settings_entry_and_its_public_key() {
-        let key = GeneratedKey {
-            kid: KID.to_string(),
-            alg: KeyAlgorithm::ES256.to_string(),
-            active_from: ACTIVE_FROM.to_string(),
-            public_key: PEM.to_string(),
-            public_key_sha256: SHA256.to_string(),
-        };
-        assert_eq!(
-            generated(&key),
-            json!({
-                "key": {"kid": KID, "alg": "ES256", "active_from": ACTIVE_FROM},
-                "public_key": expected_public_key(),
-            })
-        );
-    }
-
-    #[test]
-    fn the_keys_print_as_a_list_of_public_keys() {
-        let key = ListedKey {
-            kid: KID.to_string(),
-            alg: KeyAlgorithm::ES256.to_string(),
-            active_from: ACTIVE_FROM.to_string(),
-            public_key: PEM.to_string(),
-            public_key_sha256: SHA256.to_string(),
-        };
-        assert_eq!(listed(&[key]), json!([expected_public_key()]));
-        assert_eq!(listed(&[]), json!([]));
     }
 }

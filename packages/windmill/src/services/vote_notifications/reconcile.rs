@@ -2,31 +2,29 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The reconciliation document of an election event, built by its contract
-//! and signed with its active key. It lists the notifications the votes on
-//! record give: one per key, of the first vote that gave it, with what that
-//! vote's marker says of its delivery.
+//! The reconciliation document of an election event, signed with its active
+//! key. It lists the notifications the votes on record give, whatever became
+//! of them: one per voter who cast all their ballots, of the vote that
+//! finished them.
 //!
 //! A vote cast before the election event had vote notifications has no
 //! marker: its voter is taken to have a ballot in all the elections of their
-//! area, and its notification has no status.
+//! area.
 
 use crate::services::cast_votes::CastVoteStatus;
 use crate::services::database::get_keycloak_pool;
-use crate::services::vote_notifications::contract::{
-    contract_for, Contract, Record, Refused, Signer,
+use crate::services::vote_notifications::event::{
+    all_cast, authorized_only, elections_with_ballot, Vote, VOTE_COLUMNS, VOTE_IS_COMPLETE,
 };
-use crate::services::vote_notifications::event::{elections_with_ballot, Vote};
 use crate::services::vote_notifications::keys::KeyRing;
-use crate::services::vote_notifications::marker::{Marker, Status};
 use crate::services::vote_notifications::notify::notification_id;
 use crate::services::vote_notifications::settings;
+use crate::services::vote_notifications::webhook::{reconciliation_claims, Notification, JWT_TYPE};
 use anyhow::{anyhow, Context, Result};
+use chrono::Utc;
 use deadpool_postgres::{GenericClient, Pool};
 use sequent_core::services::keycloak::get_event_realm;
-use serde_json::Value;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use tracing::warn;
 use uuid::Uuid;
 
@@ -68,13 +66,19 @@ pub async fn reconcile_votes(
     let settings = settings::load(&transaction, tenant_id, election_event_id)
         .await?
         .ok_or_else(|| anyhow!("The election event has no vote notification settings"))?;
-    let keys: Arc<dyn Signer> =
-        Arc::new(KeyRing::load(&transaction, tenant_id, election_event_id, &settings.keys).await?);
-    let contract = contract_for(&settings);
-    let records = records(&transaction, &*contract, votes, usernames).await?;
-    contract
-        .build_reconciliation(tenant_id, election_event_id, &records, &keys)
-        .await
+    let keys = KeyRing::load(&transaction, tenant_id, election_event_id, &settings.keys).await?;
+    let notifications = notifications(&transaction, votes, usernames).await?;
+    let claims = reconciliation_claims(
+        tenant_id,
+        election_event_id,
+        &notifications,
+        &settings.webhook,
+        &Uuid::new_v4(),
+        Utc::now(),
+    );
+    Ok(keys
+        .jws_sign(&claims.to_string(), Some(JWT_TYPE))?
+        .into_bytes())
 }
 
 /// The election event's valid votes, oldest first.
@@ -86,35 +90,23 @@ pub async fn valid_votes(
     let status = CastVoteStatus::Valid.to_string();
     let rows = client
         .query(
-            "SELECT id, election_id, area_id, voter_id_string, created_at, annotations \
-             FROM sequent_backend.cast_vote \
-             WHERE tenant_id = $1 AND election_event_id = $2 AND status = $3 \
-               AND election_id IS NOT NULL AND area_id IS NOT NULL \
-               AND voter_id_string IS NOT NULL AND created_at IS NOT NULL \
-             ORDER BY created_at, id",
+            &format!(
+                "SELECT {VOTE_COLUMNS} FROM sequent_backend.cast_vote \
+                 WHERE tenant_id = $1 AND election_event_id = $2 AND status = $3 \
+                   AND {VOTE_IS_COMPLETE} \
+                 ORDER BY created_at, id"
+            ),
             &[tenant_id, election_event_id, &status],
         )
         .await
         .context("Error reading the election event's votes")?;
     rows.iter()
-        .map(|row| {
-            Ok(Vote {
-                id: row.try_get(0)?,
-                tenant_id: *tenant_id,
-                election_event_id: *election_event_id,
-                election_id: row.try_get(1)?,
-                area_id: row.try_get(2)?,
-                voter_id: row.try_get(3)?,
-                status: status.clone(),
-                created_at: row.try_get(4)?,
-                notification: Marker::of(row.try_get::<_, Option<Value>>(5)?.as_ref()),
-            })
-        })
+        .map(|row| Vote::from_row(row, tenant_id, election_event_id))
         .collect()
 }
 
 /// The usernames of the realm's users with these IDs.
-pub(crate) async fn usernames(
+async fn usernames(
     keycloak: &impl GenericClient,
     realm: &str,
     voter_ids: &[String],
@@ -140,19 +132,19 @@ pub(crate) async fn usernames(
     Ok(usernames)
 }
 
-/// Replays the votes in order, asking the contract for the key of each as
-/// the voter's votes up to it leave them, and keeps the first vote of each
-/// key: the one that sent the notification.
-pub(crate) async fn records(
+/// Replays the votes in order and keeps, of each voter, the vote that
+/// finished them: the one that sent the notification. A voter the receiver
+/// could not be told about (no username) is left out, as the task leaves
+/// them.
+pub(crate) async fn notifications(
     client: &impl GenericClient,
-    contract: &dyn Contract,
     votes: Vec<Vote>,
     usernames: &HashMap<String, String>,
-) -> Result<Vec<Record>> {
+) -> Result<Vec<Notification>> {
     let mut with_ballot: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
     let mut voted: HashMap<String, HashSet<Uuid>> = HashMap::new();
     let mut seen: HashSet<String> = HashSet::new();
-    let mut records = Vec::new();
+    let mut notifications = Vec::new();
     for vote in votes {
         if !with_ballot.contains_key(&vote.area_id) {
             let elections = elections_with_ballot(
@@ -164,50 +156,31 @@ pub(crate) async fn records(
             .await?;
             with_ballot.insert(vote.area_id, elections);
         }
-        let mut required = with_ballot.get(&vote.area_id).cloned().unwrap_or_default();
-        let authorized = vote
-            .notification
-            .as_ref()
-            .and_then(|marker| marker.authorized_election_ids.as_ref());
-        if let Some(authorized) = authorized {
-            // Compared as IDs, as the task does.
-            let authorized: Vec<Uuid> = authorized
-                .iter()
-                .filter_map(|id| Uuid::parse_str(id).ok())
-                .collect();
-            required.retain(|election| authorized.contains(election));
-        }
+        let required = authorized_only(
+            with_ballot.get(&vote.area_id).cloned().unwrap_or_default(),
+            vote.notification
+                .as_ref()
+                .and_then(|marker| marker.authorized_election_ids.as_deref()),
+        );
         let voted = voted.entry(vote.voter_id.clone()).or_default();
         voted.insert(vote.election_id);
-        let all_ballots_cast =
-            !required.is_empty() && required.iter().all(|election| voted.contains(election));
-        let event = vote.event(usernames.get(&vote.voter_id).cloned(), all_ballots_cast);
-        let key = match contract.notification_key(&event).await {
-            Ok(Some(key)) => key,
-            Ok(None) => continue,
-            Err(err) if err.is::<Refused>() => {
-                warn!(cast_vote_id = %vote.id, error = %format!("{err:#}"),
-                    "The contract refused a vote; it is left out of the reconciliation");
-                continue;
-            }
-            Err(err) => return Err(err),
-        };
-        if !seen.insert(key.clone()) {
+        if !all_cast(&required, voted) || seen.contains(&vote.voter_id) {
             continue;
         }
-        let status = vote.notification.as_ref().map(|marker| marker.status);
-        let delivered_at = vote
-            .notification
-            .as_ref()
-            .filter(|marker| marker.status == Status::Delivered)
-            .and_then(|marker| marker.updated_at);
-        records.push(Record {
-            notification_id: notification_id(&vote.election_event_id, contract.name(), &key),
-            key,
-            event,
-            status,
-            delivered_at,
+        let Some(username) = usernames
+            .get(&vote.voter_id)
+            .filter(|name| !name.is_empty())
+        else {
+            warn!(cast_vote_id = %vote.id,
+                "The voter has no username; the vote is left out of the reconciliation");
+            continue;
+        };
+        seen.insert(vote.voter_id.clone());
+        notifications.push(Notification {
+            id: notification_id(&vote.election_event_id, &vote.voter_id),
+            username: username.clone(),
+            voted_at: vote.created_at,
         });
     }
-    Ok(records)
+    Ok(notifications)
 }

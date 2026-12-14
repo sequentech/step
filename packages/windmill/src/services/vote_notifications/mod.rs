@@ -8,19 +8,18 @@
 //! An election event enables them with the `vote_notification` annotation
 //! ([`settings`]). A vote of such an election event is stored with a pending
 //! [`marker`] in its own annotations, and sends the `notify_vote_cast` task
-//! once it is committed. The task builds the vote's [`event`] from the
-//! committed votes, asks the [`contract`] whether it is notified of, and
-//! [`notify`] sends the request, signed with the election event's [`keys`],
-//! and writes the outcome in the marker. The contract is the [`webhook`]: a
-//! signed JWT posted to the endpoint the settings name.
+//! once it is committed. The task reads from the committed votes whether the
+//! voter has cast all their ballots ([`event`]), and [`notify`] then sends
+//! the [`webhook`] request, a JWT signed with the election event's [`keys`],
+//! to the endpoint the settings name, and writes the outcome in the marker.
 //!
 //! No table is added: the marker is the notification's state. A vote whose
 //! task could not be sent or was lost keeps a pending marker, and the
 //! `review_vote_notifications` task sends it again. The [`reconcile`]
-//! document, built from the votes, lists every notification with its status.
+//! document, built from the votes, lists every voter who cast all their
+//! ballots.
 
 pub mod backoff;
-pub mod contract;
 pub mod event;
 pub mod keys;
 pub mod marker;

@@ -6,27 +6,24 @@
 //! vote's [`marker`](crate::services::vote_notifications::marker).
 
 use crate::services::vote_notifications::backoff::{retry_delay, MAX_DELAY};
-use crate::services::vote_notifications::contract::{
-    contract_for, Contract, Outcome, Refused, Request, Response, Signer,
-};
-use crate::services::vote_notifications::event::{
-    all_ballots_cast, load_vote, required_elections, Vote, VoterEvent,
-};
+use crate::services::vote_notifications::event::{all_ballots_cast, load_vote, required_elections};
 use crate::services::vote_notifications::keys::KeyRing;
 use crate::services::vote_notifications::marker::{self, Marker, Status};
-use crate::services::vote_notifications::settings::{self, Settings, DEFAULT_RETRY_WINDOW_SECS};
-use anyhow::{anyhow, Context, Result};
+use crate::services::vote_notifications::settings::{self, DEFAULT_RETRY_WINDOW_SECS};
+use crate::services::vote_notifications::webhook::{
+    classify, notification_claims, Notification, Outcome, Response, JWS_CONTENT_TYPE, JWT_TYPE,
+    NAME, REQUEST_TIMEOUT,
+};
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use deadpool_postgres::{GenericClient, Pool};
+use deadpool_postgres::Pool;
+use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
 use sha2::{Digest, Sha256};
-use std::sync::Arc;
 use std::time::Duration;
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
-/// Longest a request may wait for its response, whatever the contract asks.
-pub const MAX_REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
-/// The part of a response body the contract gets.
+/// The part of a response body that is read.
 pub const RESPONSE_BODY_LIMIT: usize = 64 * 1024;
 
 /// The HTTP client notifications are sent with. Redirects are not followed:
@@ -38,16 +35,16 @@ pub fn http_client() -> Result<reqwest::Client> {
         .context("Error creating the HTTP client")
 }
 
-/// The ID of the notification a contract's key names in an election event.
-/// It is made of them, so every attempt, a vote sent twice and the
-/// reconciliation all give the same notification the same ID.
-pub fn notification_id(election_event_id: &Uuid, contract: &str, key: &str) -> Uuid {
+/// The ID of a voter's notification in an election event. It is made of
+/// them, so every attempt, a vote sent twice and the reconciliation all give
+/// the same notification the same ID.
+pub fn notification_id(election_event_id: &Uuid, voter_id: &str) -> Uuid {
     let mut hash = Sha256::new();
     hash.update(b"vote-notification\0");
     hash.update(election_event_id.as_bytes());
-    hash.update(contract.as_bytes());
+    hash.update(NAME.as_bytes());
     hash.update(b"\0");
-    hash.update(key.as_bytes());
+    hash.update(voter_id.as_bytes());
     let mut bytes = [0u8; 16];
     bytes.copy_from_slice(&hash.finalize()[..16]);
     uuid::Builder::from_custom_bytes(bytes).into_uuid()
@@ -93,39 +90,28 @@ struct Detail {
     /// until the settings are read too.
     window_ends: Option<DateTime<Utc>>,
     notification_id: Option<Uuid>,
-    contract: Option<String>,
     http_status: Option<u16>,
     code: Option<String>,
     error: Option<String>,
 }
 
-/// What a notification is sent with.
-struct Bound {
-    settings: Settings,
-    contract: Arc<dyn Contract>,
-    keys: Arc<dyn Signer>,
-}
-
-/// Notifies of the vote if its contract asks for it: builds the voter event
-/// from the committed votes, asks the contract, and sends the request once.
-/// The outcome is written in the vote's marker. A vote that is not valid
-/// yet, settings or a contract that cannot be read and an answer that asks
-/// for it give [`Notified::Retry`] until the retry window, counted from the
-/// vote, ends.
+/// Notifies of the vote if it is the one that finishes its voter: reads from
+/// the committed votes whether the voter has cast all their ballots, and
+/// sends the request once. The outcome is written in the vote's marker. A
+/// vote that is not valid yet, settings or keys that cannot be read and an
+/// answer that asks for it give [`Notified::Retry`] until the retry window,
+/// counted from the vote, ends.
 pub async fn notify_vote_cast(pool: &Pool, http: &reqwest::Client, cast: &VoteCast) -> Notified {
     let attempt = cast.attempts.saturating_add(1);
     let mut detail = Detail::default();
     let outcome = match attempt_once(pool, http, cast, attempt, &mut detail).await {
         Ok(outcome) => outcome,
-        // The database, the settings, the key or the contract: they may come
-        // back.
+        // The database, the settings or the key: they may come back.
         Err(err) => {
             detail.error = Some(format!("{err:#}"));
             match (&detail.marker, detail.window_ends) {
-                (Some(_), Some(window_ends)) if Utc::now() + MAX_DELAY >= window_ends => {
-                    Notified::Expired
-                }
-                (Some(_), _) => Notified::Retry(MAX_DELAY),
+                (Some(_), Some(window_ends)) => retry_until(window_ends, MAX_DELAY),
+                (Some(_), None) => Notified::Retry(MAX_DELAY),
                 (None, _) => Notified::Unknown,
             }
         }
@@ -158,7 +144,6 @@ pub async fn notify_vote_cast(pool: &Pool, http: &reqwest::Client, cast: &VoteCa
                 cast_vote_id = %cast.cast_vote_id,
                 election_event_id = %cast.election_event_id,
                 notification_id = notification,
-                contract = detail.contract,
                 attempt,
                 http_status = detail.http_status,
                 code = detail.code,
@@ -218,7 +203,7 @@ async fn attempt_once(
     detail: &mut Detail,
 ) -> Result<Notified> {
     // The connection goes back before the request is sent.
-    let (bound, vote, event, key) = {
+    let (settings, keys, notification, window_ends) = {
         let mut client = pool.get().await.context("Error getting DB pool")?;
         let transaction = client.transaction().await?;
         let Some(vote) = load_vote(
@@ -249,192 +234,114 @@ async fn attempt_once(
         };
         let window_ends = vote.created_at + settings.retry_window();
         detail.window_ends = Some(window_ends);
-        let expired = Utc::now() >= window_ends;
         if vote.is_in_progress() {
             // Its confirmation is still to come.
-            return Ok(if expired {
-                Notified::Expired
-            } else {
-                Notified::Retry(backoff(attempt, None))
-            });
+            return Ok(retry_until(window_ends, backoff(attempt, None)));
         }
         if !vote.is_valid() {
             return Ok(Notified::Nothing("vote_not_valid"));
         }
-        let contract = contract_for(&settings);
-        detail.contract = Some(contract.name().to_string());
         let authorized = marker.authorized_election_ids.as_deref();
         let required = required_elections(&transaction, &vote, authorized).await?;
-        let event = vote.event(
-            cast.username.clone(),
-            all_ballots_cast(&transaction, &vote, &required, false).await?,
-        );
-        let key = match contract.notification_key(&event).await {
-            Ok(Some(key)) => key,
-            Ok(None) => return Ok(Notified::Nothing("no_notification")),
-            Err(err) if err.is::<Refused>() => {
-                detail.error = Some(format!("{err:#}"));
-                return Ok(Notified::Nothing("refused"));
-            }
-            Err(err) => return Err(err),
+        if !all_ballots_cast(&transaction, &vote, &required, false).await? {
+            return Ok(Notified::Nothing("no_notification"));
+        }
+        // The receiver knows the voter by their username, so a voter
+        // without one cannot be notified of.
+        let Some(username) = cast.username.clone().filter(|name| !name.is_empty()) else {
+            detail.error = Some("The voter has no username".to_string());
+            return Ok(Notified::Nothing("refused"));
         };
-        detail.notification_id = Some(notification_id(
-            &cast.election_event_id,
-            contract.name(),
-            &key,
-        ));
-        if already_due(&transaction, &*contract, &vote, &event, &required, &key).await? {
+        let id = notification_id(&cast.election_event_id, &vote.voter_id);
+        detail.notification_id = Some(id);
+        // The voter had finished before this vote: an earlier vote sent the
+        // notification, and a voter who votes again is not notified of again.
+        if all_ballots_cast(&transaction, &vote, &required, true).await? {
             return Ok(Notified::Nothing("duplicate"));
         }
-        if expired {
+        if Utc::now() >= window_ends {
             return Ok(Notified::Expired);
         }
-        let keys: Arc<dyn Signer> = Arc::new(
-            KeyRing::load(
-                &transaction,
-                &cast.tenant_id,
-                &cast.election_event_id,
-                &settings.keys,
-            )
-            .await?,
-        );
-        (
-            Bound {
-                settings,
-                contract,
-                keys,
-            },
-            vote,
-            event,
-            key,
+        let keys = KeyRing::load(
+            &transaction,
+            &cast.tenant_id,
+            &cast.election_event_id,
+            &settings.keys,
         )
+        .await?;
+        let notification = Notification {
+            id,
+            username,
+            voted_at: vote.created_at,
+        };
+        (settings, keys, notification, window_ends)
     };
-    let id = notification_id(&cast.election_event_id, bound.contract.name(), &key);
-    let window_ends = vote.created_at + bound.settings.retry_window();
-    // A retry that would come after the window is not made.
-    let retry = |delay: Duration| {
-        if Utc::now() + delay >= window_ends {
-            Notified::Expired
-        } else {
-            Notified::Retry(delay)
-        }
-    };
-    let request = match bound.contract.build_request(&id, &event, &bound.keys).await {
-        Ok(request) => request,
+    // Signed again for every attempt.
+    let claims = notification_claims(
+        &cast.tenant_id,
+        &cast.election_event_id,
+        &notification,
+        &settings.webhook,
+        Utc::now(),
+    );
+    let jws = match keys.jws_sign(&claims.to_string(), Some(JWT_TYPE)) {
+        Ok(jws) => jws,
         Err(err) => {
             detail.error = Some(format!("build_error: {err:#}"));
-            return Ok(retry(backoff(attempt, None)));
+            return Ok(retry_until(window_ends, backoff(attempt, None)));
         }
     };
-    let response = match send(http, request).await {
+    let response = match send(http, &settings.webhook.endpoint, jws).await {
         Ok(response) => response,
         Err(err) => {
             detail.error = Some(format!("network_error: {err:#}"));
-            return Ok(retry(backoff(attempt, None)));
+            return Ok(retry_until(window_ends, backoff(attempt, None)));
         }
     };
     detail.http_status = Some(response.status);
-    Ok(match bound.contract.classify_response(&response).await {
-        Ok(Outcome::Delivered(code)) => {
+    Ok(match classify(&response, &settings.webhook) {
+        Outcome::Delivered(code) => {
             detail.code = code;
             Notified::Delivered
         }
-        Ok(Outcome::Failed(code)) => {
+        Outcome::Failed(code) => {
             detail.code = code;
             Notified::Failed
         }
-        Ok(Outcome::Retry(requested)) => retry(backoff(attempt, requested)),
-        Err(err) => {
-            detail.error = Some(format!("classify_error: {err:#}"));
-            retry(backoff(attempt, None))
-        }
+        Outcome::Retry(requested) => retry_until(window_ends, backoff(attempt, requested)),
     })
 }
 
-/// Whether the notification was already due before the vote: the voter's
-/// vote before this one gave the contract the same key, so that vote sent
-/// it. A voter who votes again after finishing is not notified of again.
-async fn already_due(
-    client: &impl GenericClient,
-    contract: &dyn Contract,
-    vote: &Vote,
-    event: &VoterEvent,
-    required: &[Uuid],
-    key: &str,
-) -> Result<bool> {
-    let Some(previous) = previous_vote(client, vote).await? else {
-        return Ok(false);
-    };
-    // As the previous vote left the voter, before this one.
-    let before = previous.event(
-        event.username.clone(),
-        all_ballots_cast(client, vote, required, true).await?,
-    );
-    match contract.notification_key(&before).await {
-        Ok(earlier) => Ok(earlier.as_deref() == Some(key)),
-        Err(err) if err.is::<Refused>() => Ok(false),
-        Err(err) => Err(err),
+/// A retry after `delay`, unless it would come after the retry window.
+fn retry_until(window_ends: DateTime<Utc>, delay: Duration) -> Notified {
+    if Utc::now() + delay >= window_ends {
+        Notified::Expired
+    } else {
+        Notified::Retry(delay)
     }
-}
-
-/// The voter's last valid vote before `vote` in the election event.
-async fn previous_vote(client: &impl GenericClient, vote: &Vote) -> Result<Option<Vote>> {
-    let row = client
-        .query_opt(
-            "SELECT id, election_id, area_id, created_at \
-             FROM sequent_backend.cast_vote AS vote \
-             WHERE vote.tenant_id = $1 AND vote.election_event_id = $2 \
-               AND vote.voter_id_string = $3 AND vote.status = $4 \
-               AND vote.election_id IS NOT NULL AND vote.area_id IS NOT NULL \
-               AND (vote.created_at, vote.id) < ($5::timestamptz, $6::uuid) \
-             ORDER BY vote.created_at DESC, vote.id DESC LIMIT 1",
-            &[
-                &vote.tenant_id,
-                &vote.election_event_id,
-                &vote.voter_id,
-                &vote.status,
-                &vote.created_at,
-                &vote.id,
-            ],
-        )
-        .await
-        .context("Error reading the voter's previous vote")?;
-    row.map(|row| {
-        Ok(Vote {
-            id: row.try_get(0)?,
-            election_id: row.try_get(1)?,
-            area_id: row.try_get(2)?,
-            created_at: row.try_get(3)?,
-            notification: None,
-            ..vote.clone()
-        })
-    })
-    .transpose()
 }
 
 fn backoff(attempt: u32, requested: Option<Duration>) -> Duration {
     retry_delay(attempt, requested, rand::random::<f64>())
 }
 
-async fn send(http: &reqwest::Client, request: Request) -> Result<Response> {
-    let method = reqwest::Method::from_bytes(request.method.as_bytes())
-        .map_err(|_| anyhow!("The contract asked for an invalid HTTP method"))?;
-    let mut builder = http
-        .request(method, &request.url)
-        .timeout(request.timeout.min(MAX_REQUEST_TIMEOUT))
-        .body(request.body);
-    for (name, value) in &request.headers {
-        builder = builder.header(name, value);
-    }
+async fn send(http: &reqwest::Client, endpoint: &str, jws: String) -> Result<Response> {
     // The URL is the election event's own configuration and may carry a
     // secret path, so errors are reported without it.
-    let mut response = builder.send().await.map_err(|err| err.without_url())?;
+    let mut response = http
+        .post(endpoint)
+        .timeout(REQUEST_TIMEOUT)
+        .header(CONTENT_TYPE, JWS_CONTENT_TYPE)
+        .body(jws)
+        .send()
+        .await
+        .map_err(|err| err.without_url())?;
     let status = response.status().as_u16();
-    let headers = response
+    let retry_after = response
         .headers()
-        .iter()
-        .filter_map(|(name, value)| Some((name.to_string(), value.to_str().ok()?.to_string())))
-        .collect();
+        .get(RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .map(str::to_string);
     let mut body = Vec::new();
     while body.len() < RESPONSE_BODY_LIMIT {
         match response.chunk().await.map_err(|err| err.without_url())? {
@@ -445,7 +352,7 @@ async fn send(http: &reqwest::Client, request: Request) -> Result<Response> {
     body.truncate(RESPONSE_BODY_LIMIT);
     Ok(Response {
         status,
-        headers,
+        retry_after,
         body,
     })
 }
