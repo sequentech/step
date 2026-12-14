@@ -172,7 +172,7 @@ fn manifest(out: &Path, completed: usize, state: &str) -> Result<()> {
         "title":"PC-08: City council ballot, audit and confirmation (native)", "status":state, "steps":steps});
     if state == "passed" {
         data["artifacts"] =
-            json!([{"label":"Actual unmarked ballot", "path":"ballot-screen.png", "kind":"png"}]);
+            json!([{"label":"Actual unmarked ballot", "path":"pc08-native-ballot.png", "kind":"png"}]);
     }
     let mut file = tempfile::NamedTempFile::new_in(out)?;
     file.write_all(&serde_json::to_vec(&data)?)?;
@@ -268,7 +268,7 @@ pub fn run(out: &Path) -> Result<()> {
         let image = read(&path.join("ballot-screen.png"), 2 * 1024 * 1024)?;
         ensure!(png::valid_png(&image));
         driver.scratch.close()?;
-        fs::write(out.join("ballot-screen.png"), image)?;
+        fs::write(out.join("pc08-native-ballot.png"), image)?;
         manifest(out, STEPS.len(), "passed")
     })();
     if result.is_err() {

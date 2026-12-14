@@ -48,7 +48,10 @@ export async function unpack(archive, work, isBallot) {
             await writeFile(join(dir, path), await member("downloads/" + path, 2 * 1024 * 1024))
             artifacts.push({path, kind})
         }
-        if (isBallot && row.preview && row.status === "passed") await download("ballot-screen.png", "png")
+        if (row.preview && row.status === "passed") {
+            if (isBallot) await download("ballot-screen.png", "png")
+            else if (row.caseId === "pc08-native-browser") await download("pc08-native-ballot.png", "png")
+        }
         if (row.caseId === "plurality-five-ballot" && row.status === "passed") {
             for (const path of ["election-setup.json", "tally-report.html"]) {
                 if (row.downloads?.some(file => file.name === path)) await download(path)

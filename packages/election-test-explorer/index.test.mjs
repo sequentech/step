@@ -5,7 +5,7 @@ import {strict as assert} from "node:assert"
 import {execFileSync} from "node:child_process"
 import {once} from "node:events"
 import {get} from "node:http"
-import {link, mkdir, mkdtemp, readFile, rm, symlink, writeFile} from "node:fs/promises"
+import {link, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile} from "node:fs/promises"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {test} from "node:test"
@@ -394,4 +394,29 @@ test("inspect a verified import during a later failure without disclosing a down
     await assert.rejects(snapshot(dir))
     await writeFile(join(dir, "run.json"), JSON.stringify({...run, steps: [{title: "Import", status: "failed"}]}))
     assert.equal((await snapshot(dir))[0].event, undefined)
+})
+
+test("Robot and native PC-08 preserve distinct browser images in the same report", async t => {
+    const root = await fixture(t)
+    await rename(join(root, "run.json"), join(root, "ignore.json"))
+    const versions = [
+        ["robot", "pc08-voting-portal-ballot", "ballot-screen.png", ballotPng()],
+        ["native", "pc08-native-browser", "pc08-native-ballot.png", ballotPng(ballotPngChunk("IDAT", Buffer.from([2])))],
+    ]
+    for (const [folder, caseId, path, bytes] of versions) {
+        const dir = join(root, folder)
+        await mkdir(dir)
+        await writeFile(join(dir, "run.json"), JSON.stringify({
+            ...base, caseId, artifacts: [{path, kind: "png"}],
+        }))
+        await writeFile(join(dir, path), bytes)
+    }
+    const out = join(root, "combined")
+    await build(root, out)
+    const html = await readFile(join(out, "index.html"), "utf8")
+    const rows = JSON.parse(html.match(/id="data">([\s\S]*?)<\/script>/)[1])
+    for (const [, id, path, bytes] of versions) {
+        assert.equal(rows.find(row => row.caseId === id).preview.dataUrl, "data:image/png;base64," + bytes.toString("base64"))
+        assert.deepEqual(await readFile(join(out, "downloads", path)), bytes)
+    }
 })

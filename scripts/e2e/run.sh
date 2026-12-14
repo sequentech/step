@@ -11,7 +11,7 @@ keep=false down=false images=true build=true dry_only=false nightly=false build_
 save_images='' load_images='' native_case='' replay_to=''
 lanes=core,plurality,stack,browser
 filters=() includes=() paths='' seed='' chosen=()
-usage='run.sh [--suite robot|rust-plurality|rust-revote-contract] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
+usage='run.sh [--suite robot|rust-plurality|rust-revote-contract|rust-pc08-browser] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
        [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--replay-to imported|ceremony|open|cast|tally] [--skip-images]
        [--skip-build] [--build-only] [--save-images DIR] [--load-images DIR] [--dry-run-only] | --down'
 while (($#)); do
@@ -19,8 +19,8 @@ while (($#)); do
         --suite)
             case "${2:-}" in
                 robot) native=false; native_case='' ;;
-                rust-plurality|rust-revote-contract) native=true; native_case=$2 ;;
-                *) echo 'Use --suite robot, rust-plurality or rust-revote-contract' >&2; exit 2 ;;
+                rust-plurality|rust-revote-contract|rust-pc08-browser) native=true; native_case=$2 ;;
+                *) echo 'Use --suite robot, rust-plurality, rust-revote-contract or rust-pc08-browser' >&2; exit 2 ;;
             esac
             shift ;;
         --lanes) lanes=${2:?--lanes needs a list}; shift ;;
@@ -151,6 +151,9 @@ read -r background_seed seed_source < <(python3 scripts/e2e/background_seed.py $
 echo "Background seed $background_seed ($seed_source); replay commands in $STEP_E2E_OUTPUT_DIR/background-seed.json"
 marker="$STEP_E2E_OUTPUT_DIR/.robot-project"
 files=(-f .devcontainer/docker-compose.yml -f .devcontainer/docker-compose-robot.yml)
+if [[ $native_case == rust-pc08-browser ]]; then
+    STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-native-pc08.yml
+fi
 if [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then files+=(-f "$STEP_E2E_COMPOSE_OVERLAY"); fi
 # Overlay services mount the Robot libraries, so they exist before any Compose call.
 libraries=$(mktemp -d)
@@ -457,6 +460,7 @@ if $native; then
     native_args=("${STEP_ROBOT_ELECTORATE:-1000}")
     if [[ -n $replay_to ]]; then native_args+=(--replay-to "$replay_to"); fi
     if [[ $native_case == rust-revote-contract ]]; then native_args=(--revote-contract); fi
+    if [[ $native_case == rust-pc08-browser ]]; then native_args=(--pc08-browser); fi
     compose run --rm --no-deps --entrypoint /usr/bin/timeout \
         --env STEP_E2E_NATIVE_PLURALITY=true --env "STEP_E2E_BUILD_SHA=$(git rev-parse HEAD)" \
         driver --kill-after=30s 10m "/opt/step-e2e/bin/$native_driver" "${native_args[@]}"

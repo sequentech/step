@@ -68,6 +68,9 @@ const DOWNLOADS = new Map([
 
 const BALLOT_CASE = "pc08-voting-portal-ballot"
 const BALLOT_CAPTURE = "ballot-screen.png"
+const NATIVE_BALLOT_CASE = "pc08-native-browser"
+const NATIVE_BALLOT_CAPTURE = "pc08-native-ballot.png"
+const ballotImages = new Set([BALLOT_CAPTURE, NATIVE_BALLOT_CAPTURE])
 
 // The browser ingester checks the exact Robot result, screenshot bounds and PNG CRCs.
 // Also reject anything but a metadata-free PNG here, even in a local results directory.
@@ -136,7 +139,7 @@ async function readDownload(dir, name) {
         }
         requireValid(offset === size)
         const data = buffer.subarray(0, size)
-        if (name === BALLOT_CAPTURE) {
+        if (ballotImages.has(name)) {
             validateBallotCapture(data)
             return data
         }
@@ -198,10 +201,12 @@ async function readCase(dir, files) {
             row.downloads.push({label, format, name})
         }
     }
-    if (row.caseId === BALLOT_CASE && row.status === "passed"
-        && run.artifacts.some(file => file.path === BALLOT_CAPTURE && file.kind === "png")) {
-        files.set(BALLOT_CAPTURE, await readDownload(dir, BALLOT_CAPTURE))
-        row.preview = {label: "Actual browser capture", path: "./downloads/" + BALLOT_CAPTURE}
+    const capture = row.caseId === BALLOT_CASE ? BALLOT_CAPTURE :
+        row.caseId === NATIVE_BALLOT_CASE ? NATIVE_BALLOT_CAPTURE : null
+    if (capture && row.status === "passed"
+        && run.artifacts.some(file => file.path === capture && file.kind === "png")) {
+        files.set(capture, await readDownload(dir, capture))
+        row.preview = {label: "Actual browser capture", path: "./downloads/" + capture}
     }
     return row
 }
@@ -244,7 +249,7 @@ export async function build(root, out) {
     // A relative file:// image is blocked by some browsers' CSP interpretation.
     // Keep the offline preview self-contained and retain the original PNG alongside it.
     for (const row of rows) {
-        if (row.preview) row.preview.dataUrl = "data:image/png;base64," + attachments.get(BALLOT_CAPTURE).toString("base64")
+        if (row.preview) row.preview.dataUrl = "data:image/png;base64," + attachments.get(row.preview.path.slice("./downloads/".length)).toString("base64")
     }
     const report = await page(rows)
     // Never mix a failed run with a stale report from another job.
@@ -295,7 +300,7 @@ async function serveReport(readReport, port, saved = null) {
         if (req.method !== "GET") return res.writeHead(405).end()
         if (req.url === "/") return res.writeHead(200, {"Content-Type": "text/html; charset=utf-8"}).end(html)
         const requested = req.url?.startsWith("/downloads/") ? req.url.slice("/downloads/".length) : ""
-        const ballot = requested === BALLOT_CAPTURE
+        const ballot = ballotImages.has(requested)
         if (req.url !== "/runs.json" && !ballot && !DOWNLOADS.has(requested)) return res.writeHead(404).end()
         try {
             const {rows, attachments} = await readReport()

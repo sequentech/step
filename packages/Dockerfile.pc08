@@ -1,0 +1,17 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+ARG STEP_E2E_RUNTIME_IMAGE
+FROM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS node-deps
+WORKDIR /opt/step-e2e/browser
+COPY e2e/examples/step-election-plurality/pc08-package.json ./package.json
+COPY e2e/examples/step-election-plurality/pc08-package-lock.json ./package-lock.json
+RUN npm ci --ignore-scripts --no-audit --no-fund
+
+FROM mcr.microsoft.com/playwright:v1.62.1-noble@sha256:dcc5531e97840b9b5e794f2814476b21571c5124a3fca2267d73041f56e7580e AS browser
+COPY --from=node-deps /opt/step-e2e/browser/node_modules /opt/step-e2e/browser/node_modules
+
+FROM ${STEP_E2E_RUNTIME_IMAGE} AS driver
+COPY --from=node-deps /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-deps /opt/step-e2e/browser/node_modules /opt/step-e2e/browser/node_modules
+COPY e2e/examples/step-election-plurality/pc08-browser.mjs /opt/step-e2e/browser/pc08-browser.mjs

@@ -4,7 +4,7 @@
 // Only the browser interaction lives here. Rust owns the election lifecycle and proof.
 import { strict as assert } from "node:assert";
 import { readFile, writeFile } from "node:fs/promises";
-import { chromium } from "playwright";
+import { chromium } from "playwright-core";
 
 const portal = "http://localhost:3000";
 const issuer = "http://keycloak:8090";

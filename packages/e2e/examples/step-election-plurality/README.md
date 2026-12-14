@@ -35,11 +35,15 @@ fresh receipt against the one saved ballot and verifies the tally. The
 Playwright helper runs only browser interactions in a fresh Chromium context.
 Only the unmarked ballot body can be attached, after the complete case passes.
 
-Before enabling the pilot in CI, install Node at `/usr/local/bin/node` and
-`pc08-browser.mjs` at `/opt/step-e2e/browser` with its matching Playwright Node
-dependency. The private server at `ws://voting-portal:3333/` must match that
-client's major/minor version; the existing Robot server and locked portal Node
-client currently differ. Never expose the browser service on a host port.
-Retain the Robot PC-08 in CI until both implementations are compared on the
-same release and disposable infrastructure. Native currently exports only the
-unmarked ballot body, not full-page Robot screenshots.
+Run from the repository root on a disposable Docker-capable Linux host:
+
+```sh
+scripts/e2e/run.sh --suite rust-pc08-browser
+```
+
+This selects the private browser overlay: client and server use the same locked
+Playwright release, without installing the Python browser library. The browser
+runs beside the portal on the Compose network; there are no new host ports.
+Retain Robot PC-08 in CI until both implementations are compared on the same
+release and disposable infrastructure. Native exports only the unmarked ballot
+body, not full-page Robot screenshots.
