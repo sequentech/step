@@ -467,6 +467,7 @@ const tagalogTranslation: TranslationType = {
             },
             edit: {
                 general: "Pangkalahatan",
+                permissionLabel: "Label ng pahintulot",
                 dates: "Petsa",
                 customUrls: "Pasadyang Unang Bahagi ng URL",
                 votingPeriod: "Panahon ng Pagboto",
@@ -581,6 +582,19 @@ const tagalogTranslation: TranslationType = {
                 materialTitle: "Pamagat",
                 materialSubTitle: "Subtitle",
                 logoUrl: "URL ng Logo",
+                faviconUrl: "URL ng icon ng tab ng browser",
+                pageTitle: "Pamagat ng tab ng browser",
+                faviconUrlInvalid:
+                    "Gumamit ng http o https na address, o isang path sa voting portal.",
+                platformBrandingPolicy: {
+                    policyLabel: "Branding ng platform",
+                    helperText:
+                        "Para sa voting portal: ang logo at icon ng tab ng platform kapag walang itinakda ang event, ang footer na “powered by” at ang label ng bersyon. Makikita ang mga pagbabago sa voting portal sa susunod na publikasyon.",
+                    options: {
+                        show: "Ipakita",
+                        hide: "Itago",
+                    },
+                },
                 userVerification:
                     "Puede kang mag-introdusir nin sarong pasadyang plantilya na gagamiton tanganing mano-manong ma-verify an mga botante",
                 redirectFinishUrl: "Redirect Finish URL",
@@ -2651,6 +2665,14 @@ const tagalogTranslation: TranslationType = {
                     "Ang kabuuang bilang ng mga di-balidong boto ({{totalInvalid}}) ay dapat katumbas ng implicit na di-balidong boto ({{implicitInvalid}}) kasama ang explicit na di-balidong boto ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Ang kabuuang bilang ng boto ({{totalVotes}}) ay dapat katumbas ng kabuuang balidong boto ({{totalValidVotes}}) kasama ang kabuuang di-balidong boto ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "Ang bilang na ito ({{count}}) ay mas malaki kaysa kayang hawakan ng tally ({{limit}})",
+                candidateVotesOutOfRange:
+                    "Ang kabuuan ng boto ng mga kandidato ay {{count}}, higit sa kayang hawakan ng tally ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Ang implicit at explicit na di-balidong boto ay umaabot sa {{count}}, higit sa kayang hawakan ng tally ({{limit}})",
+                totalVotesOutOfRange:
+                    "Ang kabuuang balidong boto kasama ang kabuuang di-balidong boto ay umaabot sa {{count}}, higit sa kayang hawakan ng tally ({{limit}})",
                 unknownCountingAlgorithm:
                     "Hindi nakikilala ang counting algorithm ng paligsahang ito ({{countingAlgorithm}}), kaya hindi matukoy ang pinapayagang bilang ng mga boto ng kandidato. Suriin ang konpigurasyon ng paligsahan.",
                 blankBallotsInconsistent:

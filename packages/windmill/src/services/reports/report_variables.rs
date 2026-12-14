@@ -447,7 +447,7 @@ pub async fn process_elections(
             .or_insert_with(HashSet::new)
             .insert(election_general_data.post.clone());
 
-        let election_dates = get_election_dates(&election, scheduled_events.clone())
+        let election_dates = get_election_dates(&election, &scheduled_events)
             .map_err(|e| anyhow::anyhow!("Error getting election dates {e}"))?;
 
         let default_language = election.get_default_language();
