@@ -539,10 +539,18 @@ impl Driver {
     }
 }
 
-fn manifest(step: usize, state: &str, failure: Option<&Failure>) -> Result<()> {
+fn manifest(step: usize, state: &str, size: usize, failure: Option<&Failure>) -> Result<()> {
     let sha = env::var("STEP_E2E_BUILD_SHA").unwrap_or_default();
     let mut child = Command::new(CHECKPOINT)
-        .args(["manifest", OUT, state, &step.to_string(), &sha, "--native"])
+        .args([
+            "manifest",
+            OUT,
+            state,
+            &step.to_string(),
+            &sha,
+            "--native",
+            &size.to_string(),
+        ])
         .stdin(if failure.is_some() {
             Stdio::piped()
         } else {
@@ -576,12 +584,13 @@ fn run(size: usize, step: &mut usize, replay: Option<usize>) -> Result<()> {
     let mut advance = |index| {
         *step = index;
         let stop = replay == Some(index);
-        manifest(index, if stop { "skipped" } else { "running" }, None)?;
+        manifest(index, if stop { "skipped" } else { "running" }, size, None)?;
         Ok::<bool, anyhow::Error>(stop)
     };
     advance(0)?;
     let mut driver = Driver::new(size)?;
     driver.import(&fixture::document(&driver.tag)?)?;
+    setup::verify_persisted(&driver)?;
     if advance(1)? {
         return Ok(());
     }
@@ -626,7 +635,7 @@ fn run(size: usize, step: &mut usize, replay: Option<usize>) -> Result<()> {
         .scratch
         .close()
         .map_err(|_| Failure::new(Check::TallyReport, Observed::ReportScratchCleanupFailed))?;
-    manifest(9, "passed", None)
+    manifest(9, "passed", size, None)
 }
 
 fn main() -> Result<()> {
@@ -664,7 +673,7 @@ fn main() -> Result<()> {
     if let Err(error) = run(size, &mut step, replay) {
         let failure = safe_failure(&error, Check::Stage);
         // Do not publish arbitrary errors, URLs, or product values.
-        if manifest(step, "failed", Some(&failure)).is_err() {
+        if manifest(step, "failed", size, Some(&failure)).is_err() {
             eprintln!("Could not update the Explorer manifest");
         }
         bail!("Native step {}: {failure}", step + 1);

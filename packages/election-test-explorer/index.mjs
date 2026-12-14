@@ -176,6 +176,14 @@ async function readCase(dir, files) {
         durationMs: duration(run.durationMs),
         steps,
     }
+    if (steps[0]?.replay === "imported" && run.verifiedElectorate !== undefined) {
+        const count = run.verifiedElectorate
+        requireValid(Number.isSafeInteger(count) && count >= 5 && count <= 1000)
+        // The driver checks the imported district, rules, candidates and census
+        // before the milestone. Never include the raw tenant or census fields.
+        row.verifiedElectorate = count
+        row.event = {...eventOverview(template), event: "Council election", eligible: count}
+    }
     const replay = row.status === "skipped" && steps[7]?.replay === "tally"
     if ((replay || row.status === "passed") && run.artifacts.some(file => file.path === "tally-summary.json")) {
         row.tally = tallySummary(await readJson(dir, "tally-summary.json"))
@@ -261,6 +269,15 @@ export async function serveActions(id, port = 4178) {
     return serveReport(() => report, port, report.rows)
 }
 
+export function viewerUrl(port) {
+    const name = process.env.CODESPACE_NAME || ""
+    const domain = process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN || "app.github.dev"
+    if (/^[a-z0-9][a-z0-9-]*$/i.test(name) && /^[a-z0-9.-]+$/i.test(domain)) {
+        return "https://" + name + "-" + port + "." + domain
+    }
+    return "http://127.0.0.1:" + port
+}
+
 async function serveReport(readReport, port, saved = null) {
     const html = await page(saved)
     const server = createServer(async (req, res) => {
@@ -304,7 +321,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(await realpath(process.
         await build(await realpath(input), out)
     } else if (["serve", "actions"].includes(cmd) && input) {
         const server = cmd === "actions" ? await serveActions(input) : await serve(await realpath(input))
-        server.once("listening", () => console.log("Election Test Explorer: http://127.0.0.1:4178"))
+        server.once("listening", () => console.log("Election Test Explorer: " + viewerUrl(server.address().port)))
     } else {
         throw new Error("Usage: node index.mjs serve RUN_DIR | actions RUN_ID | export RUN_DIR NEW_REPORT_DIR")
     }

@@ -11,7 +11,7 @@ import {join} from "node:path"
 import {test} from "node:test"
 import {fileURLToPath} from "node:url"
 import {Script} from "node:vm"
-import {build, serve, snapshot} from "./index.mjs"
+import {build, serve, snapshot, viewerUrl} from "./index.mjs"
 
 const cli = fileURLToPath(new URL("index.mjs", import.meta.url))
 const base = {
@@ -233,6 +233,7 @@ test("a Codespaces-style forwarded host can read the viewer on the private liste
     t.after(() => server.close())
     if (!server.listening) await once(server, "listening")
     const port = server.address().port
+    assert.equal(viewerUrl(port), "https://council-test-" + port + ".app.github.dev")
     const read = host => new Promise((resolve, reject) => {
         get({hostname: "127.0.0.1", port, headers: {host}}, response => {
             response.resume()
@@ -376,4 +377,21 @@ test("replay commands are limited to completed council milestones; partial repla
     assert.equal(failed.tally, undefined)
     await writeFile(path, JSON.stringify({...base, caseId: "unrelated", status: "failed", steps}))
     assert.equal((await snapshot(dir))[0].steps[1].replay, undefined)
+})
+
+test("inspect a verified import during a later failure without disclosing a download or raw fields", async t => {
+    const dir = await fixture(t)
+    const run = {...base, status: "failed", verifiedElectorate: 700, event: {name: "not published"},
+        steps: [{title: "Import", status: "passed", replay: "imported"}, {title: "Key ceremony", status: "failed"}]}
+    await writeFile(join(dir, "run.json"), JSON.stringify(run))
+    const [row] = await snapshot(dir)
+    assert.equal(row.event.eligible, 700)
+    assert.equal(row.event.event, "Council election")
+    assert.equal(row.event.max, 2)
+    assert.equal(row.downloads, undefined)
+    assert.equal(row.tally, undefined)
+    await writeFile(join(dir, "run.json"), JSON.stringify({...run, verifiedElectorate: "unsafe"}))
+    await assert.rejects(snapshot(dir))
+    await writeFile(join(dir, "run.json"), JSON.stringify({...run, steps: [{title: "Import", status: "failed"}]}))
+    assert.equal((await snapshot(dir))[0].event, undefined)
 })

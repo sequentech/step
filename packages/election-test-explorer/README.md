@@ -33,7 +33,10 @@ node packages/election-test-explorer/index.mjs serve RUN_DIR
 ```
 
 Open the **private** port 4178 from Codespaces' Ports tab, or
-<http://127.0.0.1:4178> locally. The viewer waits for the first step during
+<http://127.0.0.1:4178> locally. The launcher prints the forwarded URL in a
+Codespace. Selecting a scenario adds
+`#case=…` to the URL, so the same private viewer can reopen it directly.
+The viewer waits for the first step during
 setup and refreshes automatically. It shows a timeline, not a live browser
 stream. Stop the viewer with Ctrl+C. If setup fails before the first snapshot,
 check the runner rather than treating an empty screen as a passing test.

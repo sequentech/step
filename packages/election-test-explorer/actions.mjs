@@ -56,7 +56,7 @@ export async function unpack(archive, work, isBallot) {
         }
         const {caseId, title, status, steps, sha, durationMs} = row
         await writeFile(join(dir, "run.json"), JSON.stringify({
-            schemaVersion: 1, caseId, title, status, steps, buildSha: sha, durationMs, artifacts,
+            schemaVersion: 1, caseId, title, status, steps, buildSha: sha, durationMs, artifacts, verifiedElectorate: row.verifiedElectorate,
         }))
     }
 }

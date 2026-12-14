@@ -17,7 +17,10 @@ fn verify_links(rows: &Value, election: &str, contest: &str) -> Result<()> {
     let link = one(&rows["links"])?;
     ensure!(area["name"] == "Council district" && text(&area["id"])? == text(&link["area_id"])?);
     ensure!(link["contest_id"] == contest && one(&rows["contests"])?["election_id"] == election);
-    ensure!(one(&rows["elections"])?["num_allowed_revotes"] == 1);
+    let title = |row: &Value| row["presentation"]["i18n"]["en"]["name"].clone();
+    ensure!(title(one(&rows["contests"])?) == "Council seats");
+    let election = one(&rows["elections"])?;
+    ensure!(election["num_allowed_revotes"] == 1 && title(election) == "City council");
     let roster = array(&rows["candidates"])?;
     ensure!(
         roster.len() == fixture::CANDIDATES.len()
@@ -39,19 +42,24 @@ pub fn verify_and_stage(original: &Driver) -> Result<()> {
             && demo.election != original.election
             && demo.contest != original.contest
     );
-    let rows = phase(demo.query(None, "query ($event: uuid!) {
-      areas: sequent_backend_area(where:{election_event_id:{_eq:$event}}){id name}
-      links: sequent_backend_area_contest(where:{election_event_id:{_eq:$event}}){area_id contest_id}
-      contests: sequent_backend_contest(where:{election_event_id:{_eq:$event}}){election_id}
-      elections: sequent_backend_election(where:{election_event_id:{_eq:$event}}){num_allowed_revotes}
-      candidates: sequent_backend_candidate(where:{election_event_id:{_eq:$event}}){contest_id}
-    }",json!({"event":demo.event})), Check::SetupLinks)?;
-    verify_links(&rows, &demo.election, &demo.contest)
-        .map_err(|_| Failure::new(Check::SetupLinks, Observed::InvalidResponse))?;
+    verify_persisted(&demo)?;
     demo.scratch.close()?;
     let mut staged = tempfile::NamedTempFile::new_in(OUT)?;
     staged.write_all(bytes.as_bytes())?;
     staged.persist_noclobber(Path::new(OUT).join("election-setup.json"))?;
+    Ok(())
+}
+
+pub fn verify_persisted(demo: &Driver) -> Result<()> {
+    let rows = phase(demo.query(None, "query ($event: uuid!) {
+      areas: sequent_backend_area(where:{election_event_id:{_eq:$event}}){id name}
+      links: sequent_backend_area_contest(where:{election_event_id:{_eq:$event}}){area_id contest_id}
+      contests: sequent_backend_contest(where:{election_event_id:{_eq:$event}}){election_id presentation}
+      elections: sequent_backend_election(where:{election_event_id:{_eq:$event}}){num_allowed_revotes presentation}
+      candidates: sequent_backend_candidate(where:{election_event_id:{_eq:$event}}){contest_id}
+    }",json!({"event":demo.event})), Check::SetupLinks)?;
+    verify_links(&rows, &demo.election, &demo.contest)
+        .map_err(|_| Failure::new(Check::SetupLinks, Observed::InvalidResponse))?;
     Ok(())
 }
 

@@ -129,9 +129,21 @@ fn manifest(args: &[std::ffi::OsString]) -> Result<(), Box<dyn std::error::Error
                 .into(),
         );
     };
+    let mut eligible = None;
     let native = match mode {
         [] => false,
         [arg] if arg == "--native" => true,
+        [arg, census] if arg == "--native" => {
+            let count = census
+                .to_str()
+                .ok_or("Invalid electorate")?
+                .parse::<usize>()?;
+            if !(5..=1000).contains(&count) {
+                return Err("Invalid electorate".into());
+            }
+            eligible = Some(count);
+            true
+        }
         _ => return Err("Invalid manifest mode".into()),
     };
     let mut titles = STEPS.to_vec();
@@ -217,6 +229,9 @@ fn manifest(args: &[std::ffi::OsString]) -> Result<(), Box<dyn std::error::Error
         "schemaVersion":1, "caseId":"plurality-five-ballot", "title":"Five ballots elect two council members",
         "status":state, "steps":steps, "artifacts":artifacts
     });
+    if let Some(count) = eligible.filter(|_| step > 0) {
+        manifest["verifiedElectorate"] = serde_json::json!(count);
+    }
     if let Some(sha) = sha {
         manifest["buildSha"] = serde_json::json!(sha);
     }
@@ -284,6 +299,7 @@ mod tests {
             ];
             if native {
                 args.push("--native".into());
+                args.push("500".into());
             }
             manifest(&args)
         };
@@ -300,6 +316,7 @@ mod tests {
         };
         let row = read();
         assert_eq!(row["status"], "skipped");
+        assert_eq!(row["verifiedElectorate"], 500);
         assert_eq!(row["steps"][2]["replay"], "open");
         assert_eq!(row["steps"][2]["status"], "passed");
         assert_eq!(row["steps"][3]["status"], "skipped");

@@ -304,7 +304,7 @@ impl Check {
             ),
             Self::SetupLinks => (
                 "portable setup relationships",
-                "the district and all candidates refer to the imported contest, with one revote allowed",
+                "the district and all candidates refer to the imported contest, with one ballot allowed per voter",
             ),
             Self::TallyReport => (
                 "aggregate tally report",

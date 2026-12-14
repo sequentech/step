@@ -75,19 +75,21 @@ function ballotPreview(preview) {
 }
 
 // Recreate the verified demo's selection rules only. No network or vote submission.
-function exploreSetup(setup) {
+function exploreSetup(setup, downloadable = false) {
     const panel = make("section", null, "event-preview")
     const details = make("div", null, "event-details")
     const fields = make("dl")
     for (const [label, value] of [
         ["Event", setup.event], ["Election", setup.election], ["Area", setup.district],
-        ["Voting", setup.channels.join(", ")], ["Revotes", setup.revotes],
+        ["Voting", setup.channels.join(", ")], ["Ballot limit", setup.revotes],
         ["Counting", setup.method], ["Seats", setup.seats],
     ]) fields.append(make("dt", label), make("dd", value))
     const download = make("a", "Download verified setup (JSON)")
     download.href = "./downloads/election-setup.json"
     download.download = "election-setup.json"
-    details.append(make("h3", "Demo configuration"), fields, download,
+    if (setup.eligible) fields.append(make("dt", "Eligible"), make("dd", setup.eligible))
+    details.append(make("h3", setup.eligible ? "Imported election" : "Demo configuration"), fields)
+    if (downloadable) details.append(download,
         make("p", "Reimported separately. No census, keys, ballots or results."))
     const ballot = make("fieldset")
     const feedback = make("output")
@@ -171,7 +173,7 @@ function inspect(row) {
     if (row.sha) meta.append(make("code", row.sha.slice(0, 12)))
     panel.append(meta, make("h2", row.title))
     if (row.steps.some(step => step.replay)) panel.append(eventHistory(row))
-    if (row.setup) panel.append(exploreSetup(row.setup))
+    if (row.event || row.setup) panel.append(exploreSetup(row.event || row.setup, Boolean(row.setup)))
     if (row.preview) panel.append(ballotPreview(row.preview))
     const list = make("ol")
     row.steps.forEach((step, index) => {
@@ -201,7 +203,9 @@ function render() {
     const query = byId("search").value.toLowerCase().trim()
     const found = rows.filter(row => (row.caseId + " " + row.title).toLowerCase().includes(query))
     const matches = found.filter(row => filter === "all" || row.status === filter)
-    const selected = matches.find(row => row.caseId === selectedId) || matches[0]
+    const linked = new URLSearchParams(location.hash.slice(1)).get("case")
+    const selected = matches.find(row => row.caseId === linked) ||
+        matches.find(row => row.caseId === selectedId) || matches[0]
     selectedId = selected?.caseId
     byId("count").textContent = rows.length
     for (const button of byId("filters").children) {
@@ -219,6 +223,7 @@ function render() {
         button.setAttribute("aria-current", row === selected)
         button.onclick = () => {
             selectedId = row.caseId
+            location.hash = new URLSearchParams({case: selectedId}).toString()
             render()
             if (matchMedia("(max-width: 760px)").matches) byId("scenario").scrollIntoView()
         }
@@ -239,6 +244,7 @@ for (const key of ["all", "failed", "passed"]) {
     button.onclick = () => { filter = key; render() }
     byId("filters").append(button)
 }
+window.addEventListener("hashchange", render)
 byId("search").oninput = render
 byId("mode").textContent = live ? "Live · read only" : "Saved run · read only"
 
