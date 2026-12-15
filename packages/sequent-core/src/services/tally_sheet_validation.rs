@@ -38,7 +38,8 @@
 use crate::types::ceremonies::CountingAlgType;
 use crate::types::tally_sheets::AreaContestResults;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasher;
 
 /// `message` is a pre-formatted English sentence kept for logs, CLI output,
 /// and any other non-translated context. `code` + `params` are what a UI
@@ -148,12 +149,52 @@ fn max_marks_per_ballot(
     }
 }
 
-/// Checks vote buckets, candidate-mark bounds and the optional census.
-/// Returns every failed relationship so callers can display all corrections.
+/// Checks vote buckets, candidate-mark bounds and the optional census, counting
+/// every `candidate_results` entry as a mark. Use
+/// `validate_area_contest_results_excluding` when the contest has explicit
+/// blank or invalid candidates.
 #[must_use]
 pub fn validate_area_contest_results(
     content: &AreaContestResults,
     max_marks_per_ballot: Option<u64>,
+) -> Vec<TallySheetValidationError> {
+    validate_area_contest_results_excluding(
+        content,
+        max_marks_per_ballot,
+        &HashSet::new(),
+    )
+}
+
+/// Sums the candidate marks of a sheet, leaving out the explicit blank and
+/// explicit invalid candidates. Widened to `u128`: individual counters fit
+/// `u64`, but a sum of marks need not, since one ballot may mark several
+/// candidates.
+fn candidate_marks_sum<S: BuildHasher>(
+    content: &AreaContestResults,
+    explicit_candidate_ids: &HashSet<String, S>,
+) -> u128 {
+    content
+        .candidate_results
+        .iter()
+        .filter(|(candidate_id, _)| {
+            !explicit_candidate_ids.contains(*candidate_id)
+        })
+        .map(|(_, candidate_result)| {
+            u128::from(candidate_result.total_votes.unwrap_or(0))
+        })
+        .sum()
+}
+
+/// Same as `validate_area_contest_results`, but the candidates in
+/// `explicit_candidate_ids` (the contest's explicit blank and explicit invalid
+/// candidates) are left out of the candidate-mark sum. Their votes are already
+/// counted in the sheet's blank and invalid totals, and velvet's tally leaves
+/// them out of the candidate marks the same way.
+#[must_use]
+pub fn validate_area_contest_results_excluding<S: BuildHasher>(
+    content: &AreaContestResults,
+    max_marks_per_ballot: Option<u64>,
+    explicit_candidate_ids: &HashSet<String, S>,
 ) -> Vec<TallySheetValidationError> {
     let mut errors = Vec::new();
     let invalid_votes = content.invalid_votes.clone().unwrap_or_default();
@@ -163,16 +204,8 @@ pub fn validate_area_contest_results(
     let total_valid_votes = content.total_valid_votes.unwrap_or(0);
     let total_blank_votes = content.total_blank_votes.unwrap_or(0);
     let total_votes = content.total_votes.unwrap_or(0);
-    // Individual counters fit u64; a sum of candidate marks need not, since
-    // one ballot may mark several candidates. Widen before doing arithmetic
-    // so validation neither panics nor accepts a wrapped total.
-    let candidate_votes_sum: u128 = content
-        .candidate_results
-        .values()
-        .map(|candidate_result| {
-            u128::from(candidate_result.total_votes.unwrap_or(0))
-        })
-        .sum();
+    let candidate_votes_sum =
+        candidate_marks_sum(content, explicit_candidate_ids);
 
     // Both counters originate from u64, so this u128 sum cannot saturate.
     let expected_invalid = u128::from(implicit_invalid)
@@ -437,7 +470,7 @@ pub fn validate_ballot_box_blank_ballots(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::{HashMap, HashSet};
 
     use crate::types::ceremonies::CountingAlgType;
     use crate::types::tally_sheets::{
@@ -446,6 +479,7 @@ mod tests {
 
     use super::{
         effective_max_marks_per_ballot_typed, validate_area_contest_results,
+        validate_area_contest_results_excluding,
     };
 
     #[test]
@@ -695,6 +729,118 @@ mod tests {
         let errors = validate_area_contest_results(&content, Some(6));
 
         assert!(errors.is_empty());
+    }
+
+    fn explicit_option_sheet(
+        total_valid_votes: u64,
+        total_blank_votes: u64,
+        ana: u64,
+        ben: u64,
+        blank_option: u64,
+    ) -> AreaContestResults {
+        let candidate_results =
+            [("ana", ana), ("ben", ben), ("blank-option", blank_option)]
+                .into_iter()
+                .map(|(id, votes)| {
+                    (
+                        id.to_string(),
+                        CandidateResults {
+                            candidate_id: id.to_string(),
+                            total_votes: Some(votes),
+                        },
+                    )
+                })
+                .collect();
+        AreaContestResults {
+            area_id: "area-1".to_string(),
+            contest_id: "contest-1".to_string(),
+            total_votes: Some(total_valid_votes),
+            total_valid_votes: Some(total_valid_votes),
+            invalid_votes: Some(InvalidVotes {
+                total_invalid: Some(0),
+                implicit_invalid: Some(0),
+                explicit_invalid: Some(0),
+            }),
+            total_blank_votes: Some(total_blank_votes),
+            blank_ballots: None,
+            census: Some(total_valid_votes),
+            candidate_results,
+            annotations: None,
+        }
+    }
+
+    fn explicit_ids() -> HashSet<String> {
+        HashSet::from(["blank-option".to_string()])
+    }
+
+    #[test]
+    fn accepts_votes_on_an_explicit_blank_option() {
+        // 3 ballots: Ana, Ben and the Blank vote option, one each. The
+        // explicit option's vote is in total_blank_votes, so only 2 marks
+        // are real candidate marks against 2 non-blank ballots.
+        let content = explicit_option_sheet(3, 1, 1, 1, 1);
+
+        let errors = validate_area_contest_results_excluding(
+            &content,
+            Some(1),
+            &explicit_ids(),
+        );
+
+        assert!(errors.is_empty(), "sheet refused: {errors:?}");
+    }
+
+    #[test]
+    fn without_explicit_ids_the_blank_option_still_counts_as_a_mark() {
+        // Callers that do not pass the explicit ids keep the old behaviour.
+        let content = explicit_option_sheet(3, 1, 1, 1, 1);
+
+        let errors = validate_area_contest_results(&content, Some(1));
+        let codes = errors
+            .into_iter()
+            .map(|error| error.code)
+            .collect::<Vec<_>>();
+
+        assert_eq!(codes, vec!["invalid_total_valid_votes"]);
+    }
+
+    #[test]
+    fn still_refuses_real_marks_above_the_ballot_count_with_an_explicit_option()
+    {
+        // Ana 2 + Ben 1 = 3 real marks for 2 non-blank ballots.
+        let content = explicit_option_sheet(3, 1, 2, 1, 1);
+
+        let errors = validate_area_contest_results_excluding(
+            &content,
+            Some(1),
+            &explicit_ids(),
+        );
+        let codes = errors
+            .into_iter()
+            .map(|error| error.code)
+            .collect::<Vec<_>>();
+
+        assert_eq!(codes, vec!["invalid_total_valid_votes"]);
+    }
+
+    #[test]
+    fn refuses_a_multi_mark_sheet_short_of_real_marks_hidden_by_an_explicit_option(
+    ) {
+        // Vote for 2, 3 non-blank ballots need at least 3 real marks. Ana 1
+        // + Ben 1 = 2 only reach 3 when the explicit option is counted.
+        let content = explicit_option_sheet(3, 0, 1, 1, 1);
+
+        assert!(validate_area_contest_results(&content, Some(2)).is_empty());
+        let errors = validate_area_contest_results_excluding(
+            &content,
+            Some(2),
+            &explicit_ids(),
+        );
+        let codes = errors
+            .into_iter()
+            .map(|error| error.code)
+            .collect::<Vec<_>>();
+
+        assert_eq!(codes, vec!["invalid_total_valid_votes"]);
     }
 
     #[test]

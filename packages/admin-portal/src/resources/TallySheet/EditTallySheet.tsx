@@ -91,6 +91,7 @@ interface IContestMarkBounds {
     max_votes?: Maybe<number>
     counting_algorithm?: Maybe<string>
     cumulative_number_of_checkboxes?: number
+    explicit_candidate_ids?: string[]
 }
 
 interface IBallotBoxBlankBallotsCheck {
@@ -456,6 +457,13 @@ export const EditTallySheet: React.FC<EditTallySheetProps> = (props) => {
             max_votes: choosenContest?.max_votes,
             counting_algorithm: choosenContest?.counting_algorithm,
             cumulative_number_of_checkboxes: contestPresentation?.cumulative_number_of_checkboxes,
+            explicit_candidate_ids: (candidates ?? [])
+                .filter(
+                    (candidate) =>
+                        candidate.presentation?.is_explicit_blank ||
+                        candidate.presentation?.is_explicit_invalid
+                )
+                .map((candidate) => candidate.id),
         })
 
         setSharedValidationErrors(sharedValidationErrors)
@@ -494,6 +502,7 @@ export const EditTallySheet: React.FC<EditTallySheetProps> = (props) => {
     useEffect(recalculateTotals, [
         results,
         candidatesResults,
+        candidates,
         results.total_blank_votes,
         results.total_valid_votes,
         invalids?.total_invalid,
