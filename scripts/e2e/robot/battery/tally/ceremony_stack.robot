@@ -4,7 +4,8 @@
 *** Settings ***
 Documentation    Trustee key ceremonies as the administrator starts them with step-cli.
 ...
-...              The isolated stack has two native trustees. What the product stored is read back from
+...              The isolated stack has two trustees (OVCS: native trustees; release 10.1: Braid
+...              trustees). What the product stored is read back from
 ...              sequent_backend.keys_ceremony. The refusals come from
 ...              packages/windmill/src/domain/keys_ceremony.rs:70-115; harvest answers them in plain text
 ...              (packages/harvest/src/routes/keys_ceremony.rs:606-616), which Hasura does not pass on, so
@@ -13,6 +14,10 @@ Documentation    Trustee key ceremonies as the administrator starts them with st
 ...              completes once the trustees derive the joint key or waits for each trustee's custody
 ...              proof; publication needs a completed ceremony
 ...              (packages/windmill/src/services/ballot_styles/ballot_publication.rs:638-650).
+...              The custody-proof wait needs the OVCS manual ceremony with native trustees:
+...              product:ovcs. Release 10.1 publishes the ceremony's joint public key itself
+...              (windmill services/ballot_styles/ballot_style.rs:176-185), so "encrypts to the
+...              started key ceremony" compares that key there.
 Library          TallyStack.py
 Test Setup       An imported mayoral election
 Test Teardown    Archive the election event and remove the local fixture
@@ -38,7 +43,7 @@ The stored key ceremony started without the automatic option keeps the manual po
     And the stored key ceremony has    policy=manual-ceremonies    event-wide=True
 
 A manual key ceremony waits for the trustees' custody proofs and the ballot cannot be published meanwhile
-    [Tags]    layer:service-behaviour
+    [Tags]    product:ovcs    layer:service-behaviour
     When the administrator starts an event-wide manual key ceremony named "Manual keys" with threshold 2
     And the trustees derive the joint public key of the manual key ceremony
     Then the manual key ceremony waits for the trustees' custody proofs

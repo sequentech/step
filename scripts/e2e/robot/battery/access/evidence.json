@@ -327,6 +327,6 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/access/revote-limit.robot",
     "case": "A voter whose election leaves out the revote limit may cast one ballot",
-    "rationale": "The import leaves num_allowed_revotes unset; InsertCastVote takes an absent limit as one ballot (windmill/src/services/ballot_box.rs:79-104, electoral-log/src/adapters/ballot_box.rs:139) and refuses the second ballot with InsertFailedExceedsAllowedRevotes."
+    "rationale": "The import leaves num_allowed_revotes unset; InsertCastVote takes an absent limit as one ballot (OVCS: windmill/src/services/ballot_box.rs:79-104, electoral-log/src/adapters/ballot_box.rs:139; release 10.1: the check_revote_limit trigger, hasura/migrations/backend-db/1788765000000_serialize_cast_vote_area_checks/up.sql:45-50, mapped at windmill/src/services/insert_cast_vote.rs:1349) and refuses the second ballot with InsertFailedExceedsAllowedRevotes."
   }
 ]

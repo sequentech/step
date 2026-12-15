@@ -13,7 +13,7 @@ Documentation     The published ballot carries the write-in, cumulative and rank
 ...               make the decoder record the same error for both values
 ...               (checker.rs:285-329) while only the portal's warning or prevention differs.
 ...               This suite therefore checks the contract: import, stored contest row and the
-...               ballot style OVCS publishes. The voter-facing behaviour belongs to the
+...               ballot style the product publishes. The voter-facing behaviour belongs to the
 ...               voting portal (requests/ballot-portal-1.md).
 ...
 ...               One event, two elections, one import, one key ceremony, one publication, no tally.

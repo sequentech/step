@@ -11,7 +11,10 @@ Documentation    The configuration a tally session records when the administrato
 ...              contradict (packages/windmill/src/domain/tally_creation.rs:27-168). Each refusal has the
 ...              valid voter-weighted control "The stored tally configuration keeps voter-weighted voting",
 ...              and voter-weighted voting has its counted effect in "A vote weight of 3 under voter-weighted
-...              voting counts each North ballot three times". OVCS records no vote_weight_batches.
+...              voting counts each North ballot three times". OVCS records no vote_weight_batches;
+...              release 10.1 records the weight batch count of a voter-weighted session
+...              (windmill services/ceremonies/tally_ceremony.rs:563-565) and has no batch anonymity
+...              policy, so there the recorded configuration must carry no batch_anonymity_policy.
 Resource         fixed_intention.resource
 Library          TallyStack.py
 Test Teardown    Archive the election event and remove the local fixture
@@ -62,6 +65,12 @@ The stored tally configuration keeps voter-weighted voting
     Given a mayoral election with the event settings    presentation.weighted_voting_policy=voters-weighted-voting
     When the administrator starts the tally with the configuration
     Then the recorded tally configuration has    weighted_voting_policy=voters-weighted-voting
+
+The stored tally configuration keeps voter-weighted voting and its weight batch count
+    [Tags]    layer:service-behaviour    product:release-10.1
+    Given a mayoral election with the event settings    presentation.weighted_voting_policy=voters-weighted-voting
+    When the administrator starts the tally with the configuration
+    Then the recorded tally configuration has    weighted_voting_policy=voters-weighted-voting    vote_weight_batches=32
 
 A vote weight of 3 under voter-weighted voting counts each North ballot three times
     [Tags]    layer:tally-behaviour    scope:area

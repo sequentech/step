@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation     Ballots cast on the isolated stack and counted by the OVCS tally, under
+Documentation     Ballots cast on the isolated stack and counted by the product's tally, under
 ...               the four corners of contest encryption and decline to vote.
 ...
 ...               Three synthetic voters keep the same intention in every case. Voter 1 votes
@@ -11,6 +11,7 @@ Documentation     Ballots cast on the isolated stack and counted by the OVCS tal
 ...               together (StartScreen.tsx:83-100). Where it is not offered, voter 3 casts
 ...               nothing. Blank votes are allowed, the contest takes 0 to 1 choices and whole
 ...               blank ballots stay disabled in every case. Ballots are cast unopened.
+...               The two tracker cases need the OVCS ballot tracker policy (product:ovcs).
 Library           ../common/BatteryElection.py
 Library           BallotStack.py
 Test Teardown     Remove the local fixture and CLI session
@@ -75,7 +76,7 @@ Per-contest encryption with decline disabled: the tally counts Alice 1 and one b
     And the candidate totals should be    Alice=1    Bob=0    Carol=0
 
 A legacy tracker is accepted when the event explicitly allows old ballots
-    [Tags]    scope:event.presentation    -layer:tally-behaviour    layer:service-behaviour
+    [Tags]    product:ovcs    scope:event.presentation    -layer:tally-behaviour    layer:service-behaviour
     Given a synthetic election event with 1 eligible voters
     And the event setting "presentation.contest_encryption_policy" is single-contest
     And the event setting "presentation.voter_signing_policy" is no-signature
@@ -87,7 +88,7 @@ A legacy tracker is accepted when the event explicitly allows old ballots
     And voter 1 should have 1 stored ballot
 
 A style-bound tracker policy rejects the old format but accepts a current ballot
-    [Tags]    scope:event.presentation    -layer:tally-behaviour    layer:service-behaviour
+    [Tags]    product:ovcs    scope:event.presentation    -layer:tally-behaviour    layer:service-behaviour
     Given a synthetic election event with 1 eligible voters
     And the event setting "presentation.contest_encryption_policy" is single-contest
     And the event setting "presentation.voter_signing_policy" is no-signature

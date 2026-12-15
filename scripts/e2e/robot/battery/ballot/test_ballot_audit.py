@@ -3,7 +3,9 @@
 """Pure checks of BallotAudit: what the published ballot style must carry."""
 
 import json
+import os
 import unittest
+from unittest import mock
 
 from scripts.e2e.robot.battery.ballot.BallotAudit import (
     FIXTURE,
@@ -12,6 +14,7 @@ from scripts.e2e.robot.battery.ballot.BallotAudit import (
 )
 
 
+@mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "ovcs"})
 class BallotKey(unittest.TestCase):
     """OVCS PublicKeyConfig (sequent-core ballot.rs) serialises four fields."""
 
@@ -31,6 +34,15 @@ class BallotKey(unittest.TestCase):
     def test_the_key_names_the_election_key_ceremony(self):
         rows = {"election": {"id": "e", "keys_ceremony_id": "k"}}
         self.assertEqual(expected_ballot_key(rows, "pk")["keys_ceremony_id"], "k")
+
+
+@mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "release-10.1"})
+class ReleaseBallotKey(unittest.TestCase):
+    """The release 10.1 PublicKeyConfig serialises only the key and is_demo."""
+
+    def test_the_town_hall_key_is_the_real_key_alone(self):
+        rows = json.loads(FIXTURE.read_text())
+        self.assertEqual(expected_ballot_key(rows, "pk"), {"public_key": "pk", "is_demo": False})
 
 
 class OverVotes(unittest.TestCase):

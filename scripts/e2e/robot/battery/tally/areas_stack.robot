@@ -12,7 +12,8 @@ Documentation    Area settings as stored after import and as published in each a
 ...              "nested areas", "over-votes allowed" and "receipts signed by the ballot box".
 ...              The first case to need one imports it. What the tally does with these settings is in
 ...              family_count.robot, area_settings_count.robot, family_stack.robot and
-...              area_operations_stack.robot.
+...              area_operations_stack.robot. The ballot box key and voter credential issuer cases
+...              need OVCS-only event policies (signed receipts, voter credentials): product:ovcs.
 Library          TallyStack.py
 Test Teardown    Remove the local fixture and CLI session
 Test Timeout     20 minutes
@@ -66,7 +67,7 @@ The published ballot style carries the expanded-capacity multi-contest encoding 
     Then the ballot style published for North has "multi_contest_encoding_mode" "expanded-capacity"
 
 The published ballot styles carry no ballot box key while receipts are not signed by the ballot box
-    [Tags]    scope:published_style    layer:import-persistence-publication-contract
+    [Tags]    product:ovcs    scope:published_style    layer:import-persistence-publication-contract
     [Documentation]    The key is published only under receipts.policy signed-by-ballot-box
     ...    (packages/windmill/src/services/ballot_box_key.rs:90-105) and skipped when absent.
     Given the shared "authored areas" event
@@ -74,14 +75,14 @@ The published ballot styles carry no ballot box key while receipts are not signe
     And the ballot style published for South carries no "ballot_box_key"
 
 Every area's published ballot style carries the one ballot box key when receipts are signed by the ballot box
-    [Tags]    scope:published_style    layer:import-persistence-publication-contract
+    [Tags]    product:ovcs    scope:published_style    layer:import-persistence-publication-contract
     [Documentation]    Each key id is recomputed from its public key as the first 8 bytes of the SHA-256 of
     ...    the key's RFC 8410 SubjectPublicKeyInfo (tally_oracles.py), not by the product's code.
     Given the shared "receipts signed by the ballot box" event
     Then the ballot styles published for North and South carry the same ballot box key
 
 The published ballot styles carry no voter credential issuer without signed voter credentials
-    [Tags]    scope:published_style    layer:import-persistence-publication-contract
+    [Tags]    product:ovcs    scope:published_style    layer:import-persistence-publication-contract
     [Documentation]    The issuer is published only under voter signing with credentials on an installation
     ...    with an HSM (packages/windmill/src/services/voter_credentials.rs:260-280); the stack has none
     ...    (.devcontainer/docker-compose-base.yml:779), so only its absence is observable here.

@@ -5,8 +5,9 @@
 Documentation    How many ballots one voter may cast in an election, from import to tally.
 ...              The limit is the election's "num_allowed_revotes": it counts every
 ...              accepted ballot, 0 means no limit, an absent limit allows one
-...              ballot (windmill ballot_box.rs get_allowed_votes), and only the
-...              voter's latest ballot is counted.
+...              ballot (OVCS windmill ballot_box.rs get_allowed_votes; release 10.1
+...              the check_revote_limit trigger, COALESCE(num_allowed_revotes, 1)),
+...              and only the voter's latest ballot is counted.
 Library          ../common/BatteryElection.py
 Test Teardown    Remove the local fixture and CLI session
 Test Tags        lane-stack    scope:election    family:access

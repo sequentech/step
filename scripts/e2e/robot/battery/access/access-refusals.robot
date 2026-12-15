@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Status changes OVCS refuses because of an election setting.
+Documentation    Status changes the product refuses because of an election setting.
+...              The ballot box seal cases need the event's Ballot Box Seal Policy, which only
+...              OVCS has (release 10.1 has no ballot box seals).
 Library          ../common/BatteryElection.py
 Test Teardown    Remove the local fixture and CLI session
 Test Tags        lane-stack    family:access    scope:election.presentation
@@ -47,7 +49,7 @@ Closing is accepted when the voting period end is allowed
     And the stored online voting status of the election should be CLOSED
 
 Reopening closed voting is refused when the ballot boxes seal at close
-    [Tags]    layer:expected-refusal    scope:event.presentation
+    [Tags]    product:ovcs    layer:expected-refusal    scope:event.presentation
     Given a synthetic election event with 1 eligible voters
     And the event setting "presentation.ballot_box_seal_policy" is seal-at-close
     And the administrator imports the election event
@@ -60,7 +62,7 @@ Reopening closed voting is refused when the ballot boxes seal at close
     And the stored online voting status of the election should be CLOSED
 
 Reopening closed voting is accepted when the ballot boxes are not sealed
-    [Tags]    layer:service-behaviour    scope:event.presentation
+    [Tags]    product:ovcs    layer:service-behaviour    scope:event.presentation
     Given a synthetic election event with 1 eligible voters
     And the event setting "presentation.ballot_box_seal_policy" is do-not-seal
     And the administrator imports the election event
@@ -72,7 +74,7 @@ Reopening closed voting is accepted when the ballot boxes are not sealed
     And the stored online voting status of the election should be OPEN
 
 Voting that never started can be closed when the ballot boxes seal at close
-    [Tags]    layer:service-behaviour    scope:event.presentation
+    [Tags]    product:ovcs    layer:service-behaviour    scope:event.presentation
     Given a synthetic election event with 1 eligible voters
     And the event setting "presentation.ballot_box_seal_policy" is seal-at-close
     And the administrator imports the election event
@@ -83,7 +85,7 @@ Voting that never started can be closed when the ballot boxes seal at close
     And the stored online voting status of the election should be CLOSED
 
 Voting that never started cannot be closed when the ballot boxes are not sealed
-    [Tags]    layer:expected-refusal    scope:event.presentation
+    [Tags]    product:ovcs    layer:expected-refusal    scope:event.presentation
     Given a synthetic election event with 1 eligible voters
     And the event setting "presentation.ballot_box_seal_policy" is do-not-seal
     And the administrator imports the election event

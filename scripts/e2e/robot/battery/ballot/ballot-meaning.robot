@@ -13,7 +13,7 @@ Documentation     Five voters mark the same ballot under different ballot settin
 ...               Each case builds the ballot style with sequent-core's create_ballot_style, the
 ...               function windmill's publication calls (with a fresh real key and the fixture
 ...               election's key ceremony, no dates), then reads the settings back from it. The voter's selection goes through the
-...               voting screen rules, the OVCS encoder and ElGamal encryption under a fresh
+...               voting screen rules, the product's encoder and ElGamal encryption under a fresh
 ...               key. The challenge ballot is verified against its opening, decrypted with the
 ...               trustee key and decoded. A copy with a changed opening must fail verification.
 ...

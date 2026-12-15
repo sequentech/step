@@ -7,6 +7,12 @@ tally cases need: named areas, optionally inside a parent area, a census that
 places each voter in an area, ranked ballots, tally sheets entered and reviewed
 through `step-cli step tally-sheet`, the tally session's recorded configuration,
 and the stored results of each area. Expected figures live in the .robot files.
+
+The same file serves both product lines (common/product.py). It branches on product()
+where they differ: the key ceremony status (OVCS native trustees record the joint key's
+hash, release 10.1 Braid trustees the joint public key itself, and publication puts that
+key in the ballot style instead of naming the ceremony) and the tally session
+configuration (release 10.1 has no batch anonymity policy).
 """
 
 import copy
@@ -20,12 +26,16 @@ from robot.api import logger
 from robot.api.deco import keyword, library
 
 from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Outcome
+from scripts.e2e.robot.battery.common.product import is_ovcs
 from scripts.e2e.robot.battery.tally import tally_background, tally_oracles
 
 CANDIDATES = ("Alice", "Bob", "Carol")
 CHANNELS = ("PAPER", "POSTAL", "IN_PERSON")
 ERROR_LINE = re.compile(r"^Error!.*$", re.MULTILINE)
 PLAIN_TEXT_REFUSAL = "not a valid json response from webhook"
+# Tally session configuration fields only OVCS records (P5 batch anonymity). Release 10.1
+# has no such policy, so its recorded configuration must carry none of them.
+OVCS_ONLY_CONFIGURATION = ("batch_anonymity_policy",)
 SHARED_STATE = ("event", "elections", "contest", "names", "area_ids", "area_names", "voters", "tag", "document", "overlay")
 _SHARED = {}
 _SHARED_FAILURES = {}
@@ -683,8 +693,14 @@ class TallyStack(BatteryElection):
         configuration = row["configuration"] or {}
         logger.info(f"Recorded tally configuration: {json.dumps(configuration, sort_keys=True)}")
         actual = {key: configuration.get(key) for key in expected}
-        _equal(actual, {k: settings.literal(v) for k, v in expected.items()},
-               "Recorded tally configuration")  # fmt: skip
+        wanted = {k: settings.literal(v) for k, v in expected.items()}
+        if not is_ovcs():
+            absent = sorted(key for key in wanted if key in OVCS_ONLY_CONFIGURATION)
+            for key in absent:
+                wanted[key] = None
+            if absent:
+                logger.info(f"Release 10.1 has no {', '.join(absent)}: the configuration must carry none.")
+        _equal(actual, wanted, "Recorded tally configuration")
 
     # Stored results
 
@@ -796,7 +812,8 @@ class TallyStack(BatteryElection):
     def trustees_derived(self):
         """The ceremony's trustees (trustee_ids) are the ones whose status reached KEY_GENERATED or
         later (packages/sequent-core/src/types/ceremonies.rs:50-62), and the ceremony holds a joint
-        public key."""
+        public key: OVCS records its hash (`public_key_hash`); release 10.1, whose trustees are only
+        WAITING before KEY_GENERATED, records the key itself (`public_key`)."""
         row = self._ceremony_row()
         names = {r["name"] for r in self.admin.query(
             "query ($ids: [uuid!]!) { rows: sequent_backend_trustee(where: {id: {_in: $ids}}) { name } }",
@@ -807,7 +824,7 @@ class TallyStack(BatteryElection):
         _equal(sorted(reached), sorted(names), "Trustees in the ceremony status")
         early = {n: s for n, s in reached.items() if s in ("WAITING", "SHARES_POSTED", "HALTED")}
         _equal(early, {}, "Trustees that did not derive the joint public key")
-        if not status.get("public_key_hash"):
+        if not status.get("public_key_hash" if is_ovcs() else "public_key"):
             raise AssertionError("The key ceremony holds no joint public key")
         logger.info(f"Trustees of the ceremony: {reached}")
 
@@ -830,8 +847,18 @@ class TallyStack(BatteryElection):
     def style_uses_ceremony(self, area):
         """Publication encrypts to the key of the ceremony bound to the election
         (packages/sequent-core/src/ballot_style.rs:155-168; packages/windmill/src/services/
-        ballot_styles/ballot_style.rs:135-136)."""
+        ballot_styles/ballot_style.rs:135-136). The OVCS style names the ceremony; the release
+        10.1 PublicKeyConfig has no ceremony id, and publication copies the joint public key from
+        the status of the election's ceremony (windmill ballot_styles/ballot_style.rs:176-185),
+        so there the style's key must be that ceremony's key."""
         (style,) = [s for s in self.published_styles() if s["area_id"] == self.area_ids[area]]
+        if not is_ovcs():
+            key = (self._ceremony_row()["status"] or {}).get("public_key")
+            if not key:
+                raise AssertionError("The started key ceremony holds no joint public key")
+            _equal((style.get("public_key") or {}).get("public_key"), key,
+                   f"Public key of the ballot published for {area}")  # fmt: skip
+            return
         _equal((style.get("public_key") or {}).get("keys_ceremony_id"), self.ceremony,
                f"Key ceremony of the ballot published for {area}")  # fmt: skip
 

@@ -3,10 +3,13 @@
 
 *** Settings ***
 Documentation    An online ballot cast while early voting is open and online voting has not started.
-...              OVCS takes it as an early vote only in an area that allows early voting
-...              (windmill insert_cast_vote.rs:1343-1360 effective_voting_channel_for_status) and
-...              stores the ballot on the EARLY_VOTING channel (insert_cast_vote.rs:1210, the
-...              accepted ballot's voting_channel), which the election statistics count by channel.
+...              The product takes it as an early vote only in an area that allows early voting
+...              (windmill insert_cast_vote.rs effective_voting_channel_for_status) and stores the
+...              ballot on the EARLY_VOTING channel. OVCS (insert_cast_vote.rs:1343-1360, :1210, the
+...              accepted ballot's voting_channel) counts it in the election statistics by channel
+...              and needs an eligible area for an open early-voting channel, so a second area
+...              offers early voting; release 10.1 keeps the channel in the cast vote's annotations
+...              and opens the channel without that area.
 Library          ../common/BatteryElection.py
 Test Teardown    Remove the local fixture and CLI session
 Test Tags        lane-stack    family:access    scope:area.presentation    field:allow_early_voting

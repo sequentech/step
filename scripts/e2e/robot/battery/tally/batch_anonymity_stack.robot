@@ -16,7 +16,7 @@ Resource         fixed_intention.resource
 Library          TallyStack.py
 Test Teardown    Archive the election event and remove the local fixture
 Test Timeout     45 minutes
-Test Tags        lane-stack    layer:tally-behaviour    scope:tally.configuration
+Test Tags        lane-stack    layer:tally-behaviour    scope:tally.configuration    product:ovcs
 
 *** Test Cases ***
 Under the warn policy an area of four voters is counted

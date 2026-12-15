@@ -361,8 +361,10 @@ class BallotService:
         _equal(actions, {v: self.rows[row][v] for v in VOTERS}, f"{row} voter actions")
         expected = casting_voters(actions)
         _equal(self.cast_rows.get(row), expected, f"{row} accepted ballots")
-        # OVCS keeps cast votes in each event's ballot box (electoral-log), not in
-        # sequent_backend_cast_vote, which it dropped (hasura migration 1791308916074).
+        # The product's stored ballots (BatteryElection.ballot_box_ballots): OVCS keeps
+        # cast votes in each event's ballot box (electoral-log), not in
+        # sequent_backend_cast_vote, which it dropped (hasura migration 1791308916074);
+        # release 10.1 reads the administrator's valid sequent_backend_cast_vote rows.
         stored = self.stack.ballot_box_ballots(self.election_ids[row])
         _equal(len(stored), len(expected), f"{row} ballots in the ballot box")
         numbers = sorted(VOTERS.index(voter) + 1 for voter in expected)

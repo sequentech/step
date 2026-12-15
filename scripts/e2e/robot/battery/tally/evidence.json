@@ -716,6 +716,28 @@
   },
   {
     "scope": "tally.configuration",
+    "field": "weighted_voting_policy",
+    "value": "voters-weighted-voting",
+    "layer": "service-behaviour",
+    "state": "read-back",
+    "kind": "output",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "The stored tally configuration keeps voter-weighted voting and its weight batch count",
+    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:438-441,558-566)."
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "vote_weight_batches",
+    "value": "32",
+    "layer": "service-behaviour",
+    "state": "read-back",
+    "kind": "output",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "The stored tally configuration keeps voter-weighted voting and its weight batch count",
+    "rationale": "Recorded as VOTE_WEIGHT_BATCHES, 32 bits of MAX_VOTE_WEIGHT (packages/sequent-core/src/types/keycloak.rs:76)."
+  },
+  {
+    "scope": "tally.configuration",
     "field": "delegated_voting_policy",
     "value": "enabled",
     "layer": "expected-refusal",
@@ -943,7 +965,8 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The stored tally configuration keeps the fixture's policies and the administrator's report settings",
-    "rationale": "With no event policy the session records the default warn."
+    "rationale": "With no event policy the session records the default warn.",
+    "product": "ovcs"
   },
   {
     "scope": "tally.configuration",
@@ -954,7 +977,8 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The stored tally configuration keeps the other value of every event policy",
-    "rationale": "The session records the event's refuse policy."
+    "rationale": "The session records the event's refuse policy.",
+    "product": "ovcs"
   },
   {
     "scope": "tally.configuration",
@@ -966,7 +990,20 @@
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The stored tally configuration takes every event policy from the event, not from the request",
     "rationale": "The request asks for enabled; create_tally_ceremony_with reads the event's policy instead and the session records disabled (tally_ceremony.rs:557-596).",
-    "binding": "packages/windmill/src/services/ceremonies/tally_ceremony.rs"
+    "binding": "packages/windmill/src/services/ceremonies/tally_ceremony.rs",
+    "product": "ovcs"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "delegated_voting_policy",
+    "value": "disabled",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "The stored tally configuration takes every event policy from the event, not from the request",
+    "rationale": "The request asks for enabled; create_tally_ceremony_with reads the event's policy instead and the session records disabled (tally_ceremony.rs:557-596).",
+    "product": "release-10.1"
   },
   {
     "scope": "tally.configuration",
@@ -978,7 +1015,20 @@
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "A vote weight of 3 under voter-weighted voting counts each North ballot three times",
     "rationale": "Each North ballot of a voter with census vote-weight 3 counts three times: contest Alice 10, Bob 5, Carol 2 by hand count.",
-    "binding": "packages/windmill/src/services/ceremonies/tally_ceremony.rs"
+    "binding": "packages/windmill/src/services/ceremonies/tally_ceremony.rs",
+    "product": "ovcs"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "weighted_voting_policy",
+    "value": "voters-weighted-voting",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "A vote weight of 3 under voter-weighted voting counts each North ballot three times",
+    "rationale": "Each North ballot of a voter with census vote-weight 3 counts three times: contest Alice 10, Bob 5, Carol 2 by hand count.",
+    "product": "release-10.1"
   },
   {
     "scope": "tally.configuration",
@@ -990,7 +1040,20 @@
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "Without voter-weighted voting each North ballot counts once whatever its voter's vote weight",
     "rationale": "The same census vote-weight 3 is ignored under the event's disabled-weighted-voting: contest Alice 4, Bob 3, Carol 2.",
-    "binding": "packages/windmill/src/services/ceremonies/tally_ceremony.rs"
+    "binding": "packages/windmill/src/services/ceremonies/tally_ceremony.rs",
+    "product": "ovcs"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "weighted_voting_policy",
+    "value": "disabled-weighted-voting",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "Without voter-weighted voting each North ballot counts once whatever its voter's vote weight",
+    "rationale": "The same census vote-weight 3 is ignored under the event's disabled-weighted-voting: contest Alice 4, Bob 3, Carol 2.",
+    "product": "release-10.1"
   },
   {
     "scope": "election.status",
@@ -1441,7 +1504,20 @@
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "Delegating a vote to Alice’s first supporter adds one vote for Alice",
     "binding": "packages/windmill/src/services/ceremonies/tally_ceremony.rs",
-    "rationale": "The absent North voter delegates to voter one and raises Alice from four to five votes without adding a cast."
+    "rationale": "The absent North voter delegates to voter one and raises Alice from four to five votes without adding a cast.",
+    "product": "ovcs"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "delegated_voting_policy",
+    "value": "enabled",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "Delegating a vote to Alice’s first supporter adds one vote for Alice",
+    "rationale": "The absent North voter delegates to voter one and raises Alice from four to five votes without adding a cast.",
+    "product": "release-10.1"
   },
   {
     "scope": "tally.configuration",
@@ -1453,7 +1529,20 @@
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "With delegation disabled the absent voter adds no vote for Alice",
     "binding": "packages/windmill/src/services/ceremonies/tally_ceremony.rs",
-    "rationale": "The identical census yields the nine original votes with no extra vote for Alice."
+    "rationale": "The identical census yields the nine original votes with no extra vote for Alice.",
+    "product": "ovcs"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "delegated_voting_policy",
+    "value": "disabled",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "With delegation disabled the absent voter adds no vote for Alice",
+    "rationale": "The identical census yields the nine original votes with no extra vote for Alice.",
+    "product": "release-10.1"
   },
   {
     "scope": "tally.configuration",
@@ -1465,7 +1554,20 @@
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "With decoded ballots included an area weight still triples North’s votes",
     "binding": "packages/windmill/src/services/ceremonies/tally_ceremony.rs",
-    "rationale": "North votes count three times, even with decoded ballots included. The tally refuses that combination with voter weights."
+    "rationale": "North votes count three times, even with decoded ballots included. The tally refuses that combination with voter weights.",
+    "product": "ovcs"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "weighted_voting_policy",
+    "value": "areas-weighted-voting",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "With decoded ballots included an area weight still triples North’s votes",
+    "rationale": "North votes count three times, even with decoded ballots included. The tally refuses that combination with voter weights.",
+    "product": "release-10.1"
   },
   {
     "scope": "tally.configuration",

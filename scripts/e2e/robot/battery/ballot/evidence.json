@@ -392,7 +392,7 @@
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/packed-codec.robot",
-    "case": "Decline enabled or disabled changes the release packed plaintext of Ada's same selection",
+    "case": "Decline enabled or disabled changes the packed plaintext of Ada's same selection",
     "rationale": "Matched pair, codec level only: Ada's identical ordinary selection, encoded by the OVCS packed encoder (encrypt.rs:405) under two publications differing only in this setting, gives different plaintexts (multi_ballot.rs:639-640 carries the decline bit only when enabled). OVCS packed codec output differs; this is not a voter-visible effect, which still needs a portal case."
   },
   {
@@ -403,7 +403,7 @@
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/packed-codec.robot",
-    "case": "Decline enabled or disabled changes the release packed plaintext of Ada's same selection",
+    "case": "Decline enabled or disabled changes the packed plaintext of Ada's same selection",
     "rationale": "Matched pair, codec level only: Ada's identical ordinary selection, encoded by the OVCS packed encoder (encrypt.rs:405) under two publications differing only in this setting, gives different plaintexts (multi_ballot.rs:639-640 carries the decline bit only when enabled). OVCS packed codec output differs; this is not a voter-visible effect, which still needs a portal case."
   },
   {
@@ -414,7 +414,7 @@
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/packed-codec.robot",
-    "case": "Whole blank ballots enabled or disabled changes the release packed plaintext of Ada's same selection",
+    "case": "Whole blank ballots enabled or disabled changes the packed plaintext of Ada's same selection",
     "rationale": "Matched pair, codec level only: Ada's identical ordinary selection, encoded by the OVCS packed encoder (encrypt.rs:405) under two publications differing only in this setting, gives different plaintexts (multi_ballot.rs:639-640 carries the whole-ballot blank bit only when enabled). OVCS packed codec output differs; this is not a voter-visible effect, which still needs a portal case."
   },
   {
@@ -425,7 +425,7 @@
     "state": "observed",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/packed-codec.robot",
-    "case": "Whole blank ballots enabled or disabled changes the release packed plaintext of Ada's same selection",
+    "case": "Whole blank ballots enabled or disabled changes the packed plaintext of Ada's same selection",
     "rationale": "Matched pair, codec level only: Ada's identical ordinary selection, encoded by the OVCS packed encoder (encrypt.rs:405) under two publications differing only in this setting, gives different plaintexts (multi_ballot.rs:639-640 carries the whole-ballot blank bit only when enabled). OVCS packed codec output differs; this is not a voter-visible effect, which still needs a portal case."
   },
   {

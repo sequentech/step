@@ -53,7 +53,7 @@
       ],
       "reader": "packages/sequent-core/src/ballot_codec/multi_ballot.rs:549; packages/voting-portal/src/routes/VotingScreen.tsx:389",
       "effect_state": "observed at codec level",
-      "effect_evidence": "OVCS packed codec output differs for Ada's identical selection when only this setting flips (Whole blank ballots enabled or disabled changes the release packed plaintext of Ada's same selection, packed-codec.robot). Not a voter-visible effect: in the ballot-meaning rows the mark is still a test input, so the voter-facing effect awaits a portal case."
+      "effect_evidence": "OVCS packed codec output differs for Ada's identical selection when only this setting flips (Whole blank ballots enabled or disabled changes the packed plaintext of Ada's same selection, packed-codec.robot). Not a voter-visible effect: in the ballot-meaning rows the mark is still a test input, so the voter-facing effect awaits a portal case."
     },
     {
       "name": "decline",
@@ -65,7 +65,7 @@
       ],
       "reader": "packages/sequent-core/src/ballot_codec/multi_ballot.rs:535; packages/voting-portal/src/routes/StartScreen.tsx:89",
       "effect_state": "observed at codec level",
-      "effect_evidence": "OVCS packed codec output differs for Ada's identical selection when only this setting flips (Decline enabled or disabled changes the release packed plaintext of Ada's same selection, packed-codec.robot). Not a voter-visible effect: in the ballot-meaning rows the mark is still a test input, so the voter-facing effect awaits a portal case."
+      "effect_evidence": "OVCS packed codec output differs for Ada's identical selection when only this setting flips (Decline enabled or disabled changes the packed plaintext of Ada's same selection, packed-codec.robot). Not a voter-visible effect: in the ballot-meaning rows the mark is still a test input, so the voter-facing effect awaits a portal case."
     },
     {
       "name": "encryption",
@@ -3810,22 +3810,22 @@
     "base": "blank votes allowed, invalid votes allowed, whole blank ballots enabled, decline enabled, multiple-contests",
     "pairs": [
       {
-        "case": "Decline enabled or disabled changes the release packed plaintext of Ada's same selection",
+        "case": "Decline enabled or disabled changes the packed plaintext of Ada's same selection",
         "flip": "decline enabled/disabled",
         "expected": "differently"
       },
       {
-        "case": "Whole blank ballots enabled or disabled changes the release packed plaintext of Ada's same selection",
+        "case": "Whole blank ballots enabled or disabled changes the packed plaintext of Ada's same selection",
         "flip": "whole blank ballots enabled/disabled",
         "expected": "differently"
       },
       {
-        "case": "Cast confirmation on or off leaves the release packed plaintext of Ada's same selection unchanged",
+        "case": "Cast confirmation on or off leaves the packed plaintext of Ada's same selection unchanged",
         "flip": "cast confirmation off/on (display only)",
         "expected": "the same"
       },
       {
-        "case": "Candidate order alphabetical or custom leaves the release packed plaintext of Ada's same selection unchanged",
+        "case": "Candidate order alphabetical or custom leaves the packed plaintext of Ada's same selection unchanged",
         "flip": "candidate order custom/alphabetical (display only)",
         "expected": "the same"
       }

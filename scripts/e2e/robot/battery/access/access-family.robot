@@ -8,9 +8,11 @@ Documentation    Who may vote, when, and how often: five election settings, one 
 ...              changes to Bob, and after the administrator closes the election by hand
 ...              (closed by hand, with no scheduled close) tries Carol from the session
 ...              opened before the close. The grace period is 600 seconds wherever it
-...              applies. Every row keeps the OVCS default Ballot Box Seal Policy, seal at
-...              close. A channel that never opened may still close so the box can be
-...              sealed. A6 checks this after a missing report prevented opening. A10
+...              applies. Where the product seals ballot boxes (OVCS), every row keeps the
+...              default Ballot Box Seal Policy, seal at close, and a channel that never
+...              opened may still close so the box can be sealed: A6 checks this after a
+...              missing report prevented opening. Release 10.1 has no ballot box seals and
+...              refuses that close: its A6 row keeps voting in its initial state. A10
 ...              disallows closing, so that channel remains in its initial state.
 ...
 ...              | Setting | Levels |
@@ -46,8 +48,14 @@ A5 Closing disallowed: the election stays open and the late ballot meets the rev
     ...    accepted    accepted    refused for the revote limit    refused    refused for the revote limit    1
 
 A6 A missing initialization report blocks opening, but the administrator can still close voting
+    [Tags]    product:ovcs
     1    true    no-grace-period    allowed    required
     ...    refused    refused, voting not started    refused, voting not started    accepted    refused, voting closed    0
+
+A6 Initialization report required and missing: voting never opens
+    [Tags]    product:release-10.1
+    1    true    no-grace-period    allowed    required
+    ...    refused    refused, voting not started    refused, voting not started    refused    refused, voting not started    0
 
 A7 Grace period without a revote limit: Carol is accepted after the close, three ballots stored
     0    true    grace-period-without-alert    allowed    not-required

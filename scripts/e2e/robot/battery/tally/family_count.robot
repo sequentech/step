@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Five tally settings, one fixed set of voters, counted by the OVCS velvet binary.
+Documentation    Five tally settings, one fixed set of voters, counted by the product's velvet binary.
 ...
 ...              The settings: how the areas are arranged (side by side, or both inside Region),
 ...              North's area weight (1 or 3), the counting algorithm (plurality or instant runoff),

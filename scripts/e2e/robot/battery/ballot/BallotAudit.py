@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Ballot meaning keywords over the `battery_audit_ballot` example.
 
-Every observation comes from OVCS code run by the example: publication
+Every observation comes from the product's code run by the example: publication
 (`create_ballot_style`), the voting screen rules, encryption, ciphertext
 verification, trustee decryption and decoding. This library only builds the
 synthetic voter selections, runs the example and compares its answers with the
@@ -18,6 +18,8 @@ from pathlib import Path
 
 from robot.api import logger
 from robot.api.deco import keyword, library
+
+from scripts.e2e.robot.battery.common.product import is_ovcs
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
@@ -96,14 +98,17 @@ def run_example(command, request):
 
 
 def expected_ballot_key(rows, public_key):
-    """The key a style published with `public_key` carries on OVCS.
+    """The key a style published with `public_key` carries.
 
     `create_ballot_style` (sequent-core ballot_style.rs) writes a real key with
-    `is_demo` false and the election's key ceremony; the OVCS PublicKeyConfig
-    (ballot.rs) also serialises `configuration_id`, which the tool leaves unset
-    (windmill fills it from the DKG board). Encryption then derives the context
-    from the key ceremony, so the fixture election must name one.
+    `is_demo` false. On OVCS it also names the election's key ceremony and the
+    PublicKeyConfig (ballot.rs) also serialises `configuration_id`, which the tool
+    leaves unset (windmill fills it from the DKG board). Encryption then derives
+    the context from the key ceremony, so the fixture election must name one.
+    The release 10.1 PublicKeyConfig has only `public_key` and `is_demo`.
     """
+    if not is_ovcs():
+        return {"public_key": public_key, "is_demo": False}
     return {
         "public_key": public_key,
         "is_demo": False,
@@ -284,7 +289,7 @@ class BallotAudit:
         "Ada's same selection should encode ${verdict} with \"${setting}\" ${first} and ${second}"
     )
     def packed_pair(self, verdict, setting, first, second, **base):
-        """Publishes twice, changing only `setting`, and compares the OVCS packed plaintexts."""
+        """Publishes twice, changing only `setting`, and compares the packed plaintexts."""
         intention = {"Mayor": "A", "Council": "X"}
         inputs = []
         for value in (first, second):

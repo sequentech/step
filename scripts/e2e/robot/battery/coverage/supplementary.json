@@ -76,17 +76,17 @@
   },
   {
     "suite": "scripts/e2e/robot/battery/ballot/packed-codec.robot",
-    "case": "Cast confirmation on or off leaves the release packed plaintext of Ada's same selection unchanged",
+    "case": "Cast confirmation on or off leaves the packed plaintext of Ada's same selection unchanged",
     "reason": "Shows a presentation setting leaves the packed plaintext unchanged; the setting's own rows are verified by the cases that observe what it does."
   },
   {
     "suite": "scripts/e2e/robot/battery/ballot/packed-codec.robot",
-    "case": "Candidate order alphabetical or custom leaves the release packed plaintext of Ada's same selection unchanged",
+    "case": "Candidate order alphabetical or custom leaves the packed plaintext of Ada's same selection unchanged",
     "reason": "Shows a presentation setting leaves the packed plaintext unchanged; the setting's own rows are verified by the cases that observe what it does."
   },
   {
     "suite": "scripts/e2e/robot/battery/election/contest_publication.robot",
-    "case": "The release ballot style gives a contest without presentation permissive policies and write-ins",
+    "case": "The ballot style gives a contest without presentation permissive policies and write-ins",
     "reason": "Publishes a contest with no presentation at all, a fixture shape rather than a level of one field."
   },
   {
@@ -96,12 +96,12 @@
   },
   {
     "suite": "scripts/e2e/robot/battery/election/election_publication.robot",
-    "case": "The release ballot style gives an election without presentation the release defaults",
+    "case": "The ballot style gives an election without presentation the defaults",
     "reason": "Publishes an election with no presentation at all, a fixture shape rather than a level of one field."
   },
   {
     "suite": "scripts/e2e/robot/battery/event/event-settings-from-newer-versions.robot",
-    "case": "The stored event keeps a setting OVCS does not know and the published ballot leaves it out",
+    "case": "The stored event keeps a setting the product does not know and the published ballot leaves it out",
     "reason": "Keeps a setting from a newer version, which is outside this release's field index."
   },
   {

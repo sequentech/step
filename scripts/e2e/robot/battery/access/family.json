@@ -128,6 +128,7 @@
     {
       "id": "A6",
       "case": "A6 A missing initialization report blocks opening, but the administrator can still close voting",
+      "product": "ovcs",
       "settings": {
         "revote limit": 1,
         "online channel": true,
@@ -136,6 +137,21 @@
         "initialization report": "required"
       },
       "expected": "open refused; Alice and Bob refused, voting not started; close accepted; Carol refused, voting closed; 0 stored",
+      "state": "observed",
+      "layer": "service"
+    },
+    {
+      "id": "A6-release-10.1",
+      "case": "A6 Initialization report required and missing: voting never opens",
+      "product": "release-10.1",
+      "settings": {
+        "revote limit": 1,
+        "online channel": true,
+        "grace period": "no-grace-period",
+        "voting period end": "allowed",
+        "initialization report": "required"
+      },
+      "expected": "open refused; Alice, Bob and Carol refused, voting not started; close refused; 0 stored",
       "state": "observed",
       "layer": "service"
     },
@@ -258,11 +274,28 @@
     },
     {
       "row": "A6",
+      "product": "ovcs",
       "partner": "A1",
       "factor": "initialization report",
       "must_differ": [
         "opening",
         "Alice's ballot",
+        "stored ballots"
+      ],
+      "must_equal": [
+        "published revote limit",
+        "online channel in the voter's ballot file"
+      ]
+    },
+    {
+      "row": "A6-release-10.1",
+      "product": "release-10.1",
+      "partner": "A1",
+      "factor": "initialization report",
+      "must_differ": [
+        "opening",
+        "Alice's ballot",
+        "closing",
         "stored ballots"
       ],
       "must_equal": [
