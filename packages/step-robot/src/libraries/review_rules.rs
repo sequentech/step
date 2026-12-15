@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `ReviewRules`: the OVCS sequent-core decisions behind the review family,
+//! `ReviewRules`: the product's sequent-core decisions behind the review family,
 //! without a stack. Ported from `scripts/e2e/robot/battery/portal/ReviewRules.py`.
 //!
 //! The ballot style is built by `create_ballot_style` (the publication
@@ -355,7 +355,7 @@ pub fn library() -> LibraryDef {
         create: || Box::new(ReviewRules::default()),
         keywords: vec![
             KeywordDef::native(
-                "the release publishes the council contest with",
+                "the council contest is published with",
                 &["max_votes", "unfilled", "confirm", "audit", "order"],
                 publish,
             ),
