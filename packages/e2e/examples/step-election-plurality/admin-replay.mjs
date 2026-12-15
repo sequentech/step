@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import {editForm} from "./admin-forms.mjs"
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {chromium} from "playwright-core"
@@ -11,7 +12,7 @@ const timeout = 30_000
 let stage = "read synthetic inspection fixture"
 
 async function inspect() {
-    const {tenant, event, eventName, user, password, code} = JSON.parse(readFileSync(0, "utf8"))
+    const {form, tenant, event, eventName, user, password, code} = JSON.parse(readFileSync(0, "utf8"))
     const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
     assert(uuid.test(tenant) && uuid.test(event) && /^Council election [0-9a-f]{12}$/.test(eventName))
     assert(typeof user === "string" && user && typeof password === "string" && password)
@@ -55,6 +56,11 @@ async function inspect() {
         await layout.waitFor()
         assert.equal(new URL(page.url()).origin, portal)
 
+        if (form) {
+            stage = "save and reopen an isolated synthetic election form"
+            await editForm(page, {event, eventName, ...form})
+            return
+        }
         stage = "open and read the exact replayed event page"
         const route = "/sequent_backend_election_event/" + event
         // Read-only: after sign-in, navigate to the normal event route, never submit a mutation.

@@ -108,6 +108,10 @@ fn browser(payload: Value) -> Result<()> {
 }
 
 pub fn inspect(driver: &Driver) -> Result<()> {
+    inspect_with(driver, None)
+}
+pub(super) fn inspect_with(driver: &Driver, form: Option<Value>) -> Result<()> {
+    ensure!(form.is_none() || env::var("STEP_E2E_NATIVE_ADMIN_FORMS").as_deref() == Ok("true"));
     ensure!(
         env::var("STEP_E2E_NATIVE_ADMIN_REPLAY").as_deref() == Ok("true")
             && env::var("PORTAL_BROWSER_WS_ENDPOINT").as_deref() == Ok(ENDPOINT)
@@ -158,7 +162,7 @@ pub fn inspect(driver: &Driver) -> Result<()> {
     ensure!(original["config"]["test-mode"].as_str() == Some("false"));
 
     let payload = json!({
-        "tenant": TENANT, "event": driver.event, "eventName":format!("Council election {}", driver.tag),
+        "form":form,"tenant": TENANT, "event": driver.event, "eventName":format!("Council election {}", driver.tag),
         "user":"admin", "password":env::var("ADMIN_PASSWORD")?, "code":code,
     });
     let mut test_config = original.clone();
@@ -174,7 +178,9 @@ pub fn inspect(driver: &Driver) -> Result<()> {
     let result = guard.put(&test_config).and_then(|_| browser(payload));
     guard.restore()?;
     result?;
-    println!("Admin replay: verified the exact synthetic event in the real Admin Portal");
+    if form.is_none() {
+        println!("Admin replay: verified the exact synthetic event in the real Admin Portal");
+    }
     Ok(())
 }
 

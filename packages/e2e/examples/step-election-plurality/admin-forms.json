@@ -1,0 +1,170 @@
+[
+  {
+    "id": "admin-event-1",
+    "title": "The administrator sets random election order in the event form",
+    "scope": "event",
+    "field": "elections_order",
+    "from": "alphabetical",
+    "to": "random"
+  },
+  {
+    "id": "admin-event-2",
+    "title": "The administrator sets the custom election order in the event form",
+    "scope": "event",
+    "field": "elections_order",
+    "from": "random",
+    "to": "custom"
+  },
+  {
+    "id": "admin-event-3",
+    "title": "The administrator sets alphabetical election order in the event form",
+    "scope": "event",
+    "field": "elections_order",
+    "from": "random",
+    "to": "alphabetical"
+  },
+  {
+    "id": "admin-event-4",
+    "title": "The administrator shows the cast vote log tab in the event form",
+    "scope": "event",
+    "field": "show_cast_vote_logs",
+    "from": "hide-logs-tab",
+    "to": "show-logs-tab"
+  },
+  {
+    "id": "admin-event-5",
+    "title": "The administrator hides the cast vote log tab in the event form",
+    "scope": "event",
+    "field": "show_cast_vote_logs",
+    "from": "show-logs-tab",
+    "to": "hide-logs-tab"
+  },
+  {
+    "id": "admin-event-6",
+    "title": "The administrator turns on skipping the election list in the event form",
+    "scope": "event",
+    "field": "skip_election_list",
+    "from": false,
+    "to": true
+  },
+  {
+    "id": "admin-event-7",
+    "title": "The administrator turns off skipping the election list in the event form",
+    "scope": "event",
+    "field": "skip_election_list",
+    "from": true,
+    "to": false
+  },
+  {
+    "id": "admin-event-8",
+    "title": "The administrator sets the logo address in the event form",
+    "scope": "event",
+    "field": "logo_url",
+    "from": "https://example.invalid/robot/old-logo.png",
+    "to": "https://example.invalid/robot/admin-logo.png"
+  },
+  {
+    "id": "admin-contest-1",
+    "title": "The administrator allows under-votes in the contest form",
+    "scope": "contest",
+    "field": "under_vote_policy",
+    "from": "warn",
+    "to": "allowed"
+  },
+  {
+    "id": "admin-contest-2",
+    "title": "The administrator sets an under-vote warning in the contest form",
+    "scope": "contest",
+    "field": "under_vote_policy",
+    "from": "allowed",
+    "to": "warn"
+  },
+  {
+    "id": "admin-contest-3",
+    "title": "The administrator sets an under-vote warning only in review in the contest form",
+    "scope": "contest",
+    "field": "under_vote_policy",
+    "from": "allowed",
+    "to": "warn-only-in-review"
+  },
+  {
+    "id": "admin-contest-4",
+    "title": "The administrator sets an under-vote warning with an alert in the contest form",
+    "scope": "contest",
+    "field": "under_vote_policy",
+    "from": "allowed",
+    "to": "warn-and-alert"
+  },
+  {
+    "id": "admin-contest-5",
+    "title": "The administrator sets an under-vote warning with confirmation in review in the contest form",
+    "scope": "contest",
+    "field": "under_vote_policy",
+    "from": "allowed",
+    "to": "warn-and-confirm-in-review"
+  },
+  {
+    "id": "admin-contest-6",
+    "title": "The administrator sets random candidate order in the contest form",
+    "scope": "contest",
+    "field": "candidates_order",
+    "from": "alphabetical",
+    "to": "random"
+  },
+  {
+    "id": "admin-contest-7",
+    "title": "The administrator sets the custom candidate order in the contest form",
+    "scope": "contest",
+    "field": "candidates_order",
+    "from": "random",
+    "to": "custom"
+  },
+  {
+    "id": "admin-contest-8",
+    "title": "The administrator sets alphabetical candidate order in the contest form",
+    "scope": "contest",
+    "field": "candidates_order",
+    "from": "random",
+    "to": "alphabetical"
+  },
+  {
+    "id": "admin-election-1",
+    "title": "The administrator turns on the cast confirmation in the election form",
+    "scope": "election",
+    "field": "cast_vote_confirm",
+    "from": false,
+    "to": true
+  },
+  {
+    "id": "admin-election-2",
+    "title": "The administrator turns off the cast confirmation in the election form",
+    "scope": "election",
+    "field": "cast_vote_confirm",
+    "from": true,
+    "to": false
+  },
+  {
+    "id": "admin-election-3",
+    "title": "The administrator shows the audit button in the election form",
+    "scope": "election",
+    "field": "audit_button_cfg",
+    "from": "not-show",
+    "to": "show"
+  },
+  {
+    "id": "admin-election-4",
+    "title": "The administrator hides the audit button in the election form",
+    "scope": "election",
+    "field": "audit_button_cfg",
+    "from": "show",
+    "to": "not-show"
+  },
+  {
+    "id": "admin-election-5",
+    "title": "The administrator moves the audit button into help in the election form",
+    "scope": "election",
+    "field": "audit_button_cfg",
+    "from": "show",
+    "to": "show-in-help"
+  }
+]

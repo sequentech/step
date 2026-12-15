@@ -3,6 +3,7 @@
 
 //! Native election stories, run only inside the bootstrapped disposable Compose driver.
 mod access;
+mod admin_forms;
 mod admin_replay;
 mod authoring;
 mod ballot_service;
@@ -750,6 +751,10 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let first = args.next();
     let args = args.collect::<Vec<_>>();
+    if first.as_deref() == Some("--admin-forms") {
+        ensure!(args.len() <= 1);
+        return admin_forms::run(args.first().map(String::as_str));
+    }
     let pack = match first.as_deref() {
         Some("--event-branding") => Some(branding::Pack::Branding),
         Some("--ballot-layout") => Some(branding::Pack::Layout),

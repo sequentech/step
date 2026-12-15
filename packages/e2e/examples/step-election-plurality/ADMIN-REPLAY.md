@@ -98,3 +98,14 @@ event name in the live UI, and restored test-tenant OTP settings.
 A local browser lane pass, a working Explorer HTTPS URL, or a mocked reverse
 proxy is **not** proof of the last step. An existing authorized Codespace and
 a Docker-capable isolated replay are needed before enabling a clickable link.
+
+## Local authoring comparisons (not retained replay)
+
+Use `scripts/e2e/run.sh --suite rust-admin-forms --admin-case admin-event-1`
+to exercise one field, or omit the case to run the 21 event, election and
+contest comparisons. Each case imports a new synthetic event, edits one field
+in the real Admin Portal, navigates away and reopens it, checks persistence,
+then checks the published ballot style. This mode rejects CI, retained stacks
+and external overlays. Unlike the read-only replay, it edits the disposable
+fixture. Local DOM checks alone are not live parity evidence; the existing
+Robot coverage gate and screenshots remain required.
