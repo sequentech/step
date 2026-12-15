@@ -2866,7 +2866,7 @@ const englishTranslation = {
                     "Export can be a long operation. Are you sure you want to export records?",
                 encryptWithPassword: "Encrypt with Password",
                 passwordForcedNote:
-                    "The archive will be password protected anyway: reports, applications and bulletin-board data are always encrypted. Tick the box to also include decrypted secret voter fields.",
+                    "The archive will be password protected anyway: reports, applications, bulletin-board data, activity logs and publications are always encrypted. Tick the box to also include decrypted secret voter fields.",
                 integrationSecrets: "Integration secrets (service credentials)",
                 integrationSecretsNote:
                     "The archive will contain the Scanovate liveness secret in clear text once decrypted. Keep the archive and its password secret, and import it only where that Liveness Plus service is meant to be used.",
