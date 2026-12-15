@@ -286,7 +286,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
             return
         }
         localStorage.removeItem("token")
-        keycloak.logout()
+        keycloak.logout(keycloak.idToken ? {logoutMethod: "POST"} : undefined)
     }
 
     const login = (tenantId: string, eventId: string) => {
