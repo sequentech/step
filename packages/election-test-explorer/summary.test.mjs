@@ -1,46 +1,50 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import assert from "node:assert/strict"
+import {strict as assert} from "node:assert"
 import {test} from "node:test"
 import {summarize} from "./summary.mjs"
 
-test("shows all scenarios and expected versus actual on the workflow page", () => {
-    const summary = summarize([
-        {title: "Council election", status: "failed", steps: [
-            {title: "Vote", status: "failed", detail: "Receipt signature", expected: "64 bytes", actual: "JSON string"},
-            {title: "Tally", status: "pending"},
-        ]},
-        {title: "Revote limit", status: "passed", steps: [{title: "Publish", status: "passed"}]},
-    ])
-    assert.match(summary, /2 scenarios recorded/)
-    assert.match(summary, /\| Tally \| Not reached \|/)
-    assert.match(summary, /\*\*Why:\*\* Receipt signature/)
-    assert.match(summary, /\*\*Expected:\*\* 64 bytes/)
-    assert.match(summary, /\*\*Actual:\*\* JSON string/)
-    assert.match(summary, /Revote limit · Passed/)
+const counts = (passed, failed) => ({passed, failed, skipped: 0, "not-run": 0})
+const failure = {
+    id: "Stack lane.Tally.T", run: 0, suite: "Stack lane.Tally", name: "Alice wins", status: "failed",
+    source: "scripts/e2e/robot/battery/tally/sheets_stack.robot", line: 12, tags: [],
+    message: "Expected 4 votes but got 3",
+    steps: [{title: "When the tally runs", status: "passed"},
+        {title: "Then Alice has 4 votes", status: "failed", steps: [{title: "Should Be Equal", status: "failed"}]}],
+}
+
+test("lists every lane and points at the failed step of each failed test", () => {
+    const markdown = summarize({
+        runs: [{name: "Stack lane", complete: true, status: "failed", counts: counts(5, 1)},
+            {name: "Core lane", complete: false, status: "running", counts: counts(3, 0)}],
+        tests: [failure],
+    })
+    assert.match(markdown, /\| Stack lane \| Failed \| 5 \| 1 \| 0 \| 0 \|/)
+    assert.match(markdown, /\| Core lane \| Incomplete \| 3 \| 0 \| 0 \| 0 \|/)
+    assert.match(markdown, /1 failed test/)
+    assert.match(markdown, /Then Alice has 4 votes → Should Be Equal/)
+    assert.match(markdown, /Expected 4 votes but got 3/)
 })
 
 test("keeps links, mentions, HTML and table delimiters from becoming Markdown", () => {
-    const summary = summarize([{title: "<img> @team", status: "failed",
-        steps: [{title: "Vote | cast", status: "failed", detail: "[x](https://example.org)\n#new"}]}])
-    assert.doesNotMatch(summary, /<img>|@team|\[x\]|\n#new|Vote \| cast/)
-    assert.match(summary, /Vote &#124; cast/)
+    const markdown = summarize({
+        runs: [{name: "Lane | x", complete: true, status: "failed", counts: counts(0, 1)}],
+        tests: [{...failure, name: "[link](https://x) <b>@someone</b> | pipe", message: "`code`"}],
+    })
+    assert.doesNotMatch(markdown, /\[link\]\(|<b>|@someone|`code`|Lane \| x/)
 })
 
-test("summarizes a full-size suite without losing failures or the complete totals", () => {
-    const rows = Array.from({length: 1009}, (_, i) => ({
-        title: "Passing case " + i, status: "passed",
-        steps: Array.from({length: 12}, () => ({title: "Synthetic step ".repeat(12), status: "passed"})),
-    }))
-    rows.push({title: "Late failed case", status: "failed", steps: [
-        {title: "Compare tally", status: "failed", expected: "Four", actual: "Three"},
-    ]})
-    const summary = summarize(rows)
-    assert.ok(Buffer.byteLength(summary) < 512 * 1024)
-    assert.match(summary, /1010 scenarios recorded/)
-    assert.match(summary, /Passed: 1009 · Failed: 1/)
-    assert.match(summary, /Late failed case/)
-    assert.match(summary, /\*\*Actual:\*\* Three/)
-    assert.match(summary, /Showing \d+ of 1010 scenarios/)
+test("stays under the run page limit without losing the totals", () => {
+    const tests = Array.from({length: 5000}, (_, i) => ({...failure, id: "t" + i, message: "x".repeat(600)}))
+    const markdown = summarize({runs: [{name: "Stack lane", complete: true, status: "failed", counts: counts(0, 5000)}], tests})
+    assert.ok(Buffer.byteLength(markdown) <= 500 * 1024 + 200)
+    assert.match(markdown, /\| Stack lane \| Failed \| 0 \| 5000 \|/)
+    assert.match(markdown, /Showing \d+ of 5000 failed tests/)
+})
+
+test("an empty or green run says so", () => {
+    assert.match(summarize({runs: [], tests: []}), /No test recorded a result/)
+    assert.match(summarize({runs: [{name: "Core lane", complete: true, status: "passed", counts: counts(1, 0)}],
+        tests: [{...failure, status: "passed"}]}), /No test failed/)
 })

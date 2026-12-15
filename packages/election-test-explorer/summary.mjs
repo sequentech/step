@@ -5,66 +5,58 @@ import {realpath} from "node:fs/promises"
 import {pathToFileURL} from "node:url"
 import {snapshot} from "./index.mjs"
 
-const statuses = {
-    passed: "Passed", failed: "Failed", running: "Incomplete",
-    skipped: "Skipped", pending: "Not reached",
-}
+const NAMES = {passed: "Passed", failed: "Failed", skipped: "Skipped", "not-run": "Not run", running: "Incomplete"}
+const LIMIT = 500 * 1024
 
 // Render evidence as text, not arbitrary GitHub Markdown, links, or HTML.
-function cell(value) {
-    return value.replace(/[\r\n\t]+/g, " ").replace(/[^\p{L}\p{N} .,;?!()+=−–→]/gu,
+export function cell(value) {
+    return String(value).replace(/[\r\n\t]+/g, " ").replace(/[^\p{L}\p{N} .,;?!()+=−–→]/gu,
         char => "&#" + char.codePointAt(0) + ";")
 }
 
-export function summarize(rows) {
+// The deepest failed step on the path to a test's failure: the sentence a reader acts on.
+function failedPath(steps, path = []) {
+    const failed = steps.find(step => step.status === "failed")
+    if (!failed) return path
+    return failedPath(failed.steps || [], path.concat(failed))
+}
+
+export function summarize(report) {
+    const {runs, tests} = report
     const lines = ["## Election Test Explorer", ""]
-    if (!rows.length) return lines.concat("No test recorded a result.", "").join("\n")
-    lines.push(rows.length + (rows.length === 1 ? " scenario recorded." : " scenarios recorded."), "")
-    const totals = Object.keys(statuses).map(status =>
-        statuses[status] + ": " + rows.filter(row => row.status === status).length)
-    lines.push(totals.join(" · "), "")
-    const prioritized = [
-        ...rows.filter(row => row.status !== "passed"),
-        ...rows.filter(row => row.status === "passed"),
-    ]
-    let shown = 0
+    if (!tests.length) return lines.concat("No test recorded a result.", "").join("\n") + "\n"
+    lines.push("| Lane | Status | Passed | Failed | Skipped | Not run |", "| --- | --- | --- | --- | --- | --- |")
+    for (const run of runs) {
+        const {counts} = run
+        lines.push("| " + [cell(run.label || run.name), NAMES[run.complete ? run.status : "running"], counts.passed,
+            counts.failed, counts.skipped, counts["not-run"]].join(" | ") + " |")
+    }
+    lines.push("")
+    const failed = tests.filter(test => test.status === "failed")
+    if (!failed.length) {
+        lines.push("No test failed.", "")
+        return lines.join("\n") + "\n"
+    }
+    lines.push("### " + failed.length + (failed.length === 1 ? " failed test" : " failed tests"), "")
     let bytes = Buffer.byteLength(lines.join("\n"))
-    for (const row of prioritized) {
-        const section = []
-        section.push("### " + cell(row.title) + " · " + statuses[row.status], "")
-        section.push("| Step | Result |", "| --- | --- |")
-        for (const step of row.steps) {
-            section.push("| " + cell(step.title) + " | " + statuses[step.status] + " |")
-        }
+    let shown = 0
+    for (const test of failed) {
+        const section = ["**" + cell(test.name) + "**", "",
+            "- **Suite:** " + cell(test.suite) + (test.source ? " (" + cell(test.source + (test.line ? ":" + test.line : "")) + ")" : "")]
+        const path = failedPath(test.steps)
+        if (path.length) section.push("- **Failed step:** " + path.map(step => cell(step.title)).join(" → "))
+        if (test.message) section.push("- **Message:** " + cell(test.message.slice(0, 600)))
         section.push("")
-        for (const step of row.steps.filter(step => step.status === "failed")) {
-            section.push("**Failed step:** " + cell(step.title), "")
-            for (const [key, name] of [["detail", "Why"], ["expected", "Expected"], ["actual", "Actual"]]) {
-                if (step[key]) section.push("- **" + name + ":** " + cell(step[key]))
-            }
-            section.push("")
-        }
-        if (row.setup && row.status === "passed") {
-            const {election, district, method, seats, min, max, candidates} = row.setup
-            section.push("**Verified demo:** " + [election, district, method].map(cell).join(" · ") +
-                " · " + seats + " seats", "",
-                "**Ballot:** Select " + min + " to " + max + " from " + candidates.map(cell).join(", "), "")
-        }
-        if (row.tally && row.status === "passed") {
-            const tally = Object.entries(row.tally.candidate_totals).map(([name, count]) => cell(name) + " " + count)
-            section.push("**Tally:** " + tally.join(", "), "")
-        }
         const size = Buffer.byteLength(section.join("\n")) + 1
-        if (bytes + size > 500 * 1024) break
+        if (bytes + size > LIMIT) break
         lines.push(...section)
         bytes += size
         shown++
     }
-    if (shown < rows.length) {
-        lines.push("Showing " + shown + " of " + rows.length + " scenarios. Download the full Explorer for all details.", "")
+    if (shown < failed.length) {
+        lines.push("Showing " + shown + " of " + failed.length + " failed tests. Download the Explorer for all details.", "")
     }
-    const markdown = lines.join("\n") + "\n"
-    return markdown
+    return lines.join("\n") + "\n"
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(await realpath(process.argv[1])).href) {

@@ -3,145 +3,105 @@
 
 # Sequent Election Test Explorer
 
-The 10.1 pilot follows **Five ballots elect two council members**.
-A native Rust driver runs the same story separately from the existing Robot
-coverage gate. Both paths record progress and independently check the stored
-results with the Rust checkpoint. The Explorer shows the steps and, on success, the actual turnout,
-candidate totals and winners. It does not run shell commands from the browser.
+Every election test is a natural-language `.robot` story: Given an election, When voters
+act, Then the stored results say what an election officer expects. The Explorer shows
+those stories as they ran — every lane of the
+[configuration battery](../../docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-battery-run.md)
+and the five-ballot council election — with each test's Given/When/Then steps, the
+arguments as written, nested keyword calls, timings, tags, source file and line, and
+failure messages. It runs no commands and serves no files of the run.
 
-## Codespace or local development
+The data comes from [step-robot](../step-robot), the Rust runner of the `.robot`
+suites:
 
-Use the PR branch, Node 20+ and the existing
-[Linux test stack prerequisites](../../docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-battery-run.md).
-Allow room for Docker builds and the stack's free-space check. From the repo
-root, choose a **fresh directory for every run** on the Docker-visible workspace.
+- `step-robot --explorer DIR …` writes `DIR/explorer.jsonl` while it runs, one line
+  per finished test, then `DIR/explorer.json` when it ends.
+- `step-robot --explorer-from output.xml --explorer DIR` converts any Robot
+  `output.xml`, including the browser lane's, which Robot Framework still runs.
 
-Terminal 1:
+Only the story is kept: log messages and variable values never reach the Explorer.
+A failed suite teardown marks the tests below it, as Robot's own result readers do.
+
+## A local or Codespace run
+
+Use Node 20+ and the [Linux test stack prerequisites](../../docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-battery-run.md).
+From the repository root, start a lane with the branch's battery runner (each lane
+writes `robot/<lane>/explorer/`):
 
 ```sh
-mkdir -p .cache
-export STEP_E2E_OUTPUT_DIR="$(mktemp -d "$PWD/.cache/council.XXXXXX")"
-mkdir "$STEP_E2E_OUTPUT_DIR/explorer"
-echo "$STEP_E2E_OUTPUT_DIR/explorer"
-scripts/e2e/run.sh --suite rust-plurality
+scripts/e2e/run-battery.sh --lanes core,stack --paths tally   # ovcs
+scripts/e2e/run.sh --lanes core,stack --paths tally           # release/10.1
 ```
 
-Terminal 2, using the path printed above in place of RUN_DIR:
+In a second terminal, with the output directory the runner printed:
 
 ```sh
-node packages/election-test-explorer/index.mjs serve RUN_DIR
+node packages/election-test-explorer/index.mjs serve OUTPUT_DIR/robot
 ```
 
 Open the **private** port 4178 from Codespaces' Ports tab, or
-<http://127.0.0.1:4178> locally. The launcher prints the forwarded URL in a
-Codespace. Selecting a scenario adds
-`#case=…` to the URL, so the same private viewer can reopen it directly.
-The viewer waits for the first step during
-setup and refreshes automatically. It shows a timeline, not a live browser
-stream. Stop the viewer with Ctrl+C. If setup fails before the first snapshot,
-check the runner rather than treating an empty screen as a passing test.
+<http://127.0.0.1:4178> locally. The page follows the run: tests appear as they
+finish, and a lane that is still running is marked **Running**. Selecting a test adds
+`#case=…` to the URL, so the same view can reopen it. Filter by lane, status, or
+search a test name, suite, tag or file. Stop the viewer with Ctrl+C.
 
-The shared Compose launcher and bootstrap still use existing Python helpers.
-The native lifecycle itself does not invoke Robot or Python.
+The five-ballot election alone: `scripts/e2e/run.sh --suite robot` on ovcs,
+`scripts/e2e/run.sh --lanes plurality` on release/10.1, then serve `OUTPUT_DIR/robot`.
 
 ## GitHub Actions
 
-To open a run **without handling a ZIP**, from this checkout in a Codespace or locally:
+The `coverage` job of `.github/workflows/robot-election.yml` builds one Explorer for
+every shard of the run and uploads it as `election-test-explorer-battery-<branch>`
+(`-ovcs` or `-10.1`); the run page lists every lane's totals and each failed test
+with the step that failed. To open it without handling a ZIP, from this checkout:
 
 ```sh
 node packages/election-test-explorer/index.mjs actions RUN_ID
 ```
 
-Use the numeric run ID from the GitHub Actions URL. With GitHub CLI signed in
-for Actions read access to sequentech/step and `unzip` installed, open private
-port 4178 as above. The local viewer combines the available native scenarios and
-PC-08 ballot capture. It verifies the downloaded archive digests, reads only
-known files, deletes temporary files and renders the data with **local** code.
-GitHub still stores the authenticated ZIP; this does not deploy a public site.
-Restart the command to pick up a later artifact.
+Use the numeric run ID from the GitHub Actions URL, with GitHub CLI signed in for
+Actions read access to sequentech/step and `unzip` installed. The command verifies the
+downloaded archive digests, reads only the embedded data and known files, deletes its
+temporary files and renders the data with **local** code. Alternatively download the
+artifact, extract it and open `index.html`: it needs no server or internet connection.
+In a saved report, **Incomplete** means a lane had not finished when it was exported.
 
-Alternatively:
-
-Download `election-test-explorer-native-10-1` (native Rust) or
-`election-test-explorer-10-1` (Robot reference) from the run, extract the archive
-and open `index.html` directly. It needs no server or internet connection.
-In a saved report, **Incomplete** means the runner had not recorded a final
-status at export. A failed checkpoint does not publish an unverified tally.
-
-To reproduce the export locally, supply a new destination and scan it before sharing:
+To reproduce an export locally, supply a new destination and scan it before sharing:
 
 ```sh
-node packages/election-test-explorer/index.mjs export RUN_DIR NEW_REPORT_DIR
+node packages/election-test-explorer/index.mjs export OUTPUT_DIR/robot NEW_REPORT_DIR
 python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py NEW_REPORT_DIR
 node --test packages/election-test-explorer/*.test.mjs
 ```
 
-The viewer reads version 1 `run.json` from a dedicated case directory or
-subdirectories with distinct case IDs. Only approved synthetic fields and the
-declared `tally-summary.json` counts are included. Unknown artifact paths,
-raw logs, credentials and ballot openings do not belong in these manifests.
-No arbitrary file server or public preview is required.
-
 ## Actual Voting Portal capture
 
-PC-08 is a separate browser scenario, not a screenshot of the native
-five-ballot run. After the real portal displays the verified two-selection
-instructions and the unmarked Alice, Bob and Carol ballot, PC-08 captures only
-the ballot body. The account header, authentication screens, audit openings
-and cast receipts are not part of this Explorer preview.
-
-To reproduce on a disposable Linux stack with the existing portal overlay,
-set a fresh `STEP_E2E_OUTPUT_DIR` as above, then run:
+PC-08 is a browser-lane case. After the real portal displays the verified
+two-selection instructions and the unmarked Alice, Bob and Carol ballot, PC-08
+captures only the ballot body. `step-record-pc08` turns that passing capture into a
+`run.json` the Explorer shows with the image; CI uploads it as
+`election-test-explorer-ballot-<branch>` (`-ovcs` or `-10.1`). To reproduce on a
+disposable Linux stack, run PC-08 with the branch's battery runner, then import it:
 
 ```sh
+scripts/e2e/run-battery.sh --lanes browser --paths portal/cast-dialogs.robot --test 'PC-08*'   # ovcs
 STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml \
-  scripts/e2e/run.sh --suite robot --lanes browser --paths portal/cast-dialogs.robot --test 'PC-08*'
+  scripts/e2e/run.sh --lanes browser --paths portal/cast-dialogs.robot --test 'PC-08*'   # release/10.1
 cargo run --locked --manifest-path packages/Cargo.toml -p e2e --example step-record-pc08 -- \
   "$STEP_E2E_OUTPUT_DIR/robot/browser" "$STEP_E2E_OUTPUT_DIR/pc08" "$(git rev-parse HEAD)"
 node packages/election-test-explorer/index.mjs serve "$STEP_E2E_OUTPUT_DIR/pc08"
 ```
 
-The importer refuses old full-page captures, unrelated tests and screenshots
-not backed by a passing PC-08 capture step. This is saved evidence, not a live
-Voting Portal or Admin Portal session.
+The importer refuses old full-page captures, unrelated tests and screenshots not
+backed by a passing PC-08 capture step.
 
-## Downloads on a passed native run
+## Data format
 
-- **Election setup (JSON)**, when available, is the portable synthetic election
-  configuration, not an Admin Portal export ZIP or a backup. To recreate the configuration in a
-  disposable 10.1 test environment with a configured Step CLI, run:
-
-  ```sh
-  step-cli step import-election --file-path election-setup.json --is-local
-  ```
-
-  The native driver imports these exact synthetic bytes as a second event and
-  checks the saved contest, candidates, area assignment, channel and revote limit
-  before declaring the download. The configuration panel lets you try selecting
-  candidates without casting anything. It is not a live Admin Portal session.
-  The setup uses the destination's default Keycloak realm. It does not contain the
-  roster, ballots, ceremony keys or tally state.
-- **Tally report (HTML)**, when available, is the original aggregate report
-  produced by the product. Download it and open it on your computer; the
-  Explorer does not execute report content in the app.
-
-Keep the extracted `downloads/` folder beside `index.html`. The pilot does not
-publish raw tally archives, realm exports, or PDFs. CI scans the standalone
-HTML and each original text download before uploading.
-
-## Replay a verified checkpoint locally
-
-Use the live viewer directions above, substituting the command shown under
-**Verified checkpoints** in the council case. For example:
-
-```sh
-scripts/e2e/run.sh --suite rust-plurality --keep --replay-to open
-```
-
-Each replay starts a fresh disposable election. Pick `imported`, `ceremony`,
-`open`, `cast` or `tally`. The driver stops after verifying that milestone;
-it does not roll back or resume a saved run. The Explorer shows the verified
-history, and at `tally` the checked totals. A replay is **skipped** for
-coverage, never a full pass. The CLI rejects replays in CI and without
-`--keep`. No Admin or voting credentials or service ports are exposed.
-Use the cleanup command printed by the launcher to remove the retained stack.
+Version 2 `explorer.json`: `schemaVersion`, `name`, `generator`, `generated`, `status`
+(`passed`, `failed`, `skipped`), `durationMs`, `metadata`, `errors` and `tests`. Each
+test has `id` (the suite's long name and the test name), `suite`, `name`, `source`,
+`line`, `doc`, `tags`, `status` (also `not-run`), `message`, `start`, `durationMs`
+and `steps`; each step has `title`, `kind` (`SETUP`, `TEARDOWN`, `FOR`, `IF`, …),
+`args`, `status`, `message`, `durationMs` and nested `steps`. The reader accepts only
+these fields, refuses linked files, duplicate test IDs and paths outside the
+repository, and reads at most four directory levels below the folder it is given.
