@@ -134,7 +134,7 @@ jobs:
 
       - name: Check every keyword the step-robot lanes use is ported to Rust
         run: |
-          cargo build --locked --manifest-path packages/Cargo.toml -p step-robot
+          (cd packages && cargo build --locked -p step-robot)
           robot=packages/target/debug/step-robot
           # The cases only the other product line supports (scripts/e2e/product) are not this branch's.
           exclusion=$(python3 scripts/e2e/robot/battery/common/product.py --exclude)
