@@ -44,6 +44,22 @@ Set up basic details and configure multilingual names for your Election Event.
 - **Name**: Enter the official name of your Election Event.
 - **Alias (optional)**: Internal alias used only in the system's side menu.
 - **Description (optional)**: Provide a description for your Election Event.
+- **Permission Label (optional)**: Restrict this Election Event to the admin users who carry the label. Shown only to users with the `permission-label-write` permission. See [Assigning a Permission Label to an Election Event](#assigning-a-permission-label-to-an-election-event).
+
+### Assigning a Permission Label to an Election Event
+
+A permission label on an Election Event controls which Admin Portal users can access it. To assign one, open the Election Event's **Data** tab, expand **General**, enter the label in **Permission Label** (below the language tabs) and select **Save**. Clearing the field removes the label. Editing the field requires the `permission-label-write` permission, and saving the event requires `election-event-write`.
+
+- **What it restricts**: the Election Event and everything that belongs to it: its Elections, Areas, documents, scheduled events, tasks and voters. Only admin users whose **Permission Label** attribute contains the label see or modify them.
+- **Elections inside the event**: an Election is reachable only when both its own label (if any) and the label of its Election Event allow it.
+- **No label**: an Election Event without a label is visible to every admin user of the tenant.
+- **Labels you can assign**: you can only set a label that your own user carries. If you save any other label, the Admin Portal shows an error (**check constraint of an insert/update permission has failed**) and the label is not saved. To use a new label, first add it to your own user, as described in [Assigning a Permission Label](../03-election/03-election_management_election_data.md#assigning-a-permission-label), then save the event.
+
+:::warning
+Once an Election Event carries a label, admin users without that label no longer see it or anything inside it, including admin users with no labels at all. Make sure at least one admin user carries every label in use.
+:::
+
+**Recovering an event whose label no admin carries**: add the label to the **Permission Label** attribute of an admin user in Keycloak (in the tenant realm, edit the user's attributes and add the label to `permission_labels`). That user sees the event again after signing in anew, and can then change or clear the label.
 
 ## Language & Region
 
@@ -91,8 +107,15 @@ Manage how the ballot appears in the Voting Portal.
 - **Show User Profile**: Show user profile information in the Voting Portal.
 - **Show Cast Vote Logs Tab**: Policy to enable the CastVote Immutable logs in the Ballot Locator.
 - **Logo URL (optional)**: Provide a link to a logo to display.
+- **Browser tab icon URL (optional)**: A link to the icon shown in the browser tab of the Voting Portal. It must be an `http` or `https` address, or a path served by the Voting Portal itself (such as `/icon.svg`).
+- **Browser tab title (optional)**: The title shown in the browser tab of the Voting Portal. Without one, the tab reads "Voting Portal".
+- **Platform branding**: **Show** (the default) or **Hide**. With **Hide**, the Voting Portal leaves out the platform's own logo and tab icon where the event sets none, the "powered by" footer and the version label. See [Branding from the first page](../09-voting-portal-custom-css.md#branding-from-the-first-page).
 - **Redirect Finish URL (optional)**: Redirect users to a URL after completing voting.
 - **Custom CSS**: Apply custom styles to the ballot design. Ballot error and warning messages expose stable CSS classes that can be targeted here — see [Styling Ballot Errors and Warnings with Custom CSS](../08-ballot-errors-custom-css.md).
+
+:::note
+The Voting Portal reads the browser tab icon, the tab title and the platform branding policy from the event's published ballot. After changing them, publish the ballot again for voters to see the change.
+:::
 
 ## Voting Channels Allowed
 

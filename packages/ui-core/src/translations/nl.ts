@@ -101,6 +101,9 @@ const dutchTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Fout bij het converteren van in te vullen tekst van bytes naar UTF-8 string: {{errorMessage}}",
                 ballotTooLarge: "Stembiljet groter dan verwacht",
+                duplicatedSelection: "Dezelfde keuze is meer dan eens geselecteerd",
+                blankBallotWithSelections:
+                    "Stembiljet als blanco gemarkeerd maar vraag heeft selecties",
             },
             implicit: {
                 selectedMax_one: "Deselecteer {{count}} kandidaat.",
@@ -126,6 +129,8 @@ const dutchTranslation: TranslationType = {
                     "Ongeldige stem! De voorkeursvolgorde heeft een of meer hiaten.",
                 duplicatedPosition:
                     "Ongeldige stem! Dezelfde positie is geselecteerd voor twee of meer kandidaten.",
+                selectedDisabledCandidate:
+                    "Ongeldige stem! Er is een uitgeschakelde kandidaat geselecteerd.",
             },
             explicit: {
                 notAllowed:

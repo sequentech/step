@@ -49,6 +49,7 @@ import {
     ITenantSettings,
     EVotingPortalCountdownPolicy,
     EElectionEventLockedDown,
+    EPlatformBrandingPolicy,
     EElectionEventEnrollment,
     EElectionEventOTP,
     EElectionEventContestEncryptionPolicy,
@@ -78,6 +79,7 @@ import {
     DEFAULT_NUMBER_FORMAT_POLICY,
 } from "@sequentech/ui-core"
 import {ListActions} from "@/components/ListActions"
+import {isAcceptedFaviconUrl} from "./faviconUrlValidation"
 import {ImportDataDrawer} from "@/components/election-event/import-data/ImportDataDrawer"
 import {ListSupportMaterials} from "../SupportMaterials/ListSuportMaterial"
 import {useTenantStore} from "@/providers/TenantContextProvider"
@@ -119,6 +121,7 @@ import {
 } from "@/components/election-event/PasswordPolicyAccordion"
 import {SettingsLanguageSelector} from "../../components/SettingsLanguageSelector"
 import {getNumberFormatPolicyChoices} from "@/services/numberFormatPolicy"
+import {withSubmittedPermissionLabel} from "./permissionLabel"
 import {
     CONFIGURE_RESULTS_WEBSITE_POLICY,
     ConfigureResultsWebsitePolicyData,
@@ -269,6 +272,11 @@ export const EditElectionEventDataForm: React.FC<{
         true,
         authContext.tenantId,
         IPermissions.KEYCLOAK_REALM_ATTRIBUTES_WRITE
+    )
+    const canEditPermissionLabel = authContext.isAuthorized(
+        true,
+        tenantId,
+        IPermissions.PERMISSION_LABEL_WRITE
     )
     const canSave = canEdit || (canReadRealmAttributes && canEditRealmAttributes)
 
@@ -461,6 +469,7 @@ export const EditElectionEventDataForm: React.FC<{
 
             temp.presentation.elections_order ??= ElectionsOrder.ALPHABETICAL
             temp.presentation.number_format_policy ??= DEFAULT_NUMBER_FORMAT_POLICY
+            temp.presentation.platform_branding_policy ??= EPlatformBrandingPolicy.SHOW
 
             if (!temp.presentation.voting_portal_countdown_policy) {
                 temp.presentation.voting_portal_countdown_policy = {
@@ -507,6 +516,7 @@ export const EditElectionEventDataForm: React.FC<{
             weighted_voting_policy?: EElectionEventWeightedVotingPolicy
             delegated_voting_policy?: EElectionEventDelegatedVotingPolicy
             decoded_ballot_inclusion_policy?: EElectionEventDecodedBallots
+            favicon_url?: string | null
         }
     }): Record<string, unknown> => {
         const errors: Record<string, unknown> = {}
@@ -521,6 +531,12 @@ export const EditElectionEventDataForm: React.FC<{
                     t("electionEventScreen.field.votingPortalDateTimeFormat.customFormat.invalid")
                 ),
             }
+        }
+
+        if (!isAcceptedFaviconUrl(values?.presentation?.favicon_url)) {
+            presentationErrors.favicon_url = String(
+                t("electionEventScreen.field.faviconUrlInvalid")
+            )
         }
 
         // A voter's weight is applied by counting their ballot more than once, so it has no
@@ -771,6 +787,13 @@ export const EditElectionEventDataForm: React.FC<{
         return Object.values(EElectionEventContestEncryptionPolicy).map((value) => ({
             id: value,
             name: t(`electionEventScreen.field.contestEncryptionPolicy.options.${value}`),
+        }))
+    }
+
+    const platformBrandingPolicyChoices = () => {
+        return Object.values(EPlatformBrandingPolicy).map((value) => ({
+            id: value,
+            name: t(`electionEventScreen.field.platformBrandingPolicy.options.${value}`),
         }))
     }
 
@@ -1138,7 +1161,7 @@ export const EditElectionEventDataForm: React.FC<{
         setActivateSave(false)
 
         return {
-            ...values,
+            ...withSubmittedPermissionLabel(values, canEditPermissionLabel),
             presentation: {
                 ...values.presentation,
                 // A disabled input isn't submitted, and the number format's is
@@ -1223,6 +1246,13 @@ export const EditElectionEventDataForm: React.FC<{
                             {renderTabs(parsedValue)}
                         </Tabs>
                         {renderTabContent(parsedValue)}
+                        {canEditPermissionLabel && (
+                            <TextInput
+                                disabled={!canEdit}
+                                source="permission_label"
+                                label={String(t("electionEventScreen.edit.permissionLabel"))}
+                            />
+                        )}
                     </AccordionDetails>
                 </Accordion>
 
@@ -1364,6 +1394,28 @@ export const EditElectionEventDataForm: React.FC<{
                             resettable={true}
                             source={"presentation.logo_url"}
                             label={String(t("electionEventScreen.field.logoUrl"))}
+                        />
+                        <TextInput
+                            resettable={true}
+                            source={"presentation.favicon_url"}
+                            label={String(t("electionEventScreen.field.faviconUrl"))}
+                        />
+                        <TextInput
+                            resettable={true}
+                            source={"presentation.page_title"}
+                            label={String(t("electionEventScreen.field.pageTitle"))}
+                        />
+                        <SelectInput
+                            source={"presentation.platform_branding_policy"}
+                            choices={platformBrandingPolicyChoices()}
+                            label={String(
+                                t("electionEventScreen.field.platformBrandingPolicy.policyLabel")
+                            )}
+                            helperText={String(
+                                t("electionEventScreen.field.platformBrandingPolicy.helperText")
+                            )}
+                            emptyText={undefined}
+                            validate={required()}
                         />
                         <TextInput
                             resettable={true}
