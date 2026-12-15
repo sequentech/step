@@ -82,8 +82,10 @@ This checks the OVCS count, **not** approval filtering in Windmill.
 
 The same runner also handles the 115 accepted cases in the Town Hall table,
 four comparisons of the OVCS packed encoder, and six display backgrounds
-(reference, all changed and the four PR seed-1 selections). This is a
-fixed PR sample, not the variable-seed nightly generator. Each display
+(reference, all changed and four seeded selections). PRs keep seed 1.
+For a replay, set `STEP_ROBOT_BACKGROUND_SEED` identically on the screen
+runner and coverage checker. The report directory contains the seed and
+replay command in `background-seed.json`. Each display
 background checks all five voters against the original base expectations.
 
 The [fixture](election_rules/meaning.json) keeps the five settings followed

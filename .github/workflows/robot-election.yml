@@ -280,6 +280,7 @@ jobs:
         if: ${{ !cancelled() && steps.native-images.outcome == 'success' }}
         run: |
           docker run --rm --network none --user "$(id -u):$(id -g)" \
+            --env STEP_ROBOT_BACKGROUND_SEED \
             --env STEP_E2E_BUILD_SHA="$(git rev-parse HEAD)" \
             --volume "$STEP_E2E_BIN_DIR:/opt/step-e2e/bin:ro" \
             --volume "$NATIVE_RESULTS:/out" \

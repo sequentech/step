@@ -3,6 +3,10 @@
 
 //! Native synthetic Town Hall, packed codec and core review tests.
 //! No ballots are cast. Synthetic challenge material stays in temporary files.
+#[path = "background/sampling.rs"]
+mod sampling;
+#[path = "background/seed.rs"]
+mod seed;
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
 use std::{
@@ -472,11 +476,12 @@ fn main() -> Result<()> {
                 .is_none_or(|id| id == std::ffi::OsStr::new(&story.id))
         })
         .collect::<Vec<_>>();
-    let meanings = meaning::cases()?
+    let seed = seed::Seed::read()?;
+    let meanings = meaning::cases(&seed)?
         .into_iter()
         .filter(|case| {
             id.as_deref()
-                .is_none_or(|id| id == std::ffi::OsStr::new(case.id))
+                .is_none_or(|id| id == std::ffi::OsStr::new(&case.id))
         })
         .collect::<Vec<_>>();
     ensure!(
@@ -485,6 +490,7 @@ fn main() -> Result<()> {
     );
     let report = Path::new(&report);
     fs::create_dir(report).context("Use a new report directory")?;
+    seed.record(report)?;
     let mut failed = 0;
     for story in cases {
         match story.run(&helper, &report.join(story.id)) {
@@ -508,7 +514,7 @@ fn main() -> Result<()> {
         }
     }
     for case in meanings {
-        match case.run(&helper, &report.join(case.id)) {
+        match case.run(&helper, &report.join(&case.id)) {
             Ok(()) => println!("{}: passed", case.id),
             Err(error) => {
                 eprintln!("{}: {error}", case.id);

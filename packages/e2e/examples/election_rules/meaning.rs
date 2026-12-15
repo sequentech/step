@@ -11,8 +11,8 @@ const CODEC: &str = "scripts/e2e/robot/battery/ballot/packed-codec.robot";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Case {
-    pub id: &'static str,
-    title: &'static str,
+    pub id: String,
+    title: String,
     // blank, invalid, whole blank, decline, layout, portal whole-blank mark
     settings: [&'static str; 6],
     background: Option<[&'static str; 4]>,
@@ -21,8 +21,27 @@ pub(super) struct Case {
     // voter, screen, Mayor, Council, whole-election mark
     checks: Vec<[&'static str; 5]>,
 }
-pub(super) fn cases() -> Result<Vec<Case>> {
-    Ok(serde_json::from_str(include_str!("meaning.json"))?)
+pub(super) fn cases(seed: &seed::Seed) -> Result<Vec<Case>> {
+    let mut cases: Vec<Case> = serde_json::from_str(include_str!("meaning.json"))?;
+    let (sample, _) = sampling::backgrounds(seed);
+    for (slot, mask) in sample.into_iter().enumerate() {
+        let row = slot + 1;
+        let id = format!("ballot-background-seed-1-{row}");
+        let case = cases
+            .iter_mut()
+            .find(|c| c.id == id)
+            .context("Missing background slot")?;
+        let [order, listing, audit, confirm] = [
+            ["alphabetical", "custom"][usize::from(mask >> 3)],
+            ["A first", "B first"][usize::from((mask >> 2) & 1)],
+            ["show", "show-in-help"][usize::from((mask >> 1) & 1)],
+            ["off", "on"][usize::from(mask & 1)],
+        ];
+        case.background = Some([order, listing, audit, confirm]);
+        case.id = format!("ballot-background-seed-{}-{row}", seed.digits);
+        case.title=format!("Seed {} background {row}: every voter's ballot means the same with candidate order {order}, Mayor listing {listing}, audit button {audit}, cast confirmation {confirm}",seed.digits);
+    }
+    Ok(cases)
 }
 
 fn named<'a>(entries: &'a Value, name: &str) -> Result<&'a Value> {
@@ -388,7 +407,7 @@ impl Case {
             )
         };
         let mut stage = 0;
-        manifest(self.id, self.title, suite, steps, out, stage, "running")?;
+        manifest(&self.id, &self.title, suite, steps, out, stage, "running")?;
         let result = (|| {
             if let Some(control) = self.audit {
                 return self.check_audit(helper, control, &mut stage);
@@ -417,8 +436,8 @@ impl Case {
             Ok(())
         })();
         manifest(
-            self.id,
-            self.title,
+            &self.id,
+            &self.title,
             suite,
             steps,
             out,
@@ -433,10 +452,30 @@ impl Case {
 mod tests {
     use super::*;
     #[test]
+    fn historical_pr_examples_still_match() {
+        let snapshot: Vec<Case> = serde_json::from_str(include_str!("meaning.json")).unwrap();
+        let generated = cases(&seed::Seed {
+            digits: "1".into(),
+            source: "default",
+        })
+        .unwrap();
+        assert_eq!(snapshot.len(), generated.len());
+        for (old, new) in snapshot.iter().zip(generated.iter()) {
+            assert_eq!(
+                (&old.id, &old.title, old.background),
+                (&new.id, &new.title, new.background)
+            );
+        }
+    }
+    #[test]
     fn exact_accepted_matrix() {
         let reference =
             include_str!("../../../../scripts/e2e/robot/battery/ballot/ballot-meaning.robot");
-        let cases = cases().unwrap();
+        let cases = cases(&seed::Seed {
+            digits: "1".into(),
+            source: "default",
+        })
+        .unwrap();
         let mut source = reference.lines().filter(|s| s.contains("    accepted    "));
         for c in cases
             .iter()
@@ -471,7 +510,11 @@ mod tests {
     }
     #[test]
     fn display_controls_use_all_five_base_expectations() {
-        let cases = cases().unwrap();
+        let cases = cases(&seed::Seed {
+            digits: "1".into(),
+            source: "default",
+        })
+        .unwrap();
         let base = cases
             .iter()
             .filter(|c| c.title.starts_with("Control base:"))
@@ -509,8 +552,9 @@ mod tests {
         ];
         let (branch, shared): (Vec<_>, Vec<_>) = titles.partition(|s| ovcs_only.contains(s));
         assert_eq!(branch, ovcs_only);
-        assert!(shared
-            .into_iter()
-            .eq(cases.iter().filter(|c| c.audit.is_some()).map(|c| c.title)));
+        assert!(shared.into_iter().eq(cases
+            .iter()
+            .filter(|c| c.audit.is_some())
+            .map(|c| c.title.as_str())));
     }
 }

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Exact run coverage for the migrated native cases, not the full Robot ledger.
+#[path = "background/seed.rs"]
+mod seed;
 use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
 use std::{
@@ -179,8 +181,14 @@ fn verify(expected: &BTreeMap<&str, &str>, records: &[(String, Run)], sha: &str)
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    let seed = seed::Seed::read()?;
+    println!("Background seed {} ({})", seed.digits, seed.source);
+    let seeded = PLAN.replace(
+        "ballot-background-seed-1-",
+        &format!("ballot-background-seed-{}-", seed.digits),
+    );
     let (expected, dir, sha) = match args.as_slice() {
-        [dir, sha] => (plan(PLAN)?, dir, sha),
+        [dir, sha] => (plan(&seeded)?, dir, sha),
         [flag, dir, sha] if flag == "--service-trial" => (service_plan()?, dir, sha),
         _ => bail!("Usage: step-native-coverage [--service-trial] RUN_DIR BUILD_SHA"),
     };
