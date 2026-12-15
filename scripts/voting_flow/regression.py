@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 from database import (
     AREA_MIGRATION,
     CONFIGURATION_QUERY,
+    FINGERPRINT_MIGRATION,
     STORAGE_MIGRATION,
     SCHEDULE_MIGRATION,
 )
@@ -86,6 +87,37 @@ class VotingFlowTests(unittest.TestCase):
                     ).fetchone(), (None,))
         finally:
             self.connection.execute("DROP TABLE sequent_backend.ballot_style")
+
+    def test_fingerprint_index_prebuild_is_reused_and_must_be_valid(self):
+        """Reuse the concurrently prebuilt fingerprint index in the migration and refuse an invalid one."""
+        root = Path(__file__).resolve().parents[2]
+        index = "sequent_backend.cast_vote_ciphertext_fingerprints_idx"
+        up = (FINGERPRINT_MIGRATION / "up.sql").read_text()
+        try:
+            with self.connection.transaction():
+                self.connection.execute((FINGERPRINT_MIGRATION / "down.sql").read_text())
+            subprocess.run([
+                "psql", "-X", "--quiet", "--file",
+                str(root / "scripts/postgres/cast_vote_ciphertext_fingerprints_index.sql"),
+            ], env=self.db.env, check=True, stdout=subprocess.DEVNULL)
+            with self.connection.transaction():
+                self.connection.execute(up)
+            self.assertEqual(self.connection.execute(
+                f"SELECT indisvalid FROM pg_index WHERE indexrelid = '{index}'::regclass"
+            ).fetchone(), (True,))
+
+            # What an interrupted concurrent build leaves behind.
+            self.connection.execute(
+                f"UPDATE pg_index SET indisvalid = false WHERE indexrelid = '{index}'::regclass"
+            )
+            with self.assertRaises(psycopg.errors.RaiseException) as raised:
+                with self.connection.transaction():
+                    self.connection.execute(up)
+            self.assertIn("cast_vote_ciphertext_fingerprints_idx is invalid", str(raised.exception))
+        finally:
+            self.connection.execute(f"DROP INDEX IF EXISTS {index}")
+            with self.connection.transaction():
+                self.connection.execute(up)
 
     def test_schedule_migration_rejects_duplicates_atomically_and_recovers(self):
         """Roll back index creation on duplicate schedules and migrate after correction."""
