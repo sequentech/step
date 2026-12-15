@@ -13,6 +13,11 @@ import {
     setCookie,
     USER_LANGUAGE_COOKIE_NAME,
     getValueFromCookie,
+    sanitizePresentationCss,
+    eventLogo,
+    hidesPlatformBranding,
+    PLATFORM_BRANDING_HIDDEN_CLASS,
+    usePageBranding,
 } from "@sequentech/ui-core"
 import {HomeScreen} from "./screens/HomeScreen"
 import {ConfirmationScreen} from "./screens/ConfirmationScreen"
@@ -28,7 +33,13 @@ import {selectBallotStyleByElectionEventId} from "./store/ballotStyles/ballotSty
 import SequentLogo from "@sequentech/ui-essentials/public/Sequent_logo.svg"
 import BlankLogoImg from "@sequentech/ui-essentials/public/blank_logo.svg"
 
-const StyledAppWrapper = styled(Stack)<{customCss: string}>`
+const StyledAppWrapper = styled(Stack, {
+    shouldForwardProp: (prop) => prop !== "customCss",
+})<{customCss: string}>`
+    &.${PLATFORM_BRANDING_HIDDEN_CLASS} .app-version {
+        display: none;
+    }
+
     ${({customCss}) => customCss}
 `
 
@@ -36,26 +47,16 @@ const StyledApp = styled(Stack)`
     min-height: 100vh;
 `
 
-const HeaderWithContext: React.FC = () => {
+const HeaderWithContext: React.FC<{presentation?: IElectionEventPresentation}> = ({
+    presentation,
+}) => {
     const authContext = useContext(AuthContext)
     const {globalSettings} = useContext(SettingsContext)
-    const routeMatch = useMatch("/tenant/:tenantId/event/:eventId/*")
-    const ballotStyle = useAppSelector(
-        selectBallotStyleByElectionEventId(routeMatch?.params.eventId)
-    )
-
-    let presentation: IElectionEventPresentation | undefined =
-        ballotStyle?.ballot_eml.election_event_presentation
 
     let languagesList = presentation?.language_conf?.enabled_language_codes ?? ["en"]
     let showUserProfile = presentation?.show_user_profile ?? true
 
-    const logoImg =
-        presentation?.logo_url === undefined
-            ? BlankLogoImg
-            : presentation?.logo_url === null
-              ? SequentLogo
-              : presentation?.logo_url
+    const logoImg = eventLogo(presentation, {platform: SequentLogo, blank: BlankLogoImg})
 
     const onChangeLanguage = (lang: string) => {
         if (getValueFromCookie(USER_LANGUAGE_COOKIE_NAME) !== lang) {
@@ -123,18 +124,37 @@ const App = () => {
         }
     }, [ballotStyle?.ballot_eml?.election_event_presentation])
 
+    const presentation: IElectionEventPresentation | undefined =
+        confirmationBallot?.election_config?.election_event_presentation ??
+        ballotStyle?.ballot_eml?.election_event_presentation
+    usePageBranding(presentation)
+    const awaitingEvent = !globalSettings.DISABLE_AUTH && !presentation
+    const showFooter = !awaitingEvent && !hidesPlatformBranding(presentation)
+
     const customCss = useMemo(
         () =>
-            confirmationBallot?.election_config?.election_event_presentation?.css ??
-            ballotStyle?.ballot_eml?.election_event_presentation?.css ??
-            "",
-        [confirmationBallot, ballotStyle]
+            sanitizePresentationCss(
+                confirmationBallot?.election_config?.election_event_presentation?.css ??
+                    ballotStyle?.ballot_eml?.election_event_presentation?.css ??
+                    "",
+                {baseUrl: document.baseURI, publicBucketUrl: globalSettings.PUBLIC_BUCKET_URL}
+            ),
+        [confirmationBallot, ballotStyle, globalSettings.PUBLIC_BUCKET_URL]
     )
 
     return (
-        <StyledAppWrapper customCss={customCss}>
+        <StyledAppWrapper
+            className={
+                hidesPlatformBranding(presentation) ? PLATFORM_BRANDING_HIDDEN_CLASS : undefined
+            }
+            customCss={customCss}
+        >
             <StyledApp className="ballot-verifier app-root">
-                {globalSettings.DISABLE_AUTH ? <Header /> : <HeaderWithContext />}
+                {globalSettings.DISABLE_AUTH ? (
+                    <Header />
+                ) : (
+                    <HeaderWithContext presentation={presentation} />
+                )}
                 <PageBanner marginBottom="auto" component="main" id="main-content" tabIndex={-1}>
                     <Routes>
                         <Route path="*" element={<NotFoundScreen />} />
@@ -196,7 +216,7 @@ const App = () => {
                         />
                     </Routes>
                 </PageBanner>
-                <Footer />
+                {showFooter && <Footer />}
             </StyledApp>
         </StyledAppWrapper>
     )

@@ -20,7 +20,8 @@ use crate::tasks::delete_tenant::delete_tenant_t;
 use crate::tasks::delete_users::delete_users;
 use crate::tasks::edit_user::edit_user;
 use crate::tasks::electoral_log::{
-    electoral_log_batch_dispatcher, enqueue_electoral_log_event, process_electoral_log_events_batch,
+    electoral_log_batch_dispatcher, enqueue_electoral_log_event,
+    process_electoral_log_events_batch, relay_electoral_log_outbox,
 };
 use crate::tasks::execute_tally_session::execute_tally_session;
 use crate::tasks::export_application::export_application;
@@ -90,6 +91,29 @@ pub enum Queue {
     ElectoralLogBatch,
     #[strum(serialize = "electoral_log_event_queue")]
     ElectoralLogEvent,
+    #[strum(serialize = "electoral_log_dead_letter_queue")]
+    ElectoralLogDeadLetter,
+}
+
+/// Audit event/batch queues are consumed only by the durable dispatcher. Keep
+/// existing deployment queue arguments compatible without Celery acknowledging
+/// audit failures before persistence. Caller validates duplicate input first.
+pub fn durable_electoral_log_consumer_queues(queues: Vec<String>, slug: &str) -> Vec<String> {
+    let event = Queue::ElectoralLogEvent.queue_name(slug);
+    let batch = Queue::ElectoralLogBatch.queue_name(slug);
+    let beat = Queue::ElectoralLogBeat.queue_name(slug);
+    let mut selected = Vec::new();
+    for queue in queues {
+        let queue = if queue == event || queue == batch {
+            beat.clone()
+        } else {
+            queue
+        };
+        if !selected.contains(&queue) {
+            selected.push(queue);
+        }
+    }
+    selected
 }
 
 impl Queue {
@@ -166,7 +190,7 @@ pub fn get_worker_threads() -> usize {
 }
 
 /// Update global app execution status.
-#[instrument]
+#[instrument(skip_all)]
 pub fn set_is_app_active(new_val: bool) {
     *IS_APP_ACTIVE
         .write()
@@ -185,7 +209,7 @@ pub fn get_is_app_active() -> bool {
 static CELERY_APP: OnceCell<Arc<Celery>> = OnceCell::const_new();
 
 /// Returns the global Celery app.
-#[instrument]
+#[instrument(skip_all)]
 pub async fn get_celery_app() -> Arc<Celery> {
     CELERY_APP
         .get_or_init(|| async {
@@ -198,7 +222,19 @@ pub async fn get_celery_app() -> Arc<Celery> {
         .clone()
 }
 
-#[instrument]
+/// The AMQP URL without its credentials (`amqp://user:pass@host` becomes
+/// `amqp://***@host`), for log lines and error messages.
+fn redact_amqp_url(url: &str) -> String {
+    let userinfo_start = url.find("://").map_or(0, |scheme_end| scheme_end + 3);
+    match url.rfind('@') {
+        Some(at) if at >= userinfo_start => {
+            format!("{}***{}", &url[..userinfo_start], &url[at..])
+        }
+        _ => url.to_string(),
+    }
+}
+
+#[instrument(skip_all)]
 async fn create_connection() -> Result<(Arc<Connection>, String)> {
     // you can use "amqp://rabbitmq2:5672,amqp://rabbitmq:5672" for $AMQP_ADDR to configure multiple nodes, separated by comma
     let amqp_urls: Vec<String> = std::env::var("AMQP_ADDR")?
@@ -210,8 +246,12 @@ async fn create_connection() -> Result<(Arc<Connection>, String)> {
     for amqp_url in amqp_urls {
         match Connection::connect(&amqp_url, ConnectionProperties::default())
             .await
-            .with_context(|| format!("Failed to connect to any AMQP server {}", amqp_url))
-        {
+            .with_context(|| {
+                format!(
+                    "Failed to connect to any AMQP server {}",
+                    redact_amqp_url(&amqp_url)
+                )
+            }) {
             Ok(connection) => {
                 let arc_conn = Arc::new(connection);
                 // Set the global connection so it can be reused.
@@ -221,7 +261,11 @@ async fn create_connection() -> Result<(Arc<Connection>, String)> {
             }
             Err(e) => {
                 // Log the error and try the next URL.
-                info!("Failed to connect to AMQP server '{}': {:?}", amqp_url, e);
+                info!(
+                    "Failed to connect to AMQP server '{}': {:?}",
+                    redact_amqp_url(&amqp_url),
+                    e
+                );
                 last_error = Some(e);
             }
         }
@@ -231,7 +275,7 @@ async fn create_connection() -> Result<(Arc<Connection>, String)> {
     Err(last_error.unwrap_or(anyhow!("Failed to connect to any AMQP server")))
 }
 
-#[instrument]
+#[instrument(skip_all)]
 pub async fn generate_celery_app() -> Result<Arc<Celery>> {
     let CeleryConfig {
         prefetch_count,
@@ -306,6 +350,7 @@ pub async fn generate_celery_app() -> Result<Arc<Celery>> {
             enqueue_electoral_log_event,
             process_electoral_log_events_batch,
             electoral_log_batch_dispatcher,
+            relay_electoral_log_outbox,
             process_cast_vote,
             edit_user,
             render_document_pdf,
@@ -368,6 +413,7 @@ pub async fn generate_celery_app() -> Result<Arc<Celery>> {
             enqueue_electoral_log_event::NAME => &Queue::ElectoralLogEvent.queue_name(&slug),
             process_electoral_log_events_batch::NAME => &Queue::ElectoralLogBatch.queue_name(&slug),
             electoral_log_batch_dispatcher::NAME => &Queue::ElectoralLogBeat.queue_name(&slug),
+            relay_electoral_log_outbox::NAME => &Queue::ElectoralLogBeat.queue_name(&slug),
             execute_plugin_task::NAME => &Queue::Short.queue_name(&slug),
             prepare_publication_preview::NAME => &Queue::Beat.queue_name(&slug),
             export_tally_results_to_xlsx_task::NAME => &Queue::ImportExport.queue_name(&slug),
@@ -398,7 +444,7 @@ static CELERY_CONNECTION: tokio::sync::RwLock<Option<Arc<Connection>>> =
 
 /// Returns a reused AMQP connection wrapped in an Arc.
 /// If no connection exists (or if it’s disconnected), a new connection is created and stored.
-#[instrument]
+#[instrument(skip_all)]
 pub async fn get_celery_connection() -> Result<Arc<Connection>> {
     let conn_guard = CELERY_CONNECTION.read().await;
 
@@ -417,4 +463,62 @@ pub async fn get_celery_connection() -> Result<Arc<Connection>> {
 
     // No connection exists, create a new one
     create_connection().await.map(|(connection, _)| connection)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn electoral_log_queues_are_left_to_the_dispatcher() {
+        let queues = [
+            "beat",
+            "electoral_log_batch_queue",
+            "electoral_log_beat_queue",
+        ]
+        .iter()
+        .map(|queue| format!("dev_{queue}"))
+        .collect();
+
+        assert_eq!(
+            durable_electoral_log_consumer_queues(queues, "dev"),
+            vec!["dev_beat", "dev_electoral_log_beat_queue"]
+        );
+        assert_eq!(
+            durable_electoral_log_consumer_queues(
+                vec!["dev_electoral_log_event_queue".into()],
+                "dev"
+            ),
+            vec!["dev_electoral_log_beat_queue"]
+        );
+    }
+}
+
+#[cfg(test)]
+mod amqp_url_tests {
+    use super::redact_amqp_url;
+
+    #[test]
+    fn credentials_are_hidden() {
+        assert_eq!(
+            redact_amqp_url("amqp://guest:C90Secret@rabbitmq:5672/%2f"),
+            "amqp://***@rabbitmq:5672/%2f"
+        );
+    }
+
+    #[test]
+    fn credentials_without_a_scheme_are_hidden() {
+        assert_eq!(
+            redact_amqp_url("guest:C90Secret@rabbitmq:5672"),
+            "***@rabbitmq:5672"
+        );
+    }
+
+    #[test]
+    fn a_url_without_credentials_is_unchanged() {
+        assert_eq!(
+            redact_amqp_url("amqp://rabbitmq:5672"),
+            "amqp://rabbitmq:5672"
+        );
+    }
 }
