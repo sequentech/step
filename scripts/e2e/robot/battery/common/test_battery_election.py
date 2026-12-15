@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Offline tests of the OVCS adapters under the shared battery keywords and journeys clients.
+"""Offline tests of the product adapters under the shared battery keywords and journeys clients.
 
 python3 -m unittest scripts.e2e.robot.battery.common.test_battery_election
 """
@@ -29,6 +29,21 @@ SYNTHETIC_ENV = {
 }
 
 
+def on_product(case, name):
+    """Run one test as product `name`, whatever STEP_E2E_PRODUCT the run has."""
+    patcher = mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": name})
+    patcher.start()
+    case.addCleanup(patcher.stop)
+
+
+def token(sub):
+    """An unsigned JWT whose payload names `sub`, as BatteryElection decodes it."""
+    import base64
+
+    payload = base64.urlsafe_b64encode(json.dumps({"sub": sub}).encode()).decode().rstrip("=")
+    return f"header.{payload}.signature"
+
+
 def runtime_modules():
     """client, bootstrap and voting read their endpoints on import; give them synthetic ones."""
     patcher = mock.patch.dict(os.environ, SYNTHETIC_ENV)
@@ -47,12 +62,16 @@ class FixtureFormsTests(unittest.TestCase):
             "http://localhost:3000", "t", area_specs=(fixtures.AREA["A"],)
         )
         self.assertEqual([a["name"] for a in journeys["areas"]], ["E2E area A"])
-        self.assertEqual(
-            journeys["election_event"]["presentation"]["ballot_box_seal_policy"], "do-not-seal"
-        )
         standard = fixtures.election_event("http://localhost:3000", "t")
         self.assertEqual(len(standard["elections"]), 2)
         self.assertEqual(len(standard["areas"]), len(fixtures.AREAS))
+
+    def test_only_the_ovcs_journeys_event_says_it_does_not_seal(self):
+        # Release 10.1 has no ballot box seals, so its event carries no seal policy.
+        for name, policy in (("ovcs", "do-not-seal"), ("release-10.1", None)):
+            with mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": name}):
+                event = fixtures.election_event("http://localhost:3000", "t")
+            self.assertEqual(event["election_event"]["presentation"].get("ballot_box_seal_policy"), policy)
 
     def test_both_census_forms_write_the_platform_columns(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -94,6 +113,7 @@ class StoredBallotTests(unittest.TestCase):
         self.assertTrue(all("voting_channel" not in row for row in rows))
 
     def test_the_channel_check_compares_stored_voters_with_the_statistics(self):
+        on_product(self, "ovcs")
         library = self.module.BatteryElection()
         library.elections = [{"id": "e1"}]
         stored = [{"voter": 1, "election_id": "e1"}, {"voter": 1, "election_id": "e1"},
@@ -107,6 +127,89 @@ class StoredBallotTests(unittest.TestCase):
         library.ballot_box_ballots = lambda election: []
         with self.assertRaisesRegex(AssertionError, "no stored ballot"):
             library.check_stored_channels("ONLINE")
+
+
+class ReleaseStoredBallotTests(unittest.TestCase):
+    """Release 10.1 reads the administrator's sequent_backend_cast_vote rows (P1, P9)."""
+
+    ROWS = [
+        {"ballot_id": "b1", "status": "valid", "election_id": "e1", "area_id": "a", "voter_id_string": "u1",
+         "annotations": {"voting_channel": "ONLINE"}, "created_at": "2026-01-01T00:00:01"},
+        {"ballot_id": "b2", "status": "valid", "election_id": "e1", "area_id": "a", "voter_id_string": "u2",
+         "annotations": {"voting_channel": "ONLINE"}, "created_at": "2026-01-01T00:00:02"},
+        {"ballot_id": "b3", "status": "valid", "election_id": "e1", "area_id": "a", "voter_id_string": "u2",
+         "annotations": {"voting_channel": "KIOSK"}, "created_at": "2026-01-01T00:00:03"},
+        {"ballot_id": "b4", "status": "pending", "election_id": "e1", "area_id": "a", "voter_id_string": "u1",
+         "annotations": {"voting_channel": "TELEPHONE"}, "created_at": "2026-01-01T00:00:04"},
+        {"ballot_id": "b5", "status": "valid", "election_id": "e1", "area_id": "a", "voter_id_string": "stranger",
+         "annotations": {"voting_channel": "ONLINE"}, "created_at": "2026-01-01T00:00:05"},
+    ]  # fmt: skip
+
+    def setUp(self):
+        on_product(self, "release-10.1")
+        from scripts.e2e.robot.battery.common import BatteryElection as module
+
+        self.library = module.BatteryElection()
+        self.library._runtime = lambda: None
+        self.library.event = "event"
+        self.library.elections = [{"id": "e1"}]
+        self.library.voters = ["e2e-a1", "e2e-a2"]
+        self.library.tokens = {1: token("u1"), 2: token("u2")}
+        self.library.admin = mock.Mock()
+        self.library.admin.query.return_value = {"rows": self.ROWS}
+
+    def test_stored_ballots_are_the_census_voters_accepted_rows(self):
+        rows = self.library.stored_ballots()
+        self.assertEqual([(r["ballot_id"], r["ballot_id_source"], r["voter"]) for r in rows],
+                         [("b1", "box", 1), ("b2", "box", 2), ("b3", "box", 2)])  # fmt: skip
+        query = self.library.admin.query.call_args.args[0]
+        self.assertIn("sequent_backend_cast_vote", query)
+
+    def test_voters_count_on_the_channel_of_their_latest_accepted_ballot(self):
+        self.assertEqual(self.library.voters_by_channel("e1"), {"ONLINE": 2, "KIOSK": 1})
+
+    def test_the_channel_check_reads_every_row_of_the_election(self):
+        self.library.admin.query.return_value = {"rows": self.ROWS[:2]}
+        self.library.check_stored_channels("ONLINE")
+        self.library.admin.query.return_value = {"rows": self.ROWS[:3]}
+        with self.assertRaisesRegex(AssertionError, "Voting channel of the stored ballots"):
+            self.library.check_stored_channels("ONLINE")
+
+    def test_ovcs_has_no_administrator_cast_votes(self):
+        on_product(self, "ovcs")
+        with self.assertRaisesRegex(AssertionError, "OVCS has no sequent_backend_cast_vote"):
+            self.library.admin_cast_votes()
+
+    def test_release_keeps_one_area_for_early_voting(self):
+        self.library.document = {"areas": [{"id": "a"}], "area_contests": [{"id": "l"}]}
+        self.library.add_early_voting_area()
+        self.assertEqual(len(self.library.document["areas"]), 1)
+
+
+class FailedImportCauseTests(unittest.TestCase):
+    """`the failed import task should give the cause`: OVCS checks it, release 10.1 has none (P4)."""
+
+    def library(self, code="import-refused"):
+        from scripts.e2e.robot.battery.common import BatteryElection as module
+
+        library = module.BatteryElection()
+        library.last_outcome = module.Outcome("Import", False, code, "message")
+        library.import_refusal_reports = mock.Mock()
+        return library
+
+    def test_ovcs_reads_the_cause_of_the_failed_step(self):
+        on_product(self, "ovcs")
+        library = self.library()
+        library.failed_import_task_cause("unknown variant `sometimes`")
+        library.import_refusal_reports.assert_called_once_with("unknown variant `sometimes`")
+
+    def test_release_has_no_cause_to_read_but_needs_a_refused_import(self):
+        on_product(self, "release-10.1")
+        library = self.library()
+        library.failed_import_task_cause("unknown variant `sometimes`")
+        library.import_refusal_reports.assert_not_called()
+        with self.assertRaises(AssertionError):
+            self.library(code="").failed_import_task_cause("unknown variant `sometimes`")
 
 
 class ImportRefusalTests(unittest.TestCase):
@@ -134,6 +237,7 @@ class ImportRefusalTests(unittest.TestCase):
 
 class SealWaitTests(unittest.TestCase):
     def setUp(self):
+        on_product(self, "ovcs")
         self.patcher, self.client, _, _ = runtime_modules()
         self.addCleanup(self.patcher.stop)
         from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection
@@ -170,6 +274,13 @@ class SealWaitTests(unittest.TestCase):
         self.style["contests"].append({"is_acclaimed": False})
         with self.assertRaisesRegex(AssertionError, "Last observed seals"):
             self.library.wait_for_ballot_box_seals(timeout=0)
+
+    def test_release_has_no_seals_to_wait_for(self):
+        on_product(self, "release-10.1")
+        self.library.seal_policy = mock.Mock()
+        self.library.wait_for_ballot_box_seals()
+        self.library.seal_policy.assert_not_called()
+        self.library.admin.query.assert_not_called()
 
     def test_a_failed_seal_fails_the_case(self):
         self.library.seal_policy = lambda: "seal-at-close"

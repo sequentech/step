@@ -1,13 +1,20 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Shared Robot keywords for configuration cases on the isolated OVCS stack.
+"""Shared Robot keywords for configuration cases on the isolated product stack.
 
 Each case authors one synthetic election event, imports it through step-cli,
 reads the stored and published configuration back from the product and drives
 voters and the administrator through the same interfaces the voting portal and
 step-cli use. Tokens, passwords and ballot plaintexts are never logged.
+
+The same file serves both product lines (common/product.py). Where they differ, the
+library branches on product(): how the stored ballots and their channels are read (OVCS:
+each voter's own ballot-box view and the election statistics; release 10.1: the
+administrator's sequent_backend_cast_vote rows), the ballot box seals the tally waits for
+(OVCS only) and the second area early voting needs (OVCS only).
 """
 
+import base64
 import copy
 import datetime
 import hashlib
@@ -23,6 +30,7 @@ from robot.api.deco import keyword, library
 
 from scripts.e2e.journeys import diagnostics, fixtures
 from scripts.e2e.robot.battery.common import settings
+from scripts.e2e.robot.battery.common.product import is_ovcs
 
 def file_sha256(path):
     """The lower-case hex SHA-256 step-cli import-voters --sha256 declares for a file."""
@@ -48,19 +56,19 @@ REFUSALS = {
     "refused, voting not started": ("CheckStatusFailed", "is NOT_STARTED", ""),
     "refused, voting closed": ("CheckStatusFailed", "is CLOSED", ""),
 }
-# The voter's own view of the event's ballot box (harvest get-voter-cast-votes,
+# OVCS: the voter's own view of the event's ballot box (harvest get-voter-cast-votes,
 # windmill/src/services/ballot_box_reads.rs). OVCS dropped sequent_backend_cast_vote
 # (hasura migration 1791308916074) and offers administrators no list of stored ballots.
 VOTER_BALLOTS = """query ($event: String!) {
   get_voter_cast_votes(election_event_id: $event) { id election_id area_id ballot_id status }
 }"""
-# The administrator dashboard's statistics (harvest routes/election_stats.rs:43-100): the
+# OVCS: the administrator dashboard's statistics (harvest routes/election_stats.rs:43-100): the
 # number of voters per voting channel of each voter's latest accepted ballot, counted in
 # the ballot box's own column (electoral-log adapters/ballot_box_reads.rs:345-369).
 ELECTION_STATS = """query ($object: ElectionStatsInput!) {
   getElectionStats(object: $object) { voters_by_channel { channel count } }
 }"""
-# Only `do-not-seal` leaves the boxes unsealed; a missing policy seals at close
+# OVCS only: `do-not-seal` alone leaves the boxes unsealed; a missing policy seals at close
 # (windmill/src/services/ballot_box_seal/mod.rs:102-110).
 DO_NOT_SEAL = "do-not-seal"
 
@@ -153,7 +161,13 @@ class BatteryElection:
 
     @keyword("a second area offers early voting to its own voters")
     def add_early_voting_area(self):
-        """Keep the census in Council district. OVCS requires an eligible area for an open channel."""
+        """Keep the census in Council district. OVCS requires an eligible area for an open channel.
+
+        Release 10.1 opens the channel without one, so the event keeps its one area there.
+        """
+        if not is_ovcs():
+            logger.info("Release 10.1 opens early voting without an eligible area: the event keeps one area.")
+            return
         area = copy.deepcopy(self.fixture_item("area"))
         area.update(id=str(uuid.uuid4()), name="Early district", external_id="early-district")
         settings.write(area, "presentation.allow_early_voting", "allow_early_voting")
@@ -312,6 +326,23 @@ class BatteryElection:
         # Only log the checked reason. Cutting the raw response at a character
         # limit can turn a public field name into a credential-shaped fragment.
         logger.info(f"Matched the import refusal: {reason}")
+
+    @keyword('the failed import task should give the cause "${reason}"')
+    def failed_import_task_cause(self, reason):
+        """The cause of a refused import's failed task: serde's or the step's own reason.
+
+        OVCS keeps the cause in the task log (windmill tasks/import_election_event.rs:253,
+        services/import/import_election_event.rs:2994), so the refusal must report it, as
+        `the import refusal should report` checks. Release 10.1 re-wraps the failed step with
+        Display (services/import/import_election_event.rs:2087), which drops the cause: there
+        is none to read, so only the refusal itself is checked.
+        """
+        if is_ovcs():
+            self.import_refusal_reports(reason)
+            return
+        if self.last_outcome is None or self.last_outcome.code != "import-refused":
+            raise AssertionError("No import was refused in this case")
+        logger.info(f"Release 10.1 drops the cause of a failed import step; not checking {reason!r}.")
 
     # Read-back from the product
 
@@ -514,12 +545,26 @@ class BatteryElection:
         _equal(actual, status.upper(), "Election early voting status")
 
     def voters_by_channel(self, election):
-        """{channel: voters} from the administrator's election statistics.
+        """{channel: voters} counted from the channel each voter's latest accepted ballot carries.
 
-        Counted from the channel each voter's latest accepted ballot carries in the
-        ballot box (see ELECTION_STATS); channels without voters are absent.
+        OVCS: the administrator's election statistics (see ELECTION_STATS). Release 10.1 has
+        none by channel; it stores the channel in each cast vote's annotations
+        (windmill postgres/cast_vote.rs), read here from the administrator's
+        sequent_backend_cast_vote rows. Channels without voters are absent.
         """
         self._runtime()
+        if not is_ovcs():
+            latest = {}
+            for row in self.admin_cast_votes(election):
+                if row["status"] == "valid":
+                    key = row["voter_id_string"]
+                    if key not in latest or str(row["created_at"]) >= str(latest[key]["created_at"]):
+                        latest[key] = row
+            counts = {}
+            for row in latest.values():
+                channel = (row["annotations"] or {}).get("voting_channel")
+                counts[channel] = counts.get(channel, 0) + 1
+            return counts
         today = datetime.date.today()
         token = self.bootstrap.admin_token(self.client.Keycloak())
         stats = self.client.Hasura(token=token, role="admin-dashboard-view").query(
@@ -543,7 +588,17 @@ class BatteryElection:
     @keyword("every stored ballot of the election should be recorded on the ${channel} channel")
     def check_stored_channels(self, channel):
         """The voters with an accepted ballot in the election (their own ballot-box view) are
-        exactly the voters the statistics count on `channel`, and no other channel has any."""
+        exactly the voters the statistics count on `channel`, and no other channel has any.
+
+        Release 10.1: every cast vote row of the election carries `channel` in its annotations.
+        """
+        if not is_ovcs():
+            channels = [(row["annotations"] or {}).get("voting_channel") for row in self.admin_cast_votes(self.election)]
+            if not channels:
+                raise AssertionError("The election has no stored ballot")
+            _equal(sorted(set(channels)), [channel], "Voting channel of the stored ballots")
+            logger.info(f"{len(channels)} stored ballot(s), each recorded on the {channel} channel.")
+            return
         voters = {row["voter"] for row in self.ballot_box_ballots(self.election)}
         if not voters:
             raise AssertionError("The election has no stored ballot")
@@ -696,8 +751,14 @@ class BatteryElection:
         that list (ballot_box_reads.rs:190-195); the row then carries the receipt ID this
         library recorded at cast, matched in cast order, with ballot_id_source "receipt"
         instead of "box". The voter view has no channel: use voters_by_channel.
+
+        Release 10.1 keeps sequent_backend_cast_vote: the rows are the administrator's
+        accepted cast votes of the event, each matched to its census voter by the
+        voter's account ID (the `sub` of the voter's token), with ballot_id_source "box".
         """
         self._runtime()
+        if not is_ovcs():
+            return self._release_stored_ballots()
         rows = []
         for number in range(1, len(self.voters) + 1):
             if number not in self.tokens:
@@ -707,6 +768,51 @@ class BatteryElection:
             )["get_voter_cast_votes"]
             rows.extend(stored_rows(number, votes, self.receipts.get(number, [])))
         return rows
+
+    def admin_cast_votes(self, election=None):
+        """Release 10.1 only: the administrator's sequent_backend_cast_vote rows of the event
+        (or of one election), every status. OVCS dropped the table (hasura migration
+        1791308916074)."""
+        if is_ovcs():
+            raise AssertionError("OVCS has no sequent_backend_cast_vote; read stored_ballots() instead")
+        self._runtime()
+        where = "{election_event_id: {_eq: $event}}"
+        variables = {"event": self.event}
+        if election is not None:
+            where = "{election_event_id: {_eq: $event}, election_id: {_eq: $election}}"
+            variables["election"] = election
+        declared = "$event: uuid!" + (", $election: uuid!" if election is not None else "")
+        return self.admin.query(
+            f"""query ({declared}) {{
+              rows: sequent_backend_cast_vote(where: {where}, order_by: {{created_at: asc}}) {{
+                ballot_id status election_id area_id voter_id_string annotations created_at
+              }}
+            }}""",
+            variables,
+        )["rows"]
+
+    def _voter_account(self, number):
+        """The account ID (token `sub`) of census voter `number`, who signs in when needed."""
+        if number not in self.tokens:
+            self.sign_in(number)
+        payload = self.tokens[number].split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        return claims["sub"]
+
+    def _release_stored_ballots(self):
+        accounts = {self._voter_account(number): number for number in range(1, len(self.voters) + 1)}
+        return [
+            dict(
+                ballot_id=row["ballot_id"],
+                ballot_id_source="box",
+                status=row["status"],
+                election_id=row["election_id"],
+                area_id=row.get("area_id"),
+                voter=accounts[row["voter_id_string"]],
+            )
+            for row in self.admin_cast_votes()
+            if row["status"] == "valid" and row["voter_id_string"] in accounts
+        ]
 
     def ballot_box_ballots(self, election):
         """stored_ballots of one election."""
@@ -720,14 +826,16 @@ class BatteryElection:
     # Tally
 
     def seal_policy(self):
+        """OVCS only; release 10.1 has no ballot box seals."""
         (row,) = self.stored_rows("event", "presentation")
         return (row["presentation"] or {}).get("ballot_box_seal_policy") or "seal-at-close"
 
     def wait_for_ballot_box_seals(self, timeout=600):
         """Wait for every votable box, including boxes that received zero votes.
         A style with only acclaimed contests creates no box (windmill
-        services/ballot_box_seal/mod.rs expected_ballot_boxes). Failed seals always fail the case."""
-        if self.seal_policy() == DO_NOT_SEAL:
+        services/ballot_box_seal/mod.rs expected_ballot_boxes). Failed seals always fail the case.
+        Release 10.1 has no ballot box seals: the tally starts at once."""
+        if not is_ovcs() or self.seal_policy() == DO_NOT_SEAL:
             return
         boxes = {
             (style["election_id"], style["area_id"])

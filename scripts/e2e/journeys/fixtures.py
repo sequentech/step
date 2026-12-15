@@ -31,6 +31,8 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
+from scripts.e2e.robot.battery.common.product import is_ovcs
+
 ROOT = Path(__file__).resolve().parents[3]
 TEMPLATE = ROOT / "packages/voting-load/fixtures/election.json"
 
@@ -152,7 +154,9 @@ def election_event(voting_portal_url, tag, *, area_specs=AREAS):
     # waits for every enabled channel to close and for the grace period to
     # end, and the tally refuses until each box's seal is on the board. These
     # journeys test the tally, not the seal, so the event says it doesn't seal.
-    event["election_event"]["presentation"]["ballot_box_seal_policy"] = "do-not-seal"
+    # Release 10.1 has no ballot box seals, so its event carries no seal policy.
+    if is_ovcs():
+        event["election_event"]["presentation"]["ballot_box_seal_policy"] = "do-not-seal"
     grace = copy.deepcopy(main)
     grace["id"] = str(uuid.uuid4())
     elections = {"main": main, "grace": grace}

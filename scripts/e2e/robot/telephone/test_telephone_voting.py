@@ -79,6 +79,9 @@ class StoredChannelTests(unittest.TestCase):
     def test_no_voter_reads_as_no_channel(self):
         self.assertEqual(telephone.stored_channels({}), [])
 
+    def test_a_ballot_without_a_channel_reads_as_none(self):
+        self.assertEqual(telephone.stored_channels({"TELEPHONE": 1, None: 1}), ["None", "TELEPHONE"])
+
 
 if __name__ == "__main__":
     unittest.main()

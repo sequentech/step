@@ -242,11 +242,13 @@ class TelephoneVoting:
 
     @keyword("the event should store ${count:\\d+} ballots, each cast through the ${channel} channel")
     def check_stored(self, count, channel):
-        """OVCS stores the token's channel with each accepted ballot in the ballot box
-        (`ballot_box_ballot.voting_channel`, electoral-log adapters/ballot_box.rs:139-148, filled
-        by windmill insert_cast_vote.rs:1210-1222). Read through BatteryElection's voters per channel
-        (getElectionStats: distinct voters by the channel of their latest ballot); each telephone
-        voter casts once here, so it counts ballots. The tally then checks each call's choice."""
+        """The product stores the token's channel with each accepted ballot: OVCS in the ballot
+        box (`ballot_box_ballot.voting_channel`, electoral-log adapters/ballot_box.rs:139-148, filled
+        by windmill insert_cast_vote.rs:1210-1222), release 10.1 in the cast vote's annotations
+        (windmill postgres/cast_vote.rs:138-147). Read through BatteryElection's voters per channel
+        (OVCS getElectionStats, release 10.1 the administrator's cast votes: distinct voters by the
+        channel of their latest ballot); each telephone voter casts once here, so it counts
+        ballots. The tally then checks each call's choice."""
         election = self.election
         # The telephone voters sign in with a PIN, not the battery census's username-as-password
         # (journeys/voting.py:50-57), so stored_ballots() (each battery voter's own view) cannot
@@ -259,8 +261,9 @@ class TelephoneVoting:
 
 
 def stored_channels(voters_by_channel):
-    """One channel name per counted voter, sorted: {"TELEPHONE": 2} reads ["TELEPHONE", "TELEPHONE"]."""
-    return sorted(name for name, count in voters_by_channel.items() for _ in range(int(count)))
+    """One channel name per counted voter, sorted: {"TELEPHONE": 2} reads ["TELEPHONE", "TELEPHONE"].
+    A ballot that names no channel (release 10.1 annotations without voting_channel) reads "None"."""
+    return sorted(str(name) for name, count in voters_by_channel.items() for _ in range(int(count)))
 
 
 def json_text(value):
