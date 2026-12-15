@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Ballot behaviour in the release voting portal: what the voting screen lets the
+Documentation    Ballot behaviour in the voting portal: what the voting screen lets the
 ...              voter mark, what Next answers, what the review notes, and what the challenged
 ...              ballot means when it is opened outside the portal. Each case is one event whose
 ...              elections differ only in the setting under test, so one import, key ceremony and
@@ -13,6 +13,7 @@ Resource         voter-review.resource
 Resource         shared-events.resource
 Library          BallotLayout.py
 Library          BallotBehaviour.py
+Library          instructions.py
 Test Teardown    Close the voter session and the fixture
 Test Tags        lane-browser    nightly    layer:portal-behaviour
 Test Timeout     25 minutes
@@ -55,7 +56,7 @@ BB1d Refused blank vote: an empty contest is refused at Next until the voter mar
     Given the "Blank refused" election of the shared blank-policies event
     When the voter opens the ballot of "Blank refused"
     And the voter presses Next
-    Then Next should lead to a refusal "Invalid or blank vote"
+    Then Next should lead to a refusal "Your vote is invalid or blank"
     When the voter goes back to the ballot
     And the voter marks Alice
     And the voter presses Next
@@ -103,7 +104,7 @@ BB2d Invalid vote alerted: the explicit invalid mark alone is warned about and n
     And the voter presses Next
     Then Next should lead to a warning "Review your ballot" the voter may continue past
     When the voter continues past the warning
-    Then the review should note    severity=Information    message=Selection marked will be considered invalid vote.    key=errors.explicit.alert
+    Then the review should note    severity=Information    message=This selection will be counted as an invalid vote    key=errors.explicit.alert
     And the voter challenges the ballot and it opens
     And the challenged ballot should read    selected=nobody    flags=explicitly invalid    errors=none    alerts=errors.explicit.alert
 
@@ -113,7 +114,7 @@ BB2e Refused invalid vote: the explicit invalid mark is refused at Next until th
     When the voter opens the ballot of "Invalid refused"
     And the voter marks Invalid vote
     And the voter presses Next
-    Then Next should lead to a refusal "Invalid or blank vote"
+    Then Next should lead to a refusal "Your vote is invalid or blank"
     When the voter goes back to the ballot
     And the voter unmarks Invalid vote
     And the voter marks Alice
@@ -140,7 +141,7 @@ BB2g Warned invalid vote: the same second mark is warned about at Next
     And the voter marks Alice, Bob
     Then the marked options should be Alice, Bob
     When the voter presses Next
-    Then Next should lead to a warning "Invalid or blank vote" the voter may continue past
+    Then Next should lead to a warning "Your vote is invalid or blank" the voter may continue past
     When the voter continues past the warning
     And the voter challenges the ballot and it opens
     Then the challenged ballot should read    selected=Alice, Bob    flags=none    errors=errors.implicit.selectedMax
@@ -193,12 +194,16 @@ BB3 Packed contests: whole blank ballots and the decline control follow the elec
     And the voter challenges the ballot and it opens
     And the challenged ballot should read    selected=Alice    flags=none
 
-BB4 A write-in field is offered only where write-ins are allowed
+BB4 A write-in field is offered only where write-ins are allowed, and reads the same in base32 and UTF-8
     [Tags]    scope:contest.presentation    scope:candidate.presentation
     Given a council event for one voter
     And a council election "Write-ins allowed" whose contest setting "presentation.allow_writeins" is true
     And a council election "Write-ins closed" whose contest setting "presentation.allow_writeins" is false
+    And a council election "Write-ins in UTF-8" whose contest setting "presentation.allow_writeins" is true
+    And in "Write-ins allowed", the contest setting "presentation.base32_writeins" is true
+    And in "Write-ins in UTF-8", the contest setting "presentation.base32_writeins" is false
     And every contest offers a write-in option "Write-in"
+    And in "Write-ins closed", the candidate Write-in setting "presentation.is_write_in" is false
     When the voter signs in with every election open
     And the voter opens "Write-ins allowed" and starts voting
     Then Write-in should offer a write-in field
@@ -207,6 +212,7 @@ BB4 A write-in field is offered only where write-ins are allowed
     Then Next should lead to the review
     And the voter challenges the ballot and it opens
     And the challenged ballot should read    selected=Write-in    write_ins=Write-in: ZOE PARK    flags=none
+    And the write-in should decode only with base32
     When the voter returns to the election list
     And the voter opens "Write-ins closed" and starts voting
     Then Write-in should offer no write-in field
@@ -215,6 +221,15 @@ BB4 A write-in field is offered only where write-ins are allowed
     Then Next should lead to the review
     And the voter challenges the ballot and it opens
     And the challenged ballot should read    selected=Alice    write_ins=none    flags=none
+    When the voter returns to the election list
+    And the voter opens "Write-ins in UTF-8" and starts voting
+    Then Write-in should offer a write-in field
+    When the voter writes in "Zoë Park" for Write-in
+    And the voter presses Next
+    Then Next should lead to the review
+    And the voter challenges the ballot and it opens
+    And the challenged ballot should read    selected=Write-in    write_ins=Write-in: ZOE PARK    flags=none
+    And the write-in should decode only with UTF-8
 
 BB5a Duplicated ranks allowed with a warning: Alice and Bob both first are warned about and kept
     [Tags]    scope:contest.presentation    scope:contest    shared-event:rank-policies
@@ -223,7 +238,7 @@ BB5a Duplicated ranks allowed with a warning: Alice and Bob both first are warne
     And the voter ranks Alice first
     And the voter ranks Bob first
     And the voter presses Next
-    Then Next should lead to a warning "Invalid or blank vote" the voter may continue past
+    Then Next should lead to a warning "Your vote is invalid or blank" the voter may continue past
     When the voter continues past the warning
     And the voter challenges the ballot and it opens
     Then the challenged ballot should read    ranks=Alice 1, Bob 1    errors=errors.implicit.duplicatedPosition
@@ -235,7 +250,7 @@ BB5b Duplicated ranks refused: Alice and Bob both first are refused at Next unti
     And the voter ranks Alice first
     And the voter ranks Bob first
     And the voter presses Next
-    Then Next should lead to a refusal "Invalid or blank vote"
+    Then Next should lead to a refusal "Your vote is invalid or blank"
     When the voter goes back to the ballot
     And the voter ranks Bob second
     And the voter presses Next
@@ -250,7 +265,7 @@ BB5c Preference gaps allowed with a warning: Alice first and Bob third are warne
     And the voter ranks Alice first
     And the voter ranks Bob third
     And the voter presses Next
-    Then Next should lead to a warning "Invalid or blank vote" the voter may continue past
+    Then Next should lead to a warning "Your vote is invalid or blank" the voter may continue past
     When the voter continues past the warning
     And the voter challenges the ballot and it opens
     Then the challenged ballot should read    ranks=Alice 1, Bob 3    errors=errors.implicit.preferenceOrderWithGaps
@@ -262,7 +277,7 @@ BB5d Preference gaps refused: Alice first and Bob third are refused at Next unti
     And the voter ranks Alice first
     And the voter ranks Bob third
     And the voter presses Next
-    Then Next should lead to a refusal "Invalid or blank vote"
+    Then Next should lead to a refusal "Your vote is invalid or blank"
     When the voter goes back to the ballot
     And the voter ranks Bob second
     And the voter presses Next
@@ -292,7 +307,7 @@ BB6 Each over-vote policy answers a third mark in a two-seat contest in its own 
     And the voter marks Alice, Bob, Carol
     Then the marked options should be Alice, Bob, Carol
     When the voter presses Next
-    Then Next should lead to a warning "Invalid or blank vote" the voter may continue past
+    Then Next should lead to a warning "Your vote is invalid or blank" the voter may continue past
     When the voter continues past the warning
     And the voter challenges the ballot and it opens
     Then the challenged ballot should read    selected=Alice, Bob, Carol    errors=errors.implicit.selectedMax
@@ -301,7 +316,7 @@ BB6 Each over-vote policy answers a third mark in a two-seat contest in its own 
     And the voter marks Alice, Bob, Carol
     Then the marked options should be Alice, Bob, Carol
     When the voter presses Next
-    Then Next should lead to a refusal "Invalid or blank vote"
+    Then Next should lead to a refusal "Your vote is invalid or blank"
     When the voter goes back to the ballot
     And the voter unmarks Carol
     And the voter presses Next
@@ -362,6 +377,7 @@ BB8 A gold-level election asks the voter to sign in again before the cast is sto
     And the voter presses Next
     And the voter casts the ballot from the review
     Then casting should lead to the login form
+    And the stored ballots should be    Plain level holds 1 ballot    Gold level holds 0 ballots
     When the voter signs in again to confirm the cast
     Then the receipt for "Gold level" should show a ballot ID
     And the event should store exactly the ballots on the receipts
@@ -387,7 +403,7 @@ BB9 The same empty ballot is accepted and cast under a blank-allowing contest bu
     When the voter returns to the election list
     And the voter opens "Blank cast refused" and starts voting
     And the voter presses Next
-    Then Next should lead to a refusal "Invalid or blank vote"
+    Then Next should lead to a refusal "Your vote is invalid or blank"
     When the voter goes back to the ballot
     Then the voting screen should still be open with no cast button
     And the stored ballots should be    Blank cast allowed holds 1 ballot    Blank cast refused holds 0 ballots
@@ -401,6 +417,7 @@ A council event for one voter
     A fresh browser session is opened for the voter
 
 The voter signs in with every election open
+    Each contest's instruction follows its selection limit
     The administrator imports the election event
     The effective configuration is recorded in the log
     The administrator prepares the event and opens online voting in every election
@@ -448,6 +465,7 @@ The rank-policies event
         In "${title}", the contest setting "presentation.duplicated_rank_policy" is allowed-warn-and-dialog
     END
     Every contest setting "counting_algorithm" is instant-runoff
+    Every contest setting "voting_type" is preferential
     Every contest setting "max_votes" is 3
     Every contest setting "min_votes" is 0
     Every contest setting "presentation.under_vote_policy" is allowed

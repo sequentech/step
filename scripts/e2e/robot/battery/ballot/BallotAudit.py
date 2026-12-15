@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Ballot meaning keywords over the release `battery_audit_ballot` example.
+"""Ballot meaning keywords over the `battery_audit_ballot` example.
 
-Every observation comes from release code run by the example: publication
+Every observation comes from the product's code run by the example: publication
 (`create_ballot_style`), the voting screen rules, encryption, ciphertext
 verification, trustee decryption and decoding. This library only builds the
 synthetic voter selections, runs the example and compares its answers with the
@@ -18,6 +18,8 @@ from pathlib import Path
 
 from robot.api import logger
 from robot.api.deco import keyword, library
+
+from scripts.e2e.robot.battery.common.product import is_ovcs
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[4]
@@ -95,6 +97,46 @@ def run_example(command, request):
     return document["result"]
 
 
+def expected_ballot_key(rows, public_key):
+    """The key a style published with `public_key` carries.
+
+    `create_ballot_style` (sequent-core ballot_style.rs) writes a real key with
+    `is_demo` false. On OVCS it also names the election's key ceremony and the
+    PublicKeyConfig (ballot.rs) also serialises `configuration_id`, which the tool
+    leaves unset (windmill fills it from the DKG board). Encryption then derives
+    the context from the key ceremony, so the fixture election must name one.
+    The release 10.1 PublicKeyConfig has only `public_key` and `is_demo`.
+    """
+    if not is_ovcs():
+        return {"public_key": public_key, "is_demo": False}
+    return {
+        "public_key": public_key,
+        "is_demo": False,
+        "keys_ceremony_id": rows["election"].get("keys_ceremony_id"),
+        "configuration_id": None,
+    }
+
+
+# EOverVotePolicy values (sequent-core ballot.rs). Publication packs contests in the
+# expanded-capacity layout when any contest allows over-votes, otherwise legacy
+# (ballot_style.rs resolve_multi_contest_encoding_mode).
+OVER_VOTE_POLICIES = (
+    "allowed",
+    "allowed-with-msg",
+    "allowed-with-msg-and-alert",
+    "not-allowed-with-msg-and-alert",
+    "not-allowed-with-msg-and-disable",
+)
+
+
+def apply_over_votes(rows, policy):
+    """Sets the over-vote policy of every contest of the fixture rows."""
+    if policy not in OVER_VOTE_POLICIES:
+        raise AssertionError(f"Unknown over-vote policy {policy!r}")
+    for contest in rows["contests"]:
+        contest["presentation"]["over_vote_policy"] = policy
+
+
 def english_name(item):
     i18n = ((item.get("presentation") or {}).get("i18n") or {}).get("en") or {}
     return item.get("name") or i18n.get("name")
@@ -120,13 +162,20 @@ class BallotAudit:
 
     @keyword("the town hall ballot is published with")
     def publish(self, **row):
-        """Applies the five settings to the fixture rows and publishes them."""
+        """Applies the five settings to the fixture rows and publishes them.
+
+        An optional `over-votes` entry sets every contest's over-vote policy; the
+        fixture's own is `allowed`.
+        """
         background = row.pop("background", None)
+        over_votes = row.pop("over-votes", None)
         settings = {key: value for key, value in row.items() if key != PORTAL_BLANK_MARK}
         _equal(sorted(settings), sorted(SETTINGS), "Ballot settings given")
         rows = json.loads(FIXTURE.read_text())
         if background:
             self._apply_background(rows, background)
+        if over_votes:
+            apply_over_votes(rows, over_votes)
         for contest in rows["contests"]:
             contest["presentation"]["blank_vote_policy"] = settings["blank votes"]
         mayor = self._row_contest(rows, "Mayor")
@@ -145,6 +194,12 @@ class BallotAudit:
         self.style = published["ballot_style"]
         self.rows = rows
         self._check_published(settings, keys["public_key"])
+        if over_votes:
+            _equal(
+                sorted({c["presentation"].get("over_vote_policy") for c in self.style["contests"]}),
+                [over_votes],
+                "Over-vote policy read back from the published ballot style",
+            )
 
     @keyword("the town hall ballot is published under the background")
     def publish_with_background(self, settings, background):
@@ -223,7 +278,7 @@ class BallotAudit:
         }
         expected = {**settings, "blank votes": [settings["blank votes"]]}
         _equal(effective, expected, "Settings read back from the published ballot style")
-        _equal(style["public_key"], {"public_key": public_key, "is_demo": False}, "Ballot key")
+        _equal(style["public_key"], expected_ballot_key(self.rows, public_key), "Ballot key")
         logger.info(
             "Published ballot style: "
             + "; ".join(f"{SETTINGS[k]} = {effective[k]}" for k in SETTINGS)
@@ -234,7 +289,7 @@ class BallotAudit:
         "Ada's same selection should encode ${verdict} with \"${setting}\" ${first} and ${second}"
     )
     def packed_pair(self, verdict, setting, first, second, **base):
-        """Publishes twice, changing only `setting`, and compares the release packed plaintexts."""
+        """Publishes twice, changing only `setting`, and compares the packed plaintexts."""
         intention = {"Mayor": "A", "Council": "X"}
         inputs = []
         for value in (first, second):
@@ -248,10 +303,10 @@ class BallotAudit:
             inputs.append({"ballot_style": self.style, "selections": self.selection})
         result = run_example("packed_plaintexts_equal", {"first": inputs[0], "second": inputs[1]})
         if result["refusal"]:
-            raise AssertionError(f"The release packed encoder refused: {result['refusal']}")
+            raise AssertionError(f"The packed encoder refused: {result['refusal']}")
         actual = "the same" if result["equal"] else "differently"
         logger.info(
-            f"Release packed plaintexts of Ada's selection with {setting} {first} / {second}: "
+            f"Packed plaintexts of Ada's selection with {setting} {first} / {second}: "
             f"{actual}."
         )
         _equal(actual, verdict, f"Packed plaintexts with {setting} {first} and {second}")
@@ -361,7 +416,7 @@ class BallotAudit:
         else:
             actual = "refused"
             self.encrypted = None
-            logger.info(f"The release encoder refused the ballot: {result['refusal']}")
+            logger.info(f"The encoder refused the ballot: {result['refusal']}")
         logger.info(f"Encrypted with the {result['layout']} layout.")
         if expected.startswith("refused: "):
             _equal(actual, "refused", f"{self.voter}'s ballot")

@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    All 32 combinations of the review family's five settings, decided by the release
+Documentation    All 32 combinations of the review family's five settings, decided by the product's
 ...              sequent-core code the voting portal runs as WASM, with no stack and no browser.
 ...
-...              For each row the release publication function builds the ballot style from the
+...              For each row the product's publication function builds the ballot style from the
 ...              exported fixture with the five settings written in, the settings are read back
 ...              from that style, and the voter's selection (Alice only) goes through the voting
 ...              screen checks and the ballot checker. Literal rule: no row warns at Next; the
@@ -91,7 +91,7 @@ R32 At most 2, confirm unfilled, confirmation on, audit in help, custom order: A
 *** Keywords ***
 Review rules for Alice alone
     [Arguments]    ${max}    ${unfilled}    ${confirm}    ${audit}    ${order}    ${at_next}    ${check}
-    Given the release publishes the council contest with    ${max}    ${unfilled}    ${confirm}    ${audit}    ${order}
+    Given the council contest is published with    ${max}    ${unfilled}    ${confirm}    ${audit}    ${order}
     Then the ballot style should carry
     ...    contests.0.max_votes=${max}
     ...    contests.0.min_votes=0

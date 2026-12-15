@@ -2,8 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Join the reviewed field index, the battery evidence maps and Robot verdicts.
 
-The denominator is every release/10.1 row of election-configuration-fields.md,
-read at run time. Each evidence entry names a Robot case; its verdict comes from
+The denominator is every row of election-configuration-fields.md that the
+product under test has (common/product.py: OVCS rows link the OVCS revision in
+their source cell, release/10.1 rows the 10.1 one), with that branch's levels of
+its finite domain, read at run time. Rows only the other branch has are outside
+it, and evidence for them is a structural problem. Cases tagged
+`product:<the other product>`, and evidence or family entries whose `product` is
+the other product, are left out: that product's run checks them. Each evidence entry names a Robot case; its verdict comes from
 the executed output.xml files: PASS, FAIL, SKIP, NOT RUN (the case exists but
 no output holds it, or no library keyword below it ran, as in a --dryrun
 output) or MISSING (no such case).
@@ -12,6 +17,13 @@ A row is verified only by a PASS of an observed or read-back case. Unreachable
 rows are their own class, never verified. Cases outside the declared run scope
 (lanes not run, browser cases not tagged pr on a PR run) are NOT RUN in their
 own column.
+
+Every row ends in exactly one state (ROW_STATES): covered by named passing
+cases with their lane and observation, unsupported with a reason and a source
+line, or a failing state. A configurable value that is only stored and read
+back, refused, or passed only in the core lane where integration is required,
+is never covered. A shared row whose OVCS reader or writer differs from the
+release's needs a passing case that names its OVCS binding.
 
 Denominator drift fails in every mode. --strict also fails on schema errors,
 MISSING cases, rows or discrete values without an entry, invalid family files,
@@ -29,9 +41,25 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[5]
+sys.path.insert(0, str(ROOT))
+from scripts.e2e.robot.battery.common import product as products  # noqa: E402
+
 INDEX = ROOT / "docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-fields.md"
 BATTERY = ROOT / "scripts/e2e/robot/battery"
-EXPECTED_ROWS, EXPECTED_SCOPES, EXPECTED_DOMAINS, EXPECTED_LEVELS = 224, 34, 96, 225
+ROOT_INDEX = INDEX
+# The product under test, its branch label in the index, and the other product's case tag.
+PRODUCT = products.product()
+BRANCHES = {"ovcs": "OVCS", "release-10.1": "10.1"}
+BRANCH = BRANCHES[PRODUCT]
+# Rows, scopes, finite domains and levels of each branch's denominator (the branch's own copy of
+# the index: the 10.1 copy reads the same 10.1 numbers).
+EXPECTED_BY_PRODUCT = {"ovcs": (246, 38, 113, 260), "release-10.1": (224, 34, 96, 225)}
+EXPECTED_DEFAULT = EXPECTED_BY_PRODUCT[PRODUCT]
+EXPECTED = EXPECTED_DEFAULT
+EXPECTED_ROWS, EXPECTED_SCOPES, EXPECTED_DOMAINS, EXPECTED_LEVELS = EXPECTED_DEFAULT
+BRANCH_LINK = re.compile(r"\[(OVCS|10\.1)\]\(https://github\.com/sequentech/step/blob/\w+/([^)#\s]+)(?:#L\d+)?\)")
+# A binding under these packages is a portal binding: only a browser case observes it.
+PORTAL_PACKAGES = re.compile(r"^packages/(admin-portal|voting-portal|ui-essentials|ui-core)/")
 LAYERS = {
     "portal-behaviour", "service-behaviour", "tally-behaviour", "core-library",
     "import-persistence-publication-contract", "admin-authoring", "expected-refusal",
@@ -43,7 +71,13 @@ KINDS = {"configurable", "container", "alias", "output", "immutable", "derived"}
 INTEGRATION_LANES = {"stack", "browser"}
 # Why an `unreachable` entry's row or value cannot be observed on the stack or in a portal. Only
 # such an entry takes a row or value out of the integration account.
-INACCESSIBLE_REASONS = ("no-release-reader", "no-release-writer", "not-exposed-on-service-or-portal",
+NO_READER = ("no-behaviour-reader", "no-release-reader")
+# A storage credit: a case that writes and reads back, or shows that the setting changes nothing.
+STORAGE_CREDITS = ("storage", "ignored-path")
+# A finite level the product always refuses: its passing refusal is its behaviour, beside an accepted level.
+REFUSED_LEVEL = "refused-level"
+CREDITS = ("behaviour", REFUSED_LEVEL) + STORAGE_CREDITS
+INACCESSIBLE_REASONS = ("no-behaviour-reader", "no-release-reader", "no-release-writer", "not-exposed-on-service-or-portal",
                         "external-system-not-in-stack")  # fmt: skip
 EXTERNAL_SYSTEM = "external-system-not-in-stack"
 # The systems outside the release stack an `external-system-not-in-stack` entry may name.
@@ -74,6 +108,17 @@ BEHAVIOUR_LAYERS = {"portal-behaviour", "service-behaviour", "tally-behaviour", 
 # An import refusal's value is 'refused: "<value>"'; a core-library refusal's is
 # 'core-library refusal reason: "<value>"', so it cannot stand for the import's.
 REFUSAL_VALUE = re.compile(r"^(refused|core-library refusal reason)\b")
+# The one state each row and each finite level ends in. Only the first three never fail.
+ROW_STATES = (
+    "covered", "storage contract, behaviour unsupported", "storage contract, container",
+    "refused, accepted counterpart covered", "outside run scope", "no evidence", "missing case",
+    "failed", "known defect", "skipped", "not run in scope", "stored only", "unsupported, no storage case",
+    "refusal only", "core only", "value gap", "binding not verified",
+)  # fmt: skip
+PASSING_STATES = ("covered", "storage contract, behaviour unsupported", "storage contract, container",
+                  "refused, accepted counterpart covered", "outside run scope")
+FAILING_CLASSES = ("missing case", "failed", "known defect", "skipped", "not run in scope")
+VERDICT_RANK = ("FAIL", "SKIP", "PASS", "NOT RUN")
 SUPPLEMENTARY = "coverage/supplementary.json"
 SOURCE_LINE = re.compile(r"([\w./-]+\.\w+):(\d+)(?:-(\d+))?")
 LEVEL = re.compile(r"`([^`]+)`")
@@ -93,6 +138,8 @@ class RunScope:
         return f"lanes {lanes}" + ("; every browser case" if "browser" in self.lanes else "")
 
     def includes(self, tags):
+        if not runs_here(tags):
+            return False
         lane = next((tag[5:] for tag in tags if tag.startswith("lane-")), None)
         if lane not in self.lanes:
             return False
@@ -110,10 +157,27 @@ class Case:
         return "known-defect" in self.tags
 
 
-def index_rows(path=INDEX, excluded=None):
-    """Release/10.1 rows; rows found only on OVCS are counted into `excluded`."""
+def runs_here(tags):
+    """Whether the product under test runs a case with these tags (no product:<other> tag)."""
+    return f"{products.TAG_PREFIX}{products.other(PRODUCT)}" not in [str(tag) for tag in tags]
+
+
+def for_this_product(item):
+    """An evidence or family entry without `product`, or naming the product under test."""
+    return item.get("product") in (None, PRODUCT)
+
+
+def index_rows(path=None, excluded=None, branch=None):
+    """The rows of one branch (the product under test's by default); rows of the other branch only are
+    counted into `excluded`.
+
+    Each row also carries `bindings`, the branch's reader and writer files, and
+    `binding_changed`, true for a row of both branches whose files differ.
+    """
     rows, scope = [], None
-    for line in path.read_text().splitlines():
+    branch = BRANCH if branch is None else branch
+    other = "10.1" if branch == "OVCS" else "OVCS"
+    for line in (path or INDEX).read_text().splitlines():
         match = re.match(r"Scope `([^`]+)`", line)
         if match:
             scope = match.group(1)
@@ -121,29 +185,41 @@ def index_rows(path=INDEX, excluded=None):
         if not line.startswith("| `"):
             continue
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if "[10.1]" not in cells[3]:
+        if f"[{branch}]" not in cells[3]:
             if excluded is not None:
                 excluded[scope] = excluded.get(scope, 0) + 1
             continue
         values = cells[1]
-        discrete, note = release_levels(values)
+        discrete, note = branch_levels(values, branch)
+        links = BRANCH_LINK.findall(" ".join(cells[4:7]))
+        mine = sorted({path for name, path in links if name == branch})
+        theirs = sorted({path for name, path in links if name == other})
+        shared = f"[{other}]" in cells[3]
         rows.append(dict(scope=scope, field=cells[0].strip("`"), values=values,
-                         discrete=discrete, partition_note=note, source=cells[3]))  # fmt: skip
+                         discrete=discrete, partition_note=note, source=cells[3],
+                         bindings=mine, binding_changed=bool(shared and mine and mine != theirs),
+                         readers=sorted({path for name, path in BRANCH_LINK.findall(cells[4]) if name == branch})))  # fmt: skip
     return rows
 
 
 def release_levels(cell):
-    """The finite release/10.1 levels of a "Declared values" cell, and any prose beside them.
+    """The finite release/10.1 levels of a "Declared values" cell, and any prose beside them."""
+    return branch_levels(cell, "10.1")
 
-    A branch-labelled cell ("10.1 `a`, `b` / OVCS `a`, `b`, `c`") keeps the 10.1
-    part. A single backticked name is a type, not a finite domain.
+
+def branch_levels(cell, branch=None):
+    """The finite levels of one branch in a "Declared values" cell, and any prose beside them.
+
+    A branch-labelled cell ("10.1 `a`, `b` / OVCS `a`, `b`, `c`") keeps that
+    branch's part. A single backticked name is a type, not a finite domain.
     """
+    branch = BRANCH if branch is None else branch
     part = cell
     if "/ OVCS" in cell:
-        part = cell.split("/ OVCS", 1)[0]
+        part = cell.split("/ OVCS", 1)[1 if branch == "OVCS" else 0]
     elif cell.startswith("OVCS") and "/ 10.1" in cell:
-        part = cell.split("/ 10.1", 1)[1]
-    part = re.sub(r"^10\.1\s*", "", part.strip())
+        part = cell.split("/ 10.1", 1)[0 if branch == "OVCS" else 1]
+    part = re.sub(r"^(10\.1|OVCS)\s*", "", part.strip())
     levels = LEVEL.findall(part)
     if len(levels) < 2:
         return [], ""
@@ -174,12 +250,14 @@ def suite_cases(suite_path):
     return _SUITES[suite_path]
 
 
-def read_outputs(outputs):
+def read_outputs(outputs, runs=None):
     """Verdicts per (suite, case), and how many tests each output really executed.
 
     A --dryrun output marks tests PASS while every keyword is NOT RUN; such a
     test counts as NOT RUN. An output Robot cannot read, such as one cut off
-    when its run died, holds the reading error instead of a count.
+    when its run died, holds the reading error instead of a count. A case found
+    in several outputs keeps its worst verdict; `runs`, when given, collects
+    the outputs that executed each case.
     """
     from robot.api import ExecutionResult
     from robot.errors import DataError
@@ -196,7 +274,12 @@ def read_outputs(outputs):
             steps = [test.setup, *test.body, test.teardown]
             status = test.status if any_leaf_ran(steps) else "NOT RUN"
             count += status in ("PASS", "FAIL", "SKIP")
-            verdicts[(relative(test.source), test.name)] = status
+            key = (relative(test.source), test.name)
+            if status in ("PASS", "FAIL", "SKIP") and runs is not None:
+                runs.setdefault(key, []).append(str(output))
+            earlier = verdicts.get(key)
+            if earlier is None or VERDICT_RANK.index(status) < VERDICT_RANK.index(earlier):
+                verdicts[key] = status
         executed[str(output)] = count
     return verdicts, executed
 
@@ -281,7 +364,7 @@ def load_evidence(base=BATTERY):
     return entries, errors
 
 
-def entry_errors(entry, known):
+def entry_errors(entry, known, bindings=None):
     where = entry["origin"]
     errors = [f"{where}: {key} must be text" for key in
               ("scope", "field", "value", "layer", "state", "kind", "rationale")
@@ -289,15 +372,36 @@ def entry_errors(entry, known):
     if errors:
         return errors
     if (entry["scope"], entry["field"]) not in known:
-        errors.append(f"{where}: {entry['scope']}.{entry['field']} is not a 10.1 index row")
+        errors.append(f"{where}: {entry['scope']}.{entry['field']} is not {_an(BRANCH)} index row, so it is "
+                      "outside the denominator")  # fmt: skip
+    binding = entry.get("binding")
+    if binding is not None:
+        name = f"{entry['scope']}.{entry['field']}"
+        if not isinstance(binding, str) or not (ROOT / binding).is_file():
+            errors.append(f"{where}: binding {binding!r} is not a file of the repository")
+        elif bindings is not None and binding not in bindings.get((entry["scope"], entry["field"]), ()):
+            errors.append(f"{where}: {binding} is not {_an(BRANCH)} binding of {name}")
     if entry["layer"] not in LAYERS:
         errors.append(f"{where}: unknown layer {entry['layer']}")
     if entry["state"] not in STATES:
         errors.append(f"{where}: unknown state {entry['state']}")
     if entry["kind"] not in KINDS:
         errors.append(f"{where}: unknown kind {entry['kind']}")
+    credit = entry.get("credit")
+    if credit is not None and credit not in CREDITS:
+        errors.append(f"{where}: credit {credit!r} is not one of {', '.join(CREDITS)}")
+    elif credit == "ignored-path" and (entry["state"] != "observed" or not re.search(r"\w", entry["rationale"])):
+        errors.append(f"{where}: an ignored-path entry is an observed case whose rationale says what did not change")
+    elif credit == REFUSED_LEVEL and (entry["state"] != "observed" or entry["layer"] != "expected-refusal"
+                                      or entry["value"] in ("", "*") or REFUSAL_VALUE.match(entry["value"])):
+        errors.append(f"{where}: a refused-level entry is an observed expected-refusal case of one finite level")
+    elif credit == "behaviour" and strength(dict(entry, credit=None)) != "behaviour":
+        errors.append(f"{where}: claims behaviour from a storage-only case ({entry['state']} {entry['layer']} of a "
+                      f"{entry['kind']} value)")  # fmt: skip
     if entry["state"] == "unreachable":
         reason = entry.get("reason")
+        if reason == "no-behaviour-reader" and not str(entry.get("reader_search") or "").strip():
+            errors.append(f"{where}: a no-behaviour-reader entry needs a reader_search saying what was searched")
         if reason not in INACCESSIBLE_REASONS:
             errors.append(f"{where}: an unreachable entry needs a reason, one of {', '.join(INACCESSIBLE_REASONS)}")
         elif reason == EXTERNAL_SYSTEM:
@@ -313,8 +417,13 @@ def entry_errors(entry, known):
     return errors
 
 
-def citation_errors(where, rationale, root=ROOT):
+def _an(branch):
+    return f"an {branch}" if branch == "OVCS" else f"a {branch}"
+
+
+def citation_errors(where, rationale, root=None):
     """Every file:line in an unreachable rationale names a file of the repository and a line in it."""
+    root = ROOT if root is None else root
     citations = SOURCE_LINE.findall(rationale)
     if not citations:
         return [f"{where}: an unreachable entry needs a file:line rationale"]
@@ -355,19 +464,22 @@ def integration_entries(entries):
 
 
 def unreachable_conflicts(name, entries):
-    """An `unreachable` entry may not stand beside observed or read-back evidence for its row or value."""
-    observed = [e for e in entries if e["state"] in CASE_STATES]
+    """An `unreachable` entry may not stand beside behaviour evidence for its row or value.
+
+    Storage and ignored-path cases belong beside it: they are its storage contract.
+    """
+    observed = [e for e in entries if e["state"] in CASE_STATES and strength(e) == "behaviour"]
     problems = []
     for entry in entries:
         if entry["state"] != "unreachable":
             continue
         if entry["value"] in ("", "*"):
             if observed:
-                problems.append(f"{entry['origin']}: {name} is marked unreachable but has observed or read-back "
+                problems.append(f"{entry['origin']}: {name} is marked unreachable but has behaviour "
                                 "evidence")  # fmt: skip
         elif any(e["value"] == entry["value"] for e in observed):
             problems.append(f"{entry['origin']}: {name} value {entry['value']} is marked unreachable but has "
-                            "observed or read-back evidence")  # fmt: skip
+                            "behaviour evidence")  # fmt: skip
     return problems
 
 
@@ -426,6 +538,12 @@ def case_reference_problems(entries, base):
     return problems
 
 
+def case_runs_here(entry):
+    """Whether the product under test runs the case an evidence entry names (absent cases count as run)."""
+    cases = suite_cases(entry["suite"]) if entry.get("suite") and entry.get("case") else None
+    return not cases or entry["case"] not in cases or runs_here(cases[entry["case"]])
+
+
 def entry_class(entry):
     """The class one evidence entry gives its row."""
     if entry["state"] == "unreachable":
@@ -469,6 +587,9 @@ def check_family(path, verdicts, scope):
     if not family.get("fixed_intention"):
         errors.append(f"{where}: missing fixed_intention")
     suite = family.get("suite")
+    # Rows, controls, corners, open rules and refusals of the other product are its run's to check.
+    family = dict(family, **{key: [item for item in family.get(key) or [] if for_this_product(item)]
+                             for key in ("rows", "open_rules", "matched_controls", "four_corners", "refusals")})
     rows = {row.get("id"): row for row in family.get("rows") or []}
     settings, row_verdicts = {}, {}
 
@@ -624,32 +745,217 @@ def integration_account(rows):
     return account
 
 
-def build_report(outputs, scope, base=BATTERY, labels=None, missing=(), require_integration=False):
+def entry_lane(entry):
+    case = entry.get("case_result")
+    return next((tag[5:] for tag in (case.tags if case else []) if tag.startswith("lane-")), None)
+
+
+def strength(entry):
+    """What one entry can show: behaviour, stored (a value written and read back), refusal or nothing.
+
+    A read-back only shows that a value was stored or copied, whatever its
+    kind: behaviour needs an observed case in a behaviour layer. An entry
+    credited as storage or as an ignored path never shows behaviour.
+    """
+    if entry["state"] not in CASE_STATES:
+        return "none"
+    if REFUSAL_VALUE.match(str(entry["value"])) or entry["layer"] == "expected-refusal":
+        return "refusal"
+    if entry.get("credit") in STORAGE_CREDITS:
+        return "stored"
+    if entry["state"] == "observed" and entry["layer"] in BEHAVIOUR_LAYERS | {"admin-authoring"}:
+        return "behaviour"
+    return "stored"
+
+
+def passes(entry, integration):
+    """Whether one entry's case passed in this run, in a lane the account accepts."""
+    if entry.get("class") != "verified":
+        return False
+    return not integration or entry_lane(entry) in INTEGRATION_LANES
+
+
+def covers(entry, integration):
+    """Whether one entry, by itself, covers its row or value's behaviour in this run."""
+    return strength(entry) == "behaviour" and passes(entry, integration)
+
+
+def column(entries, integration, credit):
+    """One credit column (`behaviour` or `stored`) over a set of entries, failing evidence first."""
+    mine = [entry for entry in entries if strength(entry) == credit]
+    classes = {entry.get("class") for entry in mine}
+    failing = next((name for name in FAILING_CLASSES if name in classes), None)
+    if failing:
+        return failing
+    if any(passes(entry, integration) for entry in mine):
+        return "covered" if credit == "behaviour" else "contract"
+    if "outside run scope" in classes:
+        return "outside run scope"
+    if integration and any(passes(entry, False) for entry in mine):
+        return "core only"
+    return "open"
+
+
+def credits(entries, integration, unsupported, container=False):
+    """The storage and behaviour columns of a row or level; `unsupported` is its proven-inert record, if any.
+
+    A container or alias has no behaviour of its own: its children carry it.
+    """
+    storage = column(entries, integration, "stored")
+    behaviour = column(entries, integration, "behaviour")
+    if behaviour in ("open", "core only") and unsupported is not None:
+        behaviour = "unsupported"
+    elif behaviour == "open" and any(strength(e) == "refusal" and passes(e, integration) for e in entries):
+        behaviour = "refusal only"
+    elif behaviour == "open" and container:
+        behaviour = "container"
+    return storage, behaviour
+
+
+def combined(storage, behaviour):
+    """The one state of a row or level from its two columns."""
+    for name in FAILING_CLASSES:
+        if name in (behaviour, storage):
+            return name
+    if behaviour == "covered":
+        return "covered"
+    if behaviour == "refused":
+        return "refused, accepted counterpart covered"
+    if behaviour == "container" and storage == "contract":
+        return "storage contract, container"
+    if behaviour == "unsupported":
+        if storage == "contract":
+            return "storage contract, behaviour unsupported"
+        return "outside run scope" if storage == "outside run scope" else "unsupported, no storage case"
+    if "outside run scope" in (behaviour, storage):
+        return "outside run scope"
+    if "core only" in (behaviour, storage):
+        return "core only"
+    if storage == "contract":
+        return "stored only"
+    if behaviour == "refusal only":
+        return "refusal only"
+    return "no evidence"
+
+
+def binding_verified(row, entries):
+    """A passing integration case names one of the row's OVCS reader or writer files, in a lane that reaches it."""
+    for entry in entries:
+        if entry.get("binding") not in row["bindings"] or not covers(entry, True):
+            continue
+        if not PORTAL_PACKAGES.match(entry["binding"]) or entry_lane(entry) == "browser":
+            return True
+    return False
+
+
+def row_state(row, entries, integration):
+    """One row's state, its columns, its levels' states and columns, and its unsupported reason if any."""
+    whole = inaccessible(entries)
+    whole = whole if whole is not None and whole["value"] in ("", "*") else None
+    container = any(entry["kind"] in ("container", "alias") for entry in entries)
+    values, value_credits = {}, {}
+    for value in row["discrete"]:
+        matching = [entry for entry in entries if entry["value"] == value]
+        storage, behaviour = credits(matching, integration, whole or inaccessible(matching, value), container)
+        value_credits[value] = {"storage": storage, "behaviour": behaviour}
+    # A level the product refuses is credited by its passing refusal only beside an accepted level of
+    # the same row whose behaviour is covered: the refusal is then the observable difference.
+    accepted = {value for value, c in value_credits.items() if c["behaviour"] == "covered"}
+    for value, c in value_credits.items():
+        always_refused = any(entry["value"] == value and entry.get("credit") == REFUSED_LEVEL
+                             and passes(entry, integration) for entry in entries)  # fmt: skip
+        if c["behaviour"] == "refusal only" and always_refused and accepted - {value}:
+            c["behaviour"] = "refused"
+        values[value] = combined(c["storage"], c["behaviour"])
+    every_level_inert = bool(values) and all(c["behaviour"] == "unsupported" for c in value_credits.values())
+    unsupported = whole or (inaccessible(entries) if every_level_inert else None)
+    storage, behaviour = credits(entries, integration, unsupported, container)
+    state = combined(storage, behaviour)
+    if state in PASSING_STATES and state != "outside run scope":
+        if any(v not in PASSING_STATES for v in values.values()):
+            state = "value gap"
+        elif "outside run scope" in values.values():
+            state = "outside run scope"
+        elif state == "covered" and row["binding_changed"] and not binding_verified(row, entries):
+            state = "binding not verified"
+    columns = {"storage": storage, "behaviour": behaviour, "value_credits": value_credits}
+    return state, values, inaccessible_label(unsupported), columns
+
+
+def reader_conflicts(row, entries):
+    """A row whose index entry names an OVCS runtime reader cannot be declared to have none."""
+    if not row["readers"]:
+        return []
+    return [f"{entry['origin']}: {row['scope']}.{row['field']} has {_an(BRANCH)} runtime reader in the field index "
+            f"({', '.join(row['readers'])}), so it cannot be recorded as {entry['reason']}"
+            for entry in entries if entry["state"] == "unreachable" and entry.get("reason") in NO_READER]  # fmt: skip
+
+
+def duplicate_problems(entries):
+    """The same row, value and case may be claimed once."""
+    seen, problems = {}, []
+    for entry in entries:
+        key = tuple(str(entry.get(k)) for k in ("scope", "field", "value", "suite", "case", "state"))
+        if key in seen:
+            problems.append(f"{entry['origin']}: repeats {seen[key]} ({entry.get('scope')}.{entry.get('field')} = "
+                            f"{entry.get('value')!r}, case {entry.get('case')!r})")  # fmt: skip
+        else:
+            seen[key] = entry["origin"]
+    return problems
+
+
+def state_record(row, entries, state, values, reason, columns):
+    cases = []
+    for entry in entries:
+        case = entry.get("case_result")
+        if case is None:
+            continue
+        cases.append({"case": entry["case"], "suite": entry["suite"], "lane": entry_lane(entry),
+                      "value": entry["value"], "observation": f"{entry['state']} {entry['layer']}",
+                      "credit": {"stored": "storage", "behaviour": "behaviour"}.get(strength(entry), strength(entry)),
+                      "verdict": case.verdict if case.in_scope else "NOT RUN (outside run scope)"})  # fmt: skip
+    record = {"scope": row["scope"], "field": row["field"], "state": state, "storage": columns["storage"],
+              "behaviour": columns["behaviour"], "values": values, "value_credits": columns["value_credits"],
+              "readers": row["readers"], "bindings": row["bindings"], "binding_changed": row["binding_changed"],
+              "cases": cases}  # fmt: skip
+    if reason:
+        record["reason"] = reason
+    return record
+
+
+def build_report(outputs, scope, base=None, labels=None, missing=(), require_integration=False, index=None,
+                 extra_problems=()):  # fmt: skip
+    base = BATTERY if base is None else base
     excluded = {}
-    rows = index_rows(excluded=excluded)
+    rows = index_rows(index, excluded=excluded)
     known = {(row["scope"], row["field"]) for row in rows}
+    bindings = {(row["scope"], row["field"]): row["bindings"] for row in rows}
     scopes = {row["scope"] for row in rows}
-    problems, failures = [], []
+    problems, failures = list(extra_problems), []
     domains = [row for row in rows if row["discrete"]]
     levels = sum(len(row["discrete"]) for row in domains)
-    if (len(rows), len(scopes), len(domains), levels) != (
-        EXPECTED_ROWS, EXPECTED_SCOPES, EXPECTED_DOMAINS, EXPECTED_LEVELS
-    ):  # fmt: skip
+    if (len(rows), len(scopes), len(domains), levels) != tuple(EXPECTED):
         problems.append(
             f"The reviewed index now has {len(rows)} rows in {len(scopes)} scopes with "
-            f"{len(domains)} finite domains and {levels} levels, not {EXPECTED_ROWS}, "
-            f"{EXPECTED_SCOPES}, {EXPECTED_DOMAINS} and {EXPECTED_LEVELS}"
+            f"{len(domains)} finite domains and {levels} levels, not "
+            + ", ".join(str(n) for n in EXPECTED)
         )
-    verdicts, executed = read_outputs(outputs)
+    runs = {}
+    verdicts, executed = read_outputs(outputs, runs)
     failures += list(missing) + output_problems(outputs, executed, scope, labels)
     failures += [f"{suite}: {case!r} is {verdict}" for (suite, case), verdict in verdicts.items()
                  if verdict in ("FAIL", "SKIP")]  # fmt: skip
-    entries, errors = load_evidence(base)
+    failures += [f"{suite}: {case!r} ran in {len(where)} outputs ({', '.join(where)}); each case belongs to one shard"
+                 for (suite, case), where in runs.items() if len(where) > 1]  # fmt: skip
+    every_entry, errors = load_evidence(base)
     problems += errors
-    problems += case_reference_problems(entries, base)
+    # Every product's entries name cases; only this product's entries claim rows of its denominator.
+    problems += case_reference_problems(every_entry, base)
+    entries = [entry for entry in every_entry if for_this_product(entry) and case_runs_here(entry)]
+    problems += duplicate_problems(entries)
     by_row = defaultdict(list)
     for entry in entries:
-        entry_problems = entry_errors(entry, known)
+        entry_problems = entry_errors(entry, known, bindings)
         problems += entry_problems
         if entry_problems:
             continue
@@ -660,10 +966,27 @@ def build_report(outputs, scope, base=BATTERY, labels=None, missing=(), require_
         elif entry["class"] in ("failed", "skipped", "not run in scope", "known defect"):
             failures.append(f"{entry['origin']}: {entry['case']!r} is {entry['case_result'].verdict}")
         by_row[(entry["scope"], entry["field"])].append(entry)
-    report_rows = []
+    report_rows, row_states = [], []
     for row in rows:
         mine = by_row.get((row["scope"], row["field"]), [])
         name = f"{row['scope']}.{row['field']}"
+        state, value_states, reason, columns = row_state(row, mine, require_integration)
+        record = state_record(row, mine, state, value_states, reason, columns)
+        problems += reader_conflicts(row, mine)
+        # What the row would be if every case it names ran and passed: a planning aid, never coverage.
+        assumed = [dict(e, **{"class": "verified"}) if e.get("class") in ("not run in scope", "outside run scope",
+                   "failed", "skipped", "known defect") else e for e in mine]  # fmt: skip
+        projected, projected_values, _, _ = row_state(row, assumed, require_integration)
+        record["if_every_named_case_passed"] = {
+            "state": projected, "levels": {v: c for v, c in projected_values.items() if c not in PASSING_STATES}}
+        row_states.append(record)
+        if state == "binding not verified":
+            failures.append(f"{name}: no passing stack or browser case of its {BRANCH} binding "
+                            f"({', '.join(row['bindings'])}) names it in a `binding` key")  # fmt: skip
+        elif state not in PASSING_STATES + ("no evidence", "missing case"):
+            failures.append(f"{name}: {state}" + (
+                f" ({', '.join(f'{v}: {c}' for v, c in value_states.items() if c not in PASSING_STATES)})"
+                if state == "value gap" else ""))
         row["class"] = row_class(mine)
         problems += unreachable_conflicts(name, mine)
         if not any(e["state"] in CASE_STATES | {"unreachable"} for e in mine):
@@ -712,15 +1035,25 @@ def build_report(outputs, scope, base=BATTERY, labels=None, missing=(), require_
     failures = list(dict.fromkeys(failures))
     report = summarize(report_rows, families, problems, failures, outputs, scope)
     report["integration"] = integration
+    report["row_states"] = row_states
+    report["states"] = dict(Counter(record["state"] for record in row_states))
+    credited = Counter(record["state"] for record in row_states)
+    report["credit_totals"] = {
+        "behaviour covered": credited["covered"],
+        "storage contract, behaviour unsupported": credited["storage contract, behaviour unsupported"],
+        "storage contract, container": credited["storage contract, container"],
+        "open": len(row_states) - credited["covered"] - credited["storage contract, behaviour unsupported"]
+        - credited["storage contract, container"],
+    }
     report["index"] = {
-        "path": str(INDEX.relative_to(ROOT)),
+        "path": str((index or INDEX).relative_to(ROOT)),
+        "branch": BRANCH,
         "release_rows": len(rows),
         "release_scopes": len(scopes),
         "finite_domains": len(domains),
         "release_levels": levels,
-        "expected": {"rows": EXPECTED_ROWS, "scopes": EXPECTED_SCOPES,
-                     "domains": EXPECTED_DOMAINS, "levels": EXPECTED_LEVELS},  # fmt: skip
-        "excluded_ovcs_only_rows": sum(excluded.values()),
+        "expected": dict(zip(("rows", "scopes", "domains", "levels"), EXPECTED)),
+        "excluded_release_only_rows": sum(excluded.values()),
         "rows_per_scope": dict(sorted(Counter(row["scope"] for row in rows).items())),
     }
     report["outputs"] = {str(path): executed.get(str(path), 0) for path in outputs}
@@ -787,16 +1120,48 @@ def summarize(rows, families, problems, failures, outputs, scope):
     }
 
 
+def state_lines(report):
+    """The per-row table of both credits: the gate's central output."""
+    counts, totals = report["states"], report["credit_totals"]
+    lines = ["## Row states", "",
+             "Each row and finite level has two credits. Storage: a named passing case writes the value and "
+             "reads it back, or shows that setting it changes nothing (ignored path). Behaviour: a named passing "
+             "case observes its effect, or an `unreachable` record proves there is none (reason, file:line and, "
+             "for `no-behaviour-reader`, the reader search). A row passes when its behaviour is covered, or when a "
+             "storage contract stands beside proven-absent behaviour; a storage case never counts as behaviour. "
+             "Every other state fails strict mode.", "",
+             "| " + " | ".join(totals) + " |", "| --- " * len(totals) + "|",
+             "| " + " | ".join(str(n) for n in totals.values()) + " |", "",
+             "| " + " | ".join(ROW_STATES) + " |", "| --- " * len(ROW_STATES) + "|",
+             "| " + " | ".join(str(counts.get(name, 0)) for name in ROW_STATES) + " |", "",
+             "| Row | State | Storage | Behaviour | Levels (storage / behaviour) | Binding | "
+             "Cases (lane, observation, credit, verdict) and unsupported reason |",
+             "| --- | --- | --- | --- | --- | --- | --- |"]  # fmt: skip
+    for record in report["row_states"]:
+        levels = ", ".join(f"`{v}` {c['storage']} / {c['behaviour']}" for v, c in record["value_credits"].items()) or "—"
+        binding = ("moved: " if record["binding_changed"] else "") + (", ".join(
+            f"`{b.rsplit('/', 1)[-1]}`" for b in record["bindings"]) or "—")
+        detail = "; ".join(
+            f"{c['case']}{' = ' + c['value'] if c['value'] else ''} ({c['lane'] or 'no lane'}, {c['observation']}, "
+            f"{c['credit']}, {c['verdict']})" for c in record["cases"])
+        if record.get("reason"):
+            detail = (detail + "; " if detail else "") + "unsupported: " + record["reason"]
+        lines.append(f"| `{record['scope']}.{record['field']}` | {record['state']} | {record['storage']} | "
+                     f"{record['behaviour']} | {levels} | {binding} | {(detail or '—').replace('|', '/')} |")  # fmt: skip
+    return lines + [""]
+
+
 def markdown(report):
     index = report["index"]
     lines = [
         "# Configuration battery coverage", "",
-        f"Denominator: **{report['denominator']}** release/10.1 rows in {index['release_scopes']} scopes, "
-        f"with **{index['finite_domains']}** finite domains and **{index['release_levels']}** release "
+        f"Denominator: **{report['denominator']}** {index['branch']} rows in {index['release_scopes']} scopes, "
+        f"with **{index['finite_domains']}** finite domains and **{index['release_levels']}** "
         f"levels, read at run time from `{index['path']}` (pinned {index['expected']['rows']} / "
         f"{index['expected']['scopes']} / {index['expected']['domains']} / {index['expected']['levels']}; "
-        f"{index['excluded_ovcs_only_rows']} OVCS-only rows excluded). "
+        f"{index['excluded_release_only_rows']} rows of the other branch only excluded). "
         "Evidence entries never form a denominator.", "",
+        *state_lines(report),
         f"Run scope: **{report['scope']}**. Cases outside it are NOT RUN in their own column.", "",
         "Robot outputs (executed tests): "
         + (", ".join(f"`{p}` ({n})" for p, n in report["outputs"].items()) or "none") + ".", "",
@@ -809,7 +1174,7 @@ def markdown(report):
         "| " + " | ".join(ROW_CLASSES) + " |", "| --- " * len(ROW_CLASSES) + "|",
         "| " + " | ".join(str(report["rows_by_class"][c]) for c in ROW_CLASSES) + " |", "",
         "## Strongest evidence", "",
-        "Each row and each release level is counted once, by its strongest entry: behaviour observed, "
+        "Each row and each finite level is counted once, by its strongest entry: behaviour observed, "
         "admin authoring only, a refused invalid value only (by the import or by the core library), or "
         "a read-back only. Declared counts every entry; passing counts only entries whose case passed "
         "in this run.", "",
@@ -818,7 +1183,7 @@ def markdown(report):
     for unit in ("rows", "values"):
         for kind in ("declared", "verified"):
             counts = report[f"{unit}_by_evidence"][kind]
-            label = "Rows" if unit == "rows" else "Release levels"
+            label = "Rows" if unit == "rows" else "Finite levels"
             lines.append(f"| {label}, {kind} | " + " | ".join(str(counts[c]) for c in EVIDENCE_CLASSES) + " |")
     account = report["integration"]
     lines += ["", "## Integration account", "",
@@ -827,10 +1192,10 @@ def markdown(report):
               + ", ".join(INACCESSIBLE_REASONS) + ") and a file:line rationale or a named external system.", "",
               f"Raw, before any exception: rows with stack or browser evidence {account['rows_with_integration']['declared']}"
               f"/{account['rows']} declared, {account['rows_with_integration']['verified']}/{account['rows']} passing; "
-              f"release levels {account['values_with_integration']['declared']}/{account['values']} declared, "
+              f"finite levels {account['values_with_integration']['declared']}/{account['values']} declared, "
               f"{account['values_with_integration']['verified']}/{account['values']} passing.", "",
-              "| | Rows, all lanes | Rows, stack and browser | Release levels, all lanes (native) "
-              "| Release levels, stack and browser (integration) |", "| --- " * 5 + "|"]  # fmt: skip
+              "| | Rows, all lanes | Rows, stack and browser | Finite levels, all lanes (native) "
+              "| Finite levels, stack and browser (integration) |", "| --- " * 5 + "|"]  # fmt: skip
     for kind in ("declared", "verified"):
         for c in EVIDENCE_CLASSES:
             lines.append(
@@ -839,11 +1204,11 @@ def markdown(report):
             )
     for kind in ("declared", "verified"):
         gaps = account["gaps"][kind]
-        lines += ["", f"Integration gaps, {kind}: {len(gaps['rows'])} rows, {len(gaps['values'])} release levels", ""]
+        lines += ["", f"Integration gaps, {kind}: {len(gaps['rows'])} rows, {len(gaps['values'])} finite levels", ""]
         lines += [f"- `{name}`" for name in gaps["rows"]]
         lines += [f"- `{name}` = {value}" for name, value in gaps["values"]]
     lines += ["", f"Inaccessible on the stack and in the portals: {len(account['inaccessible']['rows'])} rows, "
-              f"{len(account['inaccessible']['values'])} further release levels", ""]  # fmt: skip
+              f"{len(account['inaccessible']['values'])} further finite levels", ""]  # fmt: skip
     lines += [f"- `{name}`: {why}" for name, why in account["inaccessible"]["rows"]]
     lines += [f"- `{name}` = {value}: {why}" for name, value, why in account["inaccessible"]["values"]]
     lines += ["", "## Evidence entries by declared state and verdict", ""]
@@ -982,14 +1347,25 @@ def main(arguments=None):
                 labels[str(path)] = f"Shard {name}, lane {lane}"
             else:
                 missing.append(f"Shard {name}, lane {lane}: no output.xml (expected {path})")
+    unexpected = []
+    if options.shards_dir and options.shards_dir.is_dir():
+        expected = {f"{options.shard_prefix}{item.partition('=')[0]}" for item in options.expect_shard}
+        unexpected = [f"Shard artifact {path.name} is not an expected shard; name it with --expect-shard"
+                      for path in sorted(options.shards_dir.iterdir())
+                      if path.is_dir() and path.name.startswith(options.shard_prefix) and path.name not in expected]  # fmt: skip
     report = build_report(outputs, scope, labels=labels, missing=missing,
-                          require_integration=options.require_integration)  # fmt: skip
+                          require_integration=options.require_integration, extra_problems=unexpected)  # fmt: skip
     options.report_dir.mkdir(parents=True, exist_ok=True)
     (options.report_dir / "coverage.json").write_text(json.dumps(report, indent=2, default=serializable))
     (options.report_dir / "coverage.md").write_text(markdown(report))
+    states = {"denominator": report["denominator"], "credit_totals": report["credit_totals"],
+              "states": report["states"], "rows": report["row_states"]}
+    (options.report_dir / "row-states.json").write_text(json.dumps(states, indent=2))
     totals = report["totals"]
     print(
-        f"Coverage of {report['denominator']} rows ({report['scope']}): "
+        f"Coverage of {report['denominator']} {BRANCH} rows ({report['scope']}): "
+        + ", ".join(f"{report['states'].get(name, 0)} {name}" for name in ROW_STATES if report["states"].get(name))
+        + "; "
         + ", ".join(f"{value} {name}" for name, value in totals.items())
         + f"; {len(report['problems'])} structural problems, {len(report['failures'])} not verified, "
         f"{len(report['open_rules'])} open rules awaiting a product decision. "
@@ -997,7 +1373,7 @@ def main(arguments=None):
     )
     index = report["index"]
     actual = (index["release_rows"], index["release_scopes"], index["finite_domains"], index["release_levels"])
-    if actual != (EXPECTED_ROWS, EXPECTED_SCOPES, EXPECTED_DOMAINS, EXPECTED_LEVELS):
+    if actual != tuple(EXPECTED):
         print(f"The reviewed index drifted: {index}", file=sys.stderr)
         return 1
     if options.strict and (report["problems"] or report["failures"]):

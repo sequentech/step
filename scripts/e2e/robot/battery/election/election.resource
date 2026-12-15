@@ -3,7 +3,7 @@
 
 *** Settings ***
 Documentation    Shared steps of the election and contest suites that need no stack.
-...              The election is the release voting-load fixture with Alice, Bob and Carol.
+...              The election is the battery's voting-load fixture with Alice, Bob and Carol.
 ...              That fixture hides strict contest policies (blank votes not allowed,
 ...              over-voting disabled, undervote alerts), so every selection case first
 ...              states each policy it relies on.

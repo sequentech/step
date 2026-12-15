@@ -4,7 +4,7 @@
 //! `BallotAudit`: ballot meaning keywords over the `battery_audit_ballot`
 //! example, ported from `scripts/e2e/robot/battery/ballot/BallotAudit.py`.
 //!
-//! Every observation comes from OVCS code run by the example: publication
+//! Every observation comes from the product's code run by the example: publication
 //! (`create_ballot_style`), the voting screen rules, encryption, ciphertext
 //! verification, trustee decryption and decoding. This library only builds
 //! the synthetic voter selections, runs the example and compares its answers
@@ -20,6 +20,7 @@ use serde_json::{json, Map, Value as Json};
 use super::ballot_backgrounds::{BACKGROUND, BACKGROUND_REFERENCE};
 use super::fixtures;
 use super::process::{self, NotFinished};
+use super::product::is_ovcs;
 use super::py::{self, assertion, repr, repr_str};
 use super::settings::is_falsy;
 use crate::exec::Ctx;
@@ -139,19 +140,23 @@ fn run_example(ctx: &mut Ctx<'_>, command: &str, request: &Json) -> Result<Json,
         .ok_or_else(|| py::key_error("result"))
 }
 
-/// The key a style published with `public_key` carries on OVCS.
+/// The key a style published with `public_key` carries.
 ///
 /// `create_ballot_style` (sequent-core ballot_style.rs) writes a real key with
-/// `is_demo` false and the election's key ceremony; the OVCS PublicKeyConfig
-/// (ballot.rs) also serialises `configuration_id`, which the tool leaves unset
-/// (windmill fills it from the DKG board).
-fn expected_ballot_key(rows: &Json, public_key: &Json) -> Json {
-    json!({
+/// `is_demo` false. On OVCS it also names the election's key ceremony and the
+/// PublicKeyConfig (ballot.rs) also serialises `configuration_id`, which the tool
+/// leaves unset (windmill fills it from the DKG board). The release 10.1
+/// PublicKeyConfig has only `public_key` and `is_demo`.
+fn expected_ballot_key(rows: &Json, public_key: &Json) -> Result<Json, Failure> {
+    if !is_ovcs()? {
+        return Ok(json!({"public_key": public_key, "is_demo": false}));
+    }
+    Ok(json!({
         "public_key": public_key,
         "is_demo": false,
         "keys_ceremony_id": rows.get("election").and_then(|e| e.get("keys_ceremony_id")).cloned().unwrap_or(Json::Null),
         "configuration_id": null,
-    })
+    }))
 }
 
 /// `item.name`, else `presentation.i18n.en.name`.
@@ -409,7 +414,7 @@ impl BallotAudit {
         let rows = self.rows.as_ref().expect("set before the check");
         equal(
             py::at(style, "public_key")?,
-            &expected_ballot_key(rows, public_key),
+            &expected_ballot_key(rows, public_key)?,
             "Ballot key",
         )?;
         let shown: Vec<String> = SETTINGS

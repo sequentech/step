@@ -20,6 +20,7 @@ pub mod journeys;
 pub mod lane_guard;
 pub mod plurality_election;
 pub mod process;
+pub mod product;
 pub mod py;
 pub mod python_random;
 pub mod review_rules;

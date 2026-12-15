@@ -44,15 +44,21 @@ def browser():
 
         options = seen.launch_options()
         playwright = sync_playwright().start()
-        endpoint = os.environ.get("PORTAL_BROWSER_WS_ENDPOINT")
-        if endpoint:
-            started = playwright.chromium.connect(
-                endpoint, headers={"x-playwright-launch-options": json.dumps(options)}
-            )
-        else:
-            started = playwright.chromium.launch(
-                executable_path=os.environ.get("CHROMIUM_EXECUTABLE_PATH") or None, **options
-            )
+        try:
+            endpoint = os.environ.get("PORTAL_BROWSER_WS_ENDPOINT")
+            if endpoint:
+                started = playwright.chromium.connect(
+                    endpoint, headers={"x-playwright-launch-options": json.dumps(options)}
+                )
+            else:
+                started = playwright.chromium.launch(
+                    executable_path=os.environ.get("CHROMIUM_EXECUTABLE_PATH") or None, **options
+                )
+        except Exception:
+            # A failed connection leaves the sync API's event loop running.
+            # Release it so the next story can start a browser of its own.
+            playwright.stop()
+            raise
         _shared.update(playwright=playwright, browser=started)
         atexit.register(_stop)
     return _shared["browser"]
@@ -219,7 +225,7 @@ def shown(page, selector):
         return f"(the page could not be read: {type(error).__name__})"
 
 
-# The GraphQL operations the release ballot list sends (voting-portal routes/ElectionSelectionScreen.tsx):
+# The GraphQL operations the OVCS ballot list sends (voting-portal routes/ElectionSelectionScreen.tsx):
 # GetVoterStatus through useVoterContext (queries/GetVoterStatus.ts:12), GetCastVotes (:421,
 # queries/GetCastVotes.ts:7), GetSupportMaterials (:364, queries/GetSupportMaterials.ts:7) and
 # GetSupportMaterialsAcknowledgment (:372, queries/GetSupportMaterialsAcknowledgment.ts:7). The

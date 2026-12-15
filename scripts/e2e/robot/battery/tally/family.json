@@ -11,7 +11,7 @@
         "side by side",
         "inside Region"
       ],
-      "reader": "packages/velvet/src/pipes/do_tally/do_tally.rs:386"
+      "reader": "packages/velvet/src/pipes/do_tally/do_tally.rs:385-391"
     },
     {
       "name": "North area weight",
@@ -21,7 +21,7 @@
         1,
         3
       ],
-      "reader": "packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs:241"
+      "reader": "packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs:227"
     },
     {
       "name": "counting algorithm",
@@ -31,7 +31,7 @@
         "plurality-at-large",
         "instant-runoff"
       ],
-      "reader": "packages/velvet/src/pipes/do_tally/tally.rs:465"
+      "reader": "packages/velvet/src/pipes/do_tally/tally.rs:379"
     },
     {
       "name": "South paper count status",
@@ -41,7 +41,7 @@
         "pending",
         "approved"
       ],
-      "reader": "packages/windmill/src/postgres/tally_sheet.rs:56"
+      "reader": "packages/windmill/src/postgres/tally_sheet.rs:56-74"
     },
     {
       "name": "paper count channel",
@@ -51,7 +51,7 @@
         "PAPER",
         "POSTAL"
       ],
-      "reader": "packages/velvet/src/pipes/do_tally/do_tally.rs:131"
+      "reader": "packages/velvet/src/pipes/do_tally/do_tally.rs:116"
     }
   ],
   "rows": [
@@ -68,7 +68,7 @@
       "expected": "contest Alice 4, Bob 3, Carol 2; winner Alice; North alone Alice 3, Bob 1, Carol 0; Region roll-up none; participation ONLINE 9",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     },
@@ -85,7 +85,7 @@
       "expected": "contest Alice 4, Bob 5, Carol 2; winner Bob; North alone Alice 3, Bob 1, Carol 0; Region roll-up none; participation ONLINE 9, PAPER 2",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     },
@@ -102,7 +102,7 @@
       "expected": "contest Alice 4, Bob 5, Carol 2; winner Bob; North alone Alice 3, Bob 1, Carol 0; Region roll-up none; participation ONLINE 9, POSTAL 2",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     },
@@ -119,7 +119,7 @@
       "expected": "contest Alice 10, Bob 5, Carol 2; winner Alice; North alone Alice 9, Bob 3, Carol 0; Region roll-up none; participation ONLINE 9",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     },
@@ -136,7 +136,7 @@
       "expected": "contest Alice 10, Bob 7, Carol 2; winner Alice; North alone Alice 9, Bob 3, Carol 0; Region roll-up none; participation ONLINE 9, PAPER 2",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     },
@@ -153,7 +153,7 @@
       "expected": "contest Alice 10, Bob 7, Carol 2; winner Alice; North alone Alice 9, Bob 3, Carol 0; Region roll-up none; participation ONLINE 9, POSTAL 2",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     },
@@ -170,7 +170,7 @@
       "expected": "contest Alice 4, Bob 3, Carol 2; winner Alice; North alone Alice 3, Bob 1, Carol 0; Region roll-up Alice 4, Bob 3, Carol 2; participation ONLINE 9",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     },
@@ -187,7 +187,7 @@
       "expected": "contest Alice 4, Bob 5, Carol 2; winner Bob; North alone Alice 3, Bob 1, Carol 0; Region roll-up Alice 4, Bob 5, Carol 2; participation ONLINE 9, PAPER 2",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     },
@@ -204,7 +204,7 @@
       "expected": "contest Alice 4, Bob 5, Carol 2; winner Bob; North alone Alice 3, Bob 1, Carol 0; Region roll-up Alice 4, Bob 5, Carol 2; participation ONLINE 9, POSTAL 2",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     },
@@ -221,7 +221,7 @@
       "expected": "contest Alice 10, Bob 5, Carol 2; winner Alice; North alone Alice 9, Bob 3, Carol 0; Region roll-up Alice 10, Bob 5, Carol 2; participation ONLINE 9",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     },
@@ -238,7 +238,7 @@
       "expected": "contest Alice 10, Bob 7, Carol 2; winner Alice; North alone Alice 9, Bob 3, Carol 0; Region roll-up Alice 10, Bob 7, Carol 2; participation ONLINE 9, PAPER 2",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     },
@@ -255,7 +255,7 @@
       "expected": "contest Alice 10, Bob 7, Carol 2; winner Alice; North alone Alice 9, Bob 3, Carol 0; Region roll-up Alice 10, Bob 7, Carol 2; participation ONLINE 9, POSTAL 2",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     },
@@ -272,7 +272,7 @@
       "expected": "contest Alice 4, Bob 5, Carol 0; winner Bob; North alone no candidate totals; Region roll-up none; participation ONLINE 9",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "provenance": "No candidate totals for an instant-runoff area: documented default area operation skip-candidate-results (docs/docusaurus/docs/07-developers/07-velvet/03-tally.md:150-151,161).",
       "layer": "core"
@@ -290,7 +290,7 @@
       "expected": "contest Alice 10, Bob 5, Carol 2; winner Alice; North alone no candidate totals; Region roll-up none; participation ONLINE 9",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "provenance": "No candidate totals for an instant-runoff area: documented default area operation skip-candidate-results (docs/docusaurus/docs/07-developers/07-velvet/03-tally.md:150-151,161).",
       "layer": "core"
@@ -308,7 +308,7 @@
       "expected": "contest Alice 4, Bob 5, Carol 0; winner Bob; North alone no candidate totals; Region roll-up no candidate totals; participation ONLINE 9",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "provenance": "No candidate totals for an instant-runoff area: documented default area operation skip-candidate-results (docs/docusaurus/docs/07-developers/07-velvet/03-tally.md:150-151,161).",
       "layer": "core"
@@ -326,7 +326,7 @@
       "expected": "contest Alice 10, Bob 5, Carol 2; winner Alice; North alone no candidate totals; Region roll-up no candidate totals; participation ONLINE 9",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "provenance": "No candidate totals for an instant-runoff area: documented default area operation skip-candidate-results (docs/docusaurus/docs/07-developers/07-velvet/03-tally.md:150-151,161).",
       "layer": "core"
@@ -344,7 +344,7 @@
       "expected": "contest Alice 4, Bob 3, Carol 2; winner Alice; North alone Alice 3, Bob 1, Carol 0; Region roll-up none; participation ONLINE 9",
       "state": "observed",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     },
@@ -499,7 +499,7 @@
       "expected": "contest Alice 4, Bob 7, Carol 0; winner Bob; North alone no candidate totals; Region roll-up none; participation ONLINE 9, PAPER 2",
       "state": "open-rule",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     },
@@ -516,7 +516,7 @@
       "expected": "contest Alice 10, Bob 7, Carol 2; winner Alice; North alone no candidate totals; Region roll-up none; participation ONLINE 9, POSTAL 2",
       "state": "open-rule",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     },
@@ -533,7 +533,7 @@
       "expected": "contest Alice 4, Bob 7, Carol 0; winner Bob; North alone no candidate totals; Region roll-up Alice 0, Bob 2, Carol 0; participation ONLINE 9, POSTAL 2",
       "state": "open-rule",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     },
@@ -550,7 +550,7 @@
       "expected": "contest Alice 10, Bob 7, Carol 2; winner Alice; North alone no candidate totals; Region roll-up Alice 0, Bob 2, Carol 0; participation ONLINE 9, PAPER 2",
       "state": "open-rule",
       "factor_states": {
-        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-73); the status effect is observed only on the stack rows S1-S4"
+        "South paper count status": "configured: the test hands velvet only approved sheets, as windmill's filter does (packages/windmill/src/postgres/tally_sheet.rs:56-74); the status effect is observed only on the stack rows S1-S4"
       },
       "layer": "core"
     }

@@ -15,7 +15,7 @@ Test Tags        lane-stack    service-behaviour    layer:service-behaviour
 
 *** Test Cases ***
 A locked-down event cannot publish its ballot
-    [Documentation]    The refusal is plain text (harvest/src/routes/ballot_publication.rs:155-160),
+    [Documentation]    The refusal is plain text (harvest/src/routes/ballot_publication.rs:169-180),
     ...                which does not keep its wording through Hasura, so the case checks the refusal
     ...                and that the product created no publication.
     [Tags]    scope:event.presentation
@@ -64,9 +64,9 @@ An archived event takes no ballots and keeps its voting status
     [Documentation]    The event is prepared and opened first: the ceremony board batch leaves archived
     ...                events out (windmill/src/postgres/election_event.rs:662). It is then archived
     ...                with the admin portal's Archive action (admin-portal
-    ...                src/components/menu/items/election-events/MenuActions.tsx:150-157). The cast path
-    ...                refuses it (windmill/src/services/insert_cast_vote.rs:1120-1124) and a voting
-    ...                status request is skipped (windmill/src/services/election_event_status.rs:160-163).
+    ...                src/components/menu/items/election-events/MenuActions.tsx:230-240). The cast path
+    ...                refuses it (windmill/src/services/insert_cast_vote.rs:1553-1557) and a voting
+    ...                status request is skipped (windmill/src/services/election_event_status.rs:102-104).
     [Tags]    scope:event
     Given a synthetic election event with 1 eligible voters
     And the event setting "is_archived" is false
@@ -92,23 +92,61 @@ An event that is not archived takes a ballot and closes on request
     When the administrator asks to close online voting for the whole event
     Then the stored online voting status of the election should be CLOSED
 
+An event that publishes only after lockdown still publishes before it is locked down
+    [Documentation]    Ignored-path case: the product declares publish_policy (sequent-core src/ballot.rs:1366
+    ...                on OVCS) but no service decides on it; publication is gated by locked_down alone
+    ...                (harvest/src/routes/ballot_publication.rs:169-180; :155-160 on release 10.1, where no
+    ...                harvest or windmill code reads publish_policy either). Storage contract, not behaviour.
+    [Tags]    scope:event.presentation
+    Given a synthetic election event with 1 eligible voters
+    And the event setting "presentation.publish_policy" is "after-lockdown"
+    And the event setting "presentation.locked_down" is "not-locked-down"
+    When the administrator imports the election event
+    And the administrator tries to publish the ballot
+    Then the publication should be accepted
+    And the published ballot style setting "election_event_presentation.publish_policy" should be "after-lockdown"
+
+A candidate picture is accepted when its address names the same document
+    [Documentation]    Keep the address from the mismatched picture refusal. Only the document ID changes.
+    ...                OVCS checks that a picture address names its document (sequent-core
+    ...                election_config/validate.rs check_images); release 10.1 has no such check.
+    [Tags]    scope:candidate    product:ovcs
+    Given a synthetic election event with 1 eligible voters
+    And the candidate Alice setting "image_document_id" is "robot-image-other"
+    And the candidate Alice setting "presentation.urls" is [{"url": "https://example.invalid/robot/robot-image-other/alice.png", "kind": "image", "title": "Alice portrait", "is_image": true}]
+    When the administrator imports the election event
+    Then the stored candidate Alice setting "image_document_id" should be "robot-image-other"
+
+An administrator missing the election permission label cannot start the event's key ceremony
+    [Documentation]    In the Keys tab case the same administrator succeeds with an unlabelled election.
+    ...                OVCS only for now: release 10.1 answers an administrator without permission labels
+    ...                with an error instead of the permission-labels refusal
+    ...                (windmill services/ceremonies/keys_ceremony.rs validate_permission_labels).
+    [Tags]    scope:election    expected-refusal    layer:expected-refusal    -layer:service-behaviour    product:ovcs
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "permission_label" is "harbour"
+    When the administrator imports the election event
+    Then the administrator without the election label should be refused a key ceremony
+
 An administrator without the event's permission label cannot import it
-    [Tags]    scope:event    expected-refusal    -layer:service-behaviour    layer:expected-refusal
+    [Documentation]    Release 10.1 refuses the import of an event whose permission label the
+    ...                administrator does not hold (harvest src/routes/insert_election_event.rs:70).
+    [Tags]    scope:event    expected-refusal    -layer:service-behaviour    layer:expected-refusal    product:release-10.1
     Given a synthetic election event with 1 eligible voters
     And the event setting "permission_label" is "robot-label-held-by-nobody"
     When importing the election event should be refused
-    Then the failed import should report "The election event's permission label is outside the user's permission labels"
+    Then the import refusal should report "The election event's permission label is outside the user's permission labels"
     And no election event from this case should be stored
 
 The stored event has no permission label when none is imported
-    [Tags]    scope:event    -layer:service-behaviour    layer:import-persistence-publication-contract
+    [Tags]    scope:event    -layer:service-behaviour    layer:import-persistence-publication-contract    product:release-10.1
     Given a synthetic election event with 1 eligible voters
     And the fixture leaves out the event setting "permission_label"
     When the administrator imports the election event
     Then the stored event has no "permission_label" setting
 
 The stored event has no permission label when an empty one is imported
-    [Tags]    scope:event    -layer:service-behaviour    layer:import-persistence-publication-contract
+    [Tags]    scope:event    -layer:service-behaviour    layer:import-persistence-publication-contract    product:release-10.1
     Given a synthetic election event with 1 eligible voters
     And the event setting "permission_label" is ""
     When the administrator imports the election event

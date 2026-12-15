@@ -1,14 +1,17 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Election and contest steps on the release stack beyond the shared keywords.
+"""Election and contest steps on the stack beyond the shared keywords.
 
 Works on the case's BatteryElection instance: the same fixture document,
 imported event, step-cli session and outcome that the shared keywords use.
+The same keywords serve OVCS and release 10.1; they branch on product() only
+where the products differ.
 """
 
 import atexit
 import json
 import re
+import sqlite3
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -18,13 +21,32 @@ from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
 from scripts.e2e.robot.battery.common import settings
-from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Outcome
+from scripts.e2e.robot.battery.common.BatteryElection import DO_NOT_SEAL, BatteryElection, Outcome
+from scripts.e2e.robot.battery.common.product import is_ovcs, product
 
 STACK_EVENTS = Path(__file__).with_name("stack-events.json")
 SHARED = ("event", "elections", "contest", "names", "document", "tag", "electorate", "voters", "overlay")
 _IMPORTED = {}
+_TALLIED = set()
 _FAILED = {}
 
+
+
+def stack_configuration(name):
+    """The named configuration of stack-events.json for the product under test.
+
+    A configuration may hold `products`: per product, owners (`event`, `election`,
+    `contest`, `area`) whose settings are added to the shared ones (a product setting
+    replaces a shared setting of the same path) and any other key, such as `slates`,
+    that replaces the shared value. The other product's entry is ignored."""
+    configured = dict(json.loads(STACK_EVENTS.read_text())[name])
+    overlay = (configured.pop("products", None) or {}).get(product()) or {}
+    for key, value in overlay.items():
+        if isinstance(value, dict) and isinstance(configured.get(key), dict):
+            configured[key] = {**configured[key], **value}
+        else:
+            configured[key] = value
+    return configured
 
 
 def _names(text):
@@ -101,6 +123,38 @@ def _author_slates(document, text):
     election["annotations"] = annotations
 
 
+# Local helper until the shared client offers one; other battery directories import it by name.
+RESULTS_DATABASE_TABLES = ("election_event", "election", "contest", "candidate", "area", "area_contest")
+
+
+def tally_results_database_rows(election, table):
+    """Rows of `table` in the newest tally results database of the event, as dicts.
+
+    post_tally uploads the tally's SQLite database as results-<results_event_id>.db and
+    records it in the execution's documents.sqlite (windmill tasks/post_tally.rs:393-435);
+    the tally fills it from the stored event rows (windmill
+    services/ceremonies/velvet_tally.rs:987-1100, sequent-core sqlite/election.rs and
+    sqlite/contests.rs). Call it after a completed tally."""
+    if table not in RESULTS_DATABASE_TABLES:
+        raise ValueError(f"Unknown tally results database table {table!r}")
+    executions = election.admin.query(
+        """query ($event: uuid!) {
+          rows: sequent_backend_tally_session_execution(where: {election_event_id: {_eq: $event},
+            results_event_id: {_is_null: false}}, order_by: {created_at: desc}) { documents }
+        }""",
+        {"event": election.event},
+    )["rows"]
+    document = next((row["documents"]["sqlite"] for row in executions
+                     if (row.get("documents") or {}).get("sqlite")), None)  # fmt: skip
+    if document is None:
+        raise AssertionError("No tally execution of the event has a tally results database")
+    path = Path(election.cli.directory) / f"results-{document}.db"
+    election.step("download-document", "--document-id", document, "--output", str(path))
+    with sqlite3.connect(path) as database:
+        database.row_factory = sqlite3.Row
+        return [dict(row) for row in database.execute(f"SELECT * FROM {table}")]
+
+
 TABLES = {"election": "sequent_backend_election", "contest": "sequent_backend_contest"}
 SLATES = "sequent.slates"
 
@@ -123,14 +177,38 @@ class ElectionStack:
     @keyword('the failed import task should name the step "${step}"')
     def failed_step(self, step):
         """windmill logs `Error processing election event document: {error:#}`
-        (tasks/import_election_event.rs:71-73); the chain ends with the step that
-        failed, re-wrapped at services/import/import_election_event.rs:2087."""
+        (tasks/import_election_event.rs:252-253). The step that failed follows
+        `Error processing election event file: `. On OVCS its cause stays in the chain
+        after it (services/import/import_election_event.rs:2994); release 10.1 wraps the
+        step with `{err}` and drops the cause, so the line ends with the step
+        (import_election_event.rs:2087). Both forms match."""
         outcome = self.election.last_outcome
         if outcome is None or outcome.code != "import-refused":
             raise AssertionError("No import was refused in this case")
-        ending = f"Error processing election event file: {step}"
-        if not any(line.rstrip().endswith(ending) for line in outcome.message.splitlines()):
-            raise AssertionError(f"No failed import task ends with {ending!r}: {outcome.message[:800]}")
+        named = re.compile(re.escape(f"Error processing election event file: {step}") + r"(:|$)")
+        if not any(named.search(line.rstrip()) for line in outcome.message.splitlines()):
+            raise AssertionError(f"No failed import task names the step {step!r}: {outcome.message[:800]}")
+
+    @keyword("the import check should refuse the slate configuration")
+    def import_check_refuses_slates(self):
+        """harvest checks the bundle before the import task. OVCS answers with the shared
+        sequent-core check's summary (election_config/problem.rs:495); release 10.1 with
+        the slate check's own message (sequent-core slates/election.rs:44)."""
+        if is_ovcs():
+            reason = "Error checking import: The election event bundle cannot be imported"
+        else:
+            reason = "Error checking import: Invalid slate configuration"
+        self.election.import_refusal_reports(reason)
+
+    @keyword("the event does not seal its ballot boxes")
+    def event_without_seals(self):
+        """OVCS seals the ballot boxes at close unless the event says do-not-seal
+        (presentation.ballot_box_seal_policy). Release 10.1 has no ballot box seals, so
+        the import file keeps no such setting."""
+        if is_ovcs():
+            self.election.set_fixture_setting("event", "presentation.ballot_box_seal_policy", json.dumps(DO_NOT_SEAL))
+            return
+        logger.info("Release 10.1 has no ballot box seals: the event needs no seal policy.")
 
     @keyword('the stored keys ceremony reference should be the stored annotation "${key}", rewritten from ${authored} as a new UUID')
     def rewritten_reference(self, key, authored):
@@ -164,6 +242,27 @@ class ElectionStack:
         """`{Alice}` stands for Alice's candidate id and `{contest}` for the contest id."""
         _author_slates(self.election.document, text)
 
+    @keyword("the election reader lists ${first} and ${second}")
+    def list_as_reader(self, first, second):
+        """Read both imported IDs under the real election-read role, with no admin secret."""
+        election = self.election
+        token = election.bootstrap.admin_token(election.client.Keycloak())
+        reader = election.client.Hasura(token=token, role="election-read")
+        names = {_IMPORTED[name].election: name for name in (first, second)}
+        if len(names) != 2:
+            raise AssertionError("The reader needs two distinct elections")
+        rows = reader.query(
+            """query ($ids: [uuid!]!) {
+              rows: sequent_backend_election(where: {id: {_in: $ids}}) { id }
+            }""",
+            {"ids": list(names)},
+        )["rows"]
+        self.visible_elections = [names[row["id"]] for row in rows]
+
+    @keyword("the reader should see only ${name}")
+    def check_visible_election(self, name):
+        _equal(self.visible_elections, [name], "Elections visible to the reader")
+
     @keyword("the configured election event ${name} is imported")
     def configured(self, name):
         """One import per named configuration of stack-events.json, shared by the run.
@@ -176,10 +275,10 @@ class ElectionStack:
         if name in _FAILED:
             raise AssertionError(f"The configured event {name} could not be imported: {_FAILED[name]}")
         if name not in _IMPORTED:
-            configured = json.loads(STACK_EVENTS.read_text())[name]
+            configured = stack_configuration(name)
             shared = BatteryElection()
             shared.new_event(1)
-            for owner in ("election", "contest", "area"):
+            for owner in ("event", "election", "contest", "area"):
                 for path, value in configured.get(owner, {}).items():
                     shared.set_fixture_setting(owner, path, json.dumps(value))
             if "slates" in configured:
@@ -204,7 +303,7 @@ class ElectionStack:
 
     @keyword("the configured election event ${name} is imported and published")
     def configured_published(self, name):
-        if not json.loads(STACK_EVENTS.read_text())[name].get("publish"):
+        if not stack_configuration(name).get("publish"):
             raise ValueError(f"The configured event {name} is not marked to be published")
         self.configured(name)
 
@@ -261,6 +360,7 @@ class ElectionStack:
         election = self.election
         if election.election_statuses().get("voting_status") != "CLOSED":
             election.set_event_voting("CLOSED")
+        election.wait_for_ballot_box_seals()
         _, output = election.step(
             "start-tally", "--election-event-id", election.event, "--tally-type",
             "ELECTORAL_RESULTS",
@@ -310,6 +410,9 @@ class ElectionStack:
 
     @keyword("the administrator tries to start the tally")
     def try_tally(self):
+        # A deliberately early attempt must reach the voting-period check while the polls are open.
+        if self.election.election_statuses().get("voting_status") == "CLOSED":
+            self.election.wait_for_ballot_box_seals()
         status, output = self.election.step(
             "start-tally", "--election-event-id", self.election.event,
             "--tally-type", "ELECTORAL_RESULTS", check=False,
@@ -445,6 +548,181 @@ class ElectionStack:
                "Style sheet the published results give the election")  # fmt: skip
         if marker in json.dumps(self.results_manifest):
             raise AssertionError(f"The published results manifest contains {marker}")
+
+    @keyword("the administrator schedules the election's voting start at ${local} local time without naming a zone")
+    def schedule_voting_start(self, local):
+        """The election date form's action (admin-portal/src/queries/ManageElectionDates.ts) with a
+        wall time and no zone: harvest's /manage-election-dates resolves it in the election's zone
+        (windmill services/election_dates.rs:527-531 and resolve_schedule at :143-150, sequent-core
+        time_zones.rs:32-47 effective_time_zone). It needs a user token, as the admin portal sends."""
+        election = self.election
+        token = election.bootstrap.admin_token(election.client.Keycloak())
+        answer = election.client.Hasura(token=token).query(
+            """mutation ($event: uuid!, $election: uuid, $local: String, $processor: String!,
+                         $channels: [VotingStatusChannel!]) {
+              manage_election_dates(election_event_id: $event, election_id: $election,
+                                    local_date_time: $local, event_processor: $processor,
+                                    voting_channels: $channels) {
+                error_msg scheduled_date
+              }
+            }""",
+            {"event": election.event, "election": election.election, "local": local,
+             "processor": "START_VOTING_PERIOD", "channels": ["ONLINE"]},
+        )["manage_election_dates"]  # fmt: skip
+        if answer.get("error_msg"):
+            raise AssertionError(f"The schedule was refused: {answer['error_msg']}")
+        self.scheduled_date = answer["scheduled_date"]
+        logger.info(f"The voting start was saved as {self.scheduled_date}.")
+
+    @keyword("the stored voting start of the election should be ${instant} in ${zone}")
+    def stored_voting_start(self, instant, zone):
+        """The answer's instant and the scheduled event row windmill stored for the election
+        (services/election_dates.rs:748-818)."""
+        election = self.election
+        _equal(self.scheduled_date, instant, "Saved voting start")
+        rows = election.admin.query(
+            """query ($event: uuid!) {
+              rows: sequent_backend_scheduled_event(where: {election_event_id: {_eq: $event}}) {
+                event_processor event_payload cron_config
+              }
+            }""",
+            {"event": election.event},
+        )["rows"]
+        mine = [row for row in rows if row["event_processor"] == "START_VOTING_PERIOD"
+                and (row["event_payload"] or {}).get("election_id") == election.election]  # fmt: skip
+        if len(mine) != 1:
+            raise AssertionError(f"Expected one stored voting start for the election, found {len(mine)}")
+        cron = mine[0]["cron_config"] or {}
+        _equal({"scheduled_date": cron.get("scheduled_date"), "timezone": cron.get("timezone")},
+               {"scheduled_date": instant, "timezone": zone}, "Stored voting start")  # fmt: skip
+
+    @keyword("the published ballot style should encrypt with the key of the election's keys ceremony")
+    def published_key_is_ceremony_key(self):
+        """Publication reads the stored election's keys_ceremony_id, takes that ceremony's
+        public key (windmill services/ballot_styles/ballot_style.rs:135-147) and the
+        builder writes it with the ceremony id and is_demo false (sequent-core
+        ballot_style.rs:155-168). Without a ceremony the builder falls back to a demo key.
+        Release 10.1 publishes the same key (windmill ballot_style.rs:176-185) but its
+        PublicKeyConfig has only public_key and is_demo (sequent-core ballot.rs:82-85), so
+        no ceremony id is compared there."""
+        election = self.election
+        ceremony = election.stored("election", "keys_ceremony_id")
+        if not ceremony:
+            raise AssertionError("The stored election names no keys ceremony")
+        (row,) = election.admin.query(
+            """query ($ceremony: uuid!) {
+              rows: sequent_backend_keys_ceremony(where: {id: {_eq: $ceremony}}) { id status }
+            }""",
+            {"ceremony": ceremony},
+        )["rows"]
+        key = (row["status"] or {}).get("public_key")
+        if not key:
+            raise AssertionError(f"Keys ceremony {ceremony} has no public key")
+        published = election.published_style().get("public_key") or {}
+        if not is_ovcs():
+            _equal({"public_key": published.get("public_key"), "is_demo": published.get("is_demo")},
+                   {"public_key": key, "is_demo": False}, "Published ballot style key")  # fmt: skip
+            return
+        _equal({"public_key": published.get("public_key"), "is_demo": published.get("is_demo"),
+                "keys_ceremony_id": published.get("keys_ceremony_id")},
+               {"public_key": key, "is_demo": False, "keys_ceremony_id": ceremony},
+               "Published ballot style key")  # fmt: skip
+
+    @keyword("the administrator completes an initialization report")
+    def initialization_report(self):
+        """An initialization report is a tally session of type INITIALIZATION_REPORT. It
+        needs no ballot box seals (windmill services/ceremonies/tally_ceremony.rs:408), and
+        when it covers the election's areas windmill sets the election's
+        initialization_report_generated (services/initialization_record.rs:304-311)."""
+        election = self.election
+        _, output = election.step(
+            "start-tally", "--election-event-id", election.event,
+            "--tally-type", "INITIALIZATION_REPORT",
+        )  # fmt: skip
+        session = election.client.StepCli.last_id(output)
+        election.completed("sequent_backend_tally_session", session, "Initialization report", 900)
+
+    @keyword("the election should have a null permission label in both stores")
+    def unlabelled_export(self):
+        """The stack administrator cannot run a ceremony for a restricted election."""
+        election = self.election
+        _equal(election.stored("election", "permission_label"), None, "Imported permission label")
+        rows = tally_results_database_rows(election, "election")
+        (row,) = [item for item in rows if item["id"] == election.election]
+        _equal(row["permission_label"], None, "Exported permission label")
+
+    @keyword('the tally results database should carry the stored ${owner} setting "${path}"')
+    def results_database_carries(self, owner, path):
+        """The tally copies the stored row into its results database verbatim, JSON columns
+        as text (sequent-core sqlite/election.rs:44-60, sqlite/contests.rs:25-39). A storage
+        contract: the case shows the copy, not a decision made with the value."""
+        election = self.election
+        expected = election.stored(owner, path)
+        if expected is None or expected is settings.MISSING:
+            raise AssertionError(f"The case has no stored {owner} {path} to compare")
+        identifier = {"election": election.election, "contest": election.contest}[owner]
+        rows = [row for row in tally_results_database_rows(election, owner) if row.get("id") == identifier]
+        if len(rows) != 1:
+            raise AssertionError(f"Expected one {owner} row in the tally results database, found {len(rows)}")
+        column = path.split(".", 1)[0]
+        row = dict(rows[0])
+        if isinstance(row.get(column), str) and row[column][:1] in ("{", "["):
+            row[column] = json.loads(row[column])
+        actual = settings.read(row, path)
+        if isinstance(expected, bool) and isinstance(actual, int):
+            actual = bool(actual)
+        _equal(actual, expected, f"Tally results database {owner} {path}")
+
+    @keyword("the configured election event ${name} is imported and tallied")
+    def configured_tallied(self, name):
+        """One import, one cast ballot and one tally per run for a configuration marked `tally`."""
+        if not stack_configuration(name).get("tally"):
+            raise ValueError(f"The configured event {name} is not marked to be tallied")
+        key = f"{name} tallied"
+        if key in _FAILED:
+            raise AssertionError(f"The configured event {name} could not be tallied: {_FAILED[key]}")
+        self.configured(name)
+        if key not in _TALLIED:
+            election = self.election
+            try:
+                election.prepare_and_open()
+                election.cast_accepted("1", "Alice")
+                election.close_and_tally()
+            except Exception as error:
+                _FAILED[key] = f"{type(error).__name__}: {str(error)[:300]}"
+                raise
+            _TALLIED.add(key)
+
+    def _refusal_warnings(self):
+        """Warnings of the newest failed task's stored problems. A refused import check keeps
+        the whole validation report, warnings included, in the task's annotations
+        (harvest routes/insert_election_event.rs:234-243, windmill
+        services/tasks_execution.rs:633-658); step-cli prints only the errors."""
+        election = self.election
+        outcome = election.last_outcome
+        if outcome is None or outcome.code != "import-refused":
+            raise AssertionError("No import was refused in this case")
+        rows = election.admin.query(
+            """query ($tenant: uuid!) {
+              rows: sequent_backend_tasks_execution(where: {tenant_id: {_eq: $tenant},
+                execution_status: {_eq: "FAILED"}}, order_by: {created_at: desc}, limit: 1) { annotations }
+            }""",
+            {"tenant": election.client.TENANT_ID},
+        )["rows"]
+        problems = ((rows[0].get("annotations") or {}).get("problems") or []) if rows else []
+        return [problem for problem in problems if problem.get("severity") == "warning"]
+
+    @keyword('the refused import should warn "${identifier}" at ${path}')
+    def refusal_lists_warning(self, identifier, path):
+        warnings = self._refusal_warnings()
+        if not any(w.get("id") == identifier and w.get("path") == path for w in warnings):
+            raise AssertionError(f"No warning {identifier} at {path}: {warnings}")
+
+    @keyword('the refused import should not warn "${identifier}"')
+    def refusal_lists_no_warning(self, identifier):
+        warnings = [w for w in self._refusal_warnings() if w.get("id") == identifier]
+        if warnings:
+            raise AssertionError(f"Unexpected warning {identifier}: {warnings}")
 
     @keyword("the stored slate configuration should list slates ${ids}")
     def stored_slates(self, ids):

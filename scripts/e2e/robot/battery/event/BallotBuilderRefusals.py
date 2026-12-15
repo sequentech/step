@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The reason the release ballot style builder gives for an event or candidate setting.
+"""The reason the product's ballot style builder gives for an event or candidate setting.
 
 The builder is sequent-core create_ballot_style, run through the battery_rules example
 by ElectionRules. It reads the event presentation with the same typed structs the
@@ -19,14 +19,14 @@ def plain(text):
 
 @library(scope="TEST")
 class BallotBuilderRefusals:
-    @keyword('the release ballot style builder should refuse it because "${reason}"')
+    @keyword('the ballot style builder should refuse it because "${reason}"')
     def refused_because(self, reason):
         rules = BuiltIn().get_library_instance("ElectionRules")
         if rules.published is None:
             rules.publish()
         refused = rules.published.get("refused")
         if refused is None:
-            raise AssertionError("The release ballot style builder accepted the setting")
+            raise AssertionError("The ballot style builder accepted the setting")
         if reason not in plain(refused):
             raise AssertionError(f"Refusal {refused[:600]!r} does not mention {reason!r}")
-        logger.info(f"The release ballot style builder refused it: {plain(refused)[:600]}")
+        logger.info(f"The ballot style builder refused it: {plain(refused)[:600]}")

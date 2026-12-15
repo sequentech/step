@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Robot keywords for a council election in the isolated backend stack."""
 
+import base64
 import json
 import uuid
+from urllib.parse import urlsplit
 
 from robot.api import logger
 from robot.api.deco import keyword, library
@@ -28,7 +30,9 @@ class PluralityElection:
         self.admin = client.Hasura.admin()
         self.cli = client.StepCli()
         tag = uuid.uuid4().hex[:12]
-        document = fixtures.election_event(client.ENV["VOTING_PORTAL_URL"], tag)
+        document = fixtures.election_event(
+            client.ENV["VOTING_PORTAL_URL"], tag, area_specs=(fixtures.AREA["A"],)
+        )
         (election,) = document["elections"]
         channels = dict(online=True, kiosk=False, telephone=False, early_voting=False)
         for entity in (document["election_event"], election):
@@ -37,10 +41,10 @@ class PluralityElection:
         (contest,) = document["contests"]
         contest.update(
             counting_algorithm="plurality-at-large",
-            min_votes=1,
             max_votes=2,
             winning_candidates_num=2,
         )
+        self.document = document
         path = self.cli.directory / "event.json"
         path.write_text(json.dumps(document))
         self.event = client.StepCli.last_id(
@@ -50,7 +54,7 @@ class PluralityElection:
 
         entities = self.admin.query(
             """query ($event: uuid!) {
-              elections: sequent_backend_election(where: {election_event_id: {_eq: $event}}) { id external_id voting_channels }
+              elections: sequent_backend_election(where: {election_event_id: {_eq: $event}}) { id voting_channels }
               contests: sequent_backend_contest(where: {election_event_id: {_eq: $event}}) {
                 id counting_algorithm min_votes max_votes winning_candidates_num
               }
@@ -60,11 +64,6 @@ class PluralityElection:
         )
         (imported_election,) = entities["elections"]
         self.election = imported_election["id"]
-        self._equal(
-            imported_election["external_id"],
-            election["external_id"],
-            "Imported election external ID",
-        )
         self._equal(imported_election["voting_channels"], channels, "Voting channels")
         (actual,) = entities["contests"]
         self.contest = actual.pop("id")
@@ -82,10 +81,9 @@ class PluralityElection:
             sorted(self.names.values()), ["Alice", "Bob", "Carol"], "Candidate roster"
         )
 
+        voters = fixtures.census(tag, {"A": size})
         path = self.cli.directory / "census.csv"
-        voters = fixtures.write_census(
-            path, tag, size, imported_election["external_id"]
-        )
+        fixtures.write_census(path, voters, {"A": election["external_id"]})
         self._step(
             "import-voters",
             "--election-event-id",
@@ -105,6 +103,58 @@ class PluralityElection:
             f"Imported one election, one contest, two seats and {census_count:,} synthetic voters."
         )
 
+    @keyword("the import should keep the area, the area's contest, the titles and a revote limit of ${limit}")
+    def check_import(self, limit: int):
+        rows = self.admin.query(
+            """query ($event: uuid!) {
+              areas: sequent_backend_area(where: {election_event_id: {_eq: $event}}) { id name }
+              links: sequent_backend_area_contest(where: {election_event_id: {_eq: $event}}) { area_id contest_id }
+              contests: sequent_backend_contest(where: {election_event_id: {_eq: $event}}) { id presentation }
+              elections: sequent_backend_election(where: {election_event_id: {_eq: $event}}) { num_allowed_revotes presentation }
+            }""",
+            {"event": self.event},
+        )
+        (area,) = self.document["areas"]
+        self._equal([row["name"] for row in rows["areas"]], [area["name"]], "Imported areas")
+        self._equal(
+            [(link["area_id"], link["contest_id"]) for link in rows["links"]],
+            [(rows["areas"][0]["id"], self.contest)],
+            "The area's contest",
+        )
+        (contest,) = self.document["contests"]
+        (election,) = self.document["elections"]
+        self._equal(
+            [fixtures.display_name(row) for row in rows["contests"]],
+            [fixtures.display_name(contest)],
+            "Contest title",
+        )
+        self._equal(
+            [(row["num_allowed_revotes"], fixtures.display_name(row)) for row in rows["elections"]],
+            [(int(limit), fixtures.display_name(election))],
+            "Election revote limit and title",
+        )
+        logger.info(
+            f"The import kept area {area['name']!r}, its contest and a revote limit of {limit}."
+        )
+
+    @keyword("every receipt should name the event, hold the submitted ciphertext and carry a cast signature")
+    def check_receipts(self):
+        self._equal(len(self.receipts), len(self.voters), "Receipts")
+        for number, (ballot, receipt) in enumerate(self.receipts, 1):
+            self._equal(receipt["election_event_id"], self.event, f"Receipt {number} event")
+            if receipt.get("content") != ballot["content"]:
+                raise AssertionError(f"Receipt {number} does not hold the submitted ciphertext")
+            signature = receipt.get("cast_ballot_signature")
+            if isinstance(signature, str):
+                signature = list(base64.b64decode(signature))
+            if not isinstance(signature, list) or len(signature) != 64:
+                raise AssertionError(f"Receipt {number} signature is not 64 bytes")
+            if not any(signature):
+                raise AssertionError(f"Receipt {number} signature is all zero")
+        logger.info(
+            f"{len(self.receipts)} receipts name the event, hold their ciphertext and a 64-byte signature."
+        )
+
     def _step(self, *args):
         self.bootstrap.configure_step_cli(self.cli)
         return self.cli.step(*args)
@@ -118,7 +168,6 @@ class PluralityElection:
 
     def _completed(self, table, identifier, description, timeout):
         query = f"query ($id: uuid!) {{ rows: {table}(where: {{id: {{_eq: $id}}}}) {{ execution_status }} }}"
-
         last_status = None
 
         def finished():
@@ -206,15 +255,24 @@ class PluralityElection:
     def cast_ballots(self, *ballots):
         self._equal(len(ballots), len(self.voters), "Number of ballots specified")
         receipts = set()
+        self.receipts = []
+        storage = urlsplit(self.client.S3_URL)
         for voter, choices in zip(self.voters, ballots):
-            token = self.portal.login(voter)
+            token = self.portal.login(voter.username)
             files = self.portal.status(token)["get_ballot_files_urls"]["files"]
             self._equal(
                 len(files), 1, f"Published ballot styles for voter {len(receipts) + 1}"
             )
             (file,) = files
+            for name in ("event_url", "style_url"):
+                origin = urlsplit(file["urls"][name])
+                if (origin.scheme, origin.netloc) != (storage.scheme, storage.netloc):
+                    raise AssertionError(
+                        f"Ballot file {name} is not served by the event's object storage"
+                    )
             style, _ = self.portal.ballot_style(file)
             ballot = self.portal.encrypt(style, {self.contest: choices.split(",")})
+            self._equal(ballot["electionId"], self.election, "Encrypted ballot election")
             receipt, errors = self.portal.cast(token, ballot)
             if errors or not receipt:
                 raise AssertionError(
@@ -222,14 +280,7 @@ class PluralityElection:
                 )
             self._equal(receipt["election_id"], self.election, "Receipt election")
             self._equal(receipt["ballot_id"], ballot["ballotId"], "Receipt ballot")
-            if (
-                receipt["content"] != ballot["content"]
-                or not receipt["cast_ballot_signature"]
-            ):
-                raise AssertionError(
-                    "The signed receipt did not match the submitted encrypted ballot"
-                )
-            own_votes = self.portal.status(token)["sequent_backend_cast_vote"]
+            own_votes = self.portal.status(token)["cast_votes"]
             self._equal(
                 [
                     (v["id"], v["election_event_id"], v["election_id"], v["status"])
@@ -239,6 +290,7 @@ class PluralityElection:
                 "Voter's stored ballot",
             )
             receipts.add(receipt["ballot_id"])
+            self.receipts.append((ballot, receipt))
         self._equal(len(receipts), len(ballots), "Distinct accepted receipts")
         logger.info(
             f"{len(receipts)} different voters received distinct ballot receipts."

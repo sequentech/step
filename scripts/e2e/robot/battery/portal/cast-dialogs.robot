@@ -38,6 +38,8 @@ PC-01 At most one, unfilled allowed, no confirmation, audit beside cast, alphabe
     When the voter signs in to the voting portal
     And the voter starts voting
     Then the candidates should be listed as    Alice    Bob    Carol
+    And the contest instruction should read "Vote for no more than 1"
+    And the contest legend should read "Council seats Select up to 1 option"
     When the voter selects only Alice and continues to review
     Then no warning should appear before the review
     And the review should show only Alice
@@ -61,6 +63,8 @@ PC-02 At most one, unfilled allowed, confirmation on, audit in help, custom orde
     When the voter signs in to the voting portal
     And the voter starts voting
     Then the candidates should be listed as    Carol    Alice    Bob
+    And the contest instruction should read "Vote for no more than 1"
+    And the contest legend should read "Council seats Select up to 1 option"
     When the voter selects only Alice and continues to review
     Then no warning should appear before the review
     And the review should show only Alice
@@ -87,6 +91,8 @@ PC-03 At most one, confirm unfilled, no confirmation, audit in help, alphabetica
     When the voter signs in to the voting portal
     And the voter starts voting
     Then the candidates should be listed as    Alice    Bob    Carol
+    And the contest instruction should read "Vote for no more than 1"
+    And the contest legend should read "Council seats Select up to 1 option"
     When the voter selects only Alice and continues to review
     Then no warning should appear before the review
     And the review should show only Alice
@@ -110,6 +116,8 @@ PC-04 At most one, confirm unfilled, confirmation on, audit beside cast, custom 
     When the voter signs in to the voting portal
     And the voter starts voting
     Then the candidates should be listed as    Carol    Alice    Bob
+    And the contest instruction should read "Vote for no more than 1"
+    And the contest legend should read "Council seats Select up to 1 option"
     When the voter selects only Alice and continues to review
     Then no warning should appear before the review
     And the review should show only Alice
@@ -135,6 +143,8 @@ PC-05 At most two, unfilled allowed, no confirmation, audit in help, custom orde
     When the voter signs in to the voting portal
     And the voter starts voting
     Then the candidates should be listed as    Carol    Alice    Bob
+    And the contest instruction should read "Vote for no more than 2"
+    And the contest legend should read "Council seats Select up to 2 options"
     When the voter selects only Alice and continues to review
     Then no warning should appear before the review
     And the review should show only Alice
@@ -158,6 +168,8 @@ PC-06 At most two, unfilled allowed, confirmation on, audit beside cast, alphabe
     When the voter signs in to the voting portal
     And the voter starts voting
     Then the candidates should be listed as    Alice    Bob    Carol
+    And the contest instruction should read "Vote for no more than 2"
+    And the contest legend should read "Council seats Select up to 2 options"
     When the voter selects only Alice and continues to review
     Then no warning should appear before the review
     And the review should show only Alice
@@ -183,6 +195,8 @@ PC-07 At most two, confirm unfilled, no confirmation, audit beside cast, custom 
     When the voter signs in to the voting portal
     And the voter starts voting
     Then the candidates should be listed as    Carol    Alice    Bob
+    And the contest instruction should read "Vote for no more than 2"
+    And the contest legend should read "Council seats Select up to 2 options"
     When the voter selects only Alice and continues to review
     Then no warning should appear before the review
     And the review should show only Alice
@@ -200,8 +214,6 @@ PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetica
     [Tags]    pr    four-corner
     Given an event with one election and one council contest for Alice, Bob and Carol
     And the council contest allows at most 2 selections
-    And the contest setting "description" is Vote for no more than 2
-    And the contest setting "presentation.i18n.en.description" is Vote for no more than 2
     And the council contest asks to confirm unfilled positions in review
     And the election asks for confirmation before casting
     And the audit button is shown inside the ballot ID help
@@ -212,6 +224,8 @@ PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetica
     Then a screenshot named demo-PC-08/01-after-login-election-list is saved
     When the voter starts voting
     Then the candidates should be listed as    Alice    Bob    Carol
+    And the contest instruction should read "Vote for no more than 2"
+    And the contest legend should read "Council seats Select up to 2 options"
     And the unmarked council ballot is captured for the Explorer
     When the voter selects only Alice and continues to review
     Then no warning should appear before the review

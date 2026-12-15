@@ -1,12 +1,12 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The shared events of the browser suites pass the release ballot-style checks before any stack.
+"""The shared events of the browser suites pass the OVCS ballot-style checks before any stack.
 
 Each `The <name> event` keyword is run offline on a fresh synthetic event and the document is
 published with the sequent-core example `battery_rules publish`, which builds every election's
 ballot style through `create_ballot_style`. That runs the same slate checks import runs
 (`slates::check_config`: references, a name in the election's default language, membership;
-sequent-core slates/election.rs:251-267, ballot_style.rs:164-175).
+sequent-core election_config/slates/election.rs:251-267, sequent-core ballot_style.rs:194-203).
 """
 
 import json

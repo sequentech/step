@@ -29,24 +29,28 @@
         "delegated_voting_policy": "enabled",
         "automatic_recount_policy": "enabled",
         "results_website": "{\"status\":\"enabled\",\"access\":\"authenticated\",\"visibility_scope\":\"area_based\"}",
-        "voting_portal_datetime_format": "legacy-gb-24h",
-        "number_format_policy": "comma-period",
-        "favicon_url": "https://example.invalid/robot/favicon-a.ico",
-        "page_title": "Robot contract event A",
-        "platform_branding_policy": "show"
+        "voting_portal_datetime_format": "legacy-gb-24h"
       },
       "annotations": {
         "ivr:config": "{\"flow\":[{\"phase\":\"auth\"},{\"phase\":\"ballot_loop\"}]}",
         "ivr:prompts": "{\"en\":{\"greeting\":\"Welcome to the synthetic election\"}}",
         "ivr:phone-number": "+1 555 0100"
       },
-      "labels": {"robot-label": "contract-a"},
+      "labels": {
+        "robot-label": "contract-a"
+      },
       "description": "Synthetic contract event A",
       "encryption_protocol": "RSA256",
       "external_id": "robot-event-a",
       "is_audit": true,
       "audit_election_event_id": "robot-not-a-uuid",
-      "voting_channels": {"online": true, "kiosk": false, "telephone": true, "paper": true, "early_voting": false}
+      "voting_channels": {
+        "online": true,
+        "kiosk": false,
+        "telephone": true,
+        "paper": true,
+        "early_voting": false
+      }
     },
     "candidate Alice": {
       "presentation": {
@@ -59,15 +63,19 @@
         "is_write_in": false,
         "sort_order": 0,
         "subtype": "robot-subtype",
-        "urls": [{"url": "https://example.invalid/robot/alice.png", "kind": "image", "title": "Alice portrait", "is_image": true}]
+        "urls": [{"url": "https://example.invalid/robot/robot-image-alice/alice.png", "kind": "image", "title": "Alice portrait", "is_image": true}]
       },
-      "annotations": {"ivr:i18n": "{\"en\":{\"name\":\"Alice\"}}"},
+      "annotations": {
+        "ivr:i18n": "{\"en\":{\"name\":\"Alice\"}}"
+      },
       "description": "Alice Example, synthetic candidate",
       "type": "robot-person",
       "external_id": "robot-alice-a",
       "image_document_id": "robot-image-alice",
       "is_public": true,
-      "labels": {"robot-label": "alice"}
+      "labels": {
+        "robot-label": "alice"
+      }
     },
     "candidate Bob": {
       "presentation": {
@@ -93,6 +101,30 @@
         "sort_order": -1
       },
       "is_public": null
+    },
+    "product:ovcs": {
+      "event": {
+        "presentation.ballot_identity": "voter-id",
+        "presentation.network_data_policy": "do-not-store",
+        "presentation.receipts": {"policy": "disabled", "checks_period_policy": "unlimited"},
+        "presentation.voter_accessibility_settings_policy": "enabled",
+        "presentation.audio_instructions_policy": "recorded",
+        "presentation.screen_capture_policy": "warn",
+        "presentation.timezones": {"configured": ["Europe/Madrid", "UTC"], "primary": "Europe/Madrid", "logs": "primary"},
+        "presentation.lifecycle_policies": {"initialization_scope": "post", "unsigned_scheduled_close": "refuse"},
+        "presentation.ballot_tracker_policy": "style-bound",
+        "presentation.electoral_log_signer_policy": "software",
+        "presentation.batch_anonymity_policy": "warn",
+        "presentation.file_integrity_policy": "OPTIONAL"
+      }
+    },
+    "product:release-10.1": {
+      "event": {
+        "presentation.number_format_policy": "comma-period",
+        "presentation.favicon_url": "https://example.invalid/robot/favicon-a.ico",
+        "presentation.page_title": "Robot contract event A",
+        "presentation.platform_branding_policy": "show"
+      }
     }
   },
   "B": {
@@ -122,21 +154,54 @@
         "delegated_voting_policy": "disabled",
         "automatic_recount_policy": "disabled",
         "results_website": {"status": "disabled", "access": "public", "visibility_scope": "full_event"},
-        "voting_portal_datetime_format": "iso-local",
-        "number_format_policy": "period-comma",
-        "platform_branding_policy": "hide"
+        "voting_portal_datetime_format": "iso-local"
       },
-      "annotations": {"ivr:phone-number": ""},
+      "annotations": {
+        "ivr:phone-number": ""
+      },
       "labels": null,
       "description": null,
       "encryption_protocol": "robot-protocol-b",
       "external_id": null,
       "is_audit": false,
       "audit_election_event_id": "bdb79900-a46f-4539-8eb6-09c428b5e9c9",
-      "voting_channels": {"online": true, "kiosk": true, "telephone": false, "paper": false, "early_voting": true}
+      "voting_channels": {
+        "online": true,
+        "kiosk": true,
+        "telephone": false,
+        "paper": false,
+        "early_voting": true
+      }
     },
     "election": {
-      "voting_channels": {"online": true, "kiosk": true, "telephone": true, "paper": true, "early_voting": true}
+      "voting_channels": {
+        "online": true,
+        "kiosk": true,
+        "telephone": true,
+        "paper": true,
+        "early_voting": true
+      }
+    },
+    "product:ovcs": {
+      "event": {
+        "presentation.receipts": {"policy": "disabled", "checks_period_policy": "until-date", "checks_available_until": "2030-01-01T00:00:00+00:00"},
+        "presentation.voter_accessibility_settings_policy": "disabled",
+        "presentation.audio_instructions_policy": "disabled",
+        "presentation.screen_capture_policy": "disabled",
+        "presentation.timezones": {"configured": ["UTC"], "primary": "UTC", "logs": "election"},
+        "presentation.lifecycle_policies": {"initialization_scope": "event", "unsigned_scheduled_close": "run-as-system"},
+        "presentation.ballot_tracker_policy": "allow-legacy",
+        "presentation.batch_anonymity_policy": "refuse"
+      },
+      "area": {
+        "presentation.allow_early_voting": "allow_early_voting"
+      }
+    },
+    "product:release-10.1": {
+      "event": {
+        "presentation.number_format_policy": "period-comma",
+        "presentation.platform_branding_policy": "hide"
+      }
     }
   },
   "C": {
@@ -147,22 +212,49 @@
         "elections_order": "alphabetical",
         "voting_portal_countdown_policy": {"policy": "COUNTDOWN_WITH_ALERT", "countdown_anticipation_secs": 3600, "countdown_alert_anticipation_secs": 60},
         "weighted_voting_policy": "disabled-weighted-voting",
-        "voting_portal_datetime_format": "us-12h",
-        "number_format_policy": "space-comma"
+        "voting_portal_datetime_format": "us-12h"
       },
       "is_audit": null,
-      "voting_channels": {"online": false, "kiosk": false, "telephone": false, "paper": false, "early_voting": false}
+      "voting_channels": {
+        "online": false,
+        "kiosk": true,
+        "telephone": false,
+        "paper": false,
+        "early_voting": false
+      }
     },
     "election": {
-      "voting_channels": {"online": true, "kiosk": false, "telephone": false, "paper": false, "early_voting": false}
+      "voting_channels": {
+        "online": true,
+        "kiosk": false,
+        "telephone": false,
+        "paper": false,
+        "early_voting": false
+      }
+    },
+    "product:ovcs": {
+      "event": {
+        "presentation.audio_instructions_policy": "recorded-or-synthesized",
+        "presentation.screen_capture_policy": "warn-and-mask",
+        "presentation.lifecycle_policies": {"initialization_scope": "post-and-country", "unsigned_scheduled_close": "refuse"}
+      }
+    },
+    "product:release-10.1": {
+      "event": {
+        "presentation.number_format_policy": "space-comma"
+      }
     }
   },
   "D": {
     "event": {
       "presentation": {
         "i18n": {"en": {"name": "Contract event D"}},
-        "voting_portal_datetime_format": "locale-medium",
-        "number_format_policy": "space-period"
+        "voting_portal_datetime_format": "locale-medium"
+      }
+    },
+    "product:release-10.1": {
+      "event": {
+        "presentation.number_format_policy": "space-period"
       }
     }
   },
@@ -170,8 +262,12 @@
     "event": {
       "presentation": {
         "i18n": {"en": {"name": "Contract event E"}},
-        "voting_portal_datetime_format": "date-only",
-        "number_format_policy": "apostrophe-period"
+        "voting_portal_datetime_format": "date-only"
+      }
+    },
+    "product:release-10.1": {
+      "event": {
+        "presentation.number_format_policy": "apostrophe-period"
       }
     }
   },
@@ -187,28 +283,97 @@
     "event": {
       "presentation": {
         "i18n": {"en": {"name": "Contract event G"}},
-        "number_format_policy": "robot-dots",
-        "platform_branding_policy": "robot-sideways",
         "automatic_recount_policy": "robot-sometimes",
         "robot_setting_from_a_newer_version": {"enabled": true}
       }
     },
     "candidate Alice": {
-      "presentation": {"i18n": {"en": {"name": "Alice"}}, "invalid_vote_position": "middle"}
+      "presentation": {
+        "i18n": {"en": {"name": "Alice"}},
+        "invalid_vote_position": "middle"
+      }
+    },
+    "product:release-10.1": {
+      "event": {
+        "presentation.number_format_policy": "robot-dots",
+        "presentation.platform_branding_policy": "robot-sideways"
+      }
     }
   },
   "H": {
     "event": {
-      "presentation": {"i18n": {"en": {"name": "Contract event H"}}}
+      "presentation": {
+        "i18n": {"en": {"name": "Contract event H"}}
+      }
     },
     "candidate Alice": {
-      "presentation": {"i18n": {"en": {"name": "Alice"}}, "is_explicit_blank": true}
+      "presentation": {
+        "i18n": {"en": {"name": "Alice"}},
+        "is_explicit_blank": true
+      }
     },
     "candidate Bob": {
-      "presentation": {"i18n": {"en": {"name": "Bob"}}, "is_explicit_invalid": true}
+      "presentation": {
+        "i18n": {"en": {"name": "Bob"}},
+        "is_explicit_invalid": true
+      }
     },
     "candidate Carol": {
-      "presentation": {"i18n": {"en": {"name": "Carol"}}, "is_write_in": true}
+      "presentation": {
+        "i18n": {"en": {"name": "Carol"}},
+        "is_write_in": true
+      }
+    },
+    "product:ovcs": {
+      "contest": {"presentation": {"allow_writeins": true}}
+    }
+  },
+  "P": {
+    "event": {
+      "presentation": {
+        "i18n": {"en": {"name": "Pseudonymous council"}},
+        "ballot_identity": "pseudonym",
+        "receipts": {"policy": "signed-by-ballot-box"},
+        "voter_signing_policy": "with-signature",
+        "network_data_policy": "forensic-store"
+      }
+    }
+  },
+  "T": {
+    "tally": true,
+    "event": {
+      "labels": {
+        "robot-label": "contract-t"
+      },
+      "description": "Synthetic contract event T, tallied once",
+      "encryption_protocol": "RSA256",
+      "is_audit": true,
+      "audit_election_event_id": "bdb79900-a46f-4539-8eb6-09c428b5e9c9"
+    },
+    "candidate Alice": {
+      "presentation": {
+        "i18n": {"en": {"name": "Alice", "description": "Synthetic candidate"}, "fr": {"name": "Alice FR"}},
+        "invalid_vote_position": "top",
+        "is_category_list": false,
+        "is_disabled": false,
+        "is_explicit_blank": false,
+        "is_explicit_invalid": false,
+        "is_write_in": false,
+        "sort_order": 0,
+        "subtype": "robot-subtype",
+        "urls": [{"url": "https://example.invalid/robot/robot-image-alice/alice.png", "kind": "image", "title": "Alice portrait", "is_image": true}]
+      },
+      "annotations": {
+        "ivr:i18n": "{\"en\":{\"name\":\"Alice\"}}"
+      },
+      "description": "Alice Example, synthetic candidate",
+      "type": "robot-person",
+      "external_id": "robot-alice-t",
+      "image_document_id": "robot-image-alice",
+      "is_public": true,
+      "labels": {
+        "robot-label": "alice"
+      }
     }
   }
 }

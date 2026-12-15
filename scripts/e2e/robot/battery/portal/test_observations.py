@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Checks of the browser lane's text parsing, with inputs shaped like the release portal's."""
+"""Checks of the browser lane's text parsing, with inputs shaped like the OVCS portal's."""
 
 import os
 import tempfile
@@ -25,6 +25,19 @@ class BallotId(unittest.TestCase):
     def test_text_without_an_id_is_an_error(self):
         with self.assertRaises(AssertionError):
             seen.ballot_id("Your Ballot ID: ")
+
+    def test_the_ballot_boxs_short_id(self):
+        # ui-core services/ballotId.ts: Crockford base32, two groups of four (FTBE-MHRX).
+        self.assertEqual(seen.ballot_id("Your Ballot ID: FTBE-MHRX"), "FTBE-MHRX")
+        self.assertEqual(seen.ballot_id(" ftbe-mhrx "), "FTBE-MHRX")
+
+    def test_a_short_id_outside_the_alphabet_is_not_one(self):
+        with self.assertRaises(AssertionError):
+            seen.ballot_id("Your Ballot ID: FTBU-MHRX")
+
+    def test_short_and_long_ids_are_told_apart(self):
+        self.assertEqual(seen.ballot_id_kind("FTBE-MHRX"), "ballot box")
+        self.assertEqual(seen.ballot_id_kind("0f3a9c00d1e2b3a4"), "ballot hash")
 
     def test_two_ids_are_an_error(self):
         with self.assertRaises(AssertionError):
@@ -158,6 +171,56 @@ class Tool(unittest.TestCase):
             with mock.patch.dict(os.environ, {"STEP_BALLOT_AUDIT_BIN": str(tool)}):
                 with self.assertRaisesRegex(AssertionError, "Unknown command"):
                     audit_tool.run("nothing", {}, directory)
+
+
+class MarkedChoice(unittest.TestCase):
+    def test_exactly_the_wanted_names_are_marked(self):
+        seen.require_marked(["Alice", "Bob"], ["Alice"], {"Alice"})
+
+    def test_a_wanted_name_not_on_the_ballot_fails(self):
+        with self.assertRaises(AssertionError):
+            seen.require_marked(["ALICE", "Bob"], [], {"Alice"})
+
+    def test_a_wrong_or_missing_mark_fails(self):
+        for checked in ([], ["Bob"], ["Alice", "Bob"]):
+            with self.assertRaises(AssertionError):
+                seen.require_marked(["Alice", "Bob"], checked, {"Alice"})
+
+
+class PortalText(unittest.TestCase):
+    """P8: each product's English wording of the texts the stories quote from OVCS."""
+
+    def test_ovcs_reads_the_quoted_text(self):
+        self.assertEqual(seen.portal_text('a refusal "Your vote is invalid or blank"', "ovcs"),
+                         'a refusal "Your vote is invalid or blank"')
+
+    def test_release_reads_its_own_wording(self):
+        self.assertEqual(seen.portal_text('a warning "Your vote is invalid or blank" the voter may continue past',
+                                          "release-10.1"),
+                         'a warning "Invalid or blank vote" the voter may continue past')
+        self.assertEqual(seen.portal_text("This selection will be counted as an invalid vote", "release-10.1"),
+                         "Selection marked will be considered invalid vote.")
+        self.assertEqual(seen.portal_text('a warning "Review your ballot"', "release-10.1"), 'a warning "Review your ballot"')
+
+    def test_the_product_under_test_is_the_default(self):
+        with mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "release-10.1"}):
+            self.assertEqual(seen.portal_text("Your vote is invalid or blank"), "Invalid or blank vote")
+        with mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "ovcs"}):
+            self.assertEqual(seen.portal_text("Your vote is invalid or blank"), "Your vote is invalid or blank")
+
+    def test_each_wording_is_in_the_checkouts_translations(self):
+        # On an OVCS checkout the quoted texts are its English translations; on a release 10.1
+        # checkout the mapped texts are.
+        from scripts.e2e.robot.battery.common import product
+
+        checkout = product.FILE.read_text().strip()
+        root = Path(__file__).resolve().parents[5]
+        english = "".join(
+            path.read_text() for path in (root / "packages/voting-portal/src/translations/en.ts",
+                                          root / "packages/ui-core/src/translations/en.ts") if path.is_file()
+        )
+        for quoted, own in seen.PORTAL_TEXTS["release-10.1"].items():
+            self.assertIn(f'"{quoted if checkout == "ovcs" else own}"', english)
 
 
 if __name__ == "__main__":

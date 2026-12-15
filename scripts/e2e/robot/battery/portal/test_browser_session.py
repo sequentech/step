@@ -55,6 +55,22 @@ class Page:
         return Found(self.elements.get(selector, []))
 
 
+class BrowserStartup(unittest.TestCase):
+    def test_failed_connection_releases_the_sync_loop_for_the_next_case(self):
+        api = mock.Mock()
+        driver = api.sync_playwright.return_value.start.return_value
+        driver.chromium.connect.side_effect = ConnectionError("browser unavailable")
+        with (
+            mock.patch.dict("sys.modules", {"playwright.sync_api": api}),
+            mock.patch.dict("os.environ", {"PORTAL_BROWSER_WS_ENDPOINT": "ws://browser"}),
+            mock.patch.object(session, "_shared", {}),
+        ):
+            with self.assertRaisesRegex(ConnectionError, "browser unavailable"):
+                session.browser()
+            driver.stop.assert_called_once_with()
+            self.assertEqual({}, session._shared)
+
+
 class Login(unittest.TestCase):
     def form(self, pin=False):
         elements = {"#kc-login": [Element()], 'input[name="username"]': [Element()],

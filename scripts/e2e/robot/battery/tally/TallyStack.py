@@ -7,6 +7,12 @@ tally cases need: named areas, optionally inside a parent area, a census that
 places each voter in an area, ranked ballots, tally sheets entered and reviewed
 through `step-cli step tally-sheet`, the tally session's recorded configuration,
 and the stored results of each area. Expected figures live in the .robot files.
+
+The same file serves both product lines (common/product.py). It branches on product()
+where they differ: the key ceremony status (OVCS native trustees record the joint key's
+hash, release 10.1 Braid trustees the joint public key itself, and publication puts that
+key in the ballot style instead of naming the ceremony) and the tally session
+configuration (release 10.1 has no batch anonymity policy).
 """
 
 import copy
@@ -20,12 +26,16 @@ from robot.api import logger
 from robot.api.deco import keyword, library
 
 from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Outcome
-from scripts.e2e.robot.battery.tally import tally_background
+from scripts.e2e.robot.battery.common.product import is_ovcs
+from scripts.e2e.robot.battery.tally import tally_background, tally_oracles
 
 CANDIDATES = ("Alice", "Bob", "Carol")
 CHANNELS = ("PAPER", "POSTAL", "IN_PERSON")
 ERROR_LINE = re.compile(r"^Error!.*$", re.MULTILINE)
 PLAIN_TEXT_REFUSAL = "not a valid json response from webhook"
+# Tally session configuration fields only OVCS records (P5 batch anonymity). Release 10.1
+# has no such policy, so its recorded configuration must carry none of them.
+OVCS_ONLY_CONFIGURATION = ("batch_anonymity_policy",)
 SHARED_STATE = ("event", "elections", "contest", "names", "area_ids", "area_names", "voters", "tag", "document", "overlay")
 _SHARED = {}
 _SHARED_FAILURES = {}
@@ -48,6 +58,8 @@ class TallyStack(BatteryElection):
         super().__init__()
         self.area_names = {}
         self.voter_areas = []
+        self.vote_weights = {}
+        self.delegations = {}
         self.sheets = {}
         self.session = None
 
@@ -59,6 +71,7 @@ class TallyStack(BatteryElection):
         self.new_event(0)
         self.set_fixture_setting("contest", "counting_algorithm", algorithm)
         if algorithm == "instant-runoff":
+            self.set_fixture_setting("contest", "voting_type", "preferential")
             self.set_fixture_setting("contest", "max_votes", "3")
         self.area_template = self.document["areas"][0]
         self.document["areas"] = []
@@ -117,6 +130,22 @@ class TallyStack(BatteryElection):
             self.voter_areas.append((area, [n.strip() for n in preference.split(">")]))
         self.electorate = len(self.voter_areas)
 
+    @keyword("the voters of ${area} carry the vote weight ${weight}")
+    def voters_weight(self, area, weight):
+        """Voter-weighted voting: the census gives each voter of the area this `vote-weight`
+        (packages/windmill/src/services/import/import_users.rs:322-323); others weigh 1."""
+        self.set_fixture_setting(
+            "event", "presentation.weighted_voting_policy", "voters-weighted-voting"
+        )
+        self.vote_weights[area] = int(weight)
+        self.overlay.append((f"voters of {area}", "vote-weight", int(weight)))
+
+    @keyword("one additional voter in ${area} delegates to voter ${number} and does not vote")
+    def add_delegator(self, area, number):
+        self.voter_areas.append((area, None))
+        self.electorate = len(self.voter_areas)
+        self.delegations[self.electorate] = int(number)
+
     # Seeded background
 
     @keyword("North and South carry the seeded background")
@@ -127,6 +156,8 @@ class TallyStack(BatteryElection):
             "${" + tally_background.SEED_VARIABLE + "}", tally_background.DEFAULT_SEED
         ))  # fmt: skip
         self.background = tally_background.background(seed)
+        if self.background.get("presentation.allow_early_voting") == "allow_early_voting":
+            self.set_fixture_setting("event", "voting_channels.early_voting", "true")
         for area in ("North", "South"):
             for path, value in self.background.items():
                 if value is not None:
@@ -157,6 +188,7 @@ class TallyStack(BatteryElection):
             self.area_setting("North", "labels", '{"district": "north"}')
             self.area_setting("North", "annotations", '{"weight": 3, "tally_operation": "process-ballots-all"}')
             self.area_setting("South", "annotations", '{"tally_operation": "skip-candidate-results"}')
+            self.set_fixture_setting("event", "voting_channels.early_voting", "true")
             self.area_setting("North", "presentation.allow_early_voting", "allow_early_voting")
             self.area_setting("South", "presentation.allow_early_voting", "no_early_voting")
             self.set_fixture_setting("contest", "presentation.over_vote_policy", "not-allowed-with-msg-and-disable")
@@ -165,6 +197,9 @@ class TallyStack(BatteryElection):
         elif name == "over-votes allowed":
             self.flat_areas()
             self.set_fixture_setting("contest", "presentation.over_vote_policy", "allowed")
+        elif name == "receipts signed by the ballot box":
+            self.flat_areas()
+            self.set_fixture_setting("event", "presentation.receipts.policy", "signed-by-ballot-box")
         else:
             raise ValueError(f"No shared event named {name!r}")
         return name != "nested areas"
@@ -197,6 +232,14 @@ class TallyStack(BatteryElection):
 
     @keyword("the administrator imports the election event")
     def import_event(self):
+        if self.delegations:
+            tally_oracles.declare_profile_attribute(
+                self.document["keycloak_event_realm"], tally_oracles.DELEGATE_COLUMN
+            )
+        if self.vote_weights:
+            tally_oracles.declare_profile_attribute(
+                self.document["keycloak_event_realm"], tally_oracles.VOTE_WEIGHT_COLUMN
+            )
         status, output = self._import()
         if status != 0 or ERROR_LINE.search(output):
             raise AssertionError(f"The import was refused:\n{output[-1500:]}")
@@ -219,18 +262,18 @@ class TallyStack(BatteryElection):
 
     def _import_census(self, election_external_id):
         path = self.cli.directory / "census.csv"
+        header, rows = tally_oracles.census_rows(
+            self.tag, self.voter_areas, election_external_id, self.vote_weights, self.delegations
+        )
         with path.open("w", newline="") as handle:
             writer = csv.writer(handle)
-            writer.writerow(["username", "area_name", "email", "email_verified",
-                             "password", "authorized-election-ids"])  # fmt: skip
-            for number, (area, _) in enumerate(self.voter_areas, start=1):
-                username = f"e2e-{self.tag}-a{number}"
-                self.voters.append(username)
-                writer.writerow([username, area, f"{username}@example.invalid", "true",
-                                 username, election_external_id])  # fmt: skip
+            writer.writerow(header)
+            writer.writerows(rows)
+        self.voters = [row[0] for row in rows]
         self.step("import-voters", "--election-event-id", self.event,
                   "--file-path", str(path), "--is-local")  # fmt: skip
-        logger.info(f"Imported {len(self.voters)} synthetic voters into their areas.")
+        weights = f" with vote weights {self.vote_weights}" if self.vote_weights else ""
+        logger.info(f"Imported {len(self.voters)} synthetic voters into their areas{weights}.")
 
     # Voting
 
@@ -238,11 +281,13 @@ class TallyStack(BatteryElection):
     def cast_preferences(self):
         ranked = self.stored("contest", "counting_algorithm") == "instant-runoff"
         for number, (_, preference) in enumerate(self.voter_areas, start=1):
+            if preference is None:
+                continue
             marks = preference if ranked else preference[:1]
             outcome = self._cast_ranked(number, marks)
             if not outcome.accepted:
                 raise AssertionError(outcome.describe())
-        logger.info(f"{len(self.voter_areas)} voters cast their ballots.")
+        logger.info(f"{len(self.voter_areas) - len(self.delegations)} voters cast their ballots.")
 
     def _cast_ranked(self, number, marks):
         files, _ = self.voter_files(number)
@@ -318,6 +363,76 @@ class TallyStack(BatteryElection):
         self.sheets[label] = new["id"]
         self.last_outcome = Outcome(f"Tally sheet {label}", True)
         return new["id"]
+
+    @keyword("the contest and its candidates carry external ids for paper count imports")
+    def import_external_ids(self):
+        """The import resolves a contest and its candidates by external id
+        (packages/windmill/src/services/tally_sheet_import/application.rs:734-830)."""
+        from scripts.e2e.robot.battery.common import settings
+
+        (contest,) = self.document["contests"]
+        contest["external_id"] = "mayor"
+        for candidate in self.document["candidates"]:
+            candidate["external_id"] = settings.english_name(candidate).lower()
+        self.overlay.append(("contest and candidates", "external_id", "mayor; alice, bob, carol"))
+
+    @keyword("a clerk previews a ${channel} paper count import for ${area} of ${ballots} ballots marking")
+    def preview_import(self, channel, area, ballots, **marks):
+        """`step-cli step tally-sheet import-preview` of a canonical CSV count; the preview is kept."""
+        path = self.cli.directory / "paper-count.csv"
+        path.write_text(tally_oracles.import_csv(
+            channel, area, "mayor", {name.lower(): int(v) for name, v in marks.items()}, int(ballots)
+        ))  # fmt: skip
+        _, output = self.step(
+            "tally-sheet", "import-preview", "--election-event-id", self.event, "--file-path", str(path),
+            "--source-format", "CANONICAL_CSV", "--selected-channel", channel, "--is-local",
+        )  # fmt: skip
+        self.preview = tally_oracles.preview_from_output(output)
+        logger.info(f"Import preview: {json.dumps(self.preview, sort_keys=True)[:3000]}")
+
+    @keyword("a clerk submits that PAPER count as a new import")
+    def submit_import(self):
+        path = self.cli.directory / "paper-count.csv"
+        _, output = self.step(
+            "tally-sheet", "import-create", "--election-event-id", self.event, "--file-path", str(path),
+            "--source-format", "CANONICAL_CSV", "--selected-channel", "PAPER", "--is-local",
+        )  # fmt: skip
+        self.import_id = tally_oracles.json_after(output, "Success! Created tally sheet import:")["id"]
+        if not self.import_id:
+            raise AssertionError("Creating a tally sheet import returned no identifier")
+
+    @keyword("a supervisor approves the imported count")
+    def approve_import(self):
+        _, output = self.step(
+            "tally-sheet", "import-review", "--election-event-id", self.event,
+            "--import-id", self.import_id, "--decision", "APPROVE",
+        )  # fmt: skip
+        reviewed = tally_oracles.json_after(output, "Success! Reviewed tally sheet import:")
+        _equal(reviewed["id"], self.import_id, "Reviewed paper count import")
+
+    @keyword("the approved sheet for ${area} should belong to that import")
+    def approved_import(self, area):
+        (sheet,) = self.stored_sheets()
+        _equal(sheet["import_id"], self.import_id, "Source of the approved sheet")
+        _equal(sheet["area_id"], self.area_ids[area], "Approved sheet area")
+        _equal(sheet["contest_id"], self.contest, "Approved sheet contest")
+        _equal(sheet["channel"], "PAPER", "Approved sheet channel")
+        _equal(sheet["status"], "APPROVED", "Approving the import approves its sheet")
+
+    @keyword("the import preview accepts the count for ${area}")
+    def preview_accepts(self, area):
+        _equal(self.preview.get("validation_errors"), [], "Import preview validation errors")
+        found = [(item["area_id"], item["area_name"], item["contest_id"], item["channel"])
+                 for item in self.preview.get("items") or []]  # fmt: skip
+        _equal([f[:3] for f in found], [(self.area_ids[area], area, self.contest)], "Import preview items")
+
+    @keyword('the import preview refuses the count with ${code} mentioning "${text}"')
+    def preview_refuses(self, code, text):
+        errors = self.preview.get("validation_errors") or []
+        matching = [e for e in errors if e.get("code") == code and text in (e.get("message") or "")]
+        if not matching:
+            raise AssertionError(f"Expected a {code} error mentioning {text!r}; got {errors!r}")
+        logger.info(f"Import preview refused: {matching[0]['message']}")
 
     def stored_sheets(self):
         return self.admin.query(
@@ -399,9 +514,9 @@ class TallyStack(BatteryElection):
 
     @keyword('step-cli should report "${text}" from a refusal answered in plain text')
     def refused_in_plain_text(self, text):
-        """harvest answers these refusals in plain text (packages/harvest/src/routes/tally_sheets.rs:153-162,
-        298-309; packages/harvest/src/routes/keys_ceremony.rs:262-336). Hasura (graphql-engine v2.33.1,
-        .devcontainer/docker-compose-base.yml:213) turns a handler answer that is not JSON into the GraphQL
+        """harvest answers these refusals in plain text (packages/harvest/src/routes/tally_sheets.rs:166-171,
+        320-337; packages/harvest/src/routes/keys_ceremony.rs:606-616). Hasura (graphql-engine v2.33.1,
+        .devcontainer/docker-compose-base.yml:402) turns a handler answer that is not JSON into the GraphQL
         error "not a valid json response from webhook", which step-cli prints after its own failure line.
         A transport failure never reaches the handler and carries no such marker. The reason itself is
         not exposed, so each case also asserts the stored state the refusal leaves."""
@@ -415,6 +530,9 @@ class TallyStack(BatteryElection):
     # Tally
 
     def _start_tally(self, configuration=None):
+        """Under the event's seal policy the tally waits for every box's seal first, as the shared
+        keyword does (BatteryElection.wait_for_ballot_box_seals)."""
+        self.wait_for_ballot_box_seals()
         if configuration is None:
             status, output = self.step(
                 "start-tally", "--election-event-id", self.event, "--tally-type",
@@ -484,6 +602,68 @@ class TallyStack(BatteryElection):
             {"result": execution["results_event_id"], "contest": self.contest},
         )
 
+    @keyword("the administrator closes voting and starts the tally")
+    def close_and_start_tally(self):
+        if self.election_statuses().get("voting_status") != "CLOSED":
+            self.set_event_voting("CLOSED")
+        if self._start_tally() is None:
+            raise AssertionError(self.last_outcome.describe())
+
+    def _executions(self):
+        return self.admin.query(
+            """query ($session: uuid!) {
+              rows: sequent_backend_tally_session_execution(where: {tally_session_id: {_eq: $session}},
+                order_by: {current_message_id: desc}) { status results_event_id }
+            }""",
+            {"session": self.session},
+        )["rows"]
+
+    @keyword("the tally is held refusing the ballots of ${area} from ${voters} voters")
+    def tally_held(self, area, voters):
+        """Under the refuse batch anonymity policy an area whose batch holds fewer than five voters
+        is refused before any ballot is posted (packages/windmill/src/services/ceremonies/
+        batch_anonymity.rs:59-62,114-140; tally_boards.rs:893-915). The error is logged on a new
+        execution of the session (packages/windmill/src/services/ceremonies/tally_session_error.rs:
+        52-90) and the session is not failed, so the case waits for that log line."""
+        texts = tally_oracles.batch_anonymity_refusal(int(voters))
+        area_id = self.area_ids[area]
+
+        def refused():
+            logs = [line for row in self._executions() for line in (row["status"] or {}).get("logs") or []]
+            return tally_oracles.log_refuses_area(logs, area_id, texts)
+
+        try:
+            self.client.wait_until(f"the refusal of {area}'s ballots", refused, timeout=900, interval=5)
+        except TimeoutError as error:
+            raise AssertionError(f"No execution log refused {area}'s ballots: {error}") from error
+        logger.info(f"The tally session logged the refusal of {area}'s ballots: {texts[1]}.")
+
+    @keyword('the tally is held with a log mentioning "${text}"')
+    def tally_held_mentioning(self, text):
+        """A tally error is logged on a new execution of the session, which is not failed
+        (packages/windmill/src/services/ceremonies/tally_session_error.rs:52-90)."""
+
+        def logged():
+            logs = [line for row in self._executions() for line in (row["status"] or {}).get("logs") or []]
+            return any(text in (line.get("log_text") or "") for line in logs)
+
+        try:
+            self.client.wait_until(f"a tally log mentioning {text!r}", logged, timeout=900, interval=5)
+        except TimeoutError as error:
+            raise AssertionError(f"No execution log mentions {text!r}: {error}") from error
+        logger.info(f"The tally session logged: {text}")
+
+    @keyword("the tally stores no results")
+    def no_results(self):
+        stored = [row["results_event_id"] for row in self._executions() if row["results_event_id"]]
+        _equal(stored, [], "Results events of the tally session")
+        (row,) = self.admin.query(
+            "query ($id: uuid!) { rows: sequent_backend_tally_session(where: {id: {_eq: $id}}) { execution_status } }",
+            {"id": self.session},
+        )["rows"]
+        if row["execution_status"] == "SUCCESS":
+            raise AssertionError("The held tally session reports SUCCESS")
+
     @keyword("the administrator tries to start the tally")
     def try_start_tally(self):
         if self.election_statuses().get("voting_status") != "CLOSED":
@@ -513,8 +693,14 @@ class TallyStack(BatteryElection):
         configuration = row["configuration"] or {}
         logger.info(f"Recorded tally configuration: {json.dumps(configuration, sort_keys=True)}")
         actual = {key: configuration.get(key) for key in expected}
-        _equal(actual, {k: settings.literal(v) for k, v in expected.items()},
-               "Recorded tally configuration")  # fmt: skip
+        wanted = {k: settings.literal(v) for k, v in expected.items()}
+        if not is_ovcs():
+            absent = sorted(key for key in wanted if key in OVCS_ONLY_CONFIGURATION)
+            for key in absent:
+                wanted[key] = None
+            if absent:
+                logger.info(f"Release 10.1 has no {', '.join(absent)}: the configuration must carry none.")
+        _equal(actual, wanted, "Recorded tally configuration")
 
     # Stored results
 
@@ -547,7 +733,7 @@ class TallyStack(BatteryElection):
     def area_without_totals(self, area, count):
         """An instant-runoff area skips its candidate results by default but still stores its own area
         result with the ballots it counted (packages/velvet/src/pipes/do_tally/counting_algorithm/
-        instant_runoff.rs:704,713; packages/windmill/src/services/ceremonies/results.rs:121-145)."""
+        instant_runoff.rs:716-719; packages/windmill/src/services/ceremonies/results.rs:122-145)."""
         _equal(self._area_rows(area), {}, f"Stored candidate results of {area}")
         stored = [r["total_valid_votes"] for r in self.results["area_contests"]
                   if r["area_id"] == self.area_ids[area]]  # fmt: skip
@@ -614,6 +800,78 @@ class TallyStack(BatteryElection):
     def ceremony_completes(self):
         self.completed("sequent_backend_keys_ceremony", self.ceremony, "Key ceremony", 600)
 
+    def _ceremony_row(self):
+        (row,) = self.admin.query(
+            """query ($id: uuid!) { rows: sequent_backend_keys_ceremony(where: {id: {_eq: $id}}) {
+              trustee_ids execution_status status } }""",
+            {"id": self.ceremony},
+        )["rows"]
+        return row
+
+    @keyword("every trustee of the key ceremony derived the joint public key")
+    def trustees_derived(self):
+        """The ceremony's trustees (trustee_ids) are the ones whose status reached KEY_GENERATED or
+        later (packages/sequent-core/src/types/ceremonies.rs:50-62), and the ceremony holds a joint
+        public key: OVCS records its hash (`public_key_hash`); release 10.1, whose trustees are only
+        WAITING before KEY_GENERATED, records the key itself (`public_key`)."""
+        row = self._ceremony_row()
+        names = {r["name"] for r in self.admin.query(
+            "query ($ids: [uuid!]!) { rows: sequent_backend_trustee(where: {id: {_in: $ids}}) { name } }",
+            {"ids": row["trustee_ids"]},
+        )["rows"]}  # fmt: skip
+        status = row["status"] or {}
+        reached = {t["name"]: t["status"] for t in status.get("trustees") or []}
+        _equal(sorted(reached), sorted(names), "Trustees in the ceremony status")
+        early = {n: s for n, s in reached.items() if s in ("WAITING", "SHARES_POSTED", "HALTED")}
+        _equal(early, {}, "Trustees that did not derive the joint public key")
+        if not status.get("public_key_hash" if is_ovcs() else "public_key"):
+            raise AssertionError("The key ceremony holds no joint public key")
+        logger.info(f"Trustees of the ceremony: {reached}")
+
+    @keyword("the trustees derive the joint public key of the manual key ceremony")
+    def manual_keys_generated(self):
+        def generated():
+            row = self._ceremony_row()
+            if row["execution_status"] in ("FAILED", "CANCELLED"):
+                raise AssertionError(f"The manual key ceremony ended {row['execution_status']}")
+            return (row["status"] or {}).get("public_key_hash")
+
+        self.client.wait_until("the manual ceremony's joint public key", generated, timeout=600, interval=3)
+
+    @keyword("the manual key ceremony waits for the trustees' custody proofs")
+    def manual_waits(self):
+        row = self._ceremony_row()
+        _equal(row["execution_status"], "IN_PROGRESS", "Execution status of the manual key ceremony")
+
+    @keyword("the ballot style published for ${area} encrypts to the started key ceremony")
+    def style_uses_ceremony(self, area):
+        """Publication encrypts to the key of the ceremony bound to the election
+        (packages/sequent-core/src/ballot_style.rs:155-168; packages/windmill/src/services/
+        ballot_styles/ballot_style.rs:135-136). The OVCS style names the ceremony; the release
+        10.1 PublicKeyConfig has no ceremony id, and publication copies the joint public key from
+        the status of the election's ceremony (windmill ballot_styles/ballot_style.rs:176-185),
+        so there the style's key must be that ceremony's key."""
+        (style,) = [s for s in self.published_styles() if s["area_id"] == self.area_ids[area]]
+        if not is_ovcs():
+            key = (self._ceremony_row()["status"] or {}).get("public_key")
+            if not key:
+                raise AssertionError("The started key ceremony holds no joint public key")
+            _equal((style.get("public_key") or {}).get("public_key"), key,
+                   f"Public key of the ballot published for {area}")  # fmt: skip
+            return
+        _equal((style.get("public_key") or {}).get("keys_ceremony_id"), self.ceremony,
+               f"Key ceremony of the ballot published for {area}")  # fmt: skip
+
+    @keyword("the administrator tries to publish the ballot")
+    def try_publish(self):
+        status, output = self.step("publish", "--election-event-id", self.event, check=False)
+        failure = ERROR_LINE.search(output)
+        self.last_outcome = Outcome("Publishing the ballot", status == 0 and not failure, "", output[-800:])
+
+    @keyword("no ballot style is published")
+    def nothing_published(self):
+        _equal(self.published_styles(), [], "Published ballot styles")
+
     # Published ballot style of one area
 
     @keyword('the ballot style published for ${area} has "${path}" ${value}')
@@ -626,6 +884,32 @@ class TallyStack(BatteryElection):
         actual = settings.read(styles[0], path)
         _equal(actual, settings.literal(value), f"Published {path} for {area}")
         logger.info(f"The ballot style published for {area} carries {path} = {settings.show(actual)}.")
+
+    def _area_style(self, area):
+        styles = [s for s in self.published_styles() if s["area_id"] == self.area_ids[area]]
+        if len(styles) != 1:
+            raise AssertionError(f"Expected one published style for {area}, found {len(styles)}")
+        return styles[0]
+
+    @keyword('the ballot style published for ${area} carries no "${path}"')
+    def area_style_absent(self, area, path):
+        """An optional style field skipped when it is None reads back absent."""
+        from scripts.e2e.robot.battery.common import settings
+
+        actual = settings.read(self._area_style(area), path)
+        if actual is not settings.MISSING and actual is not None:
+            raise AssertionError(f"Published {path} for {area}: expected none, got {settings.show(actual)}")
+        logger.info(f"The ballot style published for {area} carries no {path}.")
+
+    @keyword("the ballot styles published for ${first} and ${second} carry the same ballot box key")
+    def same_ballot_box_key(self, first, second):
+        """Each key is checked against its key id by the RFC 8410 oracle (tally_oracles.py), and
+        both areas of the event must publish the one key of its ballot box."""
+        keys = [self._area_style(area).get("ballot_box_key") for area in (first, second)]
+        for key in keys:
+            tally_oracles.check_ballot_box_key(key)
+        _equal(keys[1], keys[0], f"Ballot box key published for {second} and {first}")
+        logger.info(f"Both ballot styles carry ballot box key {keys[0]['key_id']}.")
 
     @keyword("get the stored mayoral contest id")
     def stored_contest_id(self):

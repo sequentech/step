@@ -79,10 +79,18 @@ class Portal:
         return token
 
     def status(self, token):
-        """GetVoterStatus: the voter's ballot files and their own cast votes."""
-        return Hasura(token=token).query(
+        """GetVoterStatus: the voter's ballot files and their own cast votes.
+
+        OVCS answers the voter's ballots as `cast_votes` (get_voter_cast_votes);
+        release 10.1 as `sequent_backend_cast_vote`. The query is the branch's own
+        portal query, and both names hold the same rows whichever it answers.
+        """
+        status = Hasura(token=token).query(
             GET_VOTER_STATUS, {"electionEventId": self.election_event_id}
         )
+        status.setdefault("sequent_backend_cast_vote", status.get("cast_votes") or [])
+        status.setdefault("cast_votes", status["sequent_backend_cast_vote"])
+        return status
 
     @staticmethod
     def ballot_eml(file):
@@ -120,9 +128,7 @@ class Portal:
                 selected = [selected]
             names = [candidate_name(c) for c in contest["candidates"]]
             if set(selected).difference(names) or len(set(selected)) != len(selected):
-                raise AssertionError(
-                    f"Invalid selections {selected} for ballot {names}"
-                )
+                raise AssertionError(f"Invalid selections {selected} for ballot {names}")
             choices.append(
                 {
                     "contest_id": contest["id"],

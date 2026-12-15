@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The release sequent-core decisions behind the review family, without a stack.
+"""The product's sequent-core decisions behind the review family, without a stack.
 
 The ballot style is built by `create_ballot_style` (the publication function)
 from the exported release fixture with the five settings written in; the
@@ -24,6 +24,28 @@ UNDER_VOTE = "errors.implicit.underVote"
 CUSTOM_POSITIONS = {"Carol": 0, "Alice": 1, "Bob": 2}
 
 
+# OVCS publishes a real election key only for an election whose keys ceremony ran
+# (windmill ballot_styles/ballot_style.rs:135); a ballot style with a real key and no ceremony
+# is refused at encryption. A fixed synthetic ID keeps runs replayable.
+KEYS_CEREMONY_ID = "7b1c0000-0000-4000-8000-0000000000e1"
+
+
+def publish_request(document, public_key, style_id):
+    """The publish tool's request for the fixture's one election, contest and area."""
+    (election,) = document["elections"]
+    (contest,) = document["contests"]
+    (area,) = document["areas"]
+    return {
+        "style_id": style_id,
+        "area": area,
+        "election_event": document["election_event"],
+        "election": {**election, "keys_ceremony_id": KEYS_CEREMONY_ID},
+        "contests": [contest],
+        "candidates": document["candidates"],
+        "public_key": public_key,
+    }
+
+
 @library(scope="SUITE")
 class ReviewRules:
     def __init__(self):
@@ -43,13 +65,12 @@ class ReviewRules:
             self.public_key = audit_tool.run("keygen", {}, self._directory())["public_key"]
         return self.public_key
 
-    @keyword("the release publishes the council contest with")
+    @keyword("the council contest is published with")
     def publish(self, max_votes, unfilled, confirm, audit, order):
         """Author the five settings on the fixture and build the ballot style from it."""
-        document = fixtures.election_event("http://127.0.0.1:3000", uuid.uuid4().hex[:12])
+        document = fixtures.council_event("http://127.0.0.1:3000", uuid.uuid4().hex[:12])
         (election,) = document["elections"]
         (contest,) = document["contests"]
-        (area,) = document["areas"]
         contest.update(min_votes=0, winning_candidates_num=1, max_votes=settings.literal(max_votes))
         contest["presentation"].update(under_vote_policy=unfilled, candidates_order=order)
         election["presentation"].update(
@@ -59,17 +80,7 @@ class ReviewRules:
             position = CUSTOM_POSITIONS[fixtures.display_name(candidate)]
             candidate["presentation"]["sort_order"] = position
         result = audit_tool.run(
-            "publish",
-            {
-                "style_id": str(uuid.uuid4()),
-                "area": area,
-                "election_event": document["election_event"],
-                "election": election,
-                "contests": [contest],
-                "candidates": document["candidates"],
-                "public_key": self._public_key(),
-            },
-            self._directory(),
+            "publish", publish_request(document, self._public_key(), str(uuid.uuid4())), self._directory()
         )
         self.style, self.refusal = result.get("ballot_style"), result.get("refusal")
         self.contest_id = contest["id"]

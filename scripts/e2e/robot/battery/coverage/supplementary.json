@@ -40,23 +40,53 @@
     "reason": "Checks the release challenge-ballot verifier against its own opening; it observes no configuration level, so no row names it."
   },
   {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A packed challenge ballot with a ciphertext component swapped does not verify",
+    "reason": "Checks the OVCS challenge-ballot verifier against a ballot whose Naor-Yung ciphertext or proof was changed; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A packed challenge ballot with its second Naor-Yung ciphertext swapped does not verify",
+    "reason": "Checks the OVCS challenge-ballot verifier against a ballot whose Naor-Yung ciphertext or proof was changed; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A packed challenge ballot with its proof commitments swapped does not verify",
+    "reason": "Checks the OVCS challenge-ballot verifier against a ballot whose Naor-Yung ciphertext or proof was changed; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A per-contest challenge ballot with a ciphertext component swapped does not verify",
+    "reason": "Checks the OVCS challenge-ballot verifier against a ballot whose Naor-Yung ciphertext or proof was changed; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A per-contest challenge ballot with its second Naor-Yung ciphertext swapped does not verify",
+    "reason": "Checks the OVCS challenge-ballot verifier against a ballot whose Naor-Yung ciphertext or proof was changed; it observes no configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/ballot/audit-verification.robot",
+    "case": "A per-contest challenge ballot with its proof commitments swapped does not verify",
+    "reason": "Checks the OVCS challenge-ballot verifier against a ballot whose Naor-Yung ciphertext or proof was changed; it observes no configuration level, so no row names it."
+  },
+  {
     "suite": "scripts/e2e/robot/battery/ballot/ballot-stack.robot",
     "case": "Per-contest encryption with decline enabled: the tally counts Alice 1 and one blank vote",
     "reason": "Fourth corner of contest encryption by decline on the stack; the evidence names the other three, which already cover each level."
   },
   {
     "suite": "scripts/e2e/robot/battery/ballot/packed-codec.robot",
-    "case": "Cast confirmation on or off leaves the release packed plaintext of Ada's same selection unchanged",
+    "case": "Cast confirmation on or off leaves the packed plaintext of Ada's same selection unchanged",
     "reason": "Shows a presentation setting leaves the packed plaintext unchanged; the setting's own rows are verified by the cases that observe what it does."
   },
   {
     "suite": "scripts/e2e/robot/battery/ballot/packed-codec.robot",
-    "case": "Candidate order alphabetical or custom leaves the release packed plaintext of Ada's same selection unchanged",
+    "case": "Candidate order alphabetical or custom leaves the packed plaintext of Ada's same selection unchanged",
     "reason": "Shows a presentation setting leaves the packed plaintext unchanged; the setting's own rows are verified by the cases that observe what it does."
   },
   {
     "suite": "scripts/e2e/robot/battery/election/contest_publication.robot",
-    "case": "The release ballot style gives a contest without presentation permissive policies and write-ins",
+    "case": "The ballot style gives a contest without presentation permissive policies and write-ins",
     "reason": "Publishes a contest with no presentation at all, a fixture shape rather than a level of one field."
   },
   {
@@ -66,12 +96,12 @@
   },
   {
     "suite": "scripts/e2e/robot/battery/election/election_publication.robot",
-    "case": "The release ballot style gives an election without presentation the release defaults",
+    "case": "The ballot style gives an election without presentation the defaults",
     "reason": "Publishes an election with no presentation at all, a fixture shape rather than a level of one field."
   },
   {
     "suite": "scripts/e2e/robot/battery/event/event-settings-from-newer-versions.robot",
-    "case": "The stored event keeps a setting this release does not know and the published ballot leaves it out",
+    "case": "The stored event keeps a setting the product does not know and the published ballot leaves it out",
     "reason": "Keeps a setting from a newer version, which is outside this release's field index."
   },
   {

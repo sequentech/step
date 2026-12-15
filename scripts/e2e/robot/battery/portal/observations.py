@@ -5,6 +5,8 @@
 import re
 import urllib.parse
 
+from scripts.e2e.robot.battery.common.product import product
+
 HEX_ID = re.compile(r"\b[0-9a-f]{16,}\b")
 COUNT = re.compile(r"(\d+)\s+of\s+(\d+)")
 
@@ -37,12 +39,22 @@ def capture_refusal(url, keycloak_url, password_fields):
     return None
 
 
+# The ballot box's short Ballot ID: Crockford base32, two groups of four
+# (packages/ui-core/src/services/ballotId.ts:8-36).
+SHORT_ID = re.compile(r"(?<![0-9A-Z-])([0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4})(?![0-9A-Z-])")
+
+
 def ballot_id(text):
-    """The ballot ID inside "Your Ballot ID: <hex>" or a bare receipt value."""
-    found = HEX_ID.findall(text.lower())
+    """The ballot ID inside "Your Ballot ID: <id>" or a bare receipt value: the long ballot hash
+    (lower case) or, with signed receipts, the ballot box's short ID (upper case)."""
+    found = HEX_ID.findall(text.lower()) + SHORT_ID.findall(text.upper())
     if len(found) != 1:
         raise AssertionError(f"Expected one ballot ID in {text!r}, found {len(found)}")
     return found[0]
+
+
+def ballot_id_kind(ballot):
+    return "ballot box" if SHORT_ID.fullmatch(ballot) else "ballot hash"
 
 
 def audit_placement(in_action_row, in_help_dialog):
@@ -129,6 +141,25 @@ def decoded_reading(contest, names):
     }
 
 
+# P8: the stories quote the OVCS portal's English texts; another product's portal words the
+# same message its own way. OVCS reads them unchanged.
+PORTAL_TEXTS = {
+    "release-10.1": {
+        # votingScreen.nonVotedDialog.title (voting-portal translations/en.ts:72 on 10.1, :279 on OVCS)
+        "Your vote is invalid or blank": "Invalid or blank vote",
+        # errors.explicit.alert (ui-core translations/en.ts:137 on 10.1; voting-portal en.ts:631 on OVCS)
+        "This selection will be counted as an invalid vote": "Selection marked will be considered invalid vote.",
+    },
+}
+
+
+def portal_text(text, name=None):
+    """`text`, quoted as the OVCS portal words it, as the product under test words it."""
+    for ovcs, own in PORTAL_TEXTS.get(product() if name is None else name, {}).items():
+        text = text.replace(ovcs, own)
+    return text
+
+
 def next_outcome(dialog_title, can_continue):
     """What pressing Next led to: the review, or a validation dialog the voter may or may not pass."""
     if dialog_title is None:
@@ -136,3 +167,13 @@ def next_outcome(dialog_title, can_continue):
     if can_continue:
         return f'a warning "{dialog_title}" the voter may continue past'
     return f'a refusal "{dialog_title}"'
+
+
+def require_marked(names, checked, wanted):
+    """Every wanted name is a candidate on the screen, and the marked ones are exactly those.
+    Names are compared as written: a selection never passes by marking nothing."""
+    missing = sorted(set(wanted) - set(names))
+    if missing:
+        raise AssertionError(f"No candidate named {missing} on the voting screen, which lists {names}")
+    if sorted(checked) != sorted(wanted):
+        raise AssertionError(f"The voting screen has {sorted(checked)} marked, expected {sorted(wanted)}")

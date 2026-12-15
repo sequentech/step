@@ -6,12 +6,12 @@ Documentation    How many marks a contest accepts, how rankings, points and writ
 ...              are recorded, and what the voter sees when they are wrong.
 ...
 ...              The ballot style is built and the marks are encoded, decoded and checked by
-...              release sequent-core, as the voting portal and the tally decode them.
+...              sequent-core, as the voting portal and the tally decode them.
 Resource         election.resource
 Test Tags        lane-core
 
 *** Test Cases ***
-The release ballot rules count an empty contest below a minimum of one as invalid without stopping the voter
+The ballot rules count an empty contest below a minimum of one as invalid without stopping the voter
     [Tags]    scope:contest    field:min_votes    value:below    layer:core-library
     Given A council contest with permissive policies where voters choose between 1 and 2 candidates
     When the voter marks nothing
@@ -40,7 +40,7 @@ With a minimum of zero an empty contest is a blank vote
     Then the contest errors should be none
     And the contest should count as blank
 
-The release ballot rules stop the voter with an encoding error for a negative minimum
+The ballot rules stop the voter with an encoding error for a negative minimum
     [Tags]    scope:contest    field:min_votes    value:negative    layer:core-library
     Given A council contest with permissive policies where voters choose between -1 and 2 candidates
     When the voter marks Alice
@@ -76,14 +76,14 @@ With a maximum of zero any mark is an over-vote
     Then the contest errors should be errors.implicit.selectedMax
     And the contest should count as invalid
 
-The release ballot rules stop the voter with an encoding error for a negative maximum
+The ballot rules stop the voter with an encoding error for a negative maximum
     [Tags]    scope:contest    field:max_votes    value:negative    layer:core-library
     Given A council contest with permissive policies where voters choose between 0 and -1 candidates
     When the voter marks Alice
     Then the contest errors should be errors.encoding.invalidMaxVotes
     And the ballot rules should stop the voter before continuing
 
-The release ballot codec records every plurality-at-large mark as a first choice
+The ballot codec records every plurality-at-large mark as a first choice
     [Tags]    scope:contest    field:counting_algorithm    value:plurality-at-large    layer:core-library
     Given A council contest with permissive policies where voters choose between 0 and 3 candidates
     And the contest setting counting_algorithm is plurality-at-large
@@ -92,7 +92,7 @@ The release ballot codec records every plurality-at-large mark as a first choice
     And the contest should count as valid
     And the ballot should be encrypted
 
-The release ballot codec keeps the order of an instant-runoff ranking
+The ballot codec keeps the order of an instant-runoff ranking
     [Tags]    scope:contest    field:counting_algorithm    value:instant-runoff    layer:core-library
     Given A ranked contest with permissive policies where voters rank up to 3 candidates
     When the voter gives these positions    Alice=1    Bob=2
@@ -100,22 +100,22 @@ The release ballot codec keeps the order of an instant-runoff ranking
     And the contest should count as valid
     And the ballot should be encrypted
 
-The release ballot rules open the warning dialog for a duplicated rank under duplicated rank policy allowed-warn-and-dialog
+The ballot rules open the warning dialog for a duplicated rank under duplicated rank policy allowed-warn-and-dialog
     [Tags]    scope:contest.presentation    field:duplicated_rank_policy    layer:core-library
     [Template]    Two candidates ranked first under duplicated rank policy
     allowed-warn-and-dialog    not stop    warn
 
-The release ballot rules stop the voter on a duplicated rank under duplicated rank policy not-allowed-warn-and-dialog
+The ballot rules stop the voter on a duplicated rank under duplicated rank policy not-allowed-warn-and-dialog
     [Tags]    scope:contest.presentation    field:duplicated_rank_policy    layer:core-library
     [Template]    Two candidates ranked first under duplicated rank policy
     not-allowed-warn-and-dialog    stop    not warn
 
-The release ballot rules open the warning dialog for a gap in the ranking under preference gaps policy allowed-warn-and-dialog
+The ballot rules open the warning dialog for a gap in the ranking under preference gaps policy allowed-warn-and-dialog
     [Tags]    scope:contest.presentation    field:preference_gaps_policy    layer:core-library
     [Template]    A first and a third preference under preference gaps policy
     allowed-warn-and-dialog    not stop    warn
 
-The release ballot rules stop the voter on a gap in the ranking under preference gaps policy not-allowed-warn-and-dialog
+The ballot rules stop the voter on a gap in the ranking under preference gaps policy not-allowed-warn-and-dialog
     [Tags]    scope:contest.presentation    field:preference_gaps_policy    layer:core-library
     [Template]    A first and a third preference under preference gaps policy
     not-allowed-warn-and-dialog    stop    not warn

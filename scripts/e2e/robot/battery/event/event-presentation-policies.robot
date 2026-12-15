@@ -3,6 +3,10 @@
 
 *** Settings ***
 Documentation    Election event policies an administrator chooses, from import to the published ballot.
+...              Release 10.1-only policies (platform branding, number format) follow the weighted
+...              voting cases and are tagged product:release-10.1. OVCS-only policies are at the end,
+...              tagged product:ovcs; what the services do with them is in
+...              ballot-box-and-privacy-policies.robot and settings-refused-at-import.robot.
 ...              Each configured event in configured-events.json is imported once through step-cli
 ...              and published; every case only reads it back. These are import, storage and
 ...              publication contracts: they show the product keeps each value in the stored event
@@ -53,14 +57,29 @@ The published ballot requests unsigned ballots                                  
 The published ballot keeps area-weighted voting                                               A        weighted_voting_policy              "areas-weighted-voting"
 The published ballot keeps voter-weighted voting                                              B        weighted_voting_policy              "voters-weighted-voting"
 The published ballot keeps weighted voting disabled                                                   C        weighted_voting_policy              "disabled-weighted-voting"
-The published ballot requests the platform branding                                           A        platform_branding_policy            "show"
-The published ballot requests no platform branding                                          B        platform_branding_policy            "hide"
-The published ballot requests the comma-period number format               A        number_format_policy                "comma-period"
-The published ballot requests the period-comma number format               B        number_format_policy                "period-comma"
-The published ballot requests the space-comma number format                C        number_format_policy                "space-comma"
-The published ballot requests the space-period number format               D        number_format_policy                "space-period"
-The published ballot requests the apostrophe-period number format          E        number_format_policy                "apostrophe-period"
+The published ballot requests the platform branding
+    [Tags]    product:release-10.1
+    A    platform_branding_policy    "show"
+The published ballot requests no platform branding
+    [Tags]    product:release-10.1
+    B    platform_branding_policy    "hide"
+The published ballot requests the comma-period number format
+    [Tags]    product:release-10.1
+    A    number_format_policy    "comma-period"
+The published ballot requests the period-comma number format
+    [Tags]    product:release-10.1
+    B    number_format_policy    "period-comma"
+The published ballot requests the space-comma number format
+    [Tags]    product:release-10.1
+    C    number_format_policy    "space-comma"
+The published ballot requests the space-period number format
+    [Tags]    product:release-10.1
+    D    number_format_policy    "space-period"
+The published ballot requests the apostrophe-period number format
+    [Tags]    product:release-10.1
+    E    number_format_policy    "apostrophe-period"
 Without a number format the published ballot requests none
+    [Tags]    product:release-10.1
     [Template]    NONE
     Then in event F the stored event has no "presentation.number_format_policy" setting
     And in event F the published ballot style setting "election_event_presentation.number_format_policy" should be null
@@ -70,3 +89,54 @@ The published ballot requests the US 12-hour date format                        
 The published ballot requests the medium locale date format                             D        voting_portal_datetime_format       "locale-medium"
 The published ballot requests the date-only format                                           E        voting_portal_datetime_format       "date-only"
 The published ballot requests a custom date pattern                                               F        voting_portal_datetime_format       {"custom": "yyyy-MM-dd HH:mm"}
+The published ballot keeps the voter-id ballot identity
+    [Tags]    product:ovcs
+    A    ballot_identity    "voter-id"
+The published ballot keeps network data out of storage
+    [Tags]    product:ovcs
+    A    network_data_policy    "do-not-store"
+The published ballot keeps network data for forensics
+    [Tags]    product:ovcs
+    P    network_data_policy    "forensic-store"
+The published ballot offers voter accessibility settings
+    [Tags]    product:ovcs
+    A    voter_accessibility_settings_policy    "enabled"
+The published ballot offers no voter accessibility settings
+    [Tags]    product:ovcs
+    B    voter_accessibility_settings_policy    "disabled"
+The published ballot requests recorded audio instructions
+    [Tags]    product:ovcs
+    A    audio_instructions_policy    "recorded"
+The published ballot requests no audio instructions
+    [Tags]    product:ovcs
+    B    audio_instructions_policy    "disabled"
+The published ballot requests recorded or synthesized audio instructions
+    [Tags]    product:ovcs
+    C    audio_instructions_policy    "recorded-or-synthesized"
+The published ballot requests screen capture warnings
+    [Tags]    product:ovcs
+    A    screen_capture_policy    "warn"
+The published ballot requests no screen capture deterrents
+    [Tags]    product:ovcs
+    B    screen_capture_policy    "disabled"
+The published ballot requests screen capture warnings and masking
+    [Tags]    product:ovcs
+    C    screen_capture_policy    "warn-and-mask"
+The published ballot keeps ballot trackers bound to the ballot style
+    [Tags]    product:ovcs
+    A    ballot_tracker_policy    "style-bound"
+The published ballot allows legacy ballot trackers
+    [Tags]    product:ovcs
+    B    ballot_tracker_policy    "allow-legacy"
+The published ballot keeps the software electoral log signer
+    [Tags]    product:ovcs
+    A    electoral_log_signer_policy    "software"
+The published ballot warns about small ballot batches
+    [Tags]    product:ovcs
+    A    batch_anonymity_policy    "warn"
+The published ballot refuses small ballot batches
+    [Tags]    product:ovcs
+    B    batch_anonymity_policy    "refuse"
+The published ballot keeps voter file digests optional
+    [Tags]    product:ovcs
+    A    file_integrity_policy    "OPTIONAL"

@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
+import os
 import types
 import unittest
 from unittest import mock
@@ -12,10 +13,59 @@ from scripts.e2e.robot.battery.portal import observations as seen
 from scripts.e2e.robot.battery.portal import shared_events
 
 
+class GoldSignInTests(unittest.TestCase):
+    def setUp(self):
+        self.page = mock.Mock()
+        self.library = behaviour.BallotBehaviour()
+        election = mock.Mock()
+        election.voter.return_value = "synthetic"
+        for attribute, value in (("page", self.page), ("election", election)):
+            patch = mock.patch.object(behaviour.BallotBehaviour, attribute, new_callable=mock.PropertyMock,
+                                      return_value=value)
+            patch.start()
+            self.addCleanup(patch.stop)
+        login = mock.patch.object(behaviour.session, "keycloak_login")
+        self.login = login.start()
+        self.addCleanup(login.stop)
+
+    def test_two_different_forms_precede_the_receipt(self):
+        self.page.locator.return_value.count.return_value = 1
+        with mock.patch.object(behaviour.session, "first_visible", return_value="gold password"):
+            self.library.sign_in_again()
+        self.assertEqual(self.login.call_args_list, [
+            mock.call(self.page, {"username": "synthetic"}, "synthetic"),
+            mock.call(self.page, {}, "synthetic"),
+        ])
+
+    def test_a_password_only_form_is_submitted_once(self):
+        self.page.locator.return_value.count.return_value = 0
+        self.library.sign_in_again()
+        self.login.assert_called_once_with(self.page, {}, "synthetic")
+
+    def test_a_refused_login_is_never_resubmitted(self):
+        self.page.locator.return_value.count.return_value = 1
+        with mock.patch.object(behaviour.session, "first_visible", return_value="login error"):
+            with self.assertRaisesRegex(AssertionError, "realm refused"):
+                self.library.sign_in_again()
+        self.login.assert_called_once()
+
+
+class WriteInEncodingTests(unittest.TestCase):
+    def test_the_negative_control_changes_only_the_write_in_alphabet(self):
+        for base32 in (True, False):
+            actual = {"config": {"contests": [{"presentation": {"base32_writeins": base32}}]}, "choices": ["123"]}
+            control = behaviour.other_alphabet(actual, base32)
+            self.assertEqual(control["choices"], actual["choices"])
+            self.assertIs(control["config"]["contests"][0]["presentation"]["base32_writeins"], not base32)
+            self.assertIs(actual["config"]["contests"][0]["presentation"]["base32_writeins"], base32)
+            with self.assertRaises(AssertionError):
+                behaviour.other_alphabet(actual, not base32)
+
+
 class Fixture(unittest.TestCase):
     def setUp(self):
         self.election = types.SimpleNamespace(
-            document=fixtures.election_event("http://localhost:3000", "t"), overlay=[]
+            document=fixtures.council_event("http://localhost:3000", "t"), overlay=[]
         )
         libraries = {"BatteryElection": self.election}
         for module in (behaviour, layout):
@@ -29,6 +79,49 @@ class Fixture(unittest.TestCase):
         (election,) = [e for e in self.election.document["elections"] if settings.english_name(e) == title]
         (contest,) = [c for c in self.election.document["contests"] if c["election_id"] == election["id"]]
         return contest
+
+    @mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "ovcs"})
+    def test_opening_the_kiosk_matches_each_election_even_if_rows_are_reordered(self):
+        self.library.election_with_setting("Offered", "voting_channels.kiosk", "true")
+        self.library.election_with_setting("Withheld", "voting_channels.kiosk", "false")
+        self.library.offer_kiosk()
+        offered, withheld = self.election.document["elections"]
+        self.election.event = "event"
+        self.election.step = mock.Mock()
+
+        def row(election, status):
+            return {"presentation": election["presentation"], "status": {"kiosk_voting_status": status}}
+
+        rows = [row(withheld, "NOT_STARTED"), row(offered, "OPEN")]
+        self.election.stored_rows = mock.Mock(return_value=rows)
+        self.library._open_kiosk(self.election)
+        self.election.stored_rows.assert_called_with("election", "presentation status")
+        for wrong in (
+            [row(withheld, "OPEN"), row(offered, "NOT_STARTED")],
+            [row(withheld, "OPEN"), row(offered, "OPEN")],
+            [row(offered, "OPEN")],
+            [],
+        ):
+            self.election.stored_rows.return_value = wrong
+            with self.assertRaises(AssertionError):
+                self.library._open_kiosk(self.election)
+
+    @mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "release-10.1"})
+    def test_release_opens_the_kiosk_channel_in_every_election(self):
+        self.library.election_with_setting("Offered", "voting_channels.kiosk", "true")
+        self.library.election_with_setting("Withheld", "voting_channels.kiosk", "false")
+        self.library.offer_kiosk()
+        self.election.event = "event"
+        self.election.step = mock.Mock()
+        self.election.stored_rows = mock.Mock(
+            return_value=[{"status": {"kiosk_voting_status": "OPEN"}}, {"status": {"kiosk_voting_status": "OPEN"}}]
+        )
+        self.library._open_kiosk(self.election)
+        self.election.stored_rows.assert_called_with("election", "status")
+        self.election.stored_rows.return_value = [{"status": {"kiosk_voting_status": "OPEN"}},
+                                                  {"status": {"kiosk_voting_status": "NOT_STARTED"}}]
+        with self.assertRaises(AssertionError):
+            self.library._open_kiosk(self.election)
 
     def test_each_row_is_an_election_with_its_own_contest_value_and_external_ids(self):
         path = "presentation.blank_vote_policy"
@@ -51,7 +144,7 @@ class Fixture(unittest.TestCase):
         self.library.election_with_contest_setting("Ties warned", "presentation.duplicated_rank_policy", "allowed-warn-and-dialog")
         self.library.election_with_setting("Ties warned", "presentation.cast_vote_confirm", "true")
         self.library.plain_election("Second", "Council seats")
-        pristine = fixtures.election_event("http://localhost:3000", "t")
+        pristine = fixtures.council_event("http://localhost:3000", "t")
         second = self.contest_of("Second")
         self.assertEqual(settings.read(second, "presentation.duplicated_rank_policy"),
                          settings.read(pristine["contests"][0], "presentation.duplicated_rank_policy"))
@@ -103,7 +196,7 @@ class SharedEvent(unittest.TestCase):
 
     def test_a_failed_preparation_fails_every_case_that_needs_it_with_the_reason(self):
         with mock.patch("scripts.e2e.robot.battery.common.BatteryElection.BatteryElection") as built:
-            built.return_value.document = fixtures.election_event("http://localhost:3000", "t")
+            built.return_value.document = fixtures.council_event("http://localhost:3000", "t")
             with self.assertRaisesRegex(AssertionError, "shared looks event could not be prepared: .*import refused"):
                 self.library.shared_event("looks", "Round icons")
             with self.assertRaisesRegex(AssertionError, "'Square icons' cannot be checked: .*import refused"):
@@ -155,7 +248,46 @@ class NextOutcome(unittest.TestCase):
         self.assertEqual(seen.next_outcome(None, False), "the review")
         self.assertEqual(seen.next_outcome("Review your ballot", True),
                          'a warning "Review your ballot" the voter may continue past')
-        self.assertEqual(seen.next_outcome("Invalid or blank vote", False), 'a refusal "Invalid or blank vote"')
+        self.assertEqual(seen.next_outcome("Your vote is invalid or blank", False), 'a refusal "Your vote is invalid or blank"')
+
+
+class ProductWording(unittest.TestCase):
+    """The stories quote the OVCS portal; the keywords compare the product's own wording (P8)."""
+
+    def library(self, seen_title):
+        library = behaviour.BallotBehaviour()
+        library.next_seen = seen.next_outcome(seen_title, False)
+        return library
+
+    @mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "ovcs"})
+    def test_ovcs_compares_the_quoted_title(self):
+        self.library("Your vote is invalid or blank").check_next('a refusal "Your vote is invalid or blank"')
+        with self.assertRaises(AssertionError):
+            self.library("Invalid or blank vote").check_next('a refusal "Your vote is invalid or blank"')
+
+    @mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "release-10.1"})
+    def test_release_compares_its_own_title(self):
+        self.library("Invalid or blank vote").check_next('a refusal "Your vote is invalid or blank"')
+        with self.assertRaises(AssertionError):
+            self.library("Your vote is invalid or blank").check_next('a refusal "Your vote is invalid or blank"')
+
+    def note(self, message):
+        library = behaviour.BallotBehaviour()
+        library._review_notes = lambda: [{"severity": "Information", "message": message, "key": "errors.explicit.alert"}]
+        return library
+
+    @mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "release-10.1"})
+    def test_release_reads_its_own_review_note(self):
+        expected = dict(severity="Information", message="This selection will be counted as an invalid vote",
+                        key="errors.explicit.alert")
+        self.note("Selection marked will be considered invalid vote.").check_review_note(**expected)
+        with self.assertRaises(AssertionError):
+            self.note("This selection will be counted as an invalid vote").check_review_note(**expected)
+
+    @mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "ovcs"})
+    def test_ovcs_reads_the_quoted_review_note(self):
+        expected = dict(severity="Information", message="This selection will be counted as an invalid vote")
+        self.note("This selection will be counted as an invalid vote").check_review_note(**expected)
 
 
 if __name__ == "__main__":

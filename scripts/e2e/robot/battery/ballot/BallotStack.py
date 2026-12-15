@@ -21,6 +21,21 @@ class BallotStack:
     def _election(self):
         return BuiltIn().get_library_instance("BatteryElection")
 
+    @keyword("voter ${number} submits a ballot for Alice with a legacy tracker")
+    def cast_legacy(self, number):
+        from scripts.e2e.robot.battery.portal import audit_tool
+
+        election = self._election()
+        (file,), _ = election.voter_files(number)
+        style, _ = election.voting_portal.ballot_style(file)
+        (contest,) = style["contests"]
+        current = election.voting_portal.encrypt(style, {contest["id"]: ["Alice"]})
+        old = audit_tool.run("legacy_tracker", {"ballot": json.loads(current["content"])}, election.cli.directory)
+        if old["tracker"] == current["ballotId"]:
+            raise AssertionError("A legacy ballot must have a distinct tracker")
+        ballot = dict(current, content=json.dumps(old["ballot"]), ballotId=old["tracker"])
+        election.submit_ballot(number, ballot)
+
     def _declined_ballot(self, election, style):
         portal = election.voting_portal
         selections = [

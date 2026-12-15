@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Election settings on the release stack: what import stores, which values
+Documentation    Election settings on the stack: what import stores, which values
 ...              import refuses, and the settings that decide whether voting may open, the
 ...              tally may start and the ballot may be published again.
 ...
@@ -24,6 +24,15 @@ Import stores the election's labels, annotations, EML and permission label
     And the stored election setting "annotations" should be {"ivr:i18n": "{\\"fr\\":{\\"name\\":\\"Conseil\\"}}", "note": "synthetic"}
     And the stored election setting "eml" should be "<EML>synthetic</EML>"
     And the stored election setting "permission_label" should be "north-team"
+
+A reader without the north-team label sees only the unlabelled election
+    [Tags]    scope:election    field:permission_label    layer:service-behaviour
+    Given the configured election event election-north is imported
+    And the stored election setting "permission_label" should be "north-team"
+    And the configured election event election-south is imported
+    And the stored election setting "permission_label" should be null
+    When the election reader lists election-north and election-south
+    Then the reader should see only election-south
 
 Import stores the election IVR translation annotation as text
     [Tags]    scope:election.annotations    field:ivr:i18n    layer:import-persistence-publication-contract
@@ -57,16 +66,6 @@ Import stores the spoil ballot option switched off
     Given the configured election event election-south is imported
     Then the stored election setting "spoil_ballot_option" should be false
 
-Import stores a kiosk election
-    [Tags]    scope:election    field:is_kiosk    value:true    layer:import-persistence-publication-contract
-    Given the configured election event election-north is imported
-    Then the stored election setting "is_kiosk" should be true
-
-Import stores an election that is not a kiosk election
-    [Tags]    scope:election    field:is_kiosk    value:false    layer:import-persistence-publication-contract
-    Given the configured election event election-south is imported
-    Then the stored election setting "is_kiosk" should be false
-
 Import stores the receipt channels of the election
     [Tags]    scope:election    field:receipts    layer:import-persistence-publication-contract
     Given the configured election event election-north is imported
@@ -84,6 +83,7 @@ Import refuses a keys ceremony reference that is not a UUID
     Then importing the election event should be refused
     And the import refusal should report "Failed to create election event: Import election event task failed"
     And the failed import task should name the step "Error inserting election"
+    And the failed import task should give the cause "invalid UUID 'first-ceremony'"
     And no election from this case's import file should be stored
 
 Import accepts a keys ceremony reference that is a UUID and stores it under the event's own identifiers
@@ -101,6 +101,7 @@ Import refuses an unknown election presentation policy
     Then importing the election event should be refused
     And the import refusal should report "Failed to create election event: Import election event task failed"
     And the failed import task should name the step "Error inserting election"
+    And the failed import task should give the cause "unknown variant `sometimes`"
     And no election from this case's import file should be stored
 
 Import accepts a known election presentation policy
@@ -167,6 +168,72 @@ Opening voting is refused while a required initialization report is missing
     Then the status change should be refused
     And the stored online voting status of the election should be NOT_STARTED
 
+A tally runs while voting is open when the election allows tallying
+    [Documentation]    The event does not seal its ballot boxes, so the tally can start with
+    ...    online voting still open; only the tally permission decides.
+    [Tags]    scope:election.status    field:allow_tally    value:allowed    layer:tally-behaviour
+    Given a synthetic election event with 1 eligible voters
+    And the event does not seal its ballot boxes
+    And the election setting "status.allow_tally" is "allowed"
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    And voter 1 casts a ballot for Alice
+    When the administrator completes the tally
+    Then the stored online voting status of the election should be OPEN
+    And the candidate totals should be    Alice=1    Bob=0    Carol=0
+
+The published ballot encrypts with the key of the election's keys ceremony
+    [Tags]    scope:election    field:keys_ceremony_id    layer:service-behaviour
+    Given a synthetic election event with 1 eligible voters
+    And the administrator imports the election event
+    And the trustees complete the automatic key ceremony
+    When the administrator publishes the ballot
+    Then the published ballot style should encrypt with the key of the election's keys ceremony
+
+A tally runs while voting is open when the presentation says to wait for the voting period to end
+    [Documentation]    Ignored path: the presentation tally setting is set to wait, and the tally
+    ...    still starts with voting open because only status.allow_tally decides.
+    [Tags]    scope:election.presentation    field:tally    value:allow-when-voting-period-ends    layer:service-behaviour
+    Given a synthetic election event with 1 eligible voters
+    And the event does not seal its ballot boxes
+    And the election setting "status.allow_tally" is "allowed"
+    And the election setting "presentation.tally" is "allow-when-voting-period-ends"
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    And voter 1 casts a ballot for Alice
+    When the administrator completes the tally
+    Then the stored online voting status of the election should be OPEN
+    And the candidate totals should be    Alice=1    Bob=0    Carol=0
+
+Opening voting is refused under a required initialization report when none was generated, whatever the import file says
+    [Tags]    scope:election    field:initialization_report_generated    value:false    layer:service-behaviour
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "presentation.initialization_report_policy" is "required"
+    And the election setting "initialization_report_generated" is true
+    And the administrator imports the election event
+    And the trustees complete the automatic key ceremony
+    And the administrator publishes the ballot
+    Then the stored election setting "initialization_report_generated" should be false
+    When the administrator tries to set online voting of the election to OPEN
+    Then the status change should be refused
+    And the stored online voting status of the election should be NOT_STARTED
+
+Opening voting is accepted under a required initialization report once the report was generated
+    [Documentation]    The election presentation also says init_report disallowed; the report
+    ...    still runs, because windmill gates it on status.init_report only.
+    [Tags]    scope:election    field:initialization_report_generated    value:true    layer:service-behaviour
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "presentation.initialization_report_policy" is "required"
+    And the election setting "presentation.init_report" is "disallowed"
+    And the administrator imports the election event
+    And the trustees complete the automatic key ceremony
+    And the administrator publishes the ballot
+    When the administrator completes an initialization report
+    Then the stored election setting "initialization_report_generated" should be true
+    When the administrator tries to set online voting of the election to OPEN
+    Then the status change should be accepted
+    And the stored online voting status of the election should be OPEN
+
 Opening voting is accepted when no initialization report is required
     [Tags]    scope:election.presentation    field:initialization_report_policy    value:not-required    layer:service-behaviour
     Given a synthetic election event with 1 eligible voters
@@ -179,7 +246,7 @@ Opening voting is accepted when no initialization report is required
     And the stored online voting status of the election should be OPEN
 
 The published results carry the election's own style sheet
-    [Tags]    scope:election.presentation    field:css    layer:import-persistence-publication-contract
+    [Tags]    scope:election.presentation    field:css    layer:service-behaviour
     [Timeout]    25 minutes
     Given a synthetic election event with 1 eligible voters
     And the election setting "presentation.css" is ".battery-results { --battery-election-css: 1; }"
@@ -191,7 +258,7 @@ The published results carry the election's own style sheet
     Then the published results should style the election with ".battery-results { --battery-election-css: 1; }"
 
 The published results carry no style sheet for an election without one
-    [Tags]    scope:election.presentation    field:css    layer:import-persistence-publication-contract
+    [Tags]    scope:election.presentation    field:css    layer:service-behaviour
     [Timeout]    25 minutes
     Given a synthetic election event with 1 eligible voters
     And the fixture leaves out the election setting "presentation.css"
@@ -232,9 +299,19 @@ Import refuses a slate configuration that names a candidate twice
     Given a synthetic election event with 1 eligible voters
     And the election slate configuration is    {"version": 1, "slates": [{"id": "blue", "name": {"en": "Blue team"}, "members": {"{contest}": ["{Alice}"]}}, {"id": "green", "name": {"en": "Green team"}, "members": {"{contest}": ["{Alice}"]}}]}
     Then importing the election event should be refused
-    And the import refusal should report "Error checking import: Invalid slate configuration"
+    And the import check should refuse the slate configuration
     And the import refusal should report "a candidate belongs to one slate at most"
     And no election from this case's import file should be stored
+
+Publishing again is accepted when the slate is unchanged after voting started
+    [Tags]    scope:election.annotations.sequent.slates    field:slates    field:version    scope:slate    field:members    layer:service-behaviour
+    Given a synthetic election event with 1 eligible voters
+    And the election slate configuration is    {"version": 1, "slates": [{"id": "blue", "name": {"en": "Blue team"}, "members": {"{contest}": ["{Alice}"]}}]}
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    When the administrator stores a slate blue with only Alice
+    And the administrator tries to publish the ballot again
+    Then the status change outcome should be accepted
 
 Publishing again is refused when a slate changed after voting started
     [Tags]    scope:election.annotations.sequent.slates    field:slates    layer:expected-refusal
@@ -292,3 +369,62 @@ Publishing again is accepted when the acclamation value is unchanged after votin
     When the administrator stores "Elect one councillor" as the contest's description
     And the administrator tries to publish the ballot again
     Then the status change outcome should be accepted
+
+A voting start saved without a zone is read in the election's own time zone
+    [Tags]    product:ovcs    scope:election.presentation    field:timezone    value:configured    layer:service-behaviour
+    [Template]    A voting start saved without a zone for an election in time zone
+    "Asia/Dubai"    2027-06-15T05:00:00Z    Asia/Dubai
+
+Import refuses an election in a time zone its event does not offer
+    [Tags]    product:ovcs    scope:election.presentation    field:timezone    value:not-configured    layer:expected-refusal
+    Given a synthetic election event with 1 eligible voters
+    And the event setting "presentation.timezones" is {"configured": ["Asia/Kolkata", "Asia/Dubai"], "primary": "Asia/Kolkata"}
+    And the election time zone is "Europe/Paris"
+    When importing the election event should be refused
+    Then the failed import task should name the step "Error inserting election"
+    And the import refusal should report "Post timezone Europe/Paris is not configured on its election event"
+    And no election from this case's import file should be stored
+
+A voting start saved without a zone falls back to the event's primary zone for an election without a zone
+    [Tags]    product:ovcs    scope:election.presentation    field:timezone    value:absent    layer:service-behaviour
+    [Template]    A voting start saved without a zone for an election in time zone
+    <absent>    2027-06-15T03:30:00Z    Asia/Kolkata
+
+Import refuses a planned voting close without its date
+    [Tags]    product:ovcs    scope:election.presentation.planned_voting_close    field:scheduled_at    value:absent    layer:expected-refusal
+    Given a synthetic election event with 1 eligible voters
+    And the election setting "presentation.planned_voting_close" is {"timezone": "Asia/Dubai"}
+    Then importing the election event should be refused
+    And the failed import task should name the step "Error inserting election"
+    And the import refusal should report "missing field `scheduled_at`"
+    And no election from this case's import file should be stored
+
+Import stores a kiosk election
+    [Tags]    scope:election    field:is_kiosk    value:true    layer:import-persistence-publication-contract
+    Given the configured election event election-north is imported
+    Then the stored election setting "is_kiosk" should be true
+
+Import stores an election that is not a kiosk election
+    [Tags]    scope:election    field:is_kiosk    value:false    layer:import-persistence-publication-contract
+    Given the configured election event election-south is imported
+    Then the stored election setting "is_kiosk" should be false
+
+*** Keywords ***
+A voting start saved without a zone for an election in time zone
+    [Documentation]    The event configures Asia/Kolkata (UTC+05:30) as its primary zone and
+    ...    Asia/Dubai (UTC+04:00); neither observes daylight saving time, so 09:00 local on
+    ...    15 June 2027 is 03:30 or 05:00 UTC.
+    [Arguments]    ${zone}    ${instant}    ${stored zone}
+    Given a synthetic election event with 1 eligible voters
+    And the event setting "presentation.timezones" is {"configured": ["Asia/Kolkata", "Asia/Dubai"], "primary": "Asia/Kolkata"}
+    And the election time zone is ${zone}
+    And the administrator imports the election event
+    When the administrator schedules the election's voting start at 2027-06-15T09:00 local time without naming a zone
+    Then the stored voting start of the election should be ${instant} in ${stored zone}
+
+The election time zone is ${zone}
+    IF    $zone == "<absent>"
+        The fixture leaves out the election setting "presentation.timezone"
+    ELSE
+        The election setting "presentation.timezone" is ${zone}
+    END

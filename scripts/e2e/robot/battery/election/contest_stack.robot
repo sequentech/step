@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Contest settings on the release stack: what import stores and refuses, and
+Documentation    Contest settings on the stack: what import stores and refuses, and
 ...              how the number of winners and the mark limits decide the tally of real cast
 ...              ballots. Totals are written by hand from the ballots each case casts.
 ...              Read-back cases read the named configurations of stack-events.json, each
@@ -46,13 +46,39 @@ The published ballot carries the contest's tie breaking policy
     And the administrator publishes the ballot
     Then the published ballot style setting "contests.0.tie_breaking_policy" should be "external-procedure"
 
+Import refuses an unknown contest presentation policy before the import task starts
+    [Documentation]    OVCS: harvest's import check (sequent-core election_config/validate.rs)
+    ...    refuses the bundle before any import task, naming the path and the value.
+    [Tags]    product:ovcs    scope:contest.presentation    field:over_vote_policy    layer:expected-refusal
+    Given a synthetic election event with 1 eligible voters
+    And the contest setting "presentation.over_vote_policy" is "bogus"
+    Then importing the election event should be refused
+    And the import refusal should report "Error checking import: The election event bundle cannot be imported"
+    And the import refusal should report "error: contests[0].presentation.over_vote_policy: 'bogus' is not a valid over_vote_policy"
+    And no election from this case's import file should be stored
+
 Import refuses an unknown contest presentation policy
-    [Tags]    scope:contest.presentation    field:over_vote_policy    layer:expected-refusal
+    [Documentation]    Release 10.1 has no import check for presentation values: the import task
+    ...    starts and fails inserting the contest, and the task log names only that step
+    ...    (windmill services/import/import_election_event.rs:2087).
+    [Tags]    product:release-10.1    scope:contest.presentation    field:over_vote_policy    layer:expected-refusal
     Given a synthetic election event with 1 eligible voters
     And the contest setting "presentation.over_vote_policy" is "bogus"
     Then importing the election event should be refused
     And the import refusal should report "Failed to create election event: Import election event task failed"
     And the failed import task should name the step "Error inserting contest"
+    And no election from this case's import file should be stored
+
+Import refuses an unknown candidate layout in the import task
+    [Documentation]    The import check does not list candidates_layout, so the file reaches the
+    ...    import task, whose contest insert reads the typed contest presentation.
+    [Tags]    product:ovcs    scope:contest.presentation    field:candidates_layout    layer:expected-refusal
+    Given a synthetic election event with 1 eligible voters
+    And the contest setting "presentation.candidates_layout" is "grid"
+    Then importing the election event should be refused
+    And the import refusal should report "Failed to create election event: Import election event task failed"
+    And the failed import task should name the step "Error inserting contest"
+    And the import refusal should report "unknown variant `grid`"
     And no election from this case's import file should be stored
 
 Import accepts a known contest presentation policy
@@ -63,7 +89,7 @@ Import accepts a known contest presentation policy
     Then the stored contest setting "presentation.over_vote_policy" should be "allowed"
 
 A three-way instant-runoff tie is decided by lot under random tie breaking
-    [Tags]    scope:contest.tally_configuration    field:tie_breaking_policy    value:random    layer:tally-behaviour
+    [Tags]    scope:contest.tally_configuration    field:tie_breaking_policy    value:random    layer:tally-behaviour    field:voting_type
     Given a three-way first-preference tie in an instant-runoff contest with tie breaking random
     When the administrator closes voting and completes the tally
     Then exactly one of Alice, Bob and Carol should be elected
@@ -123,10 +149,22 @@ Two marks above a maximum of one are tallied as invalid and not counted
     Then there should be 1 valid ballots, 0 blank ballots and 1 invalid ballots
     And the candidate totals should be    Alice=1    Bob=0    Carol=0
 
+An inactive contest is still voted on and counted
+    [Documentation]    Ignored path: no service reads is_active, so an inactive contest is
+    ...    published, voted and tallied like an active one.
+    [Tags]    scope:contest    field:is_active    value:false    layer:tally-behaviour
+    Given a synthetic election event with 1 eligible voters
+    And the contest setting "is_active" is false
+    And the administrator imports the election event
+    And the administrator prepares the election and opens online voting
+    And voter 1 casts a ballot for Alice
+    When the administrator closes voting and completes the tally
+    Then the candidate totals should be    Alice=1    Bob=0    Carol=0
+
 *** Keywords ***
 A three-way first-preference tie in an instant-runoff contest with tie breaking ${policy}
     Given a synthetic election event with 3 eligible voters
-    And apply fixture settings    contest.counting_algorithm=instant-runoff    contest.min_votes=1    contest.max_votes=3
+    And apply fixture settings    contest.counting_algorithm=instant-runoff    contest.voting_type=preferential    contest.min_votes=1    contest.max_votes=3
     And the contest setting "tally_configuration" is {"tie_breaking_policy": "${policy}"}
     And the administrator imports the election event
     And the administrator prepares the election and opens online voting

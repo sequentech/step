@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Open the release voting portal's ballot for a freshly imported event as its
+Documentation    Open the voting portal's ballot for a freshly imported event as its
 ...              first synthetic voter. Author the event with BatteryElection's setting keywords
 ...              first (`A synthetic election event with 1 eligible voters`, then
 ...              `The ${owner} setting "${path}" is ${value}`), then call
@@ -12,11 +12,13 @@ Documentation    Open the release voting portal's ballot for a freshly imported 
 ...              End the case with `Close the voter ballot`.
 Library          ../common/BatteryElection.py
 Library          PortalVoter.py
+Library          instructions.py
 
 
 *** Keywords ***
 The ballot of the imported event is open for its voter
     The event realm asks voters for a plain password
+    Each contest's instruction follows its selection limit
     The administrator imports the election event
     The effective configuration is recorded in the log
     The administrator prepares the election and opens online voting

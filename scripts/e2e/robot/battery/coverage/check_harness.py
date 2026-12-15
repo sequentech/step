@@ -7,7 +7,9 @@
   live under scripts/e2e.
 - Every battery case carries exactly one lane tag and exactly one
   `layer:<evidence layer>` tag, equal to the layer of every evidence entry
-  that names the case.
+  that names the case, and at most one `product:<product>` tag naming a known
+  product (common/product.py); scripts/e2e/product names one of them. An
+  evidence entry's optional `product` names a known product too.
 - Battery examples of release crates (packages/*/examples/battery_*) are
   rustfmt-clean under each package's own rustfmt.toml.
 - No battery library assigns a read-only property of BatteryElection or reads
@@ -21,8 +23,10 @@
 - A lane-stack or lane-browser suite imports, directly or through its
   resources, a library that reaches the stack or a browser (journeys client,
   bootstrap or voting, or Playwright), and a lane-core suite imports none.
-- Every battery case lands in exactly one CI shard whose lanes include its
-  lane tag.
+- For each product, every battery case that product runs (no
+  `product:<other>` tag) lands in exactly one CI shard whose lanes include its
+  lane tag, every shard selects at least one case, and the aggregate coverage
+  job expects exactly the matrix shards with their lanes.
 - Temporary files stay under the lane's run root: no library passes its own
   `dir=` to `tempfile` and none copies an executable (journeys/scratch.py links
   them). `--temp-sites` lists every temporary file or directory a library
@@ -43,7 +47,9 @@ ROOT = Path(__file__).resolve().parents[5]
 HARNESS = ROOT / "scripts/e2e"
 BATTERY = HARNESS / "robot/battery"
 LANES = {"lane-core", "lane-stack", "lane-browser"}
-SCRIPTS = (HARNESS / "run.sh", HARNESS / "build.sh")
+PRODUCT_TAG = "product:"
+# Every runner script: run.sh, build.sh, the battery entry point and the OVCS wrappers.
+SCRIPTS = tuple(sorted(HARNESS.glob("*.sh")))
 SCRATCH = HARNESS / "journeys/scratch.py"
 TEMPFILE = {"mkdtemp", "mkstemp", "TemporaryDirectory", "NamedTemporaryFile", "TemporaryFile",
             "SpooledTemporaryFile"}  # fmt: skip
@@ -77,6 +83,25 @@ def stray_workspaces(base=HARNESS):
     return problems
 
 
+def products():
+    sys.path.insert(0, str(ROOT))
+    from scripts.e2e.robot.battery.common import product
+
+    return product.PRODUCTS
+
+
+def product_problems():
+    """scripts/e2e/product (or STEP_E2E_PRODUCT) names a known product."""
+    sys.path.insert(0, str(ROOT))
+    from scripts.e2e.robot.battery.common import product
+
+    try:
+        product.product()
+    except ValueError as error:
+        return [str(error)]
+    return []
+
+
 def lane_problems(base=BATTERY):
     from robot.api import TestSuite
 
@@ -85,14 +110,19 @@ def lane_problems(base=BATTERY):
     sys.path.insert(0, str(ROOT))
     from scripts.e2e.robot.battery.coverage.coverage import LAYERS, relative
 
+    known_products = products()
     claimed = {}
+    entry_problems = []
     for path in sorted(base.glob("*/evidence.json")):
-        for entry in json.loads(path.read_text()):
+        for number, entry in enumerate(json.loads(path.read_text())):
+            if "product" in entry and entry["product"] not in known_products:
+                entry_problems.append(f"{relative(path)}#{number}: unknown product {entry['product']!r}, "
+                                      f"expected one of {', '.join(known_products)}")  # fmt: skip
             if entry.get("suite") and entry.get("case"):
                 key = (entry["suite"], entry["case"])
                 claimed.setdefault(key, set()).add(entry.get("layer"))
     suite = TestSuite.from_file_system(str(base))
-    problems, layer_problems = [], []
+    problems, layer_problems = entry_problems, []
 
     def visit(suite):
         for test in suite.tests:
@@ -100,6 +130,10 @@ def lane_problems(base=BATTERY):
             lanes = LANES.intersection(str(tag) for tag in test.tags)
             if len(lanes) != 1:
                 problems.append(f"{where} has lane tags {sorted(lanes)}")
+            named = sorted(str(tag)[len(PRODUCT_TAG):] for tag in test.tags if str(tag).startswith(PRODUCT_TAG))
+            if len(named) > 1 or not set(named) <= set(known_products):
+                problems.append(f"{where} needs at most one product tag naming one of "
+                                f"{', '.join(known_products)}, has {named}")  # fmt: skip
             layers = {str(tag)[6:] for tag in test.tags if str(tag).startswith("layer:")}
             if len(layers) != 1 or not layers <= LAYERS:
                 layer_problems.append(f"{where} needs exactly one known layer: tag, has {sorted(layers)}")
@@ -402,16 +436,47 @@ def runtime_problems(base=BATTERY):
 
 
 WORKFLOW = ROOT / ".github/workflows/robot-election.yml"
-SHARD = re.compile(r"- shard: (\S+)\n\s+lanes: (\S+)\n\s+paths: '?([^'\n]*)'?\n")
+PLAN = HARNESS / "battery-shards.json"
+PLURALITY = HARNESS / "robot/plurality.robot"
+SHARD_LANES = ("core", "plurality", "stack", "browser")
+# What the workflow must contain so its matrix and its aggregate derive from the plan job.
+DERIVED = {
+    "matrix": "include: ${{ fromJSON(needs.plan.outputs.matrix) }}",
+    "ROBOT_SHARDS": "ROBOT_SHARDS: ${{ needs.plan.outputs.shards }}",
+}
 
 
-def shard_problems(workflow=WORKFLOW, base=BATTERY):
-    """Each lane-tagged battery case in exactly one shard that runs its lane."""
+def shard_problems(plan=PLAN, workflow=WORKFLOW, base=BATTERY, plurality=PLURALITY):
+    """The CI shard plan partitions the battery: each lane-tagged case runs in exactly one shard
+    that runs its lane, every shard selects a case (the plurality shard, the plurality story), and
+    the workflow's matrix and expected shards derive from the plan instead of restating it."""
     from robot.api import TestSuite
+    from robot.errors import DataError
 
-    shards = SHARD.findall(workflow.read_text())
+    if not plan.is_file():
+        return [f"{relative(plan)}: no such shard plan"]
+    if not workflow.is_file():
+        return [f"{relative(workflow)}: no such workflow"]
+    shards = json.loads(plan.read_text()).get("shards") or []
     if not shards:
-        return [f"{relative(workflow)}: no shard matrix found"]
+        return [f"{relative(plan)}: no shards"]
+    problems, names = [], set()
+    for shard in shards:
+        name, lanes, paths = shard.get("shard"), str(shard.get("lanes", "")), shard.get("paths")
+        if name in names:
+            problems.append(f"{relative(plan)}: shard {name} is listed twice")
+        names.add(name)
+        if not isinstance(paths, list):
+            problems.append(f"{relative(plan)}: shard {name}: paths must be a list")
+            continue
+        unknown = [lane for lane in lanes.split(",") if lane not in SHARD_LANES]
+        if unknown or not lanes:
+            problems.append(f"{relative(plan)}: shard {name} has an unknown lane: {lanes!r}")
+        for path in paths:
+            if ".." in path.split("/") or not (base / path).exists():
+                problems.append(f"{relative(plan)}: shard {name} runs {path}, which does not exist")
+    if problems:
+        return problems
 
     def cases(target):
         found = []
@@ -421,26 +486,56 @@ def shard_problems(workflow=WORKFLOW, base=BATTERY):
             for child in suite.suites:
                 visit(child)
 
-        visit(TestSuite.from_file_system(str(target)))
+        try:
+            visit(TestSuite.from_file_system(str(target)))
+        except DataError:  # a suite without cases
+            pass
         return found
 
-    every = cases(base)
-    placed = {(source, name): [] for source, name, _ in every}
-    for shard, lanes, paths in shards:
-        wanted = {f"lane-{lane}" for lane in lanes.split(",")}
-        targets = [base / path for path in paths.split(",") if path] or [base]
-        for target in targets:
-            if not target.exists():
-                return [f"{relative(workflow)}: shard {shard} runs {relative(target)}, which does not exist"]
-            for source, name, tags in cases(target):
-                if tags & wanted:
-                    placed[(source, name)].append(shard)
-    problems = []
-    for source, name, tags in every:
-        lanes = sorted(tag for tag in tags if tag in LANES)
-        where = placed[(source, name)]
-        if lanes and len(where) != 1:
-            problems.append(f"{source}: {name!r} ({', '.join(lanes)}) runs in {len(where)} shards: {sorted(where)}")
+    known, found, by_product = products(), {}, {}
+    for product in known:
+        # A product's run leaves out the cases tagged for the other product (run-battery.sh --exclude).
+        excluded = {f"{PRODUCT_TAG}{other}" for other in known if other != product}
+
+        def runs(target):
+            if target not in found:
+                found[target] = cases(target)
+            return [case for case in found[target] if not case[2] & excluded]
+
+        every = runs(base)
+        placed = {(source, name): [] for source, name, _ in every}
+        selected = set()
+        for shard in shards:
+            lanes = shard["lanes"].split(",")
+            if "plurality" in lanes and plurality.is_file() and runs(plurality):
+                selected.add(shard["shard"])
+            wanted = {f"lane-{lane}" for lane in lanes}
+            for target in [base / path for path in shard["paths"]] or [base]:
+                for source, name, tags in runs(target):
+                    if tags & wanted:
+                        placed[(source, name)].append(shard["shard"])
+                        selected.add(shard["shard"])
+        found_here = []
+        for source, name, tags in every:
+            lanes = sorted(tag for tag in tags if tag in LANES)
+            where = placed[(source, name)]
+            if lanes and len(where) != 1:
+                found_here.append(f"{source}: {name!r} ({', '.join(lanes)}) runs in {len(where)} shards: {sorted(where)}")
+        found_here += [f"{relative(plan)}: shard {shard['shard']} selects no case" for shard in shards
+                       if shard["shard"] not in selected]  # fmt: skip
+        for problem in found_here:
+            by_product.setdefault(problem, []).append(product)
+    # A problem of every product's selection is reported once; one of a single product names it.
+    for problem, names in by_product.items():
+        problems.append(problem if len(names) == len(known) else f"{', '.join(names)} selection: {problem}")
+    text = workflow.read_text()
+    if re.search(r"^\s*- shard: ", text, re.MULTILINE):
+        problems.append(f"{relative(workflow)}: a static shard matrix restates {relative(plan)}; derive it from the plan job")
+    for what, expected in DERIVED.items():
+        if expected not in text:
+            problems.append(f"{relative(workflow)}: the {what} does not derive from the plan job ({expected})")
+    if f"--plan {relative(plan) if plan.is_relative_to(ROOT) else plan.name}" not in text:
+        problems.append(f"{relative(workflow)}: the plan job does not select from --plan {relative(plan)}")
     return problems
 
 
@@ -448,6 +543,8 @@ def preflight_problems(workflow=ROOT / ".github/workflows/robot-election.yml"):
     sys.path.insert(0, str(ROOT))
     from scripts.e2e import preflight
 
+    if not workflow.is_file():
+        return [f"{relative(workflow)}: no such workflow"]
     text = workflow.read_text()
     problems = [f"{relative(workflow)} does not run {command}" for command in
                 ("python3 -m scripts.e2e.preflight", "unittest discover -s scripts/e2e/robot/planning")
@@ -474,7 +571,8 @@ def main(arguments=None):
     if options.temp_sites:
         print("\n".join(sites))
     lanes, layers = lane_problems()
-    problems = stray_workspaces() + lanes + layers + bash_problems() + library_problems() + temp_problems
+    problems = product_problems() + stray_workspaces() + lanes + layers + bash_problems() + library_problems()
+    problems += temp_problems
     problems += preflight_problems() + shard_problems() + runtime_problems()
     problems += rustfmt_problems(options.require_rustfmt)
     for problem in problems:

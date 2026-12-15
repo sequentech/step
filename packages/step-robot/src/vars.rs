@@ -262,6 +262,25 @@ impl Variables {
                 (Err(_), None) => Err(format!("Environment variable '%{{{name}}}' not found.")),
             };
         }
+        // Inline Python evaluation: ${{expression}}.
+        if let Some(expression) = found
+            .name
+            .strip_prefix('{')
+            .and_then(|rest| rest.strip_suffix('}'))
+        {
+            let decorated = match found.kind {
+                Kind::List => format!("@{{{}}}", found.name),
+                Kind::Dict => format!("&{{{}}}", found.name),
+                _ => format!("${{{}}}", found.name),
+            };
+            let mut value = crate::expr::evaluate(expression, self)
+                .map_err(|error| format!("Resolving variable '{decorated}' failed: {error}"))?;
+            for item in &found.items {
+                let key = self.replace_scalar(item)?;
+                value = item_of(&value, &key, &decorated)?;
+            }
+            return Ok(value);
+        }
         // A name may itself contain variables, e.g. ${greeting ${name}}.
         let name = if found.name.contains('{') {
             self.replace_string(&found.name)?
@@ -499,6 +518,29 @@ mod tests {
             Value::Int(42)
         ));
         assert!(variables.replace_string("${missing}").is_err());
+    }
+
+    #[test]
+    fn evaluates_inline_python_expressions() {
+        // publication_stack.robot: "alias": "${{'a' * 121}}".
+        let variables = variables();
+        assert_eq!(
+            variables
+                .replace_string(r#"{"alias": "${{'a' * 3}}"}"#)
+                .expect("ok"),
+            r#"{"alias": "aaa"}"#
+        );
+        assert!(matches!(
+            variables
+                .replace_scalar("${{len('d' * 1001)}}")
+                .expect("ok"),
+            Value::Int(1001)
+        ));
+        assert_eq!(
+            variables.replace_string("${{$name * 2}}").expect("ok"),
+            "AliceAlice"
+        );
+        assert!(variables.replace_string("${{1 + 1}}").is_err());
     }
 
     #[test]

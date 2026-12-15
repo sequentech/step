@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""One synthetic voter in a real browser on the release voting portal.
+"""One synthetic voter in a real browser on the voting portal.
 
 Each case gets a fresh browser context and the first synthetic voter of the
 case's own election event (see BatteryElection). The challenged ballot is
-downloaded into a private temporary directory and opened with the release
+downloaded into a private temporary directory and opened with the product's
 sequent-core tool outside the portal session; only its meaning and the
 verification verdict are logged. The cast ballot is never opened. Nothing
 logged or captured contains a password, a token or a cookie.
@@ -21,6 +21,7 @@ from robot.api import logger
 from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
+from scripts.e2e.robot.battery.common.product import product
 from scripts.e2e.robot.battery.portal import audit_tool
 from scripts.e2e.robot.battery.portal import browser_session as session
 from scripts.e2e.robot.battery.portal import observations as seen
@@ -28,7 +29,8 @@ from scripts.e2e.robot.battery.portal import observations as seen
 UNDER_VOTE = "errors.implicit.underVote"
 CREDENTIAL_POLICY = "credential-input-policy"
 
-# Selectors, each from the release source; README.md lists file and line.
+# Selectors, each from the OVCS source; README.md lists file and line. A selector the products
+# render differently is in BY_PRODUCT.
 LOGIN_BUTTON = "#kc-login"
 CLICK_TO_VOTE = ".election-item .click-to-vote-button"
 # The ballot list's error or notice in place of the description (ElectionSelectionScreen.tsx:655).
@@ -58,15 +60,29 @@ UNFILLED_OK = f"{UNFILLED_DIALOG} .ok-button"
 UNFILLED_ITEM = ".unfilled-contests-dialog .unfilled-contest"
 CONFIRM_DIALOG = ".confirm-cast-ballot-dialog"
 CONFIRM_OK = f"{CONFIRM_DIALOG} .ok-button"
-# The unfilled-positions dialog is a SlateDialog (voting-portal/src/components/SlateDialog/
-# SlateDialog.tsx:151, paper "slate-dialog-paper"); the cast confirmation is the ui-essentials
-# Dialog (ui-essentials/src/components/Dialog/Dialog.tsx:183, paper "dialog-paper").
-DIALOG_PAPER = {
-    "unfilled": f"{UNFILLED_DIALOG} .slate-dialog-paper",
-    "confirm": f"{CONFIRM_DIALOG} .dialog-paper",
+# On OVCS both dialogs at cast are the ui-essentials Dialog (paper "dialog-paper",
+# ui-essentials/src/components/Dialog/Dialog.tsx:183): the unfilled-positions dialog styles it
+# (voting-portal/src/components/UnfilledContestsDialog/UnfilledContestsDialog.tsx:13, :54) and
+# the cast confirmation uses it directly (voting-portal/src/routes/ReviewScreen.tsx:599-600).
+# Release 10.1's unfilled-positions dialog is a SlateDialog instead (voting-portal/src/components/
+# UnfilledContestsDialog/UnfilledContestsDialog.tsx:53, SlateDialog.tsx:151, paper "slate-dialog-paper").
+BY_PRODUCT = {
+    "ovcs": {"unfilled": f"{UNFILLED_DIALOG} .dialog-paper"},
+    "release-10.1": {"unfilled": f"{UNFILLED_DIALOG} .slate-dialog-paper"},
 }
+CONFIRM_PAPER = f"{CONFIRM_DIALOG} .dialog-paper"
+# The dialogs at cast whose paper a step captures or accepts.
+DIALOGS_AT_CAST = ("unfilled", "confirm")
 RECEIPT_ID = ".confirmation-screen .ballot-id-value-desktop"
+CONTEST_INSTRUCTION = ".voting-screen .contest .contest-description"
 CONFIRMATION_SCREEN = ".confirmation-screen"
+
+
+def dialog_paper(kind):
+    """The paper selector of the dialog `kind` ("unfilled" or "confirm") on the product under test."""
+    if kind == "confirm":
+        return CONFIRM_PAPER
+    return BY_PRODUCT[product()][kind]
 
 
 @library(scope="TEST")
@@ -137,7 +153,7 @@ class PortalVoter:
         """Only the dialog the cast step asserted, not the review of the ballot behind it."""
         if self.open_dialog is None:
             raise AssertionError("No dialog is open to capture")
-        paper = self.page.locator(DIALOG_PAPER[self.open_dialog])
+        paper = self.page.locator(dialog_paper(self.open_dialog))
         session.screenshot(self.page, f"browser/{name}", element=paper)
 
     @keyword("a screenshot of the ballot ID help named ${name} is saved")
@@ -150,10 +166,10 @@ class PortalVoter:
 
     @keyword("the event realm asks voters for a plain password")
     def plain_password(self):
-        """The release login theme renders a plain password field unless the realm's
+        """The login theme renders a plain password field unless the realm's
         `credential-input-policy` is `structured` or `pattern` (sequent.voting-portal
-        login.ftl:10). The release fixture asks for a ddd-ddd PIN; the synthetic census
-        passwords are not PINs, so browser cases author the release default instead."""
+        login.ftl:10). The fixture asks for a ddd-ddd PIN; the synthetic census
+        passwords are not PINs, so browser cases author the theme's default instead."""
         election = self.election
         realm = election.document["keycloak_event_realm"]
         realm.setdefault("attributes", {})[CREDENTIAL_POLICY] = "standard"
@@ -182,7 +198,7 @@ class PortalVoter:
         logger.info("Voter 1 signed in through the event realm's login form.")
 
     def _fetch_warning(self):
-        """The ballot list's data-fetch warning as the release renders it in the voter's
+        """The ballot list's data-fetch warning as the portal renders it in the voter's
         language: the warning Alert (ElectionSelectionScreen.tsx:655) holding the text of
         `electionSelectionScreen.errors.unableToFetchData` (translations/<lang>.ts). None when
         that text cannot be read, so the case keeps the bounded wait."""
@@ -229,6 +245,15 @@ class PortalVoter:
         except AssertionError as refused:
             detail += f"; no screenshot ({refused})"
         return detail
+
+    @keyword('the election card should show the planned close "${local_time}"')
+    def planned_close(self, local_time):
+        card = self.page.locator(".election-list-item")
+        card.wait_for(timeout=session.TRANSITION_MS)
+        shown = " ".join(card.inner_text().split())
+        if local_time not in shown:
+            times = re.findall(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", shown)
+            raise AssertionError(f"Expected planned close {local_time}, election card shows {times}")
 
     @keyword("the voter opens the ballot")
     def open_ballot(self):
@@ -288,6 +313,26 @@ class PortalVoter:
             raise AssertionError(f"Candidates listed as {actual}, expected {list(expected)}")
         logger.info("The voting screen listed " + ", ".join(actual) + ".")
 
+    @keyword('the contest instruction should read "${text}"')
+    def check_instruction(self, text):
+        """The council contest's description on the voting screen (ui-essentials
+        ballot/Question.tsx:410-418; release 10.1 voting-portal components/Question/Question.tsx:461),
+        which carries the instruction for its limit (instructions.py)."""
+        actual = [" ".join(t.split()) for t in self.page.locator(CONTEST_INSTRUCTION).all_inner_texts()]
+        if actual != [text]:
+            raise AssertionError(f"The contest instruction reads {actual}, expected {[text]}")
+        logger.info(f"The contest instruction reads {text!r}.")
+
+    @keyword('the contest legend should read "${text}"')
+    def check_legend(self, text):
+        """The visually hidden legend that names the contest and its limits for assistive
+        technology, from min_votes and max_votes (ui-essentials ballot/Question.tsx:342-355,
+        :473-477; release 10.1 voting-portal components/Question/Question.tsx:345-358, :522-526)."""
+        actual = [" ".join((t or "").split()) for t in
+                  self.page.locator(".voting-screen .contest .candidates-legend").all_text_contents()]
+        if actual != [text]:
+            raise AssertionError(f"The contest legend reads {actual}, expected {[text]}")
+
     @keyword("the voter selects only ${names} and continues to review")
     def select_and_continue(self, names):
         wanted = {name.strip() for name in names.split(",") if name.strip()}
@@ -304,6 +349,9 @@ class PortalVoter:
                     item.locator(CANDIDATE_TITLE).click()
                 if box.is_checked() != select:
                     raise AssertionError(f"Could not set the selection of {name}")
+        shown = [items.nth(i).locator(CANDIDATE_TITLE).inner_text().strip() for i in range(items.count())]
+        marked = [shown[i] for i in range(items.count()) if items.nth(i).locator(CANDIDATE_INPUT).is_checked()]
+        seen.require_marked(shown, marked, wanted)
         session.click(self.page, NEXT_BUTTON, "Next on the voting page")
         self.next_dialog = self._first_visible({"warning": NEXT_WARNING, "none": REVIEW_CAST})
         logger.info(f"After Next the voter met: {self.next_dialog}.")
@@ -316,6 +364,9 @@ class PortalVoter:
     @keyword("the review should show only ${names}")
     def check_review(self, names):
         expected = sorted(name.strip() for name in names.split(","))
+        # The ballot ID and the cast wait for the voter's credential and the ballot box's receipt
+        # where the event asks for them (ReviewScreen.tsx:839-857, :592): cast enabled means ready.
+        session.first_visible(self.page, {"ready": f"{REVIEW_CAST}:enabled"})
         actual = sorted(t.strip() for t in self.page.locator(REVIEW_CANDIDATE_TITLE).all_inner_texts())
         if actual != expected:
             raise AssertionError(f"The review shows {actual}, expected {expected}")
@@ -379,13 +430,23 @@ class PortalVoter:
             raise AssertionError(f"Expected one published ballot style for the election, found {len(styles)}")
         return styles[0]
 
+    def _received(self):
+        """The ballot box's signed receipt the audit screen adds to the download when receipts are
+        signed by the ballot box (voting-portal routes/AuditScreen.tsx:180-190), or None."""
+        return (self.challenged or {}).get("received_ballot")
+
     def _verify(self, ballot):
+        """Verify the auditable ballot itself, without the receipt the download wraps around it.
+        The ID the tool recomputes is the ballot hash: with signed receipts the review shows the
+        ballot box's short ID instead, so the hash the receipt names is expected."""
+        received = self._received()
+        auditable = {key: value for key, value in ballot.items() if key != "received_ballot"}
         return audit_tool.run(
             "verify",
             {
-                "auditable_ballot": ballot,
+                "auditable_ballot": auditable,
                 "ballot_style": self._challenged_style(),
-                "expected_ballot_id": self.challenged_id,
+                "expected_ballot_id": received["ballot_hash"] if received else self.challenged_id,
             },
             self.private,
         )
@@ -436,12 +497,25 @@ class PortalVoter:
 
     @keyword("its ballot ID should be the one the review screen displayed")
     def check_ballot_id(self):
+        """Without signed receipts the review shows the ballot hash, which the tool recomputes.
+        With them it shows the ballot box's ID, which the box signed for that same hash: the
+        download's receipt must name both the review's ID and the recomputed hash."""
+        received = self._received()
         if not (self.audit["ballot_id_matches_file"] and self.audit["ballot_id_matches_expected"]):
             raise AssertionError(
                 f"Recomputed ID {self.audit['ballot_id']}, file {self.audit['ballot_id_in_file']}, "
                 f"review {self.challenged_id}"
             )
-        logger.info(f"The recomputed ballot ID equals the review's {self.challenged_id}.")
+        if received is None:
+            logger.info(f"The recomputed ballot ID equals the review's {self.challenged_id}.")
+            return
+        if received.get("ballot_id") != self.challenged_id:
+            raise AssertionError(
+                f"The ballot box's receipt names {received.get('ballot_id')}, the review showed {self.challenged_id}"
+            )
+        logger.info(
+            f"The review's ballot-box ID {self.challenged_id} is the receipt's, for the recomputed hash."
+        )
 
     @keyword("a copy with an altered opening should fail verification")
     def check_altered(self):
@@ -454,14 +528,12 @@ class PortalVoter:
             raise AssertionError("The negative control verified")
 
     def _stored_votes(self):
-        return self.election.admin.query(
-            """query ($event: uuid!) {
-              rows: sequent_backend_cast_vote(where: {election_event_id: {_eq: $event}}) {
-                ballot_id status election_id
-              }
-            }""",
-            {"event": self.election.event},
-        )["rows"]
+        """The event's accepted ballots as [{ballot_id, status, election_id}]. OVCS dropped
+        `sequent_backend_cast_vote` (hasura/migrations/backend-db/1791308916074_drop_table_
+        sequent_backend_cast_vote); the ballot box keeps them (`ballot_box_ballot`, harvest
+        routes/ballot_privacy.rs), read through the shared BatteryElection library. Release 10.1:
+        the same library reads the administrator's accepted sequent_backend_cast_vote rows."""
+        return self.election.stored_ballots()
 
     @keyword("no ballot should be stored for the voter")
     def check_nothing_stored(self):
@@ -493,7 +565,7 @@ class PortalVoter:
                     )
                 )
         self.cast_seen = seen.cast_dialog(kind, entries)
-        self.open_dialog = kind if kind in DIALOG_PAPER else None
+        self.open_dialog = kind if kind in DIALOGS_AT_CAST else None
         logger.info(f"After Cast the voter met: {self.cast_seen}.")
 
     @keyword("the dialog at cast should be ${expected}")
@@ -505,7 +577,7 @@ class PortalVoter:
     def accept(self):
         if self.open_dialog is None:
             raise AssertionError("No dialog is open to accept")
-        paper = session.the_one(self.page.locator(DIALOG_PAPER[self.open_dialog]), "The open dialog")
+        paper = session.the_one(self.page.locator(dialog_paper(self.open_dialog)), "The open dialog")
         paper.locator(".ok-button").click()
         # MUI keeps the closing dialog visible while it fades out.
         paper.wait_for(state="hidden")
@@ -530,11 +602,40 @@ class PortalVoter:
 
     @keyword("exactly one ballot should be stored: the fresh one on the receipt")
     def check_one_stored(self):
+        """One valid ballot in the case's election. Its ID is compared with the receipt only when
+        the row carries the ballot box's own ID (`ballot_id_source` "box"); a row that only
+        repeats the receipt's ID proves nothing about it, so the case fails rather than compare it."""
         rows = self._stored_votes()
-        stored = [(row["ballot_id"], row["status"], row["election_id"]) for row in rows]
-        expected = [(self.receipt_id, "valid", self.election.election)]
-        if stored != expected:
-            raise AssertionError(f"Stored ballots {stored}, expected {expected}")
+        stored = [(row["status"], row["election_id"]) for row in rows]
+        if stored != [("valid", self.election.election)]:
+            raise AssertionError(f"Stored ballots {stored}, expected one valid ballot in the case's election")
+        (row,) = rows
+        if row.get("ballot_id_source") != "box":
+            raise AssertionError(
+                f"The stored ballot carries a {row.get('ballot_id_source')!r} ID, not the ballot box's; "
+                "the receipt cannot be checked against it"
+            )
+        if row["ballot_id"] != self.receipt_id:
+            raise AssertionError(f"Stored ballot {row['ballot_id']}, the receipt shows {self.receipt_id}")
         if self.receipt_id == self.challenged_id:
             raise AssertionError("The receipt shows the challenged ballot's ID, not a fresh one")
         logger.info("One valid ballot is stored with the receipt's ID; the challenged ID is not stored.")
+
+    @keyword("exactly one valid ballot should be stored in the election")
+    def check_one_stored_hidden(self):
+        """Under signed receipts the ballot box withholds the stored ballot's ID from the reads
+        the harness has (`ballot_id_source` "hidden"), so this checks the voter, the election and
+        the status; the receipt on screen is checked by its own step, not against the box."""
+        rows = self._stored_votes()
+        stored = [(row["status"], row["election_id"], row.get("voter")) for row in rows]
+        expected = [("valid", self.election.election, 1)]
+        if stored != expected:
+            raise AssertionError(f"Stored ballots {stored}, expected {expected}")
+        logger.info(f"One valid ballot of voter 1 is stored (ballot ID source: {rows[0].get('ballot_id_source')}).")
+
+    @keyword("the receipt should show the ballot box's short ID")
+    def check_receipt_short(self):
+        if seen.ballot_id_kind(self.receipt_id or "") != "ballot box":
+            raise AssertionError(f"The receipt shows {self.receipt_id}, not a ballot-box ID")
+        if self.receipt_id == self.challenged_id:
+            raise AssertionError("The receipt shows the challenged ballot's ID, not a fresh one")

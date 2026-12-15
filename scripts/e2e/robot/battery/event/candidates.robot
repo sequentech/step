@@ -14,7 +14,7 @@ Test Tags        lane-stack    contract    layer:import-persistence-publication-
 
 *** Test Cases ***
 The published ballot lists each candidate in its imported contest
-    [Tags]    scope:candidate
+    [Tags]    scope:candidate    -contract    -layer:import-persistence-publication-contract    layer:service-behaviour
     Then in event A candidate Alice should belong to contest "Council seats"
     And in event A candidate Bob should belong to contest "Council seats"
 
@@ -164,8 +164,8 @@ The published ballot carries no candidate subtype when none is imported
 
 The published ballot keeps the candidate's links
     [Tags]    scope:candidate.presentation    scope:candidate.presentation.urls
-    Then in event A the stored candidate Alice setting "presentation.urls" should be [{"url": "https://example.invalid/robot/alice.png", "kind": "image", "title": "Alice portrait", "is_image": true}]
-    And in event A the published ballot style setting "contests.0.candidates[Alice].presentation.urls" should be [{"url": "https://example.invalid/robot/alice.png", "kind": "image", "title": "Alice portrait", "is_image": true}]
+    Then in event A the stored candidate Alice setting "presentation.urls" should be [{"url": "https://example.invalid/robot/robot-image-alice/alice.png", "kind": "image", "title": "Alice portrait", "is_image": true}]
+    And in event A the published ballot style setting "contests.0.candidates[Alice].presentation.urls" should be [{"url": "https://example.invalid/robot/robot-image-alice/alice.png", "kind": "image", "title": "Alice portrait", "is_image": true}]
 
 The published ballot carries no candidate links when none are imported
     [Tags]    scope:candidate.presentation

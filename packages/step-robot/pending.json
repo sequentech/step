@@ -271,7 +271,7 @@
     "args": [
      "**base"
     ],
-    "doc": "Publishes twice, changing only `setting`, and compares the OVCS packed plaintexts."
+    "doc": "Publishes twice, changing only `setting`, and compares the packed plaintexts."
    },
    {
     "name": "the ballot should be",
@@ -430,7 +430,7 @@
    {
     "name": "Next should lead to ${expected}",
     "args": [],
-    "doc": ""
+    "doc": "`expected` quotes the OVCS dialog title; another product's own wording is compared (P8)."
    },
    {
     "name": "the ballot ID shown on the review is noted",
@@ -440,7 +440,7 @@
    {
     "name": "the ballot stored for \"${title}\" should be the receipt's, cast through the ${channel} channel",
     "args": [],
-    "doc": "One ballot stored for the election, with the receipt's ID when the stored row carries the ballot box's own ID; and its one voter counted on `channel` and on no other. OVCS keeps the channel with the accepted ballot (`ballot_box_ballot.voting_channel`, electoral-log adapters/ballot_box.rs:139-148), read through BatteryElection's per-channel voter count of the election."
+    "doc": "One ballot stored for the election, with the receipt's ID when the stored row carries the ballot box's own ID; and its one voter counted on `channel` and on no other. OVCS keeps the channel with the accepted ballot (`ballot_box_ballot.voting_channel`, electoral-log adapters/ballot_box.rs:139-148), read through BatteryElection's per-channel voter count of the election. Release 10.1 keeps it in the cast vote's annotations (windmill postgres/cast_vote.rs:138-147), which that same count reads there."
    },
    {
     "name": "the candidates should have no checkboxes",
@@ -493,7 +493,7 @@
     "args": [
      "**expected"
     ],
-    "doc": "Exactly one note: `severity`, `message` and optionally `key` (the OVCS message key)."
+    "doc": "Exactly one note: `severity`, `message` and optionally `key` (the message key). The message quotes the OVCS text; another product's own wording is compared (P8)."
    },
    {
     "name": "the review should note nothing",
@@ -503,7 +503,7 @@
    {
     "name": "the review should show the empty choice as \"${label}\"",
     "args": [],
-    "doc": "The OVCS review labels an empty contest with BlankAnswer (ui-essentials BlankAnswer.tsx:33): \"Blank ballot\" for a wholly blank ballot (Question.tsx:489-491), otherwise the default \"Blank Vote\" (Question.tsx:509-515)."
+    "doc": "The review labels an empty contest with BlankAnswer (ui-essentials BlankAnswer.tsx:33): \"Blank ballot\" for a wholly blank ballot (Question.tsx:489-491), otherwise the default \"Blank Vote\" (Question.tsx:509-515)."
    },
    {
     "name": "the shared ${name} event is prepared for \"${title}\"",
@@ -703,7 +703,7 @@
    {
     "name": "the election \"${title}\" should be listed as ${state} with ${buttons} vote button",
     "args": [],
-    "doc": "Check both the status label and the vote button on this election card."
+    "doc": "Check both the status label and the vote button on this election card. OVCS reads Open, Paused, Closed or Not started (ui-essentials SelectElection.tsx:382-392); release 10.1 only Open or Closed (SelectElection.tsx:367-368)."
    },
    {
     "name": "the election \"${title}\" should show the status ${state}",
@@ -725,7 +725,7 @@
    {
     "name": "the review should list the contests in the order the voting pages showed them",
     "args": [],
-    "doc": "OVCS draws a random contest order once per ballot and browser session and the review repeats it (voting-portal services/ContestsOrder.ts:38-53, :66-71)."
+    "doc": "OVCS draws a random contest order once per ballot and browser session and the review repeats it (voting-portal services/ContestsOrder.ts:38-53, :66-71). Release 10.1's review does not repeat the random order (P8), so only OVCS cases use this step."
    },
    {
     "name": "the slate cards should be",
@@ -809,12 +809,12 @@
    {
     "name": "the voter signs in through the kiosk entry",
     "args": [],
-    "doc": "The OVCS portal signs in with the `voting-portal-kiosk` client when the login address carries `kiosk` (voting-portal AuthContextProvider.tsx:173-215); with KIOSK_VOTING_PORTAL_URL and KIOSK_KEYCLOAK_URL empty it stays on the same portal and Keycloak (global-settings.json:8-9, utils/kioskUrls.ts:5-30)."
+    "doc": "The portal signs in with the `voting-portal-kiosk` client when the login address carries `kiosk` (voting-portal AuthContextProvider.tsx:173-215); with KIOSK_VOTING_PORTAL_URL and KIOSK_KEYCLOAK_URL empty it stays on the same portal and Keycloak (global-settings.json:8-9, utils/kioskUrls.ts:5-30)."
    },
    {
     "name": "the voter uses a phone-sized screen",
     "args": [],
-    "doc": "390 px is below the OVCS theme's `sm` breakpoint (ui-essentials theme.ts:134, 750 px), where SlateCandidateList offers its toggle."
+    "doc": "390 px is below the theme's `sm` breakpoint (ui-essentials theme.ts:134, 750 px), where SlateCandidateList offers its toggle."
    },
    {
     "name": "the voting page should show the contests ${titles}",
@@ -1060,6 +1060,11 @@
      "*expected"
     ],
     "doc": ""
+   },
+   {
+    "name": "the failed import task should give the cause \"${reason}\"",
+    "args": [],
+    "doc": "The cause of a refused import's failed task: serde's or the step's own reason."
    },
    {
     "name": "the fixture leaves out the ${owner} setting \"${path}\"",
@@ -1465,14 +1470,24 @@
     "doc": "`{Alice}` stands for Alice's candidate id and `{contest}` for the contest id."
    },
    {
+    "name": "the event does not seal its ballot boxes",
+    "args": [],
+    "doc": "OVCS seals the ballot boxes at close unless the event says do-not-seal (presentation.ballot_box_seal_policy). Release 10.1 has no ballot box seals, so the import file keeps no such setting."
+   },
+   {
     "name": "the failed import task should name the step \"${step}\"",
     "args": [],
-    "doc": "windmill logs `Error processing election event document: {error:#}` (tasks/import_election_event.rs:252-253). The step that failed follows `Error processing election event file: `, and its cause stays in the chain after it (services/import/import_election_event.rs:2994)."
+    "doc": "windmill logs `Error processing election event document: {error:#}` (tasks/import_election_event.rs:252-253). The step that failed follows `Error processing election event file: `. On OVCS its cause stays in the chain after it (services/import/import_election_event.rs:2994); release 10.1 wraps the step with `{err}` and drops the cause, so the line ends with the step (import_election_event.rs:2087). Both forms match."
+   },
+   {
+    "name": "the import check should refuse the slate configuration",
+    "args": [],
+    "doc": "harvest checks the bundle before the import task. OVCS answers with the shared sequent-core check's summary (election_config/problem.rs:495); release 10.1 with the slate check's own message (sequent-core slates/election.rs:44)."
    },
    {
     "name": "the published ballot style should encrypt with the key of the election's keys ceremony",
     "args": [],
-    "doc": "Publication reads the stored election's keys_ceremony_id, takes that ceremony's public key (windmill services/ballot_styles/ballot_style.rs:135-147) and the builder writes it with the ceremony id and is_demo false (sequent-core ballot_style.rs:155-168). Without a ceremony the builder falls back to a demo key."
+    "doc": "Publication reads the stored election's keys_ceremony_id, takes that ceremony's public key (windmill services/ballot_styles/ballot_style.rs:135-147) and the builder writes it with the ceremony id and is_demo false (sequent-core ballot_style.rs:155-168). Without a ceremony the builder falls back to a demo key. Release 10.1 publishes the same key (windmill ballot_style.rs:176-185) but its PublicKeyConfig has only public_key and is_demo (sequent-core ballot.rs:82-85), so no ceremony id is compared there."
    },
    {
     "name": "the published ballot style should have no \"${path}\" setting",
@@ -1559,6 +1574,21 @@
     "name": "a screenshot of the header logo named ${shot} is saved",
     "args": [],
     "doc": "Only the header logo, clear of the header's voter details, which are masked."
+   },
+   {
+    "name": "the application version should be ${state:shown|hidden} by the event's styles",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the browser tab icon should be \"${address}\"",
+    "args": [],
+    "doc": "The first icon link the portal wrote for the event (pageBranding.ts pageHeadLinks)."
+   },
+   {
+    "name": "the browser tab title should be \"${title}\"",
+    "args": [],
+    "doc": ""
    },
    {
     "name": "the header logo should be ${which:the platform logo|the blank logo}",
@@ -1689,7 +1719,7 @@
    {
     "name": "refreshing the public results index should report the website is ${status:enabled|disabled}",
     "args": [],
-    "doc": "Ask the results publication service to rebuild the event's public index."
+    "doc": "Ask the results publication service to rebuild the event's public index. The action takes the event id as a uuid on OVCS and as a String on release 10.1 (hasura/metadata/actions.graphql refreshResultsPublicationIndex)."
    },
    {
     "name": "restore the tenant settings",
@@ -2016,12 +2046,12 @@
    {
     "name": "the contest instruction should read \"${text}\"",
     "args": [],
-    "doc": "The council contest's description on the voting screen (ui-essentials ballot/Question.tsx:410-418), which carries the instruction for its limit."
+    "doc": "The council contest's description on the voting screen (ui-essentials ballot/Question.tsx:410-418; release 10.1 voting-portal components/Question/Question.tsx:461), which carries the instruction for its limit (instructions.py)."
    },
    {
     "name": "the contest legend should read \"${text}\"",
     "args": [],
-    "doc": "The visually hidden legend that names the contest and its limits for assistive technology, from min_votes and max_votes (ui-essentials ballot/Question.tsx:342-355, :473-477)."
+    "doc": "The visually hidden legend that names the contest and its limits for assistive technology, from min_votes and max_votes (ui-essentials ballot/Question.tsx:342-355, :473-477; release 10.1 voting-portal components/Question/Question.tsx:345-358, :522-526)."
    },
    {
     "name": "the dialog at cast should be ${expected}",
@@ -2041,7 +2071,7 @@
    {
     "name": "the event realm asks voters for a plain password",
     "args": [],
-    "doc": "The OVCS login theme renders a plain password field unless the realm's `credential-input-policy` is `structured` or `pattern` (sequent.voting-portal login.ftl:10). The fixture asks for a ddd-ddd PIN; the synthetic census passwords are not PINs, so browser cases author the theme's default instead."
+    "doc": "The login theme renders a plain password field unless the realm's `credential-input-policy` is `structured` or `pattern` (sequent.voting-portal login.ftl:10). The fixture asks for a ddd-ddd PIN; the synthetic census passwords are not PINs, so browser cases author the theme's default instead."
    },
    {
     "name": "the page should not show \"${text}\"",
@@ -2152,12 +2182,7 @@
     "doc": ""
    },
    {
-    "name": "the council contest should be ${expected} by the under-vote check",
-    "args": [],
-    "doc": ""
-   },
-   {
-    "name": "the release publishes the council contest with",
+    "name": "the council contest is published with",
     "args": [
      "max_votes",
      "unfilled",
@@ -2166,6 +2191,11 @@
      "order"
     ],
     "doc": "Author the five settings on the fixture and build the ballot style from it."
+   },
+   {
+    "name": "the council contest should be ${expected} by the under-vote check",
+    "args": [],
+    "doc": ""
    },
    {
     "name": "the voter selects only ${names}",
@@ -2257,7 +2287,7 @@
    {
     "name": "every trustee of the key ceremony derived the joint public key",
     "args": [],
-    "doc": "The ceremony's trustees (trustee_ids) are the ones whose status reached KEY_GENERATED or later (packages/sequent-core/src/types/ceremonies.rs:50-62), and the ceremony holds a joint public key."
+    "doc": "The ceremony's trustees (trustee_ids) are the ones whose status reached KEY_GENERATED or later (packages/sequent-core/src/types/ceremonies.rs:50-62), and the ceremony holds a joint public key: OVCS records its hash (`public_key_hash`); release 10.1, whose trustees are only WAITING before KEY_GENERATED, records the key itself (`public_key`)."
    },
    {
     "name": "every voter casts their preference",
@@ -2429,7 +2459,7 @@
    {
     "name": "the ballot style published for ${area} encrypts to the started key ceremony",
     "args": [],
-    "doc": "Publication encrypts to the key of the ceremony bound to the election (packages/sequent-core/src/ballot_style.rs:155-168; packages/windmill/src/services/ ballot_styles/ballot_style.rs:135-136)."
+    "doc": "Publication encrypts to the key of the ceremony bound to the election (packages/sequent-core/src/ballot_style.rs:155-168; packages/windmill/src/services/ ballot_styles/ballot_style.rs:135-136). The OVCS style names the ceremony; the release 10.1 PublicKeyConfig has no ceremony id, and publication copies the joint public key from the status of the election's ceremony (windmill ballot_styles/ballot_style.rs:176-185), so there the style's key must be that ceremony's key."
    },
    {
     "name": "the ballot style published for ${area} has \"${path}\" ${value}",
@@ -2474,6 +2504,11 @@
     "name": "the event has ${count} stored key ceremonies",
     "args": [],
     "doc": ""
+   },
+   {
+    "name": "the failed import task should give the cause \"${reason}\"",
+    "args": [],
+    "doc": "The cause of a refused import's failed task: serde's or the step's own reason."
    },
    {
     "name": "the fixture leaves out the ${owner} setting \"${path}\"",
@@ -2762,7 +2797,7 @@
    {
     "name": "the event should store ${count:\\d+} ballots, each cast through the ${channel} channel",
     "args": [],
-    "doc": "OVCS stores the token's channel with each accepted ballot in the ballot box (`ballot_box_ballot.voting_channel`, electoral-log adapters/ballot_box.rs:139-148, filled by windmill insert_cast_vote.rs:1210-1222). Read through BatteryElection's voters per channel (getElectionStats: distinct voters by the channel of their latest ballot); each telephone voter casts once here, so it counts ballots. The tally then checks each call's choice."
+    "doc": "The product stores the token's channel with each accepted ballot: OVCS in the ballot box (`ballot_box_ballot.voting_channel`, electoral-log adapters/ballot_box.rs:139-148, filled by windmill insert_cast_vote.rs:1210-1222), release 10.1 in the cast vote's annotations (windmill postgres/cast_vote.rs:138-147). Read through BatteryElection's voters per channel (OVCS getElectionStats, release 10.1 the administrator's cast votes: distinct voters by the channel of their latest ballot); each telephone voter casts once here, so it counts ballots. The tally then checks each call's choice."
    },
    {
     "name": "the ivr-service client should read the election event",

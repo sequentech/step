@@ -8,7 +8,21 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
   "case": "PC-03 At most one, confirm unfilled, no confirmation, audit in help, alphabetical: cast with no dialog",
-  "rationale": "With at most one seat and Alice chosen, the release portal casts with no unfilled positions dialog."
+  "rationale": "With at most one seat and Alice chosen, the OVCS portal casts with no unfilled positions dialog. The voting screen's contest legend reads \"Select up to 1 option\" and the instruction \"Vote for no more than 1\".",
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest",
+  "field": "max_votes",
+  "value": "1",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+  "case": "PC-03 At most one, confirm unfilled, no confirmation, audit in help, alphabetical: cast with no dialog",
+  "rationale": "With at most one seat and Alice chosen, the portal casts with no unfilled positions dialog. The voting screen's contest legend reads \"Select up to 1 option\" and the instruction \"Vote for no more than 1\".",
+  "product": "release-10.1"
  },
  {
   "scope": "contest",
@@ -19,7 +33,21 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
   "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
-  "rationale": "With at most two seats and Alice alone, the release portal's unfilled positions dialog lists Council seats 1 of 2."
+  "rationale": "With at most two seats and Alice alone, the OVCS portal's unfilled positions dialog lists Council seats 1 of 2. The voting screen's contest legend reads \"Select up to 2 options\" and the instruction \"Vote for no more than 2\".",
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest",
+  "field": "max_votes",
+  "value": "2",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+  "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
+  "rationale": "With at most two seats and Alice alone, the portal's unfilled positions dialog lists Council seats 1 of 2. The voting screen's contest legend reads \"Select up to 2 options\" and the instruction \"Vote for no more than 2\".",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -30,7 +58,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
   "case": "PC-06 At most two, unfilled allowed, confirmation on, audit beside cast, alphabetical: the cast confirmation",
-  "rationale": "At two seats with Alice alone, the release portal shows no unfilled positions dialog and the challenged ballot carries no under-vote alert."
+  "rationale": "At two seats with Alice alone, the OVCS portal shows no unfilled positions dialog and the challenged ballot carries no under-vote alert."
  },
  {
   "scope": "contest.presentation",
@@ -41,7 +69,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
   "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
-  "rationale": "The release portal shows the unfilled positions dialog at cast and the challenged ballot decodes with the under-vote alert."
+  "rationale": "The OVCS portal shows the unfilled positions dialog at cast and the challenged ballot decodes with the under-vote alert."
  },
  {
   "scope": "election.presentation",
@@ -52,7 +80,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
   "case": "PC-03 At most one, confirm unfilled, no confirmation, audit in help, alphabetical: cast with no dialog",
-  "rationale": "The release portal casts straight from the review with no confirmation dialog."
+  "rationale": "The OVCS portal casts straight from the review with no confirmation dialog."
  },
  {
   "scope": "election.presentation",
@@ -63,7 +91,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/matched-companions.robot",
   "case": "PC-04c Like PC-03 but the election asks for confirmation: the cast confirmation appears",
-  "rationale": "Changing only this setting from PC-03, the release portal shows the cast confirmation dialog before casting."
+  "rationale": "Changing only this setting from PC-03, the OVCS portal shows the cast confirmation dialog before casting."
  },
  {
   "scope": "election.presentation",
@@ -74,7 +102,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/matched-companions.robot",
   "case": "PC-08b Like PC-08 but the audit button beside the cast button: only its place changes",
-  "rationale": "The release review screen shows the audit button in its action row beside the cast button."
+  "rationale": "The OVCS review screen shows the audit button in its action row beside the cast button."
  },
  {
   "scope": "election.presentation",
@@ -85,7 +113,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
   "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
-  "rationale": "The release review screen shows the audit button only inside the ballot ID help dialog."
+  "rationale": "The OVCS review screen shows the audit button only inside the ballot ID help dialog."
  },
  {
   "scope": "contest.presentation",
@@ -96,7 +124,21 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
   "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
-  "rationale": "The release voting screen lists Alice, Bob, Carol."
+  "rationale": "The OVCS voting screen lists Alice, Bob, Carol.",
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "candidates_order",
+  "value": "alphabetical",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+  "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
+  "rationale": "The voting screen lists Alice, Bob, Carol.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -107,7 +149,21 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/matched-companions.robot",
   "case": "PC-08a Like PC-08 but candidates in the custom order: only the listed order changes",
-  "rationale": "The release voting screen lists Carol, Alice, Bob, the candidates' sort order."
+  "rationale": "The OVCS voting screen lists Carol, Alice, Bob, the candidates' sort order.",
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "candidates_order",
+  "value": "custom",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/matched-companions.robot",
+  "case": "PC-08a Like PC-08 but candidates in the custom order: only the listed order changes",
+  "rationale": "The voting screen lists Carol, Alice, Bob, the candidates' sort order.",
+  "product": "release-10.1"
  },
  {
   "scope": "candidate.presentation",
@@ -118,7 +174,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/matched-companions.robot",
   "case": "PC-08a Like PC-08 but candidates in the custom order: only the listed order changes",
-  "rationale": "Under the custom order the release voting screen lists the candidates by sort order 0, 1, 2: Carol, Alice, Bob."
+  "rationale": "Under the custom order the OVCS voting screen lists the candidates by sort order 0, 1, 2: Carol, Alice, Bob."
  },
  {
   "scope": "candidate.presentation",
@@ -129,7 +185,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/matched-companions.robot",
   "case": "PC-08a Like PC-08 but candidates in the custom order: only the listed order changes",
-  "rationale": "Under the custom order the release voting screen lists the candidates by sort order 0, 1, 2: Carol, Alice, Bob."
+  "rationale": "Under the custom order the OVCS voting screen lists the candidates by sort order 0, 1, 2: Carol, Alice, Bob."
  },
  {
   "scope": "candidate.presentation",
@@ -140,7 +196,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/matched-companions.robot",
   "case": "PC-08a Like PC-08 but candidates in the custom order: only the listed order changes",
-  "rationale": "Under the custom order the release voting screen lists the candidates by sort order 0, 1, 2: Carol, Alice, Bob."
+  "rationale": "Under the custom order the OVCS voting screen lists the candidates by sort order 0, 1, 2: Carol, Alice, Bob."
  },
  {
   "scope": "contest",
@@ -151,7 +207,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
   "case": "R25 At most 2, confirm unfilled, no confirmation, audit beside cast, alphabetical: Alice alone is flagged as under-voted",
-  "rationale": "The release under-vote check flags Alice alone at two seats under warn-and-confirm-in-review."
+  "rationale": "The OVCS under-vote check flags Alice alone at two seats under warn-and-confirm-in-review."
  },
  {
   "scope": "contest",
@@ -162,7 +218,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
   "case": "R09 At most 1, confirm unfilled, no confirmation, audit beside cast, alphabetical: Alice alone is not flagged",
-  "rationale": "The release under-vote check does not flag Alice alone at one seat under warn-and-confirm-in-review."
+  "rationale": "The OVCS under-vote check does not flag Alice alone at one seat under warn-and-confirm-in-review."
  },
  {
   "scope": "contest.presentation",
@@ -173,7 +229,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
   "case": "R17 At most 2, unfilled allowed, no confirmation, audit beside cast, alphabetical: Alice alone is not flagged",
-  "rationale": "The release under-vote check does not flag Alice alone at two seats when unfilled positions are allowed."
+  "rationale": "The OVCS under-vote check does not flag Alice alone at two seats when unfilled positions are allowed."
  },
  {
   "scope": "contest.presentation",
@@ -184,7 +240,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
   "case": "R25 At most 2, confirm unfilled, no confirmation, audit beside cast, alphabetical: Alice alone is flagged as under-voted",
-  "rationale": "The release under-vote check flags Alice alone at two seats, and the voting screen still lets her continue."
+  "rationale": "The OVCS under-vote check flags Alice alone at two seats, and the voting screen still lets her continue."
  },
  {
   "scope": "election.presentation",
@@ -195,7 +251,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
   "case": "R01 At most 1, unfilled allowed, no confirmation, audit beside cast, alphabetical: Alice alone is not flagged",
-  "rationale": "The release ballot-style publication carries the value into the published election presentation."
+  "rationale": "The OVCS ballot-style publication carries the value into the published election presentation."
  },
  {
   "scope": "election.presentation",
@@ -206,7 +262,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
   "case": "R05 At most 1, unfilled allowed, confirmation on, audit beside cast, alphabetical: Alice alone is not flagged",
-  "rationale": "The release ballot-style publication carries the value into the published election presentation."
+  "rationale": "The OVCS ballot-style publication carries the value into the published election presentation."
  },
  {
   "scope": "election.presentation",
@@ -217,7 +273,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
   "case": "R01 At most 1, unfilled allowed, no confirmation, audit beside cast, alphabetical: Alice alone is not flagged",
-  "rationale": "The release ballot-style publication carries the value into the published election presentation."
+  "rationale": "The OVCS ballot-style publication carries the value into the published election presentation."
  },
  {
   "scope": "election.presentation",
@@ -228,7 +284,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
   "case": "R03 At most 1, unfilled allowed, no confirmation, audit in help, alphabetical: Alice alone is not flagged",
-  "rationale": "The release ballot-style publication carries the value into the published election presentation."
+  "rationale": "The OVCS ballot-style publication carries the value into the published election presentation."
  },
  {
   "scope": "contest.presentation",
@@ -239,7 +295,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
   "case": "R01 At most 1, unfilled allowed, no confirmation, audit beside cast, alphabetical: Alice alone is not flagged",
-  "rationale": "The release ballot-style publication carries the value into the published contest presentation."
+  "rationale": "The OVCS ballot-style publication carries the value into the published contest presentation."
  },
  {
   "scope": "contest.presentation",
@@ -250,7 +306,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
   "case": "R02 At most 1, unfilled allowed, no confirmation, audit beside cast, custom order: Alice alone is not flagged",
-  "rationale": "The release ballot-style publication carries the value into the published contest presentation."
+  "rationale": "The OVCS ballot-style publication carries the value into the published contest presentation."
  },
  {
   "scope": "contest.presentation",
@@ -261,7 +317,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/review-refusals.robot",
   "case": "An unknown unfilled-positions policy is refused at publication",
-  "rationale": "Release ballot-style publication refuses the unknown policy, naming it."
+  "rationale": "OVCS ballot-style publication refuses the unknown policy, naming it."
  },
  {
   "scope": "contest.presentation",
@@ -272,7 +328,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/review-refusals.robot",
   "case": "An unknown candidate order is refused at publication",
-  "rationale": "Release ballot-style publication refuses the unknown order, naming it."
+  "rationale": "OVCS ballot-style publication refuses the unknown order, naming it."
  },
  {
   "scope": "contest.presentation",
@@ -283,7 +339,21 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P1a Two contests with the same page name share the first voting page",
-  "rationale": "The release voting screen shows Council seats and Board seats together on its first page."
+  "rationale": "The OVCS voting screen shows Council seats and Board seats together on its first page.",
+  "binding": "packages/voting-portal/src/services/ContestsOrder.ts",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "pagination_policy",
+  "value": "ballot (both contests)",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P1a Two contests with the same page name share the first voting page",
+  "rationale": "The voting screen shows Council seats and Board seats together on its first page.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -294,7 +364,21 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P1b Two contests with different page names get a voting page each",
-  "rationale": "The release voting screen shows Council seats alone, then Board seats after Next."
+  "rationale": "The OVCS voting screen shows Council seats alone, then Board seats after Next.",
+  "binding": "packages/voting-portal/src/services/ContestsOrder.ts",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "pagination_policy",
+  "value": "page-one, page-two",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P1b Two contests with different page names get a voting page each",
+  "rationale": "The voting screen shows Council seats alone, then Board seats after Next.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -305,7 +389,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P1b Two contests with different page names get a voting page each",
-  "rationale": "The release voting screen pages the contests in their sort order: Council seats first, Board seats second."
+  "rationale": "The OVCS voting screen pages the contests in their sort order: Council seats first, Board seats second."
  },
  {
   "scope": "candidate.presentation",
@@ -316,7 +400,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P2a The explicit invalid option placed at the top is listed above the candidates",
-  "rationale": "The release voting screen lists the explicit invalid option in the block above the candidates."
+  "rationale": "The OVCS voting screen lists the explicit invalid option in the block above the candidates."
  },
  {
   "scope": "candidate.presentation",
@@ -327,7 +411,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P2b The explicit invalid option placed at the bottom is listed below the candidates",
-  "rationale": "The release voting screen lists the explicit invalid option in the block below the candidates."
+  "rationale": "The OVCS voting screen lists the explicit invalid option in the block below the candidates."
  },
  {
   "scope": "candidate.presentation",
@@ -338,7 +422,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P2a The explicit invalid option placed at the top is listed above the candidates",
-  "rationale": "The release voting screen renders the candidate as the explicit invalid option, apart from the candidates."
+  "rationale": "The OVCS voting screen renders the candidate as the explicit invalid option, apart from the candidates."
  },
  {
   "scope": "election.presentation",
@@ -349,7 +433,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P3a The start screen is titled with the election's name",
-  "rationale": "The release start screen is titled City council, the election's name."
+  "rationale": "The OVCS start screen is titled City council, the election's name."
  },
  {
   "scope": "election.presentation",
@@ -360,7 +444,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P3b The start screen is titled with the event's name",
-  "rationale": "The release start screen is titled Spring council vote, the event's English name."
+  "rationale": "The OVCS start screen is titled Spring council vote, the event's English name."
  },
  {
   "scope": "election.presentation",
@@ -371,7 +455,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P4a A mandatory declaration holds Start Voting until it is ticked",
-  "rationale": "The release start screen shows the declaration checkbox and keeps Start Voting disabled until it is ticked."
+  "rationale": "The OVCS start screen shows the declaration checkbox and keeps Start Voting disabled until it is ticked."
  },
  {
   "scope": "election.presentation",
@@ -382,7 +466,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P4b Without a declaration Start Voting is available at once",
-  "rationale": "The release start screen shows no declaration and Start Voting is enabled."
+  "rationale": "The OVCS start screen shows no declaration and Start Voting is enabled."
  },
  {
   "scope": "election.presentation",
@@ -393,7 +477,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P5a Back on the voting screen returns to the start screen",
-  "rationale": "Back on the first release voting page leads to the election's start screen."
+  "rationale": "Back on the first OVCS voting page leads to the election's start screen."
  },
  {
   "scope": "election.presentation",
@@ -404,7 +488,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P5b Back on the voting screen returns to the election list",
-  "rationale": "Back on the first release voting page leads to the election list."
+  "rationale": "Back on the first OVCS voting page leads to the election list."
  },
  {
   "scope": "contest.presentation",
@@ -415,7 +499,21 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P6a Lists that cannot collapse show their candidates without a toggle",
-  "rationale": "The release voting screen shows no list toggle and Alice is visible."
+  "rationale": "The OVCS voting screen shows no list toggle and Alice is visible.",
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "collapsible_lists",
+  "value": "disabled",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P6a Lists that cannot collapse show their candidates without a toggle",
+  "rationale": "The voting screen shows no list toggle and Alice is visible.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -426,7 +524,21 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P6b Collapsible lists that start expanded show their candidates",
-  "rationale": "The release voting screen shows the list toggle expanded and Alice visible."
+  "rationale": "The OVCS voting screen shows the list toggle expanded and Alice visible.",
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "collapsible_lists",
+  "value": "enabled-expanded",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P6b Collapsible lists that start expanded show their candidates",
+  "rationale": "The voting screen shows the list toggle expanded and Alice visible.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -437,7 +549,21 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P6c Collapsible lists that start collapsed hide their candidates until expanded",
-  "rationale": "The release voting screen shows the list toggle collapsed with Alice hidden until the voter expands it."
+  "rationale": "The OVCS voting screen shows the list toggle collapsed with Alice hidden until the voter expands it.",
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "collapsible_lists",
+  "value": "enabled-collapsed",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P6c Collapsible lists that start collapsed hide their candidates until expanded",
+  "rationale": "The voting screen shows the list toggle collapsed with Alice hidden until the voter expands it.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -448,7 +574,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P7a Lists and candidates both checkable: the list has a checkbox of its own",
-  "rationale": "The release voting screen gives the candidate list a checkbox of its own, and Alice can still be ticked."
+  "rationale": "The OVCS voting screen gives the candidate list a checkbox of its own, and Alice can still be ticked."
  },
  {
   "scope": "contest.presentation",
@@ -459,7 +585,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P7b Only candidates checkable: the list has no checkbox of its own",
-  "rationale": "The release voting screen gives the candidate list no checkbox, and Alice can be ticked."
+  "rationale": "The OVCS voting screen gives the candidate list no checkbox, and Alice can be ticked."
  },
  {
   "scope": "candidate",
@@ -470,7 +596,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P6c Collapsible lists that start collapsed hide their candidates until expanded",
-  "rationale": "The release voting screen groups the three typed candidates into one collapsible list."
+  "rationale": "The OVCS voting screen groups the three typed candidates into one collapsible list."
  },
  {
   "scope": "election.presentation",
@@ -481,7 +607,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P9a Descriptions in English come from the election's and contest's English texts",
-  "rationale": "The release start screen shows the election's English description."
+  "rationale": "The OVCS start screen shows the election's English description."
  },
  {
   "scope": "election.presentation",
@@ -492,7 +618,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P9b Descriptions in French come from the election's and contest's French texts",
-  "rationale": "With the portal in French the release start screen shows the election's French description."
+  "rationale": "With the portal in French the OVCS start screen shows the election's French description."
  },
  {
   "scope": "contest.presentation",
@@ -503,7 +629,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P9a Descriptions in English come from the election's and contest's English texts",
-  "rationale": "The release voting screen shows the contest's English description."
+  "rationale": "The OVCS voting screen shows the contest's English description."
  },
  {
   "scope": "contest.presentation",
@@ -514,7 +640,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P9b Descriptions in French come from the election's and contest's French texts",
-  "rationale": "With the portal in French the release voting screen shows the contest's French description."
+  "rationale": "With the portal in French the OVCS voting screen shows the contest's French description."
  },
  {
   "scope": "election",
@@ -525,7 +651,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P9c Without translated text the start screen shows the election's plain description",
-  "rationale": "Without a translated description the release start screen shows the election's plain description."
+  "rationale": "Without a translated description the OVCS start screen shows the election's plain description."
  },
  {
   "scope": "contest.presentation",
@@ -536,7 +662,21 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P10a Candidate lists and subtypes are headed and ordered as the contest presents them",
-  "rationale": "The release voting screen heads the candidate lists North ward and South ward."
+  "rationale": "The OVCS voting screen heads the candidate lists North ward and South ward.",
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "types_presentation",
+  "value": "north and south lists",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P10a Candidate lists and subtypes are headed and ordered as the contest presents them",
+  "rationale": "The voting screen heads the candidate lists North ward and South ward.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation.types_presentation",
@@ -547,7 +687,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P10a Candidate lists and subtypes are headed and ordered as the contest presents them",
-  "rationale": "The release voting screen heads each list with its English name, not its key."
+  "rationale": "The OVCS voting screen heads each list with its English name, not its key."
  },
  {
   "scope": "contest.presentation.types_presentation",
@@ -558,7 +698,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P10a Candidate lists and subtypes are headed and ordered as the contest presents them",
-  "rationale": "The release voting screen lists North ward before South ward."
+  "rationale": "The OVCS voting screen lists North ward before South ward."
  },
  {
   "scope": "contest.presentation.types_presentation",
@@ -569,7 +709,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P10b Reversing the lists' sort order reverses their headings and nothing else",
-  "rationale": "The release voting screen lists South ward before North ward."
+  "rationale": "The OVCS voting screen lists South ward before North ward."
  },
  {
   "scope": "contest.presentation.types_presentation",
@@ -580,7 +720,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P10a Candidate lists and subtypes are headed and ordered as the contest presents them",
-  "rationale": "The release voting screen shows an Incumbents subtype heading in the north list."
+  "rationale": "The OVCS voting screen shows an Incumbents subtype heading in the north list."
  },
  {
   "scope": "contest.presentation.types_presentation.subtypes_presentation",
@@ -591,7 +731,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P10a Candidate lists and subtypes are headed and ordered as the contest presents them",
-  "rationale": "The release voting screen heads the subtype with its English name, not its key."
+  "rationale": "The OVCS voting screen heads the subtype with its English name, not its key."
  },
  {
   "scope": "candidate.presentation",
@@ -602,7 +742,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P10a Candidate lists and subtypes are headed and ordered as the contest presents them",
-  "rationale": "The release voting screen places Alice under the Incumbents subtype heading."
+  "rationale": "The OVCS voting screen places Alice under the Incumbents subtype heading."
  },
  {
   "scope": "event.presentation",
@@ -613,7 +753,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P11b Swapping the custom order lists School board before City council",
-  "rationale": "With a custom election order the release election list puts School board (sort order 0) before City council, against the alphabetical order."
+  "rationale": "With a custom election order the OVCS election list puts School board (sort order 0) before City council, against the alphabetical order."
  },
  {
   "scope": "election.presentation",
@@ -624,7 +764,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P11a A custom election order lists City council before School board",
-  "rationale": "The release election list reads City council, School board."
+  "rationale": "The OVCS election list reads City council, School board."
  },
  {
   "scope": "election.presentation",
@@ -635,7 +775,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P11b Swapping the custom order lists School board before City council",
-  "rationale": "The release election list reads School board, City council."
+  "rationale": "The OVCS election list reads School board, City council."
  },
  {
   "scope": "contest",
@@ -646,7 +786,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P12a Without an English translation the contest shows its plain description",
-  "rationale": "Without an English i18n description the release voting screen shows the contest's plain description \"Choose one councillor.\"."
+  "rationale": "Without an English i18n description the OVCS voting screen shows the contest's plain description \"Choose one councillor.\"."
  },
  {
   "scope": "contest",
@@ -657,7 +797,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P12b Without any description the contest shows none",
-  "rationale": "With an empty plain description and no English i18n description the release voting screen shows no contest description."
+  "rationale": "With an empty plain description and no English i18n description the OVCS voting screen shows no contest description."
  },
  {
   "scope": "contest.presentation",
@@ -668,7 +808,21 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P13a Round checkbox icons mark every candidate with a circle",
-  "rationale": "Every candidate of the release voting screen carries the round checkbox icon."
+  "rationale": "Every candidate of the OVCS voting screen carries the round checkbox icon.",
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "candidates_icon_checkbox_policy",
+  "value": "round-checkbox",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P13a Round checkbox icons mark every candidate with a circle",
+  "rationale": "Every candidate of the voting screen carries the round checkbox icon.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -679,7 +833,21 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P13b Square checkbox icons mark every candidate with a box",
-  "rationale": "No candidate of the release voting screen carries the round checkbox icon. square-checkbox is the fixture's value; P13a with round-checkbox is the contrasting value."
+  "rationale": "No candidate of the OVCS voting screen carries the round checkbox icon. square-checkbox is the fixture's value; P13a with round-checkbox is the contrasting value.",
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "candidates_icon_checkbox_policy",
+  "value": "square-checkbox",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P13b Square checkbox icons mark every candidate with a box",
+  "rationale": "No candidate of the voting screen carries the round checkbox icon. square-checkbox is the fixture's value; P13a with round-checkbox is the contrasting value.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -690,7 +858,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P14a Two columns lay the candidates out in two columns on a wide screen",
-  "rationale": "At a 1280 px wide viewport the release candidate list has computed column-count 2."
+  "rationale": "At a 1280 px wide viewport the OVCS candidate list has computed column-count 2."
  },
  {
   "scope": "contest.presentation",
@@ -701,7 +869,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P14b One column lays the candidates out in one column",
-  "rationale": "At a 1280 px wide viewport the release candidate list has computed column-count 1."
+  "rationale": "At a 1280 px wide viewport the OVCS candidate list has computed column-count 1."
  },
  {
   "scope": "contest.presentation.types_presentation.subtypes_presentation",
@@ -712,7 +880,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P15a Subtypes are headed in their configured order",
-  "rationale": "The release voting screen heads the subtypes Incumbents, Newcomers."
+  "rationale": "The OVCS voting screen heads the subtypes Incumbents, Newcomers."
  },
  {
   "scope": "contest.presentation.types_presentation.subtypes_presentation",
@@ -723,7 +891,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P15b Swapping the subtypes' sort order swaps their headings",
-  "rationale": "The release voting screen heads the subtypes Newcomers, Incumbents."
+  "rationale": "The OVCS voting screen heads the subtypes Newcomers, Incumbents."
  },
  {
   "scope": "contest.presentation",
@@ -734,7 +902,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P16a Unshuffled lists keep their configured order on every visit",
-  "rationale": "On 8 visits to the release voting screen the lists are headed South ward, East ward, North ward every time, their configured sort order."
+  "rationale": "On 8 visits to the OVCS voting screen the lists are headed South ward, East ward, North ward every time, their configured sort order."
  },
  {
   "scope": "contest.presentation",
@@ -745,7 +913,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P16b Shuffled lists keep their set but not their order across visits",
-  "rationale": "On 8 visits to the release voting screen the three lists are headed with the same set every time and in at least 2 different orders. The shuffle is unseeded (ui-core categoryService.ts:70, lodash shuffle), so no single order is asserted; with three lists, 8 identical orders would have probability 6^-7."
+  "rationale": "On 8 visits to the OVCS voting screen the three lists are headed with the same set every time and in at least 2 different orders. The shuffle is unseeded (ui-core categoryService.ts:70, lodash shuffle), so no single order is asserted; with three lists, 8 identical orders would have probability 6^-7."
  },
  {
   "scope": "contest.presentation",
@@ -756,7 +924,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P21a A list named for shuffling shows its candidates in changing orders",
-  "rationale": "With a custom candidate order and no candidate positions, 8 visits to the release voting screen list Alice, Bob and Carol of the north list in at least 2 different orders (unseeded shuffle at ui-core categoryService.ts:80-81, kept by the stable custom sort at sequent-core wasm.rs:521)."
+  "rationale": "With a custom candidate order and no candidate positions, 8 visits to the OVCS voting screen list Alice, Bob and Carol of the north list in at least 2 different orders (unseeded shuffle at ui-core categoryService.ts:80-81, kept by the stable custom sort at sequent-core wasm.rs:521)."
  },
  {
   "scope": "contest.presentation",
@@ -778,7 +946,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P17a An election defaulting to French describes itself in French to an English reader",
-  "rationale": "To a voter reading in English, with no English description, the release start screen shows the French description \"Choisissez le conseil municipal.\" of the election whose default language is fr."
+  "rationale": "To a voter reading in English, with no English description, the OVCS start screen shows the French description \"Choisissez le conseil municipal.\" of the election whose default language is fr."
  },
  {
   "scope": "election.presentation",
@@ -789,7 +957,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P17b An election defaulting to English falls back to its plain description",
-  "rationale": "Under the same texts with default language en, the release start screen falls back to the plain description \"The council meets monthly.\"."
+  "rationale": "Under the same texts with default language en, the OVCS start screen falls back to the plain description \"The council meets monthly.\"."
  },
  {
   "scope": "contest.presentation",
@@ -800,7 +968,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P18a One selection per type: two north candidates decode with the per-type error",
-  "rationale": "Alice and Bob, both of the north type, decode from the challenged ballot with the release error errors.implicit.maxSelectionsPerType."
+  "rationale": "Alice and Bob, both of the north type, decode from the challenged ballot with the OVCS error errors.implicit.maxSelectionsPerType."
  },
  {
   "scope": "contest.presentation",
@@ -822,7 +990,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P19a Radio selection: marking Bob after Alice replaces her",
-  "rationale": "In a one-seat contest, marking Alice then Bob leaves only Bob marked on the release voting screen; the challenged ballot selects Bob."
+  "rationale": "In a one-seat contest, marking Alice then Bob leaves only Bob marked on the OVCS voting screen; the challenged ballot selects Bob."
  },
  {
   "scope": "contest.presentation",
@@ -833,7 +1001,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P19b Cumulative selection: marking Bob after Alice keeps both",
-  "rationale": "The same clicks leave Alice and Bob both marked; after unmarking Alice the challenged ballot selects Bob. cumulative is the release default (sequent-core ballot.rs:946); P19a with radio is the contrasting value."
+  "rationale": "The same clicks leave Alice and Bob both marked; after unmarking Alice the challenged ballot selects Bob. cumulative is the OVCS default (sequent-core ballot.rs:946); P19a with radio is the contrasting value."
  },
  {
   "scope": "election.presentation",
@@ -844,7 +1012,21 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P20a A custom contest order reviews Council seats before Board seats",
-  "rationale": "With Council seats at sort order 0 and Board seats at 1, the release review lists Council seats, Board seats."
+  "rationale": "With Council seats at sort order 0 and Board seats at 1, the OVCS review lists Council seats, Board seats.",
+  "binding": "packages/voting-portal/src/services/ContestsOrder.ts",
+  "product": "ovcs"
+ },
+ {
+  "scope": "election.presentation",
+  "field": "contests_order",
+  "value": "custom",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P20a A custom contest order reviews Council seats before Board seats",
+  "rationale": "With Council seats at sort order 0 and Board seats at 1, the review lists Council seats, Board seats.",
+  "product": "release-10.1"
  },
  {
   "scope": "election.presentation",
@@ -855,18 +1037,33 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P20b An alphabetical contest order reviews Board seats before Council seats",
-  "rationale": "Under the same sort orders the release review lists Board seats, Council seats."
+  "rationale": "Under the same sort orders the OVCS review lists Board seats, Council seats.",
+  "binding": "packages/voting-portal/src/services/ContestsOrder.ts",
+  "product": "ovcs"
+ },
+ {
+  "scope": "election.presentation",
+  "field": "contests_order",
+  "value": "alphabetical",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P20b An alphabetical contest order reviews Board seats before Council seats",
+  "rationale": "Under the same sort orders the review lists Board seats, Council seats.",
+  "product": "release-10.1"
  },
  {
   "scope": "election.presentation",
   "field": "contests_order",
   "value": "random",
   "layer": "portal-behaviour",
-  "state": "read-back",
+  "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
-  "case": "P20c A random contest order reviews both contests; only the set is asserted, the review does not shuffle",
-  "rationale": "Configured only: the release review lists both contests but sorts without applying random (voting-portal ReviewScreen.tsx:932-933, sequent-core wasm.rs:604-609), so no voter-visible effect of random is asserted; the case checks the set of contests."
+  "case": "P20c A random contest order reviews both contests in the order the voter was shown them",
+  "rationale": "OVCS draws a random contest order once per ballot and browser session and the review repeats it (voting-portal services/ContestsOrder.ts:38-53, :66-71): the review lists both contests in the order the voting pages showed them. No fixed order is asserted, since the draw is unseeded.",
+  "binding": "packages/voting-portal/src/services/ContestsOrder.ts"
  },
  {
   "scope": "contest.presentation",
@@ -976,7 +1173,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-behaviour.robot",
   "case": "BB2a Allowed invalid vote: the explicit invalid mark and Alice both stay marked and decode as explicitly invalid",
-  "rationale": "The release voting screen offers the explicit invalid option as a mark of its own, and the challenged ballot decodes it as explicitly invalid."
+  "rationale": "The OVCS voting screen offers the explicit invalid option as a mark of its own, and the challenged ballot decodes it as explicitly invalid."
  },
  {
   "scope": "election.presentation",
@@ -1009,7 +1206,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-behaviour.robot",
   "case": "BB3 Packed contests: whole blank ballots and the decline control follow the election",
-  "rationale": "With packed contests the release start screen offers the decline to vote control."
+  "rationale": "With packed contests the OVCS start screen offers the decline to vote control."
  },
  {
   "scope": "election.presentation",
@@ -1020,7 +1217,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-behaviour.robot",
   "case": "BB3 Packed contests: whole blank ballots and the decline control follow the election",
-  "rationale": "With packed contests the release start screen does not offer the decline to vote control."
+  "rationale": "With packed contests the OVCS start screen does not offer the decline to vote control."
  },
  {
   "scope": "contest.presentation",
@@ -1030,7 +1227,7 @@
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-behaviour.robot",
-  "case": "BB4 A write-in field is offered only where write-ins are allowed",
+  "case": "BB4 A write-in field is offered only where write-ins are allowed, and reads the same in base32 and UTF-8",
   "rationale": "The write-in option offers a text field; writing \"Zoë Park\" decodes from the challenged ballot as the write-in ZOE PARK on that option."
  },
  {
@@ -1041,7 +1238,7 @@
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-behaviour.robot",
-  "case": "BB4 A write-in field is offered only where write-ins are allowed",
+  "case": "BB4 A write-in field is offered only where write-ins are allowed, and reads the same in base32 and UTF-8",
   "rationale": "The write-in option offers no text field."
  },
  {
@@ -1052,8 +1249,8 @@
   "state": "observed",
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-behaviour.robot",
-  "case": "BB4 A write-in field is offered only where write-ins are allowed",
-  "rationale": "The release voting screen gives the write-in option a text field only where the contest allows write-ins."
+  "case": "BB4 A write-in field is offered only where write-ins are allowed, and reads the same in base32 and UTF-8",
+  "rationale": "The OVCS voting screen gives the write-in option a text field only where the contest allows write-ins."
  },
  {
   "scope": "contest.presentation",
@@ -1152,7 +1349,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-behaviour.robot",
   "case": "BB7 Lists-only and disabled checking leave the candidates without checkboxes",
-  "rationale": "The release voting screen shows the list's own checkbox and no candidate checkbox."
+  "rationale": "The OVCS voting screen shows the list's own checkbox and no candidate checkbox."
  },
  {
   "scope": "contest.presentation",
@@ -1163,7 +1360,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-behaviour.robot",
   "case": "BB7 Lists-only and disabled checking leave the candidates without checkboxes",
-  "rationale": "The release voting screen shows neither a list checkbox nor candidate checkboxes."
+  "rationale": "The OVCS voting screen shows neither a list checkbox nor candidate checkboxes."
  },
  {
   "scope": "election.presentation",
@@ -1207,7 +1404,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P22a The ballot heads a candidate list and a subtype with their keys, not their configured names",
-  "rationale": "With names configured and no name_i18n, the release voting screen heads the lists north and south: AnswersList.tsx:166-176 sets the list's name to its key before translate() (ui-core translate.ts:14-23) falls back to name."
+  "rationale": "With names configured and no name_i18n, the OVCS voting screen heads the lists north and south: AnswersList.tsx:166-176 sets the list's name to its key before translate() (ui-core translate.ts:14-23) falls back to name."
  },
  {
   "scope": "contest.presentation.types_presentation",
@@ -1273,7 +1470,7 @@
   "kind": "configurable",
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "S2 In a French-default election an English reader sees each slate card's id and its English name, or its French name when it has no English one",
-  "rationale": "The release slate cards carry data-slate-id blue then green, in configured order (SlateChooser.tsx:350-352); choosing the green card's slate, the challenged ballot selects Bob, its member."
+  "rationale": "The OVCS slate cards carry data-slate-id blue then green, in configured order (SlateChooser.tsx:350-352); choosing the green card's slate, the challenged ballot selects Bob, its member."
  },
  {
   "scope": "slate",
@@ -1318,6 +1515,353 @@
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "K1a With the kiosk channel offered, a voter signing in at the kiosk entry casts and the ballot is stored as kiosk",
   "rationale": "With the event and the election offering kiosk voting and the KIOSK channel opened, a voter signing in at the portal's kiosk entry (login?kiosk, client voting-portal-kiosk, voting-portal AuthContextProvider.tsx:173-215) finds the election Open, casts, and the stored cast vote is the receipt's ballot with annotations.voting_channel KIOSK (windmill postgres/cast_vote.rs:138-147, insert_cast_vote.rs:1297-1302)."
+ },
+ {
+  "scope": "voting_channels",
+  "field": "kiosk",
+  "value": "false",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "K1b A kiosk voter sees Not started and no vote button for the election that withholds kiosk voting",
+  "rationale": "With the event offering kiosk voting but the election not, the same kiosk sign-in lists the election as Not started with no vote button (voting-portal routes/ElectionSelectionScreen.tsx:197-199, ui-essentials SelectElection.tsx:383-395), while the kiosk election beside it reads Open, a status that does not depend on whether K1a has cast. The portal offers no way to cast, so no ballot is stored; the service's own channel check (insert_cast_vote.rs:1297-1302) is not exercised."
+ },
+ {
+  "scope": "contest",
+  "field": "min_votes",
+  "value": "0",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+  "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
+  "rationale": "With at least 0 and at most 2 selections the voting screen's contest legend reads \"Council seats Select up to 2 options\" (ui-essentials ballot/Question.tsx:342-355, :473-477), and Alice alone reaches the review with no warning.",
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest",
+  "field": "min_votes",
+  "value": "0",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+  "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
+  "rationale": "With at least 0 and at most 2 selections the voting screen's contest legend reads \"Council seats Select up to 2 options\" (voting-portal components/Question/Question.tsx:345-358, :522-526), and Alice alone reaches the review with no warning.",
+  "product": "release-10.1"
+ },
+ {
+  "scope": "contest",
+  "field": "min_votes",
+  "value": "0",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+  "case": "PC-03 At most one, confirm unfilled, no confirmation, audit in help, alphabetical: cast with no dialog",
+  "rationale": "With at least 0 and at most 1 selection the contest legend reads \"Council seats Select up to 1 option\" (Question.tsx:342-355).",
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest",
+  "field": "min_votes",
+  "value": "0",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+  "case": "PC-03 At most one, confirm unfilled, no confirmation, audit in help, alphabetical: cast with no dialog",
+  "rationale": "With at least 0 and at most 1 selection the contest legend reads \"Council seats Select up to 1 option\" (voting-portal components/Question/Question.tsx:345-358).",
+  "product": "release-10.1"
+ },
+ {
+  "scope": "event.presentation",
+  "field": "voter_signing_policy",
+  "value": "no-signature",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-1 Unsigned ballots, no receipts, no capture protection, no audio, no display settings, a list",
+  "rationale": "The challenged ballot downloaded from the audit screen carries no voter signing key or signature (useEncryptBallotForReview.ts:41-71 signs only under with-signature or signed receipts), opens against the published key, and a fresh ballot casts."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "voter_signing_policy",
+  "value": "with-signature",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-2 Browser-signed ballots with ballot-box receipts, a capture warning, recorded audio only, display settings, a paper grid",
+  "rationale": "The challenged ballot carries the browser's voter signing key and ballot signature and no credential (useEncryptBallotForReview.ts:41-71). The native audit tool keeps these fields but does not verify the signature or the credential; only their presence in the downloaded ballot is observed."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "voter_signing_policy",
+  "value": "with-credential",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-4 Credential-signed ballots from the test issuer",
+  "rationale": "The review signs the ballot with the key the browser keeps and adds the platform's credential (useVoterCredential.ts:46-52); cast is enabled only once the portal has checked it (ReviewScreen.tsx:839-841). The challenged ballot carries the signing key, the signature and the credential; the published issuer key equals the stack's test issuer key and the credential names that key's id and version and the ballot's signing key. The native audit tool keeps these fields but does not verify the signature or the credential.",
+  "binding": "packages/voting-portal/src/hooks/useVoterCredential.ts"
+ },
+ {
+  "scope": "event.presentation.receipts",
+  "field": "policy",
+  "value": "disabled",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-1 Unsigned ballots, no receipts, no capture protection, no audio, no display settings, a list",
+  "rationale": "The review shows the ballot hash as the ballot ID; the download holds no ballot box receipt; the receipt shows the hash, equal to the ballot box's stored ID.",
+  "binding": "packages/voting-portal/src/hooks/useReceiveBallot.ts"
+ },
+ {
+  "scope": "event.presentation.receipts",
+  "field": "policy",
+  "value": "signed-by-ballot-box",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-2 Browser-signed ballots with ballot-box receipts, a capture warning, recorded audio only, display settings, a paper grid",
+  "rationale": "The ballot reaches the ballot box at review (useReceiveBallot.ts:54-90): the review shows the ballot box's short ID (XXXX-XXXX), the download holds the box's receipt naming that ID and the recomputed ballot hash, and the receipt after cast shows a short ID. The box withholds stored IDs from the reads the harness has, so the stored ballot is checked by voter, election and status.",
+  "binding": "packages/voting-portal/src/hooks/useReceiveBallot.ts"
+ },
+ {
+  "scope": "event.presentation",
+  "field": "receipts",
+  "value": "policy signed-by-ballot-box",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-2 Browser-signed ballots with ballot-box receipts, a capture warning, recorded audio only, display settings, a paper grid",
+  "rationale": "See receipts.policy: the voter sees the ballot box's ID on the review, in the audit download and on the receipt.",
+  "binding": "packages/voting-portal/src/hooks/useReceiveBallot.ts"
+ },
+ {
+  "scope": "published_style",
+  "field": "ballot_box_key",
+  "value": "published with signed receipts",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "output",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-2 Browser-signed ballots with ballot-box receipts, a capture warning, recorded audio only, display settings, a paper grid",
+  "rationale": "The portal shows the ballot box's ID only after checking the received ballot's signature with the published ballot box key (useReceiveBallot.ts:147); the review showing a short ID and enabling cast observes it. The check is the portal's; the native audit tool does not repeat it."
+ },
+ {
+  "scope": "published_style",
+  "field": "voter_credential_issuer",
+  "value": "published with credentials",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "output",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-4 Credential-signed ballots from the test issuer",
+  "rationale": "The review verifies the issued credential against the published issuer before the ballot can be cast (useVoterCredential.ts:147); cast enabled and the credential in the challenged ballot observe it. The check is the portal's; the native audit tool does not repeat it. VO-4 also compares the published issuer key with the stack's test issuer key."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "screen_capture_policy",
+  "value": "disabled",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-1 Unsigned ballots, no receipts, no capture protection, no audio, no display settings, a list",
+  "rationale": "No secrecy notice on the start screen, no watermark or print block on the ballot, no cover when the window loses focus and no reminder on the PrintScreen key (CaptureGuard.tsx:257-260).",
+  "binding": "packages/voting-portal/src/components/CaptureProtection/useScreenCapturePolicy.ts"
+ },
+ {
+  "scope": "event.presentation",
+  "field": "screen_capture_policy",
+  "value": "warn",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-2 Browser-signed ballots with ballot-box receipts, a capture warning, recorded audio only, display settings, a paper grid",
+  "rationale": "The start screen tells the voter \"Your ballot is secret\", the ballot carries the watermark and PrintScreen brings the screenshot reminder; leaving the window does not cover the ballot and printing is not blocked (useScreenCapturePolicy.ts:24-30).",
+  "binding": "packages/voting-portal/src/components/CaptureProtection/useScreenCapturePolicy.ts"
+ },
+ {
+  "scope": "event.presentation",
+  "field": "screen_capture_policy",
+  "value": "warn-and-mask",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-3 Browser-signed ballots, no receipts, masked capture, synthesized audio, display settings, a list",
+  "rationale": "As warn, and the ballot is covered while the window is not in focus and printing is blocked (CaptureGuard.tsx:175-251).",
+  "binding": "packages/voting-portal/src/components/CaptureProtection/useScreenCapturePolicy.ts"
+ },
+ {
+  "scope": "event.presentation",
+  "field": "audio_instructions_policy",
+  "value": "disabled",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-1 Unsigned ballots, no receipts, no capture protection, no audio, no display settings, a list",
+  "rationale": "The start screen offers no audio instructions (ScreenAudioInstructions.tsx:120-122), where recorded-or-synthesized (VO-3, same event shape, no recording) offers them.",
+  "binding": "packages/voting-portal/src/components/ScreenAudioInstructions/ScreenAudioInstructions.tsx"
+ },
+ {
+  "scope": "event.presentation",
+  "field": "audio_instructions_policy",
+  "value": "recorded-or-synthesized",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-3 Browser-signed ballots, no receipts, masked capture, synthesized audio, display settings, a list",
+  "rationale": "With no recording the start screen offers its instructions from the portal's own text, readable as a transcript (ui-essentials AudioInstructions.tsx:152-219); the transcript equals the English start-screen text.",
+  "binding": "packages/voting-portal/src/components/ScreenAudioInstructions/ScreenAudioInstructions.tsx"
+ },
+ {
+  "scope": "event.presentation",
+  "field": "voter_accessibility_settings_policy",
+  "value": "disabled",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-1 Unsigned ballots, no receipts, no capture protection, no audio, no display settings, a list",
+  "rationale": "The header offers no accessibility settings (ui-essentials Header.tsx:215-218)."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "voter_accessibility_settings_policy",
+  "value": "enabled",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-2 Browser-signed ballots with ballot-box receipts, a capture warning, recorded audio only, display settings, a paper grid",
+  "rationale": "The header offers accessibility settings; choosing text size Large sets the page's data-a11y-text-size to large (ui-core accessibilitySettings.ts:131-143)."
+ },
+ {
+  "scope": "event.presentation",
+  "field": "voter_accessibility_settings_policy",
+  "value": "enabled",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-3 Browser-signed ballots, no receipts, masked capture, synthesized audio, display settings, a list",
+  "rationale": "The header offers accessibility settings."
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "candidates_layout",
+  "value": "list",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-1 Unsigned ballots, no receipts, no capture protection, no audio, no display settings, a list",
+  "rationale": "The council contest is drawn as a list of candidate rows, with no paper grid (paperGrid.ts:68-74).",
+  "binding": "packages/ui-essentials/src/ballot/paperGrid.ts"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "candidates_layout",
+  "value": "paper-grid",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-2 Browser-signed ballots with ballot-box receipts, a capture warning, recorded audio only, display settings, a paper grid",
+  "rationale": "The council contest is drawn as a numbered paper grid, 1. Alice, 2. Bob, 3. Carol, headed \"Vote for no more than 1\" (Question.tsx:394-405, :545-560); marking Alice there decodes as Alice in the challenged ballot.",
+  "binding": "packages/ui-essentials/src/ballot/paperGrid.ts"
+ },
+ {
+  "scope": "candidate",
+  "field": "description",
+  "value": "Retired teacher",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-1 Unsigned ballots, no receipts, no capture protection, no audio, no display settings, a list",
+  "rationale": "Alice has a plain description and no English one: the voting screen shows \"Retired teacher\" under her name (ui-core translate.ts:23-24 falls back to the plain description; Candidate.tsx:250). Carol, with none, shows no description."
+ },
+ {
+  "scope": "candidate.presentation",
+  "field": "i18n",
+  "value": "en.description Nurse",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-1 Unsigned ballots, no receipts, no capture protection, no audio, no display settings, a list",
+  "rationale": "Bob has an English description \"Nurse\" and a different plain one: the voting screen shows \"Nurse\" (sequent-core ballot_style.rs:265-290 publishes description_i18n; ui-core translate.ts:9-22 prefers it)."
+ },
+ {
+  "scope": "candidate",
+  "field": "description",
+  "value": "Retired teacher",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-3 Browser-signed ballots, no receipts, masked capture, synthesized audio, display settings, a list",
+  "rationale": "Alice has a plain description and no English one: the voting screen shows \"Retired teacher\" under her name (ui-core translate.ts:23-24 falls back to the plain description; Candidate.tsx:250). Carol, with none, shows no description."
+ },
+ {
+  "scope": "candidate.presentation",
+  "field": "i18n",
+  "value": "en.description Nurse",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/voter-options.robot",
+  "case": "VO-3 Browser-signed ballots, no receipts, masked capture, synthesized audio, display settings, a list",
+  "rationale": "Bob has an English description \"Nurse\" and a different plain one: the voting screen shows \"Nurse\" (sequent-core ballot_style.rs:265-290 publishes description_i18n; ui-core translate.ts:9-22 prefers it)."
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "base32_writeins",
+  "value": "true",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-behaviour.robot",
+  "case": "BB4 A write-in field is offered only where write-ins are allowed, and reads the same in base32 and UTF-8",
+  "rationale": "A challenged browser ballot must open to ZOE PARK. Changing just the character map on a copy of the opening must fail to recover the same write-in."
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "base32_writeins",
+  "value": "false",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-behaviour.robot",
+  "case": "BB4 A write-in field is offered only where write-ins are allowed, and reads the same in base32 and UTF-8",
+  "rationale": "A challenged browser ballot must open to ZOE PARK. Changing just the character map on a copy of the opening must fail to recover the same write-in."
+ },
+ {
+  "scope": "election.presentation",
+  "field": "contests_order",
+  "value": "random",
+  "layer": "portal-behaviour",
+  "state": "read-back",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P20c A random contest order reviews both contests; only the set is asserted, the review does not shuffle",
+  "rationale": "Configured only: the release review lists both contests but sorts without applying random (voting-portal ReviewScreen.tsx:932-933, sequent-core wasm.rs:604-609), so no voter-visible effect of random is asserted; the case checks the set of contests."
  },
  {
   "scope": "voting_channels",

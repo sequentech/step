@@ -5,7 +5,9 @@
 Documentation    Texts, addresses and grouped settings of an election event, from import to the
 ...              published ballot. The configured events in configured-events.json are imported once
 ...              and published; each case reads one setting back. Import, storage and publication
-...              contracts only: what a voter sees is the portal family's concern.
+...              contracts only: what a voter sees is the portal family's concern. Receipts, time
+...              zones and lifecycle policies are OVCS settings (product:ovcs); the browser tab icon
+...              and title are release 10.1 settings (product:release-10.1).
 Library          ../common/BatteryElection.py
 Library          EventContracts.py
 Test Timeout     10 minutes
@@ -38,21 +40,21 @@ Without a logo the published ballot names none
     And in event B the published ballot style setting "election_event_presentation.logo_url" should be null
 
 The published ballot keeps the browser tab icon address
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:release-10.1
     Then in event A the stored event setting "presentation.favicon_url" should be "https://example.invalid/robot/favicon-a.ico"
     And in event A the published ballot style setting "election_event_presentation.favicon_url" should be "https://example.invalid/robot/favicon-a.ico"
 
 Without a browser tab icon the published ballot names none
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:release-10.1
     Then in event B the published ballot style setting "election_event_presentation.favicon_url" should be null
 
 The published ballot keeps the browser tab title
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:release-10.1
     Then in event A the stored event setting "presentation.page_title" should be "Robot contract event A"
     And in event A the published ballot style setting "election_event_presentation.page_title" should be "Robot contract event A"
 
 Without a browser tab title the published ballot names none
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:release-10.1
     Then in event B the published ballot style setting "election_event_presentation.page_title" should be null
 
 The published ballot keeps the address after voting
@@ -182,10 +184,10 @@ The published ballot keeps an empty telephone number empty
     And in event B the published ballot style setting "election_event_annotations" should be {"ivr:phone-number": ""}
 
 The stored event keeps automatic recount enabled and the published ballot leaves it out
-    [Documentation]    The release ballot style has no automatic recount field (sequent-core
-    ...                src/ballot.rs:1177, ElectionEventPresentation); the only reader is the tally sheet import
-    ...                (harvest/src/routes/tally_sheets.rs:602), through
-    ...                sequent-core/src/types/hasura/core.rs:118-127. Storage contract only.
+    [Documentation]    The OVCS ballot style has no automatic recount field (sequent-core
+    ...                src/ballot.rs:1339, ElectionEventPresentation); the only reader is the tally sheet import
+    ...                (harvest/src/routes/tally_sheets.rs:680), through
+    ...                sequent-core/src/types/hasura/core.rs:120-129. Storage contract only.
     [Tags]    scope:event.presentation
     Then in event A the stored event setting "presentation.automatic_recount_policy" should be "enabled"
     And in event A the published ballot style has no "election_event_presentation.automatic_recount_policy" setting
@@ -198,8 +200,51 @@ The stored event keeps automatic recount disabled and the published ballot leave
 
 The import keeps an unlisted automatic recount code in the stored event
     [Documentation]    The import does not check this value: it is stored as written and its reader
-    ...                (sequent-core/src/types/hasura/core.rs:118-127) treats any code it does not know
+    ...                (sequent-core/src/types/hasura/core.rs:120-129) treats any code it does not know
     ...                as disabled. Storage contract only.
     [Tags]    scope:event.presentation
     Then in event G the stored event setting "presentation.automatic_recount_policy" should be "robot-sometimes"
     And in event G the published ballot style has no "election_event_presentation.automatic_recount_policy" setting
+
+The published ballot keeps disabled receipts with an unlimited check period
+    [Tags]    scope:event.presentation.receipts    scope:event.presentation    product:ovcs
+    Then in event A the stored event setting "presentation.receipts" should be {"policy": "disabled", "checks_period_policy": "unlimited"}
+    And in event A the published ballot style setting "election_event_presentation.receipts" should be {"policy": "disabled", "checks_period_policy": "unlimited", "checks_available_until": null}
+
+The published ballot keeps a ballot check period that ends on a date
+    [Tags]    scope:event.presentation.receipts    product:ovcs
+    Then in event B the published ballot style setting "election_event_presentation.receipts" should be {"policy": "disabled", "checks_period_policy": "until-date", "checks_available_until": "2030-01-01T00:00:00+00:00"}
+
+Without receipt settings the published ballot names none
+    [Tags]    scope:event.presentation.receipts    product:ovcs
+    Then in event D the published ballot style has no "election_event_presentation.receipts" setting
+
+The published ballot keeps the configured time zones with logs in the primary one
+    [Tags]    scope:event.presentation.timezones    scope:event.presentation    product:ovcs
+    Then in event A the stored event setting "presentation.timezones" should be {"configured": ["Europe/Madrid", "UTC"], "primary": "Europe/Madrid", "logs": "primary"}
+    And in event A the published ballot style setting "election_event_presentation.timezones" should be {"configured": ["Europe/Madrid", "UTC"], "primary": "Europe/Madrid", "logs": "primary"}
+
+The published ballot keeps logs in each election's time zone
+    [Tags]    scope:event.presentation.timezones    product:ovcs
+    Then in event B the published ballot style setting "election_event_presentation.timezones" should be {"configured": ["UTC"], "primary": "UTC", "logs": "election"}
+
+Without time zones the published ballot names none
+    [Tags]    scope:event.presentation.timezones    product:ovcs
+    Then in event D the published ballot style setting "election_event_presentation.timezones" should be null
+
+The published ballot keeps initialization per post and refuses unsigned scheduled closes
+    [Tags]    scope:event.presentation.lifecycle_policies    scope:event.presentation    product:ovcs
+    Then in event A the stored event setting "presentation.lifecycle_policies" should be {"initialization_scope": "post", "unsigned_scheduled_close": "refuse"}
+    And in event A the published ballot style setting "election_event_presentation.lifecycle_policies" should be {"initialization_scope": "post", "unsigned_scheduled_close": "refuse"}
+
+The published ballot keeps initialization per event and runs unsigned scheduled closes as the system
+    [Tags]    scope:event.presentation.lifecycle_policies    product:ovcs
+    Then in event B the published ballot style setting "election_event_presentation.lifecycle_policies" should be {"initialization_scope": "event", "unsigned_scheduled_close": "run-as-system"}
+
+The published ballot keeps initialization per post and country
+    [Tags]    scope:event.presentation.lifecycle_policies    product:ovcs
+    Then in event C the published ballot style setting "election_event_presentation.lifecycle_policies.initialization_scope" should be "post-and-country"
+
+Without lifecycle policies the published ballot names none
+    [Tags]    scope:event.presentation.lifecycle_policies    product:ovcs
+    Then in event D the published ballot style setting "election_event_presentation.lifecycle_policies" should be null

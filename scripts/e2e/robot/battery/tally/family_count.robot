@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Five tally settings, one fixed set of voters, counted by the release velvet binary.
+Documentation    Five tally settings, one fixed set of voters, counted by the product's velvet binary.
 ...
 ...              The settings: how the areas are arranged (side by side, or both inside Region),
 ...              North's area weight (1 or 3), the counting algorithm (plurality or instant runoff),
 ...              whether South's paper count is approved, and the channel it was entered for
 ...              (PAPER or POSTAL). Only approved, reviewed sheets reach velvet
-...              (windmill/src/postgres/tally_sheet.rs:56-73), so velvet receives no sheet in a
+...              (windmill/src/postgres/tally_sheet.rs:56-74), so velvet receives no sheet in a
 ...              pending row; the status filter itself is observed in family_stack.robot.
 ...              Every expected figure was counted by hand (see fixed_intention.resource).
 ...              Rows tagged characterization record behaviour whose intended result is not

@@ -11,7 +11,7 @@
         1,
         0
       ],
-      "reader": "hasura/migrations/backend-db/1788765000000_serialize_cast_vote_area_checks/up.sql:39"
+      "reader": "packages/electoral-log/src/adapters/ballot_box.rs:139; packages/windmill/src/services/ballot_box.rs:79-104"
     },
     {
       "name": "online channel",
@@ -21,7 +21,7 @@
         true,
         false
       ],
-      "reader": "packages/windmill/src/services/insert_cast_vote.rs:1163"
+      "reader": "packages/windmill/src/services/insert_cast_vote.rs:1596"
     },
     {
       "name": "grace period",
@@ -31,7 +31,7 @@
         "no-grace-period",
         "grace-period-without-alert"
       ],
-      "reader": "packages/windmill/src/services/insert_cast_vote.rs:996"
+      "reader": "packages/windmill/src/services/insert_cast_vote.rs:1424; packages/windmill/src/services/ballot_box_seal/deadline.rs:60"
     },
     {
       "name": "voting period end",
@@ -41,7 +41,7 @@
         "allowed",
         "disallowed"
       ],
-      "reader": "packages/windmill/src/services/election_event_status.rs:347"
+      "reader": "packages/windmill/src/services/election_event_status.rs:1415-1429,1462-1470"
     },
     {
       "name": "initialization report",
@@ -51,7 +51,7 @@
         "not-required",
         "required"
       ],
-      "reader": "packages/windmill/src/services/election_event_status.rs:360"
+      "reader": "packages/windmill/src/services/election_event_status.rs:1472"
     }
   ],
   "rows": [
@@ -127,7 +127,23 @@
     },
     {
       "id": "A6",
+      "case": "A6 A missing initialization report blocks opening, but the administrator can still close voting",
+      "product": "ovcs",
+      "settings": {
+        "revote limit": 1,
+        "online channel": true,
+        "grace period": "no-grace-period",
+        "voting period end": "allowed",
+        "initialization report": "required"
+      },
+      "expected": "open refused; Alice and Bob refused, voting not started; close accepted; Carol refused, voting closed; 0 stored",
+      "state": "observed",
+      "layer": "service"
+    },
+    {
+      "id": "A6-release-10.1",
       "case": "A6 Initialization report required and missing: voting never opens",
+      "product": "release-10.1",
       "settings": {
         "revote limit": 1,
         "online channel": true,
@@ -258,11 +274,28 @@
     },
     {
       "row": "A6",
+      "product": "ovcs",
       "partner": "A1",
       "factor": "initialization report",
       "must_differ": [
         "opening",
         "Alice's ballot",
+        "stored ballots"
+      ],
+      "must_equal": [
+        "published revote limit",
+        "online channel in the voter's ballot file"
+      ]
+    },
+    {
+      "row": "A6-release-10.1",
+      "product": "release-10.1",
+      "partner": "A1",
+      "factor": "initialization report",
+      "must_differ": [
+        "opening",
+        "Alice's ballot",
+        "closing",
         "stored ballots"
       ],
       "must_equal": [

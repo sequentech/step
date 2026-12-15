@@ -68,11 +68,26 @@ class AddressTests(unittest.TestCase):
         self.assertNotIn("RaToolbar-root", admin.SAVE)
 
     def test_every_form_names_the_permission_its_save_needs(self):
-        self.assertEqual(admin.SAVE_PERMISSION["candidate"], "contest-write")
+        # OVCS CandidateDataForm.tsx:95-99 offers Save with candidate-write.
+        self.assertEqual(admin.SAVE_PERMISSION["candidate"], "candidate-write")
         self.assertEqual(
             set(admin.SAVE_PERMISSION),
             {"event", "election", "contest", "candidate", "area", "settings"},
         )
+
+    def test_the_ovcs_candidate_form_saves_with_candidate_write(self):
+        with mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "ovcs"}):
+            self.assertEqual(admin.save_permission("candidate"), "candidate-write")
+            self.assertEqual(admin.save_permission("contest"), "contest-write")
+
+    def test_the_release_candidate_form_saves_with_contest_write(self):
+        # release-10.1 CandidateDataForm.tsx:95 offers Save with contest-write.
+        with mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "release-10.1"}):
+            self.assertEqual(admin.save_permission("candidate"), "contest-write")
+            self.assertEqual(
+                {form: admin.save_permission(form) for form in admin.SAVE_PERMISSION if form != "candidate"},
+                {form: value for form, value in admin.SAVE_PERMISSION.items() if form != "candidate"},
+            )
 
     def test_no_scoped_selector_starts_with_its_own_scope_element(self):
         scopes = {"form": "form", "accordion": ".MuiAccordion-root", "sidebar": admin.SIDEBAR}
@@ -122,6 +137,108 @@ class FakePage:
         if selector == 'input[type="password"]':
             return FakeLocator(self.password_fields)
         return FakeLocator(1)
+
+
+class ChainLocator:
+    """Records every selector and role lookup made from it, and what was clicked or awaited."""
+
+    def __init__(self, log, path):
+        self.log, self.path = log, path
+
+    def locator(self, selector):
+        return ChainLocator(self.log, self.path + [selector])
+
+    def get_by_role(self, role, name=None, exact=False):
+        return ChainLocator(self.log, self.path + [f"role={role}[{name}]"])
+
+    @property
+    def first(self):
+        return self
+
+    def click(self, timeout=None):
+        self.log.append(("click", " >> ".join(self.path)))
+
+    def wait_for(self, timeout=None):
+        self.log.append(("wait", " >> ".join(self.path)))
+
+    def count(self):
+        return 1
+
+
+class ChainPage(ChainLocator):
+    def __init__(self):
+        super().__init__([], [])
+
+
+class RecordPageTests(unittest.TestCase):
+    """The event page stays drawn while the election page replaces it, and both have a Data tab."""
+
+    def opened(self, form):
+        adapter = admin.AdminPortal()
+        adapter.page = ChainPage()
+        with mock.patch.object(admin.AdminPortal, "_follow_tree"):
+            adapter._open(form, form)
+        return adapter.page.log
+
+    def test_the_election_data_tab_is_clicked_on_the_election_page_once_it_is_drawn(self):
+        self.assertEqual(
+            self.opened("election"),
+            [
+                ("wait", ".election-box"),
+                ("click", ".election-box >> role=tab[Data]"),
+                ("wait", '.election-box form [role="toolbar"]'),
+            ],
+        )
+
+    def test_the_event_data_tab_is_clicked_on_the_event_page(self):
+        self.assertEqual(
+            self.opened("event"),
+            [
+                ("wait", ".events-box"),
+                ("click", ".events-box >> role=tab[Data]"),
+                ("wait", '.events-box form [role="toolbar"]'),
+            ],
+        )
+
+    def test_a_form_without_tabs_waits_for_its_toolbar_on_the_page(self):
+        self.assertEqual(self.opened("contest"), [("wait", 'form [role="toolbar"]')])
+
+
+class UrlWaiter:
+    def __init__(self, url):
+        self.url, self.waited = url, []
+
+    def wait_for_url(self, predicate, timeout=None):
+        self.waited.append(predicate)
+
+
+class EventListRedirectTests(unittest.TestCase):
+    """The Election Events list sends the administrator on to its first event once it has loaded
+    (ElectionEventList.tsx:84-95); a click made before that is overridden by it."""
+
+    ORIGIN = "http://localhost:3002"
+
+    def test_an_event_page_is_an_event_record_route(self):
+        self.assertTrue(admin.is_event_page(f"{self.ORIGIN}/sequent_backend_election_event/e-1"))
+        self.assertTrue(admin.is_event_page(f"{self.ORIGIN}/sequent_backend_election_event/e-1?tabIndex=1"))
+        self.assertFalse(admin.is_event_page(f"{self.ORIGIN}/sequent_backend_election_event"))
+        self.assertFalse(admin.is_event_page(f"{self.ORIGIN}/sequent_backend_election_event/"))
+        self.assertFalse(admin.is_event_page(f"{self.ORIGIN}/settings"))
+        self.assertFalse(admin.is_event_page(f"{self.ORIGIN}/"))
+
+    def test_on_the_root_or_the_list_the_redirect_to_an_event_is_awaited(self):
+        for path in ("/", "/sequent_backend_election_event", "/sequent_backend_election_event/"):
+            page = UrlWaiter(self.ORIGIN + path)
+            admin.await_event_list_redirect(page)
+            self.assertEqual(len(page.waited), 1, path)
+            self.assertTrue(page.waited[0](f"{self.ORIGIN}/sequent_backend_election_event/e-1"))
+            self.assertFalse(page.waited[0](f"{self.ORIGIN}/sequent_backend_election_event"))
+
+    def test_elsewhere_nothing_is_awaited(self):
+        for path in ("/settings", "/sequent_backend_election_event/e-1", "/sequent_backend_election/x"):
+            page = UrlWaiter(self.ORIGIN + path)
+            admin.await_event_list_redirect(page)
+            self.assertEqual(page.waited, [], path)
 
 
 class ScreenshotTests(unittest.TestCase):
@@ -326,6 +443,22 @@ class LeaveForTheEventListTests(unittest.TestCase):
         self.assertFalse(admin.is_event_list(self.LIST + "/e-1"))
         self.assertFalse(admin.is_event_list("http://localhost:3002/settings"))
 
+    def test_reopen_checks_the_original_area_even_if_save_already_closed_the_drawer(self):
+        portal = admin.AdminPortal()
+        portal.page = mock.MagicMock()
+        portal._follow_tree = mock.Mock()
+        portal._save_offered = mock.Mock()
+        portal._record_of_form = mock.Mock(return_value=("sequent_backend_area", "area-2"))
+        first, second = mock.Mock(), mock.Mock()
+        # The drawer exists on the two visits. There is no form between them.
+        portal._form = mock.Mock(side_effect=[first, second])
+        portal.open_named_area("South")
+        with mock.patch.object(admin, "leave_for_event_list") as leave:
+            portal.reopen()
+        self.assertIs(leave.call_args.args[2], first.element_handle.return_value)
+        second.element_handle.assert_called_once()
+        self.assertEqual(portal.owner, "area South")
+
     def test_leaving_waits_for_the_list_and_for_the_edited_node_itself_to_go(self):
         calls = []
 
@@ -341,23 +474,25 @@ class LeaveForTheEventListTests(unittest.TestCase):
                 yield
                 calls.append(("list reached", predicate(self.main_frame)))
 
+            url = self.LIST
+
             def wait_for_function(self, script, arg, timeout):
                 calls.append(("gone", script, arg))
+
+            def wait_for_url(self, predicate, timeout):
+                calls.append(("sent on to an event", predicate(self.url + "/e-1"), predicate(self.url)))
 
         class Link:
             def click(self, timeout):
                 calls.append(("click",))
 
-        class Content:
-            def element_handle(self, timeout):
-                return "edited-node"
-
-        admin.leave_for_event_list(Page(), Link(), Content())
+        admin.leave_for_event_list(Page(), Link(), "edited-node")
         self.assertEqual(calls[0], ("expect", "framenavigated"))
         self.assertEqual(calls[1], ("click",))
         self.assertEqual(calls[2], ("list reached", True))
         self.assertEqual(calls[3], ("gone", "node => !node.isConnected", "edited-node"))
-        self.assertEqual(len(calls), 4)
+        self.assertEqual(calls[4], ("sent on to an event", True, False))
+        self.assertEqual(len(calls), 5)
 
 
 class FakeRequest:
@@ -488,5 +623,204 @@ class ReopenTests(unittest.TestCase):
         self.assertFalse(admin.reads_record("POST", self.URL, None, "sequent_backend_contest", "c-1"))
 
 
+class PermissionRefusalTests(unittest.TestCase):
+    def test_only_the_new_rows_permission_check_counts(self):
+        error = {"message": "check constraint of an insert/update permission has failed",
+                 "extensions": {"code": "permission-error"}}
+        self.assertTrue(admin.permission_refusal({"errors": [error]}))
+        for result in (
+            {}, {"errors": []}, {"errors": [error, error]}, {"errors": [error], "data": {}},
+            {"errors": [dict(error, message="some other permission")]},
+            {"errors": [dict(error, extensions={"code": "validation-failed"})]},
+        ):
+            with self.subTest(result=result):
+                self.assertFalse(admin.permission_refusal(result))
+
+
+class SaveMutationTests(unittest.TestCase):
+    """The event form sends other mutations before its own update (custom URLs, voter
+    authentication, realm attributes, results website: EditElectionEventDataForm.tsx:1400-1426),
+    so a save is the mutation that writes the edited record, not the first one."""
+
+    URL = "http://localhost:3002/v1/graphql"
+
+    def body(self, text):
+        return '{"query":"%s"}' % text
+
+    def test_the_event_update_is_the_event_save(self):
+        body = self.body("mutation { update_sequent_backend_election_event(where: {}) { affected_rows } }")
+        self.assertTrue(admin.writes_record("POST", self.URL, body, "event"))
+
+    def test_a_by_pk_update_is_also_the_save(self):
+        body = self.body("mutation { update_sequent_backend_contest_by_pk(pk_columns: {}) { id } }")
+        self.assertTrue(admin.writes_record("POST", self.URL, body, "contest"))
+
+    def test_the_event_update_is_not_an_election_save(self):
+        body = self.body("mutation { update_sequent_backend_election_event(where: {}) { affected_rows } }")
+        self.assertFalse(admin.writes_record("POST", self.URL, body, "election"))
+
+    def test_other_mutations_of_the_event_form_are_not_its_save(self):
+        for text in ("mutation SetCustomUrls { set_custom_urls(key: login) { success } }",
+                     "mutation { manage_election_event_realm_attributes { id } }"):
+            self.assertFalse(admin.writes_record("POST", self.URL, self.body(text), "event"))
+
+    def test_a_query_naming_the_table_is_not_a_save(self):
+        body = self.body("query { update_sequent_backend_tenant }")
+        self.assertFalse(admin.writes_record("POST", self.URL, body, "settings"))
+
+    def test_the_area_drawer_saves_through_its_upsert_action(self):
+        # Area/FormContent.tsx:80 and queries/UpsertArea.ts: upsert_area, not a table update.
+        body = self.body("mutation UpsertArea($id: String) { upsert_area(id: $id) { id } }")
+        self.assertTrue(admin.writes_record("POST", self.URL, body, "area"))
+
+    def test_tenant_screens_save_the_tenant_row(self):
+        body = self.body("mutation { update_sequent_backend_tenant(where: {}) { affected_rows } }")
+        self.assertTrue(admin.writes_record("POST", self.URL, body, "settings"))
+
+
+class OvcsControlTests(unittest.TestCase):
+    def test_a_bound_radio_is_found_by_its_source_and_value(self):
+        # react-admin RadioButtonGroupInput and PrivacySettings.tsx:36-46 name the group by source.
+        self.assertEqual(
+            admin.bound_radio("presentation.network_data_policy", "do-not-store"),
+            'input[type="radio"][name="presentation.network_data_policy"][value="do-not-store"]',
+        )
+
+    def test_an_unnamed_radio_group_is_found_by_its_label_element(self):
+        # EventTimeZoneSettings.tsx:181-183 and VotingLifecycleSettings.tsx:149-156.
+        self.assertEqual(
+            admin.labelled_radio("event-log-time-zone", "primary"),
+            '[role="radiogroup"][aria-labelledby="event-log-time-zone"] '
+            'input[type="radio"][value="primary"]',
+        )
+
+    def test_a_plain_select_option_is_picked_by_value_in_the_open_listbox(self):
+        self.assertEqual(
+            admin.listbox_option("force-default"),
+            '[role="listbox"] li[role="option"][data-value="force-default"]',
+        )
+
+    def test_a_zone_label_names_the_city_the_picker_shows(self):
+        # TimeZonePicker shows "(GMT+09:00) Tokyo"; searchTimeZones ranks the exact city first.
+        self.assertEqual(admin.zone_city("Asia/Tokyo"), "Tokyo")
+        self.assertEqual(admin.zone_city("America/Argentina/Buenos_Aires"), "Buenos Aires")
+
+
+class SettingSetTests(unittest.TestCase):
+    """Several settings changed in one save: each is driven through the control it is bound to."""
+
+    def test_a_checkbox_bound_to_the_source_is_a_switch(self):
+        self.assertEqual(admin.control_kind(checkboxes=1, radios=0), "switch")
+
+    def test_radios_named_by_the_source_are_a_radio_group(self):
+        self.assertEqual(admin.control_kind(checkboxes=0, radios=2), "radio")
+
+    def test_anything_else_is_a_select(self):
+        self.assertEqual(admin.control_kind(checkboxes=0, radios=0), "select")
+
+    def test_a_switch_value_is_true_or_false(self):
+        self.assertEqual(admin.switch_state("true"), "on")
+        self.assertEqual(admin.switch_state("false"), "off")
+        with self.assertRaises(ValueError):
+            admin.switch_state("yes")
+
+    def test_shown_json_is_compared_as_data_not_as_text(self):
+        # SettingsLookAndFeel.tsx shows help links with JSON.stringify(links, null, 2).
+        self.assertTrue(admin.same_json('[\n  {\n    "url": "u"\n  }\n]', '[{"url": "u"}]'))
+        self.assertFalse(admin.same_json('[{"url": "v"}]', '[{"url": "u"}]'))
+        self.assertFalse(admin.same_json("not json", '[{"url": "u"}]'))
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeCdp:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, method, params):
+        self.sent.append((method, params))
+
+
+class FakeContext:
+    def __init__(self):
+        self.cdp = FakeCdp()
+        self.pages = []
+
+    def new_cdp_session(self, page):
+        self.pages.append(page)
+        return self.cdp
+
+
+class ZonePage:
+    def __init__(self):
+        self.context = FakeContext()
+
+
+class PinnedZoneTests(unittest.TestCase):
+    def test_the_page_is_given_the_zone_through_chromium_emulation(self):
+        page = ZonePage()
+        session = admin.pin_time_zone(page, "Europe/Madrid")
+        self.assertIs(session, page.context.cdp)
+        self.assertEqual(page.context.pages, [page])
+        self.assertEqual(
+            page.context.cdp.sent, [("Emulation.setTimezoneOverride", {"timezoneId": "Europe/Madrid"})]
+        )
+
+    def test_an_unknown_zone_is_refused_before_the_browser_is_asked(self):
+        page = ZonePage()
+        with self.assertRaises(ValueError):
+            admin.pin_time_zone(page, "Mars/Olympus")
+        self.assertEqual(page.context.cdp.sent, [])
+
+    def test_the_local_time_a_pinned_zone_shows_for_a_stored_instant(self):
+        self.assertEqual(admin.local_minutes("2026-12-31T10:00:00.000Z", "Europe/Madrid"), "2026-12-31T11:00")
+        self.assertEqual(admin.local_minutes("2027-07-15T10:00:00.000Z", "Europe/Madrid"), "2027-07-15T12:00")
+
+    def test_the_instant_a_local_time_is_stored_as_in_a_pinned_zone(self):
+        self.assertEqual(admin.stored_instant("2027-01-15T10:30", "Europe/Madrid"), "2027-01-15T09:30:00.000Z")
+        self.assertEqual(admin.stored_instant("2027-07-15T10:30", "Europe/Madrid"), "2027-07-15T08:30:00.000Z")
+
+
+class AutocompleteTests(unittest.TestCase):
+    def test_a_reference_autocomplete_is_found_by_its_source_name_inside_the_scope(self):
+        self.assertEqual(
+            admin.autocomplete_input("parent_id", ".MuiDrawer-paper form"),
+            '.MuiDrawer-paper form input[role="combobox"][name="parent_id"]',
+        )
+
+    def test_the_chips_of_an_array_autocomplete(self):
+        self.assertEqual(
+            admin.autocomplete_chips("area_contest_ids", ".MuiDrawer-paper form"),
+            '.MuiDrawer-paper form .MuiAutocomplete-root:has(input[role="combobox"][name="area_contest_ids"]) .MuiChip-label',
+        )
+
+    def test_an_area_row_is_edited_through_its_own_edit_icon(self):
+        self.assertEqual(
+            admin.area_edit("Robot second area"),
+            'tr:has(.area-name:text-is("Robot second area")) .edit-area-icon',
+        )
+
+
+class FixtureAreaTests(unittest.TestCase):
+    def document(self):
+        area = {"id": "a1", "name": "Council district", "parent_id": None, "annotations": {"weight": 2},
+                "presentation": {}}  # fmt: skip
+        return {"areas": [area], "area_contests": [{"id": "l1", "area_id": "a1", "contest_id": "c1"}]}
+
+    def test_a_new_area_copies_the_first_with_a_new_id_and_no_parent_or_contests(self):
+        document = self.document()
+        added = admin.add_area(document, "Robot second area")
+        self.assertEqual([area["name"] for area in document["areas"]], ["Council district", "Robot second area"])
+        self.assertIs(document["areas"][1], added)
+        self.assertNotEqual(added["id"], "a1")
+        self.assertIsNone(added["parent_id"])
+        self.assertEqual(added["annotations"], {})
+        self.assertEqual(document["area_contests"], [{"id": "l1", "area_id": "a1", "contest_id": "c1"}])
+        self.assertEqual(document["areas"][0]["annotations"], {"weight": 2})
+
+    def test_an_area_name_is_used_once(self):
+        document = self.document()
+        with self.assertRaises(ValueError):
+            admin.add_area(document, "Council district")

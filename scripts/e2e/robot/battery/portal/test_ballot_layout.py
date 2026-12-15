@@ -10,7 +10,7 @@ from scripts.e2e.robot.battery.portal import BallotLayout as layout
 
 
 def election():
-    document = fixtures.election_event("http://localhost:3000", "t")
+    document = fixtures.council_event("http://localhost:3000", "t")
     return types.SimpleNamespace(document=document, overlay=[])
 
 

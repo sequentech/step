@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Robot keywords that run release ballot rules without a stack.
+"""Robot keywords that run the ballot rules without a stack.
 
-The election comes from the release voting-load fixture, the same one the
+The election comes from the battery's voting-load fixture, the same one the
 stack suites import. Publication, selection rules, encryption and slates run
 in sequent-core through the sequent-core example `battery_rules`.
 """
@@ -133,6 +133,7 @@ class ElectionRules:
         style = self._write("style.json", self._style())
         broken = Path(self.directory) / "broken.json"
         broken.write_text("{ this is not json")
+        self.malformed = str(broken)
         try:
             self._run("interpret", style, str(broken))
         except AssertionError as error:
@@ -141,6 +142,22 @@ class ElectionRules:
             logger.info(f"The runner failure was reported as: {error}")
             return
         raise AssertionError("The runner accepted a malformed selection")
+
+    @keyword("the runner's result file should say it could not parse the selection file")
+    def malformed_selection_result(self):
+        out = Path(self.directory) / "result.json"
+        try:
+            document = json.loads(out.read_text())
+        except (OSError, json.JSONDecodeError) as error:
+            raise AssertionError(f"The runner left no readable result: {error}") from error
+        if not isinstance(document, dict) or document.get("ok") is not False:
+            raise AssertionError(f"The runner's result is not a failure: {str(document)[:STDERR_TAIL]}")
+        expected = f"parsing {self.malformed}"
+        if expected not in str(document.get("error")):
+            raise AssertionError(
+                f"The runner's error {str(document.get('error'))[:STDERR_TAIL]!r} does not mention {expected!r}"
+            )
+        logger.info(f"The runner's result reports: {document['error']}")
 
     def _write(self, name, value):
         path = Path(self.directory) / name
@@ -169,7 +186,7 @@ class ElectionRules:
     def council_contest(self):
         scratch.remove(self.directory)
         self.directory = tempfile.mkdtemp(prefix="battery-rules-", dir=scratch.run_root())
-        self.document = fixtures.election_event(
+        self.document = fixtures.council_event(
             "http://voting-portal.invalid", uuid.uuid4().hex[:12]
         )
         self.published = self.result = None
@@ -221,7 +238,7 @@ class ElectionRules:
         candidate["presentation"][flags[kind]] = True
         self.document["candidates"].append(candidate)
 
-    @keyword("the release ballot style is built")
+    @keyword("the ballot style is built")
     def publish(self):
         self.published = self._run("publish", self._write("document.json", self.document))
         logger.info(f"Publication: {json.dumps(self.published)[:2000]}")
@@ -318,8 +335,8 @@ class ElectionRules:
         """The decoded marks must be the marks the case gave.
 
         The portal re-encodes every selection and refuses it if the marks change
-        (wasm.rs test_contest_reencoding_js). It compares after the release
-        normalisation (util/normalize_vote.rs:14,83), which leaves out the
+        (wasm.rs test_contest_reencoding_js). It compares after the
+        normalisation (util/normalize_vote.rs:14,84), which leaves out the
         explicit invalid option and counts any plurality mark as a first choice,
         so the expected marks follow the same two rules.
         """

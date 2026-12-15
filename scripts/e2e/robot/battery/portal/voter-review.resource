@@ -6,6 +6,7 @@ Documentation    Steps shared by the voter portal review family. The five settin
 ...              written explicitly, both levels, so no row relies on a fixture default.
 Library          ../common/BatteryElection.py
 Library          PortalVoter.py
+Library          instructions.py
 
 
 *** Keywords ***
@@ -50,6 +51,7 @@ Candidates are listed in the custom order
     The contest setting "presentation.candidates_order" is custom
 
 The administrator imports the event, prepares it and opens online voting
+    Each contest's instruction follows its selection limit
     The administrator imports the election event
     The effective configuration is recorded in the log
     The administrator prepares the election and opens online voting
@@ -71,7 +73,7 @@ The published ballot should carry
 
 The voter challenges one ballot for Alice and it opens correctly
     [Arguments]    ${screenshot}=${EMPTY}
-    [Documentation]    Observations O5 to O8: the challenged ballot is opened with the release
+    [Documentation]    Observations O5 to O8: the challenged ballot is opened with the product's
     ...                sequent-core code outside the portal session.
     The voter challenges the ballot and downloads it
     The downloaded ballot should open correctly against the published election key

@@ -338,7 +338,10 @@ pub fn election_event(voting_portal_url: &str, tag: &str, area_specs: &[Area]) -
         .ok_or_else(|| anyhow!("the fixture's contest has no candidate"))?;
     set_name(&mut event["election_event"], &format!("Backend E2E {tag}"));
     // These journeys test the tally, not the seal, so the event says it doesn't seal.
-    event["election_event"]["presentation"]["ballot_box_seal_policy"] = json!("do-not-seal");
+    // Release 10.1 has no ballot box seals, so its event carries no seal policy.
+    if super::product::is_ovcs().map_err(|failure| anyhow!(failure.message))? {
+        event["election_event"]["presentation"]["ballot_box_seal_policy"] = json!("do-not-seal");
+    }
     let mut grace = main.clone();
     grace["id"] = json!(py::uuid4());
     set_name(&mut main, "E2E main election");

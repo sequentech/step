@@ -63,7 +63,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/area_settings_count.robot",
     "case": "Velvet reports a parent area's roll-up of its children",
-    "rationale": "Velvet rolls child area results into the parent's aggregate result (packages/velvet/src/pipes/do_tally/do_tally.rs:386-447): Region aggregate Alice 4, Bob 3, Carol 2."
+    "rationale": "Velvet rolls child area results into the parent's aggregate result (packages/velvet/src/pipes/do_tally/do_tally.rs:391-512): Region aggregate Alice 4, Bob 3, Carol 2."
   },
   {
     "scope": "area",
@@ -74,7 +74,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/areas_stack.robot",
     "case": "The stored area links keep the contest and each area's published ballot style carries it",
-    "rationale": "The area_contest links are stored and each area's published ballot style carries the contest (packages/sequent-core/src/ballot_style.rs:122-161)."
+    "rationale": "The area_contest links are stored and each area's published ballot style carries the contest (packages/sequent-core/src/ballot_style.rs:100-196)."
   },
   {
     "scope": "area",
@@ -96,7 +96,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/areas_stack.robot",
     "case": "The published ballot style of each area carries its own early voting choice",
-    "rationale": "Stored on North and published in North's ballot style area_presentation (packages/sequent-core/src/ballot_style.rs:123,153)."
+    "rationale": "Stored on North and published in North's ballot style area_presentation (packages/sequent-core/src/ballot_style.rs:144-153,181)."
   },
   {
     "scope": "area.presentation",
@@ -118,7 +118,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/area_settings_count.robot",
     "case": "Velvet gives an instant-runoff area set to process all ballots its own candidate totals",
-    "rationale": "An instant-runoff area set to process all ballots reports its own candidate totals North Alice 3, Bob 1, Carol 0. Read via get_area_tally_operation (packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs:222)."
+    "rationale": "An instant-runoff area set to process all ballots reports its own candidate totals North Alice 3, Bob 1, Carol 0. Read via get_area_tally_operation (packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs:208)."
   },
   {
     "scope": "area.annotations",
@@ -129,7 +129,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/area_settings_count.robot",
     "case": "Velvet hides the candidate totals of a plurality area set to skip candidate results",
-    "rationale": "A plurality area set to skip candidate results reports no candidate totals of its own. Read via get_area_tally_operation (packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs:222)."
+    "rationale": "A plurality area set to skip candidate results reports no candidate totals of its own. Read via get_area_tally_operation (packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs:208)."
   },
   {
     "scope": "area.annotations",
@@ -151,7 +151,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/area_settings_count.robot",
     "case": "Velvet refuses the aggregate results operation for a plurality area",
-    "rationale": "Velvet refuses aggregate-results at area level and exits non-zero (packages/velvet/src/pipes/do_tally/counting_algorithm/plurality_at_large.rs:156). Read via get_area_tally_operation (packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs:222)."
+    "rationale": "Velvet refuses aggregate-results at area level and exits non-zero (packages/velvet/src/pipes/do_tally/counting_algorithm/plurality_at_large.rs:134-138). Read via get_area_tally_operation (packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs:208)."
   },
   {
     "scope": "area.annotations",
@@ -162,7 +162,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/area_settings_count.robot",
     "case": "Velvet refuses the aggregate results operation for an instant-runoff area",
-    "rationale": "Refused for instant runoff as well (packages/velvet/src/pipes/do_tally/counting_algorithm/instant_runoff.rs:768)."
+    "rationale": "Refused for instant runoff as well (packages/velvet/src/pipes/do_tally/counting_algorithm/instant_runoff.rs:772-776)."
   },
   {
     "scope": "area.annotations",
@@ -195,7 +195,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/area_settings_count.robot",
     "case": "Velvet counts every ballot of an area without tally settings once",
-    "rationale": "Without annotations velvet applies weight 1 (get_area_weight, packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs:241) and records it in the area result."
+    "rationale": "Without annotations velvet applies weight 1 (get_area_weight, packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs:227) and records it in the area result."
   },
   {
     "scope": "area.annotations",
@@ -261,7 +261,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The tally service refuses voter-weighted voting while a published area still carries a weight",
-    "rationale": "create_tally_ceremony refuses voter-weighted voting while a published style carries an area weight (packages/windmill/src/services/ceremonies/tally_ceremony.rs:513-545)."
+    "rationale": "create_tally_ceremony refuses voter-weighted voting while a published style carries an area weight (packages/windmill/src/domain/tally_creation.rs:103-168)."
   },
   {
     "scope": "keys_ceremony",
@@ -272,7 +272,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
     "case": "The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes",
-    "rationale": "Stored ceremony row keeps the name passed to start-key-ceremony (packages/windmill/src/services/ceremonies/keys_ceremony.rs:369)."
+    "rationale": "Stored ceremony row keeps the name passed to start-key-ceremony (packages/windmill/src/services/ceremonies/keys_ceremony.rs:538-547)."
   },
   {
     "scope": "keys_ceremony",
@@ -294,7 +294,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
     "case": "Starting the key ceremony with threshold 1 instead of 2 is refused and stores no ceremony",
-    "rationale": "Matched with the accepted control \"The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes\": same event-wide automatic ceremony, same name and the same two trustees, threshold 1 instead of 2. The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker and that no ceremony is stored. The reason is not observable; its origin is windmill's threshold check (packages/windmill/src/services/ceremonies/keys_ceremony.rs:389-391), answered in plain text by packages/harvest/src/routes/keys_ceremony.rs:262-336."
+    "rationale": "Matched with the accepted control \"The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes\": same event-wide automatic ceremony, same name and the same two trustees, threshold 1 instead of 2. The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker and that no ceremony is stored. The reason is not observable; its origin is windmill's threshold check (packages/windmill/src/domain/keys_ceremony.rs:70-82), answered in plain text by packages/harvest/src/routes/keys_ceremony.rs:606-616."
   },
   {
     "scope": "keys_ceremony",
@@ -305,7 +305,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
     "case": "Starting the key ceremony with threshold 3 instead of 2 is refused and stores no ceremony",
-    "rationale": "Matched with the accepted control \"The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes\": same event-wide automatic ceremony, same name and the same two trustees, threshold 3 instead of 2. The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker and that no ceremony is stored. The reason is not observable; its origin is windmill's threshold check (packages/windmill/src/services/ceremonies/keys_ceremony.rs:389-391), answered in plain text by packages/harvest/src/routes/keys_ceremony.rs:262-336."
+    "rationale": "Matched with the accepted control \"The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes\": same event-wide automatic ceremony, same name and the same two trustees, threshold 3 instead of 2. The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker and that no ceremony is stored. The reason is not observable; its origin is windmill's threshold check (packages/windmill/src/domain/keys_ceremony.rs:70-82), answered in plain text by packages/harvest/src/routes/keys_ceremony.rs:606-616."
   },
   {
     "scope": "keys_ceremony",
@@ -327,7 +327,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
     "case": "The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes",
-    "rationale": "settings.policy is stored from the --automatic option (packages/windmill/src/services/ceremonies/keys_ceremony.rs:484)."
+    "rationale": "settings.policy is stored from the --automatic option (packages/windmill/src/domain/keys_ceremony.rs:139-150; packages/windmill/src/services/ceremonies/keys_ceremony.rs:502)."
   },
   {
     "scope": "keys_ceremony",
@@ -349,7 +349,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
     "case": "The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes",
-    "rationale": "is_default is derived: true when no election id is given (packages/windmill/src/services/ceremonies/keys_ceremony.rs:458)."
+    "rationale": "is_default is derived: true when no election id is given (packages/windmill/src/services/ceremonies/keys_ceremony.rs:481)."
   },
   {
     "scope": "keys_ceremony",
@@ -371,7 +371,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
     "case": "The service refuses a second event-wide key ceremony and keeps only the first",
-    "rationale": "The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker (harvest answers in plain text) and that only the first ceremony is stored. The reason is not observable; its origin is windmill's check for a running event-wide ceremony (packages/windmill/src/services/ceremonies/keys_ceremony.rs:412-418), answered by packages/harvest/src/routes/keys_ceremony.rs:262-336."
+    "rationale": "The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker (harvest answers in plain text) and that only the first ceremony is stored. The reason is not observable; its origin is windmill's check for a running event-wide ceremony (packages/windmill/src/domain/keys_ceremony.rs:86-115), answered by packages/harvest/src/routes/keys_ceremony.rs:606-616."
   },
   {
     "scope": "keys_ceremony",
@@ -382,7 +382,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
     "case": "The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes",
-    "rationale": "Derived from the elections' permission labels (packages/windmill/src/services/ceremonies/keys_ceremony.rs:470-473); the fixture election has none."
+    "rationale": "Derived from the elections' permission labels (packages/windmill/src/services/ceremonies/keys_ceremony.rs:504); the fixture election has none."
   },
   {
     "scope": "tally_sheet",
@@ -393,7 +393,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/sheets_stack.robot",
     "case": "The stored paper count keeps PENDING status, version 1, its channel, area, contest and content",
-    "rationale": "create-new-tally-sheet always stores PENDING (packages/harvest/src/routes/tally_sheets.rs:199)."
+    "rationale": "create-new-tally-sheet always stores PENDING (packages/harvest/src/routes/tally_sheets.rs:207)."
   },
   {
     "scope": "tally_sheet",
@@ -404,7 +404,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
     "case": "S3 Full election on the stack: a pending paper count leaves nested areas unchanged and Region stores only its own empty result",
-    "rationale": "A pending sheet leaves the stored contest totals and South's stored result at the online count (packages/windmill/src/postgres/tally_sheet.rs:56-73)."
+    "rationale": "A pending sheet leaves the stored contest totals and South's stored result at the online count (packages/windmill/src/postgres/tally_sheet.rs:56-74)."
   },
   {
     "scope": "tally_sheet",
@@ -415,7 +415,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/sheets_stack.robot",
     "case": "The stored paper count keeps the supervisor's approval",
-    "rationale": "review-tally-sheet stores APPROVED with the reviewer (packages/harvest/src/routes/tally_sheets.rs:259)."
+    "rationale": "review-tally-sheet stores APPROVED with the reviewer (packages/harvest/src/routes/tally_sheets.rs:268)."
   },
   {
     "scope": "tally_sheet",
@@ -459,7 +459,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/sheets_stack.robot",
     "case": "The service refuses a second review of an approved paper count and the stored count stays approved",
-    "rationale": "The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker (harvest answers in plain text) and that the stored sheet stays approved, version 1, not withdrawn. The reason is not observable; its origin is the 409 for a sheet that is not pending (packages/harvest/src/routes/tally_sheets.rs:298-309)."
+    "rationale": "The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker (harvest answers in plain text) and that the stored sheet stays approved, version 1, not withdrawn. The reason is not observable; its origin is the 409 for a sheet that is not pending (packages/harvest/src/routes/tally_sheets.rs:320-337)."
   },
   {
     "scope": "tally_sheet",
@@ -503,7 +503,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/area_settings_count.robot",
     "case": "Velvet reports approved PAPER and POSTAL counts under separate channels",
-    "rationale": "Velvet reports each channel in its own breakdown (save_tally_sheets_breakdown, packages/velvet/src/pipes/do_tally/do_tally.rs:131)."
+    "rationale": "Velvet reports each channel in its own breakdown (save_tally_sheets_breakdown, packages/velvet/src/pipes/do_tally/do_tally.rs:116)."
   },
   {
     "scope": "tally_sheet",
@@ -525,7 +525,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/family_count.robot",
     "case": "F02 Velvet counts plurality, areas side by side, weight 1, approved PAPER count",
-    "rationale": "With the approved sheet velvet's participation by channel lists PAPER 2 beside ONLINE 9 (votes_by_channel, packages/velvet/src/pipes/do_tally/tally.rs:335); F03 lists POSTAL 2 instead."
+    "rationale": "With the approved sheet velvet's participation by channel lists PAPER 2 beside ONLINE 9 (votes_by_channel, packages/velvet/src/pipes/do_tally/tally.rs:285); F03 lists POSTAL 2 instead."
   },
   {
     "scope": "tally_sheet",
@@ -547,7 +547,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/sheets_stack.robot",
     "case": "The service refuses a paper count with more votes than its census and stores no count",
-    "rationale": "The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker (harvest answers in plain text) and that no sheet is stored. The reason is not observable; its origin is the content validation total_votes_exceeds_census (packages/sequent-core/src/services/tally_sheet_validation.rs:231), answered by packages/harvest/src/routes/tally_sheets.rs:153-162."
+    "rationale": "The case asserts step-cli's failure line, Hasura's \"not a valid json response from webhook\" marker (harvest answers in plain text) and that no sheet is stored. The reason is not observable; its origin is the content validation total_votes_exceeds_census (packages/sequent-core/src/services/tally_sheet_validation.rs:258), answered by packages/harvest/src/routes/tally_sheets.rs:166-171."
   },
   {
     "scope": "tally_sheet",
@@ -591,7 +591,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/sheets_stack.robot",
     "case": "The stored paper count keeps PENDING status, version 1, its channel, area, contest and content",
-    "rationale": "The first sheet of a ballot box is version 1 (packages/windmill/src/postgres/tally_sheet.rs:181)."
+    "rationale": "The first sheet of a ballot box is version 1 (packages/windmill/src/postgres/tally_sheet.rs:189)."
   },
   {
     "scope": "tally_sheet",
@@ -602,7 +602,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/sheets_stack.robot",
     "case": "The stored corrected count keeps version 2 and the stored first count is withdrawn",
-    "rationale": "The correction is version 2; approving it withdraws version 1 (packages/windmill/src/postgres/tally_sheet.rs:301)."
+    "rationale": "The correction is version 2; approving it withdraws version 1 (packages/windmill/src/postgres/tally_sheet.rs:306)."
   },
   {
     "scope": "tally_sheet",
@@ -624,7 +624,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The stored tally configuration keeps the fixture's policies and the administrator's report settings",
-    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:438-441,558-566)."
+    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:557-561,591-596)."
   },
   {
     "scope": "tally.configuration",
@@ -635,7 +635,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The stored tally configuration keeps the other value of every event policy",
-    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:438-441,558-566)."
+    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:557-561,591-596)."
   },
   {
     "scope": "tally.configuration",
@@ -646,7 +646,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The stored tally configuration keeps the fixture's policies and the administrator's report settings",
-    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:438-441,558-566)."
+    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:557-561,591-596)."
   },
   {
     "scope": "tally.configuration",
@@ -657,7 +657,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The stored tally configuration keeps the other value of every event policy",
-    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:438-441,558-566)."
+    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:557-561,591-596)."
   },
   {
     "scope": "tally.configuration",
@@ -668,7 +668,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The stored tally configuration keeps the fixture's policies and the administrator's report settings",
-    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:438-441,558-566)."
+    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:557-561,591-596)."
   },
   {
     "scope": "tally.configuration",
@@ -679,7 +679,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The stored tally configuration keeps the other value of every event policy",
-    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:438-441,558-566)."
+    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:557-561,591-596)."
   },
   {
     "scope": "tally.configuration",
@@ -690,7 +690,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The stored tally configuration keeps the fixture's policies and the administrator's report settings",
-    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:438-441,558-566)."
+    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:557-561,591-596)."
   },
   {
     "scope": "tally.configuration",
@@ -701,7 +701,18 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The stored tally configuration keeps the other value of every event policy",
-    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:438-441,558-566)."
+    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:557-561,591-596)."
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "weighted_voting_policy",
+    "value": "voters-weighted-voting",
+    "layer": "service-behaviour",
+    "state": "read-back",
+    "kind": "output",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "The stored tally configuration keeps voter-weighted voting",
+    "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:557-561,591-596)."
   },
   {
     "scope": "tally.configuration",
@@ -713,17 +724,6 @@
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The stored tally configuration keeps voter-weighted voting and its weight batch count",
     "rationale": "Copied from the election event into the tally session configuration (packages/windmill/src/services/ceremonies/tally_ceremony.rs:438-441,558-566)."
-  },
-  {
-    "scope": "tally.configuration",
-    "field": "vote_weight_batches",
-    "value": "null",
-    "layer": "service-behaviour",
-    "state": "read-back",
-    "kind": "output",
-    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
-    "case": "The stored tally configuration keeps the fixture's policies and the administrator's report settings",
-    "rationale": "Recorded only for voter-weighted voting (packages/windmill/src/services/ceremonies/tally_ceremony.rs:563)."
   },
   {
     "scope": "tally.configuration",
@@ -738,50 +738,6 @@
   },
   {
     "scope": "tally.configuration",
-    "field": "consolidated_report_policy",
-    "value": "generate",
-    "layer": "service-behaviour",
-    "state": "read-back",
-    "kind": "configurable",
-    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
-    "case": "The stored tally configuration keeps the fixture's policies and the administrator's report settings",
-    "rationale": "Kept from the configuration passed to create_tally_ceremony (packages/windmill/src/services/ceremonies/tally_ceremony.rs:557)."
-  },
-  {
-    "scope": "tally.configuration",
-    "field": "consolidated_report_policy",
-    "value": "do-not-generate",
-    "layer": "service-behaviour",
-    "state": "read-back",
-    "kind": "configurable",
-    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
-    "case": "The stored tally configuration keeps the other value of every event policy",
-    "rationale": "Kept from the configuration passed to create_tally_ceremony (packages/windmill/src/services/ceremonies/tally_ceremony.rs:557)."
-  },
-  {
-    "scope": "tally.configuration",
-    "field": "report_content_template_id",
-    "value": "battery-results-template",
-    "layer": "service-behaviour",
-    "state": "read-back",
-    "kind": "configurable",
-    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
-    "case": "The stored tally configuration keeps the fixture's policies and the administrator's report settings",
-    "rationale": "Kept from the configuration passed to create_tally_ceremony (packages/windmill/src/services/ceremonies/tally_ceremony.rs:557)."
-  },
-  {
-    "scope": "tally.configuration",
-    "field": "report_content_template_id",
-    "value": "null",
-    "layer": "service-behaviour",
-    "state": "read-back",
-    "kind": "configurable",
-    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
-    "case": "The stored tally configuration keeps the other value of every event policy",
-    "rationale": "Kept from the configuration passed to create_tally_ceremony (packages/windmill/src/services/ceremonies/tally_ceremony.rs:557)."
-  },
-  {
-    "scope": "tally.configuration",
     "field": "delegated_voting_policy",
     "value": "enabled",
     "layer": "expected-refusal",
@@ -789,7 +745,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The tally service refuses voter-weighted voting together with delegated voting",
-    "rationale": "create_tally_ceremony refuses the combination with voter-weighted voting (packages/windmill/src/services/ceremonies/tally_ceremony.rs:448)."
+    "rationale": "create_tally_ceremony refuses the combination with voter-weighted voting (packages/windmill/src/domain/tally_creation.rs:27-40)."
   },
   {
     "scope": "tally.configuration",
@@ -800,7 +756,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The tally service refuses voter-weighted voting when decoded ballots are published",
-    "rationale": "create_tally_ceremony refuses the combination with voter-weighted voting (packages/windmill/src/services/ceremonies/tally_ceremony.rs:461)."
+    "rationale": "create_tally_ceremony refuses the combination with voter-weighted voting (packages/windmill/src/domain/tally_creation.rs:41-58)."
   },
   {
     "scope": "tally.configuration",
@@ -811,7 +767,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The tally service refuses voter-weighted voting for an instant-runoff contest",
-    "rationale": "create_tally_ceremony refuses the combination with voter-weighted voting (packages/windmill/src/services/ceremonies/tally_ceremony.rs:547-553)."
+    "rationale": "create_tally_ceremony refuses the combination with voter-weighted voting (packages/windmill/src/domain/tally_creation.rs:155-168)."
   },
   {
     "scope": "tally.configuration",
@@ -822,7 +778,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "The tally service refuses voter-weighted voting while an approved paper count exists",
-    "rationale": "create_tally_ceremony refuses the combination with voter-weighted voting (packages/windmill/src/services/ceremonies/tally_ceremony.rs:494)."
+    "rationale": "create_tally_ceremony refuses the combination with voter-weighted voting (packages/windmill/src/domain/tally_creation.rs:62-98)."
   },
   {
     "scope": "published_style",
@@ -833,7 +789,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/areas_stack.robot",
     "case": "The published ballot style carries the legacy multi-contest encoding when the contest refuses over-votes",
-    "rationale": "Resolved at publication from the contests' over-vote policies (packages/sequent-core/src/ballot_style.rs:181-205)."
+    "rationale": "Resolved at publication from the contests' over-vote policies (packages/sequent-core/src/ballot_style.rs:138-141,211-236)."
   },
   {
     "scope": "published_style",
@@ -855,7 +811,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/family_count.robot",
     "case": "F01 Velvet counts plurality, areas side by side, weight 1, PAPER count pending, so not handed to velvet",
-    "rationale": "Matched with F13, where only the counting method differs: plurality counts first preferences, Alice 4, Bob 3, Carol 2, and elects Alice (create_tally, packages/velvet/src/pipes/do_tally/tally.rs:465)."
+    "rationale": "Matched with F13, where only the counting method differs: plurality counts first preferences, Alice 4, Bob 3, Carol 2, and elects Alice (create_tally, packages/velvet/src/pipes/do_tally/tally.rs:379)."
   },
   {
     "scope": "contest",
@@ -943,7 +899,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/background_stack.robot",
     "case": "A seeded background of five area settings leaves the mayoral tally unchanged",
-    "rationale": "Non-interference, not an effect: the case reads the seeded value back from the stored North and South areas and shows that the hand-counted plurality tally (contest Alice 4, Bob 3, Carol 2; North Alice 3, Bob 1; South Alice 1, Bob 2, Carol 2) does not change. A pull request runs seed 1, one level of each setting. Both levels are the plurality area default (packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs:225-237)."
+    "rationale": "Non-interference, not an effect: the case reads the seeded value back from the stored North and South areas and shows that the hand-counted plurality tally (contest Alice 4, Bob 3, Carol 2; North Alice 3, Bob 1; South Alice 1, Bob 2, Carol 2) does not change. A pull request runs seed 1, one level of each setting. Both levels are the plurality area default (packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs:226-240)."
   },
   {
     "scope": "contest",
@@ -954,7 +910,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
     "case": "S11 Full election on the stack: instant runoff without any paper count stores each area's valid ballots without candidate totals",
-    "rationale": "No area tally setting is set: under instant runoff an unset area uses skip-candidate-results (docs/docusaurus/docs/07-developers/07-velvet/03-tally.md:150-151), so North and South store no candidate results but their own area results with 4 and 5 valid ballots (packages/velvet/src/pipes/do_tally/counting_algorithm/instant_runoff.rs:704,713; packages/windmill/src/services/ceremonies/results.rs:121-145), while the contest stores the final round Alice 4, Bob 5, Carol 0."
+    "rationale": "No area tally setting is set: under instant runoff an unset area uses skip-candidate-results (docs/docusaurus/docs/07-developers/07-velvet/03-tally.md:150-151), so North and South store no candidate results but their own area results with 4 and 5 valid ballots (packages/velvet/src/pipes/do_tally/counting_algorithm/instant_runoff.rs:716-719; packages/windmill/src/services/ceremonies/results.rs:122-145), while the contest stores the final round Alice 4, Bob 5, Carol 0."
   },
   {
     "scope": "area.annotations",
@@ -976,7 +932,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
     "case": "S9 Full election on the stack: instant runoff inside Region with North's weight of 3 elects Alice outright while a POSTAL count is pending",
-    "rationale": "A pending POSTAL count is left out of an instant-runoff tally: the stored contest stays Alice 10, Bob 5, Carol 2 (packages/windmill/src/postgres/tally_sheet.rs:56-73)."
+    "rationale": "A pending POSTAL count is left out of an instant-runoff tally: the stored contest stays Alice 10, Bob 5, Carol 2 (packages/windmill/src/postgres/tally_sheet.rs:56-74)."
   },
   {
     "scope": "tally_sheet",
@@ -999,5 +955,651 @@
     "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
     "case": "S10 Full election on the stack: an approved POSTAL count changes the winner for nested areas",
     "rationale": "An approved POSTAL count in nested areas is added to South's stored result (Alice 1, Bob 4, Carol 2) and the contest, and changes the winner to Bob."
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "batch_anonymity_policy",
+    "value": "warn",
+    "layer": "service-behaviour",
+    "state": "read-back",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "The stored tally configuration keeps the fixture's policies and the administrator's report settings",
+    "rationale": "With no event policy the session records the default warn.",
+    "product": "ovcs"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "batch_anonymity_policy",
+    "value": "refuse",
+    "layer": "service-behaviour",
+    "state": "read-back",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "The stored tally configuration keeps the other value of every event policy",
+    "rationale": "The session records the event's refuse policy.",
+    "product": "ovcs"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "delegated_voting_policy",
+    "value": "disabled",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "The stored tally configuration takes every event policy from the event, not from the request",
+    "rationale": "The request asks for enabled; create_tally_ceremony_with reads the event's policy instead and the session records disabled (tally_ceremony.rs:557-596).",
+    "binding": "packages/windmill/src/services/ceremonies/tally_ceremony.rs",
+    "product": "ovcs"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "delegated_voting_policy",
+    "value": "disabled",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "The stored tally configuration takes every event policy from the event, not from the request",
+    "rationale": "The request asks for enabled; create_tally_ceremony_with reads the event's policy instead and the session records disabled (tally_ceremony.rs:557-596).",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "weighted_voting_policy",
+    "value": "voters-weighted-voting",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "A vote weight of 3 under voter-weighted voting counts each North ballot three times",
+    "rationale": "Each North ballot of a voter with census vote-weight 3 counts three times: contest Alice 10, Bob 5, Carol 2 by hand count.",
+    "binding": "packages/windmill/src/services/ceremonies/tally_ceremony.rs",
+    "product": "ovcs"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "weighted_voting_policy",
+    "value": "voters-weighted-voting",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "A vote weight of 3 under voter-weighted voting counts each North ballot three times",
+    "rationale": "Each North ballot of a voter with census vote-weight 3 counts three times: contest Alice 10, Bob 5, Carol 2 by hand count.",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "weighted_voting_policy",
+    "value": "disabled-weighted-voting",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "Without voter-weighted voting each North ballot counts once whatever its voter's vote weight",
+    "rationale": "The same census vote-weight 3 is ignored under the event's disabled-weighted-voting: contest Alice 4, Bob 3, Carol 2.",
+    "binding": "packages/windmill/src/services/ceremonies/tally_ceremony.rs",
+    "product": "ovcs"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "weighted_voting_policy",
+    "value": "disabled-weighted-voting",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "Without voter-weighted voting each North ballot counts once whatever its voter's vote weight",
+    "rationale": "The same census vote-weight 3 is ignored under the event's disabled-weighted-voting: contest Alice 4, Bob 3, Carol 2.",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "election.status",
+    "field": "allow_tally",
+    "value": "allowed",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "An election whose tally is allowed is tallied",
+    "rationale": "An imported election with allow_tally allowed is tallied to the hand-counted totals Alice 4, Bob 3, Carol 2."
+  },
+  {
+    "scope": "election.status",
+    "field": "allow_tally",
+    "value": "disallowed",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "An election whose tally is disallowed refuses the tally",
+    "rationale": "Starting the electoral results tally is refused with 'tallying is disabled by its configuration' (tally_validation.rs:52-54)."
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "consolidated_report_policy",
+    "value": "generate",
+    "layer": "service-behaviour",
+    "state": "read-back",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "The stored tally configuration keeps the fixture's policies and the administrator's report settings",
+    "rationale": "Kept from the configuration passed to create_tally_ceremony (packages/windmill/src/services/ceremonies/tally_ceremony.rs:591). Storage contract only: nothing in OVCS reads the session's copy (see the unreachable entry of this row)."
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "consolidated_report_policy",
+    "value": "do-not-generate",
+    "layer": "service-behaviour",
+    "state": "read-back",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "The stored tally configuration keeps the other value of every event policy",
+    "rationale": "Kept from the configuration passed to create_tally_ceremony (packages/windmill/src/services/ceremonies/tally_ceremony.rs:591). Storage contract only: nothing in OVCS reads the session's copy (see the unreachable entry of this row)."
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "report_content_template_id",
+    "value": "battery-results-template",
+    "layer": "service-behaviour",
+    "state": "read-back",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "The stored tally configuration keeps the fixture's policies and the administrator's report settings",
+    "rationale": "Kept from the configuration passed to create_tally_ceremony (packages/windmill/src/services/ceremonies/tally_ceremony.rs:591). Storage contract only: nothing in OVCS reads the session's copy (see the unreachable entry of this row)."
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "report_content_template_id",
+    "value": "null",
+    "layer": "service-behaviour",
+    "state": "read-back",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "The stored tally configuration keeps the other value of every event policy",
+    "rationale": "Kept from the configuration passed to create_tally_ceremony (packages/windmill/src/services/ceremonies/tally_ceremony.rs:591). Storage contract only: nothing in OVCS reads the session's copy (see the unreachable entry of this row)."
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "consolidated_report_policy",
+    "value": "*",
+    "layer": "service-behaviour",
+    "state": "unreachable",
+    "kind": "configurable",
+    "suite": "",
+    "case": "",
+    "rationale": "Declared at packages/sequent-core/src/types/hasura/core.rs:660 (getter get_consolidated_report_policy at :680) (TallySessionConfiguration). Searched every package under packages/ (Rust and TypeScript; node_modules and build output excluded) for consolidated_report_policy and get_consolidated_report_policy: only tests read the session's copy (packages/windmill/src/services/ceremonies/tally_ceremony_creation_tests.rs, packages/windmill/tests/postgres_ceremony_adapters.rs, packages/sequent-core/tests/model_contracts.rs). Velvet reads only contest_encryption_policy from the session configuration (packages/velvet/src/pipes/generate_reports/generate_reports.rs:648-656,1146-1154); the consolidated report follows the election's own presentation.consolidated_report_policy (packages/velvet/src/pipes/generate_reports/generate_reports.rs:1161-1167). The value is stored and read back only.",
+    "reason": "no-behaviour-reader",
+    "reader_search": "grep -rn over packages/ (windmill, harvest, velvet, sequent-core, step-cli, admin-portal, voting-portal, ui-core, ui-essentials; node_modules and build output excluded) for consolidated_report_policy and get_consolidated_report_policy"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "report_content_template_id",
+    "value": "*",
+    "layer": "service-behaviour",
+    "state": "unreachable",
+    "kind": "configurable",
+    "suite": "",
+    "case": "",
+    "rationale": "Declared at packages/sequent-core/src/types/hasura/core.rs:656 (TallySessionConfiguration). Searched every package under packages/ (Rust and TypeScript; node_modules and build output excluded) for report_content_template_id: only tests read the session's copy (packages/windmill/src/services/ceremonies/tally_ceremony_creation_tests.rs, packages/windmill/tests/postgres_ceremony_adapters.rs, packages/sequent-core/tests/model_contracts.rs). Velvet reads only contest_encryption_policy from the session configuration (packages/velvet/src/pipes/generate_reports/generate_reports.rs:648-656,1146-1154); the consolidated report follows the election's own presentation.consolidated_report_policy (packages/velvet/src/pipes/generate_reports/generate_reports.rs:1161-1167). The value is stored and read back only.",
+    "reason": "no-behaviour-reader",
+    "reader_search": "grep -rn over packages/ (windmill, harvest, velvet, sequent-core, step-cli, admin-portal, voting-portal, ui-core, ui-essentials; node_modules and build output excluded) for report_content_template_id and reportContentTemplateId"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "batch_anonymity_policy",
+    "value": "warn",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/batch_anonymity_stack.robot",
+    "case": "Under the warn policy an area of four voters is counted",
+    "rationale": "North's four voters make a small batch; under warn the tally still stores Alice 4, Bob 3, Carol 2."
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "batch_anonymity_policy",
+    "value": "refuse",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/batch_anonymity_stack.robot",
+    "case": "Under the refuse policy an area of four voters holds the tally without results",
+    "rationale": "Under refuse the tally logs the refusal of North's batch of 4 voters and stores no results (batch_anonymity.rs:114-140)."
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "batch_anonymity_policy",
+    "value": "refuse",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/batch_anonymity_stack.robot",
+    "case": "Under the refuse policy areas of five voters each are counted",
+    "rationale": "The accepted counterpart: with five voters in each area the refuse policy lets the tally store Alice 4, Bob 3, Carol 3."
+  },
+  {
+    "scope": "published_style",
+    "field": "ballot_box_key",
+    "value": "absent",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
+    "kind": "output",
+    "suite": "scripts/e2e/robot/battery/tally/areas_stack.robot",
+    "case": "The published ballot styles carry no ballot box key while receipts are not signed by the ballot box",
+    "rationale": "Without receipts.policy signed-by-ballot-box publication sets no key (ballot_box_key.rs:90-105)."
+  },
+  {
+    "scope": "published_style",
+    "field": "ballot_box_key",
+    "value": "Ed25519 key with its key id",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
+    "kind": "output",
+    "suite": "scripts/e2e/robot/battery/tally/areas_stack.robot",
+    "case": "Every area's published ballot style carries the one ballot box key when receipts are signed by the ballot box",
+    "rationale": "Both areas publish the same key; its key_id equals the first 8 bytes of SHA-256 of the RFC 8410 SubjectPublicKeyInfo, recomputed by tally_oracles.py."
+  },
+  {
+    "scope": "published_style",
+    "field": "voter_credential_issuer",
+    "value": "absent",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
+    "kind": "output",
+    "suite": "scripts/e2e/robot/battery/tally/areas_stack.robot",
+    "case": "The published ballot styles carry no voter credential issuer without signed voter credentials",
+    "rationale": "Without a credential-requiring voter signing policy publication sets no issuer (voter_credentials.rs:260-280). A present issuer needs an HSM the stack has not got (docker-compose-base.yml:779)."
+  },
+  {
+    "scope": "area.annotations",
+    "field": "tally_operation",
+    "value": "skip-candidate-results",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/area_operations_stack.robot",
+    "case": "A plurality area set to skip candidate results stores its valid ballots without candidate totals",
+    "rationale": "South, set against the plurality default, stores 5 valid ballots and no candidate totals; North stores Alice 3, Bob 1, Carol 0."
+  },
+  {
+    "scope": "area.annotations",
+    "field": "tally_operation",
+    "value": "process-ballots-all",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/area_operations_stack.robot",
+    "case": "An instant-runoff area set to process all ballots stores its own candidate totals",
+    "rationale": "North, set against the instant-runoff default, stores Alice 3, Bob 1, Carol 0; South stores none."
+  },
+  {
+    "scope": "area",
+    "field": "parent_id",
+    "value": "Region",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+    "case": "S4 Full election on the stack: an approved paper count changes the winner and Region stores only its own empty result",
+    "rationale": "With North and South inside Region the tally also stores Region's own result, Alice 0, Bob 0, Carol 0; side by side (S2) it stores results for North and South only."
+  },
+  {
+    "scope": "area",
+    "field": "area_contest_ids",
+    "value": "North, South",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+    "case": "S1 Full election on the stack: a pending paper count leaves side-by-side areas unchanged",
+    "rationale": "Each linked area's voters get the contest's ballot and their ballots are stored per area: North Alice 3, Bob 1; South Alice 1, Bob 2, Carol 2."
+  },
+  {
+    "scope": "tally_sheet",
+    "field": "channel",
+    "value": "PAPER",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+    "case": "S2 Full election on the stack: an approved paper count changes the winner for side-by-side areas",
+    "rationale": "An approved PAPER count of Bob 2 for South is added: contest Alice 4, Bob 5, Carol 2, Bob wins."
+  },
+  {
+    "scope": "tally_sheet",
+    "field": "channel",
+    "value": "IN_PERSON",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+    "case": "S12 Full election on the stack: an approved IN_PERSON count changes the winner for side-by-side areas",
+    "rationale": "An approved IN_PERSON count of Bob 2 for South is added: contest Alice 4, Bob 5, Carol 2, Bob wins."
+  },
+  {
+    "scope": "tally_sheet",
+    "field": "content",
+    "value": "Alice 0, Bob 2, Carol 0",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+    "case": "S2 Full election on the stack: an approved paper count changes the winner for side-by-side areas",
+    "rationale": "The approved content's Bob 2 raises South to Alice 1, Bob 4, Carol 2 and changes the winner."
+  },
+  {
+    "scope": "tally_sheet",
+    "field": "area_id",
+    "value": "South",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+    "case": "S2 Full election on the stack: an approved paper count changes the winner for side-by-side areas",
+    "rationale": "The count is added to South's stored result only; North keeps Alice 3, Bob 1, Carol 0."
+  },
+  {
+    "scope": "tally_sheet",
+    "field": "contest_id",
+    "value": "mayoral contest",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/family_stack.robot",
+    "case": "S2 Full election on the stack: an approved paper count changes the winner for side-by-side areas",
+    "rationale": "The count is added to the mayoral contest's stored totals: Alice 4, Bob 5, Carol 2."
+  },
+  {
+    "scope": "area",
+    "field": "name",
+    "value": "North",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/sheet_import_stack.robot",
+    "case": "A paper count import resolves the area it names to that area's ballot box",
+    "rationale": "A CSV row naming North is resolved to North's area id and the mayoral contest (application.rs:743-752)."
+  },
+  {
+    "scope": "area",
+    "field": "name",
+    "value": "Nowhere (no such area)",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/sheet_import_stack.robot",
+    "case": "A paper count import naming no area of the event is refused",
+    "rationale": "A CSV row naming no area of the event is refused with unresolved_ballot_box 'Area 'Nowhere' not found'."
+  },
+  {
+    "scope": "contest.presentation",
+    "field": "cumulative_number_of_checkboxes",
+    "value": "3",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/sheet_import_stack.robot",
+    "case": "A cumulative contest with three checkboxes per candidate accepts three marks on each of two ballots",
+    "rationale": "Two ballots carrying 6 marks are accepted: at most 1 x 3 marks per ballot (validation.rs:25-36)."
+  },
+  {
+    "scope": "contest.presentation",
+    "field": "cumulative_number_of_checkboxes",
+    "value": "2",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/sheet_import_stack.robot",
+    "case": "A cumulative contest with two checkboxes per candidate refuses three marks on each of two ballots",
+    "rationale": "The same 6 marks exceed 2 ballots x 1 x 2 marks and are refused with invalid_total_valid_votes."
+  },
+  {
+    "scope": "contest.presentation",
+    "field": "cumulative_number_of_checkboxes",
+    "value": "3 on a plurality contest",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/sheet_import_stack.robot",
+    "case": "A plurality contest ignores the checkbox count and refuses more than one mark per ballot",
+    "rationale": "The checkbox count applies to cumulative contests only: 6 marks from 2 plurality ballots are refused (tally_sheet_validation.rs:131-149)."
+  },
+  {
+    "scope": "keys_ceremony",
+    "field": "settings",
+    "value": "{\"policy\": \"automated-ceremonies\"}",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
+    "case": "The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes",
+    "rationale": "Under the automated policy the ceremony completes once the trustees derive the joint key, and the ballot is then published."
+  },
+  {
+    "scope": "keys_ceremony",
+    "field": "trustee_ids",
+    "value": "both trustees",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
+    "case": "The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes",
+    "rationale": "Every trustee named by trustee_ids, and only those, reaches KEY_GENERATED or later in the ceremony status, which holds a joint public key."
+  },
+  {
+    "scope": "keys_ceremony",
+    "field": "settings",
+    "value": "{\"policy\": \"manual-ceremonies\"}",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
+    "case": "A manual key ceremony waits for the trustees' custody proofs and the ballot cannot be published meanwhile",
+    "rationale": "Under the manual policy the ceremony stays IN_PROGRESS after the joint key is derived and publication is refused with 'must complete before ballot publication'."
+  },
+  {
+    "scope": "area",
+    "field": "labels",
+    "value": "*",
+    "layer": "tally-behaviour",
+    "state": "unreachable",
+    "kind": "configurable",
+    "reason": "no-behaviour-reader",
+    "suite": "",
+    "case": "",
+    "rationale": "Area labels is persisted on import (packages/windmill/src/postgres/area.rs:448-452,743-747) and copied verbatim into the tally's results SQLite copy of the areas (packages/sequent-core/src/sqlite/area.rs:44-55, called from packages/windmill/src/services/ceremonies/velvet_tally.rs:1067); no counting, publication, access or report decision reads it. The seeded background case shows the tally unchanged with it set.",
+    "reader_search": "grep -rn for area.labels, .labels in packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/sequent-core/src and the admin-portal, voting-portal, ui-core and ui-essentials src trees (stories and tests excluded)"
+  },
+  {
+    "scope": "area",
+    "field": "type",
+    "value": "*",
+    "layer": "tally-behaviour",
+    "state": "unreachable",
+    "kind": "configurable",
+    "reason": "no-behaviour-reader",
+    "suite": "",
+    "case": "",
+    "rationale": "Area type is persisted on import (packages/windmill/src/postgres/area.rs:448-452,743-747) and copied verbatim into the tally's results SQLite copy of the areas (packages/sequent-core/src/sqlite/area.rs:44-55, called from packages/windmill/src/services/ceremonies/velvet_tally.rs:1067); no counting, publication, access or report decision reads it. The seeded background case shows the tally unchanged with it set.",
+    "reader_search": "grep -rn for area.r#type, .r#type in packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/sequent-core/src and the admin-portal, voting-portal, ui-core and ui-essentials src trees (stories and tests excluded)"
+  },
+  {
+    "scope": "area.annotations",
+    "field": "tally_operation",
+    "value": "aggregate-results",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/area_operations_stack.robot",
+    "case": "A plurality area set to aggregate results holds the tally without results",
+    "rationale": "South published with aggregate-results: the tally logs 'is not supported for PluralityAtLarge at Area level' and stores no results. Accepted counterpart: the same election with another operation for that area in this suite.",
+    "credit": "refused-level"
+  },
+  {
+    "scope": "area.annotations",
+    "field": "tally_operation",
+    "value": "aggregate-results",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/area_operations_stack.robot",
+    "case": "An instant-runoff area set to aggregate results holds the tally without results",
+    "rationale": "North published with aggregate-results: the tally logs 'is not supported for InstantRunoff at Area level' and stores no results. Accepted counterpart: the same election with another operation for that area in this suite.",
+    "credit": "refused-level"
+  },
+  {
+    "scope": "keys_ceremony",
+    "field": "is_default",
+    "value": "true",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
+    "case": "The stored event-wide automatic key ceremony keeps its name, threshold, trustees and policy and completes",
+    "rationale": "The event-wide ceremony is bound to the event's election: the published ballot encrypts to its key (ballot_style.rs:155-168)."
+  },
+  {
+    "scope": "keys_ceremony",
+    "field": "is_default",
+    "value": "false",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/ceremony_stack.robot",
+    "case": "The key ceremony for one election completes and its election's ballot is published to its key",
+    "rationale": "The ceremony started for one election is bound to that election: its published ballot encrypts to that ceremony's key."
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "contest_encryption_policy",
+    "value": "single-contest",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "A single-contest tally decodes each contest's own ballot and stores the hand count",
+    "rationale": "Under single-contest the tally decodes per-contest ballots to the hand count Alice 4, Bob 3, Carol 2 (generate_reports.rs:648-656)."
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "contest_encryption_policy",
+    "value": "multiple-contests",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "A multiple-contests tally decodes the voters' multi-contest ballots and stores the same hand count",
+    "rationale": "Under multiple-contests the tally decodes the voters' multi-contest ballots to the same hand count (generate_reports.rs:1146-1154)."
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "delegated_voting_policy",
+    "value": "enabled",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "Delegating a vote to Alice’s first supporter adds one vote for Alice",
+    "binding": "packages/windmill/src/services/ceremonies/tally_ceremony.rs",
+    "rationale": "The absent North voter delegates to voter one and raises Alice from four to five votes without adding a cast.",
+    "product": "ovcs"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "delegated_voting_policy",
+    "value": "enabled",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "Delegating a vote to Alice’s first supporter adds one vote for Alice",
+    "rationale": "The absent North voter delegates to voter one and raises Alice from four to five votes without adding a cast.",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "delegated_voting_policy",
+    "value": "disabled",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "With delegation disabled the absent voter adds no vote for Alice",
+    "binding": "packages/windmill/src/services/ceremonies/tally_ceremony.rs",
+    "rationale": "The identical census yields the nine original votes with no extra vote for Alice.",
+    "product": "ovcs"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "delegated_voting_policy",
+    "value": "disabled",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "With delegation disabled the absent voter adds no vote for Alice",
+    "rationale": "The identical census yields the nine original votes with no extra vote for Alice.",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "weighted_voting_policy",
+    "value": "areas-weighted-voting",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "With decoded ballots included an area weight still triples North’s votes",
+    "binding": "packages/windmill/src/services/ceremonies/tally_ceremony.rs",
+    "rationale": "North votes count three times, even with decoded ballots included. The tally refuses that combination with voter weights.",
+    "product": "ovcs"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "weighted_voting_policy",
+    "value": "areas-weighted-voting",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "With decoded ballots included an area weight still triples North’s votes",
+    "rationale": "North votes count three times, even with decoded ballots included. The tally refuses that combination with voter weights.",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "decoded_ballots_inclusion_policy",
+    "value": "not-included",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "A vote weight of 3 under voter-weighted voting counts each North ballot three times",
+    "rationale": "Voter weights with publication disabled complete the tally at 10, 5 and 2. The paired included case rejects the combination before counting."
+  },
+  {
+    "scope": "tally.configuration",
+    "field": "decoded_ballots_inclusion_policy",
+    "value": "included",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "With decoded ballots included an area weight still triples North’s votes",
+    "rationale": "Area weights permit a complete tally when decoded ballots are included. The paired voter-weighted case is refused. This tests compatibility at tally time, not the contents of a results archive."
+  },
+  {
+    "scope": "tally_sheet",
+    "field": "import_id",
+    "value": "submitted import",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "output",
+    "suite": "scripts/e2e/robot/battery/tally/sheet_import_stack.robot",
+    "case": "A paper count import resolves the area it names to that area's ballot box",
+    "rationale": "The supervisor approves this import and the resulting sheet for the named area references the submitted import ID."
   }
 ]

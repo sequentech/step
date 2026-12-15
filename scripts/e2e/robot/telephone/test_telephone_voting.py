@@ -71,5 +71,17 @@ class KeysTests(unittest.TestCase):
         self.assertIn("{{PIN}}", script)
 
 
+class StoredChannelTests(unittest.TestCase):
+    def test_each_counted_voter_reads_as_one_channel(self):
+        self.assertEqual(telephone.stored_channels({"TELEPHONE": 2, "ONLINE": 1, "KIOSK": 0}),
+                         ["ONLINE", "TELEPHONE", "TELEPHONE"])
+
+    def test_no_voter_reads_as_no_channel(self):
+        self.assertEqual(telephone.stored_channels({}), [])
+
+    def test_a_ballot_without_a_channel_reads_as_none(self):
+        self.assertEqual(telephone.stored_channels({"TELEPHONE": 1, None: 1}), ["None", "TELEPHONE"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,7 +6,13 @@ import json
 import types
 import unittest
 
-from scripts.e2e.robot.battery.ballot.BallotService import BallotService, casting_voters
+from scripts.e2e.robot.battery.ballot.BallotService import (
+    OVER_VOTE,
+    OVER_VOTE_REFUSED,
+    VOTE_SLOTS,
+    BallotService,
+    casting_voters,
+)
 
 ROW = {
     "blank votes": "warn",
@@ -43,15 +49,15 @@ def style(encryption, decline="enabled", blank_ballots="enabled"):
 
 
 class Document(unittest.TestCase):
-    def test_one_election_contest_and_four_options_per_row(self):
+    def test_each_row_gets_one_contest_and_only_the_write_in_row_gets_a_slot(self):
         service = BallotService()
-        rows = {"Row 01": ROW, "Row 02": dict(ROW, decline="enabled")}
+        rows = {"Row 01": ROW, "Row 02": {**ROW, "decline": "enabled", "Mayor contest allow_writeins": "false"}}
         service.build("multiple-contests", **rows)
         document = service.stack.document
         self.assertEqual(len(document["elections"]), 2)
         self.assertEqual(len(document["contests"]), 2)
         self.assertEqual(len(document["area_contests"]), 2)
-        self.assertEqual(len(document["candidates"]), 8)
+        self.assertEqual(len(document["candidates"]), 9)
         self.assertEqual(
             document["election_event"]["presentation"]["contest_encryption_policy"],
             "multiple-contests",
@@ -75,9 +81,13 @@ class Document(unittest.TestCase):
         }
         self.assertEqual(
             markers,
-            {"A": (None, None), "B": (None, None), "Blank vote": (True, None),
-             "Invalid vote": (None, True)},
+            {"A": (False, False), "B": (False, False), "Blank vote": (True, False),
+             "Invalid vote": (False, True), "Write-in": (False, False)},
         )  # fmt: skip
+        self.assertEqual(
+            [c["contest_id"] for c in document["candidates"] if c["presentation"]["is_write_in"]],
+            [contest["id"]],
+        )
 
 
 class Plan(unittest.TestCase):
@@ -133,7 +143,7 @@ PUBLISHED = {
 
 
 class Admin:
-    """Answers the Hasura queries with rows shaped as the release stores them."""
+    """Answers the Hasura queries with rows shaped as OVCS stores them."""
 
     def __init__(self, results=None):
         self.results = results or {}
@@ -152,8 +162,6 @@ class Admin:
         if "sequent_backend_contest(" in query:
             return {"rows": [{"id": "c1", "election_id": "e1",
                               "presentation": PUBLISHED["contests"][0]["presentation"]}]}  # fmt: skip
-        if "cast_vote" in query:
-            return {"rows": [{"id": "v1"}, {"id": "v2"}, {"id": "v3"}]}
         if "tally_session_execution" in query:
             return {"rows": [{"results_event_id": "r1"}]}
         raise AssertionError(f"Unexpected query {query}")
@@ -166,7 +174,13 @@ def service(results=None):
     stack.event = "ev"
     stack.step = lambda *args, **kwargs: (0, "")
     stack.completed = lambda *args: None
+    stack.wait_for_ballot_box_seals = lambda: None
     stack.client = types.SimpleNamespace(StepCli=types.SimpleNamespace(last_id=lambda output: "s1"))
+    stack.ballot_box_ballots = lambda election: [
+        {"ballot_id": bid, "ballot_id_source": source, "status": "valid", "election_id": election,
+         "area_id": "a1", "voter": voter}
+        for voter, bid, source in ((1, "b-ada", "box"), (3, "b-cy", "receipt"), (5, "b-ed", "box"))
+    ]  # fmt: skip
     stack.names = {"ca": "A", "cb": "B", "cblank": "Blank vote", "cinvalid": "Invalid vote"}
     service.encryption = "multiple-contests"
     service.election_ids = {"Row 01": "e1"}
@@ -189,8 +203,64 @@ class RealShapes(unittest.TestCase):
     def test_stored_ballots_match_the_voters_who_cast(self):
         under_test = service()
         under_test.cast_rows = {"Row 01": ["Ada", "Cy", "Ed"]}
+        under_test.cast_ids = {"Row 01": {1: "b-ada", 3: "b-cy", 5: "b-ed"}}
         actions = {v: under_test.rows["Row 01"][v] for v in ("Ada", "Bo", "Cy", "Di", "Ed")}
         under_test.check_cast("Row 01", **actions)
+
+    def test_stored_ballots_are_read_from_the_election_ballot_box(self):
+        """OVCS keeps cast votes in the event's ballot box, not sequent_backend_cast_vote."""
+        under_test = service()
+        under_test.cast_rows = {"Row 01": ["Ada", "Cy", "Ed"]}
+        under_test.cast_ids = {"Row 01": {1: "b-ada", 3: "b-cy", 5: "b-ed"}}
+        actions = {v: under_test.rows["Row 01"][v] for v in ("Ada", "Bo", "Cy", "Di", "Ed")}
+        asked = []
+        stored = under_test.stack.ballot_box_ballots
+        under_test.stack.ballot_box_ballots = lambda election: asked.append(election) or stored(election)
+        under_test.check_cast("Row 01", **actions)
+        self.assertEqual(asked, ["e1"])
+
+    def test_a_stored_ballot_from_a_voter_who_did_not_cast_fails(self):
+        under_test = service()
+        under_test.cast_rows = {"Row 01": ["Ada", "Cy", "Ed"]}
+        under_test.cast_ids = {"Row 01": {1: "b-ada", 2: "b-bo", 3: "b-cy"}}
+        actions = {v: under_test.rows["Row 01"][v] for v in ("Ada", "Bo", "Cy", "Di", "Ed")}
+        with self.assertRaises(AssertionError):
+            under_test.check_cast("Row 01", **actions)
+
+    def test_a_box_ballot_id_other_than_the_receipt_fails(self):
+        under_test = service()
+        under_test.cast_rows = {"Row 01": ["Ada", "Cy", "Ed"]}
+        under_test.cast_ids = {"Row 01": {1: "b-other", 3: "b-cy", 5: "b-ed"}}
+        actions = {v: under_test.rows["Row 01"][v] for v in ("Ada", "Bo", "Cy", "Di", "Ed")}
+        with self.assertRaises(AssertionError):
+            under_test.check_cast("Row 01", **actions)
+
+    def test_a_receipt_sourced_id_is_not_compared(self):
+        """A "receipt" row carries the ID the library recorded: equality would prove nothing."""
+        under_test = service()
+        under_test.cast_rows = {"Row 01": ["Ada", "Cy", "Ed"]}
+        under_test.cast_ids = {"Row 01": {1: "b-ada", 3: "b-other", 5: "b-ed"}}
+        actions = {v: under_test.rows["Row 01"][v] for v in ("Ada", "Bo", "Cy", "Di", "Ed")}
+        under_test.check_cast("Row 01", **actions)
+
+    def test_encoder_refusal_is_looked_up_by_voter_then_row_as_spoken(self):
+        from scripts.e2e.robot.battery.ballot.BallotService import VOTE_SLOTS
+
+        under_test = service()
+        under_test.refusals = {"Over-votes refused": {"Bo": f"{VOTE_SLOTS} (2 > 1)"}}
+        under_test.check_refused("Bo", "Over-votes refused")
+        with self.assertRaises(AssertionError):
+            under_test.check_refused("Ada", "Over-votes refused")
+
+    def test_no_tally_starts_before_all_seals_are_ready(self):
+        from unittest.mock import Mock
+
+        under_test = service()
+        under_test.stack.step = Mock(return_value=(0, ""))
+        under_test.stack.wait_for_ballot_box_seals = Mock(side_effect=TimeoutError("unsealed"))
+        with self.assertRaisesRegex(TimeoutError, "unsealed"):
+            under_test.tally()
+        self.assertEqual([call.args[0] for call in under_test.stack.step.call_args_list], ["update-event-voting-status"])
 
     def test_tally_rows_bigints_and_extended_metrics(self):
         results = {
@@ -215,6 +285,74 @@ class RealShapes(unittest.TestCase):
         under_test.check_ballot_marks("Row 01", "1", "1")
         with self.assertRaises(AssertionError):
             under_test.check_ballot_marks("Row 01", "1", "not reported")
+
+
+OVER_VOTE_ROW = dict(ROW, Bo=OVER_VOTE)
+REFUSED_ROW = dict(ROW, Bo=OVER_VOTE_REFUSED)
+
+
+class OverVotes(unittest.TestCase):
+    """The packed layout pair: Bo marks A and B in a contest of at most one choice."""
+
+    def test_an_over_vote_holds_both_candidates_and_no_marker(self):
+        (bo,) = BallotService()._selection("Bo", style("multiple-contests"), False, OVER_VOTE)
+        chosen = [c["id"] for c in bo["choices"] if c["selected"] == 0]
+        self.assertEqual((chosen, bo["is_explicit_invalid"]), (["a", "b"], False))
+
+    def test_a_refused_over_vote_is_not_a_cast(self):
+        self.assertEqual(casting_voters(REFUSED_ROW), ["Ada", "Cy", "Ed"])
+        self.assertEqual(casting_voters(OVER_VOTE_ROW), ["Ada", "Bo", "Cy", "Ed"])
+
+    def encoder(self, over_vote_outcome):
+        """The encoder answers `over_vote_outcome` to a selection of A and B, else encrypts."""
+        ok = types.SimpleNamespace(returncode=0, stdout='{"ballotId": "x"}\n', stderr="")
+
+        def run(style, selection):
+            (contest,) = selection
+            marked = [c for c in contest["choices"] if c["selected"] == 0]
+            return over_vote_outcome if len(marked) == 2 else ok
+
+        under_test = BallotService()
+        under_test.rows = {"Row L": REFUSED_ROW}
+        under_test._style = lambda number, row: style("multiple-contests")
+        under_test._run_encrypt = run
+        under_test.stack.voting_portal = types.SimpleNamespace(
+            cast=lambda token, ballot: ({"ballot_id": ballot["ballotId"]}, None))
+        under_test.stack.tokens = {n: f"t{n}" for n in range(1, 6)}
+        return under_test
+
+    def test_the_encoder_refusal_is_observed_not_assumed(self):
+        refused = types.SimpleNamespace(returncode=1, stdout="", stderr=VOTE_SLOTS + " (2 > 1)")
+        under_test = self.encoder(refused)
+        under_test.cast_all()
+        self.assertEqual(under_test.cast_rows["Row L"], ["Ada", "Cy", "Ed"])
+        under_test.check_refused("Bo", "Row L")
+        encoded = types.SimpleNamespace(returncode=0, stdout='{"ballotId": "x"}\n', stderr="")
+        under_test = self.encoder(encoded)
+        with self.assertRaisesRegex(AssertionError, "Bo's over-vote was encoded"):
+            under_test.cast_all()
+
+    def test_a_refusal_for_another_reason_fails(self):
+        other = types.SimpleNamespace(returncode=1, stdout="", stderr="network down")
+        under_test = self.encoder(other)
+        under_test.cast_all()
+        with self.assertRaises(AssertionError):
+            under_test.check_refused("Bo", "Row L")
+
+    def test_the_published_layout_and_implicit_invalid_count(self):
+        under_test = service()
+        under_test.stack.published_styles = lambda: [dict(PUBLISHED,
+            multi_contest_encoding_mode="expanded-capacity")]  # fmt: skip
+        under_test.check_layout("Row 01", "expanded-capacity")
+        with self.assertRaises(AssertionError):
+            under_test.check_layout("Row 01", "legacy")
+        under_test.results = {"Row 01": {"contest": {
+            "elegible_census": 5, "total_votes": 4, "total_valid_votes": 3,
+            "total_blank_votes": 2, "explicit_blank_votes": 1, "implicit_blank_votes": 1,
+            "total_invalid_votes": 1, "explicit_invalid_votes": 0, "implicit_invalid_votes": 1}}}  # fmt: skip
+        under_test.check_counts_with_implicit_invalid("Row 01", "3", "1", "1", "0", "1")
+        with self.assertRaises(AssertionError):
+            under_test.check_counts("Row 01", "3", "1", "1", "1")
 
 
 if __name__ == "__main__":

@@ -41,6 +41,8 @@ PC-08a Like PC-08 but candidates in the custom order: only the listed order chan
     When the voter signs in to the voting portal
     And the voter starts voting
     Then the candidates should be listed as    Carol    Alice    Bob
+    And the contest instruction should read "Vote for no more than 2"
+    And the contest legend should read "Council seats Select up to 2 options"
     And a screenshot named PC-08a-custom-order is saved
     When the voter selects only Alice and continues to review
     Then no warning should appear before the review
@@ -72,6 +74,8 @@ PC-08b Like PC-08 but the audit button beside the cast button: only its place ch
     When the voter signs in to the voting portal
     And the voter starts voting
     Then the candidates should be listed as    Alice    Bob    Carol
+    And the contest instruction should read "Vote for no more than 2"
+    And the contest legend should read "Council seats Select up to 2 options"
     When the voter selects only Alice and continues to review
     Then no warning should appear before the review
     And the review should show only Alice
@@ -101,6 +105,8 @@ PC-04c Like PC-03 but the election asks for confirmation: the cast confirmation 
     When the voter signs in to the voting portal
     And the voter starts voting
     Then the candidates should be listed as    Alice    Bob    Carol
+    And the contest instruction should read "Vote for no more than 1"
+    And the contest legend should read "Council seats Select up to 1 option"
     When the voter selects only Alice and continues to review
     Then no warning should appear before the review
     And the review should show only Alice
@@ -131,6 +137,8 @@ PC-07c Like PC-08 but without the cast confirmation: the dialogs stay the same
     When the voter signs in to the voting portal
     And the voter starts voting
     Then the candidates should be listed as    Alice    Bob    Carol
+    And the contest instruction should read "Vote for no more than 2"
+    And the contest legend should read "Council seats Select up to 2 options"
     When the voter selects only Alice and continues to review
     Then no warning should appear before the review
     And the review should show only Alice

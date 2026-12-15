@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Opt-in: telephone voters call the released IVR simulator (Beyond's ivr-cli, dev
+Documentation    Opt-in: telephone voters call the pinned Beyond IVR simulator (Beyond's ivr-cli, dev
 ...              bundle), which signs them in through the event realm's ivr-voting client and casts
 ...              through harvest, so their ballots are telephone ballots. The calls are placed by the
 ...              public telephone load test driver (step-cli scripts/run_telephone_load_test.py) with
@@ -10,7 +10,7 @@ Documentation    Opt-in: telephone voters call the released IVR simulator (Beyon
 ...              lane, shard or coverage account; see README.md for how to run it and for its status.
 Library          ../battery/common/BatteryElection.py
 Library          TelephoneVoting.py
-Test Setup       The operator has supplied the released telephone simulator
+Test Setup       The operator has supplied the pinned Beyond telephone simulator
 Test Teardown    Remove the local fixture and CLI session
 Test Timeout     30 minutes
 Test Tags        opt-in-telephone    scope:voting_channels
@@ -22,6 +22,7 @@ An election offered by telephone, in which each voter chooses one of Alice, Bob 
     The contest setting "min_votes" is 1
     The contest setting "max_votes" is 1
     The contest setting "presentation.candidates_order" is "alphabetical"
+    The event carries the public telephone fixture's IVR configuration
 
 *** Test Cases ***
 Telephone calls cast only while telephone voting is open, and the tally counts each call's choice
@@ -29,6 +30,7 @@ Telephone calls cast only while telephone voting is open, and the tally counts e
     When the administrator imports the election event
     And 3 telephone voters with a date of birth and a PIN join the census
     And the administrator prepares the election and opens online voting
+    And the ivr-service client should read the election event
     And telephone voter 1 calls to choose Alice and is turned away before the ballot locator
     Then the event should store 0 ballots, each cast through the TELEPHONE channel
     When the administrator opens telephone voting

@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Telephone voters calling the released IVR simulator (opt-in, see README.md).
+"""Telephone voters calling the pinned Beyond IVR simulator (opt-in, see README.md).
 
 The calls are placed by the public telephone load test driver,
 packages/step-cli/scripts/run_telephone_load_test.py: it writes the phone
 configuration, renders one input script per voter and runs the operator's
-`ivr-cli --bundle dev`, the released simulator, against this stack's
+`ivr-cli --bundle dev`, built from the pinned Beyond revision, against this stack's
 Keycloak and Hasura. Nothing here stands in for the client.
 """
 
@@ -19,6 +19,8 @@ from pathlib import Path
 from robot.api import logger
 from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
+
+from scripts.e2e.robot.telephone import ivr_fixture
 
 ROOT = Path(__file__).resolve().parents[4]
 PUBLIC_DRIVER = ROOT / "packages/step-cli/scripts"
@@ -36,7 +38,7 @@ def missing_inputs(env):
     if not missing:
         return ""
     return (
-        "Opt-in telephone case: set " + ", ".join(missing) + " (the released ivr-cli and the "
+        "Opt-in telephone case: set " + ", ".join(missing) + " (the pinned Beyond ivr-cli and the "
         "ivr-service / ivr-voting client secrets this stack's windmill gives imported realms)"
     )
 
@@ -121,12 +123,14 @@ class TelephoneVoting:
     def election(self):
         return BuiltIn().get_library_instance("BatteryElection")
 
-    @keyword("the operator has supplied the released telephone simulator")
+    @keyword("the operator has supplied the pinned Beyond telephone simulator")
     def require_simulator(self):
         reason = missing_inputs(os.environ)
         if reason:
             BuiltIn().skip(reason)
-        logger.info(f"Using the operator's ivr-cli at {os.environ[SIMULATOR]}.")
+        if not os.access(os.environ[SIMULATOR].strip(), os.X_OK):
+            raise AssertionError(f"{SIMULATOR} does not name an executable ivr-cli")
+        logger.info("Using the operator's ivr-cli.")
 
     @keyword("${count:\\d+} telephone voters with a date of birth and a PIN join the census")
     def add_voters(self, count):
@@ -151,6 +155,33 @@ class TelephoneVoting:
         if stored != status:
             raise AssertionError(f"The election's telephone voting status is {stored}, not {status}")
         logger.info(f"Telephone voting is {status}.")
+
+    @keyword("the event carries the public telephone fixture's IVR configuration")
+    def apply_ivr(self):
+        """The service-account user and event IVR annotations of the public telephone fixture
+        (ivr_fixture.py), checked field for field against it before the import."""
+        from scripts.e2e.journeys import client
+
+        source = ivr_fixture.canonical()
+        document = self.election.document
+        ivr_fixture.apply_parts(document, source, client.TENANT_ID)
+        ivr_fixture.check_parts(document, source, client.TENANT_ID)
+        logger.info("The event carries the canonical IVR clients, flow, service account and annotations.")
+
+    @keyword("the ivr-service client should read the election event")
+    def probe_event(self):
+        """Read the event as the IVR does before any call, so a setup fault fails here with its
+        cause, never as a telephone refusal."""
+        from scripts.e2e.journeys import client
+
+        election = self.election
+        finding = ivr_fixture.probe(
+            client.KEYCLOAK_URL, client.event_realm(election.event), SERVICE_CLIENT,
+            os.environ[SECRETS[0]], client.HASURA_URL, election.event,
+        )  # fmt: skip
+        if finding:
+            raise AssertionError(f"Telephone setup: {finding}")
+        logger.info("The ivr-service client reads the election event.")
 
     @keyword("the administrator opens telephone voting")
     def open_telephone(self):
@@ -209,21 +240,30 @@ class TelephoneVoting:
         if self._call(number, name):
             raise AssertionError(f"Telephone voter {number}'s call reached the ballot locator")
 
-    @keyword("the event should store ${count:\\d+} ballot${plural:s?}, each cast through the ${channel} channel")
-    def check_stored(self, count, channel, plural=""):
-        """The release stores the token's channel in the cast vote (windmill postgres/cast_vote.rs:138-147)."""
+    @keyword("the event should store ${count:\\d+} ballots, each cast through the ${channel} channel")
+    def check_stored(self, count, channel):
+        """The product stores the token's channel with each accepted ballot: OVCS in the ballot
+        box (`ballot_box_ballot.voting_channel`, electoral-log adapters/ballot_box.rs:139-148, filled
+        by windmill insert_cast_vote.rs:1210-1222), release 10.1 in the cast vote's annotations
+        (windmill postgres/cast_vote.rs:138-147). Read through BatteryElection's voters per channel
+        (OVCS getElectionStats, release 10.1 the administrator's cast votes: distinct voters by the
+        channel of their latest ballot); each telephone voter casts once here, so it counts
+        ballots. The tally then checks each call's choice."""
         election = self.election
-        rows = election.admin.query(
-            """query ($event: uuid!) {
-              rows: sequent_backend_cast_vote(where: {election_event_id: {_eq: $event}}) { annotations }
-            }""",
-            {"event": election.event},
-        )["rows"]
-        channels = sorted(str((row["annotations"] or {}).get("voting_channel")) for row in rows)
+        # The telephone voters sign in with a PIN, not the battery census's username-as-password
+        # (journeys/voting.py:50-57), so stored_ballots() (each battery voter's own view) cannot
+        # see their ballots; the administrator's per-channel count does, one voter per ballot here.
+        channels = stored_channels(election.voters_by_channel(election.election))
         expected = [channel] * int(count)
         if channels != expected:
             raise AssertionError(f"The event stores ballots through {channels}, expected {expected}")
         logger.info(f"The event stores {count} ballot(s), each cast through the {channel} channel.")
+
+
+def stored_channels(voters_by_channel):
+    """One channel name per counted voter, sorted: {"TELEPHONE": 2} reads ["TELEPHONE", "TELEPHONE"].
+    A ballot that names no channel (release 10.1 annotations without voting_channel) reads "None"."""
+    return sorted(str(name) for name, count in voters_by_channel.items() for _ in range(int(count)))
 
 
 def json_text(value):

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Presentation companions: what the release voting portal shows for ballot
+Documentation    Presentation companions: what the voting portal shows for ballot
 ...              presentation fields that other families only read back after import. P1-P11
 ...              each have their own event and voter; P12-P22 and S1-S2 read their own election
 ...              in one of three shared events (contest-looks, orders-and-languages, slates), each
@@ -15,6 +15,7 @@ Resource         voter-review.resource
 Resource         shared-events.resource
 Library          BallotLayout.py
 Library          BallotBehaviour.py
+Library          instructions.py
 Test Teardown    Close the voter session and the fixture
 Test Tags        lane-browser    companion    nightly    layer:portal-behaviour
 Test Timeout     25 minutes
@@ -409,8 +410,17 @@ P20b An alphabetical contest order reviews Board seats before Council seats
     Then the review should list the contests    Board seats    Council seats
     And the voter challenges a ballot for Alice in Council seats, Dan in Board seats
 
+P20c A random contest order reviews both contests in the order the voter was shown them
+    [Tags]    scope:election.presentation    shared-event:orders-and-languages    product:ovcs
+    Given the "Random contest order" election of the shared orders-and-languages event
+    When the voter opens the ballot of "Random contest order"
+    And the voter selects Alice, Dan on each page until the review
+    Then the review should list the contests, in any order    Council seats    Board seats
+    And the review should list the contests in the order the voting pages showed them
+    And the voter challenges a ballot for Alice in Council seats, Dan in Board seats
+
 P20c A random contest order reviews both contests; only the set is asserted, the review does not shuffle
-    [Tags]    scope:election.presentation    shared-event:orders-and-languages
+    [Tags]    scope:election.presentation    shared-event:orders-and-languages    product:release-10.1
     Given the "Random contest order" election of the shared orders-and-languages event
     When the voter opens the ballot of "Random contest order"
     And the voter selects Alice, Dan on each page until the review
@@ -466,8 +476,16 @@ K1a With the kiosk channel offered, a voter signing in at the kiosk entry casts 
     And the receipt for "Kiosk offered" should show a ballot ID
     And the ballot stored for "Kiosk offered" should be the receipt's, cast through the KIOSK channel
 
+K1b A kiosk voter sees Not started and no vote button for the election that withholds kiosk voting
+    [Tags]    scope:voting_channels    shared-event:slates    product:ovcs
+    Given the "Kiosk withheld" election of the shared slates event
+    When the voter signs in through the kiosk entry
+    Then the election "Kiosk withheld" should be listed as Not started with no vote button
+    And the election "Kiosk offered" should show the status Open
+    And the stored ballots should be    Kiosk withheld holds 0 ballots
+
 K1b With the kiosk channel withheld, the same kiosk sign-in lists the election as Closed with no vote button, so the portal offers no way to cast and nothing is stored
-    [Tags]    scope:voting_channels    shared-event:slates
+    [Tags]    scope:voting_channels    shared-event:slates    product:release-10.1
     Given the "Kiosk withheld" election of the shared slates event
     When the voter signs in through the kiosk entry
     Then the election "Kiosk withheld" should be listed as Closed with no vote button
@@ -506,6 +524,7 @@ A council election and a school board election for the same voter
     A second election "School board" with a contest "Board seats" for Dan, Eve
 
 The voter signs in with both elections open
+    Each contest's instruction follows its selection limit
     The administrator imports the election event
     The effective configuration is recorded in the log
     The administrator prepares the event and opens online voting in every election

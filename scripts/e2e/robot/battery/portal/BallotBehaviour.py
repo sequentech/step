@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""What the release voting portal does with a ballot the voter marks, through ordinary voter actions.
+"""What the voting portal does with a ballot the voter marks, through ordinary voter actions.
 
 Fixture steps give one event several elections, each with its own contest, so one import, key
 ceremony and publication serve every value of a setting. Page steps mark the options the
@@ -21,7 +21,9 @@ from robot.libraries.BuiltIn import BuiltIn
 
 from scripts.e2e.journeys import fixtures
 from scripts.e2e.robot.battery.common import settings
+from scripts.e2e.robot.battery.common.product import is_ovcs
 from scripts.e2e.robot.battery.portal import browser_session as session
+from scripts.e2e.robot.battery.portal import instructions
 from scripts.e2e.robot.battery.portal import observations as seen
 from scripts.e2e.robot.battery.portal import shared_events
 
@@ -29,11 +31,6 @@ SLATES = "sequent.slates"
 ELECTIONS_QUERY = """query ($tenant: uuid!, $event: uuid!) {
   rows: sequent_backend_election(where: {tenant_id: {_eq: $tenant}, election_event_id: {_eq: $event}}) {
     id presentation
-  }
-}"""
-CAST_VOTES_QUERY = """query ($tenant: uuid!, $event: uuid!) {
-  rows: sequent_backend_cast_vote(where: {tenant_id: {_eq: $tenant}, election_event_id: {_eq: $event}}) {
-    election_id ballot_id status annotations
   }
 }"""
 CREDENTIAL_POLICY = "credential-input-policy"
@@ -67,6 +64,17 @@ def _names(text):
     if text.strip() == "nobody":
         return []
     return [name.strip() for name in text.split(",") if name.strip()]
+
+
+def other_alphabet(ballot, base32):
+    """Keep the challenged choices intact. Only change which alphabet reads the revealed numbers."""
+    control = copy.deepcopy(ballot)
+    (contest,) = control["config"]["contests"]
+    presentation = contest["presentation"]
+    if presentation.get("base32_writeins") is not base32:
+        raise AssertionError("The challenged ballot does not carry the requested write-in alphabet")
+    presentation["base32_writeins"] = not base32
+    return control
 
 
 @library(scope="TEST")
@@ -257,9 +265,7 @@ class BallotBehaviour:
 
     @keyword("the event offers the kiosk channel and opens it with online voting")
     def offer_kiosk(self):
-        """The event's kiosk flag; each election keeps its own. After publication the
-        administrator opens the KIOSK channel as well, which opens it in every election
-        (windmill election_event_status.rs:247-254)."""
+        """Enable the event's kiosk channel. Each election keeps its own channel settings."""
         target = self.election
         target.document["election_event"]["voting_channels"]["kiosk"] = True
         target.overlay.append(("event", "voting_channels.kiosk", True))
@@ -270,10 +276,30 @@ class BallotBehaviour:
             "update-event-voting-status", "--election-event-id", builder.event,
             "--voting-status", "OPEN", "--voting-channel", "KIOSK",
         )  # fmt: skip
-        statuses = [(row["status"] or {}).get("kiosk_voting_status")
-                    for row in builder.stored_rows("election", "status")]
-        if statuses != ["OPEN"] * len(statuses):
-            raise AssertionError(f"Election kiosk statuses {statuses}, expected all OPEN")
+        if not is_ovcs():
+            # Release 10.1 opens the event's KIOSK channel in every election
+            # (windmill election_event_status.rs:247-254); the portal still lists an election
+            # whose own kiosk flag is off as Closed.
+            statuses = [(row["status"] or {}).get("kiosk_voting_status")
+                        for row in builder.stored_rows("election", "status")]
+            if statuses != ["OPEN"] * len(statuses):
+                raise AssertionError(f"Election kiosk statuses {statuses}, expected all OPEN")
+            return
+        # With seal at close, an event-wide start only opens channels enabled
+        # by the individual election (windmill election_event_status.rs:1949).
+        # Match by title, since import assigns new IDs and Hasura can reorder rows.
+        expected = sorted(
+            (settings.english_name(e), "OPEN" if (e.get("voting_channels") or {}).get("kiosk") else "NOT_STARTED")
+            for e in builder.document["elections"]
+        )
+        if not any(state == "OPEN" for _, state in expected):
+            raise AssertionError("The kiosk fixture needs an election that offers kiosk voting")
+        actual = sorted(
+            (settings.english_name(row), (row["status"] or {}).get("kiosk_voting_status"))
+            for row in builder.stored_rows("election", "presentation status")
+        )
+        if actual != expected:
+            raise AssertionError(f"Election kiosk statuses {actual}, expected {expected}")
 
     def _build_shared(self, name):
         from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection
@@ -288,6 +314,7 @@ class BallotBehaviour:
         shared_events.building = builder
         try:
             BuiltIn().run_keyword(f"The {name} event")
+            instructions.follow_selection_limits(builder.document)
             builder.import_event()
             logger.info(f"Effective configuration of the shared {name} event:\n{builder.overlay_text()}")
             self.layout.prepare_and_open_all()
@@ -425,6 +452,8 @@ class BallotBehaviour:
 
     @keyword("Next should lead to ${expected}")
     def check_next(self, expected):
+        """`expected` quotes the OVCS dialog title; another product's own wording is compared (P8)."""
+        expected = seen.portal_text(expected)
         if self.next_seen != expected:
             raise AssertionError(f"Next led to {self.next_seen}, expected {expected}")
 
@@ -455,7 +484,7 @@ class BallotBehaviour:
     # Review
 
     def _review_notes(self):
-        """Each review note as the release WarnBox renders it (ui-essentials WarnBox.tsx:101-106):
+        """Each review note as the WarnBox renders it (ui-essentials WarnBox.tsx:98-106):
         a visually hidden severity label, then the message. Both are read in their own scope."""
         notes = self.page.locator(REVIEW_NOTES)
         read = []
@@ -479,7 +508,7 @@ class BallotBehaviour:
 
     @keyword('the review should show the empty choice as "${label}"')
     def check_blank_label(self, label):
-        """The release review labels an empty contest with BlankAnswer (ui-essentials BlankAnswer.tsx:33):
+        """The review labels an empty contest with BlankAnswer (ui-essentials BlankAnswer.tsx:33):
         "Blank ballot" for a wholly blank ballot (Question.tsx:489-491), otherwise the default
         "Blank Vote" (Question.tsx:509-515)."""
         shown = [text.strip() for text in self.page.locator(REVIEW_BLANK_LABEL).all_inner_texts()]
@@ -494,10 +523,12 @@ class BallotBehaviour:
 
     @keyword("the review should note")
     def check_review_note(self, **expected):
-        """Exactly one note: `severity`, `message` and optionally `key` (the release message key)."""
+        """Exactly one note: `severity`, `message` and optionally `key` (the message key). The
+        message quotes the OVCS text; another product's own wording is compared (P8)."""
         unknown = set(expected) - {"severity", "message", "key"}
         if unknown or not {"severity", "message"} <= set(expected):
             raise ValueError(f"Give severity= and message= (and optionally key=), not {sorted(expected)}")
+        expected = dict(expected, message=seen.portal_text(expected["message"]))
         notes = self._review_notes()
         if len(notes) != 1:
             raise AssertionError(f"The review shows {len(notes)} notes, expected exactly 1: {notes}")
@@ -532,6 +563,19 @@ class BallotBehaviour:
         voter.challenge()
         voter.check_opens()
         voter.check_ballot_id()
+
+    @keyword("the write-in should decode only with ${alphabet:base32|UTF-8}")
+    def check_alphabet(self, alphabet):
+        """After a verified opening and the expected name, read those numbers with the other alphabet."""
+        (correct,) = self.voter.audit["contests"]
+        if not correct["write_ins"]:
+            raise AssertionError("The control needs a non-empty write-in")
+        wrong = other_alphabet(self.voter.challenged, alphabet == "base32")
+        alternate = self.voter._verify(wrong)
+        if not alternate["decode_error"]:
+            (decoded,) = alternate["contests"]
+            if decoded["write_ins"] == correct["write_ins"]:
+                raise AssertionError(f"The write-in still reads the same without {alphabet}")
 
     @keyword("the challenged ballot should read")
     def check_decoded(self, **expected):
@@ -582,6 +626,18 @@ class BallotBehaviour:
         fields = {"username": username} if self.page.locator('input[name="username"]').count() else {}
         # The synthetic census sets each voter's password to the username.
         session.keycloak_login(self.page, fields, username)
+        # With maxAge=0 the realm can run both the basic username form and
+        # the gold password-only step. Never resubmit the same login form.
+        if fields:
+            step = session.first_visible(self.page, {
+                "receipt": RECEIPT,
+                "login error": "#input-error, #kc-error-message",
+                "gold password": 'form:not(:has(input[name="username"])) #kc-login',
+            })
+            if step == "login error":
+                raise AssertionError("The realm refused the voter's sign-in before the gold step")
+            if step == "gold password":
+                session.keycloak_login(self.page, {}, username)
         self.page.locator(RECEIPT).wait_for(timeout=session.TRANSITION_MS)
 
     @keyword('the receipt for "${title}" should show a ballot ID')
@@ -595,21 +651,24 @@ class BallotBehaviour:
 
     def _election_titles(self):
         """Stored election id to English title, in this tenant and this case's event. The
-        release election row has no name column: the title is in presentation.i18n."""
+        election row has no name column: the title is in presentation.i18n."""
         rows = self.election.admin.query(ELECTIONS_QUERY, self._scoped())["rows"]
         return {row["id"]: settings.english_name(row) for row in rows}
 
     def _stored_by_election(self):
         """(election title, ballot_id, status, annotations) of every stored cast vote."""
         titles = self._election_titles()
-        rows = self.election.admin.query(CAST_VOTES_QUERY, self._scoped())["rows"]
-        return titles, [(titles.get(row["election_id"]), row["ballot_id"], row["status"], row["annotations"])
-                        for row in rows]
+        # OVCS keeps accepted ballots in its ballot box; `sequent_backend_cast_vote` is dropped.
+        # BatteryElection.stored_ballots() reads them as each census voter sees them (release
+        # 10.1: the administrator's accepted sequent_backend_cast_vote rows of census voters).
+        rows = self.election.stored_ballots()
+        return titles, [(titles.get(row["election_id"]), row["ballot_id"], row["status"],
+                         row.get("ballot_id_source")) for row in rows]
 
     @keyword("the stored ballots should be")
     def check_stored_per_election(self, *expectations):
-        """Each expectation reads `<election> holds <n> ballot(s)`, counted in the release
-        sequent_backend_cast_vote rows of this tenant and event, the voter's only ballots."""
+        """Each expectation reads `<election> holds <n> ballot(s)`, counted in the event's
+        accepted ballot-box ballots, the voter's only ballots."""
         titles, stored = self._stored_by_election()
         counts = {}
         for title, *_ in stored:
@@ -630,15 +689,26 @@ class BallotBehaviour:
 
     @keyword('the ballot stored for "${title}" should be the receipt\'s, cast through the ${channel} channel')
     def check_stored_channel(self, title, channel):
-        """The release stores the channel of the voter's token in the cast vote's annotations
-        (windmill postgres/cast_vote.rs:138-147)."""
-        _, stored = self._stored_by_election()
-        mine = [(ballot_id, (annotations or {}).get("voting_channel"))
-                for owner, ballot_id, _, annotations in stored if owner == title]
-        expected = [(self.receipts[title], channel)]
-        if mine != expected:
-            raise AssertionError(f"{title} stores {mine}, expected {expected}")
-        logger.info(f"{title} stores the receipt's ballot, cast through the {channel} channel.")
+        """One ballot stored for the election, with the receipt's ID when the stored row carries
+        the ballot box's own ID; and its one voter counted on `channel` and on no other. OVCS
+        keeps the channel with the accepted ballot (`ballot_box_ballot.voting_channel`,
+        electoral-log adapters/ballot_box.rs:139-148), read through BatteryElection's per-channel
+        voter count of the election. Release 10.1 keeps it in the cast vote's annotations
+        (windmill postgres/cast_vote.rs:138-147), which that same count reads there."""
+        titles, stored = self._stored_by_election()
+        mine = [(ballot_id, source) for owner, ballot_id, _, source in stored if owner == title]
+        if len(mine) != 1:
+            raise AssertionError(f"{title} stores {len(mine)} ballots, expected 1")
+        ((ballot_id, source),) = mine
+        if source == "box" and ballot_id != self.receipts[title]:
+            raise AssertionError(f"{title} stores ballot {ballot_id}, the receipt shows {self.receipts[title]}")
+        if source != "box":
+            logger.info(f"The stored row of {title} carries the {source!r} ID, so the receipt is not compared with it.")
+        (election_id,) = [i for i, t in titles.items() if t == title]
+        counts = {name: int(count) for name, count in self.election.voters_by_channel(election_id).items() if int(count)}
+        if counts != {channel: 1}:
+            raise AssertionError(f"{title} counts voters per channel {counts}, expected {{{channel!r}: 1}}")
+        logger.info(f"{title} stores one ballot, its voter counted on the {channel} channel only.")
 
     @keyword("the voting screen should still be open with no cast button")
     def check_still_voting(self):
@@ -648,14 +718,12 @@ class BallotBehaviour:
 
     @keyword("the event should store exactly the ballots on the receipts")
     def check_stored(self):
-        rows = self.election.admin.query(
-            """query ($event: uuid!) {
-              rows: sequent_backend_cast_vote(where: {election_event_id: {_eq: $event}}) {
-                ballot_id status
-              }
-            }""",
-            {"event": self.election.event},
-        )["rows"]
+        rows = self.election.stored_ballots()
+        hidden = [row for row in rows if row.get("ballot_id_source") != "box"]
+        if hidden:
+            raise AssertionError(
+                f"{len(hidden)} stored row(s) carry no ballot-box ID, so they cannot be compared with the receipts"
+            )
         stored = sorted((row["ballot_id"], row["status"]) for row in rows)
         expected = sorted((ballot_id, "valid") for ballot_id in self.receipts.values())
         if stored != expected:

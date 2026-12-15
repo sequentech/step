@@ -533,14 +533,15 @@ fn call_script(candidate: &str) -> String {
 }
 
 /// One channel name per counted voter, sorted: `{"TELEPHONE": 2}` reads `["TELEPHONE", "TELEPHONE"]`.
-fn stored_channels(voters_by_channel: &Json) -> Result<Vec<String>, Failure> {
+/// A ballot that names no channel (release 10.1 annotations without `voting_channel`) reads "None".
+fn stored_channels(voters_by_channel: &[(Json, Json)]) -> Result<Vec<String>, Failure> {
     let mut channels = Vec::new();
-    for (name, count) in voters_by_channel.as_object().into_iter().flatten() {
+    for (name, count) in voters_by_channel {
         let count = match count {
             Json::String(text) => py::int(&Value::Str(text.clone()))?,
             other => other.as_i64().unwrap_or(0),
         };
-        channels.extend(std::iter::repeat_n(name.clone(), count.max(0) as usize));
+        channels.extend(std::iter::repeat_n(py::str(name), count.max(0) as usize));
     }
     channels.sort();
     Ok(channels)
@@ -1117,7 +1118,7 @@ fn kw_turned_away(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
 fn kw_check_stored(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let (count, channel) = (py::int(args.get("count")?)?, args.string("channel")?);
     on(ctx, |_, election, ctx| {
-        let channels = stored_channels(&election.voters_by_channel(&election.election()?)?)?;
+        let channels = stored_channels(&election.channel_counts(&election.election()?)?)?;
         let expected: Vec<String> =
             std::iter::repeat_n(channel.clone(), count.max(0) as usize).collect();
         if channels != expected {
@@ -1198,8 +1199,18 @@ mod tests {
         assert!(candidate_key("Dave", &names).is_err());
         assert!(call_script("2").contains("\n2\n1\n// Ballot summary"));
         assert_eq!(
-            stored_channels(&json!({"TELEPHONE": 2, "ONLINE": "1"})).unwrap(),
+            stored_channels(&[
+                (json!("TELEPHONE"), json!(2)),
+                (json!("ONLINE"), json!("1")),
+                (json!("KIOSK"), json!(0))
+            ])
+            .unwrap(),
             ["ONLINE", "TELEPHONE", "TELEPHONE"]
+        );
+        assert!(stored_channels(&[]).unwrap().is_empty());
+        assert_eq!(
+            stored_channels(&[(json!("TELEPHONE"), json!(1)), (Json::Null, json!(1))]).unwrap(),
+            ["None", "TELEPHONE"]
         );
     }
 

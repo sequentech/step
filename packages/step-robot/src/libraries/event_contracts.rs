@@ -7,13 +7,17 @@
 //! Read-back suites share the configured events in `configured-events.json`:
 //! each is imported and published once per run and every case only reads it.
 //! Cases that change product state use their own `BatteryElection` event.
+//!
+//! The same library serves both product lines ([`super::product`]). A configured
+//! event's `product:<name>` block holds the settings only that product declares;
+//! they are written after the shared ones, and only for that product.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde_json::{json, Value as Json};
+use serde_json::{json, Map, Value as Json};
 use sha2::Digest;
 
 use super::battery_election::{equal, BatteryElection, Outcome};
@@ -21,6 +25,7 @@ use super::election_stack::tally_results_database_rows;
 use super::fixtures;
 use super::journeys::client::{self, event_realm, wait_until, Error, Hasura, Keycloak, StepCli};
 use super::journeys::voting;
+use super::product::{is_ovcs, product, PRODUCTS, TAG_PREFIX};
 use super::py::{self, assertion, repr_str, value_error};
 use super::settings::{self, english_name, is_falsy, show};
 use crate::exec::Ctx;
@@ -89,17 +94,44 @@ pub fn results_database_value(
     Ok(actual)
 }
 
+/// The fixture owners of one configured event for product `name`, without its run
+/// markers (`tally`): the shared assignments, then those of the event's
+/// `product:<name>` block, in that order. The other product's block is left out.
+///
+/// # Errors
+/// An unknown product.
+pub fn owners(authored: &Json, name: &str) -> Result<Map<String, Json>, Failure> {
+    if !PRODUCTS.contains(&name) {
+        return Err(value_error(format!("Unknown product {}", repr_str(name))));
+    }
+    let mut merged = Map::new();
+    for (owner, assignments) in authored.as_object().into_iter().flatten() {
+        if owner != "tally" && !owner.starts_with(TAG_PREFIX) {
+            merged.insert(owner.clone(), assignments.clone());
+        }
+    }
+    let block = authored.get(format!("{TAG_PREFIX}{name}").as_str());
+    for (owner, assignments) in block.and_then(Json::as_object).into_iter().flatten() {
+        let entry = merged
+            .entry(owner.clone())
+            .or_insert_with(|| Json::Object(Map::new()));
+        if let (Json::Object(entry), Json::Object(assignments)) = (entry, assignments) {
+            for (path, value) in assignments {
+                entry.insert(path.clone(), value.clone());
+            }
+        }
+    }
+    Ok(merged)
+}
+
 /// Writes each authored setting of one configured event into its fixture.
 ///
 /// # Errors
-/// When a setting names an unknown owner.
+/// When a setting names an unknown owner, or the product is unknown.
 pub fn author(election: &mut BatteryElection, authored: &Json) -> Result<(), Failure> {
-    for (owner, assignments) in authored.as_object().into_iter().flatten() {
-        if owner == "tally" {
-            continue;
-        }
+    for (owner, assignments) in owners(authored, &product()?)? {
         for (path, value) in assignments.as_object().into_iter().flatten() {
-            election.set_fixture_setting(owner, path, value.clone())?;
+            election.set_fixture_setting(&owner, path, value.clone())?;
         }
     }
     Ok(())
@@ -179,7 +211,9 @@ fn with_configured<R>(
                     .get("presentation")
                     .and_then(|p| p.get("ceremonies_policy"))
                     .cloned();
-                if policy == Some(json!("manual-ceremonies")) {
+                // OVCS rejects a demo key on a manual-ceremonies event; release 10.1
+                // publishes it without a key ceremony.
+                if is_ovcs()? && policy == Some(json!("manual-ceremonies")) {
                     election.key_ceremony(ctx)?;
                 }
                 election.publish(ctx)?;
@@ -951,12 +985,17 @@ fn kw_realm_not_forced(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
 fn kw_results_index(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let status = args.string("status")?;
     with(ctx, |_, election, _| {
-        let data = tenant_admin()?.query(
-            "mutation ($event: uuid!) {
-              refreshResultsPublicationIndex(election_event_id: $event) {
+        // The action takes the event id as a uuid on OVCS and as a String on release 10.1.
+        let admin = tenant_admin()?;
+        let event_type = if is_ovcs()? { "uuid!" } else { "String!" };
+        let data = admin.query(
+            &format!(
+                "mutation ($event: {event_type}) {{
+              refreshResultsPublicationIndex(election_event_id: $event) {{
                 election_event_id results_enabled
-              }
-            }",
+              }}
+            }}"
+            ),
             json!({"event": election.event}),
         )?;
         let result = py::at(&data, "refreshResultsPublicationIndex")?;
@@ -1559,6 +1598,77 @@ pub fn library() -> LibraryDef {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owners_write_the_shared_settings_then_the_product_block() {
+        let authored = json!({
+            "event": {"a": 1, "b": 2},
+            "tally": true,
+            "product:ovcs": {"event": {"b": 3, "c": 4}, "area": {"d": 5}},
+            "product:release-10.1": {"contest": {"e": 6}},
+        });
+        let ovcs = owners(&authored, "ovcs").unwrap();
+        assert_eq!(
+            Json::Object(ovcs),
+            json!({"event": {"a": 1, "b": 3, "c": 4}, "area": {"d": 5}})
+        );
+        let order: Vec<String> = owners(&authored, "ovcs").unwrap()["event"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(order, ["a", "b", "c"]);
+        assert_eq!(
+            Json::Object(owners(&authored, "release-10.1").unwrap()),
+            json!({"event": {"a": 1, "b": 2}, "contest": {"e": 6}})
+        );
+        assert_eq!(
+            owners(&authored, "robot-product").unwrap_err().message,
+            "ValueError: Unknown product 'robot-product'"
+        );
+    }
+
+    #[test]
+    fn each_product_authors_only_its_own_block() {
+        let events = authored_events().unwrap();
+        for name in ["D", "E"] {
+            let ovcs = owners(&events[name], "ovcs").unwrap();
+            let release = owners(&events[name], "release-10.1").unwrap();
+            let keys = |owners: &Map<String, Json>| -> Vec<String> {
+                let mut keys: Vec<String> = owners["event"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .cloned()
+                    .collect();
+                keys.sort();
+                keys
+            };
+            assert!(
+                !keys(&ovcs)
+                    .iter()
+                    .any(|k| k.contains("number_format_policy")),
+                "{name}"
+            );
+            assert!(
+                keys(&release)
+                    .iter()
+                    .any(|k| k.contains("number_format_policy")),
+                "{name}"
+            );
+        }
+        for (name, authored) in events.as_object().unwrap() {
+            for product in PRODUCTS {
+                for owner in owners(authored, product).unwrap().keys() {
+                    assert!(
+                        owner != "tally" && !owner.starts_with(TAG_PREFIX),
+                        "{name}: {owner}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn reads_the_last_sql_manifest() {
