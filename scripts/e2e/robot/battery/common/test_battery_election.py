@@ -339,10 +339,12 @@ class RuntimeClientTests(unittest.TestCase):
         self.assertEqual(self.bootstrap.HASURA_RESTART_NEEDED, 3)
         steps = dict(
             tenant_row=mock.DEFAULT, realm_signing_kids=mock.DEFAULT, published_kids=mock.DEFAULT,
-            configure_api_client=mock.DEFAULT, configure_runner_clients=mock.DEFAULT,
-            set_admin_password=mock.DEFAULT, enroll_admin_mfa=mock.DEFAULT,
+            configure_api_client=mock.DEFAULT, set_admin_password=mock.DEFAULT, enroll_admin_mfa=mock.DEFAULT,
             hasura_accepts_admin_token=mock.DEFAULT, Keycloak=mock.DEFAULT,
         )  # fmt: skip
+        # bootstrap.py is each product branch's own: only OVCS registers runner clients.
+        if hasattr(self.bootstrap, "configure_runner_clients"):
+            steps["configure_runner_clients"] = mock.DEFAULT
         with tempfile.TemporaryDirectory() as directory, \
                 mock.patch.object(self.bootstrap, "OUTPUT", Path(directory)), \
                 mock.patch.multiple(self.bootstrap, **steps) as mocked, \

@@ -4,8 +4,6 @@
 //! CPython's `random.Random(seed)` for an integer seed, enough of it
 //! to reproduce `randbelow` and `sample`, so a seed picks the same cases it
 //! picked when the libraries were Python. Never a source of real randomness.
-//!
-//! The same generator is in `packages/e2e/examples/background/sampling.rs`.
 
 const N: usize = 624;
 

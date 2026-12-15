@@ -168,9 +168,10 @@ Tagged case
 
 class BashTests(unittest.TestCase):
     def test_every_runner_script_is_checked(self):
+        # Each product branch has its own runner scripts; every one of them is checked.
         names = {path.name for path in check_harness.SCRIPTS}
-        self.assertLessEqual({"run.sh", "build.sh", "run-battery.sh", "free_space.sh",
-                              "run-browser-trustees.sh", "run-server-custody.sh"}, names)  # fmt: skip
+        self.assertLessEqual({"run.sh", "build.sh", "free_space.sh"}, names)
+        self.assertEqual({path.name for path in check_harness.HARNESS.glob("*.sh")}, names)
 
 
 if __name__ == "__main__":

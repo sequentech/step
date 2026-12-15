@@ -494,7 +494,7 @@ def shard_problems(plan=PLAN, workflow=WORKFLOW, base=BATTERY, plurality=PLURALI
 
     known, found, by_product = products(), {}, {}
     for product in known:
-        # A product's run leaves out the cases tagged for the other product (run-battery.sh --exclude).
+        # A product's run leaves out the cases tagged for the other product (the runner's --exclude).
         excluded = {f"{PRODUCT_TAG}{other}" for other in known if other != product}
 
         def runs(target):
