@@ -2,12 +2,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! `BatteryElection`: one synthetic election event per case on the isolated
-//! OVCS stack, ported from `scripts/e2e/robot/battery/common/BatteryElection.py`.
+//! product stack, ported from `scripts/e2e/robot/battery/common/BatteryElection.py`.
 //!
 //! Each case authors one event, imports it through step-cli, reads the stored
 //! and published configuration back from the product and drives voters and
 //! the administrator through the interfaces the voting portal and step-cli
 //! use. Tokens, passwords and ballot plaintexts are never logged.
+//!
+//! The same library serves both product lines ([`super::product`]). Where they
+//! differ it branches on the product: how the stored ballots and their channels
+//! are read (OVCS: each voter's own ballot-box view and the election statistics;
+//! release 10.1: the administrator's `sequent_backend_cast_vote` rows), the
+//! ballot box seals the tally waits for (OVCS only) and the second area early
+//! voting needs (OVCS only).
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -20,6 +27,7 @@ use super::fixtures;
 use super::journeys::client::{self, wait_until, Error, Hasura, StepCli};
 use super::journeys::diagnostics;
 use super::journeys::voting::{self, Portal};
+use super::product::is_ovcs;
 use super::py::{self, assertion, repr_str, value_error};
 use super::settings::{self, english_name, is_falsy, show};
 use crate::exec::Ctx;
@@ -63,15 +71,17 @@ const REFUSALS: [(&str, &str, &str, &str); 5] = [
         "",
     ),
 ];
-/// The voter's own view of the event's ballot box.
+/// OVCS: the voter's own view of the event's ballot box. OVCS dropped
+/// `sequent_backend_cast_vote` and offers administrators no list of stored ballots.
 const VOTER_BALLOTS: &str = "query ($event: String!) {
   get_voter_cast_votes(election_event_id: $event) { id election_id area_id ballot_id status }
 }";
-/// The administrator dashboard's statistics.
+/// OVCS: the administrator dashboard's statistics.
 const ELECTION_STATS: &str = "query ($object: ElectionStatsInput!) {
   getElectionStats(object: $object) { voters_by_channel { channel count } }
 }";
-const DO_NOT_SEAL: &str = "do-not-seal";
+/// OVCS only: `do-not-seal` alone leaves the boxes unsealed.
+pub(crate) const DO_NOT_SEAL: &str = "do-not-seal";
 
 pub(crate) static ERROR_LINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^Error!").expect("valid pattern"));
@@ -298,7 +308,16 @@ impl BatteryElection {
         Ok(())
     }
 
-    fn add_early_voting_area(&mut self) -> Result<(), Failure> {
+    /// Keeps the census in Council district. OVCS requires an eligible area for an
+    /// open channel; release 10.1 opens the channel without one, so the event keeps
+    /// its one area there.
+    fn add_early_voting_area(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+        if !is_ovcs()? {
+            ctx.info(
+                "Release 10.1 opens early voting without an eligible area: the event keeps one area.",
+            );
+            return Ok(());
+        }
         let mut area = self.fixture_item("area")?.clone();
         let id = py::uuid4();
         area["id"] = json!(id);
@@ -594,7 +613,11 @@ impl BatteryElection {
         Ok(())
     }
 
-    fn import_refusal_reports(&self, ctx: &mut Ctx<'_>, reason: &str) -> Result<(), Failure> {
+    pub(crate) fn import_refusal_reports(
+        &self,
+        ctx: &mut Ctx<'_>,
+        reason: &str,
+    ) -> Result<(), Failure> {
         let outcome = self
             .last_outcome
             .as_ref()
@@ -609,6 +632,29 @@ impl BatteryElection {
             )));
         }
         ctx.info(format!("Matched the import refusal: {reason}"));
+        Ok(())
+    }
+
+    /// The cause of a refused import's failed task: serde's or the step's own reason.
+    ///
+    /// OVCS keeps the cause in the task log, so the refusal must report it, as
+    /// `the import refusal should report` checks. Release 10.1 re-wraps the failed
+    /// step with Display, which drops the cause: only the refusal itself is checked.
+    fn failed_import_task_cause(&self, ctx: &mut Ctx<'_>, reason: &str) -> Result<(), Failure> {
+        if is_ovcs()? {
+            return self.import_refusal_reports(ctx, reason);
+        }
+        if self
+            .last_outcome
+            .as_ref()
+            .is_none_or(|outcome| outcome.code != "import-refused")
+        {
+            return Err(assertion("No import was refused in this case"));
+        }
+        ctx.info(format!(
+            "Release 10.1 drops the cause of a failed import step; not checking {}.",
+            repr_str(reason)
+        ));
         Ok(())
     }
 
@@ -988,11 +1034,56 @@ impl BatteryElection {
         Ok(outcome)
     }
 
-    /// `{channel: voters}` from the administrator's election statistics.
+    /// `{channel: voters}` counted from the channel each voter's latest accepted
+    /// ballot carries, keyed as Python's `json.dumps` writes a dict key (a ballot
+    /// without a channel counts under `null`). See [`Self::channel_counts`].
     ///
     /// # Errors
-    /// When the statistics cannot be read.
+    /// When the ballots cannot be read.
     pub fn voters_by_channel(&self, election: &str) -> Result<Json, Failure> {
+        let mut counts = Map::new();
+        for (channel, count) in self.channel_counts(election)? {
+            counts.insert(json_key(&channel), count);
+        }
+        Ok(Json::Object(counts))
+    }
+
+    /// `(channel, voters)` in Python's dict order. OVCS: the administrator's election
+    /// statistics. Release 10.1 has none by channel; it stores the channel in each cast
+    /// vote's annotations, read from the administrator's `sequent_backend_cast_vote`
+    /// rows (the latest valid row of each voter). Channels without voters are absent.
+    ///
+    /// # Errors
+    /// When the ballots cannot be read.
+    pub fn channel_counts(&self, election: &str) -> Result<Vec<(Json, Json)>, Failure> {
+        if !is_ovcs()? {
+            let mut latest: Vec<(Json, Json)> = Vec::new();
+            for row in self.admin_cast_votes(Some(election))? {
+                if py::at(&row, "status")? != "valid" {
+                    continue;
+                }
+                let key = py::at(&row, "voter_id_string")?.clone();
+                match latest.iter_mut().find(|(known, _)| py::eq(known, &key)) {
+                    None => latest.push((key, row)),
+                    Some((_, kept)) => {
+                        if py::str(py::at(&row, "created_at")?)
+                            >= py::str(py::at(kept, "created_at")?)
+                        {
+                            *kept = row;
+                        }
+                    }
+                }
+            }
+            let mut counts: Vec<(Json, Json)> = Vec::new();
+            for (_, row) in latest {
+                let channel = annotated_channel(&row)?;
+                match counts.iter_mut().find(|(known, _)| py::eq(known, &channel)) {
+                    Some((_, count)) => *count = json!(count.as_i64().unwrap_or(0) + 1),
+                    None => counts.push((channel, json!(1))),
+                }
+            }
+            return Ok(counts);
+        }
         let today = chrono::Local::now().date_naive();
         let token = voting::admin_token()?;
         let stats = Hasura::with_token(&token, Some("admin-dashboard-view")).query(
@@ -1005,7 +1096,7 @@ impl BatteryElection {
                 "user_timezone": "UTC",
             }}),
         )?;
-        let mut counts = Map::new();
+        let mut counts: Vec<(Json, Json)> = Vec::new();
         for row in py::at(py::at(&stats, "getElectionStats")?, "voters_by_channel")?
             .as_array()
             .into_iter()
@@ -1013,13 +1104,46 @@ impl BatteryElection {
         {
             let count = py::at(row, "count")?;
             if !is_falsy(count) {
-                counts.insert(py::str(py::at(row, "channel")?), count.clone());
+                let channel = py::at(row, "channel")?.clone();
+                match counts.iter_mut().find(|(known, _)| py::eq(known, &channel)) {
+                    Some((_, kept)) => *kept = count.clone(),
+                    None => counts.push((channel, count.clone())),
+                }
             }
         }
-        Ok(Json::Object(counts))
+        Ok(counts)
     }
 
     fn check_stored_channels(&mut self, ctx: &mut Ctx<'_>, channel: &str) -> Result<(), Failure> {
+        if !is_ovcs()? {
+            // Release 10.1: every cast vote row of the election carries `channel`.
+            let election = self.election()?;
+            let channels = self
+                .admin_cast_votes(Some(&election))?
+                .iter()
+                .map(annotated_channel)
+                .collect::<Result<Vec<_>, _>>()?;
+            if channels.is_empty() {
+                return Err(assertion("The election has no stored ballot"));
+            }
+            let mut distinct: Vec<Json> = Vec::new();
+            for item in &channels {
+                if !distinct.iter().any(|known| py::eq(known, item)) {
+                    distinct.push(item.clone());
+                }
+            }
+            distinct.sort_by_key(py::str);
+            equal(
+                Some(&Json::Array(distinct)),
+                &json!([channel]),
+                "Voting channel of the stored ballots",
+            )?;
+            ctx.info(format!(
+                "{} stored ballot(s), each recorded on the {channel} channel.",
+                channels.len()
+            ));
+            return Ok(());
+        }
         let election = self.election()?;
         let mut voters: Vec<Json> = self
             .ballot_box_ballots(ctx, &election)?
@@ -1242,9 +1366,16 @@ impl BatteryElection {
 
     /// Every accepted ballot of the event's box, as each synthetic voter sees their own.
     ///
+    /// Release 10.1 keeps `sequent_backend_cast_vote`: the rows are the administrator's
+    /// accepted cast votes of the event, each matched to its census voter by the voter's
+    /// account ID (the `sub` of the voter's token), with `ballot_id_source` "box".
+    ///
     /// # Errors
     /// When a voter cannot sign in or read their ballots.
     pub fn stored_ballots(&mut self, ctx: &mut Ctx<'_>) -> Result<Vec<Json>, Failure> {
+        if !is_ovcs()? {
+            return self.release_stored_ballots(ctx);
+        }
         let mut rows = Vec::new();
         for number in 1..=self.voters.len() as i64 {
             if !self.tokens.contains_key(&number) {
@@ -1269,6 +1400,82 @@ impl BatteryElection {
         Ok(rows)
     }
 
+    /// Release 10.1 only: the administrator's `sequent_backend_cast_vote` rows of the
+    /// event (or of one election), every status. OVCS dropped the table.
+    ///
+    /// # Errors
+    /// On OVCS, or when Hasura refuses.
+    pub fn admin_cast_votes(&self, election: Option<&str>) -> Result<Vec<Json>, Failure> {
+        if is_ovcs()? {
+            return Err(assertion(
+                "OVCS has no sequent_backend_cast_vote; read stored_ballots() instead",
+            ));
+        }
+        let mut filter = "{election_event_id: {_eq: $event}}";
+        let mut variables = json!({"event": self.event});
+        let mut declared = "$event: uuid!".to_string();
+        if let Some(election) = election {
+            filter = "{election_event_id: {_eq: $event}, election_id: {_eq: $election}}";
+            variables["election"] = json!(election);
+            declared.push_str(", $election: uuid!");
+        }
+        Ok(hasura()?.rows(
+            &format!(
+                "query ({declared}) {{
+              rows: sequent_backend_cast_vote(where: {filter}, order_by: {{created_at: asc}}) {{
+                ballot_id status election_id area_id voter_id_string annotations created_at
+              }}
+            }}"
+            ),
+            variables,
+        )?)
+    }
+
+    /// The account ID (token `sub`) of census voter `number`, who signs in when needed.
+    fn voter_account(&mut self, ctx: &mut Ctx<'_>, number: i64) -> Result<Json, Failure> {
+        if !self.tokens.contains_key(&number) {
+            self.sign_in(ctx, number)?;
+        }
+        let token = self
+            .tokens
+            .get(&number)
+            .ok_or_else(|| Failure::fail(format!("KeyError: {number}")))?;
+        Ok(py::at(&client::jwt_claims(token), "sub")?.clone())
+    }
+
+    fn release_stored_ballots(&mut self, ctx: &mut Ctx<'_>) -> Result<Vec<Json>, Failure> {
+        let mut accounts: Vec<(Json, i64)> = Vec::new();
+        for number in 1..=self.voters.len() as i64 {
+            let account = self.voter_account(ctx, number)?;
+            match accounts
+                .iter_mut()
+                .find(|(known, _)| py::eq(known, &account))
+            {
+                Some((_, kept)) => *kept = number,
+                None => accounts.push((account, number)),
+            }
+        }
+        let mut rows = Vec::new();
+        for row in self.admin_cast_votes(None)? {
+            if py::at(&row, "status")? != "valid" {
+                continue;
+            }
+            let account = py::at(&row, "voter_id_string")?;
+            let Some((_, voter)) = accounts.iter().find(|(known, _)| py::eq(known, account)) else {
+                continue;
+            };
+            rows.push(json!({
+                "ballot_id": py::at(&row, "ballot_id")?,
+                "ballot_id_source": "box",
+                "status": py::at(&row, "status")?,
+                "election_id": py::at(&row, "election_id")?,
+                "area_id": row.get("area_id").cloned().unwrap_or(Json::Null),
+                "voter": voter,
+            }));
+        }
+        Ok(rows)
+    }
+
     /// `stored_ballots` of one election.
     ///
     /// # Errors
@@ -1288,6 +1495,7 @@ impl BatteryElection {
 
     // ----- Tally --------------------------------------------------------------------------------
 
+    /// OVCS only; release 10.1 has no ballot box seals.
     fn seal_policy(&self) -> Result<String, Failure> {
         let row = py::single(self.stored_rows("event", "presentation")?)?;
         Ok(row
@@ -1297,7 +1505,8 @@ impl BatteryElection {
             .map_or_else(|| "seal-at-close".to_string(), py::str))
     }
 
-    /// Waits for every votable box to be sealed on the board.
+    /// Waits for every votable box to be sealed on the board. Release 10.1 has no
+    /// ballot box seals: the tally starts at once.
     ///
     /// # Errors
     /// A failed seal or the timeout.
@@ -1306,7 +1515,7 @@ impl BatteryElection {
         ctx: &mut Ctx<'_>,
         timeout: u64,
     ) -> Result<(), Failure> {
-        if self.seal_policy()? == DO_NOT_SEAL {
+        if !is_ovcs()? || self.seal_policy()? == DO_NOT_SEAL {
             return Ok(());
         }
         let mut boxes: Vec<(Json, Json)> = Vec::new();
@@ -1624,6 +1833,32 @@ fn wrap_chunks(text: &str) -> Vec<String> {
     chunks
 }
 
+/// `(row["annotations"] or {}).get("voting_channel")` of a release 10.1 cast vote.
+///
+/// # Errors
+/// When the row has no `annotations`, or they are not a dict.
+fn annotated_channel(row: &Json) -> Result<Json, Failure> {
+    let annotations = py::at(row, "annotations")?;
+    if is_falsy(annotations) {
+        return Ok(Json::Null);
+    }
+    match annotations {
+        Json::Object(map) => Ok(map.get("voting_channel").cloned().unwrap_or(Json::Null)),
+        other => Err(Failure::fail(format!(
+            "AttributeError: '{}' object has no attribute 'get'",
+            py::type_name(other)
+        ))),
+    }
+}
+
+/// A dict key as Python's `json.dumps` writes it: `None` as `null`, `True` as `true`.
+fn json_key(key: &Json) -> String {
+    match key {
+        Json::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
 /// A voter's accepted ballots as `stored_ballots` rows.
 ///
 /// # Errors
@@ -1698,7 +1933,7 @@ fn kw_new_event<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
 }
 
 fn kw_early_area<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
-    on::<T>(ctx, |me, _| me.add_early_voting_area())
+    on::<T>(ctx, BatteryElection::add_early_voting_area)
 }
 
 fn kw_set_setting<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
@@ -1741,6 +1976,11 @@ fn kw_import_refused<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
 fn kw_refusal_reports<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let reason = text(args, "reason")?;
     on::<T>(ctx, |me, ctx| me.import_refusal_reports(ctx, &reason))
+}
+
+fn kw_failed_task_cause<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let reason = text(args, "reason")?;
+    on::<T>(ctx, |me, ctx| me.failed_import_task_cause(ctx, &reason))
 }
 
 fn kw_check_stored<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
@@ -2121,6 +2361,11 @@ pub fn keywords<T: Battery>() -> Vec<KeywordDef> {
             KeywordDef::native("the administrator imports the election event", &[], kw_import::<T>),
             KeywordDef::native("importing the election event should be refused", &[], kw_import_refused::<T>),
             KeywordDef::native("the import refusal should report \"${reason}\"", &[], kw_refusal_reports::<T>),
+            KeywordDef::native(
+                "the failed import task should give the cause \"${reason}\"",
+                &[],
+                kw_failed_task_cause::<T>,
+            ),
             KeywordDef::native("the stored ${owner} setting \"${path}\" should be ${value}", &[], kw_check_stored::<T>),
             KeywordDef::native("the stored ${owner} has no \"${path}\" setting", &[], kw_stored_absent::<T>),
             KeywordDef::native("the stored ${owner} settings should be", &["**expected"], kw_check_stored_many::<T>),
@@ -2175,6 +2420,25 @@ pub fn keywords<T: Battery>() -> Vec<KeywordDef> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cast_vote_channels_and_dict_keys_read_as_python_does() {
+        assert_eq!(
+            annotated_channel(&json!({"annotations": {"voting_channel": "ONLINE"}})).unwrap(),
+            json!("ONLINE")
+        );
+        assert_eq!(
+            annotated_channel(&json!({"annotations": null})).unwrap(),
+            Json::Null
+        );
+        assert_eq!(
+            annotated_channel(&json!({"annotations": {}})).unwrap(),
+            Json::Null
+        );
+        assert!(annotated_channel(&json!({})).is_err());
+        assert_eq!(json_key(&json!("KIOSK")), "KIOSK");
+        assert_eq!(json_key(&Json::Null), "null");
+    }
 
     #[test]
     fn shorten_cuts_at_a_word() {

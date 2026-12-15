@@ -10,6 +10,13 @@
 //! that places each voter in an area, ranked ballots, tally sheets entered and
 //! reviewed through `step-cli step tally-sheet`, the tally session's recorded
 //! configuration, and the stored results of each area.
+//!
+//! The same library serves both product lines ([`super::product`]). It branches
+//! on the product where they differ: the key ceremony status (OVCS native
+//! trustees record the joint key's hash, release 10.1 Braid trustees the joint
+//! public key itself, and publication puts that key in the ballot style instead
+//! of naming the ceremony) and the tally session configuration (release 10.1 has
+//! no batch anonymity policy).
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -25,6 +32,7 @@ use super::battery_election::{self, timeout_text, Battery, BatteryElection, Outc
 use super::election_stack::described;
 use super::journeys::client::{self, wait_until, Error, Hasura, Keycloak, StepCli};
 use super::journeys::voting::{self, Portal};
+use super::product::is_ovcs;
 use super::py::{self, assertion, value_error};
 use super::python_random::PythonRandom;
 use super::settings::{self, english_name, is_falsy};
@@ -33,6 +41,9 @@ use crate::library::{Args, Failure, KeywordDef, KwResult, Library, LibraryDef, S
 use crate::value::Value;
 
 const PLAIN_TEXT_REFUSAL: &str = "not a valid json response from webhook";
+/// Tally session configuration fields only OVCS records (P5 batch anonymity). Release 10.1
+/// has no such policy, so its recorded configuration must carry none of them.
+const OVCS_ONLY_CONFIGURATION: [&str; 1] = ["batch_anonymity_policy"];
 static ERROR_LINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^Error!.*$").expect("valid pattern"));
 
@@ -1949,6 +1960,23 @@ keyword!(kw_recorded_configuration, |me, ctx, args| {
             },
         );
     }
+    if !is_ovcs()? {
+        let mut absent: Vec<String> = expected
+            .keys()
+            .filter(|key| OVCS_ONLY_CONFIGURATION.contains(&key.as_str()))
+            .cloned()
+            .collect();
+        absent.sort();
+        for key in &absent {
+            expected.insert(key.clone(), Json::Null);
+        }
+        if !absent.is_empty() {
+            ctx.info(format!(
+                "Release 10.1 has no {}: the configuration must carry none.",
+                absent.join(", ")
+            ));
+        }
+    }
     equal(
         &Json::Object(actual),
         &Json::Object(expected),
@@ -2200,7 +2228,12 @@ keyword!(kw_trustees_derived, |me, ctx, _a| {
         &json!({}),
         "Trustees that did not derive the joint public key",
     )?;
-    if status.get("public_key_hash").is_none_or(is_falsy) {
+    let key = if is_ovcs()? {
+        "public_key_hash"
+    } else {
+        "public_key"
+    };
+    if status.get(key).is_none_or(is_falsy) {
         return Err(assertion("The key ceremony holds no joint public key"));
     }
     ctx.info(format!("Trustees of the ceremony: {}", shown(&reached)));
@@ -2250,6 +2283,27 @@ keyword!(kw_style_uses_ceremony, |me, _c, args| {
             .filter(|s| s.get("area_id") == Some(&id))
             .collect(),
     )?;
+    if !is_ovcs()? {
+        // The release 10.1 PublicKeyConfig has no ceremony id: publication copies the
+        // joint public key from the status of the election's ceremony.
+        let row = me.ceremony_row()?;
+        let key = py::at(&row, "status")?
+            .get("public_key")
+            .filter(|k| !is_falsy(k))
+            .cloned()
+            .ok_or_else(|| assertion("The started key ceremony holds no joint public key"))?;
+        let actual = style
+            .get("public_key")
+            .filter(|k| !is_falsy(k))
+            .and_then(|k| k.get("public_key"))
+            .cloned()
+            .unwrap_or(Json::Null);
+        return equal(
+            &actual,
+            &key,
+            &format!("Public key of the ballot published for {area}"),
+        );
+    }
     let actual = style
         .get("public_key")
         .filter(|k| !is_falsy(k))

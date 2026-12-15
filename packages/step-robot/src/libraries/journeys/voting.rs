@@ -138,8 +138,11 @@ impl Portal {
         Ok(token)
     }
 
-    /// GetVoterStatus: the voter's ballot files and their own cast votes;
-    /// `sequent_backend_cast_vote` holds the same rows as `cast_votes`.
+    /// GetVoterStatus: the voter's ballot files and their own cast votes.
+    ///
+    /// OVCS answers the voter's ballots as `cast_votes` (get_voter_cast_votes);
+    /// release 10.1 as `sequent_backend_cast_vote`. The query is the branch's own
+    /// portal query, and both names hold the same rows whichever it answers.
     ///
     /// # Errors
     /// When Hasura refuses.
@@ -156,6 +159,10 @@ impl Portal {
                     .cloned()
                     .unwrap_or(json!([]));
                 object.insert("sequent_backend_cast_vote".into(), votes);
+            }
+            if !object.contains_key("cast_votes") {
+                let votes = object["sequent_backend_cast_vote"].clone();
+                object.insert("cast_votes".into(), votes);
             }
         }
         Ok(status)

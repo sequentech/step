@@ -1,11 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `ElectionStack`: election and contest steps on the OVCS stack beyond the
-//! shared keywords, ported from `scripts/e2e/robot/battery/election/ElectionStack.py`.
+//! `ElectionStack`: election and contest steps on the stack beyond the shared
+//! keywords, ported from `scripts/e2e/robot/battery/election/ElectionStack.py`.
 //!
 //! Works on the case's `BatteryElection` instance: the same fixture document,
-//! imported event, step-cli session and outcome the shared keywords use.
+//! imported event, step-cli session and outcome the shared keywords use. The
+//! same keywords serve OVCS and release 10.1; they branch on the product only
+//! where the products differ.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -14,10 +16,11 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{json, Map, Value as Json};
 
-use super::battery_election::{equal, BatteryElection, Outcome};
+use super::battery_election::{equal, BatteryElection, Outcome, DO_NOT_SEAL};
 use super::fixtures::repository_root;
 use super::journeys::client::{self, wait_until, Error, Hasura, StepCli};
 use super::journeys::voting;
+use super::product::{is_ovcs, product};
 use super::py::{self, assertion, repr_str, value_error};
 use super::settings::{self, english_name, is_falsy, show};
 use crate::exec::Ctx;
@@ -277,11 +280,65 @@ fn stack_events() -> Result<Json, Failure> {
     py::json_loads(&text)
 }
 
+/// The named configuration of stack-events.json for the product under test.
+///
+/// A configuration may hold `products`: per product, owners (`event`, `election`,
+/// `contest`, `area`) whose settings are added to the shared ones (a product setting
+/// replaces a shared setting of the same path) and any other key, such as `slates`,
+/// that replaces the shared value. The other product's entry is ignored.
 fn configuration(name: &str) -> Result<Json, Failure> {
-    stack_events()?
-        .get(name)
-        .cloned()
-        .ok_or_else(|| py::key_error(name))
+    let events = stack_events()?;
+    let configured = events.get(name).ok_or_else(|| py::key_error(name))?;
+    merge_products(configured, &product()?)
+}
+
+/// `stack_configuration`'s merge of `products[product]` over the shared configuration.
+fn merge_products(configured: &Json, product: &str) -> Result<Json, Failure> {
+    let mut configured = match configured {
+        Json::Object(map) => map.clone(),
+        other => {
+            return Err(Failure::fail(format!(
+                "TypeError: '{}' object is not iterable",
+                py::type_name(other)
+            )))
+        }
+    };
+    let products = configured.shift_remove("products").unwrap_or(Json::Null);
+    let overlay = if is_falsy(&products) {
+        Json::Null
+    } else {
+        match &products {
+            Json::Object(map) => map.get(product).cloned().unwrap_or(Json::Null),
+            other => {
+                return Err(Failure::fail(format!(
+                    "AttributeError: '{}' object has no attribute 'get'",
+                    py::type_name(other)
+                )))
+            }
+        }
+    };
+    if is_falsy(&overlay) {
+        return Ok(Json::Object(configured));
+    }
+    let Json::Object(overlay) = overlay else {
+        return Err(Failure::fail(format!(
+            "AttributeError: '{}' object has no attribute 'items'",
+            py::type_name(&overlay)
+        )));
+    };
+    for (key, value) in overlay {
+        match (value, configured.get_mut(&key)) {
+            (Json::Object(extra), Some(Json::Object(shared))) => {
+                for (path, setting) in extra {
+                    shared.insert(path, setting);
+                }
+            }
+            (value, _) => {
+                configured.insert(key, value);
+            }
+        }
+    }
+    Ok(Json::Object(configured))
 }
 
 /// `f"{type(error).__name__}: {str(error)[:300]}"` for a failure.
@@ -508,6 +565,35 @@ fn kw_failed_step(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
                 py::head(&outcome.message, 800)
             )));
         }
+        Ok(())
+    })
+}
+
+fn kw_import_check_refuses_slates(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with(ctx, |_, election, ctx| {
+        // harvest checks the bundle before the import task. OVCS answers with the shared
+        // sequent-core check's summary; release 10.1 with the slate check's own message.
+        let reason = if is_ovcs()? {
+            "Error checking import: The election event bundle cannot be imported"
+        } else {
+            "Error checking import: Invalid slate configuration"
+        };
+        election.import_refusal_reports(ctx, reason)
+    })
+}
+
+fn kw_event_without_seals(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with(ctx, |_, election, ctx| {
+        // OVCS seals the ballot boxes at close unless the event says do-not-seal.
+        // Release 10.1 has no ballot box seals, so the import file keeps no such setting.
+        if is_ovcs()? {
+            return election.set_fixture_setting(
+                "event",
+                "presentation.ballot_box_seal_policy",
+                json!(DO_NOT_SEAL),
+            );
+        }
+        ctx.info("Release 10.1 has no ballot box seals: the event needs no seal policy.");
         Ok(())
     })
 }
@@ -1293,6 +1379,14 @@ fn kw_ceremony_key(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
             .cloned()
             .unwrap_or(json!({}));
         let field = |name: &str| published.get(name).cloned().unwrap_or(Json::Null);
+        if !is_ovcs()? {
+            // The release 10.1 PublicKeyConfig has only public_key and is_demo.
+            return equal(
+                Some(&json!({"public_key": field("public_key"), "is_demo": field("is_demo")})),
+                &json!({"public_key": key, "is_demo": false}),
+                "Published ballot style key",
+            );
+        }
         equal(
             Some(
                 &json!({"public_key": field("public_key"), "is_demo": field("is_demo"), "keys_ceremony_id": field("keys_ceremony_id")}),
@@ -1534,6 +1628,8 @@ pub fn library() -> LibraryDef {
         create: || Box::new(ElectionStack::default()),
         keywords: vec![
             KeywordDef::native("the failed import task should name the step \"${step}\"", &[], kw_failed_step),
+            KeywordDef::native("the import check should refuse the slate configuration", &[], kw_import_check_refuses_slates),
+            KeywordDef::native("the event does not seal its ballot boxes", &[], kw_event_without_seals),
             KeywordDef::native(
                 "the stored keys ceremony reference should be the stored annotation \"${key}\", rewritten from ${authored} as a new UUID",
                 &[],
@@ -1598,6 +1694,64 @@ pub fn library() -> LibraryDef {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_product_setting_replaces_the_shared_one() {
+        let configured = json!({"election": {"a": 1, "b": 2}, "slates": "shared",
+            "products": {"ovcs": {"election": {"b": 3}, "slates": "mine"},
+                         "release-10.1": {"election": {"c": 4}}}});
+        assert_eq!(
+            merge_products(&configured, "ovcs").unwrap(),
+            json!({"election": {"a": 1, "b": 3}, "slates": "mine"})
+        );
+        assert_eq!(
+            merge_products(&configured, "release-10.1").unwrap(),
+            json!({"election": {"a": 1, "b": 2, "c": 4}, "slates": "shared"})
+        );
+    }
+
+    #[test]
+    fn each_product_reads_its_own_stack_configuration() {
+        let events = stack_events().unwrap();
+        let north = merge_products(&events["published-north"], "ovcs").unwrap();
+        assert!(north.get("products").is_none());
+        assert_eq!(
+            north["event"]["presentation.timezones"]["primary"],
+            json!("UTC")
+        );
+        assert_eq!(
+            north["election"]["presentation.timezone"],
+            json!("Asia/Dubai")
+        );
+        assert_eq!(
+            north["election"]["presentation.tally"],
+            json!("always-allow")
+        );
+        assert_eq!(
+            north["contest"]["presentation.candidates_layout"],
+            json!("paper-grid")
+        );
+        let release = merge_products(&events["published-north"], "release-10.1").unwrap();
+        assert!(release.get("products").is_none() && release.get("event").is_none());
+        assert!(release["election"].get("presentation.timezone").is_none());
+        assert!(release["contest"]
+            .get("presentation.candidates_layout")
+            .is_none());
+        let slates = py::json_loads(release["slates"].as_str().unwrap()).unwrap();
+        assert_eq!(slates["slates"][0]["alias"], json!("Blue"));
+        for (name, configured) in events.as_object().unwrap() {
+            for product in ["ovcs", "release-10.1"] {
+                let merged = merge_products(configured, product).unwrap();
+                for key in merged.as_object().unwrap().keys() {
+                    assert!(
+                        ["publish", "tally", "event", "election", "contest", "area", "slates"]
+                            .contains(&key.as_str()),
+                        "{name} {product}: {key}"
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn newest_orders_by_time_then_id() {
