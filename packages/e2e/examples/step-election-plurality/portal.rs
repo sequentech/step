@@ -80,7 +80,7 @@ fn authorization_code(callback: &str, redirect: &str, state: &str) -> Result<Str
     get("code")
 }
 
-fn query(source: &str) -> Result<&str> {
+pub(super) fn query(source: &str) -> Result<&str> {
     let (_, doc) = source
         .split_once("gql\x60")
         .context("Missing portal query")?;
@@ -91,7 +91,7 @@ fn query(source: &str) -> Result<&str> {
 }
 
 impl Driver {
-    fn login(&self, user: &str) -> Result<String> {
+    pub(super) fn login(&self, user: &str) -> Result<String> {
         let endpoint = format!("{KEYCLOAK}/realms/{}/protocol/openid-connect", self.realm());
         let redirect = format!("{PORTAL}/tenant/{}/event/{}/login", self.tenant, self.event);
         let verifier = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
@@ -182,14 +182,14 @@ impl Driver {
         }
     }
 
-    fn status(&self, token: &str) -> Result<Value> {
+    pub(super) fn status(&self, token: &str) -> Result<Value> {
         let doc = query(include_str!(
             "../../../../packages/voting-portal/src/queries/GetVoterStatus.ts"
         ))?;
         self.query(Some(token), doc, json!({"electionEventId":self.event}))
     }
 
-    fn style(&self, file: &Value) -> Result<Value> {
+    pub(super) fn style(&self, file: &Value) -> Result<Value> {
         let fetch = |field: &str| -> Result<Value> {
             let url = Url::parse(text(&file["urls"][field])?)?;
             ensure!(
@@ -277,7 +277,12 @@ fn same(value: Option<&Value>, expected: &str, check: Check) -> Result<()> {
     }
 }
 
-fn check_receipt(event: &str, election: &str, ballot: &Value, receipt: &Value) -> Result<()> {
+pub(super) fn check_receipt(
+    event: &str,
+    election: &str,
+    ballot: &Value,
+    receipt: &Value,
+) -> Result<()> {
     if !receipt.is_object() {
         return Err(Failure::new(Check::Receipt, Observed::kind(Some(receipt))).into());
     }
