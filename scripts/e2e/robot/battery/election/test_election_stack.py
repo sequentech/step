@@ -273,31 +273,42 @@ class TallyResultsDatabaseTests(unittest.TestCase):
         election = mock.Mock(event="event-id")
         election.cli.directory = directory
         election.admin.query.return_value = {"rows": executions}
-
-        def download(*args, check=True):
-            output = Path(args[args.index("--output") + 1])
-            with sqlite3.connect(output) as database:
-                database.execute("CREATE TABLE election (id TEXT, is_kiosk BOOLEAN, presentation TEXT)")
-                database.executemany("INSERT INTO election VALUES (?, ?, ?)", rows)
-            return 0, ""
-
-        election.step.side_effect = download
+        source = directory / "source.db"
+        with sqlite3.connect(source) as database:
+            database.execute("CREATE TABLE election (id TEXT, is_kiosk BOOLEAN, presentation TEXT)")
+            database.executemany("INSERT INTO election VALUES (?, ?, ?)", rows)
+        election.client.Hasura.return_value.query.side_effect = lambda query, variables: {
+            "fetchDocument": {"url": f"http://storage/{variables['document']}"}}
+        election.client.http_get.return_value = mock.Mock(status=200, body=source.read_bytes())
         return election
+
+    def fetched(self, election):
+        """The document fetchDocument was asked for, with the case's event."""
+        variables = election.client.Hasura.return_value.query.call_args[0][1]
+        self.assertEqual(variables["event"], "event-id")
+        self.assertEqual(election.client.Hasura.call_args[1]["role"], "document-download")
+        return variables["document"]
 
     def test_the_latest_execution_database_rows_are_returned_as_dicts(self):
         election = self.election([{"documents": {"sqlite": "doc-new"}}, {"documents": {"sqlite": "doc-old"}}],
                                  [("e1", 1, '{"tally": "always-allow"}')])  # fmt: skip
         rows = ElectionStack.tally_results_database_rows(election, "election")
         self.assertEqual(rows, [{"id": "e1", "is_kiosk": 1, "presentation": '{"tally": "always-allow"}'}])
-        args = election.step.call_args[0]
-        self.assertEqual(args[:3], ("download-document", "--document-id", "doc-new"))
+        self.assertEqual(self.fetched(election), "doc-new")
+        election.client.http_get.assert_called_once_with("http://storage/doc-new")
         self.assertEqual(election.admin.query.call_args[0][1], {"event": "event-id"})
+
+    def test_a_failed_download_fails(self):
+        election = self.election([{"documents": {"sqlite": "doc"}}], [])
+        election.client.http_get.return_value = mock.Mock(status=404, body=b"")
+        with self.assertRaisesRegex(AssertionError, "HTTP 404"):
+            ElectionStack.tally_results_database_rows(election, "election")
 
     def test_executions_without_a_database_are_skipped(self):
         election = self.election([{"documents": None}, {"documents": {"xlsx": "x"}}, {"documents": {"sqlite": "doc"}}],
                                  [("e1", 0, None)])  # fmt: skip
         ElectionStack.tally_results_database_rows(election, "election")
-        self.assertEqual(election.step.call_args[0][2], "doc")
+        self.assertEqual(self.fetched(election), "doc")
 
     def test_no_database_fails(self):
         election = self.election([{"documents": {"xlsx": "x"}}], [])

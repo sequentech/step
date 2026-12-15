@@ -192,12 +192,44 @@ fn sqlite_value(value: rusqlite::types::ValueRef<'_>) -> Json {
     }
 }
 
+/// The role that may fetch a document's address.
+const DOCUMENT_DOWNLOAD_ROLE: &str = "document-download";
+
+/// The bytes of a document of the case's event, fetched as the admin portal does:
+/// `fetchDocument` with the event (harvest routes/fetch_document.rs). Release 10.1
+/// keys an event's document by its event (sequent-core services/s3.rs
+/// `get_document_key`), and `step download-document` asks without one, so it
+/// only reaches documents not tied to an event.
+///
+/// # Errors
+/// A refused query or a download that does not answer 200.
+pub fn download_event_document(
+    election: &BatteryElection,
+    document: &str,
+) -> Result<Vec<u8>, Failure> {
+    let token = voting::admin_token()?;
+    let data = Hasura::with_token(&token, Some(DOCUMENT_DOWNLOAD_ROLE)).query(
+        "query ($event: String, $document: String!) {
+          fetchDocument(election_event_id: $event, document_id: $document) { url }
+        }",
+        json!({"event": election.event, "document": document}),
+    )?;
+    let url = py::str(py::at(py::at(&data, "fetchDocument")?, "url")?);
+    let response = client::http_get(&url)?;
+    if response.status != 200 {
+        return Err(assertion(format!(
+            "Downloading document {document} answered HTTP {}",
+            response.status
+        )));
+    }
+    Ok(response.body)
+}
+
 /// Rows of `table` in the newest tally results database of the event.
 ///
 /// # Errors
 /// An unknown table, no database, or a failed download.
 pub fn tally_results_database_rows(
-    ctx: &mut Ctx<'_>,
     election: &mut BatteryElection,
     table: &str,
 ) -> Result<Vec<Json>, Failure> {
@@ -227,18 +259,9 @@ pub fn tally_results_database_rows(
         .cli()?
         .directory
         .join(format!("results-{document}.db"));
-    let output = path.to_string_lossy().into_owned();
-    election.step(
-        ctx,
-        &[
-            "download-document",
-            "--document-id",
-            &document,
-            "--output",
-            &output,
-        ],
-        true,
-    )?;
+    let bytes = download_event_document(election, &document)?;
+    std::fs::write(&path, bytes)
+        .map_err(|error| assertion(format!("Cannot write {}: {error}", path.display())))?;
     let database = rusqlite::Connection::open(&path).map_err(sqlite_error)?;
     let mut statement = database
         .prepare(&format!("SELECT * FROM {table}"))
@@ -1423,13 +1446,13 @@ fn kw_initialization_report(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
 }
 
 fn kw_null_label(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
-    with(ctx, |_, election, ctx| {
+    with(ctx, |_, election, _| {
         equal(
             election.stored("election", "permission_label")?.as_ref(),
             &Json::Null,
             "Imported permission label",
         )?;
-        let rows = tally_results_database_rows(ctx, election, "election")?;
+        let rows = tally_results_database_rows(election, "election")?;
         // [item for item in rows if item["id"] == election.election]
         let mut mine = Vec::new();
         for item in rows {
@@ -1448,7 +1471,7 @@ fn kw_null_label(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
 
 fn kw_database_carries(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let (owner, path) = (args.string("owner")?, args.string("path")?);
-    with(ctx, |_, election, ctx| {
+    with(ctx, |_, election, _| {
         let expected = election
             .stored(&owner, &path)?
             .filter(|value| !value.is_null());
@@ -1462,7 +1485,7 @@ fn kw_database_carries(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
             "contest" => contest,
             other => return Err(py::key_error(other)),
         };
-        let rows: Vec<Json> = tally_results_database_rows(ctx, election, &owner)?
+        let rows: Vec<Json> = tally_results_database_rows(election, &owner)?
             .into_iter()
             .filter(|row| row.get("id") == Some(&identifier))
             .collect();

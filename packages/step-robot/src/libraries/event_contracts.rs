@@ -541,7 +541,7 @@ fn kw_results_database(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
             "Configured event {name} is not tallied"
         )));
     }
-    done(with_configured(ctx, &name, |election, ctx| {
+    done(with_configured(ctx, &name, |election, _| {
         let expected = election.stored(&owner, &path)?.filter(|v| !v.is_null());
         let expected = expected.ok_or_else(|| {
             assertion(format!(
@@ -558,7 +558,7 @@ fn kw_results_database(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
         } else {
             py::at(&election.stored_item(&owner, "id")?, "id")?.clone()
         };
-        let rows: Vec<Json> = tally_results_database_rows(ctx, election, &table)?
+        let rows: Vec<Json> = tally_results_database_rows(election, &table)?
             .into_iter()
             .filter(|row| row.get("id") == Some(&identifier))
             .collect();
