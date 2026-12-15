@@ -1,0 +1,1589 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! `EventContracts`: event, tenant and candidate configuration keywords on top
+//! of `BatteryElection`, ported from `scripts/e2e/robot/battery/event/EventContracts.py`.
+//!
+//! Read-back suites share the configured events in `configured-events.json`:
+//! each is imported and published once per run and every case only reads it.
+//! Cases that change product state use their own `BatteryElection` event.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde_json::{json, Value as Json};
+use sha2::Digest;
+
+use super::battery_election::{equal, BatteryElection, Outcome};
+use super::election_stack::tally_results_database_rows;
+use super::fixtures;
+use super::journeys::client::{self, event_realm, wait_until, Error, Hasura, Keycloak, StepCli};
+use super::journeys::voting;
+use super::py::{self, assertion, repr_str, value_error};
+use super::settings::{self, english_name, is_falsy, show};
+use crate::exec::Ctx;
+use crate::library::{Args, Failure, KeywordDef, KwResult, Library, LibraryDef, Scope};
+use crate::value::Value;
+
+const FIXTURE_EVENT_ID: &str = "bdb79900-a46f-4539-8eb6-09c428b5e9c9";
+const IMPORT_TASK_FAILED: &str = "Import election event task failed";
+const TENANT_LOGS_EXPORT_ROLE: &str = "tenant-logs-export";
+
+static ERROR_LINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^Error!").expect("valid pattern"));
+
+thread_local! {
+    static IMPORTED: RefCell<HashMap<String, BatteryElection>> = RefCell::new(HashMap::new());
+    static FAILED: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+}
+
+/// Removes the shared configured events' CLI sessions at the end of the run.
+pub fn cleanup_imported() {
+    IMPORTED.with(|imported| {
+        for election in imported.borrow_mut().values_mut() {
+            election.cleanup();
+        }
+    });
+}
+
+fn authored_events() -> Result<Json, Failure> {
+    let path =
+        fixtures::repository_root().join("scripts/e2e/robot/battery/event/configured-events.json");
+    let text = std::fs::read_to_string(&path).map_err(|error| {
+        client::named("FileNotFoundError", format!("{error}: {}", path.display()))
+    })?;
+    py::json_loads(&text)
+}
+
+/// One setting of a tally results database row: JSON columns parsed, flags read
+/// as booleans when a boolean is expected.
+///
+/// # Errors
+/// When the path cannot be read.
+pub fn results_database_value(
+    row: &Json,
+    path: &str,
+    expected: Option<&Json>,
+) -> Result<Option<Json>, Failure> {
+    let column = path.split('.').next().unwrap_or_default();
+    let mut row = row.clone();
+    if let Some(Json::String(text)) = row.get(column) {
+        if text.starts_with('{') || text.starts_with('[') {
+            row[column] = py::json_loads(text)?;
+        }
+    }
+    let actual = settings::read(&row, path)?;
+    if let Some(Json::Bool(_)) = expected {
+        match &actual {
+            Some(Json::Number(number)) if number.is_i64() => {
+                return Ok(Some(json!(number.as_i64() != Some(0))))
+            }
+            Some(Json::String(text)) if text == "true" || text == "false" => {
+                return Ok(Some(json!(text == "true")))
+            }
+            _ => {}
+        }
+    }
+    Ok(actual)
+}
+
+/// Writes each authored setting of one configured event into its fixture.
+///
+/// # Errors
+/// When a setting names an unknown owner.
+pub fn author(election: &mut BatteryElection, authored: &Json) -> Result<(), Failure> {
+    for (owner, assignments) in authored.as_object().into_iter().flatten() {
+        if owner == "tally" {
+            continue;
+        }
+        for (path, value) in assignments.as_object().into_iter().flatten() {
+            election.set_fixture_setting(owner, path, value.clone())?;
+        }
+    }
+    Ok(())
+}
+
+/// The manifest a SQL export of an audit log ends with.
+///
+/// # Errors
+/// When the export has none.
+pub fn sql_export_manifest(text: &str) -> Result<Json, Failure> {
+    static MANIFEST: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"INSERT INTO audit_log_export VALUES \('((?:[^']|'')*)'::jsonb\);")
+            .expect("valid pattern")
+    });
+    let found = MANIFEST
+        .captures_iter(text)
+        .last()
+        .ok_or_else(|| assertion("The SQL export has no audit_log_export manifest"))?;
+    py::json_loads(&found[1].replace("''", "'"))
+}
+
+fn messages(logs: Option<&Json>) -> String {
+    logs.and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+        .map(|entry| match entry {
+            Json::Object(map) => map.get("log_text").map(py::str).unwrap_or_default(),
+            other => py::str(other),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .replace("\\\"", "\"")
+}
+
+/// `f"{type(error).__name__}: {str(error)[:300]}"`, the class carried by the failure.
+fn described(failure: &Failure) -> String {
+    py::described(failure, 300)
+}
+
+/// Runs `f` with configured event `name`, importing and preparing it first.
+fn with_configured<R>(
+    ctx: &mut Ctx<'_>,
+    name: &str,
+    f: impl FnOnce(&mut BatteryElection, &mut Ctx<'_>) -> Result<R, Failure>,
+) -> Result<R, Failure> {
+    if let Some(reason) = FAILED.with(|failed| failed.borrow().get(name).cloned()) {
+        return Err(assertion(format!(
+            "Configured event {name} could not be prepared: {reason}"
+        )));
+    }
+    if !IMPORTED.with(|imported| imported.borrow().contains_key(name)) {
+        let authored = authored_events()?;
+        let Some(settings_by_owner) = authored.get(name) else {
+            return Err(value_error(format!(
+                "No configured event {name} in configured-events.json"
+            )));
+        };
+        let mut election = BatteryElection::default();
+        election.new_event(1)?;
+        author(&mut election, settings_by_owner)?;
+        let result = (|| {
+            election.import_event(ctx)?;
+            if settings_by_owner.get("tally").is_some_and(|t| !is_falsy(t)) {
+                election.key_ceremony(ctx)?;
+                election.publish(ctx)?;
+                election.set_event_voting(ctx, "OPEN")?;
+                let outcome = election.cast(ctx, 1, "Alice")?;
+                if !outcome.accepted {
+                    return Err(assertion(outcome.describe()));
+                }
+                if election.election_statuses()?.get("voting_status") != Some(&json!("CLOSED")) {
+                    election.set_event_voting(ctx, "CLOSED")?;
+                }
+                election.tally(ctx)?;
+            } else {
+                let policy = election.document["election_event"]
+                    .get("presentation")
+                    .and_then(|p| p.get("ceremonies_policy"))
+                    .cloned();
+                if policy == Some(json!("manual-ceremonies")) {
+                    election.key_ceremony(ctx)?;
+                }
+                election.publish(ctx)?;
+            }
+            Ok::<(), Failure>(())
+        })();
+        if let Err(failure) = result {
+            FAILED.with(|failed| {
+                failed
+                    .borrow_mut()
+                    .insert(name.to_string(), described(&failure))
+            });
+            election.cleanup();
+            return Err(failure);
+        }
+        ctx.info(format!(
+            "Configured event {name} was imported as {} and prepared.",
+            election.event()?
+        ));
+        IMPORTED.with(|imported| imported.borrow_mut().insert(name.to_string(), election));
+    }
+    let mut election = IMPORTED
+        .with(|imported| imported.borrow_mut().remove(name))
+        .ok_or_else(|| py::key_error(name))?;
+    let result = f(&mut election, ctx);
+    IMPORTED.with(|imported| imported.borrow_mut().insert(name.to_string(), election));
+    result
+}
+
+#[derive(Default)]
+struct EventContracts {
+    original_tenant: Option<Json>,
+    export_manifest: Option<Json>,
+}
+
+impl Library for EventContracts {
+    fn as_any(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
+/// Runs `f` with this library's instance and the case's `BatteryElection`.
+fn with(
+    ctx: &mut Ctx<'_>,
+    f: impl FnOnce(&mut EventContracts, &mut BatteryElection, &mut Ctx<'_>) -> Result<(), Failure>,
+) -> KwResult {
+    ctx.on::<EventContracts>(|me, ctx| {
+        ctx.with_library::<BatteryElection, _>("BatteryElection", |election, ctx| {
+            f(me, election, ctx)
+        })?
+        .map(|()| Value::None)
+    })
+}
+
+fn me(
+    ctx: &mut Ctx<'_>,
+    f: impl FnOnce(&mut EventContracts, &mut Ctx<'_>) -> Result<(), Failure>,
+) -> KwResult {
+    ctx.on::<EventContracts>(|me, ctx| f(me, ctx).map(|()| Value::None))
+}
+
+fn done<R>(result: Result<R, Failure>) -> KwResult {
+    result.map(|_| Value::None)
+}
+
+fn tenant_admin() -> Result<Hasura, Failure> {
+    Ok(Hasura::with_token(&voting::admin_token()?, None))
+}
+
+fn tenant_row(hasura: &Hasura) -> Result<Json, Failure> {
+    py::single(hasura.rows(
+        "query ($id: uuid!) { rows: sequent_backend_tenant(where: {id: {_eq: $id}}) { settings annotations } }",
+        json!({"id": client::tenant_id()?}),
+    )?)
+}
+
+fn failed_tasks(election_event_id: &Json) -> Result<Vec<Json>, Failure> {
+    let filter = json!({
+        "tenant_id": {"_eq": client::tenant_id()?},
+        "execution_status": {"_eq": "FAILED"},
+        "election_event_id": {"_eq": election_event_id},
+    });
+    Ok(Hasura::admin()?.rows(
+        "query ($where: sequent_backend_tasks_execution_bool_exp!) {
+          rows: sequent_backend_tasks_execution(where: $where, order_by: {created_at: desc}, limit: 200) {
+            type logs
+          }
+        }",
+        json!({"where": filter}),
+    )?)
+}
+
+fn event_json(election: &BatteryElection) -> Json {
+    election
+        .event
+        .as_ref()
+        .map_or(Json::Null, |event| json!(event))
+}
+
+fn task_texts(election: &BatteryElection) -> Result<Vec<String>, Failure> {
+    Ok(failed_tasks(&event_json(election))?
+        .iter()
+        .map(|row| messages(row.get("logs")))
+        .collect())
+}
+
+fn first_three(texts: &[String]) -> String {
+    py::repr(&json!(texts.iter().take(3).collect::<Vec<_>>()))
+}
+
+fn outcome_lines(output: &str) -> String {
+    py::splitlines(output)
+        .into_iter()
+        .filter(|line| line.contains("rror"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn set_outcome(ctx: &mut Ctx<'_>, election: &mut BatteryElection, outcome: Outcome) {
+    ctx.info(outcome.describe());
+    election.last_outcome = Some(outcome);
+}
+
+fn outcome(action: &str, accepted: bool, code: &str, message: &str) -> Outcome {
+    Outcome {
+        action: action.into(),
+        accepted,
+        code: code.into(),
+        message: message.into(),
+    }
+}
+
+fn describe_or(outcome: Option<&Outcome>, nothing: &str) -> String {
+    outcome.map_or_else(|| nothing.to_string(), Outcome::describe)
+}
+
+fn ask_cast_vote_log(
+    ctx: &mut Ctx<'_>,
+    election: &mut BatteryElection,
+    number: i64,
+) -> Result<Outcome, Failure> {
+    if !election.tokens.contains_key(&number) {
+        election.sign_in(ctx, number)?;
+    }
+    let query = voting::portal_query("listCastVoteMessages")?;
+    let token = election
+        .tokens
+        .get(&number)
+        .cloned()
+        .ok_or_else(|| Failure::fail(format!("KeyError: {number}")))?;
+    let result = Hasura::with_token(&token, None).execute(
+        &query,
+        json!({"tenantId": client::tenant_id()?, "electionEventId": election.event,
+               "electionId": election.election()?, "ballotId": ""}),
+    )?;
+    let errors = result.get("errors").filter(|e| !is_falsy(e));
+    let listing = result
+        .get("data")
+        .filter(|d| !is_falsy(d))
+        .and_then(|d| d.get("list_cast_vote_messages"))
+        .filter(|l| !l.is_null());
+    let outcome = match (errors, listing) {
+        (None, Some(listing)) => {
+            ctx.info(format!(
+                "The log listed {} cast vote messages.",
+                listing.get("total").map_or_else(|| "None".into(), py::str)
+            ));
+            outcome("The cast vote log request", true, "", "")
+        }
+        _ => {
+            let error = errors
+                .and_then(|e| e.get(0))
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let code = error
+                .get("extensions")
+                .filter(|e| !is_falsy(e))
+                .and_then(|e| e.get("code"))
+                .map(py::str)
+                .unwrap_or_default();
+            outcome(
+                "The cast vote log request",
+                false,
+                &code,
+                &error.get("message").map(py::str).unwrap_or_default(),
+            )
+        }
+    };
+    set_outcome(ctx, election, outcome.clone());
+    Ok(outcome)
+}
+
+fn voter_realm(ctx: &mut Ctx<'_>, name: &str) -> Result<Json, Failure> {
+    let event = with_configured(ctx, name, |election, _| election.event())?;
+    Ok(Keycloak::new().admin("GET", &event_realm(&event)?, None, &[200])?)
+}
+
+fn language(realm: &Json) -> Json {
+    let attributes = realm
+        .get("attributes")
+        .filter(|a| !is_falsy(a))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    json!([
+        attributes
+            .get("language_detection_policy")
+            .cloned()
+            .unwrap_or(Json::Null),
+        attributes
+            .get("forced_language_code")
+            .cloned()
+            .unwrap_or(Json::Null),
+    ])
+}
+
+fn seals(election: &BatteryElection) -> Result<Vec<Json>, Error> {
+    Hasura::admin()?.rows(
+        "query ($election: uuid!) {
+          rows: sequent_backend_ballot_box_seal(where: {election_id: {_eq: $election}}) {
+            area_id status published_at public_path
+          }
+        }",
+        json!({"election": election.election()?}),
+    )
+}
+
+fn tenant_change(
+    me: &mut EventContracts,
+    column: &str,
+    path: &str,
+    value: Option<&Json>,
+) -> Result<Json, Failure> {
+    if column != "settings" && column != "annotations" {
+        return Err(value_error(
+            "The tenant administrator edits settings or annotations",
+        ));
+    }
+    let hasura = tenant_admin()?;
+    let row = tenant_row(&hasura)?;
+    if me.original_tenant.is_none() {
+        me.original_tenant = Some(row.clone());
+    }
+    let mut changed = row
+        .get(column)
+        .filter(|v| !is_falsy(v))
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    settings::write(&mut changed, path, value)?;
+    Ok(hasura.query(
+        &format!(
+            "mutation ($id: uuid!, $value: jsonb!) {{
+              update_sequent_backend_tenant(where: {{id: {{_eq: $id}}}}, _set: {{{column}: $value}}) {{ affected_rows }}
+            }}"
+        ),
+        json!({"id": client::tenant_id()?, "value": changed}),
+    )?)
+}
+
+// ----- Keywords ---------------------------------------------------------------------------------
+
+fn kw_import_configured(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let name = args.string("name")?;
+    done(with_configured(ctx, &name, |_, _| Ok(())))
+}
+
+fn kw_configured_stored(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (name, owner, path) = (
+        args.string("name")?,
+        args.string("owner")?,
+        args.string("path")?,
+    );
+    let value = py::literal_value(args.get("value")?);
+    done(with_configured(ctx, &name, |election, ctx| {
+        election.check_stored(ctx, &owner, &path, &value)
+    }))
+}
+
+fn kw_configured_absent(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (name, owner, path) = (
+        args.string("name")?,
+        args.string("owner")?,
+        args.string("path")?,
+    );
+    done(with_configured(ctx, &name, |election, _| {
+        election.check_stored_absent(&owner, &path)
+    }))
+}
+
+fn kw_configured_published(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (name, path) = (args.string("name")?, args.string("path")?);
+    let value = py::literal_value(args.get("value")?);
+    done(with_configured(ctx, &name, |election, ctx| {
+        election.check_published(ctx, &path, &value)
+    }))
+}
+
+fn kw_configured_published_absent(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (name, path) = (args.string("name")?, args.string("path")?);
+    done(with_configured(
+        ctx,
+        &name,
+        |election, _| match settings::read(&election.published_style()?, &path)? {
+            None | Some(Json::Null) => Ok(()),
+            actual => Err(assertion(format!(
+                "Published ballot style {path} is {}",
+                show(actual.as_ref())
+            ))),
+        },
+    ))
+}
+
+fn kw_results_database(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (name, owner, path) = (
+        args.string("name")?,
+        args.string("owner")?,
+        args.string("path")?,
+    );
+    if authored_events()?
+        .get(&name)
+        .ok_or_else(|| py::key_error(&name))?
+        .get("tally")
+        .is_none_or(is_falsy)
+    {
+        return Err(value_error(format!(
+            "Configured event {name} is not tallied"
+        )));
+    }
+    done(with_configured(ctx, &name, |election, ctx| {
+        let expected = election.stored(&owner, &path)?.filter(|v| !v.is_null());
+        let expected = expected.ok_or_else(|| {
+            assertion(format!(
+                "Event {name} has no stored {owner} {path} to compare"
+            ))
+        })?;
+        let table = if owner == "event" {
+            "election_event".to_string()
+        } else {
+            owner.split(' ').next().unwrap_or_default().to_string()
+        };
+        let identifier = if owner == "event" {
+            event_json(election)
+        } else {
+            py::at(&election.stored_item(&owner, "id")?, "id")?.clone()
+        };
+        let rows: Vec<Json> = tally_results_database_rows(ctx, election, &table)?
+            .into_iter()
+            .filter(|row| row.get("id") == Some(&identifier))
+            .collect();
+        if rows.len() != 1 {
+            return Err(assertion(format!(
+                "Expected one {owner} row in the tally results database, found {}",
+                rows.len()
+            )));
+        }
+        let actual = results_database_value(&rows[0], &path, Some(&expected))?;
+        equal(
+            actual.as_ref(),
+            &expected,
+            &format!("Tally results database {owner} {path}"),
+        )
+    }))
+}
+
+fn kw_audit_event_is_itself(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let name = args.string("name")?;
+    done(with_configured(ctx, &name, |election, _| {
+        let event = election.event()?;
+        equal(
+            election
+                .stored("event", "audit_election_event_id")?
+                .as_ref(),
+            &json!(event),
+            "Stored audit election event",
+        )?;
+        if event == FIXTURE_EVENT_ID {
+            return Err(assertion("The import kept the exported event's own ID"));
+        }
+        Ok(())
+    }))
+}
+
+fn kw_candidate_contest(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (name, candidate, contest) = (
+        args.string("name")?,
+        args.string("candidate")?,
+        args.string("contest")?,
+    );
+    done(with_configured(ctx, &name, |election, _| {
+        let stored = py::at(
+            &election.stored_item(&format!("candidate {candidate}"), "contest_id")?,
+            "contest_id",
+        )?
+        .clone();
+        let contests: Vec<Json> = election
+            .stored_rows("contest", "id presentation")?
+            .into_iter()
+            .filter(|row| english_name(row) == Some(json!(contest)))
+            .map(|row| row.get("id").cloned().unwrap_or(Json::Null))
+            .collect();
+        equal(
+            Some(&json!([stored])),
+            &Json::Array(contests),
+            &format!("Stored contest of {candidate}"),
+        )?;
+        let style = election.published_style()?;
+        let published = py::single(
+            py::at(&style, "contests")?
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|c| c.get("id") == Some(&stored))
+                .cloned()
+                .collect(),
+        )?;
+        let names: Vec<Json> = published
+            .get("candidates")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+            .map(|c| english_name(c).unwrap_or(Json::Null))
+            .collect();
+        if !names.contains(&json!(candidate)) {
+            return Err(assertion(format!(
+                "The published contest {contest} lists {}",
+                py::repr(&Json::Array(names))
+            )));
+        }
+        Ok(())
+    }))
+}
+
+fn kw_import_task_failed(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with(ctx, |_, election, ctx| {
+        match &election.last_outcome {
+            Some(outcome) if outcome.message.contains(IMPORT_TASK_FAILED) => {}
+            other => {
+                return Err(assertion(format!(
+                    "The import was not refused by its task; step-cli said {}",
+                    other
+                        .as_ref()
+                        .map_or_else(|| "nothing".to_string(), |o| py::head(&o.message, 300))
+                )));
+            }
+        }
+        ctx.info("step-cli reported that the import task failed.");
+        Ok(())
+    })
+}
+
+fn stored_elections(election: &BatteryElection) -> Result<(String, Vec<Json>), Failure> {
+    let external = format!("council-{}", election.tag);
+    let rows = Hasura::admin()?.rows(
+        "query ($external: String!) {
+          rows: sequent_backend_election(where: {external_id: {_eq: $external}}) { election_event_id }
+        }",
+        json!({"external": external}),
+    )?;
+    Ok((external, rows))
+}
+
+fn kw_no_event_stored(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with(ctx, |_, election, _| {
+        let (external, rows) = stored_elections(election)?;
+        equal(
+            Some(&Json::Array(rows)),
+            &json!([]),
+            &format!("Stored elections of this case's event ({external})"),
+        )
+    })
+}
+
+fn kw_event_stored(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with(ctx, |_, election, _| {
+        let (external, rows) = stored_elections(election)?;
+        let ids: Vec<Json> = rows
+            .iter()
+            .map(|row| py::at(row, "election_event_id").cloned())
+            .collect::<Result<_, _>>()?;
+        equal(
+            Some(&Json::Array(ids)),
+            &json!([event_json(election)]),
+            &format!("Stored elections of this case's event ({external})"),
+        )
+    })
+}
+
+fn kw_try_publish(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with(ctx, |_, election, ctx| {
+        let event = election.event()?;
+        let (status, output) =
+            election.step(ctx, &["publish", "--election-event-id", &event], false)?;
+        let refused = status != 0 || ERROR_LINE.is_match(&output);
+        let code = if refused { "publication-refused" } else { "" };
+        set_outcome(
+            ctx,
+            election,
+            outcome(
+                "Publishing the ballot",
+                !refused,
+                code,
+                &outcome_lines(&output),
+            ),
+        );
+        Ok(())
+    })
+}
+
+fn kw_publication_refused(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with(ctx, |_, election, _| match &election.last_outcome {
+        Some(outcome) if !outcome.accepted => Ok(()),
+        other => Err(assertion(describe_or(
+            other.as_ref(),
+            "Nothing was published",
+        ))),
+    })
+}
+
+fn kw_publication_accepted(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with(ctx, |_, election, ctx| {
+        match &election.last_outcome {
+            Some(outcome) if outcome.accepted => {}
+            Some(outcome) => return Err(assertion(outcome.describe())),
+            None => {
+                return Err(Failure::fail(
+                    "AttributeError: 'NoneType' object has no attribute 'describe'",
+                ))
+            }
+        }
+        wait_until(
+            ctx,
+            "the published ballot style",
+            |_| Ok(Some(election.published_styles()?).filter(|s| !s.is_empty())),
+            300,
+            2.0,
+        )?;
+        Ok(())
+    })
+}
+
+fn kw_generation_reported(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let reason = args.string("reason")?;
+    with(ctx, |_, election, ctx| {
+        let texts = task_texts(election)?;
+        let Some(found) = texts.iter().find(|text| text.contains(&reason)) else {
+            return Err(assertion(format!(
+                "No failed task of this event reports {}: {}",
+                repr_str(&reason),
+                first_three(&texts)
+            )));
+        };
+        ctx.info(format!(
+            "The failed ballot generation reported: {}",
+            py::head(found, 800)
+        ));
+        Ok(())
+    })
+}
+
+fn kw_ask_voting_status(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let action = args.string("action")?;
+    with(ctx, |_, election, ctx| {
+        let wanted = if action == "open" { "OPEN" } else { "CLOSED" };
+        let event = election.event()?;
+        let (status, output) = election.step(
+            ctx,
+            &[
+                "update-event-voting-status",
+                "--election-event-id",
+                &event,
+                "--voting-status",
+                wanted,
+                "--voting-channel",
+                "ONLINE",
+            ],
+            false,
+        )?;
+        let refused = status != 0 || ERROR_LINE.is_match(&output);
+        set_outcome(
+            ctx,
+            election,
+            outcome(
+                &format!("Setting online voting to {wanted}"),
+                !refused,
+                "",
+                &outcome_lines(&output),
+            ),
+        );
+        Ok(())
+    })
+}
+
+fn kw_require_ceremony_label(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with(ctx, |_, election, _| {
+        let admin = tenant_admin()?;
+        let trustees = Hasura::admin()?.rows(
+            "query { rows: sequent_backend_trustee { name } }",
+            Json::Null,
+        )?;
+        let names: Vec<Json> = trustees
+            .iter()
+            .map(|row| py::at(row, "name").cloned())
+            .collect::<Result<_, _>>()?;
+        if names.len() != 2 {
+            return Err(assertion(format!(
+                "Expected the two stack trustees, got {}",
+                names.len()
+            )));
+        }
+        let data = admin.query(
+            "mutation ($event: String!, $trustees: [String!]) {
+              create_keys_ceremony(object: {election_event_id: $event, threshold: 2,
+                trustee_names: $trustees, name: \"Harbour keys\", is_automatic_ceremony: true}) {
+                keys_ceremony_id error_message
+              }
+            }",
+            json!({"event": election.event, "trustees": names}),
+        )?;
+        let result = py::at(&data, "create_keys_ceremony")?;
+        equal(
+            result.get("error_message"),
+            &json!("permission-labels"),
+            "Reason for refusing the key ceremony",
+        )?;
+        equal(
+            result.get("keys_ceremony_id"),
+            &json!(""),
+            "Refused key ceremony ID",
+        )?;
+        let rows = Hasura::admin()?.rows(
+            "query ($event: uuid!) {
+              rows: sequent_backend_keys_ceremony(where: {election_event_id: {_eq: $event}}) { id }
+            }",
+            json!({"event": election.event}),
+        )?;
+        equal(
+            Some(&json!(rows.len())),
+            &json!(0),
+            "Stored key ceremonies after refusal",
+        )
+    })
+}
+
+fn kw_archive_event(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with(ctx, |_, election, _| {
+        let result = tenant_admin()?.query(
+            "mutation ($id: uuid!) {
+              update_sequent_backend_election_event(where: {id: {_eq: $id}}, _set: {is_archived: true}) { affected_rows }
+            }",
+            json!({"id": election.event}),
+        )?;
+        equal(
+            py::at(&result, "update_sequent_backend_election_event")?.get("affected_rows"),
+            &json!(1),
+            "Archived events",
+        )
+    })
+}
+
+fn kw_refusal_exactly(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let text = args.string("text")?;
+    with(ctx, |_, election, _| match &election.last_outcome {
+        Some(outcome) if !outcome.accepted && outcome.message == text => Ok(()),
+        other => Err(assertion(format!(
+            "Expected a refusal reading exactly {}; {}",
+            repr_str(&text),
+            describe_or(other.as_ref(), "nothing happened")
+        ))),
+    })
+}
+
+fn kw_no_publication(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with(ctx, |_, election, _| {
+        let rows = Hasura::admin()?.rows(
+            "query ($event: uuid!) {
+              rows: sequent_backend_ballot_publication(where: {election_event_id: {_eq: $event}}) { id }
+            }",
+            json!({"event": election.event}),
+        )?;
+        equal(
+            Some(&Json::Array(rows)),
+            &json!([]),
+            "Ballot publications of the event",
+        )
+    })
+}
+
+fn kw_event_voting(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let status = args.string("status")?;
+    with(ctx, |_, election, _| {
+        let row = py::single(election.stored_rows("event", "status")?)?;
+        let actual = row
+            .get("status")
+            .filter(|s| !is_falsy(s))
+            .and_then(|s| s.get("voting_status"))
+            .cloned();
+        equal(
+            Some(&actual.unwrap_or(Json::Null)),
+            &json!(status.to_uppercase()),
+            "Event online status",
+        )
+    })
+}
+
+fn kw_ask_log(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let number = py::int(args.get("number")?)?;
+    with(ctx, |_, election, ctx| {
+        ask_cast_vote_log(ctx, election, number).map(|_| ())
+    })
+}
+
+fn kw_ask_configured_log(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (name, number) = (args.string("name")?, py::int(args.get("number")?)?);
+    with(ctx, |_, election, ctx| {
+        let outcome = with_configured(ctx, &name, |configured, ctx| {
+            ask_cast_vote_log(ctx, configured, number)
+        })?;
+        election.last_outcome = Some(outcome);
+        Ok(())
+    })
+}
+
+fn kw_request(accepted: bool) -> impl Fn(&mut Ctx<'_>) -> KwResult {
+    move |ctx| {
+        with(ctx, |_, election, _| match &election.last_outcome {
+            Some(outcome) if outcome.accepted == accepted => Ok(()),
+            other => Err(assertion(describe_or(other.as_ref(), "No request"))),
+        })
+    }
+}
+
+fn kw_request_accepted(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    kw_request(true)(ctx)
+}
+
+fn kw_request_refused(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    kw_request(false)(ctx)
+}
+
+fn kw_realm_locale(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (name, locale) = (args.string("name")?, args.string("locale")?);
+    let realm = voter_realm(ctx, &name)?;
+    done(equal(
+        Some(realm.get("defaultLocale").unwrap_or(&Json::Null)),
+        &json!(locale),
+        "Voter realm default locale",
+    ))
+}
+
+fn kw_realm_forced(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (name, code) = (args.string("name")?, args.string("code")?);
+    let realm = voter_realm(ctx, &name)?;
+    done(equal(
+        Some(&language(&realm)),
+        &json!(["force-default", code]),
+        "Voter realm language attributes",
+    ))
+}
+
+fn kw_realm_not_forced(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let name = args.string("name")?;
+    let realm = voter_realm(ctx, &name)?;
+    done(equal(
+        Some(&language(&realm)),
+        &json!([null, null]),
+        "Voter realm language attributes",
+    ))
+}
+
+fn kw_results_index(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let status = args.string("status")?;
+    with(ctx, |_, election, _| {
+        let data = tenant_admin()?.query(
+            "mutation ($event: uuid!) {
+              refreshResultsPublicationIndex(election_event_id: $event) {
+                election_event_id results_enabled
+              }
+            }",
+            json!({"event": election.event}),
+        )?;
+        let result = py::at(&data, "refreshResultsPublicationIndex")?;
+        equal(
+            result.get("election_event_id"),
+            &event_json(election),
+            "Results index owner",
+        )?;
+        equal(
+            result.get("results_enabled"),
+            &json!(status == "enabled"),
+            "Public results index enabled",
+        )
+    })
+}
+
+fn configure_website(
+    ctx: &mut Ctx<'_>,
+    election: &mut BatteryElection,
+    args: &Args,
+    check: bool,
+) -> Result<(i32, String), Failure> {
+    let (status, access, scope) = (
+        args.string("status")?,
+        args.string("access")?,
+        args.string("scope")?,
+    );
+    let event = election.event()?;
+    election.step(
+        ctx,
+        &[
+            "configure-results-website",
+            "--election-event-id",
+            &event,
+            "--status",
+            &status,
+            "--access",
+            &access,
+            "--visibility-scope",
+            &scope,
+        ],
+        check,
+    )
+}
+
+fn kw_configure_website(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    with(ctx, |_, election, ctx| {
+        configure_website(ctx, election, args, true).map(|_| ())
+    })
+}
+
+fn kw_try_configure_website(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    with(ctx, |_, election, ctx| {
+        let (code, output) = configure_website(ctx, election, args, false)?;
+        let refused = code != 0 || ERROR_LINE.is_match(&output);
+        let reason = if refused { "configuration-refused" } else { "" };
+        set_outcome(
+            ctx,
+            election,
+            outcome(
+                "Configuring the results website",
+                !refused,
+                reason,
+                &py::tail(&output, 600),
+            ),
+        );
+        Ok(())
+    })
+}
+
+fn kw_configuration_accepted(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with(ctx, |_, election, _| match &election.last_outcome {
+        Some(outcome) if outcome.accepted => Ok(()),
+        other => Err(assertion(describe_or(
+            other.as_ref(),
+            "Nothing was configured",
+        ))),
+    })
+}
+
+fn kw_configuration_refused(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let reason = args.string("reason")?;
+    with(ctx, |_, election, _| match &election.last_outcome {
+        Some(outcome) if !outcome.accepted && outcome.message.contains(&reason) => Ok(()),
+        other => Err(assertion(format!(
+            "Expected a refusal because {}; {}",
+            repr_str(&reason),
+            describe_or(other.as_ref(), "nothing happened")
+        ))),
+    })
+}
+
+fn kw_save_tenant(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (column, path, value) = (
+        args.string("column")?,
+        args.string("path")?,
+        py::literal_value(args.get("value")?),
+    );
+    me(ctx, |me, _| {
+        let result = tenant_change(me, &column, &path, Some(&value))?;
+        equal(
+            py::at(&result, "update_sequent_backend_tenant")?.get("affected_rows"),
+            &json!(1),
+            "Updated tenant rows",
+        )
+    })
+}
+
+fn kw_check_tenant(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (column, path, value) = (
+        args.string("column")?,
+        args.string("path")?,
+        py::literal_value(args.get("value")?),
+    );
+    me(ctx, |_, ctx| {
+        let row = tenant_row(&tenant_admin()?)?;
+        let actual = settings::read(
+            row.get(&column).ok_or_else(|| py::key_error(&column))?,
+            &path,
+        )?;
+        equal(
+            actual.as_ref(),
+            &value,
+            &format!("Stored tenant {column} {path}"),
+        )?;
+        ctx.info(format!(
+            "The tenant row holds {column} {path} = {}.",
+            show(actual.as_ref())
+        ));
+        Ok(())
+    })
+}
+
+fn kw_remember_tenant(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    me(ctx, |me, _| {
+        let hasura = tenant_admin()?;
+        if me.original_tenant.is_none() {
+            me.original_tenant = Some(tenant_row(&hasura)?);
+        }
+        Ok(())
+    })
+}
+
+fn kw_restore_tenant(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    me(ctx, |me, _| {
+        let Some(original) = me.original_tenant.clone() else {
+            return Ok(());
+        };
+        tenant_admin()?.query(
+            "mutation ($id: uuid!, $settings: jsonb, $annotations: jsonb) {
+              update_sequent_backend_tenant(where: {id: {_eq: $id}}, _set: {settings: $settings, annotations: $annotations}) { affected_rows }
+            }",
+            json!({
+                "id": client::tenant_id()?,
+                "settings": original.get("settings").cloned().unwrap_or(Json::Null),
+                "annotations": original.get("annotations").cloned().unwrap_or(Json::Null),
+            }),
+        )?;
+        me.original_tenant = None;
+        Ok(())
+    })
+}
+
+fn kw_remove_tenant(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (column, path) = (args.string("column")?, args.string("path")?);
+    me(ctx, |me, _| {
+        tenant_change(me, &column, &path, None).map(|_| ())
+    })
+}
+
+fn kw_export_log(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with(ctx, |me, election, ctx| {
+        let token = voting::admin_token()?;
+        let data = Hasura::with_token(&token, Some(TENANT_LOGS_EXPORT_ROLE)).query(
+            "mutation { export: export_tenant_logs(format: \"SQL\", scope: \"TENANT_LOG\") {
+                document_id task_execution { id } } }",
+            Json::Null,
+        )?;
+        let result = py::at(&data, "export")?;
+        let task = py::str(py::at(py::at(result, "task_execution")?, "id")?);
+        election.completed(
+            ctx,
+            "sequent_backend_tasks_execution",
+            &task,
+            "The tenant log export",
+            300,
+        )?;
+        let path = election.cli()?.directory.join("tenant-log.sql");
+        let (document, output) = (
+            py::str(py::at(result, "document_id")?),
+            path.to_string_lossy().into_owned(),
+        );
+        election.step(
+            ctx,
+            &[
+                "download-document",
+                "--document-id",
+                &document,
+                "--output",
+                &output,
+            ],
+            true,
+        )?;
+        let text =
+            std::fs::read_to_string(&path).map_err(|error| client::named("OSError", error))?;
+        let manifest = sql_export_manifest(&text)?;
+        ctx.info(format!(
+            "The export manifest names the time zone {}.",
+            manifest
+                .get("time_zone")
+                .map_or_else(|| "None".into(), py::repr)
+        ));
+        me.export_manifest = Some(manifest);
+        Ok(())
+    })
+}
+
+fn kw_export_zone(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let zone = args.string("zone")?;
+    me(ctx, |me, _| {
+        let manifest = me.export_manifest.clone().ok_or_else(|| {
+            Failure::fail(
+                "AttributeError: 'EventContracts' object has no attribute 'export_manifest'",
+            )
+        })?;
+        equal(
+            Some(manifest.get("time_zone").unwrap_or(&Json::Null)),
+            &json!(zone),
+            "Time zone of the exported tenant log",
+        )
+    })
+}
+
+fn kw_published_present(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let path = args.string("path")?;
+    with(ctx, |_, election, ctx| {
+        match settings::read(&election.published_style()?, &path)? {
+            None | Some(Json::Null) => Err(assertion(format!(
+                "The published ballot style carries no {path}"
+            ))),
+            Some(_) => {
+                ctx.info(format!("The published ballot style carries {path}."));
+                Ok(())
+            }
+        }
+    })
+}
+
+fn kw_published_absent(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let path = args.string("path")?;
+    with(ctx, |_, election, _| {
+        match settings::read(&election.published_style()?, &path)? {
+            None | Some(Json::Null) => Ok(()),
+            actual => Err(assertion(format!(
+                "The published ballot style carries {path} = {}",
+                show(actual.as_ref())
+            ))),
+        }
+    })
+}
+
+fn kw_seal_count(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let count = py::int(args.get("count")?)?;
+    with(ctx, |_, election, _| {
+        equal(
+            Some(&json!(seals(election)?.len())),
+            &json!(count),
+            "Ballot box seals of the election",
+        )
+    })
+}
+
+fn kw_seals_published(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let how = args.string("how")?;
+    with(ctx, |_, election, ctx| {
+        let mut seen: Option<Vec<Json>> = None;
+        let result = wait_until(
+            ctx,
+            "the published ballot box seals",
+            |_| {
+                let rows = seals(election)?;
+                let published = !rows.is_empty()
+                    && rows
+                        .iter()
+                        .all(|row| row.get("published_at").is_some_and(|p| !is_falsy(p)));
+                seen = Some(rows);
+                Ok(published.then_some(()))
+            },
+            600,
+            5.0,
+        );
+        if let Err(failure) = result {
+            return Err(match failure.message.strip_prefix("TimeoutError: ") {
+                Some(text) => assertion(format!(
+                    "{text}. Last observed seals: {}",
+                    seen.as_ref()
+                        .map_or_else(|| "None".into(), |rows| py::repr(&json!(rows)))
+                )),
+                None => failure,
+            });
+        }
+        let paths: Vec<Json> = seen
+            .unwrap_or_default()
+            .iter()
+            .map(|row| row.get("public_path").cloned().unwrap_or(Json::Null))
+            .collect();
+        if how == "with" && paths.iter().any(is_falsy) {
+            return Err(assertion(format!(
+                "A published seal has no public record path: {}",
+                py::repr(&json!(paths))
+            )));
+        }
+        if how == "without" && paths.iter().any(|p| !is_falsy(p)) {
+            return Err(assertion(format!(
+                "A published seal has a public record path: {}",
+                py::repr(&json!(paths))
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_publication_failed(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let reason = args.string("reason")?;
+    with(ctx, |_, election, ctx| {
+        if election
+            .last_outcome
+            .as_ref()
+            .is_some_and(|o| o.message.contains(&reason))
+        {
+            return Ok(());
+        }
+        let mut texts: Vec<String> = Vec::new();
+        let result = wait_until(
+            ctx,
+            &format!("a failed task reporting {}", repr_str(&reason)),
+            |_| {
+                texts = task_texts(election)?;
+                Ok(texts
+                    .iter()
+                    .any(|text| text.contains(&reason))
+                    .then_some(()))
+            },
+            300,
+            3.0,
+        );
+        if let Err(failure) = result {
+            return Err(match failure.message.strip_prefix("TimeoutError: ") {
+                Some(text) => assertion(format!("{text}. Failed tasks: {}", first_three(&texts))),
+                None => failure,
+            });
+        }
+        Ok(())
+    })
+}
+
+fn kw_failed_task_reported(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let reason = args.string("reason")?;
+    with(ctx, |_, election, _| {
+        let texts = task_texts(election)?;
+        if !texts.iter().any(|text| text.contains(&reason)) {
+            return Err(assertion(format!(
+                "No failed task of this event reports {}: {}",
+                repr_str(&reason),
+                first_three(&texts)
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_import_without_census(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with(ctx, |_, election, ctx| {
+        let (status, output) = election.import(ctx)?;
+        if status != 0 || ERROR_LINE.is_match(&output) {
+            return Err(assertion(format!(
+                "The import was refused: {}",
+                py::tail(&output, 600)
+            )));
+        }
+        election.event = Some(StepCli::last_id(&output)?);
+        election.elections = election.stored_rows("election", "id external_id")?;
+        Ok(())
+    })
+}
+
+fn kw_import_census(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let how = args.string("how")?;
+    with(ctx, |_, election, ctx| {
+        let census = election.cli()?.directory.join("census.csv");
+        let mut authorized: Vec<String> = election
+            .elections
+            .iter()
+            .map(|row| {
+                row.get("external_id")
+                    .map_or_else(|| "None".into(), py::str)
+            })
+            .collect();
+        authorized.sort();
+        fixtures::write_council_census(
+            &census,
+            &election.tag,
+            election.electorate,
+            &authorized.join("|"),
+        )?;
+        let (event, path) = (election.event()?, census.to_string_lossy().into_owned());
+        let mut arguments = vec![
+            "import-voters",
+            "--election-event-id",
+            &event,
+            "--file-path",
+            &path,
+            "--is-local",
+        ];
+        let digest;
+        if how == "with its SHA-256" {
+            digest = hex::encode(sha2::Sha256::digest(
+                std::fs::read(&census).map_err(|error| client::named("OSError", error))?,
+            ));
+            arguments.extend(["--sha256", digest.as_str()]);
+        }
+        let (status, output) = election.step(ctx, &arguments, false)?;
+        let refused = status != 0 || ERROR_LINE.is_match(&output);
+        let code = if refused { "census-refused" } else { "" };
+        set_outcome(
+            ctx,
+            election,
+            outcome(
+                "Importing the census",
+                !refused,
+                code,
+                &outcome_lines(&output),
+            ),
+        );
+        Ok(())
+    })
+}
+
+fn kw_census_outcome(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let state = args.string("state")?;
+    with(ctx, |_, election, _| match &election.last_outcome {
+        Some(outcome) if outcome.accepted == (state == "accepted") => Ok(()),
+        other => Err(assertion(describe_or(
+            other.as_ref(),
+            "No census was imported",
+        ))),
+    })
+}
+
+fn kw_realm_voters(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let count = py::int(args.get("count")?)?;
+    with(ctx, |_, election, _| {
+        let realm = event_realm(&election.event()?)?;
+        let prefix = format!("e2e-{}-", election.tag);
+        let users = Keycloak::new().admin(
+            "GET",
+            &format!("{realm}/users?briefRepresentation=true&max=1000&search={prefix}"),
+            None,
+            &[200],
+        )?;
+        let names = users
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|user| {
+                user.get("username")
+                    .map(py::str)
+                    .is_some_and(|name| name.starts_with(&prefix))
+            })
+            .count();
+        equal(
+            Some(&json!(names)),
+            &json!(count),
+            "Voters of this case in the event's realm",
+        )
+    })
+}
+
+/// The library definition.
+pub fn library() -> LibraryDef {
+    LibraryDef {
+        name: "EventContracts".into(),
+        scope: Scope::Suite,
+        create: || Box::new(EventContracts::default()),
+        keywords: vec![
+            KeywordDef::native("configured event ${name} is imported and published", &[], kw_import_configured),
+            KeywordDef::native("in event ${name} the stored ${owner} setting \"${path}\" should be ${value}", &[], kw_configured_stored),
+            KeywordDef::native("in event ${name} the stored ${owner} has no \"${path}\" setting", &[], kw_configured_absent),
+            KeywordDef::native(
+                "in event ${name} the published ballot style setting \"${path}\" should be ${value}",
+                &[],
+                kw_configured_published,
+            ),
+            KeywordDef::native(
+                "in event ${name} the published ballot style has no \"${path}\" setting",
+                &[],
+                kw_configured_published_absent,
+            ),
+            KeywordDef::native(
+                "in event ${name} the tally results database should carry the stored ${owner} setting \"${path}\"",
+                &[],
+                kw_results_database,
+            ),
+            KeywordDef::native("in event ${name} the stored audit event should be the event itself", &[], kw_audit_event_is_itself),
+            KeywordDef::native(
+                "in event ${name} candidate ${candidate} should belong to contest \"${contest}\"",
+                &[],
+                kw_candidate_contest,
+            ),
+            KeywordDef::native("the import task should have failed", &[], kw_import_task_failed),
+            KeywordDef::native("no election event from this case should be stored", &[], kw_no_event_stored),
+            KeywordDef::native("an election event from this case should be stored", &[], kw_event_stored),
+            KeywordDef::native("the administrator tries to publish the ballot", &[], kw_try_publish),
+            KeywordDef::native("the publication should be refused", &[], kw_publication_refused),
+            KeywordDef::native("the publication should be accepted", &[], kw_publication_accepted),
+            KeywordDef::native("the failed ballot generation should report \"${reason}\"", &[], kw_generation_reported),
+            KeywordDef::native(
+                "the administrator asks to ${action:open|close} online voting for the whole event",
+                &[],
+                kw_ask_voting_status,
+            ),
+            KeywordDef::native(
+                "the administrator without the election label should be refused a key ceremony",
+                &[],
+                kw_require_ceremony_label,
+            ),
+            KeywordDef::native("the administrator archives the election event", &[], kw_archive_event),
+            KeywordDef::native("the refusal message should be exactly \"${text}\"", &[], kw_refusal_exactly),
+            KeywordDef::native("no ballot publication should exist for the event", &[], kw_no_publication),
+            KeywordDef::native("the stored online voting status of the event should be ${status}", &[], kw_event_voting),
+            KeywordDef::native("voter ${number:\\d+} asks for the cast vote log of the election", &[], kw_ask_log),
+            KeywordDef::native(
+                "in event ${name} voter ${number:\\d+} asks for the cast vote log of the election",
+                &[],
+                kw_ask_configured_log,
+            ),
+            KeywordDef::native("the request should be accepted", &[], kw_request_accepted),
+            KeywordDef::native("the request should be refused", &[], kw_request_refused),
+            KeywordDef::native(
+                "in event ${name} the voter sign-in realm should default to the language \"${locale}\"",
+                &[],
+                kw_realm_locale,
+            ),
+            KeywordDef::native("in event ${name} the voter sign-in realm should force the language \"${code}\"", &[], kw_realm_forced),
+            KeywordDef::native("in event ${name} the voter sign-in realm should not force a language", &[], kw_realm_not_forced),
+            KeywordDef::native(
+                "refreshing the public results index should report the website is ${status:enabled|disabled}",
+                &[],
+                kw_results_index,
+            ),
+            KeywordDef::native(
+                "the administrator configures the results website as ${status}, ${access}, ${scope}",
+                &[],
+                kw_configure_website,
+            ),
+            KeywordDef::native(
+                "the administrator tries to configure the results website as ${status}, ${access}, ${scope}",
+                &[],
+                kw_try_configure_website,
+            ),
+            KeywordDef::native("the configuration should be accepted", &[], kw_configuration_accepted),
+            KeywordDef::native("the configuration should be refused because \"${reason}\"", &[], kw_configuration_refused),
+            KeywordDef::native(
+                "the tenant administrator saves the tenant ${column} setting \"${path}\" as ${value}",
+                &[],
+                kw_save_tenant,
+            ),
+            KeywordDef::native("the stored tenant ${column} setting \"${path}\" should be ${value}", &[], kw_check_tenant),
+            KeywordDef::native("the current tenant settings are kept to be restored", &[], kw_remember_tenant),
+            KeywordDef::native("restore the tenant settings", &[], kw_restore_tenant),
+            KeywordDef::native("the tenant administrator removes the tenant ${column} setting \"${path}\"", &[], kw_remove_tenant),
+            KeywordDef::native("the tenant administrator exports the tenant log as SQL", &[], kw_export_log),
+            KeywordDef::native("the exported tenant log should show its times in \"${zone}\"", &[], kw_export_zone),
+            KeywordDef::native("the published ballot style should carry a \"${path}\" setting", &[], kw_published_present),
+            KeywordDef::native("the published ballot style carries no \"${path}\" setting", &[], kw_published_absent),
+            KeywordDef::native("the election should have ${count:\\d+} ballot box seals", &[], kw_seal_count),
+            KeywordDef::native(
+                "every ballot box seal of the election should be published ${how:with|without} a public record",
+                &[],
+                kw_seals_published,
+            ),
+            KeywordDef::native("the publication should fail because \"${reason}\"", &[], kw_publication_failed),
+            KeywordDef::native("a failed task of the event should report \"${reason}\"", &[], kw_failed_task_reported),
+            KeywordDef::native("the administrator imports the election event without its census", &[], kw_import_without_census),
+            KeywordDef::native(
+                "the administrator imports the census ${how:with its SHA-256|without a SHA-256}",
+                &[],
+                kw_import_census,
+            ),
+            KeywordDef::native("the census import should be ${state:accepted|refused}", &[], kw_census_outcome),
+            KeywordDef::native(
+                "the event's voter realm should hold ${count:\\d+} of this case's voters",
+                &[],
+                kw_realm_voters,
+            ),
+        ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_last_sql_manifest() {
+        let text = "INSERT INTO audit_log_export VALUES ('{\"a\": 1}'::jsonb);\n\
+                    INSERT INTO audit_log_export VALUES ('{\"time_zone\": \"it''s\"}'::jsonb);";
+        assert_eq!(
+            sql_export_manifest(text).expect("manifest"),
+            json!({"time_zone": "it's"})
+        );
+    }
+
+    #[test]
+    fn database_flags_read_as_booleans() {
+        let row = json!({"is_x": 1, "label": "true", "presentation": "{\"a\": 2}"});
+        assert_eq!(
+            results_database_value(&row, "is_x", Some(&json!(true))).expect("value"),
+            Some(json!(true))
+        );
+        assert_eq!(
+            results_database_value(&row, "label", Some(&json!(false))).expect("value"),
+            Some(json!(true))
+        );
+        assert_eq!(
+            results_database_value(&row, "presentation.a", None).expect("value"),
+            Some(json!(2))
+        );
+    }
+}

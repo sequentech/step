@@ -1,0 +1,243 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Test selection: Robot's tag patterns and name patterns, and its time strings.
+
+use std::time::Duration;
+
+use regex::Regex;
+
+use crate::names::normalize;
+
+/// A glob pattern matched case-, space- and underscore-insensitively.
+#[derive(Debug, Clone)]
+pub struct Glob(Regex);
+
+impl Glob {
+    /// Compiles a Robot glob: `*`, `?` and `[chars]`.
+    pub fn new(pattern: &str) -> Self {
+        let mut regex = String::from("^");
+        let normalized = normalize(pattern);
+        let mut chars = normalized.chars().peekable();
+        while let Some(character) = chars.next() {
+            match character {
+                '*' => regex.push_str(".*"),
+                '?' => regex.push('.'),
+                '[' => {
+                    let mut class = String::new();
+                    let mut closed = false;
+                    for next in chars.by_ref() {
+                        if next == ']' {
+                            closed = true;
+                            break;
+                        }
+                        class.push(next);
+                    }
+                    if closed && !class.is_empty() {
+                        let class = class
+                            .strip_prefix('!')
+                            .map(|rest| format!("^{rest}"))
+                            .unwrap_or(class);
+                        regex.push('[');
+                        regex.push_str(&class.replace('\\', "\\\\"));
+                        regex.push(']');
+                    } else {
+                        regex.push_str(&regex::escape(&format!("[{class}")));
+                    }
+                }
+                other => regex.push_str(&regex::escape(&other.to_string())),
+            }
+        }
+        regex.push('$');
+        Self(Regex::new(&regex).unwrap_or_else(|_| Regex::new("^$").expect("valid fallback")))
+    }
+
+    /// Whether `text` matches.
+    pub fn matches(&self, text: &str) -> bool {
+        self.0.is_match(&normalize(text))
+    }
+}
+
+/// A tag pattern with Robot's `AND`, `OR` and `NOT` operators.
+#[derive(Debug, Clone)]
+pub enum TagPattern {
+    /// One glob.
+    Single(Glob),
+    /// All must match.
+    And(Vec<TagPattern>),
+    /// Any must match.
+    Or(Vec<TagPattern>),
+    /// `must` (if any) matches and none of `must_not` does.
+    Not {
+        /// The positive part, if not empty.
+        must: Option<Box<TagPattern>>,
+        /// The excluded parts.
+        must_not: Vec<TagPattern>,
+    },
+}
+
+impl TagPattern {
+    /// Parses a pattern the way Robot does: `NOT` binds loosest, then `OR`, then `AND`.
+    pub fn new(pattern: &str) -> Self {
+        let pattern = pattern.replace('&', "AND");
+        if pattern.contains("NOT") {
+            let mut parts = pattern.split("NOT");
+            let must = parts.next().unwrap_or_default().trim().to_string();
+            let must_not = parts.map(|part| TagPattern::new(part.trim())).collect();
+            return TagPattern::Not {
+                must: (!must.is_empty()).then(|| Box::new(TagPattern::new(&must))),
+                must_not,
+            };
+        }
+        if pattern.contains("OR") {
+            return TagPattern::Or(
+                pattern
+                    .split("OR")
+                    .map(|part| TagPattern::new(part.trim()))
+                    .collect(),
+            );
+        }
+        if pattern.contains("AND") {
+            return TagPattern::And(
+                pattern
+                    .split("AND")
+                    .map(|part| TagPattern::new(part.trim()))
+                    .collect(),
+            );
+        }
+        TagPattern::Single(Glob::new(pattern.trim()))
+    }
+
+    /// Whether the tags match.
+    pub fn matches(&self, tags: &[String]) -> bool {
+        match self {
+            TagPattern::Single(glob) => tags.iter().any(|tag| glob.matches(tag)),
+            TagPattern::And(parts) => parts.iter().all(|part| part.matches(tags)),
+            TagPattern::Or(parts) => parts.iter().any(|part| part.matches(tags)),
+            TagPattern::Not { must, must_not } => {
+                must.as_ref().is_none_or(|must| must.matches(tags))
+                    && !must_not.iter().any(|part| part.matches(tags))
+            }
+        }
+    }
+}
+
+/// Parses a Robot time string such as `10 minutes`, `1 min 30 s`, `90s`, `1:30` or `45`.
+///
+/// # Errors
+/// When the text is not a time.
+pub fn parse_time(text: &str) -> Result<Duration, String> {
+    let trimmed = text.trim();
+    let invalid = || format!("Invalid time string '{text}'.");
+    if trimmed.contains(':') {
+        let mut seconds = 0.0;
+        for part in trimmed.split(':') {
+            let value: f64 = part.trim().parse().map_err(|_| invalid())?;
+            seconds = seconds * 60.0 + value;
+        }
+        return Ok(Duration::from_secs_f64(seconds));
+    }
+    if let Ok(seconds) = trimmed.parse::<f64>() {
+        return Ok(Duration::from_secs_f64(seconds.max(0.0)));
+    }
+    let lowered = trimmed.to_lowercase();
+    let mut total = 0.0;
+    let mut rest = lowered.as_str();
+    let mut any = false;
+    while !rest.trim_start().is_empty() {
+        rest = rest.trim_start();
+        let number_end = rest
+            .find(|c: char| !(c.is_ascii_digit() || c == '.'))
+            .unwrap_or(rest.len());
+        let number: f64 = rest[..number_end].parse().map_err(|_| invalid())?;
+        rest = rest[number_end..].trim_start();
+        let unit_end = rest
+            .find(|c: char| !c.is_alphabetic())
+            .unwrap_or(rest.len());
+        let unit = &rest[..unit_end];
+        rest = &rest[unit_end..];
+        let factor = match unit {
+            "d" | "day" | "days" => 86_400.0,
+            "h" | "hour" | "hours" => 3_600.0,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60.0,
+            "s" | "sec" | "secs" | "second" | "seconds" | "" => 1.0,
+            "ms" | "millis" | "millisecond" | "milliseconds" => 0.001,
+            _ => return Err(invalid()),
+        };
+        total += number * factor;
+        any = true;
+    }
+    if any {
+        Ok(Duration::from_secs_f64(total))
+    } else {
+        Err(invalid())
+    }
+}
+
+/// Formats seconds the way Robot's `secs_to_timestr` does, e.g. `1 minute 30 seconds`.
+pub fn format_time(duration: Duration) -> String {
+    let millis = duration.as_millis();
+    let units = [
+        (86_400_000u128, "day"),
+        (3_600_000, "hour"),
+        (60_000, "minute"),
+        (1_000, "second"),
+        (1, "millisecond"),
+    ];
+    let mut rest = millis;
+    let mut parts = Vec::new();
+    for (size, name) in units {
+        let count = rest / size;
+        rest %= size;
+        if count > 0 {
+            parts.push(format!(
+                "{count} {name}{}",
+                if count == 1 { "" } else { "s" }
+            ));
+        }
+    }
+    if parts.is_empty() {
+        "0 seconds".into()
+    } else {
+        parts.join(" ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tags(list: &[&str]) -> Vec<String> {
+        list.iter().map(|tag| (*tag).to_string()).collect()
+    }
+
+    #[test]
+    fn tag_patterns_follow_robot_precedence() {
+        let lane = tags(&["lane-browser", "pr", "family:access"]);
+        assert!(TagPattern::new("lane-browserANDpr").matches(&lane));
+        assert!(!TagPattern::new("lane-coreANDpr").matches(&lane));
+        assert!(TagPattern::new("lane-coreORlane-browser").matches(&lane));
+        assert!(!TagPattern::new("lane-browserNOTpr").matches(&lane));
+        assert!(TagPattern::new("family:*").matches(&lane));
+        assert!(TagPattern::new("LANE-BROW SER").matches(&lane));
+        assert!(!TagPattern::new("lane_browser").matches(&lane));
+        assert!(TagPattern::new("NOTneeds-credential-issuer").matches(&lane));
+    }
+
+    #[test]
+    fn time_strings() {
+        assert_eq!(
+            parse_time("10 minutes").expect("ok"),
+            Duration::from_secs(600)
+        );
+        assert_eq!(
+            parse_time("1 min 30 s").expect("ok"),
+            Duration::from_secs(90)
+        );
+        assert_eq!(parse_time("90s").expect("ok"), Duration::from_secs(90));
+        assert_eq!(parse_time("1:30").expect("ok"), Duration::from_secs(90));
+        assert_eq!(format_time(Duration::from_secs(90)), "1 minute 30 seconds");
+        assert_eq!(format_time(Duration::from_secs(600)), "10 minutes");
+        assert!(parse_time("soon").is_err());
+    }
+}

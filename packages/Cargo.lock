@@ -9459,6 +9459,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "step-robot"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "clap",
+ "csv",
+ "hex",
+ "indexmap 2.14.2",
+ "rand 0.8.6",
+ "regex",
+ "roxmltree 0.20.0",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "signal-hook",
+ "tempfile",
+ "ureq",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "strand"
 version = "0.4.0"
 dependencies = [

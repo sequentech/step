@@ -1,0 +1,2225 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! `BatteryElection`: one synthetic election event per case on the isolated
+//! OVCS stack, ported from `scripts/e2e/robot/battery/common/BatteryElection.py`.
+//!
+//! Each case authors one event, imports it through step-cli, reads the stored
+//! and published configuration back from the product and drives voters and
+//! the administrator through the interfaces the voting portal and step-cli
+//! use. Tokens, passwords and ballot plaintexts are never logged.
+
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde_json::{json, Map, Value as Json};
+use sha2::Digest;
+
+use super::fixtures;
+use super::journeys::client::{self, wait_until, Error, Hasura, StepCli};
+use super::journeys::diagnostics;
+use super::journeys::voting::{self, Portal};
+use super::py::{self, assertion, repr_str, value_error};
+use super::settings::{self, english_name, is_falsy, show};
+use crate::exec::Ctx;
+use crate::library::{Args, Failure, KeywordDef, KwResult, Library, LibraryDef, Scope};
+use crate::value::Value;
+
+/// Setting owners: fixture key and stored table.
+const KINDS: [(&str, &str, &str); 5] = [
+    ("event", "election_event", "sequent_backend_election_event"),
+    ("election", "elections", "sequent_backend_election"),
+    ("contest", "contests", "sequent_backend_contest"),
+    ("area", "areas", "sequent_backend_area"),
+    ("candidate", "candidates", "sequent_backend_candidate"),
+];
+const STATUSES: [&str; 4] = ["NOT_STARTED", "OPEN", "PAUSED", "CLOSED"];
+/// Refusal phrase: (GraphQL error code, text the message holds, text it must not hold).
+const REFUSALS: [(&str, &str, &str, &str); 5] = [
+    ("refused", "", "", ""),
+    (
+        "refused for the revote limit",
+        "InsertFailedExceedsAllowedRevotes",
+        "",
+        "",
+    ),
+    (
+        "refused, online channel disabled",
+        "CheckStatusFailed",
+        "CheckStatusFailed",
+        "Voting Status",
+    ),
+    (
+        "refused, voting not started",
+        "CheckStatusFailed",
+        "is NOT_STARTED",
+        "",
+    ),
+    (
+        "refused, voting closed",
+        "CheckStatusFailed",
+        "is CLOSED",
+        "",
+    ),
+];
+/// The voter's own view of the event's ballot box.
+const VOTER_BALLOTS: &str = "query ($event: String!) {
+  get_voter_cast_votes(election_event_id: $event) { id election_id area_id ballot_id status }
+}";
+/// The administrator dashboard's statistics.
+const ELECTION_STATS: &str = "query ($object: ElectionStatsInput!) {
+  getElectionStats(object: $object) { voters_by_channel { channel count } }
+}";
+const DO_NOT_SEAL: &str = "do-not-seal";
+
+pub(crate) static ERROR_LINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^Error!").expect("valid pattern"));
+static COLUMN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[a-z_][a-z0-9_]*$").expect("valid pattern"));
+
+/// What the product answered to one voter or administrator request.
+#[derive(Clone, Debug)]
+pub struct Outcome {
+    /// What was asked.
+    pub action: String,
+    /// Whether it was accepted.
+    pub accepted: bool,
+    /// The refusal code.
+    pub code: String,
+    /// The refusal message.
+    pub message: String,
+}
+
+impl Outcome {
+    pub(crate) fn new(
+        action: impl Into<String>,
+        accepted: bool,
+        code: &str,
+        message: &str,
+    ) -> Self {
+        Self {
+            action: action.into(),
+            accepted,
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+
+    /// One line for the log or a failure.
+    pub fn describe(&self) -> String {
+        if self.accepted {
+            return format!("{} was accepted", self.action);
+        }
+        let code = if self.code.is_empty() {
+            "an error"
+        } else {
+            &self.code
+        };
+        format!(
+            "{} was refused with {code}: {}",
+            self.action,
+            py::head(&self.message, 300)
+        )
+    }
+}
+
+fn target(text: &str) -> Result<(&'static str, Option<String>), Failure> {
+    let text = text.trim();
+    let (kind, name) = text.split_once(' ').unwrap_or((text, ""));
+    let Some((kind, _, _)) = KINDS.iter().find(|(known, _, _)| *known == kind) else {
+        return Err(value_error(format!(
+            "Unknown setting owner {}; use one of {}, optionally followed by an English name",
+            repr_str(text),
+            KINDS
+                .iter()
+                .map(|(kind, _, _)| *kind)
+                .collect::<Vec<_>>()
+                .join(", ")
+        )));
+    };
+    let name = name.trim();
+    Ok((kind, (!name.is_empty()).then(|| name.to_string())))
+}
+
+fn kind(kind: &str) -> (&'static str, &'static str) {
+    KINDS
+        .iter()
+        .find(|(known, _, _)| *known == kind)
+        .map_or(("", ""), |(_, key, table)| (*key, *table))
+}
+
+/// Python's `!=` check with the battery's message.
+///
+/// # Errors
+/// When the values differ.
+pub fn equal(actual: Option<&Json>, expected: &Json, description: &str) -> Result<(), Failure> {
+    if actual.is_some_and(|actual| py::eq(actual, expected)) {
+        return Ok(());
+    }
+    Err(assertion(format!(
+        "{description}: expected {}, got {}",
+        show(Some(expected)),
+        show(actual)
+    )))
+}
+
+fn hasura() -> Result<Hasura, Failure> {
+    Hasura::admin()
+}
+
+pub(crate) fn timeout_text(failure: &Failure) -> Option<&str> {
+    failure.message.strip_prefix("TimeoutError: ")
+}
+
+/// The case's election event and everything the keywords learned about it.
+#[derive(Default)]
+pub struct BatteryElection {
+    /// The fixture being authored.
+    pub tag: String,
+    /// The authored event document.
+    pub document: Json,
+    /// Authored settings: owner, path and value (`None` when left out).
+    pub overlay: Vec<(String, String, Option<Json>)>,
+    /// The imported event's id.
+    pub event: Option<String>,
+    /// Voter tokens by census number.
+    pub tokens: BTreeMap<i64, String>,
+    /// The last voter or administrator request.
+    pub last_outcome: Option<Outcome>,
+    /// The tally's persisted results.
+    pub results: Option<Json>,
+    /// The step-cli session.
+    pub cli: Option<StepCli>,
+    /// Stored elections (`id`, `external_id`).
+    pub elections: Vec<Json>,
+    /// Census usernames.
+    pub voters: Vec<String>,
+    /// Receipt ballot IDs by voter.
+    pub receipts: BTreeMap<i64, Vec<String>>,
+    /// Eligible voters.
+    pub electorate: usize,
+    /// The only contest, when there is one.
+    pub contest: Option<String>,
+    /// Candidate names by id.
+    pub names: BTreeMap<String, Json>,
+    pub(crate) portal: Option<Portal>,
+}
+
+impl Library for BatteryElection {
+    fn as_any(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn end_test(&mut self, _ctx: &mut Ctx<'_>) {
+        self.cleanup();
+    }
+
+    fn close(&mut self) {
+        self.cleanup();
+    }
+}
+
+impl BatteryElection {
+    /// The id of the event's only election.
+    ///
+    /// # Errors
+    /// When the event has another number of elections.
+    pub fn election(&self) -> Result<String, Failure> {
+        if self.elections.len() != 1 {
+            return Err(assertion(format!(
+                "The event has {} elections; this keyword needs exactly one",
+                self.elections.len()
+            )));
+        }
+        Ok(py::str(py::at(&self.elections[0], "id")?))
+    }
+
+    /// `[item for item in items if item["election_id"] == self.election]`: the
+    /// election is asked for once per item, after the item's own key, so an
+    /// empty list never needs exactly one election.
+    ///
+    /// # Errors
+    /// When an item has no `election_id`, or there is not exactly one election.
+    pub fn of_election(&self, items: Vec<Json>) -> Result<Vec<Json>, Failure> {
+        let mut mine = Vec::new();
+        for item in items {
+            let id = py::at(&item, "election_id")?;
+            if py::eq(id, &json!(self.election()?)) {
+                mine.push(item);
+            }
+        }
+        Ok(mine)
+    }
+
+    /// The imported event's id.
+    ///
+    /// # Errors
+    /// Before the import.
+    pub fn event(&self) -> Result<String, Failure> {
+        self.event
+            .clone()
+            .ok_or_else(|| Failure::fail("No election event has been imported in this case"))
+    }
+
+    pub(crate) fn new_event(&mut self, count: usize) -> Result<(), Failure> {
+        self.tag = py::uuid_hex(12);
+        self.receipts.clear();
+        self.document = fixtures::council_event("http://127.0.0.1:3000", &self.tag)?;
+        self.electorate = count;
+        let channels =
+            json!({"online": true, "kiosk": false, "telephone": false, "early_voting": false});
+        self.document["election_event"]["voting_channels"] = channels.clone();
+        for election in self.document["elections"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+        {
+            election["voting_channels"] = channels.clone();
+        }
+        self.overlay = vec![
+            (
+                "event".into(),
+                "voting_channels".into(),
+                Some(channels.clone()),
+            ),
+            ("election".into(), "voting_channels".into(), Some(channels)),
+            (
+                "election".into(),
+                "presentation.grace_period_policy".into(),
+                Some(json!("no-grace-period")),
+            ),
+            (
+                "election".into(),
+                "presentation.grace_period_secs".into(),
+                Some(json!(0)),
+            ),
+        ];
+        Ok(())
+    }
+
+    fn add_early_voting_area(&mut self) -> Result<(), Failure> {
+        let mut area = self.fixture_item("area")?.clone();
+        let id = py::uuid4();
+        area["id"] = json!(id);
+        area["name"] = json!("Early district");
+        area["external_id"] = json!("early-district");
+        settings::write(
+            &mut area,
+            "presentation.allow_early_voting",
+            Some(&json!("allow_early_voting")),
+        )?;
+        py::at_mut(&mut self.document, "areas")?
+            .as_array_mut()
+            .ok_or_else(|| py::key_error("areas"))?
+            .push(area);
+        let links = py::at_mut(&mut self.document, "area_contests")?
+            .as_array_mut()
+            .ok_or_else(|| py::key_error("area_contests"))?;
+        let mut link = py::single(links.clone())?;
+        link["id"] = json!(py::uuid4());
+        link["area_id"] = json!(id);
+        links.push(link);
+        Ok(())
+    }
+
+    /// The fixture item an owner names.
+    ///
+    /// # Errors
+    /// An unknown owner, or not exactly one match.
+    pub fn fixture_item(&mut self, owner: &str) -> Result<&mut Json, Failure> {
+        let (kind_name, name) = target(owner)?;
+        let key = kind(kind_name).0;
+        let items = py::at_mut(&mut self.document, key)?;
+        if items.is_object() {
+            return Ok(items);
+        }
+        let list = items.as_array_mut().ok_or_else(|| py::key_error(key))?;
+        let index = match name {
+            None => {
+                if list.len() != 1 {
+                    return Err(assertion(format!(
+                        "The fixture has {} {key}; name one",
+                        list.len()
+                    )));
+                }
+                0
+            }
+            Some(name) => py::single(
+                list.iter()
+                    .enumerate()
+                    .filter(|(_, item)| english_name(item) == Some(json!(name)))
+                    .map(|(i, _)| i)
+                    .collect(),
+            )?,
+        };
+        Ok(&mut list[index])
+    }
+
+    /// Sets an authored setting and records it in the overlay.
+    ///
+    /// # Errors
+    /// See [`BatteryElection::fixture_item`].
+    pub fn set_fixture_setting(
+        &mut self,
+        owner: &str,
+        path: &str,
+        value: Json,
+    ) -> Result<(), Failure> {
+        settings::write(self.fixture_item(owner)?, path, Some(&value))?;
+        self.overlay
+            .push((owner.to_string(), path.to_string(), Some(value)));
+        Ok(())
+    }
+
+    pub(crate) fn remove_fixture_setting(
+        &mut self,
+        owner: &str,
+        path: &str,
+    ) -> Result<(), Failure> {
+        settings::write(self.fixture_item(owner)?, path, None)?;
+        self.overlay
+            .push((owner.to_string(), path.to_string(), None));
+        Ok(())
+    }
+
+    /// The authored settings, one per line.
+    pub fn overlay_text(&self) -> String {
+        self.overlay
+            .iter()
+            .map(|(owner, path, value)| format!("{owner}: {path} = {}", show(value.as_ref())))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    // ----- Import -------------------------------------------------------------------------------
+
+    /// The step-cli session, opened on first use.
+    ///
+    /// # Errors
+    /// When the session cannot be made.
+    pub fn cli(&mut self) -> Result<&StepCli, Failure> {
+        if self.cli.is_none() {
+            self.cli = Some(StepCli::new()?);
+        }
+        Ok(self.cli.as_ref().expect("just set"))
+    }
+
+    /// `step-cli step ARGS`, configured as the administrator: exit code and output.
+    ///
+    /// # Errors
+    /// A failure when `check`, or step-cli not running.
+    pub fn step(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        args: &[&str],
+        check: bool,
+    ) -> Result<(i32, String), Failure> {
+        let cli = self.cli()?;
+        voting::configure_step_cli(ctx, cli)?;
+        let mut all = vec!["step".to_string()];
+        all.extend(args.iter().map(|arg| (*arg).to_string()));
+        cli.run(ctx, &all, check)
+    }
+
+    pub(crate) fn import(&mut self, ctx: &mut Ctx<'_>) -> Result<(i32, String), Failure> {
+        hasura()?;
+        self.cli()?;
+        ctx.info(format!(
+            "Authored settings applied to the fixture:\n{}",
+            self.overlay_text()
+        ));
+        let origin = client::env("VOTING_PORTAL_URL")?
+            .trim_end_matches('/')
+            .to_string();
+        let clients = py::at_mut(
+            py::at_mut(&mut self.document, "keycloak_event_realm")?,
+            "clients",
+        )?;
+        let portal = py::single(
+            clients
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+                .filter(|client| client.get("clientId") == Some(&json!("voting-portal")))
+                .collect(),
+        )?;
+        portal["rootUrl"] = json!(origin);
+        portal["baseUrl"] = json!(origin);
+        portal["redirectUris"] = json!([format!("{origin}/*")]);
+        portal["webOrigins"] = json!([origin]);
+        let path = self.cli()?.directory.join("event.json");
+        std::fs::write(&path, py::dumps(&self.document))
+            .map_err(|error| client::named("OSError", error))?;
+        let path = path.to_string_lossy().into_owned();
+        self.step(
+            ctx,
+            &["import-election", "--file-path", &path, "--is-local"],
+            false,
+        )
+    }
+
+    pub(crate) fn import_event(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+        let (status, output) = self.import(ctx)?;
+        if status != 0 || ERROR_LINE.is_match(&output) {
+            return Err(assertion(format!(
+                "The import was refused:\n{}",
+                diagnostics::summary(&output)
+            )));
+        }
+        let event = StepCli::last_id(&output)?;
+        // As Python: the event is known before the portal is set up, so a portal
+        // that cannot be set up still leaves the event for the teardown to archive.
+        self.event = Some(event.clone());
+        self.portal = Some(Portal::new(&event)?);
+        self.elections = self.stored_rows("election", "id external_id")?;
+        let contests = self.stored_rows("contest", "id")?;
+        self.contest = if contests.len() == 1 {
+            Some(py::str(py::at(&contests[0], "id")?))
+        } else {
+            None
+        };
+        let candidates = self.stored_rows("candidate", "id presentation")?;
+        self.names = candidates
+            .iter()
+            .map(|row| {
+                Ok((
+                    py::str(py::at(row, "id")?),
+                    english_name(row).unwrap_or(Json::Null),
+                ))
+            })
+            .collect::<Result<_, Failure>>()?;
+        let census = self.cli()?.directory.join("census.csv");
+        let mut authorized: Vec<String> = self
+            .elections
+            .iter()
+            .map(|row| {
+                row.get("external_id")
+                    .map(py::str)
+                    .unwrap_or_else(|| "None".into())
+            })
+            .collect();
+        authorized.sort();
+        self.voters = fixtures::write_council_census(
+            &census,
+            &self.tag,
+            self.electorate,
+            &authorized.join("|"),
+        )?;
+        let presentation = self.document["election_event"]
+            .get("presentation")
+            .cloned()
+            .unwrap_or(Json::Null);
+        let census_path = census.to_string_lossy().into_owned();
+        let mut args = vec![
+            "import-voters",
+            "--election-event-id",
+            &event,
+            "--file-path",
+            &census_path,
+            "--is-local",
+        ];
+        let digest;
+        if presentation.get("file_integrity_policy") == Some(&json!("REQUIRED_SHA256")) {
+            let bytes = std::fs::read(&census).map_err(|error| client::named("OSError", error))?;
+            digest = hex::encode(sha2::Sha256::digest(bytes));
+            args.extend(["--sha256", digest.as_str()]);
+        }
+        self.step(ctx, &args, true)?;
+        ctx.info(format!(
+            "Imported the event with {} contest(s), {} candidates and {} synthetic voters.",
+            contests.len(),
+            self.names.len(),
+            self.electorate
+        ));
+        Ok(())
+    }
+
+    fn tasks(&self, filter: Json, limit: i64) -> Result<Vec<Json>, Failure> {
+        Ok(hasura()?.rows(
+            "query ($where: sequent_backend_tasks_execution_bool_exp!, $limit: Int!) {
+              rows: sequent_backend_tasks_execution(
+                where: $where, order_by: {created_at: desc}, limit: $limit
+              ) { created_at execution_status logs }
+            }",
+            json!({"where": filter, "limit": limit}),
+        )?)
+    }
+
+    pub(crate) fn import_refused(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+        let tenant = json!({"tenant_id": {"_eq": client::tenant_id()?}});
+        let before = self.tasks(tenant.clone(), 1)?;
+        let (status, output) = self.import(ctx)?;
+        if status == 0 && !ERROR_LINE.is_match(&output) {
+            return Err(assertion("The import was accepted"));
+        }
+        let lines = diagnostics::error_head(&diagnostics::redact(&output));
+        let mut filter = tenant;
+        filter["execution_status"] = json!({"_eq": "FAILED"});
+        if let Some(first) = before.first() {
+            filter["created_at"] = json!({"_gt": py::at(first, "created_at")?});
+        }
+        let failed = self.tasks(filter, 5)?;
+        let mut reasons = Vec::new();
+        for row in &failed {
+            for entry in row
+                .get("logs")
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let text = match entry {
+                    Json::String(text) => text.clone(),
+                    other => py::str(other),
+                };
+                if text.contains("Error") {
+                    let message = match entry {
+                        Json::Object(map) => map.get("log_text").map(py::str).unwrap_or_default(),
+                        other => py::str(other),
+                    };
+                    reasons.push(diagnostics::redact(&message));
+                }
+            }
+        }
+        let message = lines
+            .into_iter()
+            .chain(reasons)
+            .collect::<Vec<_>>()
+            .join("\n");
+        self.last_outcome = Some(Outcome::new("Import", false, "import-refused", &message));
+        ctx.info(format!(
+            "The import was refused. Found {} failed task(s) since it began.",
+            failed.len()
+        ));
+        Ok(())
+    }
+
+    fn import_refusal_reports(&self, ctx: &mut Ctx<'_>, reason: &str) -> Result<(), Failure> {
+        let outcome = self
+            .last_outcome
+            .as_ref()
+            .filter(|outcome| outcome.code == "import-refused")
+            .ok_or_else(|| assertion("No import was refused in this case"))?;
+        let message = &outcome.message;
+        if !message.contains(reason) && !message.replace("\\\"", "\"").contains(reason) {
+            return Err(assertion(format!(
+                "The refusal does not report {}: {}",
+                repr_str(reason),
+                shorten(message, 500)
+            )));
+        }
+        ctx.info(format!("Matched the import refusal: {reason}"));
+        Ok(())
+    }
+
+    // ----- Read-back from the product -----------------------------------------------------------
+
+    /// Rows of the event's `kind` table with `fields`.
+    ///
+    /// # Errors
+    /// When Hasura refuses.
+    pub fn stored_rows(&self, kind_name: &str, fields: &str) -> Result<Vec<Json>, Failure> {
+        let table = kind(kind_name).1;
+        let column = if kind_name == "event" {
+            "id"
+        } else {
+            "election_event_id"
+        };
+        let query = format!("query ($event: uuid!) {{ rows: {table}(where: {{{column}: {{_eq: $event}}}}) {{ {fields} }} }}");
+        Ok(hasura()?.rows(&query, json!({"event": self.event}))?)
+    }
+
+    /// The one stored item an owner names, with `column`.
+    ///
+    /// # Errors
+    /// An unreadable column, or not exactly one item.
+    pub fn stored_item(&self, owner: &str, column: &str) -> Result<Json, Failure> {
+        let (kind_name, name) = target(owner)?;
+        if !COLUMN.is_match(column) {
+            return Err(value_error(format!(
+                "Unreadable column {}",
+                repr_str(column)
+            )));
+        }
+        let extra = match kind_name {
+            "candidate" | "election" | "contest" => Some("presentation"),
+            "area" => Some("name"),
+            _ => None,
+        };
+        let mut fields: Vec<&str> = vec![column, "id"];
+        fields.extend(extra);
+        fields.sort_unstable();
+        fields.dedup();
+        let mut rows = self.stored_rows(kind_name, &fields.join(" "))?;
+        if let Some(name) = name {
+            rows.retain(|row| english_name(row) == Some(json!(name)));
+        }
+        if rows.len() != 1 {
+            return Err(assertion(format!(
+                "Expected one stored {owner}, found {}",
+                rows.len()
+            )));
+        }
+        Ok(rows.remove(0))
+    }
+
+    /// The stored value at `path`, `None` when absent.
+    ///
+    /// # Errors
+    /// See [`BatteryElection::stored_item`].
+    pub fn stored(&self, owner: &str, path: &str) -> Result<Option<Json>, Failure> {
+        let column = path
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .split('[')
+            .next()
+            .unwrap_or_default();
+        settings::read(&self.stored_item(owner, column)?, path)
+    }
+
+    /// Checks one stored setting.
+    ///
+    /// # Errors
+    /// When it differs.
+    pub fn check_stored(
+        &self,
+        ctx: &mut Ctx<'_>,
+        owner: &str,
+        path: &str,
+        value: &Json,
+    ) -> Result<(), Failure> {
+        let actual = self.stored(owner, path)?;
+        equal(actual.as_ref(), value, &format!("Stored {owner} {path}"))?;
+        ctx.info(format!(
+            "The product stored {owner} {path} = {}.",
+            show(actual.as_ref())
+        ));
+        Ok(())
+    }
+
+    /// Fails unless the stored setting is absent or null.
+    ///
+    /// # Errors
+    /// When it holds a value.
+    pub(crate) fn check_stored_absent(&self, owner: &str, path: &str) -> Result<(), Failure> {
+        match self.stored(owner, path)? {
+            None | Some(Json::Null) => Ok(()),
+            actual => Err(assertion(format!(
+                "Stored {owner} {path} is {}",
+                show(actual.as_ref())
+            ))),
+        }
+    }
+
+    fn record_configuration(&self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+        let fields = [
+            ("event", "presentation voting_channels is_archived is_audit status annotations"),
+            (
+                "election",
+                "presentation voting_channels num_allowed_revotes status is_consolidated_ballot_encoding spoil_ballot_option is_kiosk external_id",
+            ),
+            (
+                "contest",
+                "min_votes max_votes winning_candidates_num counting_algorithm voting_type is_encrypted is_acclaimed tally_configuration presentation",
+            ),
+            ("area", "name type parent_id presentation annotations"),
+        ];
+        for (kind_name, columns) in fields {
+            for row in self.stored_rows(kind_name, columns)? {
+                let text = py::Dumps {
+                    indent: Some(2),
+                    ..py::Dumps::SORTED
+                }
+                .write(&row);
+                ctx.info(format!("Effective stored {kind_name}:\n{text}"));
+            }
+        }
+        Ok(())
+    }
+
+    /// The event's published ballot styles.
+    ///
+    /// # Errors
+    /// When Hasura refuses or a style is not JSON.
+    pub fn published_styles(&self) -> Result<Vec<Json>, Error> {
+        let admin = hasura()?;
+        let publications = admin.rows(
+            "query ($event: uuid!) {
+              rows: sequent_backend_ballot_publication(where: {election_event_id: {_eq: $event},
+                is_generated: {_eq: true}, published_at: {_is_null: false}, deleted_at: {_is_null: true}}) { id }
+            }",
+            json!({"event": self.event}),
+        )?;
+        let ids: Vec<Json> = publications
+            .iter()
+            .map(|row| row.get("id").cloned().unwrap_or(Json::Null))
+            .collect();
+        let rows = admin.rows(
+            "query ($event: uuid!, $publications: [uuid!]!) {
+              rows: sequent_backend_ballot_style(where: {election_event_id: {_eq: $event},
+                ballot_publication_id: {_in: $publications}, deleted_at: {_is_null: true}}) {
+                election_id area_id ballot_eml
+              }
+            }",
+            json!({"event": self.event, "publications": ids}),
+        )?;
+        rows.iter()
+            .map(|row| py::json_loads(&py::str(py::at(row, "ballot_eml")?)).map_err(Error::Fail))
+            .collect()
+    }
+
+    /// The election's only published ballot style.
+    ///
+    /// # Errors
+    /// When there is not exactly one.
+    pub fn published_style(&self) -> Result<Json, Failure> {
+        let styles = self.of_election(self.published_styles()?)?;
+        if styles.len() != 1 {
+            return Err(assertion(format!(
+                "Expected one published ballot style, found {}",
+                styles.len()
+            )));
+        }
+        Ok(styles.into_iter().next().expect("one style"))
+    }
+
+    pub(crate) fn check_published(
+        &self,
+        ctx: &mut Ctx<'_>,
+        path: &str,
+        value: &Json,
+    ) -> Result<(), Failure> {
+        let actual = settings::read(&self.published_style()?, path)?;
+        equal(
+            actual.as_ref(),
+            value,
+            &format!("Published ballot style {path}"),
+        )?;
+        ctx.info(format!(
+            "The published ballot style carries {path} = {}.",
+            show(actual.as_ref())
+        ));
+        Ok(())
+    }
+
+    // ----- Election lifecycle -------------------------------------------------------------------
+
+    /// Waits for a task row to reach `SUCCESS`, failing on `FAILED` or `CANCELLED`.
+    ///
+    /// # Errors
+    /// A failed task or the timeout.
+    pub fn completed(
+        &self,
+        ctx: &mut Ctx<'_>,
+        table: &str,
+        identifier: &str,
+        description: &str,
+        timeout: u64,
+    ) -> Result<(), Failure> {
+        let query = format!("query ($id: uuid!) {{ rows: {table}(where: {{id: {{_eq: $id}}}}) {{ execution_status }} }}");
+        let admin = hasura()?;
+        let mut last = Json::Null;
+        let result = wait_until(
+            ctx,
+            description,
+            |ctx| {
+                let row = py::single(admin.rows(&query, json!({"id": identifier}))?)?;
+                let status = row.get("execution_status").cloned().unwrap_or(Json::Null);
+                if status != last {
+                    last = status.clone();
+                    ctx.info(format!("{description} reached {}.", py::str(&last)));
+                }
+                if last == json!("FAILED") || last == json!("CANCELLED") {
+                    return Err(Error::Fail(assertion(format!(
+                        "{description} ended in {}",
+                        py::str(&last)
+                    ))));
+                }
+                Ok((last == json!("SUCCESS")).then_some(()))
+            },
+            timeout,
+            3.0,
+        );
+        match result {
+            Err(failure) if timeout_text(&failure).is_some() => Err(assertion(format!(
+                "{}. Last observed status was {}.",
+                timeout_text(&failure).unwrap_or_default(),
+                py::repr(&last)
+            ))),
+            other => other,
+        }
+    }
+
+    pub(crate) fn key_ceremony(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+        let event = self.event()?;
+        let (_, output) = self.step(
+            ctx,
+            &[
+                "start-key-ceremony",
+                "--election-event-id",
+                &event,
+                "--threshold",
+                "2",
+                "--automatic",
+            ],
+            true,
+        )?;
+        let ceremony = StepCli::last_id(&output)?;
+        self.completed(
+            ctx,
+            "sequent_backend_keys_ceremony",
+            &ceremony,
+            "Automatic key ceremony",
+            600,
+        )
+    }
+
+    pub(crate) fn publish(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+        let event = self.event()?;
+        self.step(ctx, &["publish", "--election-event-id", &event], true)?;
+        wait_until(
+            ctx,
+            "the published ballot style",
+            |_| Ok(Some(self.published_styles()?).filter(|styles| !styles.is_empty())),
+            300,
+            2.0,
+        )?;
+        Ok(())
+    }
+
+    /// The election's stored `status` object.
+    ///
+    /// # Errors
+    /// When there is not exactly one election.
+    pub fn election_statuses(&self) -> Result<Json, Failure> {
+        let row = py::single(self.stored_rows("election", "status")?)?;
+        Ok(row
+            .get("status")
+            .filter(|status| !is_falsy(status))
+            .cloned()
+            .unwrap_or_else(|| json!({})))
+    }
+
+    /// `self.election_statuses().get(key)`: `None` (JSON null) when the key is missing.
+    pub(crate) fn status_of(&self, key: &str) -> Result<Json, Failure> {
+        Ok(self
+            .election_statuses()?
+            .get(key)
+            .cloned()
+            .unwrap_or(Json::Null))
+    }
+
+    pub(crate) fn set_event_voting(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        status: &str,
+    ) -> Result<(), Failure> {
+        let status = status.to_uppercase();
+        if !STATUSES.contains(&status.as_str()) {
+            return Err(value_error(format!("Unknown voting status {status}")));
+        }
+        let event = self.event()?;
+        self.step(
+            ctx,
+            &[
+                "update-event-voting-status",
+                "--election-event-id",
+                &event,
+                "--voting-status",
+                &status,
+                "--voting-channel",
+                "ONLINE",
+            ],
+            true,
+        )?;
+        equal(
+            Some(&self.status_of("voting_status")?),
+            &json!(status),
+            "Election online status",
+        )
+    }
+
+    pub(crate) fn election_voting(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        status: &str,
+        channel: &str,
+    ) -> Result<Outcome, Failure> {
+        let status = status.to_uppercase();
+        if !STATUSES.contains(&status.as_str()) {
+            return Err(value_error(format!("Unknown voting status {status}")));
+        }
+        let (event, election) = (self.event()?, self.election()?);
+        let (code, output) = self.step(
+            ctx,
+            &[
+                "update-election-voting-status",
+                "--election-event-id",
+                &event,
+                "--election-id",
+                &election,
+                "--voting-status",
+                &status,
+                "--voting-channel",
+                channel,
+            ],
+            false,
+        )?;
+        let refused = code != 0 || ERROR_LINE.is_match(&output);
+        let message = py::splitlines(&output)
+            .into_iter()
+            .filter(|line| line.contains("rror"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let channel_name = if channel == "ONLINE" {
+            "online"
+        } else {
+            "early"
+        };
+        let outcome = Outcome::new(
+            format!("Setting {channel_name} voting of the election to {status}"),
+            !refused,
+            if refused { "status-change-refused" } else { "" },
+            &message,
+        );
+        ctx.info(outcome.describe());
+        self.last_outcome = Some(outcome.clone());
+        Ok(outcome)
+    }
+
+    /// `{channel: voters}` from the administrator's election statistics.
+    ///
+    /// # Errors
+    /// When the statistics cannot be read.
+    pub fn voters_by_channel(&self, election: &str) -> Result<Json, Failure> {
+        let today = chrono::Local::now().date_naive();
+        let token = voting::admin_token()?;
+        let stats = Hasura::with_token(&token, Some("admin-dashboard-view")).query(
+            ELECTION_STATS,
+            json!({"object": {
+                "election_event_id": self.event,
+                "election_id": election,
+                "start_date": (today - chrono::Days::new(1)).to_string(),
+                "end_date": (today + chrono::Days::new(1)).to_string(),
+                "user_timezone": "UTC",
+            }}),
+        )?;
+        let mut counts = Map::new();
+        for row in py::at(py::at(&stats, "getElectionStats")?, "voters_by_channel")?
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let count = py::at(row, "count")?;
+            if !is_falsy(count) {
+                counts.insert(py::str(py::at(row, "channel")?), count.clone());
+            }
+        }
+        Ok(Json::Object(counts))
+    }
+
+    fn check_stored_channels(&mut self, ctx: &mut Ctx<'_>, channel: &str) -> Result<(), Failure> {
+        let election = self.election()?;
+        let mut voters: Vec<Json> = self
+            .ballot_box_ballots(ctx, &election)?
+            .iter()
+            .map(|row| row.get("voter").cloned().unwrap_or(Json::Null))
+            .collect();
+        voters.sort_by_key(py::str);
+        voters.dedup();
+        if voters.is_empty() {
+            return Err(assertion("The election has no stored ballot"));
+        }
+        equal(
+            Some(&self.voters_by_channel(&election)?),
+            &json!({channel: voters.len()}),
+            "Voters per voting channel of the stored ballots",
+        )?;
+        ctx.info(format!(
+            "{} voter(s) with stored ballots, each on the {channel} channel.",
+            voters.len()
+        ));
+        Ok(())
+    }
+
+    fn outcome_is(&self, accepted: bool, nothing: &str) -> Result<(), Failure> {
+        match &self.last_outcome {
+            Some(outcome) if outcome.accepted == accepted => Ok(()),
+            Some(outcome) => Err(assertion(outcome.describe())),
+            None => Err(assertion(nothing)),
+        }
+    }
+
+    // ----- Voters -------------------------------------------------------------------------------
+
+    /// A voter's census username.
+    ///
+    /// # Errors
+    /// A number outside the census.
+    pub fn voter(&self, number: i64) -> Result<String, Failure> {
+        if number < 1 || number as usize > self.voters.len() {
+            return Err(value_error(format!(
+                "There are {} synthetic voters",
+                self.voters.len()
+            )));
+        }
+        Ok(self.voters[number as usize - 1].clone())
+    }
+
+    /// Signs a voter in to the voting portal.
+    ///
+    /// # Errors
+    /// When the login fails.
+    pub fn sign_in(&mut self, ctx: &mut Ctx<'_>, number: i64) -> Result<(), Failure> {
+        let username = self.voter(number)?;
+        let portal = self
+            .portal
+            .as_ref()
+            .ok_or_else(|| Failure::fail("No election event has been imported in this case"))?;
+        let token = portal.login(ctx, &username)?;
+        self.tokens.insert(number, token);
+        ctx.info(format!(
+            "Voter {number} signed in to the voting portal realm."
+        ));
+        Ok(())
+    }
+
+    /// A voter's ballot files and their cast votes, signing them in first if needed.
+    ///
+    /// # Errors
+    /// When the status cannot be read.
+    pub fn voter_files(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        number: i64,
+    ) -> Result<(Vec<Json>, Vec<Json>), Failure> {
+        if !self.tokens.contains_key(&number) {
+            self.sign_in(ctx, number)?;
+        }
+        let portal = self
+            .portal
+            .as_ref()
+            .ok_or_else(|| Failure::fail("No election event has been imported in this case"))?;
+        let token = self
+            .tokens
+            .get(&number)
+            .ok_or_else(|| Failure::fail(format!("KeyError: {number}")))?;
+        let status = portal.status(token)?;
+        let files = py::at(py::at(&status, "get_ballot_files_urls")?, "files")?
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        let votes = py::at(&status, "cast_votes")?
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        Ok((files, votes))
+    }
+
+    pub(crate) fn cast(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        number: i64,
+        choices: &str,
+    ) -> Result<Outcome, Failure> {
+        let (files, _) = self.voter_files(ctx, number)?;
+        let mine = self.of_election(files)?;
+        if mine.len() != 1 {
+            return Err(assertion(format!(
+                "Voter {number} sees {} published ballots",
+                mine.len()
+            )));
+        }
+        let (style, _) = Portal::ballot_style(&mine[0])?;
+        let contests = py::at(&style, "contests")?
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if contests.len() != 1 {
+            return Err(value_error(unpack_message(contests.len(), 1)));
+        }
+        let names: Vec<String> = choices
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect();
+        let contest = py::str(py::at(&contests[0], "id")?);
+        let cli = self.cli()?;
+        let ballot = Portal::encrypt(ctx, cli, &style, &[(contest, names)])?;
+        self.submit_ballot(ctx, number, &ballot)
+    }
+
+    /// Sends an encrypted ballot as the voter and records the outcome.
+    ///
+    /// # Errors
+    /// When the receipt does not match the ballot.
+    pub fn submit_ballot(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        number: i64,
+        ballot: &Json,
+    ) -> Result<Outcome, Failure> {
+        let token = self
+            .tokens
+            .get(&number)
+            .cloned()
+            .ok_or_else(|| Failure::fail(format!("KeyError: {number}")))?;
+        let (receipt, errors) = Portal::cast(&token, ballot)?;
+        let action = format!("Voter {number}'s ballot");
+        let outcome = match receipt {
+            Some(receipt) if errors.as_ref().is_none_or(is_falsy) && !is_falsy(&receipt) => {
+                let ballot_id = py::at(&receipt, "ballot_id")?.clone();
+                equal(
+                    Some(&ballot_id),
+                    py::at(ballot, "ballotId")?,
+                    "Receipt ballot ID",
+                )?;
+                self.receipts
+                    .entry(number)
+                    .or_default()
+                    .push(py::str(&ballot_id));
+                Outcome::new(action, true, "", "")
+            }
+            _ => {
+                let error = errors
+                    .as_ref()
+                    .and_then(|errors| errors.get(0))
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                let code = error
+                    .get("extensions")
+                    .filter(|e| !is_falsy(e))
+                    .and_then(|e| e.get("code"))
+                    .map(py::str)
+                    .unwrap_or_default();
+                let message = error.get("message").map(py::str).unwrap_or_default();
+                Outcome::new(action, false, &code, &message)
+            }
+        };
+        ctx.info(outcome.describe());
+        self.last_outcome = Some(outcome.clone());
+        Ok(outcome)
+    }
+
+    pub(crate) fn check_outcome(&self, outcome: &str, what: &str) -> Result<(), Failure> {
+        let actual = self
+            .last_outcome
+            .as_ref()
+            .ok_or_else(|| assertion(format!("No {what} was attempted")))?;
+        if outcome == "accepted" {
+            return if actual.accepted {
+                Ok(())
+            } else {
+                Err(assertion(actual.describe()))
+            };
+        }
+        let Some((_, code, mentions, avoids)) = REFUSALS.iter().find(|(name, ..)| *name == outcome)
+        else {
+            return Err(value_error(format!(
+                "Unknown outcome {}; use accepted or {}",
+                repr_str(outcome),
+                REFUSALS
+                    .iter()
+                    .map(|(name, ..)| *name)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )));
+        };
+        if actual.accepted
+            || (!code.is_empty() && actual.code != *code)
+            || (!mentions.is_empty() && !actual.message.contains(mentions))
+            || (!avoids.is_empty() && actual.message.contains(avoids))
+        {
+            return Err(assertion(format!(
+                "Expected {what} {outcome}; {}",
+                actual.describe()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Every accepted ballot of the event's box, as each synthetic voter sees their own.
+    ///
+    /// # Errors
+    /// When a voter cannot sign in or read their ballots.
+    pub fn stored_ballots(&mut self, ctx: &mut Ctx<'_>) -> Result<Vec<Json>, Failure> {
+        let mut rows = Vec::new();
+        for number in 1..=self.voters.len() as i64 {
+            if !self.tokens.contains_key(&number) {
+                self.sign_in(ctx, number)?;
+            }
+            let token = self
+                .tokens
+                .get(&number)
+                .ok_or_else(|| Failure::fail(format!("KeyError: {number}")))?;
+            let data = Hasura::with_token(token, None)
+                .query(VOTER_BALLOTS, json!({"event": self.event}))?;
+            let votes = py::at(&data, "get_voter_cast_votes")?
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            rows.extend(stored_rows(
+                number,
+                &votes,
+                self.receipts.get(&number).map_or(&[][..], Vec::as_slice),
+            )?);
+        }
+        Ok(rows)
+    }
+
+    /// `stored_ballots` of one election.
+    ///
+    /// # Errors
+    /// See [`BatteryElection::stored_ballots`].
+    pub fn ballot_box_ballots(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        election: &str,
+    ) -> Result<Vec<Json>, Failure> {
+        let election = json!(election);
+        Ok(self
+            .stored_ballots(ctx)?
+            .into_iter()
+            .filter(|row| row.get("election_id") == Some(&election))
+            .collect())
+    }
+
+    // ----- Tally --------------------------------------------------------------------------------
+
+    fn seal_policy(&self) -> Result<String, Failure> {
+        let row = py::single(self.stored_rows("event", "presentation")?)?;
+        Ok(row
+            .get("presentation")
+            .and_then(|p| p.get("ballot_box_seal_policy"))
+            .filter(|policy| !is_falsy(policy))
+            .map_or_else(|| "seal-at-close".to_string(), py::str))
+    }
+
+    /// Waits for every votable box to be sealed on the board.
+    ///
+    /// # Errors
+    /// A failed seal or the timeout.
+    pub fn wait_for_ballot_box_seals(
+        &self,
+        ctx: &mut Ctx<'_>,
+        timeout: u64,
+    ) -> Result<(), Failure> {
+        if self.seal_policy()? == DO_NOT_SEAL {
+            return Ok(());
+        }
+        let mut boxes: Vec<(Json, Json)> = Vec::new();
+        for style in self.published_styles()? {
+            let votable = style
+                .get("contests")
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+                .any(|contest| contest.get("is_acclaimed") != Some(&Json::Bool(true)));
+            let key = (
+                style.get("election_id").cloned().unwrap_or(Json::Null),
+                style.get("area_id").cloned().unwrap_or(Json::Null),
+            );
+            if votable && !boxes.contains(&key) {
+                boxes.push(key);
+            }
+        }
+        let admin = hasura()?;
+        let mut last: Option<Vec<String>> = None;
+        let result = wait_until(
+            ctx,
+            "the ballot box seals on the board",
+            |ctx| {
+                let rows = admin.rows(
+                    "query ($event: uuid!) {
+                      rows: sequent_backend_ballot_box_seal(where: {election_event_id: {_eq: $event}}) {
+                        election_id area_id status failure_reason
+                      }
+                    }",
+                    json!({"event": self.event}),
+                )?;
+                if let Some(failed) = rows
+                    .iter()
+                    .find(|row| row.get("status") == Some(&json!("failed")))
+                {
+                    let reason = failed
+                        .get("failure_reason")
+                        .filter(|r| !is_falsy(r))
+                        .map_or_else(|| "no reason given".to_string(), py::str);
+                    return Err(Error::Fail(assertion(format!(
+                        "A ballot box seal failed: {reason}"
+                    ))));
+                }
+                let mut states: Vec<String> = boxes
+                    .iter()
+                    .map(|(election, area)| {
+                        rows.iter()
+                            .rev()
+                            .find(|row| {
+                                row.get("election_id") == Some(election)
+                                    && row.get("area_id") == Some(area)
+                            })
+                            .and_then(|row| row.get("status"))
+                            .filter(|status| !is_falsy(status))
+                            .map_or_else(|| "absent".to_string(), py::str)
+                    })
+                    .collect();
+                states.sort();
+                if last.as_ref() != Some(&states) {
+                    let shown = if states.is_empty() {
+                        "no published box".to_string()
+                    } else {
+                        states.join(", ")
+                    };
+                    ctx.info(format!("Ballot box seals: {shown}."));
+                    last = Some(states.clone());
+                }
+                Ok(states
+                    .iter()
+                    .all(|state| state == "published")
+                    .then_some(()))
+            },
+            timeout,
+            3.0,
+        );
+        match result {
+            Err(failure) if timeout_text(&failure).is_some() => Err(assertion(format!(
+                "{}. Last observed seals were {}.",
+                timeout_text(&failure).unwrap_or_default(),
+                last.map_or_else(|| "None".to_string(), |states| py::repr(&json!(states)))
+            ))),
+            other => other,
+        }
+    }
+
+    pub(crate) fn tally(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+        self.wait_for_ballot_box_seals(ctx, 600)?;
+        let event = self.event()?;
+        let (_, output) = self.step(
+            ctx,
+            &[
+                "start-tally",
+                "--election-event-id",
+                &event,
+                "--tally-type",
+                "ELECTORAL_RESULTS",
+            ],
+            true,
+        )?;
+        let session = StepCli::last_id(&output)?;
+        self.completed(
+            ctx,
+            "sequent_backend_tally_session",
+            &session,
+            "Electoral results tally",
+            900,
+        )?;
+        let admin = hasura()?;
+        let execution = py::single(admin.rows(
+            "query ($session: uuid!) {
+              rows: sequent_backend_tally_session_execution(where: {tally_session_id: {_eq: $session},
+                results_event_id: {_is_null: false}}, order_by: {current_message_id: desc}, limit: 1) { results_event_id }
+            }",
+            json!({"session": session}),
+        )?)?;
+        self.results = Some(admin.query(
+            "query ($result: uuid!, $contest: uuid!) {
+              contests: sequent_backend_results_contest(where: {results_event_id: {_eq: $result}, contest_id: {_eq: $contest}}) {
+                eligible: elegible_census total_votes total_valid_votes total_blank_votes total_invalid_votes
+              }
+              candidates: sequent_backend_results_contest_candidate(where: {results_event_id: {_eq: $result}, contest_id: {_eq: $contest}}) {
+                candidate_id cast_votes winning_position
+              }
+            }",
+            json!({"result": py::at(&execution, "results_event_id")?, "contest": self.contest}),
+        )?);
+        Ok(())
+    }
+
+    fn results(&self) -> Result<&Json, Failure> {
+        self.results
+            .as_ref()
+            .ok_or_else(|| Failure::fail("TypeError: 'NoneType' object is not subscriptable"))
+    }
+
+    fn name_of(&self, candidate: &Json) -> Result<Json, Failure> {
+        let id = py::str(candidate);
+        self.names
+            .get(&id)
+            .cloned()
+            .ok_or_else(|| py::key_error(&id))
+    }
+
+    pub(crate) fn archive_and_cleanup(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+        let result = (|| -> Result<(), Failure> {
+            if let Some(event) = &self.event {
+                hasura()?.query(
+                    "mutation ($event: uuid!) {
+                      update_sequent_backend_election_event(
+                        where: {id: {_eq: $event}}, _set: {is_archived: true}
+                      ) { affected_rows }
+                    }",
+                    json!({"event": event}),
+                )?;
+                ctx.info("Archived the case's election event.");
+            }
+            Ok(())
+        })();
+        self.cleanup();
+        result
+    }
+
+    /// Takes over another instance's imported event, as the shared configured
+    /// events do: the case reads it like one it imported itself.
+    ///
+    /// # Errors
+    /// When the portal cannot be set up.
+    pub(crate) fn adopt(&mut self, shared: &BatteryElection) -> Result<(), Failure> {
+        self.event.clone_from(&shared.event);
+        self.elections.clone_from(&shared.elections);
+        self.contest.clone_from(&shared.contest);
+        self.names.clone_from(&shared.names);
+        self.document.clone_from(&shared.document);
+        self.tag.clone_from(&shared.tag);
+        self.electorate = shared.electorate;
+        self.voters.clone_from(&shared.voters);
+        self.overlay.clone_from(&shared.overlay);
+        self.cli()?;
+        self.portal = Some(Portal::new(&self.event()?)?);
+        Ok(())
+    }
+
+    /// Removes the CLI session and forgets the voter tokens.
+    pub fn cleanup(&mut self) {
+        if let Some(cli) = self.cli.take() {
+            cli.close();
+        }
+        self.tokens.clear();
+    }
+}
+
+fn unpack_message(got: usize, expected: usize) -> String {
+    if got < expected {
+        format!("not enough values to unpack (expected {expected}, got {got})")
+    } else {
+        format!("too many values to unpack (expected {expected})")
+    }
+}
+
+/// `textwrap.shorten(text, width)`: whitespace collapsed, then one line of
+/// `TextWrapper(width, max_lines=1, placeholder=" [...]")`, which breaks words
+/// after hyphens as `break_on_hyphens` does.
+pub fn shorten(text: &str, width: usize) -> String {
+    const PLACEHOLDER: &str = " [...]";
+    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let length = |chunk: &str| chunk.chars().count();
+    // TextWrapper._wrap_chunks for the first (and only) line.
+    let mut chunks: Vec<String> = wrap_chunks(&joined);
+    chunks.reverse();
+    let mut line: Vec<String> = Vec::new();
+    let mut used = 0;
+    while let Some(chunk) = chunks.last() {
+        if used + length(chunk) > width {
+            break;
+        }
+        used += length(chunk);
+        line.extend(chunks.pop());
+    }
+    if let Some(chunk) = chunks.last_mut() {
+        if length(chunk) > width {
+            // _handle_long_word, break_long_words and break_on_hyphens both on.
+            let room = if width < 1 { 1 } else { width - used };
+            let characters: Vec<char> = chunk.chars().collect();
+            let mut end = room;
+            if characters.len() > room {
+                if let Some(hyphen) = characters[..room].iter().rposition(|c| *c == '-') {
+                    if hyphen > 0 && characters[..hyphen].iter().any(|c| *c != '-') {
+                        end = hyphen + 1;
+                    }
+                }
+            }
+            let end = end.min(characters.len());
+            line.push(characters[..end].iter().collect());
+            *chunk = characters[end..].iter().collect();
+            used = line.iter().map(|chunk| length(chunk)).sum();
+        }
+    }
+    if line.last().is_some_and(|chunk| chunk.trim().is_empty()) {
+        used -= line.last().map_or(0, |chunk| length(chunk));
+        line.pop();
+    }
+    if line.is_empty() {
+        return String::new();
+    }
+    let rest_is_blank = chunks.is_empty() || (chunks.len() == 1 && chunks[0].trim().is_empty());
+    if rest_is_blank && used <= width {
+        return line.concat();
+    }
+    while let Some(last) = line.last() {
+        if !last.trim().is_empty() && used + length(PLACEHOLDER) <= width {
+            return line.concat() + PLACEHOLDER;
+        }
+        used -= length(last);
+        line.pop();
+    }
+    PLACEHOLDER.trim_start().to_string()
+}
+
+/// `TextWrapper._split` with `break_on_hyphens`: spaces, em-dashes, and words
+/// cut after a hyphen between letters (`wordsep_re`).
+fn wrap_chunks(text: &str) -> Vec<String> {
+    let c: Vec<char> = text.chars().collect();
+    let at = |i: usize| c.get(i).copied();
+    let word = |ch: Option<char>| ch.is_some_and(|ch| ch.is_alphanumeric() || ch == '_');
+    let letter = |ch: Option<char>| word(ch) && !ch.is_some_and(char::is_numeric);
+    let punct = |ch: Option<char>| word(ch) || ch.is_some_and(|ch| "!\"'&.,?".contains(ch));
+    let space = |ch: Option<char>| ch.is_some_and(|ch| "\t\n\u{b}\u{c}\r ".contains(ch));
+    // -{2,} followed by a word character, from `i`: where the dashes end.
+    let dashes = |i: usize| {
+        let mut j = i;
+        while at(j) == Some('-') {
+            j += 1;
+        }
+        (j >= i + 2 && word(at(j))).then_some(j)
+    };
+    let mut chunks = Vec::new();
+    let mut i = 0;
+    while i < c.len() {
+        let start = i;
+        if space(at(i)) {
+            while space(at(i)) {
+                i += 1;
+            }
+        } else if let Some(end) = (i > 0 && punct(at(i - 1))).then(|| dashes(i)).flatten() {
+            i = end;
+        } else {
+            // The shortest run of non-space characters one of the endings accepts.
+            let mut end = i + 1;
+            loop {
+                let hyphenated = at(end) == Some('-')
+                    && ((end >= 2 && letter(at(end - 2)) && letter(at(end - 1)))
+                        || (end >= 3
+                            && letter(at(end - 3))
+                            && at(end - 2) == Some('-')
+                            && letter(at(end - 1))))
+                    && letter(at(end + 1))
+                    && (letter(at(end + 2)) || (at(end + 2) == Some('-') && letter(at(end + 3))));
+                if hyphenated {
+                    end += 1;
+                    break;
+                }
+                if end >= c.len() || space(at(end)) {
+                    break;
+                }
+                if punct(at(end - 1)) && dashes(end).is_some() {
+                    break;
+                }
+                end += 1;
+            }
+            i = end;
+        }
+        chunks.push(c[start..i].iter().collect());
+    }
+    chunks
+}
+
+/// A voter's accepted ballots as `stored_ballots` rows.
+///
+/// # Errors
+/// When a vote has no status.
+pub fn stored_rows(number: i64, votes: &[Json], receipts: &[String]) -> Result<Vec<Json>, Failure> {
+    let mut rows = Vec::new();
+    let accepted: Vec<&Json> = votes
+        .iter()
+        .filter(|vote| vote.get("status") == Some(&json!("valid")))
+        .collect();
+    for (index, vote) in accepted.into_iter().enumerate() {
+        let ballot_id = vote.get("ballot_id").filter(|id| !is_falsy(id)).cloned();
+        let from_receipt = ballot_id.is_none() && index < receipts.len();
+        let source = if ballot_id.is_some() {
+            "box"
+        } else if from_receipt {
+            "receipt"
+        } else {
+            "hidden"
+        };
+        rows.push(json!({
+            "ballot_id": if from_receipt { json!(receipts[index]) } else { vote.get("ballot_id").cloned().unwrap_or(Json::Null) },
+            "ballot_id_source": source,
+            "status": py::at(vote, "status")?,
+            "election_id": py::at(vote, "election_id")?,
+            "area_id": vote.get("area_id").cloned().unwrap_or(Json::Null),
+            "voter": number,
+        }));
+    }
+    Ok(rows)
+}
+
+// ----- Keywords ---------------------------------------------------------------------------------
+
+/// A library whose keywords include BatteryElection's, as a Python subclass
+/// of `BatteryElection` inherits them.
+pub trait Battery: 'static {
+    /// The shared battery state.
+    fn battery(&mut self) -> &mut BatteryElection;
+}
+
+impl Battery for BatteryElection {
+    fn battery(&mut self) -> &mut BatteryElection {
+        self
+    }
+}
+
+fn on<T: Battery>(
+    ctx: &mut Ctx<'_>,
+    f: impl FnOnce(&mut BatteryElection, &mut Ctx<'_>) -> Result<(), Failure>,
+) -> KwResult {
+    ctx.on::<T>(|me, ctx| f(me.battery(), ctx).map(|()| Value::None))
+}
+
+fn text(args: &Args, name: &str) -> Result<String, Failure> {
+    args.string(name)
+}
+
+fn number(args: &Args, name: &str) -> Result<i64, Failure> {
+    py::int(args.get(name)?)
+}
+
+fn literal(args: &Args, name: &str) -> Result<Json, Failure> {
+    Ok(py::literal_value(args.get(name)?))
+}
+
+fn kw_new_event<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let count = number(args, "count")?;
+    on::<T>(ctx, |me, _| {
+        me.new_event(usize::try_from(count).unwrap_or(0))
+    })
+}
+
+fn kw_early_area<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on::<T>(ctx, |me, _| me.add_early_voting_area())
+}
+
+fn kw_set_setting<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (owner, path, value) = (
+        text(args, "owner")?,
+        text(args, "path")?,
+        literal(args, "value")?,
+    );
+    on::<T>(ctx, |me, _| me.set_fixture_setting(&owner, &path, value))
+}
+
+fn kw_leave_out<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (owner, path) = (text(args, "owner")?, text(args, "path")?);
+    on::<T>(ctx, |me, _| me.remove_fixture_setting(&owner, &path))
+}
+
+fn kw_apply<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let assignments: Vec<(String, Json)> = args
+        .kwargs
+        .iter()
+        .map(|(name, value)| (name.clone(), py::literal_value(value)))
+        .collect();
+    on::<T>(ctx, |me, _| {
+        for (name, value) in assignments {
+            let (owner, path) = name.split_once('.').unwrap_or((name.as_str(), ""));
+            me.set_fixture_setting(&owner.replace(':', " "), path, value)?;
+        }
+        Ok(())
+    })
+}
+
+fn kw_import<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on::<T>(ctx, BatteryElection::import_event)
+}
+
+fn kw_import_refused<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on::<T>(ctx, BatteryElection::import_refused)
+}
+
+fn kw_refusal_reports<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let reason = text(args, "reason")?;
+    on::<T>(ctx, |me, ctx| me.import_refusal_reports(ctx, &reason))
+}
+
+fn kw_check_stored<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (owner, path, value) = (
+        text(args, "owner")?,
+        text(args, "path")?,
+        literal(args, "value")?,
+    );
+    on::<T>(ctx, |me, ctx| me.check_stored(ctx, &owner, &path, &value))
+}
+
+fn kw_stored_absent<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (owner, path) = (text(args, "owner")?, text(args, "path")?);
+    on::<T>(ctx, |me, _| me.check_stored_absent(&owner, &path))
+}
+
+fn kw_check_stored_many<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let owner = text(args, "owner")?;
+    let expected: Vec<(String, Json)> = args
+        .kwargs
+        .iter()
+        .map(|(k, v)| (k.clone(), py::literal_value(v)))
+        .collect();
+    on::<T>(ctx, |me, ctx| {
+        for (path, value) in expected {
+            me.check_stored(ctx, &owner, &path, &value)?;
+        }
+        Ok(())
+    })
+}
+
+fn kw_record<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on::<T>(ctx, |me, ctx| me.record_configuration(ctx))
+}
+
+fn kw_check_published<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (path, value) = (text(args, "path")?, literal(args, "value")?);
+    on::<T>(ctx, |me, ctx| me.check_published(ctx, &path, &value))
+}
+
+fn kw_check_published_many<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let expected: Vec<(String, Json)> = args
+        .kwargs
+        .iter()
+        .map(|(k, v)| (k.clone(), py::literal_value(v)))
+        .collect();
+    on::<T>(ctx, |me, ctx| {
+        for (path, value) in expected {
+            me.check_published(ctx, &path, &value)?;
+        }
+        Ok(())
+    })
+}
+
+fn kw_key_ceremony<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on::<T>(ctx, BatteryElection::key_ceremony)
+}
+
+fn kw_publish<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on::<T>(ctx, BatteryElection::publish)
+}
+
+fn kw_set_event_voting<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let status = text(args, "status")?;
+    on::<T>(ctx, |me, ctx| me.set_event_voting(ctx, &status))
+}
+
+fn kw_prepare_and_open<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on::<T>(ctx, |me, ctx| {
+        me.key_ceremony(ctx)?;
+        me.publish(ctx)?;
+        me.set_event_voting(ctx, "OPEN")
+    })
+}
+
+fn kw_set_election_voting<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let status = text(args, "status")?;
+    on::<T>(ctx, |me, ctx| {
+        let outcome = me.election_voting(ctx, &status, "ONLINE")?;
+        if !outcome.accepted {
+            return Err(assertion(outcome.describe()));
+        }
+        equal(
+            Some(&me.status_of("voting_status")?),
+            &json!(status.to_uppercase()),
+            "Election online status",
+        )
+    })
+}
+
+fn kw_try_election_voting<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let status = text(args, "status")?;
+    on::<T>(ctx, |me, ctx| {
+        me.election_voting(ctx, &status, "ONLINE").map(|_| ())
+    })
+}
+
+fn kw_check_election_voting<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let status = text(args, "status")?;
+    on::<T>(ctx, |me, _| {
+        equal(
+            Some(&me.status_of("voting_status")?),
+            &json!(status.to_uppercase()),
+            "Election online status",
+        )
+    })
+}
+
+fn kw_set_early_voting<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let status = text(args, "status")?;
+    on::<T>(ctx, |me, ctx| {
+        let outcome = me.election_voting(ctx, &status, "EARLY_VOTING")?;
+        if !outcome.accepted {
+            return Err(assertion(outcome.describe()));
+        }
+        equal(
+            Some(&me.status_of("early_voting_status")?),
+            &json!(status.to_uppercase()),
+            "Election early voting status",
+        )
+    })
+}
+
+fn kw_check_early_voting<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let status = text(args, "status")?;
+    on::<T>(ctx, |me, _| {
+        equal(
+            Some(&me.status_of("early_voting_status")?),
+            &json!(status.to_uppercase()),
+            "Election early voting status",
+        )
+    })
+}
+
+fn kw_stored_channels<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let channel = text(args, "channel")?;
+    on::<T>(ctx, |me, ctx| me.check_stored_channels(ctx, &channel))
+}
+
+fn kw_status_accepted<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on::<T>(ctx, |me, _| me.outcome_is(true, "No status change"))
+}
+
+fn kw_status_refused<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on::<T>(ctx, |me, _| me.outcome_is(false, "No status change"))
+}
+
+fn kw_sign_in<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let voter = number(args, "number")?;
+    on::<T>(ctx, |me, ctx| me.sign_in(ctx, voter))
+}
+
+fn kw_cast<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (voter, choices) = (number(args, "number")?, text(args, "choices")?);
+    on::<T>(ctx, |me, ctx| {
+        let outcome = me.cast(ctx, voter, &choices)?;
+        if outcome.accepted {
+            Ok(())
+        } else {
+            Err(assertion(outcome.describe()))
+        }
+    })
+}
+
+fn kw_try_cast<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (voter, choices) = (number(args, "number")?, text(args, "choices")?);
+    on::<T>(ctx, |me, ctx| me.cast(ctx, voter, &choices).map(|_| ()))
+}
+
+fn kw_ballot_accepted<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on::<T>(ctx, |me, _| match &me.last_outcome {
+        Some(outcome) if outcome.accepted => Ok(()),
+        Some(outcome) => Err(assertion(outcome.describe())),
+        None => Err(assertion("No ballot")),
+    })
+}
+
+fn kw_ballot_refused<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let code = text(args, "code")?;
+    on::<T>(ctx, |me, _| match &me.last_outcome {
+        Some(outcome) if !outcome.accepted && outcome.code == code => Ok(()),
+        other => Err(assertion(format!(
+            "Expected a refusal with {code}; {}",
+            other
+                .as_ref()
+                .map_or_else(|| "no ballot".to_string(), Outcome::describe)
+        ))),
+    })
+}
+
+fn kw_refusal_mentions<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let mention = text(args, "text")?;
+    on::<T>(ctx, |me, _| match &me.last_outcome {
+        Some(outcome) if !outcome.accepted && outcome.message.contains(&mention) => Ok(()),
+        other => Err(assertion(format!(
+            "Expected a refusal mentioning {}; {}",
+            repr_str(&mention),
+            other
+                .as_ref()
+                .map_or_else(|| "nothing was refused".to_string(), Outcome::describe)
+        ))),
+    })
+}
+
+fn kw_ballot_outcome<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let outcome = text(args, "outcome")?;
+    on::<T>(ctx, |me, _| me.check_outcome(&outcome, "ballot"))
+}
+
+fn kw_status_outcome<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let outcome = text(args, "outcome")?;
+    on::<T>(ctx, |me, _| me.check_outcome(&outcome, "status change"))
+}
+
+fn kw_voter_file<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (voter, path, value) = (
+        number(args, "number")?,
+        text(args, "path")?,
+        literal(args, "value")?,
+    );
+    on::<T>(ctx, |me, ctx| {
+        let (files, _) = me.voter_files(ctx, voter)?;
+        let mine = py::single(me.of_election(files)?)?;
+        let actual = settings::read(&mine, &path)?;
+        equal(
+            actual.as_ref(),
+            &value,
+            &format!("Voter {voter}'s ballot file {path}"),
+        )
+    })
+}
+
+fn kw_voter_ballots<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (voter, count) = (number(args, "number")?, number(args, "count")?);
+    on::<T>(ctx, |me, ctx| {
+        let (_, votes) = me.voter_files(ctx, voter)?;
+        let mine = me.of_election(votes)?.len();
+        equal(
+            Some(&json!(mine)),
+            &json!(count),
+            &format!("Ballots voter {voter} sees as stored"),
+        )
+    })
+}
+
+fn kw_ballot_box<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let count = number(args, "count")?;
+    on::<T>(ctx, |me, ctx| {
+        let election = me.election()?;
+        let rows = me.ballot_box_ballots(ctx, &election)?;
+        equal(
+            Some(&json!(rows.len())),
+            &json!(count),
+            "Valid ballots stored for the election",
+        )
+    })
+}
+
+fn kw_tally<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on::<T>(ctx, BatteryElection::tally)
+}
+
+fn kw_close_and_tally<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on::<T>(ctx, |me, ctx| {
+        if me.status_of("voting_status")? != json!("CLOSED") {
+            me.set_event_voting(ctx, "CLOSED")?;
+        }
+        me.tally(ctx)
+    })
+}
+
+fn kw_turnout<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (valid, blank, invalid) = (
+        number(args, "valid")?,
+        number(args, "blank")?,
+        number(args, "invalid")?,
+    );
+    on::<T>(ctx, |me, _| {
+        let contests = py::at(me.results()?, "contests")?
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        if contests.len() != 1 {
+            return Err(value_error(unpack_message(contests.len(), 1)));
+        }
+        let expected = json!({
+            "eligible": me.electorate,
+            "total_votes": valid + invalid,
+            "total_valid_votes": valid,
+            "total_blank_votes": blank,
+            "total_invalid_votes": invalid,
+        });
+        equal(Some(&contests[0]), &expected, "Persisted ballot totals")
+    })
+}
+
+fn kw_candidates<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let expected = args
+        .kwargs
+        .iter()
+        .map(|(name, votes)| Ok((name.clone(), json!(py::int(votes)?))))
+        .collect::<Result<Map<String, Json>, Failure>>()?;
+    on::<T>(ctx, |me, _| {
+        let mut totals = Map::new();
+        for row in py::at(me.results()?, "candidates")?
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let name = py::str(&me.name_of(py::at(row, "candidate_id")?)?);
+            totals.insert(name, py::at(row, "cast_votes")?.clone());
+        }
+        equal(
+            Some(&Json::Object(totals)),
+            &Json::Object(expected),
+            "Persisted candidate totals",
+        )
+    })
+}
+
+fn kw_winners<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let expected: Vec<Json> = args
+        .varargs
+        .iter()
+        .map(|value| json!(value.to_robot_string()))
+        .collect();
+    on::<T>(ctx, |me, _| {
+        let mut winners: Vec<(f64, String)> = Vec::new();
+        for row in py::at(me.results()?, "candidates")?
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            if let Some(position) = row.get("winning_position").filter(|p| !p.is_null()) {
+                let name = py::str(&me.name_of(py::at(row, "candidate_id")?)?);
+                winners.push((position.as_f64().unwrap_or(0.0), name));
+            }
+        }
+        winners.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        let names: Vec<Json> = winners.into_iter().map(|(_, name)| json!(name)).collect();
+        equal(
+            Some(&Json::Array(names)),
+            &Json::Array(expected),
+            "Persisted winner order",
+        )
+    })
+}
+
+fn kw_archive<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on::<T>(ctx, BatteryElection::archive_and_cleanup)
+}
+
+fn kw_cleanup<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on::<T>(ctx, |me, _| {
+        me.cleanup();
+        Ok(())
+    })
+}
+
+/// The library definition.
+pub fn library() -> LibraryDef {
+    LibraryDef {
+        name: "BatteryElection".into(),
+        scope: Scope::Test,
+        create: || Box::new(BatteryElection::default()),
+        keywords: keywords::<BatteryElection>(),
+    }
+}
+
+/// BatteryElection's keywords, run on the battery state of a `T`.
+pub fn keywords<T: Battery>() -> Vec<KeywordDef> {
+    vec![
+            KeywordDef::native("a synthetic election event with ${count:\\d+} eligible voters", &[], kw_new_event::<T>),
+            KeywordDef::native("a second area offers early voting to its own voters", &[], kw_early_area::<T>),
+            KeywordDef::native("the ${owner} setting \"${path}\" is ${value}", &[], kw_set_setting::<T>),
+            KeywordDef::native("the fixture leaves out the ${owner} setting \"${path}\"", &[], kw_leave_out::<T>),
+            KeywordDef::native("apply fixture settings", &["**assignments"], kw_apply::<T>),
+            KeywordDef::native("the administrator imports the election event", &[], kw_import::<T>),
+            KeywordDef::native("importing the election event should be refused", &[], kw_import_refused::<T>),
+            KeywordDef::native("the import refusal should report \"${reason}\"", &[], kw_refusal_reports::<T>),
+            KeywordDef::native("the stored ${owner} setting \"${path}\" should be ${value}", &[], kw_check_stored::<T>),
+            KeywordDef::native("the stored ${owner} has no \"${path}\" setting", &[], kw_stored_absent::<T>),
+            KeywordDef::native("the stored ${owner} settings should be", &["**expected"], kw_check_stored_many::<T>),
+            KeywordDef::native("the effective configuration is recorded in the log", &[], kw_record::<T>),
+            KeywordDef::native("the published ballot style setting \"${path}\" should be ${value}", &[], kw_check_published::<T>),
+            KeywordDef::native("the published ballot style settings should be", &["**expected"], kw_check_published_many::<T>),
+            KeywordDef::native("the trustees complete the automatic key ceremony", &[], kw_key_ceremony::<T>),
+            KeywordDef::native("the administrator publishes the ballot", &[], kw_publish::<T>),
+            KeywordDef::native("the administrator sets online voting to ${status}", &[], kw_set_event_voting::<T>),
+            KeywordDef::native("the administrator prepares the election and opens online voting", &[], kw_prepare_and_open::<T>),
+            KeywordDef::native("the administrator sets online voting of the election to ${status}", &[], kw_set_election_voting::<T>),
+            KeywordDef::native("the administrator tries to set online voting of the election to ${status}", &[], kw_try_election_voting::<T>),
+            KeywordDef::native("the stored online voting status of the election should be ${status}", &[], kw_check_election_voting::<T>),
+            KeywordDef::native("the administrator sets early voting of the election to ${status}", &[], kw_set_early_voting::<T>),
+            KeywordDef::native("the stored early voting status of the election should be ${status}", &[], kw_check_early_voting::<T>),
+            KeywordDef::native(
+                "every stored ballot of the election should be recorded on the ${channel} channel",
+                &[],
+                kw_stored_channels::<T>,
+            ),
+            KeywordDef::native("the status change should be accepted", &[], kw_status_accepted::<T>),
+            KeywordDef::native("the status change should be refused", &[], kw_status_refused::<T>),
+            KeywordDef::native("voter ${number:\\d+} signs in", &[], kw_sign_in::<T>),
+            KeywordDef::native("voter ${number:\\d+} casts a ballot for ${choices}", &[], kw_cast::<T>),
+            KeywordDef::native("voter ${number:\\d+} tries to cast a ballot for ${choices}", &[], kw_try_cast::<T>),
+            KeywordDef::native("the ballot should be accepted", &[], kw_ballot_accepted::<T>),
+            KeywordDef::native("the ballot should be refused with \"${code}\"", &[], kw_ballot_refused::<T>),
+            KeywordDef::native("the refusal should mention \"${text}\"", &[], kw_refusal_mentions::<T>),
+            KeywordDef::native("the ballot outcome should be ${outcome}", &[], kw_ballot_outcome::<T>),
+            KeywordDef::native("the status change outcome should be ${outcome}", &[], kw_status_outcome::<T>),
+            KeywordDef::native(
+                "the ballot voter ${number:\\d+} receives should show \"${path}\" as ${value}",
+                &[],
+                kw_voter_file::<T>,
+            ),
+            KeywordDef::native("voter ${number:\\d+} should have ${count} stored ballot${plural:s?}", &[], kw_voter_ballots::<T>),
+            KeywordDef::native("the ballot box of the election should hold ${count:\\d+} ballot${plural:s?}", &[], kw_ballot_box::<T>),
+            KeywordDef::native("the administrator completes the tally", &[], kw_tally::<T>),
+            KeywordDef::native("the administrator closes voting and completes the tally", &[], kw_close_and_tally::<T>),
+            KeywordDef::native(
+                "there should be ${valid:\\d+} valid ballots, ${blank:\\d+} blank ballots and ${invalid:\\d+} invalid ballots",
+                &[],
+                kw_turnout::<T>,
+            ),
+            KeywordDef::native("the candidate totals should be", &["**expected"], kw_candidates::<T>),
+            KeywordDef::native("the elected candidates in order should be", &["*expected"], kw_winners::<T>),
+            KeywordDef::native("archive the election event and remove the local fixture", &[], kw_archive::<T>),
+            KeywordDef::native("remove the local fixture and CLI session", &[], kw_cleanup::<T>),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shorten_cuts_at_a_word() {
+        assert_eq!(shorten("a  b\nc", 10), "a b c");
+        assert_eq!(shorten("alpha beta gamma delta", 15), "alpha [...]");
+        // Python 3.11 textwrap.shorten, which also breaks after hyphens.
+        for (text, width, short) in [
+            (
+                "well-known hyphen-ated words keep going on",
+                20,
+                "well-known [...]",
+            ),
+            ("abc-def-ghi jkl", 10, "abc- [...]"),
+            ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 10, "[...]"),
+            ("x-y z", 5, "x-y z"),
+            ("one two-three four", 14, "one two- [...]"),
+            ("one two-three four", 12, "one [...]"),
+            ("Error: the-quick-brown-fox jumps", 22, "Error: the- [...]"),
+            ("ab cd", 8, "ab cd"),
+            ("abcdefgh-ijk lmn", 13, "[...]"),
+            ("a-b-c-d-e-f-g-h", 10, "a-b- [...]"),
+            ("well--done and more words here", 14, "well-- [...]"),
+            ("", 10, ""),
+            ("x--y aaa bbb ccc", 9, "x-- [...]"),
+            ("a-bc-de fg", 6, "[...]"),
+            ("ab-c-de-fg hij", 9, "ab- [...]"),
+        ] {
+            assert_eq!(shorten(text, width), short, "{text:?} {width}");
+        }
+    }
+
+    #[test]
+    fn receipts_fill_withheld_ballot_ids() {
+        let votes = [
+            json!({"status": "valid", "ballot_id": null, "election_id": "e"}),
+            json!({"status": "valid", "ballot_id": "b", "election_id": "e"}),
+            json!({"status": "valid", "ballot_id": "", "election_id": "e"}),
+            json!({"status": "spoiled", "ballot_id": "x", "election_id": "e"}),
+        ];
+        let rows = stored_rows(2, &votes, &["r1".to_string()]).expect("rows");
+        let sources: Vec<_> = rows
+            .iter()
+            .map(|row| row["ballot_id_source"].clone())
+            .collect();
+        assert_eq!(sources, [json!("receipt"), json!("box"), json!("hidden")]);
+        assert_eq!(rows[0]["ballot_id"], json!("r1"));
+    }
+}
