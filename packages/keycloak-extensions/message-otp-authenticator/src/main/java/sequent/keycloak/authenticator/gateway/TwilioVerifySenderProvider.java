@@ -76,7 +76,7 @@ public class TwilioVerifySenderProvider implements SmsSenderProvider {
         Verification.creator(SERVICE_SID, phoneNumber, "sms").setCustomCode(otpCode).create();
     String sid = verification.getSid();
     authSession.setAuthNote(SID_AUTH_NOTE, sid);
-    log.infov("Sent Twilio Verify SMS to {0}, sid={1}", masked(phoneNumber), sid);
+    log.infov("Sent Twilio Verify SMS to {0}", masked(phoneNumber));
 
     return formattedMessage;
   }
@@ -105,8 +105,7 @@ public class TwilioVerifySenderProvider implements SmsSenderProvider {
             .update();
 
     log.infov(
-        "Sent Twilio Verify feedback for {0}: success={1}, sid={2}",
-        masked(phoneNumber), success, verification.getSid());
+        "Sent Twilio Verify feedback for {0}: success={1}", masked(phoneNumber), success);
   }
 
   /** Twilio Verify sends only its own code messages (R7-08). */
