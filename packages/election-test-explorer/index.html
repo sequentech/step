@@ -17,13 +17,14 @@
     </header>
     <div id="notice" role="status" hidden></div>
     <main>
+        <section id="runs" aria-label="Lanes"></section>
         <aside>
-            <h2>Scenarios <span id="count"></span></h2>
-            <input type="search" id="search" aria-label="Find a scenario" placeholder="Search name or ID">
+            <h2>Tests <span id="count"></span></h2>
+            <input type="search" id="search" aria-label="Find a test" placeholder="Search name, suite, tag or file">
             <div id="filters" role="group" aria-label="Filter by status"></div>
-            <nav aria-label="Scenarios" id="cases"></nav>
+            <nav aria-label="Tests by suite" id="cases"></nav>
         </aside>
-        <article aria-label="Selected scenario" id="scenario"></article>
+        <article aria-label="Selected test" id="scenario"></article>
     </main>
     <script type="application/json" id="data">/* results */</script>
     <script>/* script */</script>

@@ -5,7 +5,10 @@
 const initial = JSON.parse(document.getElementById("data").textContent)
 const live = initial === null
 const byId = id => document.getElementById(id)
-let inspected, rows = [], selectedId, filter = "all", downloadUrl
+const STATUSES = ["all", "failed", "passed", "skipped", "not-run"]
+const NAMES = {passed: "Passed", failed: "Failed", skipped: "Skipped", "not-run": "Not run", running: "Running"}
+let report = {runs: [], tests: []}, inspected, selectedId, filter = "all", lane = "all"
+const opened = new Set()
 
 function make(tag, text, className) {
     const node = document.createElement(tag)
@@ -15,49 +18,55 @@ function make(tag, text, className) {
 }
 
 function badge(status) {
-    const name = status === "running" && !live ? "Incomplete" : status
+    const name = status === "running" && !live ? "Incomplete" : NAMES[status] || status
     return make("span", name, "badge " + status)
 }
 
 function timing(ms) {
-    return make("span", ms == null ? "" : ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(1) + " s", "time")
+    if (ms == null) return make("span", "", "time")
+    const text = ms < 1000 ? ms + " ms" : ms < 60000 ? (ms / 1000).toFixed(1) + " s" :
+        Math.floor(ms / 60000) + " min " + Math.round(ms % 60000 / 1000) + " s"
+    return make("span", text, "time")
 }
 
-function results(tally) {
-    const panel = make("section", null, "tally")
-    const {candidate_totals: totals, elected_candidates: winners, turnout} = tally
-    panel.append(make("h3", "Tally"), make("p",
-        turnout.total_votes + " cast · " + turnout.eligible + " eligible · " + turnout.total_valid_votes +
-        " valid · " + turnout.total_blank_votes + " blank · " + turnout.total_invalid_votes + " invalid"))
-    const max = Math.max(1, ...Object.values(totals))
-    for (const [name, votes] of Object.entries(totals)) {
-        const bar = make("div", null, "candidate")
-        const fill = make("div", null, "bar")
-        fill.style.width = 100 * votes / max + "%"
-        const track = make("div", null, "track")
-        track.append(fill)
-        bar.append(make("span", name), track, make("strong", votes))
-        if (winners.includes(name)) bar.append(make("span", "Elected", "elected"))
-        panel.append(bar)
-    }
-    const download = make("a", "Download tally summary (JSON)")
-    downloadUrl = URL.createObjectURL(new Blob([JSON.stringify(tally, null, 2)], {type: "application/json"}))
-    download.href = downloadUrl
-    download.download = "tally-summary.json"
-    panel.append(download)
-    return panel
+// The Given/When/Then words lead a story step; show them apart from the sentence.
+function sentence(title) {
+    const node = make("span", null, "sentence")
+    const match = /^(Given|When|Then|And|But) (.*)$/s.exec(title)
+    if (match) node.append(make("b", match[1] + " ", "gherkin"), match[2])
+    else node.append(title)
+    return node
 }
 
-function downloads(files) {
-    const panel = make("section", null, "downloads")
-    panel.append(make("h3", "Downloads"))
-    for (const {label, format, name} of files) {
-        const link = make("a", label + " (" + format + ")")
-        link.href = "./downloads/" + name
-        link.download = name
-        panel.append(link)
+function stepNode(item, path) {
+    const node = make("li", null, "step " + item.status + (item.kind ? " kind-" + item.kind.toLowerCase() : ""))
+    const head = make("div", null, "line")
+    if (item.kind) head.append(make("span", {SETUP: "Setup", TEARDOWN: "Teardown"}[item.kind] || item.kind, "kind"))
+    head.append(sentence(item.title))
+    if (item.args?.length) {
+        const args = make("span", null, "args")
+        for (const arg of item.args) args.append(make("code", arg))
+        head.append(args)
     }
-    return panel
+    head.append(timing(item.durationMs), badge(item.status))
+    if (item.message) {
+        node.append(head, make("pre", item.message, "message"))
+    } else {
+        node.append(head)
+    }
+    if (item.steps?.length) {
+        const details = make("details")
+        // Open the path to a failure, and whatever the reader opened before a refresh.
+        details.open = opened.has(path) || item.status === "failed"
+        details.ontoggle = () => details.open ? opened.add(path) : opened.delete(path)
+        details.append(make("summary", item.steps.length + (item.steps.length === 1 ? " inner step" : " inner steps")))
+        const list = make("ol")
+        item.steps.forEach((child, index) => list.append(stepNode(child, path + "." + index)))
+        details.append(list)
+        node.append(details)
+    }
+    if (item.truncated) node.append(make("p", "Deeper steps are in output.xml.", "note"))
+    return node
 }
 
 function ballotPreview(preview) {
@@ -74,171 +83,141 @@ function ballotPreview(preview) {
     return figure
 }
 
-// Recreate the verified demo's selection rules only. No network or vote submission.
-function exploreSetup(setup, downloadable = false) {
-    const panel = make("section", null, "event-preview")
-    const details = make("div", null, "event-details")
-    const fields = make("dl")
-    for (const [label, value] of [
-        ["Event", setup.event], ["Election", setup.election], ["Area", setup.district],
-        ["Voting", setup.channels.join(", ")], ["Ballot limit", setup.revotes],
-        ["Counting", setup.method], ["Seats", setup.seats],
-    ]) fields.append(make("dt", label), make("dd", value))
-    const download = make("a", "Download verified setup (JSON)")
-    download.href = "./downloads/election-setup.json"
-    download.download = "election-setup.json"
-    if (setup.eligible) fields.append(make("dt", "Eligible"), make("dd", setup.eligible))
-    details.append(make("h3", setup.eligible ? "Imported election" : "Demo configuration"), fields)
-    if (downloadable) details.append(download,
-        make("p", "Reimported separately. No census, keys, ballots or results."))
-    const ballot = make("fieldset")
-    const feedback = make("output")
-    feedback.setAttribute("aria-live", "polite")
-    const reset = make("button", "Clear")
-    reset.type = "button"
-    ballot.append(make("legend", setup.contest),
-        make("p", "Try the ballot · Select " + setup.min + " to " + setup.max))
-    const inputs = setup.candidates.map(name => {
-        const label = make("label")
-        const checkbox = make("input")
-        checkbox.type = "checkbox"
-        checkbox.onchange = update
-        label.append(checkbox, make("span", name))
-        ballot.append(label)
-        return checkbox
-    })
-    function update() {
-        const count = inputs.filter(input => input.checked).length
-        for (const input of inputs) input.disabled = !input.checked && count >= setup.max
-        reset.disabled = count === 0
-        feedback.textContent = count + " selected · " + (count < setup.min ? "Choose at least " + setup.min :
-            count === setup.max ? "Limit reached" : "Valid selection")
-    }
-    reset.onclick = () => {
-        for (const input of inputs) input.checked = false
-        update()
-        inputs[0].focus()
-    }
-    update()
-    ballot.append(feedback, reset, make("p", "Simulation only. Nothing is cast or saved."))
-    panel.append(details, ballot)
-    return panel
-}
-
-function eventHistory(row) {
-    const panel = make("section", null, "history")
-    const checkpoints = row.steps.filter(step => step.replay)
-    const controls = make("div", null, "milestones")
-    const note = make("p")
-    const command = make("code")
-    const snapshots = {
-        imported: ["Import", "City council · Online voting configured · Three candidates, two seats · Census verified"],
-        ceremony: ["Keys", "Automatic ceremony · Both trustees confirmed key generation · Threshold 2 of 2"],
-        open: ["Open", "Ballot published · Online voting confirmed open for both the event and election"],
-        cast: ["Votes", "Five ballots cast · Receipts verified · No individual voter data shown"],
-        tally: ["Tally", "Voting closed · Turnout, totals and winner order verified"],
-    }
-    function select(name) {
-        for (const child of controls.children) child.setAttribute("aria-pressed", child.value === name)
-        note.textContent = snapshots[name][1]
-        command.textContent = "scripts/e2e/run.sh --suite rust-plurality --keep --replay-to " + name
-    }
-    for (const {replay} of checkpoints) {
-        const button = make("button", snapshots[replay][0])
-        button.value = replay
-        button.onclick = () => select(replay)
-        controls.append(button)
-    }
-    select(checkpoints.at(-1).replay)
-    const replay = make("details")
-    replay.append(make("summary", "Replay to this point in a fresh local stack"),
-        make("p", "Run in a fresh output directory. This keeps the disposable stack for inspection. Use the printed cleanup command afterwards."), command)
-    panel.append(make("h3", row.status === "skipped" ? "Partial replay · not a full pass" : "Verified checkpoints"),
-        controls, note, replay)
-    return panel
-}
-
-function inspect(row) {
-    const panel = byId("scenario")
-    if (downloadUrl) URL.revokeObjectURL(downloadUrl)
-    panel.replaceChildren()
-    if (!row) {
-        panel.append(make("h2", rows.length ? "No matching scenarios" : "Waiting for the first run"),
-            make("p", rows.length ? "Clear the search or switch to All." :
-                "Start a test in the connected results directory. The timeline will update here."))
-        return
-    }
-    const meta = make("div", null, "meta")
-    meta.append(make("code", row.caseId), badge(row.status), timing(row.durationMs))
-    if (row.sha) meta.append(make("code", row.sha.slice(0, 12)))
-    panel.append(meta, make("h2", row.title))
-    if (row.steps.some(step => step.replay)) panel.append(eventHistory(row))
-    if (row.event || row.setup) panel.append(exploreSetup(row.event || row.setup, Boolean(row.setup)))
-    if (row.preview) panel.append(ballotPreview(row.preview))
-    const list = make("ol")
-    row.steps.forEach((step, index) => {
-        const node = make("li", null, step.status)
-        const label = make("div", null, "line")
-        label.append(make("span", index + 1, "marker"), make("strong", step.title),
-            timing(step.durationMs), badge(step.status))
-        node.append(label)
-        if (step.detail || step.expected || step.actual) {
-            const diagnostic = make("div", null, "diagnostic")
-            if (step.detail) diagnostic.append(make("p", step.detail, "diagnostic-detail"))
-            const comparison = make("dl")
-            if (step.expected) comparison.append(make("dt", "Expected"), make("dd", step.expected))
-            if (step.actual) comparison.append(make("dt", "Observed"), make("dd", step.actual))
-            if (comparison.children.length) diagnostic.append(comparison)
-            node.append(diagnostic)
-        }
-        list.append(node)
-    })
-    panel.append(make("h3", "Timeline"), list)
-    if (!row.steps.length) panel.append(make("p", "No steps recorded."))
-    if (row.tally) panel.append(results(row.tally))
-    if (row.downloads?.length) panel.append(downloads(row.downloads))
-}
-
-function render() {
-    const query = byId("search").value.toLowerCase().trim()
-    const found = rows.filter(row => (row.caseId + " " + row.title).toLowerCase().includes(query))
-    const matches = found.filter(row => filter === "all" || row.status === filter)
-    const linked = new URLSearchParams(location.hash.slice(1)).get("case")
-    const selected = matches.find(row => row.caseId === linked) ||
-        matches.find(row => row.caseId === selectedId) || matches[0]
-    selectedId = selected?.caseId
-    byId("count").textContent = rows.length
-    for (const button of byId("filters").children) {
-        const key = button.value
-        const count = key === "all" ? found.length : found.filter(row => row.status === key).length
-        button.textContent = key + " " + count
-        button.setAttribute("aria-pressed", key === filter)
-    }
-    const nav = byId("cases")
-    const active = document.activeElement
-    nav.replaceChildren(...matches.map(row => {
-        const button = make("button")
-        button.value = row.caseId
-        button.append(make("code", row.caseId), badge(row.status), make("strong", row.title))
-        button.setAttribute("aria-current", row === selected)
+function runSummary() {
+    const panel = byId("runs")
+    panel.replaceChildren(...report.runs.map((run, index) => {
+        const button = make("button", null, "run")
+        button.value = index
+        button.setAttribute("aria-pressed", lane === String(index))
+        const counts = run.counts
+        button.append(make("strong", run.label || run.name), badge(run.complete ? run.status : "running"),
+            make("span", counts.passed + " passed · " + counts.failed + " failed · " + counts.skipped + " skipped" +
+                (counts["not-run"] ? " · " + counts["not-run"] + " not run" : ""), "counts"))
+        if (run.metadata?.["Background seed"]) button.append(make("span", "seed " + run.metadata["Background seed"], "counts"))
         button.onclick = () => {
-            selectedId = row.caseId
-            location.hash = new URLSearchParams({case: selectedId}).toString()
+            lane = lane === String(index) ? "all" : String(index)
             render()
-            if (matchMedia("(max-width: 760px)").matches) byId("scenario").scrollIntoView()
         }
         return button
     }))
+}
+
+function inspect(test) {
+    const panel = byId("scenario")
+    panel.replaceChildren()
+    if (!test) {
+        panel.append(make("h2", report.tests.length ? "No matching tests" : "Waiting for the first result"),
+            make("p", report.tests.length ? "Clear the search, the lane or the status filter." :
+                "Start a lane with step-robot --explorer in the connected results directory. Results appear as each test finishes."))
+        return
+    }
+    const run = report.runs[test.run]
+    const crumbs = make("p", null, "crumbs")
+    crumbs.append(...test.suite.split(".").flatMap((part, index) => index ? [" › ", part] : [part]))
+    const meta = make("div", null, "meta")
+    meta.append(badge(test.status), timing(test.durationMs))
+    if (test.source) meta.append(make("code", test.source + (test.line ? ":" + test.line : "")))
+    if (run?.generator) meta.append(make("span", run.generator, "generator"))
+    panel.append(crumbs, make("h2", test.name), meta)
+    if (test.doc) panel.append(make("p", test.doc, "doc"))
+    if (test.tags.length) {
+        const tags = make("div", null, "tags")
+        for (const tag of test.tags) {
+            const button = make("button", tag, "tag")
+            button.title = "Find tests with this tag"
+            button.onclick = () => {
+                byId("search").value = tag
+                render()
+            }
+            tags.append(button)
+        }
+        panel.append(tags)
+    }
+    if (test.message) panel.append(make("h3", "Failure"), make("pre", test.message, "message failure"))
+    if (test.preview) panel.append(ballotPreview(test.preview))
+    panel.append(make("h3", "Story"))
+    if (test.steps.length) {
+        const list = make("ol", null, "story")
+        test.steps.forEach((item, index) => list.append(stepNode(item, test.id + "#" + index)))
+        panel.append(list)
+    } else {
+        panel.append(make("p", "No steps recorded."))
+    }
+    if (test.truncated) panel.append(make("p", "This test has more steps than the Explorer keeps; see output.xml.", "note"))
+}
+
+function matchesQuery(test, words) {
+    const haystack = (test.name + " " + test.suite + " " + test.tags.join(" ") + " " + (test.source || "")).toLowerCase()
+    return words.every(word => haystack.includes(word))
+}
+
+function render() {
+    runSummary()
+    const words = byId("search").value.toLowerCase().split(/\s+/).filter(Boolean)
+    const inLane = report.tests.filter(test => lane === "all" || String(test.run) === lane)
+    const found = inLane.filter(test => matchesQuery(test, words))
+    const matches = found.filter(test => filter === "all" || test.status === filter)
+    const linked = new URLSearchParams(location.hash.slice(1)).get("case")
+    const selected = matches.find(test => test.id === linked) ||
+        matches.find(test => test.id === selectedId) || matches.find(test => test.status === "failed") || matches[0]
+    selectedId = selected?.id
+    byId("count").textContent = report.tests.length
+    for (const button of byId("filters").children) {
+        const key = button.value
+        const count = key === "all" ? found.length : found.filter(test => test.status === key).length
+        button.textContent = (key === "all" ? "All" : NAMES[key]) + " " + count
+        button.setAttribute("aria-pressed", key === filter)
+        button.hidden = key !== "all" && key !== filter && !count
+    }
+    // Group by suite, keeping the order the lanes ran them in.
+    const groups = new Map()
+    for (const test of matches) {
+        if (!groups.has(test.suite)) groups.set(test.suite, [])
+        groups.get(test.suite).push(test)
+    }
+    const nav = byId("cases")
+    const active = document.activeElement
+    const limit = 3000
+    let shown = 0
+    const sections = []
+    for (const [suite, tests] of groups) {
+        if (shown >= limit) break
+        const section = make("details", null, "suite")
+        const failed = tests.filter(test => test.status === "failed").length
+        section.open = groups.size <= 12 || failed > 0 || tests.includes(selected) || opened.has("suite:" + suite)
+        section.ontoggle = () => section.open ? opened.add("suite:" + suite) : opened.delete("suite:" + suite)
+        const summary = make("summary")
+        summary.append(make("span", suite.split(".").slice(1).join(" › ") || suite),
+            make("span", failed ? failed + " failed" : String(tests.length), failed ? "count failed" : "count"))
+        section.append(summary)
+        for (const test of tests.slice(0, limit - shown)) {
+            const button = make("button", null, "case " + test.status)
+            button.value = test.id
+            button.append(make("span", null, "dot"), make("span", test.name, "name"))
+            button.setAttribute("aria-current", test === selected)
+            button.onclick = () => {
+                selectedId = test.id
+                history.replaceState(null, "", "#" + new URLSearchParams({case: selectedId}).toString())
+                render()
+                if (matchMedia("(max-width: 760px)").matches) byId("scenario").scrollIntoView()
+            }
+            section.append(button)
+            shown++
+        }
+        sections.push(section)
+    }
+    if (shown < matches.length) sections.push(make("p", "Showing " + shown + " of " + matches.length + ". Narrow the search.", "note"))
+    nav.replaceChildren(...sections)
     if (active && !active.isConnected) nav.querySelector('[aria-current="true"]')?.focus({preventScroll: true})
-    // Polling unrelated scenarios must not reset ballot selections or keyboard focus.
-    const state = JSON.stringify([selected, Boolean(rows.length)])
+    // Polling unrelated tests must not reset the reader's open steps or keyboard focus.
+    const state = JSON.stringify([selected, report.runs[selected?.run]?.generator, Boolean(report.tests.length)])
     if (state !== inspected) {
         inspected = state
         inspect(selected)
     }
 }
 
-for (const key of ["all", "failed", "passed"]) {
+for (const key of STATUSES) {
     const button = make("button")
     button.value = key
     button.onclick = () => { filter = key; render() }
@@ -253,9 +232,10 @@ async function refresh() {
     try {
         const response = await fetch("/runs.json", {cache: "no-store"})
         if (!response.ok) throw new Error()
-        const next = await response.json()
-        if (JSON.stringify(next) !== JSON.stringify(rows)) {
-            rows = next
+        const text = await response.text()
+        if (text !== refresh.last) {
+            refresh.last = text
+            report = JSON.parse(text)
             render()
         }
         notice.hidden = true
@@ -263,9 +243,9 @@ async function refresh() {
         notice.textContent = "Updates paused. Showing the last valid snapshot. Retrying…"
         notice.hidden = false
     }
-    setTimeout(refresh, 1500)
+    setTimeout(refresh, 2000)
 }
 
-rows = initial || []
+report = initial || report
 render()
 if (live) refresh()
