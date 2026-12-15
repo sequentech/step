@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+#
+# SPDX-License-Identifier: AGPL-3.0-only
+
+[package]
+name = "step-robot"
+version = "0.1.0"
+edition = "2021"
+description = "Runs STEP's Robot Framework test data with keyword libraries written in Rust."
+license = "AGPL-3.0-only"
+publish = false
+
+[[bin]]
+name = "step-robot"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1.0"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4.5", features = ["derive"] }
+indexmap = "2"
+regex = "1"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = { version = "1.0", features = ["preserve_order"] }
+csv = "1.1"
+uuid = { version = "1.5", features = ["v4"] }
+tempfile = "3"
+ureq = "2.12"
+url = "2.5"
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.8"
+hex = "0.4"
+rusqlite = { version = "0.32", features = ["bundled"] }
+roxmltree = "0.20"
+signal-hook = "0.3"

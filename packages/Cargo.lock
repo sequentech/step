@@ -3586,12 +3586,10 @@ name = "e2e"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
  "clap",
  "crc32fast",
  "csv",
  "flate2",
- "html5ever 0.35.0",
  "rand 0.9.3",
  "reqwest 0.12.24",
  "rocket",
@@ -3599,11 +3597,8 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "sha2 0.10.9",
- "tar",
  "tempfile",
  "tokio",
- "url",
  "uuid",
 ]
 
@@ -10445,6 +10440,31 @@ dependencies = [
  "windmill",
  "zeroize",
  "zip 2.4.2",
+]
+
+[[package]]
+name = "step-robot"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "clap",
+ "csv",
+ "hex",
+ "indexmap 2.14.2",
+ "rand 0.8.6",
+ "regex",
+ "roxmltree 0.20.0",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "signal-hook",
+ "tempfile",
+ "ureq",
+ "url",
+ "uuid",
 ]
 
 [[package]]
