@@ -155,10 +155,25 @@ pub fn link_executable(source: &Path, directory: &Path) -> std::io::Result<PathB
     Ok(target)
 }
 
-fn shared_copy(source: &Path) -> std::io::Result<PathBuf> {
+/// The SHA-256 of a file, computed once per path, size and modification time:
+/// hashing the 450 MB step-cli for every session took seconds in a debug build.
+fn digest(source: &Path) -> std::io::Result<String> {
     use sha2::Digest;
+    use std::collections::HashMap;
     use std::io::Read;
-    use std::os::unix::fs::PermissionsExt;
+    use std::sync::{Mutex, OnceLock};
+    type Key = (PathBuf, u64, Option<std::time::SystemTime>);
+    static DIGESTS: OnceLock<Mutex<HashMap<Key, String>>> = OnceLock::new();
+    let metadata = std::fs::metadata(source)?;
+    let key = (
+        source.to_path_buf(),
+        metadata.len(),
+        metadata.modified().ok(),
+    );
+    let digests = DIGESTS.get_or_init(Mutex::default);
+    if let Some(known) = digests.lock().ok().and_then(|map| map.get(&key).cloned()) {
+        return Ok(known);
+    }
     let mut sha = sha2::Sha256::new();
     let mut file = std::fs::File::open(source)?;
     let mut buffer = vec![0u8; 1 << 20];
@@ -169,8 +184,17 @@ fn shared_copy(source: &Path) -> std::io::Result<PathBuf> {
         }
         sha.update(&buffer[..read]);
     }
+    let value = hex::encode(sha.finalize());
+    if let Ok(mut map) = digests.lock() {
+        map.insert(key, value.clone());
+    }
+    Ok(value)
+}
+
+fn shared_copy(source: &Path) -> std::io::Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
     let root = run_root().map_err(std::io::Error::other)?;
-    let cache = root.join(SHARED).join(hex::encode(sha.finalize()));
+    let cache = root.join(SHARED).join(digest(source)?);
     let name = source
         .file_name()
         .ok_or_else(|| std::io::Error::other("no file name"))?;

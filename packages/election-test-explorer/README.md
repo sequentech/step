@@ -25,10 +25,12 @@ A failed suite teardown marks the tests below it, as Robot's own result readers 
 ## A local or Codespace run
 
 Use Node 20+ and the [Linux test stack prerequisites](../../docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-battery-run.md).
-From the repository root, start a lane (each writes `robot/<lane>/explorer/`):
+From the repository root, start a lane with the branch's battery runner (each lane
+writes `robot/<lane>/explorer/`):
 
 ```sh
-scripts/e2e/run-battery.sh --lanes core,stack --paths tally
+scripts/e2e/run-battery.sh --lanes core,stack --paths tally   # ovcs
+scripts/e2e/run.sh --lanes core,stack --paths tally           # release/10.1
 ```
 
 In a second terminal, with the output directory the runner printed:
@@ -43,15 +45,15 @@ finish, and a lane that is still running is marked **Running**. Selecting a test
 `#case=…` to the URL, so the same view can reopen it. Filter by lane, status, or
 search a test name, suite, tag or file. Stop the viewer with Ctrl+C.
 
-The five-ballot election alone: `scripts/e2e/run.sh --suite robot`, then serve
-`OUTPUT_DIR/robot`.
+The five-ballot election alone: `scripts/e2e/run.sh --suite robot` on ovcs,
+`scripts/e2e/run.sh --lanes plurality` on release/10.1, then serve `OUTPUT_DIR/robot`.
 
 ## GitHub Actions
 
 The `coverage` job of `.github/workflows/robot-election.yml` builds one Explorer for
-every shard of the run and uploads it as `election-test-explorer-battery-ovcs`; the
-run page lists every lane's totals and each failed test with the step that failed.
-To open it without handling a ZIP, from this checkout:
+every shard of the run and uploads it as `election-test-explorer-battery-<branch>`
+(`-ovcs` or `-10.1`); the run page lists every lane's totals and each failed test
+with the step that failed. To open it without handling a ZIP, from this checkout:
 
 ```sh
 node packages/election-test-explorer/index.mjs actions RUN_ID
@@ -78,11 +80,14 @@ PC-08 is a browser-lane case. After the real portal displays the verified
 two-selection instructions and the unmarked Alice, Bob and Carol ballot, PC-08
 captures only the ballot body. `step-record-pc08` turns that passing capture into a
 `run.json` the Explorer shows with the image; CI uploads it as
-`election-test-explorer-ballot-ovcs`. To reproduce on a disposable Linux stack:
+`election-test-explorer-ballot-<branch>` (`-ovcs` or `-10.1`). To reproduce on a
+disposable Linux stack, run PC-08 with the branch's battery runner, then import it:
 
 ```sh
-scripts/e2e/run-battery.sh --lanes browser --paths portal/cast-dialogs.robot --test 'PC-08*'
-"$PWD/.cache/backend-e2e/bin/step-record-pc08" \
+scripts/e2e/run-battery.sh --lanes browser --paths portal/cast-dialogs.robot --test 'PC-08*'   # ovcs
+STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml \
+  scripts/e2e/run.sh --lanes browser --paths portal/cast-dialogs.robot --test 'PC-08*'   # release/10.1
+cargo run --locked --manifest-path packages/Cargo.toml -p e2e --example step-record-pc08 -- \
   "$STEP_E2E_OUTPUT_DIR/robot/browser" "$STEP_E2E_OUTPUT_DIR/pc08" "$(git rev-parse HEAD)"
 node packages/election-test-explorer/index.mjs serve "$STEP_E2E_OUTPUT_DIR/pc08"
 ```
