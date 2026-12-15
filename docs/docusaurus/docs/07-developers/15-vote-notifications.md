@@ -319,11 +319,19 @@ cli step import-vote-notification-key \
 A key ID has up to 64 letters, digits, `-`, `_` or `.`.
 
 The private key passes through the GraphQL API once, as a variable of the
-import. Import it over TLS, and with Hasura's logging of query variables
-off. Check that the printed `public_key_sha256` is the fingerprint the
-receiver has, then add the printed entry (`kid`, `alg`, `active_from`) to
-the `keys` of the tenant's settings (see [Settings](#settings)), and delete
-the private key file:
+import, so import it over TLS. Hasura can write that request, the key
+included, to its logs: `query-log` records the variables of every request,
+and `http-log` can record the request too, also when the import is refused.
+Before importing, check `HASURA_GRAPHQL_ENABLED_LOG_TYPES` and that
+`HASURA_GRAPHQL_DEV_MODE` is off; `query-log` is not among the log types
+Hasura enables by default. After importing, search Hasura's logs for
+`PRIVATE KEY`. A key found there is exposed: leave it out of the settings
+and import a new one under another key ID.
+
+Check that the printed `public_key_sha256` is the fingerprint the receiver
+has, then add the printed entry (`kid`, `alg`, `active_from`) to the `keys`
+of the tenant's settings (see [Settings](#settings)), and delete the
+private key file:
 
 ```bash
 rm 2026-02.key.pem
