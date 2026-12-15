@@ -93,6 +93,9 @@ summary = "Source inventory and rights-schedule preparation"
 [units.scripts-coverage]
 summary = "Coverage runners and reporters"
 
+[units.election-test-explorer]
+summary = "Native election results viewer and Actions summaries"
+
 [units.scripts-e2e]
 summary = "Backend and real-stack UI journey runners"
 
@@ -281,6 +284,10 @@ units = ["scripts-sbom"]
 [[paths]]
 globs = ["scripts/coverage/**"]
 units = ["scripts-coverage"]
+
+[[paths]]
+globs = ["packages/election-test-explorer/**"]
+units = ["election-test-explorer"]
 
 [[paths]]
 globs = ["scripts/e2e/**", "scripts/e2e-up.sh"]
@@ -572,6 +579,18 @@ trigger = "changed"
 cwd = "hasura"
 command = "yarn install --frozen-lockfile --non-interactive && yarn prettify"
 workflows = ["lint_prettify.yml"]
+
+[[checks]]
+id = "node-test:election-test-explorer"
+units = ["election-test-explorer"]
+kind = "test"
+runner = "node"
+cost = "fast"
+cwd = "."
+command = "node --test packages/election-test-explorer/*.test.mjs"
+focus = ["node", "--test"]
+tests = ["packages/election-test-explorer/*.test.mjs"]
+workflows = ["robot-election.yml"]
 
 [[checks]]
 id = "node-test:hasura"

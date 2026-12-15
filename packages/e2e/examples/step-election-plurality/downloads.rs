@@ -176,9 +176,7 @@ mod tests {
             "../../../../.devcontainer/minio/public-assets/electoral_results_system.hbs"
         );
         assert!(system_template.contains(REPORT_TITLE));
-        assert!(validate_html(
-            b"<title>Electoral Results</title>Alice, Bob, Carol"
-        ).is_err());
+        assert!(validate_html(b"<title>Electoral Results</title>Alice, Bob, Carol").is_err());
         assert!(validate_html(
             b"<!DOCTYPE html><html><title>Election Results</title>Alice, Bob, Carol</html>"
         )
