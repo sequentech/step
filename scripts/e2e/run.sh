@@ -11,7 +11,7 @@ keep=false down=false images=true build=true dry_only=false nightly=false build_
 save_images='' load_images='' native_case='' replay_to=''
 lanes=core,plurality,stack,browser
 filters=() includes=() paths='' seed='' chosen=()
-usage='run.sh [--suite robot|rust-plurality|rust-revote-contract|rust-pc08-browser] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
+usage='run.sh [--suite robot|rust-plurality|rust-revote-contract|rust-revote-stack|rust-pc08-browser|rust-event-contracts|rust-import-checks|rust-mayoral|rust-ballot-service] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
        [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--replay-to imported|ceremony|open|cast|tally] [--skip-images]
        [--skip-build] [--build-only] [--save-images DIR] [--load-images DIR] [--dry-run-only] | --down'
 while (($#)); do
@@ -19,8 +19,8 @@ while (($#)); do
         --suite)
             case "${2:-}" in
                 robot) native=false; native_case='' ;;
-                rust-plurality|rust-revote-contract|rust-pc08-browser) native=true; native_case=$2 ;;
-                *) echo 'Use --suite robot, rust-plurality, rust-revote-contract or rust-pc08-browser' >&2; exit 2 ;;
+                rust-plurality|rust-revote-contract|rust-revote-stack|rust-pc08-browser|rust-event-contracts|rust-import-checks|rust-mayoral|rust-ballot-service) native=true; native_case=$2 ;;
+                *) echo 'Use --suite robot, rust-plurality, rust-revote-contract, rust-revote-stack, rust-pc08-browser, rust-event-contracts, rust-import-checks, rust-mayoral or rust-ballot-service' >&2; exit 2 ;;
             esac
             shift ;;
         --lanes) lanes=${2:?--lanes needs a list}; shift ;;
@@ -145,10 +145,12 @@ STEP_E2E_BIN_DIR=$(cd -- "$STEP_E2E_BIN_DIR" && pwd)
 STEP_E2E_OUTPUT_DIR=$(cd -- "$STEP_E2E_OUTPUT_DIR" && pwd)
 export STEP_E2E_UID=$(id -u) STEP_E2E_GID=$(id -g)
 # The seeded background suites read BACKGROUND_SEED; the seed and its replay commands are recorded.
-read -r background_seed seed_source < <(python3 scripts/e2e/background_seed.py ${seed:+--seed "$seed"} \
-    --record "$STEP_E2E_OUTPUT_DIR/background-seed.json") || exit 2
-[[ -n ${background_seed:-} ]] || exit 2
-echo "Background seed $background_seed ($seed_source); replay commands in $STEP_E2E_OUTPUT_DIR/background-seed.json"
+if ! $native; then
+    read -r background_seed seed_source < <(python3 scripts/e2e/background_seed.py ${seed:+--seed "$seed"} \
+        --record "$STEP_E2E_OUTPUT_DIR/background-seed.json") || exit 2
+    [[ -n ${background_seed:-} ]] || exit 2
+    echo "Background seed $background_seed ($seed_source); replay commands in $STEP_E2E_OUTPUT_DIR/background-seed.json"
+fi
 marker="$STEP_E2E_OUTPUT_DIR/.robot-project"
 files=(-f .devcontainer/docker-compose.yml -f .devcontainer/docker-compose-robot.yml)
 if [[ $native_case == rust-pc08-browser ]]; then
@@ -482,13 +484,23 @@ if $native; then
         echo 'Missing the Linux native plurality driver or tally checkpoint; rebuild the driver binaries.' >&2
         exit 1
     }
+    native_timeout=10m
     native_args=("${STEP_ROBOT_ELECTORATE:-1000}")
     if [[ -n $replay_to ]]; then native_args+=(--replay-to "$replay_to"); fi
+    if [[ $native_case == rust-ballot-service ]]; then native_args=(--ballot-service); native_timeout=55m; fi
+    if [[ $native_case == rust-mayoral ]]; then native_args=(--mayoral); native_timeout=30m; fi
+    if [[ $native_case == rust-import-checks ]]; then native_args=(--import-checks); fi
+    if [[ $native_case == rust-event-contracts ]]; then
+        native_args=(--event-contracts)
+        native_timeout=20m
+    fi
+    if [[ $native_case == rust-revote-stack ]]; then native_args=(--revote-stack); native_timeout=30m; fi
     if [[ $native_case == rust-revote-contract ]]; then native_args=(--revote-contract); fi
     if [[ $native_case == rust-pc08-browser ]]; then native_args=(--pc08-browser); fi
     compose run --rm --no-deps --entrypoint /usr/bin/timeout \
+        --env "STEP_E2E_SEED_FLAG=$seed" --env "STEP_ROBOT_BACKGROUND_SEED=${STEP_ROBOT_BACKGROUND_SEED:-}" \
         --env STEP_E2E_NATIVE_PLURALITY=true --env "STEP_E2E_BUILD_SHA=$(git rev-parse HEAD)" \
-        driver --kill-after=30s 10m "/opt/step-e2e/bin/$native_driver" "${native_args[@]}"
+        driver --kill-after=30s "$native_timeout" "/opt/step-e2e/bin/$native_driver" "${native_args[@]}"
     exit 0
 fi
 if selected plurality; then

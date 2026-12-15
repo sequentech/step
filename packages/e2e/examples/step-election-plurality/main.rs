@@ -2,15 +2,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Native election stories, run only inside the bootstrapped disposable Compose driver.
+mod access;
+mod authoring;
+mod ballot_service;
+mod channels;
+mod contracts;
 mod downloads;
 mod fixture;
+mod import_checks;
+mod mayoral;
 mod pc08;
+mod period;
 #[path = "../plurality_evidence/mod.rs"]
 mod plurality_evidence;
 mod portal;
 mod revote;
+mod service;
 mod setup;
 
+#[path = "../background/sampling.rs"]
+mod sampling;
+#[path = "../background/seed.rs"]
+mod seed;
 use anyhow::{bail, ensure, Context, Result};
 use plurality_evidence::{Candidate, Check, Failure, Observed};
 use reqwest::{blocking::Client, redirect::Policy};
@@ -177,6 +190,7 @@ struct Driver {
     size: usize,
     event: String,
     election: String,
+    external_id: String,
     contest: String,
     names: BTreeMap<String, String>,
 }
@@ -202,6 +216,7 @@ impl Driver {
             tag: Uuid::new_v4().simple().to_string()[..12].to_owned(),
             event: String::new(),
             election: String::new(),
+            external_id: String::new(),
             contest: String::new(),
             names: BTreeMap::new(),
         })
@@ -211,13 +226,17 @@ impl Driver {
         format!("tenant-{}-event-{}", self.tenant, self.event)
     }
 
-    fn cli(&self, command: &str, args: &[&str]) -> Result<String> {
+    fn cli_output(&self, command: &str, args: &[&str]) -> Result<std::process::Output> {
         let output = Command::new(self.scratch.path().join("step-cli"))
             .arg(command)
             .args(args)
             .env("HOME", self.scratch.path())
             .env("NO_COLOR", "1")
             .output()?;
+        Ok(output)
+    }
+    fn cli(&self, command: &str, args: &[&str]) -> Result<String> {
+        let output = self.cli_output(command, args)?;
         let stdout = String::from_utf8(output.stdout)?;
         // A few legacy commands print Error! but exit successfully. Neither
         // CLI diagnostics nor raw HTTP errors are safe Explorer artifacts.
@@ -232,7 +251,7 @@ impl Driver {
         Ok(stdout)
     }
 
-    fn step(&self, args: &[&str]) -> Result<String> {
+    fn configure(&self) -> Result<()> {
         self.cli(
             "step",
             &[
@@ -253,6 +272,10 @@ impl Driver {
                 &env::var("API_KEY_CLIENT_SECRET")?,
             ],
         )?;
+        Ok(())
+    }
+    fn step(&self, args: &[&str]) -> Result<String> {
+        self.configure()?;
         self.cli("step", args)
     }
 
@@ -321,10 +344,17 @@ impl Driver {
         let election = one(&rows["elections"])?;
         ensure!(
             election["external_id"] == doc["elections"][0]["external_id"]
-                && election["voting_channels"] == fixture::channels(),
+                && election["voting_channels"] == doc["elections"][0]["voting_channels"],
             "Imported election differs"
         );
         self.election = text(&election["id"])?.to_owned();
+        self.external_id = text(&election["external_id"])?.to_owned();
+        ensure!(
+            self.external_id
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-'),
+            "Invalid fixture election code"
+        );
         let contest = one(&rows["contests"])?;
         self.contest = text(&contest["id"])?.to_owned();
         for key in [
@@ -352,16 +382,7 @@ impl Driver {
         Ok(())
     }
 
-    fn import_census(&self) -> Result<()> {
-        let file = self.write("census.csv", fixture::census(&self.tag, self.size))?;
-        self.step(&[
-            "import-voters",
-            "--election-event-id",
-            &self.event,
-            "--file-path",
-            &file,
-            "--is-local",
-        ])?;
+    fn master_token(&self) -> Result<String> {
         let token: Value = self
             .http
             .post(format!(
@@ -377,6 +398,22 @@ impl Driver {
             .send()?
             .error_for_status()?
             .json()?;
+        Ok(text(&token["access_token"])?.to_string())
+    }
+
+    fn import_census(&self) -> Result<()> {
+        let file = self.write(
+            "census.csv",
+            fixture::census(&self.tag, self.size, &self.external_id),
+        )?;
+        self.step(&[
+            "import-voters",
+            "--election-event-id",
+            &self.event,
+            "--file-path",
+            &file,
+            "--is-local",
+        ])?;
         let count: usize = self
             .http
             .get(format!(
@@ -384,7 +421,7 @@ impl Driver {
                 self.realm(),
                 self.tag
             ))
-            .bearer_auth(text(&token["access_token"])?)
+            .bearer_auth(self.master_token()?)
             .send()?
             .error_for_status()?
             .json()?;
@@ -654,6 +691,8 @@ fn main() -> Result<()> {
             "Requires disposable Compose driver: {key}"
         );
     }
+    let background_seed = seed::Seed::read()?;
+    background_seed.record(Path::new("/out"))?;
     let mut args = env::args().skip(1);
     let first = args.next();
     let replay = replay_target(&args.collect::<Vec<_>>())?;
@@ -661,12 +700,41 @@ fn main() -> Result<()> {
         ensure!(replay.is_none(), "PC-08 runs the entire browser journey");
         return pc08::run(&Path::new(OUT).join("pc08-native-browser"));
     }
+    if first.as_deref() == Some("--ballot-service") {
+        ensure!(replay.is_none(), "Ballot service cases run to completion");
+        let ballots = ballot_service::run(Path::new(OUT));
+        let services = service::run(Path::new(OUT));
+        return ballots.and(services);
+    }
+    if first.as_deref() == Some("--mayoral") {
+        ensure!(replay.is_none(), "Mayoral contracts run to completion");
+        return mayoral::run(Path::new(OUT), &background_seed);
+    }
+    if first.as_deref() == Some("--import-checks") {
+        ensure!(replay.is_none(), "Import checks run to completion");
+        let imported = import_checks::run(Path::new(OUT));
+        let period = period::run(Path::new(OUT));
+        return imported.and(period);
+    }
+    if first.as_deref() == Some("--event-contracts") {
+        ensure!(replay.is_none(), "Event contracts run to completion");
+        return contracts::run(Path::new(OUT));
+    }
     if first.as_deref() == Some("--revote-contract") {
+        ensure!(
+            replay.is_none(),
+            "Combined revote contract runs to completion"
+        );
+        return revote::baseline(Path::new(OUT));
+    }
+    if first.as_deref() == Some("--revote-stack") {
         ensure!(
             replay.is_none(),
             "Replay is only supported for the council story"
         );
-        return revote::run(Path::new(OUT));
+        let revotes = revote::run(Path::new(OUT));
+        let access = access::run(Path::new(OUT));
+        return revotes.and(access);
     }
     let size = first.as_deref().unwrap_or("5").parse()?;
     ensure!(

@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Exact run coverage for the migrated native cases, not the full Robot ledger.
+#[path = "background/seed.rs"]
+mod seed;
 use anyhow::{bail, ensure, Context, Result};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
@@ -14,7 +16,16 @@ use std::{
 
 const PLAN: &str = include_str!("../../../scripts/e2e/native-cases.tsv");
 
-#[derive(Deserialize)]
+const STACK: &str = include_str!("../../../scripts/e2e/native-stack-cases.tsv");
+const LANES: [&str; 5] = [
+    "event-contracts",
+    "revote",
+    "import-checks",
+    "mayoral",
+    "ballot-service",
+];
+
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Run {
     schema_version: u8,
@@ -24,7 +35,7 @@ struct Run {
     steps: Vec<Step>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Step {
     status: String,
 }
@@ -40,7 +51,15 @@ fn plan(text: &str) -> Result<BTreeMap<&str, &str>> {
             !id.is_empty()
                 && matches!(
                     lane,
-                    "plurality" | "revote" | "ballot-screen" | "contest-marks" | "area-count"
+                    "plurality"
+                        | "revote"
+                        | "ballot-screen"
+                        | "contest-marks"
+                        | "area-count"
+                        | "event-contracts"
+                        | "import-checks"
+                        | "mayoral"
+                        | "ballot-service"
                 ),
             "Invalid case or lane"
         );
@@ -116,34 +135,104 @@ fn verify(expected: &BTreeMap<&str, &str>, records: &[(String, Run)], sha: &str)
     Ok(())
 }
 
+// Only the fields consumed by verify() survive serialization. Never copy
+// raw driver output, diagnostics, or arbitrary paths to the aggregate job.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Evidence {
+    seed: String,
+    runs: Vec<Run>,
+}
+
+fn gather(dir: &Path, seed: &str, attempt: u32) -> Result<Vec<(String, Run)>> {
+    let mut records = vec![];
+    ensure!(
+        fs::read_dir(dir)?.count() == LANES.len(),
+        "Expected one artifact per stack lane"
+    );
+    for lane in LANES {
+        let path = dir
+            .join(format!("native-stack-10-1-{lane}-{attempt}"))
+            .join("coverage.json");
+        let info = fs::symlink_metadata(&path)?;
+        ensure!(
+            info.is_file() && info.len() < 1024 * 1024,
+            "Invalid stack evidence file"
+        );
+        let data = fs::read(path)?;
+        let evidence: Evidence = serde_json::from_slice(&data).context("Invalid stack evidence")?;
+        ensure!(evidence.seed == seed, "Mismatched stack seed for {lane}");
+        records.extend(evidence.runs.into_iter().map(|run| (lane.to_owned(), run)));
+    }
+    Ok(records)
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let [dir, sha] = args.as_slice() else {
-        bail!("Usage: step-native-coverage RUN_DIR BUILD_SHA");
+    let [dir, sha, mode @ ..] = args.as_slice() else {
+        bail!("Usage: step-native-coverage RUN_DIR BUILD_SHA [--stack ATTEMPT | --stack-lane LANE REPORT_DIR]");
+    };
+    let (ledger, lane_output) = match mode {
+        [] => (PLAN, None),
+        [flag, _] if flag == "--stack" => (STACK, None),
+        [flag, lane, output] if flag == "--stack-lane" => {
+            let lane = lane.to_str().context("Invalid lane")?;
+            ensure!(LANES.contains(&lane), "Unknown stack lane");
+            (STACK, Some((lane, Path::new(output))))
+        }
+        _ => bail!("Invalid coverage profile"),
     };
     let sha = sha.to_str().context("Invalid build SHA")?;
     ensure!(
         sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()),
         "Invalid build SHA"
     );
-    let expected = plan(PLAN)?;
+    let seed = seed::Seed::read()?;
+    println!("Background seed {} ({})", seed.digits, seed.source);
+    let seeded = ledger
+        .replace(
+            "ballot-background-seed-1-",
+            &format!("ballot-background-seed-{}-", seed.digits),
+        )
+        .replace(
+            "mayoral-count-seed1\t",
+            &format!("mayoral-count-seed{}\t", seed.digits),
+        );
+    let mut expected = plan(&seeded)?;
+    if let Some((lane, _)) = lane_output {
+        expected.retain(|_, planned| *planned == lane);
+        ensure!(!expected.is_empty(), "Empty stack lane");
+    }
     let dir = Path::new(dir);
     ensure!(
         fs::symlink_metadata(dir)?.is_dir(),
         "Expected a regular results directory"
     );
     let mut records = vec![];
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let lane = entry.file_name();
-        let lane = lane.to_str().context("Invalid result lane")?;
-        ensure!(
-            entry.file_type()?.is_dir() && expected.values().any(|known| *known == lane),
-            "Unplanned result lane"
-        );
-        collect(&entry.path(), lane, 0, &mut records)?;
+    if let [_, attempt] = mode {
+        let attempt: u32 = attempt.to_str().context("Invalid attempt")?.parse()?;
+        ensure!(attempt > 0, "Invalid run attempt");
+        records = gather(dir, &seed.digits, attempt)?;
+    } else {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let lane = entry.file_name();
+            let lane = lane.to_str().context("Invalid result lane")?;
+            ensure!(
+                entry.file_type()?.is_dir() && expected.values().any(|known| *known == lane),
+                "Unplanned result lane"
+            );
+            collect(&entry.path(), lane, 0, &mut records)?;
+        }
     }
     verify(&expected, &records, sha)?;
+    if let Some((_, output)) = lane_output {
+        let evidence = Evidence {
+            seed: seed.digits,
+            runs: records.into_iter().map(|(_, run)| run).collect(),
+        };
+        serde_json::to_writer(File::create_new(output.join("coverage.json"))?, &evidence)?;
+    }
     println!(
         "Passed all {} planned native scenarios on the expected build",
         expected.len()
@@ -169,7 +258,15 @@ mod tests {
 
     #[test]
     fn known_plan_and_real_execution() {
-        assert_eq!(plan(PLAN).unwrap().len(), 462);
+        let baseline = plan(PLAN).unwrap();
+        let stack = plan(STACK).unwrap();
+        assert_eq!(baseline.len(), 462);
+        assert_eq!(baseline["revote-limit-configuration"], "revote");
+        assert_eq!(stack.len(), 426);
+        assert!(stack.keys().all(|id| !baseline.contains_key(id)));
+        for (lane, n) in LANES.iter().zip([240, 13, 70, 53, 50]) {
+            assert_eq!(stack.values().filter(|v| *v == lane).count(), n);
+        }
         let p = plan("a\tplurality\n").unwrap();
         assert!(verify(
             &p,
@@ -193,6 +290,29 @@ mod tests {
             "different"
         )
         .is_err());
+    }
+
+    #[test]
+    fn stack_rejects_a_missing_shard_or_mismatched_seed() {
+        let dir = tempfile::tempdir().unwrap();
+        for lane in LANES {
+            assert!(gather(dir.path(), "42", 2).is_err());
+            let out = dir.path().join(format!("native-stack-10-1-{lane}-2"));
+            fs::create_dir(&out).unwrap();
+            serde_json::to_writer(
+                File::create(out.join("coverage.json")).unwrap(),
+                &Evidence {
+                    seed: "42".to_owned(),
+                    runs: vec![result("passed", "passed")],
+                },
+            )
+            .unwrap();
+        }
+        assert!(gather(dir.path(), "1", 2).is_err());
+        assert!(gather(dir.path(), "42", 1).is_err());
+        let rows = gather(dir.path(), "42", 2).unwrap();
+        assert_eq!(rows.len(), LANES.len());
+        assert!(verify(&plan(STACK).unwrap(), &rows, "expected").is_err());
     }
 
     #[test]

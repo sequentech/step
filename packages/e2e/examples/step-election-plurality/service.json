@@ -1,0 +1,22 @@
+[
+  {"id": "service-packed-on", "title": "Packed contests with decline enabled: the tally counts Alice 1 and one blank vote, and leaves the declined ballot out", "suite": "ballot/ballot-stack"},
+  {"id": "service-packed-off", "title": "Packed contests with decline disabled: the tally counts Alice 1 and one blank vote", "suite": "ballot/ballot-stack"},
+  {"id": "service-single-on", "title": "Per-contest encryption with decline enabled: the tally counts Alice 1 and one blank vote", "suite": "ballot/ballot-stack"},
+  {"id": "service-single-off", "title": "Per-contest encryption with decline disabled: the tally counts Alice 1 and one blank vote", "suite": "ballot/ballot-stack"},
+  {"id": "service-early-yes", "title": "An online ballot in an area allowing early voting is accepted as an early vote", "suite": "access/early-voting"},
+  {"id": "service-early-no", "title": "An online ballot in an area without early voting is refused while online voting has not started", "suite": "access/early-voting"},
+  {"id": "service-css-on", "title": "The published results carry the election's own style sheet", "suite": "election/election_stack"},
+  {"id": "service-css-off", "title": "The published results carry no style sheet for an election without one", "suite": "election/election_stack"},
+  {"id": "service-slate-change", "title": "Publishing again is refused when a slate changed after voting started", "suite": "election/election_stack"},
+  {"id": "service-acclaim-change", "title": "Publishing again is refused when a contest becomes acclaimed after voting started", "suite": "election/election_stack"},
+  {"id": "service-description-change", "title": "Publishing again is accepted when the acclamation value is unchanged after voting started", "suite": "election/election_stack"},
+  {"id": "service-locked", "title": "A locked-down event cannot publish its ballot", "suite": "event/event-policies-in-service"},
+  {"id": "service-unlocked", "title": "An event that is not locked down publishes its ballot", "suite": "event/event-policies-in-service"},
+  {"id": "service-logs-show", "title": "The service gives a voter the cast vote log when the policy shows its tab", "suite": "event/event-policies-in-service"},
+  {"id": "service-logs-hide", "title": "The service refuses a voter the cast vote log when the policy hides its tab", "suite": "event/event-policies-in-service"},
+  {"id": "service-forced", "title": "Forcing the default language sets the voter realm's default and forced language", "suite": "event/event-policies-in-service"},
+  {"id": "service-detected", "title": "Detecting the browser language leaves the voter realm without a forced language", "suite": "event/event-policies-in-service"},
+  {"id": "service-archived", "title": "An archived event takes no ballots and keeps its voting status", "suite": "event/event-policies-in-service"},
+  {"id": "service-active", "title": "An event that is not archived takes a ballot and closes on request", "suite": "event/event-policies-in-service"},
+  {"id": "service-label", "title": "An administrator without the event's permission label cannot import it", "suite": "event/event-policies-in-service"}
+]
