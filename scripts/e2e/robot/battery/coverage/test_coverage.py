@@ -156,7 +156,18 @@ class DenominatorTests(GateCase):
         self.assertFalse(rows["policy"]["binding_changed"])
         self.assertFalse(rows["signing"]["binding_changed"])
 
+    def test_the_real_index_holds_the_checkouts_denominator(self):
+        # The index is each product branch's own document; it lists this branch's rows.
+        checkout = coverage.products.FILE.read_text().strip()
+        branch = coverage.BRANCHES[checkout]
+        rows = coverage.index_rows(coverage.ROOT_INDEX, branch=branch)
+        domains = [r for r in rows if r["discrete"]]
+        self.assertEqual((len(rows), len({r["scope"] for r in rows}), len(domains),
+                          sum(len(r["discrete"]) for r in domains)), coverage.EXPECTED_BY_PRODUCT[checkout])  # fmt: skip
+
     def test_the_real_index_holds_the_ovcs_denominator(self):
+        if coverage.products.FILE.read_text().strip() != "ovcs":
+            self.skipTest("the OVCS rows of this checkout's index are another branch's")
         with mock.patch.object(coverage, "INDEX", coverage.ROOT_INDEX):
             rows = coverage.index_rows(coverage.ROOT_INDEX)
         domains = [r for r in rows if r["discrete"]]

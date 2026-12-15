@@ -4,8 +4,8 @@
 
 The battery's stories and libraries are the same files on both product branches of
 sequentech/step. The one line of scripts/e2e/product names the branch's product; the
-STEP_E2E_PRODUCT environment variable overrides it (run-battery.sh exports it into the
-driver). A case only one product supports carries the tag `product:<name>`, and every lane
+STEP_E2E_PRODUCT environment variable overrides it (the battery runner, run-battery.sh on
+OVCS and run.sh on release 10.1, exports it into the driver). A case only one product supports carries the tag `product:<name>`, and every lane
 runs with `--exclude product:<the other name>`. Libraries branch on product() only where
 the products really differ.
 """

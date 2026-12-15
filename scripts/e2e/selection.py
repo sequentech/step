@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Fail a run whose selection chose no case in any lane.
 
-run-battery.sh calls this after its lanes, and after the lanes' dry runs in --dry-run-only. Robot runs
+The battery runner (run-battery.sh on OVCS, run.sh on release 10.1) calls this after its lanes, and
+run-battery.sh also after the lanes' dry runs in --dry-run-only. Robot runs
 every lane with --runemptysuite, so a mistyped name, tag or path would otherwise end in success with
 nothing run. The count comes from each lane's output.xml statistics; a lane with no case is fine as
 long as another lane ran one. Without --require only a run filtered by --test or --include is
@@ -20,7 +21,7 @@ paths) with --paths; the whole-battery core shard narrows its paths to the famil
 plurality shard ignores paths and runs when its lane is asked for or nothing is filtered. Unknown
 lanes or families exit 2, a selection of no shard exits 1 and writes nothing. Every shard leaves out
 the cases only the other product line supports (tag product:<other>, see
-scripts/e2e/robot/battery/common/product.py), as run-battery.sh does.
+scripts/e2e/robot/battery/common/product.py), as the battery runner does.
 """
 
 import argparse
@@ -130,7 +131,7 @@ def issuer_exclusion(issuer):
 
 
 def lane_includes(lane, includes, browser_set):
-    """Robot --include patterns of a lane, as run-battery.sh builds them."""
+    """Robot --include patterns of a lane, as the battery runner builds them."""
     if lane == "plurality":
         return list(includes)
     tag = {"core": "lane-core", "stack": "lane-stack"}.get(lane)

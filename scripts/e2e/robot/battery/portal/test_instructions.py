@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 from scripts.e2e.journeys import fixtures
+from scripts.e2e.robot.battery.common import product
 from scripts.e2e.robot.battery.portal import instructions
 
 
@@ -21,6 +22,8 @@ def contest(max_votes, description="Vote for no more than 1", english=None, fren
     }
 
 
+# The OVCS wording comes from the voting portal's translations, which only an OVCS checkout has.
+@unittest.skipUnless(product.FILE.read_text().strip() == "ovcs", "needs the OVCS voting portal translations")
 @mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "ovcs"})
 class Instructions(unittest.TestCase):
     def test_the_inherited_instruction_follows_two_selections(self):
