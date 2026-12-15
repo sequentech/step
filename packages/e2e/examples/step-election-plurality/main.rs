@@ -168,6 +168,45 @@ fn last_id(output: &str) -> Result<String> {
         .context("Missing Step ID")
 }
 
+// The fixture has one contest, one election and one area (checked in setup).
+// Look up the expected box independently of turnout: empty boxes seal too.
+fn council_sealed(data: &Value, election: &str) -> Result<bool> {
+    let invalid = || Failure::new(Check::WaitSeal, Observed::InvalidResponse);
+    let areas = expect_rows(data.get("areas"), 1, Check::WaitSeal)?;
+    let area = areas[0]["id"].as_str().ok_or_else(invalid)?;
+    let seals = data["seals"].as_array().ok_or_else(invalid)?;
+    if seals.is_empty() {
+        return Ok(false);
+    }
+    let [seal] = seals.as_slice() else {
+        return Err(invalid().into());
+    };
+    if seal["election_id"] != election || seal["area_id"] != area {
+        return Err(invalid().into());
+    }
+    match seal["status"].as_str() {
+        Some("published") => Ok(true),
+        Some("pending" | "sealed") => Ok(false),
+        Some("failed") => Err(Failure::new(Check::WaitSeal, Observed::SealFailed).into()),
+        _ => Err(invalid().into()),
+    }
+}
+
+fn tally_id(output: &str) -> Result<String> {
+    let id = output
+        .lines()
+        .find_map(|line| {
+            line.trim()
+                .strip_prefix("Success! Successfully started Tally ceremony. ID:")
+        })
+        .ok_or_else(|| Failure::new(Check::StartTally, Observed::MissingSessionId))?
+        .trim();
+    if id.len() != 36 || Uuid::parse_str(id).is_err() {
+        return Err(Failure::new(Check::StartTally, Observed::InvalidSessionId).into());
+    }
+    Ok(id.to_owned())
+}
+
 struct Driver {
     http: Client,
     scratch: TempDir,
@@ -216,17 +255,21 @@ impl Driver {
             .args(args)
             .env("HOME", self.scratch.path())
             .env("NO_COLOR", "1")
-            .output()?;
-        let stdout = String::from_utf8(output.stdout)?;
+            .output()
+            .map_err(|_| Failure::new(Check::Stage, Observed::CliFailed))?;
+        if !output.status.success() {
+            return Err(Failure::new(Check::Stage, Observed::CliFailed).into());
+        }
+        let stdout = String::from_utf8(output.stdout)
+            .map_err(|_| Failure::new(Check::Stage, Observed::InvalidResponse))?;
         // A few legacy commands print Error! but exit successfully. Neither
         // CLI diagnostics nor raw HTTP errors are safe Explorer artifacts.
         ensure!(
-            output.status.success()
-                && !stdout
-                    .lines()
-                    .chain(String::from_utf8_lossy(&output.stderr).lines())
-                    .any(|line| line.trim_start().starts_with("Error!")),
-            "Step CLI command failed"
+            !stdout
+                .lines()
+                .chain(String::from_utf8_lossy(&output.stderr).lines())
+                .any(|line| line.trim_start().starts_with("Error!")),
+            Failure::new(Check::Stage, Observed::CliRefused)
         );
         Ok(stdout)
     }
@@ -398,12 +441,16 @@ impl Driver {
         let start = Instant::now();
         loop {
             let data = self.query(None, &query, json!({"id":id}))?;
-            match text(&one(&data["rows"])?["execution_status"])? {
+            let rows = expect_rows(data.get("rows"), 1, Check::Stage)?;
+            match rows[0]["execution_status"]
+                .as_str()
+                .ok_or_else(|| Failure::new(Check::Stage, Observed::InvalidResponse))?
+            {
                 "SUCCESS" => return Ok(()),
                 "FAILED" => return Err(Failure::new(Check::Stage, Observed::Failed).into()),
                 "CANCELLED" => return Err(Failure::new(Check::Stage, Observed::Cancelled).into()),
                 _ if start.elapsed() >= Duration::from_secs(seconds) => {
-                    return Err(Failure::new(Check::Stage, Observed::Timeout).into())
+                    return Err(Failure::new(Check::Stage, Observed::SessionPending).into())
                 }
                 _ => (),
             }
@@ -480,20 +527,45 @@ impl Driver {
         Ok(())
     }
 
+    fn wait_for_council_seal(&self) -> Result<()> {
+        // Closing voting queues sealing asynchronously. Do not submit a tally
+        // until the board acknowledgement is persisted (same bound as BatteryElection).
+        let start = Instant::now();
+        loop {
+            let data = self.query(
+                None,
+                "query ($event: uuid!) {
+                areas: sequent_backend_area(where:{election_event_id:{_eq:$event}}){id}
+                seals: sequent_backend_ballot_box_seal(where:{election_event_id:{_eq:$event}}){
+                    election_id area_id status
+                }
+            }",
+                json!({"event": self.event}),
+            )?;
+            if council_sealed(&data, &self.election)? {
+                return Ok(());
+            }
+            if start.elapsed() >= Duration::from_secs(600) {
+                return Err(Failure::new(Check::WaitSeal, Observed::SealPending).into());
+            }
+            thread::sleep(Duration::from_secs(3));
+        }
+    }
+
     fn tally(&self) -> Result<(String, Value)> {
         phase(self.voting("CLOSED"), Check::Close)?;
-        let id = phase(
-            (|| {
-                last_id(&self.step(&[
-                    "start-tally",
-                    "--election-event-id",
-                    &self.event,
-                    "--tally-type",
-                    "ELECTORAL_RESULTS",
-                ])?)
-            })(),
+        phase(self.wait_for_council_seal(), Check::WaitSeal)?;
+        let output = phase(
+            self.step(&[
+                "start-tally",
+                "--election-event-id",
+                &self.event,
+                "--tally-type",
+                "ELECTORAL_RESULTS",
+            ]),
             Check::StartTally,
         )?;
+        let id = tally_id(&output)?;
         phase(
             self.completed("sequent_backend_tally_session", &id, 900),
             Check::WaitTally,
@@ -701,6 +773,40 @@ mod tests {
         }
         assert!(replay_target(&["--replay-to".into(), "passed".into()]).is_err());
         assert!(replay_target(&["--replay-to".into()]).is_err());
+    }
+
+    #[test]
+    fn wait_for_the_exact_council_box_even_when_empty() {
+        let mut data = json!({"areas":[{"id":"a"}],"seals":[]});
+        assert!(!council_sealed(&data, "e").unwrap());
+        for status in ["pending", "sealed", "published", "failed"] {
+            data["seals"] = json!([{"election_id":"e","area_id":"a","status":status}]);
+            let state = council_sealed(&data, "e");
+            if status == "failed" {
+                assert!(state.is_err());
+            } else {
+                assert_eq!(state.unwrap(), status == "published");
+            }
+        }
+        data["seals"][0]["status"] = json!("published");
+        assert!(council_sealed(&data, "other").is_err());
+        data["seals"][0]["area_id"] = json!("other");
+        assert!(council_sealed(&data, "e").is_err());
+    }
+
+    #[test]
+    fn tally_requires_a_success_line_and_valid_session_id() {
+        let prefix = "Success! Successfully started Tally ceremony. ID:";
+        let id = Uuid::new_v4().to_string();
+        assert_eq!(tally_id(&format!("{prefix} {id}\n")).unwrap(), id);
+        for (line, expected) in [
+            (format!("event {id}"), "missing"),
+            (format!("{prefix} nope"), "invalid"),
+        ] {
+            let error = tally_id(&line).unwrap_err().to_string();
+            assert!(error.contains(expected));
+            assert!(!error.contains(&id));
+        }
     }
 
     #[test]

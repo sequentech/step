@@ -35,6 +35,7 @@ pub enum Check {
     StoredElection,
     StoredStatus,
     Close,
+    WaitSeal,
     StartTally,
     WaitTally,
     ReadResults,
@@ -117,6 +118,13 @@ pub enum Observed {
     ReportMissingCandidates,
     ReportWriteFailed,
     ReportScratchCleanupFailed,
+    SealFailed,
+    SealPending,
+    CliFailed,
+    CliRefused,
+    MissingSessionId,
+    InvalidSessionId,
+    SessionPending,
     Unavailable,
 }
 
@@ -176,6 +184,13 @@ impl fmt::Display for Observed {
                 "could not stage the report in the Explorer output directory"
             }
             Self::ReportScratchCleanupFailed => "report staged but private scratch cleanup failed",
+            Self::SealFailed => "ballot box seal failed",
+            Self::SealPending => "seal not published before deadline",
+            Self::CliFailed => "Step CLI process failed",
+            Self::CliRefused => "Step CLI reported an error",
+            Self::MissingSessionId => "tally session ID missing",
+            Self::InvalidSessionId => "invalid tally session ID",
+            Self::SessionPending => "session still pending at deadline",
             Self::Unavailable => "step did not finish",
         };
         f.write_str(label)
@@ -262,6 +277,7 @@ impl Check {
             Self::StoredElection => ("recorded vote election", "the election used for the cast"),
             Self::StoredStatus => ("recorded vote status", "valid"),
             Self::Close => ("close online voting", "event and election report CLOSED"),
+            Self::WaitSeal => ("wait for Council ballot box", "one published seal for the election and district"),
             Self::StartTally => ("start electoral tally", "a tally session is created"),
             Self::WaitTally => ("wait for electoral tally", "backend reports SUCCESS"),
             Self::ReadResults => (
