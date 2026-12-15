@@ -266,6 +266,74 @@ jobs:
       tag: ${{ needs.release.outputs.VERSION }}
       push: true
 
+  publish-dev-v9-images:
+    # Dev registry errors must not prevent PRs for existing deployment targets.
+    needs: [release, build-and-push-root-account]
+    if: ${{ needs.build-and-push-root-account.result == 'success' && startsWith(needs.release.outputs.VERSION, 'v9.0.') }}
+    continue-on-error: true
+    timeout-minutes: 20
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      ready: ${{ steps.copy.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install skopeo
+        run: sudo apt-get update && sudo apt-get install -y skopeo
+
+      - name: Configure root ECR credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: eu-west-1
+
+      - name: Log in to root ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Authenticate to Google Cloud
+        id: gcp-auth
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.GCP_IMAGE_PUSH_SERVICE_ACCOUNT }}
+          token_format: access_token
+          create_credentials_file: false
+
+      - name: Log in to dev Artifact Registry
+        uses: docker/login-action@v3
+        with:
+          registry: europe-west4-docker.pkg.dev
+          username: oauth2accesstoken
+          password: ${{ steps.gcp-auth.outputs.access_token }}
+
+      - name: Mirror all release images and mark dev ready
+        id: copy
+        env:
+          TAG: ${{ needs.release.outputs.VERSION }}
+          ECR: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" == v9.0.* ]]
+          services="$(ruby -ryaml -e 'puts YAML.load_file(ARGV[0]).fetch("jobs").fetch("build-and-push").fetch("strategy").fetch("matrix").fetch("include").map { |image| image.fetch("service") }' .github/workflows/reusable_build_push_root.yml)"
+          [[ -n "$services" ]]
+          while IFS= read -r service; do
+            source="docker://$ECR/$service"
+            digest="$(skopeo inspect --format '{{.Digest}}' "$source:$TAG")"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+            skopeo copy --all --preserve-digests --retry-times 3 "$source@$digest" \
+              "docker://europe-west4-docker.pkg.dev/sequentech-dev/sequent/$service:$TAG"
+          done <<< "$services"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Report skipped dev v9 deployment
+        if: ${{ failure() }}
+        run: echo "::warning::dev-euw4 v9 images were not verified; lts-test2 will not receive a deployment PR."
+
   trigger-beyond-release:
     needs: [release]
     if: ${{ always() && needs.release.result == 'success' }}
@@ -282,7 +350,7 @@ jobs:
         wait-for-completion: true
 
   trigger-deployer:
-    needs: [release, create-release-branch, trigger-beyond-release, build-and-push, build-and-push-root-account]
+    needs: [release, create-release-branch, trigger-beyond-release, build-and-push, build-and-push-root-account, publish-dev-v9-images]
     if: >-
       ${{ always() && needs.release.result == 'success' &&
           needs.create-release-branch.result == 'success' &&
@@ -300,7 +368,11 @@ jobs:
         ref: main # always use main for now #${{ needs.create-release-branch.outputs.DEPLOYER_BRANCH }} 
         workflow: Deployer Workflow
         token: ${{ secrets.PAT }}
-        inputs: '{"version":"${{ needs.release.outputs.VERSION }}", "hash":"${{ needs.release.outputs.HASH }}", "infra_only":"${{ github.event.inputs.infra_only }}" }'
+        inputs: >-
+          {"version":"${{ needs.release.outputs.VERSION }}",
+          "hash":"${{ needs.release.outputs.HASH }}",
+          "infra_only":"${{ github.event.inputs.infra_only }}",
+          "dev_euw4_images_ready":${{ needs.publish-dev-v9-images.outputs.ready || 'false' }}}
 
   cleanup:
     if: failure()
