@@ -127,6 +127,27 @@ def _author_slates(document, text):
 RESULTS_DATABASE_TABLES = ("election_event", "election", "contest", "candidate", "area", "area_contest")
 
 
+DOCUMENT_DOWNLOAD_ROLE = "document-download"
+
+
+def download_event_document(election, document):
+    """The bytes of a document of the case's event, fetched as the admin portal does: fetchDocument
+    with the event (harvest routes/fetch_document.rs). Release 10.1 keys an event's document by its
+    event (sequent-core services/s3.rs get_document_key), and `step download-document` asks without
+    one, so it only reaches documents not tied to an event."""
+    token = election.bootstrap.admin_token(election.client.Keycloak())
+    url = election.client.Hasura(token=token, role=DOCUMENT_DOWNLOAD_ROLE).query(
+        """query ($event: String, $document: String!) {
+          fetchDocument(election_event_id: $event, document_id: $document) { url }
+        }""",
+        {"event": election.event, "document": document},
+    )["fetchDocument"]["url"]
+    response = election.client.http_get(url)
+    if response.status != 200:
+        raise AssertionError(f"Downloading document {document} answered HTTP {response.status}")
+    return response.body
+
+
 def tally_results_database_rows(election, table):
     """Rows of `table` in the newest tally results database of the event, as dicts.
 
@@ -149,7 +170,7 @@ def tally_results_database_rows(election, table):
     if document is None:
         raise AssertionError("No tally execution of the event has a tally results database")
     path = Path(election.cli.directory) / f"results-{document}.db"
-    election.step("download-document", "--document-id", document, "--output", str(path))
+    path.write_bytes(download_event_document(election, document))
     with sqlite3.connect(path) as database:
         database.row_factory = sqlite3.Row
         return [dict(row) for row in database.execute(f"SELECT * FROM {table}")]
