@@ -27,6 +27,7 @@ use celery::error::TaskError;
 use deadpool_postgres::Transaction;
 use sequent_core::services::translations::Name;
 use sequent_core::types::hasura::core::{ElectionEvent, TasksExecution};
+use sequent_core::types::secret::SecretString;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::{event, info, instrument, Level};
@@ -36,7 +37,7 @@ use tracing::{event, info, instrument, Level};
 pub struct ImportElectionEventBody {
     pub tenant_id: String,
     pub document_id: String,
-    pub password: Option<String>,
+    pub password: Option<SecretString>,
     pub check_only: Option<bool>,
     pub sha256: Option<String>,
     #[serde(default)]
