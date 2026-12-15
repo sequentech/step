@@ -160,6 +160,17 @@ fn participation_total(result: &ContestResult) -> Result<u64> {
         .ok_or_else(|| Error::UnexpectedError("Participation total overflow".to_string()))
 }
 
+/// Adds ballot counts without wrapping; a total beyond u64 fails the tally.
+pub(crate) fn checked_count_sum(
+    counts: impl IntoIterator<Item = u64>,
+    counter: &str,
+) -> Result<u64> {
+    counts
+        .into_iter()
+        .try_fold(0u64, u64::checked_add)
+        .ok_or_else(|| Error::UnexpectedError(format!("Tally count overflow for {counter}")))
+}
+
 fn merge_votes_by_channel(aggregate: &mut VotesByChannel, counts: &VotesByChannel) -> Result<()> {
     for (channel, count) in counts {
         let current = aggregate.entry(channel.clone()).or_default();
@@ -393,18 +404,18 @@ impl Pipe for DoTally {
                                     .join(OUTPUT_CONTEST_RESULT_AREA_CHILDREN_AGGREGATE_FOLDER);
                                 fs::create_dir_all(&base_aggregate_path)?;
 
-                                let census_size: u64 = children_areas
-                                    .iter()
-                                    .filter_map(|child_area| {
+                                let census_size: u64 = checked_count_sum(
+                                    children_areas.iter().filter_map(|child_area| {
                                         census_map.get(&child_area.id).copied()
-                                    })
-                                    .sum();
-                                let auditable_votes_size: u64 = children_areas
-                                    .iter()
-                                    .filter_map(|child_area| {
+                                    }),
+                                    "census",
+                                )?;
+                                let auditable_votes_size: u64 = checked_count_sum(
+                                    children_areas.iter().filter_map(|child_area| {
                                         auditable_votes_map.get(&child_area.id).copied()
-                                    })
-                                    .sum();
+                                    }),
+                                    "auditable votes",
+                                )?;
 
                                 let children_area_paths: Vec<(PathBuf, Weight)> = children_areas
                                     .iter()
@@ -637,8 +648,11 @@ impl Pipe for DoTally {
                     ) in collected_area_outputs
                     {
                         contest_ballot_files.push(ballot_file);
-                        sum_census += census;
-                        sum_auditable_votes += auditable_votes_val;
+                        sum_census = checked_count_sum([sum_census, census], "census")?;
+                        sum_auditable_votes = checked_count_sum(
+                            [sum_auditable_votes, auditable_votes_val],
+                            "auditable votes",
+                        )?;
                         tally_sheet_results_for_contest.extend(sheet_results);
                         area_tally_results_for_contest.push(area_tally_results);
                     }
@@ -725,12 +739,23 @@ impl ExplicitImplicitCount {
         ExplicitImplicitCount { explicit, implicit }
     }
 
-    pub fn aggregate(&self, other: &ExplicitImplicitCount) -> ExplicitImplicitCount {
-        let mut sum = *self;
-
-        sum.explicit += other.explicit;
-        sum.implicit += other.implicit;
-        sum
+    /// Adds `other` to these counts.
+    ///
+    /// # Errors
+    /// Fails when the explicit or implicit sum does not fit in u64, or when
+    /// both fit but their combined total, which [`Self::total`] adds up, does
+    /// not.
+    pub fn aggregate(&self, other: &ExplicitImplicitCount) -> Result<ExplicitImplicitCount> {
+        let aggregate = ExplicitImplicitCount {
+            explicit: checked_count_sum([self.explicit, other.explicit], "explicit")?,
+            implicit: checked_count_sum([self.implicit, other.implicit], "implicit")?,
+        };
+        // `total()` adds the two fields: reject an aggregate it could not represent.
+        checked_count_sum(
+            [aggregate.explicit, aggregate.implicit],
+            "explicit + implicit",
+        )?;
+        Ok(aggregate)
     }
 
     pub fn total(&self) -> u64 {
@@ -748,9 +773,13 @@ impl InvalidVotes {
         InvalidVotes(ExplicitImplicitCount::new(explicit, implicit))
     }
 
+    /// Adds `other` to these counts.
+    ///
+    /// # Errors
+    /// Fails as [`ExplicitImplicitCount::aggregate`] does.
     #[instrument]
-    pub fn aggregate(&self, other: &InvalidVotes) -> InvalidVotes {
-        InvalidVotes(self.0.aggregate(&other.0))
+    pub fn aggregate(&self, other: &InvalidVotes) -> Result<InvalidVotes> {
+        Ok(InvalidVotes(self.0.aggregate(&other.0)?))
     }
 }
 
@@ -777,9 +806,13 @@ impl BlankVotes {
         BlankVotes(ExplicitImplicitCount::new(explicit, implicit))
     }
 
+    /// Adds `other` to these counts.
+    ///
+    /// # Errors
+    /// Fails as [`ExplicitImplicitCount::aggregate`] does.
     #[instrument]
-    pub fn aggregate(&self, other: &BlankVotes) -> BlankVotes {
-        BlankVotes(self.0.aggregate(&other.0))
+    pub fn aggregate(&self, other: &BlankVotes) -> Result<BlankVotes> {
+        Ok(BlankVotes(self.0.aggregate(&other.0)?))
     }
 }
 
@@ -821,21 +854,39 @@ pub struct ExtendedMetricsContest {
 }
 
 impl ExtendedMetricsContest {
+    /// Adds `other` to these metrics.
+    ///
+    /// # Errors
+    /// Fails when any summed metric, including the per-channel vote counts,
+    /// does not fit in u64.
     #[instrument(skip_all)]
-    pub fn aggregate(&self, other: &ExtendedMetricsContest) -> ExtendedMetricsContest {
+    pub fn aggregate(&self, other: &ExtendedMetricsContest) -> Result<ExtendedMetricsContest> {
         let mut result = self.clone();
-        result.over_votes += other.over_votes;
-        result.under_votes += other.under_votes;
-        result.votes_actually += other.votes_actually;
-        result.expected_votes += other.expected_votes;
-        result.total_ballots += other.total_ballots;
-        result.total_weight += other.total_weight;
-        result.total_declined_to_vote += other.total_declined_to_vote;
-        result.total_blank_ballots += other.total_blank_ballots;
-        for (channel, count) in &other.votes_by_channel {
-            *result.votes_by_channel.entry(channel.clone()).or_default() += count;
-        }
-        result
+        result.over_votes = checked_count_sum([result.over_votes, other.over_votes], "over_votes")?;
+        result.under_votes =
+            checked_count_sum([result.under_votes, other.under_votes], "under_votes")?;
+        result.votes_actually = checked_count_sum(
+            [result.votes_actually, other.votes_actually],
+            "votes_actually",
+        )?;
+        result.expected_votes = checked_count_sum(
+            [result.expected_votes, other.expected_votes],
+            "expected_votes",
+        )?;
+        result.total_ballots =
+            checked_count_sum([result.total_ballots, other.total_ballots], "total_ballots")?;
+        result.total_weight =
+            checked_count_sum([result.total_weight, other.total_weight], "total_weight")?;
+        result.total_declined_to_vote = checked_count_sum(
+            [result.total_declined_to_vote, other.total_declined_to_vote],
+            "total_declined_to_vote",
+        )?;
+        result.total_blank_ballots = checked_count_sum(
+            [result.total_blank_ballots, other.total_blank_ballots],
+            "total_blank_ballots",
+        )?;
+        merge_votes_by_channel(&mut result.votes_by_channel, &other.votes_by_channel)?;
+        Ok(result)
     }
 }
 
@@ -953,9 +1004,11 @@ impl ContestResult {
         contest_result
     }
 
-    // Pipeline aggregation must reject an overflowing channel before the
-    // infallible accumulator can wrap it (or panic in debug builds). Keep the
-    // existing public accumulator API; pipeline callers already return Result.
+    // Pipeline aggregation reports an overflowing channel count by its
+    // channel before the other counters are added: `aggregate` merges the
+    // channels too, but its census and metric sums can fail first under
+    // another name. The channel-overflow tests in tests/results_boundaries.rs
+    // rely on this message.
     pub(crate) fn aggregate_checked_channels(
         &self,
         other: &ContestResult,
@@ -967,25 +1020,40 @@ impl ContestResult {
                 super::counting_algorithm::Error::UnexpectedError(error.to_string())
             })?;
         }
-        Ok(self.aggregate(other, add_census))
+        self.aggregate(other, add_census)
+            .map_err(|error| super::counting_algorithm::Error::UnexpectedError(error.to_string()))
     }
 
+    /// Adds `other` to this result. Fails when a total does not fit in u64.
     #[instrument(skip_all)]
-    pub fn aggregate(&self, other: &ContestResult, add_census: bool) -> ContestResult {
+    pub fn aggregate(&self, other: &ContestResult, add_census: bool) -> Result<ContestResult> {
         let mut aggregate = self.clone();
         if add_census {
-            aggregate.census += other.census;
+            aggregate.census = checked_count_sum([aggregate.census, other.census], "census")?;
         }
         let aggregate_metrics = aggregate.extended_metrics.take().unwrap_or_default();
         aggregate.extended_metrics =
-            Some(aggregate_metrics.aggregate(&other.extended_metrics.clone().unwrap_or_default()));
-        aggregate.auditable_votes += other.auditable_votes;
-        aggregate.total_votes += other.total_votes;
-        aggregate.total_valid_votes += other.total_valid_votes;
-        aggregate.total_invalid_votes += other.total_invalid_votes;
-        aggregate.total_blank_votes += other.total_blank_votes;
-        aggregate.blank_votes = aggregate.blank_votes.aggregate(&other.blank_votes);
-        aggregate.invalid_votes = aggregate.invalid_votes.aggregate(&other.invalid_votes);
+            Some(aggregate_metrics.aggregate(&other.extended_metrics.clone().unwrap_or_default())?);
+        aggregate.auditable_votes = checked_count_sum(
+            [aggregate.auditable_votes, other.auditable_votes],
+            "auditable_votes",
+        )?;
+        aggregate.total_votes =
+            checked_count_sum([aggregate.total_votes, other.total_votes], "total_votes")?;
+        aggregate.total_valid_votes = checked_count_sum(
+            [aggregate.total_valid_votes, other.total_valid_votes],
+            "total_valid_votes",
+        )?;
+        aggregate.total_invalid_votes = checked_count_sum(
+            [aggregate.total_invalid_votes, other.total_invalid_votes],
+            "total_invalid_votes",
+        )?;
+        aggregate.total_blank_votes = checked_count_sum(
+            [aggregate.total_blank_votes, other.total_blank_votes],
+            "total_blank_votes",
+        )?;
+        aggregate.blank_votes = aggregate.blank_votes.aggregate(&other.blank_votes)?;
+        aggregate.invalid_votes = aggregate.invalid_votes.aggregate(&other.invalid_votes)?;
 
         let mut candidate_map: HashMap<String, CandidateResult> = HashMap::new();
 
@@ -997,15 +1065,23 @@ impl ContestResult {
         }
 
         for candidate_result in &other.candidate_result {
-            candidate_map
-                .entry(candidate_result.candidate.id.clone())
-                .and_modify(|entry| entry.total_count += candidate_result.total_count)
-                .or_insert_with(|| candidate_result.clone());
+            let candidate_id = &candidate_result.candidate.id;
+            match candidate_map.get_mut(candidate_id) {
+                Some(entry) => {
+                    entry.total_count = checked_count_sum(
+                        [entry.total_count, candidate_result.total_count],
+                        candidate_id,
+                    )?;
+                }
+                None => {
+                    candidate_map.insert(candidate_id.clone(), candidate_result.clone());
+                }
+            }
         }
 
         aggregate.candidate_result = candidate_map.into_values().collect();
 
-        aggregate.calculate_percentages()
+        Ok(aggregate.calculate_percentages())
     }
 }
 
@@ -1093,7 +1169,7 @@ mod tests {
             ..Default::default()
         };
 
-        let aggregate = left.aggregate(&right);
+        let aggregate = left.aggregate(&right).expect("counts fit");
 
         assert_eq!(
             aggregate
@@ -1126,7 +1202,7 @@ mod tests {
             ..Default::default()
         };
 
-        let aggregate = left.aggregate(&right);
+        let aggregate = left.aggregate(&right).expect("counts fit");
 
         assert_eq!(aggregate.total_blank_ballots, 5);
     }
@@ -1144,7 +1220,9 @@ mod tests {
             ..Default::default()
         };
 
-        let aggregate = ContestResult::default().aggregate(&area_result, true);
+        let aggregate = ContestResult::default()
+            .aggregate(&area_result, true)
+            .expect("counts fit");
 
         assert_eq!(aggregate.auditable_votes, 1);
         assert!(validate_votes_by_channel(&aggregate).is_ok());
@@ -1242,5 +1320,19 @@ mod tests {
         };
 
         assert!(validate_votes_by_channel(&result).is_err());
+    }
+
+    #[test]
+    fn explicit_implicit_aggregate_rejects_a_total_beyond_the_counter_range() {
+        let left = ExplicitImplicitCount::new(u64::MAX, 0);
+        let right = ExplicitImplicitCount::new(0, 1);
+
+        assert!(left.aggregate(&right).is_err());
+        assert!(InvalidVotes(left).aggregate(&InvalidVotes(right)).is_err());
+        assert!(BlankVotes(left).aggregate(&BlankVotes(right)).is_err());
+        let sum = ExplicitImplicitCount::new(2, 3)
+            .aggregate(&ExplicitImplicitCount::new(4, 5))
+            .expect("a small aggregate fits");
+        assert_eq!(sum.total(), 14);
     }
 }
