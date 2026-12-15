@@ -166,7 +166,7 @@ async fn deliver_audit_and_complete(
     Ok(())
 }
 
-#[instrument(skip_all, err)]
+#[instrument(skip_all)]
 async fn generate(
     tenant_id: &str,
     election_event_id: &str,
@@ -347,17 +347,17 @@ pub async fn generate_voter_information_letter(
     .await
     {
         Ok(lock) => lock,
-        Err(lock_error) => {
+        Err(_) => {
             error!(
                 task_id = %task_execution.id,
-                "{VOTER_LOCKED_MESSAGE}: {lock_error:#}"
+                "{VOTER_LOCKED_MESSAGE}"
             );
             update_fail_preserving_annotations(&task_execution, VOTER_LOCKED_MESSAGE)
                 .await
                 .ok();
-            return Err(VoterInformationLetterTaskError::NonRetryable(format!(
-                "{VOTER_LOCKED_MESSAGE}: {lock_error:#}"
-            )));
+            return Err(VoterInformationLetterTaskError::NonRetryable(
+                VOTER_LOCKED_MESSAGE.to_string(),
+            ));
         }
     };
 
@@ -377,11 +377,11 @@ pub async fn generate_voter_information_letter(
     .await;
     let release_result = lock.release().await;
 
-    if let Err(generation_error) = generation_result {
-        if let Err(release_error) = &release_result {
+    if generation_result.is_err() {
+        if release_result.is_err() {
             error!(
                 task_id = %task_execution.id,
-                "Failed to release voter credential lock after generation failure: {release_error:#}"
+                "Failed to release voter credential lock after generation failure"
             );
         }
         error!(
@@ -392,20 +392,20 @@ pub async fn generate_voter_information_letter(
             .await
             .ok();
         return Err(VoterInformationLetterTaskError::Retryable(anyhow!(
-            "Voter Information Letter task failed: {generation_error:#}"
+            "Voter Information Letter task failed"
         )));
     }
 
-    if let Err(release_error) = release_result {
+    if release_result.is_err() {
         error!(
             task_id = %task_execution.id,
-            "Failed to release voter credential lock: {release_error:#}"
+            "Failed to release voter credential lock"
         );
         update_fail_preserving_annotations(&task_execution, FAILURE_MESSAGE)
             .await
             .ok();
         return Err(VoterInformationLetterTaskError::Retryable(anyhow!(
-            "Failed to release voter credential lock: {release_error:#}"
+            "Failed to release voter credential lock"
         )));
     }
 
