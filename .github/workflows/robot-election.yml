@@ -136,11 +136,13 @@ jobs:
         run: |
           cargo build --locked --manifest-path packages/Cargo.toml -p step-robot
           robot=packages/target/debug/step-robot
+          # The cases only the other product line supports (scripts/e2e/product) are not this branch's.
+          exclusion=$(python3 scripts/e2e/robot/battery/common/product.py --exclude)
           for lane in core stack; do
             "$robot" --dryrun --require-ported --console dotted --output NONE --name "$lane" \
-              --include "lane-$lane" scripts/e2e/robot/battery
+              --include "lane-$lane" --exclude "$exclusion" scripts/e2e/robot/battery
           done
-          "$robot" --dryrun --require-ported --console dotted --output NONE \
+          "$robot" --dryrun --require-ported --console dotted --output NONE --exclude "$exclusion" \
             --variable ELECTORATE:5 scripts/e2e/robot/plurality.robot
 
       - name: Check the runner, its helpers and the Compose overlays

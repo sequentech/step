@@ -866,6 +866,8 @@ class BatteryRunSafety(unittest.TestCase):
             (battery / directory).mkdir(parents=True)
         shutil.copyfile(ROOT / "scripts/e2e/robot/battery/common/core-tools.txt",
                         battery / "common/core-tools.txt")  # fmt: skip
+        shutil.copyfile(ROOT / "scripts/e2e/robot/battery/common/product.py", battery / "common/product.py")
+        (e2e / "product").write_text("ovcs\n")
         (battery / "ballot/packed-codec.robot").write_text("*** Test Cases ***\n")
         for name in ("coverage.py", "check_harness.py", "scan_artifacts.py"):
             (battery / "coverage" / name).write_text(LOGGING_TOOL)
@@ -1236,6 +1238,36 @@ class BatteryRunSafety(unittest.TestCase):
         result = self.run_battery("--lanes", "stack", STEP_E2E_CREDENTIAL_ISSUER="yes")
         self.assertEqual(result.returncode, 2)
         self.assertIn("STEP_E2E_CREDENTIAL_ISSUER must be none or test", result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_every_lane_leaves_out_the_other_products_cases(self):
+        # scripts/e2e/product names the product; every lane, dry or real, excludes the other's cases and
+        # the driver reads the same product.
+        result = self.run_battery("--lanes", "stack,browser", "--skip-images", "--skip-build",
+                                  STEP_E2E_PROJECT="battery-product")  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lanes = self.lane_runs()
+        self.assertEqual(len(lanes), 2)
+        for lane in lanes:
+            excluded = [lane[i + 1] for i, arg in enumerate(lane) if arg == "--exclude"]
+            self.assertIn("product:release-10.1", excluded)
+            self.assertNotIn("product:ovcs", excluded)
+            self.assertIn("STEP_E2E_PRODUCT=ovcs", lane)
+        # STEP_E2E_PRODUCT overrides the file, for the dry run too.
+        self.python_log.unlink()
+        result = self.run_battery("--dry-run-only", "--lanes", "core,plurality", STEP_E2E_PRODUCT="release-10.1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        runs = self.dry_runs()
+        self.assertEqual(len(runs), 2)
+        for run in runs:
+            excluded = [run[i + 1] for i, arg in enumerate(run) if arg == "--exclude"]
+            self.assertIn("product:ovcs", excluded)
+            self.assertNotIn("product:release-10.1", excluded)
+        # An unknown product is refused before Docker.
+        self.log.unlink()
+        result = self.run_battery("--lanes", "stack", STEP_E2E_PRODUCT="10.1")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("must name ovcs or release-10.1", result.stderr)
         self.assertEqual(self.calls(), [])
 
     def test_a_kept_run_with_the_issuer_is_removed_with_its_overlays(self):

@@ -34,7 +34,7 @@ services:
       <<: *portal-settings
       BALLOT_VERIFIER_URL: http://localhost:3001/
     volumes:
-      - ../scripts/e2e/robot/battery/portal/nginx-voting-portal.conf:/etc/nginx/conf.d/default.conf:ro
+      - ../scripts/e2e/robot/battery/portal/nginx-voting-portal.ovcs.conf:/etc/nginx/conf.d/default.conf:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/global-settings.json"]
       interval: 3s
@@ -53,7 +53,7 @@ services:
       <<: *portal-settings
       WBRAID_BOARD_URL: /b4
     volumes:
-      - ../scripts/e2e/robot/battery/portal/nginx-admin-portal.conf:/etc/nginx/conf.d/default.conf:ro
+      - ../scripts/e2e/robot/battery/portal/nginx-admin-portal.ovcs.conf:/etc/nginx/conf.d/default.conf:ro
       # The deployment's /b4/ forward to Harvest, as in the air-gapped bundle.
       - ./admin-portal-nginx:/etc/nginx/default.d:ro
     depends_on:

@@ -2,10 +2,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Join the reviewed field index, the battery evidence maps and Robot verdicts.
 
-The denominator is every OVCS row of election-configuration-fields.md (a row
-whose source cell links the OVCS revision), with the OVCS levels of its finite
-domain, read at run time. Release/10.1-only rows are outside it, and evidence
-for them is a structural problem. Each evidence entry names a Robot case; its verdict comes from
+The denominator is every row of election-configuration-fields.md that the
+product under test has (common/product.py: OVCS rows link the OVCS revision in
+their source cell, release/10.1 rows the 10.1 one), with that branch's levels of
+its finite domain, read at run time. Rows only the other branch has are outside
+it, and evidence for them is a structural problem. Cases tagged
+`product:<the other product>`, and evidence or family entries whose `product` is
+the other product, are left out: that product's run checks them. Each evidence entry names a Robot case; its verdict comes from
 the executed output.xml files: PASS, FAIL, SKIP, NOT RUN (the case exists but
 no output holds it, or no library keyword below it ran, as in a --dryrun
 output) or MISSING (no such case).
@@ -38,12 +41,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[5]
+sys.path.insert(0, str(ROOT))
+from scripts.e2e.robot.battery.common import product as products  # noqa: E402
+
 INDEX = ROOT / "docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-fields.md"
 BATTERY = ROOT / "scripts/e2e/robot/battery"
 ROOT_INDEX = INDEX
-BRANCH = "OVCS"
-# Rows, scopes, finite domains and levels of the OVCS denominator.
-EXPECTED_DEFAULT = (246, 38, 113, 260)
+# The product under test, its branch label in the index, and the other product's case tag.
+PRODUCT = products.product()
+BRANCHES = {"ovcs": "OVCS", "release-10.1": "10.1"}
+BRANCH = BRANCHES[PRODUCT]
+# Rows, scopes, finite domains and levels of each branch's denominator (the branch's own copy of
+# the index: the 10.1 copy reads the same 10.1 numbers).
+EXPECTED_BY_PRODUCT = {"ovcs": (246, 38, 113, 260), "release-10.1": (224, 34, 96, 225)}
+EXPECTED_DEFAULT = EXPECTED_BY_PRODUCT[PRODUCT]
 EXPECTED = EXPECTED_DEFAULT
 EXPECTED_ROWS, EXPECTED_SCOPES, EXPECTED_DOMAINS, EXPECTED_LEVELS = EXPECTED_DEFAULT
 BRANCH_LINK = re.compile(r"\[(OVCS|10\.1)\]\(https://github\.com/sequentech/step/blob/\w+/([^)#\s]+)(?:#L\d+)?\)")
@@ -127,6 +138,8 @@ class RunScope:
         return f"lanes {lanes}" + ("; every browser case" if "browser" in self.lanes else "")
 
     def includes(self, tags):
+        if not runs_here(tags):
+            return False
         lane = next((tag[5:] for tag in tags if tag.startswith("lane-")), None)
         if lane not in self.lanes:
             return False
@@ -144,13 +157,25 @@ class Case:
         return "known-defect" in self.tags
 
 
-def index_rows(path=None, excluded=None, branch=BRANCH):
-    """The rows of one branch (OVCS by default); rows of the other branch only are counted into `excluded`.
+def runs_here(tags):
+    """Whether the product under test runs a case with these tags (no product:<other> tag)."""
+    return f"{products.TAG_PREFIX}{products.other(PRODUCT)}" not in [str(tag) for tag in tags]
+
+
+def for_this_product(item):
+    """An evidence or family entry without `product`, or naming the product under test."""
+    return item.get("product") in (None, PRODUCT)
+
+
+def index_rows(path=None, excluded=None, branch=None):
+    """The rows of one branch (the product under test's by default); rows of the other branch only are
+    counted into `excluded`.
 
     Each row also carries `bindings`, the branch's reader and writer files, and
     `binding_changed`, true for a row of both branches whose files differ.
     """
     rows, scope = [], None
+    branch = BRANCH if branch is None else branch
     other = "10.1" if branch == "OVCS" else "OVCS"
     for line in (path or INDEX).read_text().splitlines():
         match = re.match(r"Scope `([^`]+)`", line)
@@ -182,12 +207,13 @@ def release_levels(cell):
     return branch_levels(cell, "10.1")
 
 
-def branch_levels(cell, branch=BRANCH):
+def branch_levels(cell, branch=None):
     """The finite levels of one branch in a "Declared values" cell, and any prose beside them.
 
     A branch-labelled cell ("10.1 `a`, `b` / OVCS `a`, `b`, `c`") keeps that
     branch's part. A single backticked name is a type, not a finite domain.
     """
+    branch = BRANCH if branch is None else branch
     part = cell
     if "/ OVCS" in cell:
         part = cell.split("/ OVCS", 1)[1 if branch == "OVCS" else 0]
@@ -346,15 +372,15 @@ def entry_errors(entry, known, bindings=None):
     if errors:
         return errors
     if (entry["scope"], entry["field"]) not in known:
-        errors.append(f"{where}: {entry['scope']}.{entry['field']} is not an OVCS index row, so it is outside "
-                      "the denominator")  # fmt: skip
+        errors.append(f"{where}: {entry['scope']}.{entry['field']} is not {_an(BRANCH)} index row, so it is "
+                      "outside the denominator")  # fmt: skip
     binding = entry.get("binding")
     if binding is not None:
         name = f"{entry['scope']}.{entry['field']}"
         if not isinstance(binding, str) or not (ROOT / binding).is_file():
             errors.append(f"{where}: binding {binding!r} is not a file of the repository")
         elif bindings is not None and binding not in bindings.get((entry["scope"], entry["field"]), ()):
-            errors.append(f"{where}: {binding} is not an OVCS binding of {name}")
+            errors.append(f"{where}: {binding} is not {_an(BRANCH)} binding of {name}")
     if entry["layer"] not in LAYERS:
         errors.append(f"{where}: unknown layer {entry['layer']}")
     if entry["state"] not in STATES:
@@ -389,6 +415,10 @@ def entry_errors(entry, known, bindings=None):
     if entry["state"] != "unreachable" and not (entry.get("suite") and entry.get("case")):
         errors.append(f"{where}: {entry['state']} needs a suite and a case")
     return errors
+
+
+def _an(branch):
+    return f"an {branch}" if branch == "OVCS" else f"a {branch}"
 
 
 def citation_errors(where, rationale, root=None):
@@ -508,6 +538,12 @@ def case_reference_problems(entries, base):
     return problems
 
 
+def case_runs_here(entry):
+    """Whether the product under test runs the case an evidence entry names (absent cases count as run)."""
+    cases = suite_cases(entry["suite"]) if entry.get("suite") and entry.get("case") else None
+    return not cases or entry["case"] not in cases or runs_here(cases[entry["case"]])
+
+
 def entry_class(entry):
     """The class one evidence entry gives its row."""
     if entry["state"] == "unreachable":
@@ -551,6 +587,9 @@ def check_family(path, verdicts, scope):
     if not family.get("fixed_intention"):
         errors.append(f"{where}: missing fixed_intention")
     suite = family.get("suite")
+    # Rows, controls, corners, open rules and refusals of the other product are its run's to check.
+    family = dict(family, **{key: [item for item in family.get(key) or [] if for_this_product(item)]
+                             for key in ("rows", "open_rules", "matched_controls", "four_corners", "refusals")})
     rows = {row.get("id"): row for row in family.get("rows") or []}
     settings, row_verdicts = {}, {}
 
@@ -847,7 +886,7 @@ def reader_conflicts(row, entries):
     """A row whose index entry names an OVCS runtime reader cannot be declared to have none."""
     if not row["readers"]:
         return []
-    return [f"{entry['origin']}: {row['scope']}.{row['field']} has an OVCS runtime reader in the field index "
+    return [f"{entry['origin']}: {row['scope']}.{row['field']} has {_an(BRANCH)} runtime reader in the field index "
             f"({', '.join(row['readers'])}), so it cannot be recorded as {entry['reason']}"
             for entry in entries if entry["state"] == "unreachable" and entry.get("reason") in NO_READER]  # fmt: skip
 
@@ -908,10 +947,12 @@ def build_report(outputs, scope, base=None, labels=None, missing=(), require_int
                  if verdict in ("FAIL", "SKIP")]  # fmt: skip
     failures += [f"{suite}: {case!r} ran in {len(where)} outputs ({', '.join(where)}); each case belongs to one shard"
                  for (suite, case), where in runs.items() if len(where) > 1]  # fmt: skip
-    entries, errors = load_evidence(base)
+    every_entry, errors = load_evidence(base)
     problems += errors
+    # Every product's entries name cases; only this product's entries claim rows of its denominator.
+    problems += case_reference_problems(every_entry, base)
+    entries = [entry for entry in every_entry if for_this_product(entry) and case_runs_here(entry)]
     problems += duplicate_problems(entries)
-    problems += case_reference_problems(entries, base)
     by_row = defaultdict(list)
     for entry in entries:
         entry_problems = entry_errors(entry, known, bindings)
@@ -940,7 +981,7 @@ def build_report(outputs, scope, base=None, labels=None, missing=(), require_int
             "state": projected, "levels": {v: c for v, c in projected_values.items() if c not in PASSING_STATES}}
         row_states.append(record)
         if state == "binding not verified":
-            failures.append(f"{name}: no passing stack or browser case of its OVCS binding "
+            failures.append(f"{name}: no passing stack or browser case of its {BRANCH} binding "
                             f"({', '.join(row['bindings'])}) names it in a `binding` key")  # fmt: skip
         elif state not in PASSING_STATES + ("no evidence", "missing case"):
             failures.append(f"{name}: {state}" + (
@@ -1322,7 +1363,7 @@ def main(arguments=None):
     (options.report_dir / "row-states.json").write_text(json.dumps(states, indent=2))
     totals = report["totals"]
     print(
-        f"Coverage of {report['denominator']} OVCS rows ({report['scope']}): "
+        f"Coverage of {report['denominator']} {BRANCH} rows ({report['scope']}): "
         + ", ".join(f"{report['states'].get(name, 0)} {name}" for name in ROW_STATES if report["states"].get(name))
         + "; "
         + ", ".join(f"{value} {name}" for name, value in totals.items())

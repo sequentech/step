@@ -99,7 +99,8 @@ class GateCase(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.fx = Fixture(directory.name)
         for name, value in (("ROOT", self.fx.root), ("INDEX", self.fx.index), ("BATTERY", self.fx.battery),
-                            ("_SUITES", {}), ("EXPECTED", self.expected)):  # fmt: skip
+                            ("_SUITES", {}), ("EXPECTED", self.expected), ("PRODUCT", "ovcs"),
+                            ("BRANCH", "OVCS")):  # fmt: skip
             patcher = mock.patch.object(coverage, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -161,7 +162,7 @@ class DenominatorTests(GateCase):
         domains = [r for r in rows if r["discrete"]]
         self.assertEqual((len(rows), len({r["scope"] for r in rows}), len(domains),
                           sum(len(r["discrete"]) for r in domains)), (246, 38, 113, 260))  # fmt: skip
-        self.assertEqual(coverage.EXPECTED_DEFAULT, (246, 38, 113, 260))
+        self.assertEqual(coverage.EXPECTED_BY_PRODUCT["ovcs"], (246, 38, 113, 260))
         signing = next(r for r in rows if r["field"] == "voter_signing_policy")
         self.assertEqual(signing["discrete"], ["no-signature", "with-signature", "with-credential"])
         names = {(r["scope"], r["field"]): r for r in rows}
@@ -388,6 +389,17 @@ class EvidenceRuleTests(GateCase):
         self.fx.evidence(self.full_evidence({("legacy", "a"): {"case": "Legacy"}}))
         report = self.report([self.fx.run("browser")], lanes=("browser",))
         self.assertTrue(any("fam.legacy is not an OVCS index row" in p for p in report["problems"]))
+
+    def test_evidence_of_the_other_product_is_left_out(self):
+        # A case tagged for the other product, and an entry whose product is the other one, may name
+        # that product's rows: this product's run neither checks nor counts them.
+        self.passing_suite({"Legacy": ("browser    product:release-10.1", True)})
+        self.fx.evidence(self.full_evidence({("legacy", "a"): {"case": "Legacy"},
+                                             ("legacy", "b"): {"case": "On", "product": "release-10.1"}}))  # fmt: skip
+        report = self.report([self.fx.run("browser")], lanes=("browser",))
+        self.assertFalse([p for p in report["problems"] if "legacy" in p or "Legacy" in p], report["problems"])
+        self.assertFalse(coverage.RunScope(("browser",)).includes(["lane-browser", "product:release-10.1"]))
+        self.assertTrue(coverage.RunScope(("browser",)).includes(["lane-browser", "product:ovcs"]))
 
     def test_a_duplicate_evidence_entry_is_a_problem(self):
         self.passing_suite()

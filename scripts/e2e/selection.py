@@ -18,11 +18,14 @@ matrix (JSON rows: shard, lanes, paths, electorate), shards ("name=lanes ...") a
 union). A shard runs when it shares a lane with --lanes and a battery family (first directory of its
 paths) with --paths; the whole-battery core shard narrows its paths to the families asked for; the
 plurality shard ignores paths and runs when its lane is asked for or nothing is filtered. Unknown
-lanes or families exit 2, a selection of no shard exits 1 and writes nothing.
+lanes or families exit 2, a selection of no shard exits 1 and writes nothing. Every shard leaves out
+the cases only the other product line supports (tag product:<other>, see
+scripts/e2e/robot/battery/common/product.py), as run-battery.sh does.
 """
 
 import argparse
 import difflib
+import importlib.util
 import json
 import sys
 import xml.etree.ElementTree as ElementTree
@@ -100,6 +103,15 @@ def plan_shards(plan=PLAN):
 ISSUERS = ("none", "test")
 BROWSER_SETS = ("all", "pr")
 PLURALITY = Path(__file__).resolve().parent / "robot/plurality.robot"
+PRODUCT = Path(__file__).resolve().parent / "robot/battery/common/product.py"
+
+
+def product_exclusion():
+    """The tag of the cases only the other product supports: product:<other>."""
+    spec = importlib.util.spec_from_file_location("battery_product", PRODUCT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.tag(module.other())
 
 
 def intersection(shard_path, wanted):
@@ -149,6 +161,7 @@ def chosen_shards(rows, lanes="", paths="", includes=(), excludes=(), tests=(), 
     if unknown:
         raise ValueError("Unknown lane, battery path or browser set: " + ", ".join(unknown))
     picked = []
+    excludes = [*excludes, product_exclusion()]
     for row in rows:
         row_lanes = row["lanes"].split(",")
         issuer = row.get("credential_issuer", "none")

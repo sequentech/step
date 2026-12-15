@@ -32,6 +32,8 @@
 # (.devcontainer/.env.development, max-age=1); an operator's exported value wins.
 #
 # Environment, besides scripts/e2e/run.sh's and scripts/e2e/build.sh's:
+#   STEP_E2E_PRODUCT           ovcs or release-10.1 (default: scripts/e2e/product); every lane
+#                              excludes the cases tagged product:<the other product>
 #   STEP_E2E_BATTERY_COVERAGE  report (default) or strict
 #   STEP_E2E_IMAGE_TAG         tag of the portal images: local (default), a name, or tree
 #                              (HEAD plus a digest of uncommitted changes)
@@ -98,6 +100,14 @@ case "$credential_issuer" in
     test) filters+=(--exclude needs-no-credential-issuer) ;;
     *) echo 'STEP_E2E_CREDENTIAL_ISSUER must be none or test' >&2; exit 2 ;;
 esac
+# The product line this branch tests: scripts/e2e/product (ovcs or release-10.1), unless
+# STEP_E2E_PRODUCT names it. Every lane leaves out the cases only the other product supports
+# (tag product:<other>), and the driver's libraries read the same value.
+product=$(python3 scripts/e2e/robot/battery/common/product.py) &&
+    product_exclusion=$(python3 scripts/e2e/robot/battery/common/product.py --exclude) ||
+    { echo 'STEP_E2E_PRODUCT or scripts/e2e/product must name ovcs or release-10.1' >&2; exit 2; }
+export STEP_E2E_PRODUCT=$product
+filters+=(--exclude "$product_exclusion")
 if [[ ${STEP_E2E_COVERAGE:-0} != 0 ]]; then
     echo 'The battery keeps its stack between lanes: run it without STEP_E2E_COVERAGE' >&2
     exit 2
@@ -494,7 +504,8 @@ robot_in() {
         --env "TMPDIR=$scratch_root" --env "STEP_E2E_TMP_ROOT=$scratch_root" \
         --env "STEP_E2E_SUITE_MIN_FREE_MB=${STEP_E2E_SUITE_MIN_FREE_MB:-1024}" \
         --env "STEP_E2E_TMP_REPORT=${STEP_E2E_TMP_REPORT:-}" \
-        --env "STEP_E2E_CREDENTIAL_ISSUER=$credential_issuer" "${runner[@]}" \
+        --env "STEP_E2E_CREDENTIAL_ISSUER=$credential_issuer" --env "STEP_E2E_PRODUCT=$product" \
+        "${runner[@]}" \
         --listener scripts.e2e.journeys.lane_guard.LaneGuard \
         --variable "BACKGROUND_SEED:$background_seed" --metadata "Background seed:$background_seed" \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")

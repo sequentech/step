@@ -748,6 +748,15 @@ class ShardSelectionTests(unittest.TestCase):
         self.printed = err.getvalue()
         return status, out.getvalue().splitlines()
 
+    def test_a_shard_whose_only_cases_belong_to_the_other_product_is_left_out(self):
+        suite = self.root / "battery/event/branding.robot"
+        suite.write_text(suite.read_text().replace("lane-browser", "lane-browser    product:release-10.1"))
+        for product, expected in (("ovcs", False), ("release-10.1", True)):
+            with self.subTest(product=product), mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": product}):
+                status, shards = self.pick("--paths", "event")
+                self.assertEqual(status, 0 if expected else 1, self.printed)
+                self.assertEqual(shards, ["browser-admin-event browser event"] if expected else [])
+
     def test_no_filter_selects_every_shard_as_planned(self):
         status, shards = self.pick()
         self.assertEqual(status, 0, self.printed)
@@ -1122,9 +1131,9 @@ class CoverageIndexTests(unittest.TestCase):
         from scripts.e2e.robot.battery.coverage import coverage
 
         excluded = {}
-        rows = coverage.index_rows(excluded=excluded)
+        rows = coverage.index_rows(excluded=excluded, branch="OVCS")
         domains = [row for row in rows if row["discrete"]]
-        self.assertEqual(coverage.BRANCH, "OVCS")
+        self.assertEqual(coverage.BRANCH, coverage.BRANCHES[coverage.PRODUCT])
         self.assertEqual(len(rows), self.stated(r"(\d+) occur on OVCS"))
         self.assertEqual(len(domains), self.stated(r"On OVCS, (\d+) of the paths have a finite domain"))
         self.assertEqual(sum(len(row["discrete"]) for row in domains), self.stated(r"with (\d+) OVCS levels"))
@@ -1136,7 +1145,7 @@ class CoverageIndexTests(unittest.TestCase):
     def test_mixed_prose_and_branch_labelled_cells_keep_their_branch_levels(self):
         from scripts.e2e.robot.battery.coverage import coverage
 
-        levels = {(r["scope"], r["field"]): r["discrete"] for r in coverage.index_rows()}
+        levels = {(r["scope"], r["field"]): r["discrete"] for r in coverage.index_rows(branch="OVCS")}
         release = {(r["scope"], r["field"]): r["discrete"] for r in coverage.index_rows(branch="10.1")}
         # 10.1 only: not an OVCS row.
         self.assertNotIn(("event.presentation", "number_format_policy"), levels)
@@ -2096,8 +2105,12 @@ class PortalOverlayTests(unittest.TestCase):
     def test_the_portal_nginx_keeps_the_headers_dockerfile_prod_adds(self):
         dockerfile = (fixtures.ROOT / "packages/Dockerfile.prod").read_text()
         portal = fixtures.ROOT / "scripts/e2e/robot/battery/portal"
-        admin = (portal / "nginx-admin-portal.conf").read_text()
-        voting = (portal / "nginx-voting-portal.conf").read_text()
+        # This branch's overlay mounts the OVCS copies; the release-10.1 copies mirror 10.1's Dockerfile.prod.
+        admin = (portal / "nginx-admin-portal.ovcs.conf").read_text()
+        voting = (portal / "nginx-voting-portal.ovcs.conf").read_text()
+        overlay = (fixtures.ROOT / ".devcontainer/docker-compose-robot-portal.yml").read_text()
+        for name in ("nginx-admin-portal.ovcs.conf", "nginx-voting-portal.ovcs.conf"):
+            self.assertIn(f"/battery/portal/{name}:/etc/nginx/conf.d/default.conf:ro", overlay)
         for header in ("Cross-Origin-Opener-Policy same-origin always",
                        "Cross-Origin-Embedder-Policy require-corp always"):  # fmt: skip
             self.assertIn(header, dockerfile)

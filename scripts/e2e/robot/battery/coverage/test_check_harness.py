@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""OVCS rules of check_harness.py on a synthetic workflow and battery."""
+"""Rules of check_harness.py on a synthetic workflow and battery."""
 
 import json
 import tempfile
@@ -114,8 +114,56 @@ class ShardTests(unittest.TestCase):
         self.assertEqual(check_harness.shard_problems(self.plan, missing, self.base, self.plurality),
                          [f"{missing}: no such workflow"])  # fmt: skip
 
+    def test_each_product_selection_is_partitioned_on_its_own(self):
+        # A case only one product runs still lands in one shard of that product's selection, and a
+        # shard whose only cases belong to the other product selects nothing for this one.
+        (self.base / "fam/fam.robot").write_text(SUITE.replace("lane-stack", "lane-stack    product:ovcs"))
+        found = self.problems()
+        self.assertEqual(found, [f"release-10.1 selection: {check_harness.relative(self.plan)}: "
+                                 "shard stack-fam selects no case"])  # fmt: skip
+        both = self.shards + [{"shard": "stack-all", "lanes": "stack", "paths": []}]
+        found = self.problems(both)
+        self.assertTrue(any(p.startswith("ovcs selection: ") and "runs in 2 shards" in p for p in found), found)
+
     def test_the_real_plan_and_workflow_agree(self):
         self.assertEqual(check_harness.shard_problems(), [])
+
+
+class ProductTagTests(unittest.TestCase):
+    CASE = """*** Test Cases ***
+Tagged case
+    [Tags]    lane-core    layer:core-library    {tags}
+    No Operation
+"""
+
+    def problems(self, tags):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        base = Path(directory.name)
+        (base / "fam").mkdir()
+        (base / "fam/fam.robot").write_text(self.CASE.format(tags=tags))
+        lanes, layers = check_harness.lane_problems(base)
+        return lanes + layers
+
+    def test_no_tag_or_one_known_product_tag_passes(self):
+        for tags in ("", "product:ovcs", "product:release-10.1"):
+            with self.subTest(tags=tags):
+                self.assertEqual(self.problems(tags), [])
+
+    def test_two_or_unknown_product_tags_fail(self):
+        for tags in ("product:ovcs    product:release-10.1", "product:10.1"):
+            with self.subTest(tags=tags):
+                found = self.problems(tags)
+                self.assertTrue(any("product tag" in p for p in found), found)
+
+    def test_the_product_file_names_a_known_product(self):
+        import os
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "release-10.1"}):
+            self.assertEqual(check_harness.product_problems(), [])
+        with mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "10.1"}):
+            self.assertTrue(check_harness.product_problems())
 
 
 class BashTests(unittest.TestCase):
