@@ -190,6 +190,11 @@ zeroize = { version = "1.8", optional = true }
 wasmtime = {version = "44.0.3", optional = true}
 wasmtime-wasi = {version = "44.0.3", optional = true}
 
+[target.'cfg(unix)'.dependencies]
+# Stopping a timed-out signatures shell command's whole process group
+# (already in the lock).
+libc = { version = "0.2", optional = true }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 # A test PKI for the package checks: roots, issuers, signers and revocation lists.
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem", "x509-parser"] }
@@ -205,7 +210,7 @@ wasm-bindgen-test = "0.3.42"
 [features]
 wasmtest = ["wasm", "dep:web-sys"]
 wasm = ["dep:wasm-bindgen", "areas", "dep:serde-wasm-bindgen"]
-signatures=["dep:tracing"]
+signatures=["dep:tracing", "dep:libc"]
 default = []
 areas = []
 reports = ["dep:handlebars", "dep:handlebars-chrono", "dep:chrono-tz", "dep:headless_chrome", "dep:reqwest", "dep:tracing", "dep:tokio", "dep:num-format", "dep:urlencoding", "dep:aws-config", "dep:aws-sdk-sesv2", "dep:aws-sdk-sns", "dep:aws-sdk-s3", "dep:aws-smithy-types", "dep:sha256", "dep:ammonia"]
