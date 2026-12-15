@@ -58,6 +58,11 @@ export const LockdownNowButton: React.FC<{
 
     const confirm = async () => {
         setConfirming(false)
+        // The schedule changes election state, which needs a fresh gold login.
+        if (!auth.isGoldUser()) {
+            await auth.reauthWithGold(window.location.href)
+            return
+        }
         try {
             const {data} = await manageDates({
                 variables: {

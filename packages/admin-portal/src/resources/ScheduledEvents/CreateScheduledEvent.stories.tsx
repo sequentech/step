@@ -134,7 +134,7 @@ const meta = {
         <AdminStoryProvider
             boundary={graphql}
             dataProvider={data.provider}
-            auth={{tenantId: TENANT_ID}}
+            auth={{tenantId: TENANT_ID, isGoldUser: () => true}}
         >
             {/* As the election event's scheduled events tab renders the drawer. */}
             <MyTimeZoneProvider zone={MY_TIME_ZONE}>
