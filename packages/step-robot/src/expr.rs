@@ -5,7 +5,8 @@
 //!
 //! Robot Framework evaluates these with Python. STEP's test data only needs
 //! literals, `$name` variables, comparisons, `in`, `and`/`or`/`not`, indexing,
-//! a few string methods, and `next()` over a generator expression. Anything
+//! repetition with `*`, a few string methods, and `next()` over a generator
+//! expression. Anything
 //! else is an error naming the expression, never a silent guess.
 
 use std::collections::HashMap;
@@ -137,6 +138,7 @@ fn tokenize(text: &str) -> Result<Vec<Token>, String> {
             '<' => "<",
             '>' => ">",
             '-' => "-",
+            '*' => "*",
             other => return Err(format!("unsupported character {other:?}")),
         };
         tokens.push(Token::Op(op));
@@ -155,6 +157,7 @@ enum Node {
     And(Box<Node>, Box<Node>),
     Or(Box<Node>, Box<Node>),
     Compare(Box<Node>, &'static str, Box<Node>),
+    Multiply(Box<Node>, Box<Node>),
     Index(Box<Node>, Box<Node>),
     Method(Box<Node>, String, Vec<Node>),
     Call(String, Vec<Node>),
@@ -242,7 +245,7 @@ impl Parser {
     }
 
     fn comparison(&mut self) -> Result<Node, String> {
-        let left = self.postfix()?;
+        let left = self.product()?;
         let op = match self.peek() {
             Some(Token::Op(op)) if matches!(*op, "==" | "!=" | "<" | ">" | "<=" | ">=") => {
                 let op = *op;
@@ -264,8 +267,18 @@ impl Parser {
             }
             _ => return Ok(left),
         };
-        let right = self.postfix()?;
+        let right = self.product()?;
         Ok(Node::Compare(Box::new(left), op, Box::new(right)))
+    }
+
+    /// `a * b * ...`, which binds tighter than a comparison.
+    fn product(&mut self) -> Result<Node, String> {
+        let mut left = self.postfix()?;
+        while self.peek() == Some(&Token::Op("*")) {
+            self.position += 1;
+            left = Node::Multiply(Box::new(left), Box::new(self.postfix()?));
+        }
+        Ok(left)
     }
 
     fn postfix(&mut self) -> Result<Node, String> {
@@ -417,6 +430,11 @@ impl Env<'_> {
                 let right = self.eval(right)?;
                 Value::Bool(compare(&left, op, &right)?)
             }
+            Node::Multiply(left, right) => {
+                let left = self.eval(left)?;
+                let right = self.eval(right)?;
+                multiply(&left, &right)?
+            }
             Node::Index(target, index) => {
                 let target = self.eval(target)?;
                 let index = self.eval(index)?;
@@ -495,6 +513,34 @@ impl Env<'_> {
             }
         })
     }
+}
+
+/// Python's `*` on integers, and a string or list repeated an integer number of times.
+fn multiply(left: &Value, right: &Value) -> Result<Value, String> {
+    let repeat = |count: i64| usize::try_from(count).unwrap_or(0);
+    Ok(match (left, right) {
+        (Value::Int(a), Value::Int(b)) => Value::Int(
+            a.checked_mul(*b)
+                .ok_or_else(|| "integer multiplication overflows".to_string())?,
+        ),
+        (Value::Str(text), Value::Int(count)) | (Value::Int(count), Value::Str(text)) => {
+            Value::Str(text.repeat(repeat(*count)))
+        }
+        (Value::List(items), Value::Int(count)) | (Value::Int(count), Value::List(items)) => {
+            Value::List(
+                std::iter::repeat_n(items.iter().cloned(), repeat(*count))
+                    .flatten()
+                    .collect(),
+            )
+        }
+        (left, right) => {
+            return Err(format!(
+                "unsupported operand types for *: {} and {}",
+                left.repr(),
+                right.repr()
+            ))
+        }
+    })
 }
 
 fn compare(left: &Value, op: &str, right: &Value) -> Result<bool, String> {
@@ -640,6 +686,25 @@ mod tests {
         let south = with("south", "North, 7 ballots, more");
         let count = evaluate("$south.split(', ')[1].split()[0]", &south).expect("evaluates");
         assert_eq!(count.to_robot_string(), "7");
+    }
+
+    #[test]
+    fn a_repeated_string_is_built_as_python_does() {
+        // slates.robot `Evaluate    "A" * 121`; publication_stack.robot `${{'a' * 121}}`.
+        let variables = Variables::default();
+        let text = evaluate(r#""A" * 121"#, &variables).expect("evaluates");
+        assert_eq!(text.to_robot_string(), "A".repeat(121));
+        let text = evaluate("3 * 'ab'", &variables).expect("evaluates");
+        assert_eq!(text.to_robot_string(), "ababab");
+        assert_eq!(
+            evaluate("'x' * 0", &variables)
+                .expect("evaluates")
+                .to_robot_string(),
+            ""
+        );
+        assert!(truthy("len('d' * 1001) == 1001", &variables));
+        assert!(truthy("2 * 3 == 6", &variables));
+        assert!(evaluate("'a' * 'b'", &variables).is_err());
     }
 
     #[test]
