@@ -176,9 +176,33 @@ class RecordPageTests(unittest.TestCase):
     def opened(self, form):
         adapter = admin.AdminPortal()
         adapter.page = ChainPage()
-        with mock.patch.object(admin.AdminPortal, "_follow_tree"):
+        with mock.patch.object(admin.AdminPortal, "_follow_tree"), \
+                mock.patch.object(admin, "GraphqlTraffic") as traffic:  # fmt: skip
             adapter._open(form, form)
+        traffic.return_value.settle.assert_called_once()
         return adapter.page.log
+
+    def test_a_form_opens_once_the_reads_it_set_off_have_answered(self):
+        adapter = admin.AdminPortal()
+        adapter.page = ChainPage()
+        order = []
+        with mock.patch.object(admin.AdminPortal, "_follow_tree", side_effect=lambda *_: order.append("follow")), \
+                mock.patch.object(admin, "GraphqlTraffic") as traffic:  # fmt: skip
+            traffic.side_effect = lambda page: order.append("watch") or mock.DEFAULT
+            traffic.return_value.settle.side_effect = lambda *a, **k: order.append("settle")
+            adapter._open("candidate", "candidate Alice")
+        self.assertEqual(order, ["watch", "follow", "settle"])
+        self.assertEqual(adapter.form, "candidate")
+
+    def test_a_form_that_does_not_open_stops_watching_the_traffic(self):
+        adapter = admin.AdminPortal()
+        adapter.page = ChainPage()
+        with mock.patch.object(admin.AdminPortal, "_follow_tree", side_effect=TimeoutError("tree")), \
+                mock.patch.object(admin, "GraphqlTraffic") as traffic:  # fmt: skip
+            with self.assertRaises(TimeoutError):
+                adapter._open("candidate", "candidate Alice")
+        traffic.return_value.close.assert_called_once()
+        traffic.return_value.settle.assert_not_called()
 
     def test_the_election_data_tab_is_clicked_on_the_election_page_once_it_is_drawn(self):
         self.assertEqual(
