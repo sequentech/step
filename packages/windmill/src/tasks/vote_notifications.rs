@@ -129,6 +129,7 @@ async fn username_of(cast: &VoteCast) -> anyhow::Result<Option<String>> {
 /// vote whose attempt is to be repeated at `eta`. The vote stands whatever
 /// happens here: when the task cannot be sent the error is logged and the
 /// vote's marker leaves it to `review_vote_notifications`.
+#[instrument(skip(username))]
 pub async fn send_notify_vote_cast(
     tenant_id: &str,
     election_event_id: &str,
