@@ -169,8 +169,27 @@ const LAYOUT_CASES: [Case; 50] = [
     Case { id: "P22b", title: "P22b Lists and subtypes configured without names are headed with the same keys", fields: r#"{}"# },
 ];
 
+#[rustfmt::skip]
+const BEHAVIOUR: [Case;15]=[
+    Case {id:"BB1a",title:"BB1a Allowed blank vote: an empty contest reaches the review with no note", fields:r#"{"blank_vote_policy": "allowed"}"#},
+    Case {id:"BB1b",title:"BB1b Warned blank vote: an empty contest is warned about at Next and noted on the review", fields:r#"{"blank_vote_policy": "warn"}"#},
+    Case {id:"BB1c",title:"BB1c Blank vote noted only in review: no dialog at Next, the review notes the empty contest", fields:r#"{"blank_vote_policy": "warn-only-in-review"}"#},
+    Case {id:"BB1d",title:"BB1d Refused blank vote: an empty contest is refused at Next until the voter marks someone", fields:r#"{"blank_vote_policy": "not-allowed"}"#},
+    Case {id:"BB2a",title:"BB2a Allowed invalid vote: the explicit invalid mark and Alice both stay marked and decode as explicitly invalid", fields:r#"{"invalid_vote_policy": "allowed"}"#},
+    Case {id:"BB2b",title:"BB2b Exclusive explicit invalid vote: the same clicks leave only Alice, decoded as a valid vote", fields:r#"{"invalid_vote_policy": "allowed-with-exclusive-explicit"}"#},
+    Case {id:"BB2c",title:"BB2c Warned invalid vote: the explicit invalid mark alone reaches the review, as under allowed", fields:r#"{"invalid_vote_policy": "warn"}"#},
+    Case {id:"BB2d",title:"BB2d Invalid vote alerted: the explicit invalid mark alone is warned about and noted on the review", fields:r#"{"invalid_vote_policy": "warn-invalid-implicit-and-explicit"}"#},
+    Case {id:"BB2e",title:"BB2e Refused invalid vote: the explicit invalid mark is refused at Next until the voter replaces it", fields:r#"{"invalid_vote_policy": "not-allowed"}"#},
+    Case {id:"BB2f",title:"BB2f Allowed invalid vote: a second mark in a one-seat contest reaches the review with no dialog", fields:r#"{"invalid_vote_policy": "allowed"}"#},
+    Case {id:"BB2g",title:"BB2g Warned invalid vote: the same second mark is warned about at Next", fields:r#"{"invalid_vote_policy": "warn"}"#},
+    Case {id:"BB5a",title:"BB5a Duplicated ranks allowed with a warning: Alice and Bob both first are warned about and kept", fields:r#"{"duplicated_rank_policy": "allowed-warn-and-dialog", "preference_gaps_policy": "allowed-warn-and-dialog"}"#},
+    Case {id:"BB5b",title:"BB5b Duplicated ranks refused: Alice and Bob both first are refused at Next until Bob is second", fields:r#"{"duplicated_rank_policy": "not-allowed-warn-and-dialog", "preference_gaps_policy": "allowed-warn-and-dialog"}"#},
+    Case {id:"BB5c",title:"BB5c Preference gaps allowed with a warning: Alice first and Bob third are warned about and kept", fields:r#"{"duplicated_rank_policy": "allowed-warn-and-dialog", "preference_gaps_policy": "allowed-warn-and-dialog"}"#},
+    Case {id:"BB5d",title:"BB5d Preference gaps refused: Alice first and Bob third are refused at Next until Bob is second", fields:r#"{"duplicated_rank_policy": "allowed-warn-and-dialog", "preference_gaps_policy": "not-allowed-warn-and-dialog"}"#},
+];
 #[derive(Clone, Copy)]
 pub(super) enum Pack {
+    Behaviour,
     Branding,
     Layout,
 }
@@ -178,6 +197,7 @@ pub(super) enum Pack {
 impl Pack {
     fn cases(self) -> &'static [Case] {
         match self {
+            Self::Behaviour => &BEHAVIOUR,
             Self::Branding => &CASES,
             Self::Layout => &LAYOUT_CASES,
         }
@@ -185,6 +205,7 @@ impl Pack {
 
     fn guard(self) -> &'static str {
         match self {
+            Self::Behaviour => "STEP_E2E_NATIVE_BEHAVIOUR",
             Self::Branding => "STEP_E2E_NATIVE_BRANDING",
             Self::Layout => "STEP_E2E_NATIVE_LAYOUT",
         }
@@ -193,7 +214,8 @@ impl Pack {
     fn observation(self) -> &'static str {
         match self {
             Self::Branding => "Read the exact branding from the live Voting Portal and challenge Alice",
-            Self::Layout => "Verify this case’s exact layout behavior in the live Voting Portal and challenge the selection",
+            Self::Behaviour => "Check the ballot policy, dialog and review in the Voting Portal",
+Self::Layout => "Verify this case’s exact layout behavior in the live Voting Portal and challenge the selection",
         }
     }
 }
@@ -483,6 +505,7 @@ fn document(tag: &str, case: Case, pack: Pack) -> Result<Value> {
     let mut doc = fixture::document(tag)?;
     let fields: serde_json::Map<String, Value> = serde_json::from_str(case.fields)?;
     let presentation = match pack {
+        Pack::Behaviour => &mut doc["contests"][0]["presentation"],
         Pack::Branding => &mut doc["election_event"]["presentation"],
         Pack::Layout if is_contest_control(case.id) => &mut doc["contests"][0]["presentation"],
         Pack::Layout => &mut doc["elections"][0]["presentation"],
@@ -498,6 +521,35 @@ fn document(tag: &str, case: Case, pack: Pack) -> Result<Value> {
     contest["max_votes"] = 1.into();
     contest["winning_candidates_num"] = 1.into();
     match pack {
+        Pack::Behaviour => {
+            contest["min_votes"] = 0.into();
+            let rank = case.id.starts_with("BB5");
+            if rank {
+                contest["counting_algorithm"] = "instant-runoff".into();
+                contest["max_votes"] = 3.into();
+            }
+            let presentation = &mut contest["presentation"];
+            presentation["under_vote_policy"] = "allowed".into();
+            presentation["over_vote_policy"] = "allowed-with-msg".into();
+            if !case.id.starts_with("BB1") {
+                presentation["blank_vote_policy"] = "allowed".into();
+            }
+            if !case.id.starts_with("BB2") {
+                presentation["invalid_vote_policy"] = "allowed".into();
+            }
+            if case.id.starts_with("BB2") {
+                let mut invalid = doc["candidates"][0].clone();
+                invalid["id"] = uuid::Uuid::new_v4().to_string().into();
+                fixture::rename(&mut invalid, "Invalid vote")?;
+                invalid["presentation"]["is_explicit_invalid"] = true.into();
+                invalid["presentation"]["invalid_vote_position"] = "top".into();
+                doc["candidates"]
+                    .as_array_mut()
+                    .context("Missing candidates")?
+                    .push(invalid);
+            }
+            doc["elections"][0]["presentation"]["audit_button_cfg"] = "show".into();
+        }
         Pack::Branding => {
             contest["min_votes"] = 0.into();
             contest["presentation"]["under_vote_policy"] = "allowed".into();
@@ -687,6 +739,20 @@ fn run_case(out: &Path, case: Case, pack: Pack) -> Result<()> {
                 "auditable_ballot":ballot,"ballot_style":style,"expected_ballot_id":text(&response["challenged"])?
             }),
         )?;
+        if matches!(pack, Pack::Behaviour) {
+            let id = |name: &str| {
+                driver
+                    .names
+                    .iter()
+                    .find(|(_, n)| n.as_str() == name)
+                    .map(|(id, _)| id.as_str())
+                    .context("Missing candidate")
+            };
+            verify_behaviour(case.id, &verdict, &driver.contest, id("Alice")?, id("Bob")?)?;
+            ensure!(array(&pc08::rows(&driver)?)?.is_empty());
+            driver.scratch.close()?;
+            return manifest(&out, case, pack, 3, "passed");
+        }
         let wanted = expected_candidate(case.id);
         let candidate = driver
             .names
@@ -751,6 +817,64 @@ fn run_case(out: &Path, case: Case, pack: Pack) -> Result<()> {
     Ok(())
 }
 
+fn verify_behaviour(
+    id: &str,
+    verdict: &Value,
+    contest_id: &str,
+    alice: &str,
+    bob: &str,
+) -> Result<()> {
+    for key in [
+        "ciphertext_verified",
+        "ballot_id_matches_file",
+        "ballot_id_matches_expected",
+        "ballot_style_matches",
+    ] {
+        ensure!(verdict[key] == true);
+    }
+    ensure!(verdict.get("decode_error") == Some(&Value::Null));
+    let row = one(&verdict["contests"])?;
+    ensure!(row["contest_id"] == contest_id);
+    let mut pair = [alice, bob];
+    pair.sort();
+    let selected = match id {
+        "BB1a" | "BB1b" | "BB1c" | "BB2c" | "BB2d" => json!([]),
+        "BB1d" | "BB2a" | "BB2b" | "BB2e" => json!([alice]),
+        "BB2f" | "BB2g" | "BB5a" | "BB5b" | "BB5c" | "BB5d" => json!(pair),
+        _ => bail!("Unknown ballot policy"),
+    };
+    ensure!(row["selected_candidate_ids"] == selected);
+    ensure!(
+        row["is_blank_ballot"] == false
+            && row["is_decline_to_vote"] == false
+            && row["is_explicit_invalid"] == matches!(id, "BB2a" | "BB2c" | "BB2d")
+    );
+    if id.starts_with("BB5") {
+        let rank = match id {
+            "BB5a" => 0,
+            "BB5c" => 2,
+            _ => 1,
+        };
+        ensure!(row["ranks"] == json!({alice:0,bob:rank}));
+    }
+    let errors = match id {
+        "BB2f" | "BB2g" => json!(["errors.implicit.selectedMax"]),
+        "BB5a" => json!(["errors.implicit.duplicatedPosition"]),
+        "BB5c" => json!(["errors.implicit.preferenceOrderWithGaps"]),
+        _ => json!([]),
+    };
+    if id != "BB2a" {
+        ensure!(row["invalid_errors"] == errors);
+    }
+    match id {
+        "BB1b" | "BB1c" => ensure!(row["invalid_alerts"] == json!(["errors.implicit.blankVote"])),
+        "BB2d" => ensure!(row["invalid_alerts"] == json!(["errors.explicit.alert"])),
+        "BB1a" | "BB2c" => ensure!(row["invalid_alerts"] == json!([])),
+        _ => {}
+    }
+    Ok(())
+}
+
 pub(super) fn run(out: &Path, selected: Option<&str>, pack: Pack) -> Result<()> {
     ensure!(
         env::var(pack.guard()).as_deref() == Ok("true")
@@ -779,6 +903,25 @@ pub(super) fn run(out: &Path, selected: Option<&str>, pack: Pack) -> Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn policy_cases_have_exact_source_titles_and_verify_the_opening() {
+        let suite =
+            include_str!("../../../../scripts/e2e/robot/battery/portal/ballot-behaviour.robot");
+        for case in BEHAVIOUR {
+            assert_eq!(suite.lines().filter(|l| *l == case.title).count(), 1);
+            let doc = document("0123456789ab", case, Pack::Behaviour).unwrap();
+            assert_eq!(
+                array(&doc["candidates"]).unwrap().len(),
+                if case.id.starts_with("BB2") { 4 } else { 3 }
+            );
+            assert!(verify_behaviour(case.id, &json!({}), "c", "a", "b").is_err());
+        }
+        let mut ballot = json!({"ciphertext_verified":true,"ballot_id_matches_file":true,"ballot_id_matches_expected":true,"ballot_style_matches":true,"decode_error":null,"contests":[{"contest_id":"c","selected_candidate_ids":["a","b"],"is_blank_ballot":false,"is_explicit_invalid":false,"is_decline_to_vote":false,"ranks":{"a":0,"b":2},"invalid_errors":["errors.implicit.preferenceOrderWithGaps"]}]});
+        verify_behaviour("BB5c", &ballot, "c", "a", "b").unwrap();
+        ballot["contests"][0]["ranks"]["b"] = 1.into();
+        assert!(verify_behaviour("BB5c", &ballot, "c", "a", "b").is_err());
+    }
+
     #[test]
     fn kiosk_checks_match_only_the_offered_election_and_receipt() {
         let receipt = "123456789abcdef0";

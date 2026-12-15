@@ -757,6 +757,7 @@ fn main() -> Result<()> {
     }
     let pack = match first.as_deref() {
         Some("--event-branding") => Some(branding::Pack::Branding),
+        Some("--ballot-behaviour") => Some(branding::Pack::Behaviour),
         Some("--ballot-layout") => Some(branding::Pack::Layout),
         _ => None,
     };

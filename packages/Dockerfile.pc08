@@ -17,6 +17,7 @@ COPY --from=node-deps /opt/step-e2e/browser/node_modules /opt/step-e2e/browser/n
 COPY e2e/examples/step-election-plurality/pc08-browser.mjs /opt/step-e2e/browser/pc08-browser.mjs
 COPY e2e/examples/step-election-plurality/admin-forms.mjs /opt/step-e2e/browser/admin-forms.mjs
 COPY e2e/examples/step-election-plurality/admin-replay.mjs /opt/step-e2e/browser/admin-replay.mjs
+COPY e2e/examples/step-election-plurality/behaviour-controls.mjs /opt/step-e2e/browser/behaviour-controls.mjs
 COPY e2e/examples/step-election-plurality/branding-browser.mjs /opt/step-e2e/browser/branding-browser.mjs
 COPY e2e/examples/step-election-plurality/layout-controls.mjs /opt/step-e2e/browser/layout-controls.mjs
 COPY e2e/examples/step-election-plurality/cast-dialog-controls.mjs /opt/step-e2e/browser/cast-dialog-controls.mjs
