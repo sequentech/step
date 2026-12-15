@@ -1082,10 +1082,6 @@ type UserProfileConfiguration {
   groups: [UserProfileAttributeGroup!]!
 }
 
-type VoteNotificationKeysOutput {
-  keys: [VoteNotificationPublicKey!]!
-}
-
 type VoteNotificationPublicKey {
   active_from: String!
   alg: String!
@@ -1809,7 +1805,6 @@ type mutation_root {
   generate_report(election_event_id: String, report_id: String!, report_mode: String!, tenant_id: String!): generateReportOutput
   generate_template(election_event_id: String!, election_id: String!, tally_session_id: String!, type: String!): GenerateTemplateOutput
   generate_transmission_report(election_event_id: String!, election_id: String, tally_session_id: String, tenant_id: String!): generateReportOutput
-  generate_vote_notification_key(active_from: String!, alg: String!, election_event_id: uuid!, kid: String!): VoteNotificationPublicKey
   generate_voter_information_letter(election_event_id: String!, voter_id: String!): VoterInformationLetterOutput!
   get_ballot_publication_changes(ballot_publication_id: uuid!, election_event_id: uuid!, limit: Int): GetBallotPublicationChangesOutput
   get_manual_verification_pdf(body: GetManualVerificationInput!): GetManualVerificationOutput
@@ -1828,6 +1823,7 @@ type mutation_root {
   import_templates(document_id: String!, sha256: String, tenant_id: String!): templateOutput
   import_tenant_config(document_id: String!, import_configurations: ImportOptions, sha256: String, tenant_id: String!): ImportTenantOutput
   import_users(document_id: String!, election_event_id: String, sha256: String, tenant_id: String!): taskOutput
+  import_vote_notification_key(active_from: String!, alg: String!, kid: String!, private_key: String!): VoteNotificationPublicKey
   insertElectionEvent(object: CreateElectionEventInput!): CreateElectionEventOutput
   """insertTenant"""
   insertTenant(slug: String!): InsertTenantOutput
@@ -6668,7 +6664,6 @@ type query_root {
   fetch data from the table: "sequent_backend.trustee" using primary key columns
   """
   sequent_backend_trustee_by_pk(id: uuid!): trustee
-  vote_notification_keys(election_event_id: uuid!): VoteNotificationKeysOutput
   vote_notification_reconciliation(election_event_id: uuid!): VoteNotificationReconciliationOutput
 }
 
