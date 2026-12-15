@@ -7,7 +7,12 @@ mod path_segment;
 mod permission;
 mod realm;
 mod role;
+#[cfg(test)]
+mod test_support;
 mod user;
+
+#[cfg(test)]
+mod path_segment_tests;
 
 pub use self::admin_client::*;
 pub use self::path_segment::*;

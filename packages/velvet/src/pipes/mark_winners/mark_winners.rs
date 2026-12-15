@@ -40,7 +40,11 @@ impl MarkWinners {
     pub fn get_winners(contest_result: &ContestResult) -> Vec<WinnerResult> {
         let mut winners = contest_result.candidate_result.clone();
 
-        winners.retain(|w| !w.candidate.is_explicit_blank() && !w.candidate.is_explicit_invalid());
+        winners.retain(|w| {
+            !w.candidate.is_explicit_blank()
+                && !w.candidate.is_explicit_invalid()
+                && !w.candidate.is_disabled()
+        });
 
         winners.sort_by(|a, b| {
             match b.total_count.cmp(&a.total_count) {
@@ -231,4 +235,64 @@ pub struct WinnerResult {
     pub candidate: Candidate,
     pub total_count: u64,
     pub winning_position: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sequent_core::ballot::{CandidatePresentation, Contest};
+
+    fn candidate_result(id: &str, is_disabled: bool, total_count: u64) -> CandidateResult {
+        CandidateResult {
+            candidate: Candidate {
+                id: id.to_string(),
+                name: Some(id.to_string()),
+                presentation: Some(CandidatePresentation {
+                    is_disabled: Some(is_disabled),
+                    ..CandidatePresentation::default()
+                }),
+                ..Candidate::default()
+            },
+            percentage_votes: 0.0,
+            total_count,
+        }
+    }
+
+    fn winner_positions(candidate_result: Vec<CandidateResult>) -> Vec<(String, usize)> {
+        let contest_result = ContestResult {
+            contest: Contest {
+                winning_candidates_num: 2,
+                ..Contest::default()
+            },
+            candidate_result,
+            ..ContestResult::default()
+        };
+        MarkWinners::get_winners(&contest_result)
+            .into_iter()
+            .map(|winner| (winner.candidate.id, winner.winning_position))
+            .collect()
+    }
+
+    #[test]
+    fn winners_exclude_disabled_candidates() {
+        assert_eq!(
+            winner_positions(vec![
+                candidate_result("disabled", true, 30),
+                candidate_result("first", false, 20),
+                candidate_result("second", false, 10),
+            ]),
+            vec![("first".to_string(), 1), ("second".to_string(), 2)]
+        );
+    }
+
+    #[test]
+    fn winners_leave_seat_empty_rather_than_fill_it_with_disabled_candidate() {
+        assert_eq!(
+            winner_positions(vec![
+                candidate_result("enabled", false, 5),
+                candidate_result("disabled", true, 0),
+            ]),
+            vec![("enabled".to_string(), 1)]
+        );
+    }
 }

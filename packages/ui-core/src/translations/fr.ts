@@ -73,12 +73,15 @@ const frenchTranslation: TranslationType = {
                 bytesToUtf8Conversion:
                     "Erreur de conversion des octets de l'option de vote écrite en chaîne UTF-8 : {{errorMessage}}",
                 ballotTooLarge: "Vote plus grand que prévu",
+                duplicatedSelection: "La même option a été sélectionnée plus d'une fois",
             },
             implicit: {
                 selectedMax:
                     "Le nombre d'options sélectionnées {{numSelected}} est supérieur au maximum {{max}}",
                 selectedMin:
                     "Le nombre d'options sélectionnées {{numSelected}} est inférieur au minimum {{min}}",
+                selectedDisabledCandidate:
+                    "Vote invalide! Un candidat désactivé a été sélectionné.",
             },
             explicit: {
                 notAllowed:

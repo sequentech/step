@@ -12,6 +12,7 @@ use strand::symm::SymmetricKey;
 use strand::backend::ristretto::RistrettoCtx;
 use tracing::info;
 
+use crate::protocol::session::session::catch_step_panic;
 use crate::protocol::trustee2::Trustee;
 use crate::protocol::trustee2::TrusteeConfig;
 use crate::util::ProtocolError;
@@ -58,7 +59,9 @@ impl<C: Ctx> SessionM<C> {
     pub fn step(&mut self, messages: &Vec<GrpcB3Message>) -> Result<Vec<Message>, ProtocolError> {
         // NOTE: we must call step even if there are no new remote messages
         // because there may be actions pending in the trustees LocalBoard.
-        let step_result = self.trustee.step(messages)?;
+        // A panic in the step is an error for this board only: SessionSet logs
+        // it and goes on with its other boards.
+        let step_result = catch_step_panic(|| self.trustee.step(messages))?;
 
         Ok(step_result.messages)
     }

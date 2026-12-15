@@ -350,6 +350,8 @@ fn compute_pk_<C: Ctx>(
     threshold: &TrusteeCount,
     trustee: &Trustee<C>,
 ) -> Result<(C::E, Vec<C::E>), ProtocolError> {
+    datalog::verify_shares_hashes(shares_hs, num_t)?;
+
     let ctx = C::default();
     let cfg = trustee.get_configuration(cfg_h)?;
     let zkp = Zkp::new(&ctx);
