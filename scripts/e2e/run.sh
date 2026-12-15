@@ -93,7 +93,7 @@ elif [[ -n $layout_case ]]; then
 fi
 if [[ $native_case == rust-cast-dialogs ]]; then
     case "$cast_case" in
-        ''|PC-01|PC-02|PC-03|PC-04|PC-05|PC-06|PC-07) ;;
+        ''|PC-01|PC-02|PC-03|PC-04|PC-05|PC-06|PC-07|PC-08a|PC-08b|PC-04c|PC-07c) ;;
         *) echo 'Unknown native cast-dialog case; use rust-pc08-browser for PC-08.' >&2; exit 2 ;;
     esac
 elif [[ -n $cast_case ]]; then

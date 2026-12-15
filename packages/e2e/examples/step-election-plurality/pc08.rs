@@ -77,6 +77,14 @@ const REVIEW_CASES: [ReviewCase; 8] = [
 ];
 const PC08: ReviewCase = REVIEW_CASES[7];
 
+#[rustfmt::skip]
+const COMPANIONS: [ReviewCase; 4] = [
+    ReviewCase { id: "PC-08a", title: "PC-08a Like PC-08 but candidates in the custom order: only the listed order changes", custom: true, ..PC08 },
+    ReviewCase { id: "PC-08b", title: "PC-08b Like PC-08 but the audit button beside the cast button: only its place changes", help: false, ..PC08 },
+    ReviewCase { id: "PC-04c", title: "PC-04c Like PC-03 but the election asks for confirmation: the cast confirmation appears", max: 1, ..PC08 },
+    ReviewCase { id: "PC-07c", title: "PC-07c Like PC-08 but without the cast confirmation: the dialogs stay the same", confirm: false, ..PC08 },
+];
+
 fn document(tag: &str, case: ReviewCase) -> Result<Value> {
     let mut doc = fixture::document(tag)?;
     // The fixture otherwise renders a structured PIN field, not the standard
@@ -291,11 +299,10 @@ pub fn run_dialogs(out: &Path, selected: Option<&str>) -> Result<()> {
             && env::var_os("CI").is_none()
             && env::var_os("GITHUB_ACTIONS").is_none()
     );
-    let cases = &REVIEW_CASES[..7];
-    ensure!(selected.is_none() || cases.iter().any(|case| Some(case.id) == selected));
+    let cases = REVIEW_CASES[..7].iter().chain(&COMPANIONS);
+    ensure!(selected.is_none() || cases.clone().any(|case| Some(case.id) == selected));
     let mut all_passed = true;
     for case in cases
-        .iter()
         .copied()
         .filter(|case| selected.is_none() || Some(case.id) == selected)
     {
@@ -418,12 +425,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn review_cases_match_all_eight_original_published_settings_and_dialogs() {
-        let suite = include_str!("../../../../scripts/e2e/robot/battery/portal/cast-dialogs.robot");
+    fn review_cases_match_original_and_companion_published_settings_and_dialogs() {
+        let suite = concat!(
+            include_str!("../../../../scripts/e2e/robot/battery/portal/cast-dialogs.robot"),
+            "\n",
+            include_str!("../../../../scripts/e2e/robot/battery/portal/matched-companions.robot")
+        );
         let expected = [
             "none", "confirm", "none", "confirm", "none", "confirm", "unfilled", "unfilled",
+            "unfilled", "unfilled", "confirm", "unfilled",
         ];
-        for (case, expected) in REVIEW_CASES.into_iter().zip(expected) {
+        assert_eq!(expected.len(), REVIEW_CASES.len() + COMPANIONS.len());
+        for (case, expected) in REVIEW_CASES.into_iter().chain(COMPANIONS).zip(expected) {
             let narrative = suite.split_once(case.title).unwrap().1;
             let settings = format!(
                 "Then the published ballot should carry    {}    {}    {}    {}    {}",

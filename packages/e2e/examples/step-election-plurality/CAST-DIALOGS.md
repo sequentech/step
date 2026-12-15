@@ -10,7 +10,7 @@ scripts/e2e/run.sh --suite rust-cast-dialogs --cast-case PC-07
 scripts/e2e/run.sh --suite rust-pc08-browser
 ```
 
-PC-01 through PC-07 use a fresh private Compose stack without publishing new
+PC-01 through PC-07 and companions PC-08a, PC-08b, PC-04c and PC-07c use a fresh private Compose stack without publishing new
 ports. They use the existing release CLI, Playwright, audit verifier and tally,
 just as the PC-08 native demo does. Rust checks the five published settings,
 stops the browser until it has verified the challenge and zero stored ballots,

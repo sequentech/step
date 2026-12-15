@@ -23,7 +23,7 @@ const id = text => {
 
 async function journey(path) {
     const { tenant, event, user, case: name, dialog, custom, help: inHelp } = JSON.parse(await readFile(path + "/browser-input.json"));
-    assert(/^PC-0[1-8]$/.test(name) && typeof custom === "boolean" && typeof inHelp === "boolean");
+    assert(/^PC-0(?:[1-8]|8[ab]|[47]c)$/.test(name) && typeof custom === "boolean" && typeof inHelp === "boolean");
     assert(["none", "confirm", "unfilled"].includes(dialog));
     const capture = name === "PC-08";
     const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
