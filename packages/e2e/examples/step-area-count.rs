@@ -333,7 +333,7 @@ impl Case {
 
 fn read(path: &Path) -> Result<Value> {
     let f = File::open(path).context("Expected Velvet output missing")?;
-    Ok(serde_json::from_reader(f).context("Malformed Velvet output")?)
+    serde_json::from_reader(f).context("Malformed Velvet output")
 }
 
 fn check_totals(result: &Value, expected: &[u32], scope: &str) -> Result<()> {
