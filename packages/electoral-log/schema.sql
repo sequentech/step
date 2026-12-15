@@ -99,6 +99,9 @@ CREATE TABLE IF NOT EXISTS ballot_box_ballot (
     PRIMARY KEY (election_event_id, seq),
     UNIQUE (election_event_id, ballot_id)
 ) PARTITION BY LIST (election_event_id);
+-- When a Datafix `SetVoted` sent for the ballot got no usable reply, so VoterView may
+-- have recorded it.
+ALTER TABLE ballot_box_ballot ADD COLUMN IF NOT EXISTS set_voted_unconfirmed_at TIMESTAMPTZ;
 -- A voter's ballots, for the voter's status and lookups.
 CREATE INDEX IF NOT EXISTS ballot_box_ballot_voter ON ballot_box_ballot (election_event_id, voter_id);
 -- The tally input of an area: each voter's latest ballot, in voter order, without

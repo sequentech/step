@@ -126,6 +126,46 @@ impl DatafixVotes for PgDatafixVotes {
                 }
             })
     }
+
+    async fn has_unconfirmed_set_voted(
+        &self,
+        _tenant_id: &str,
+        election_event_id: &str,
+        voter_id: &str,
+    ) -> anyhow::Result<bool> {
+        get_event_store(election_event_id)
+            .await?
+            .has_unconfirmed_set_voted(election_event_id, voter_id)
+            .await
+            .map_err(|err| anyhow!("Error checking for an unconfirmed SetVoted: {err:?}"))
+    }
+
+    async fn mark_set_voted_unconfirmed(
+        &self,
+        _tenant_id: &str,
+        election_event_id: &str,
+        voter_id: &str,
+        cast_vote_id: &Uuid,
+    ) -> anyhow::Result<()> {
+        get_event_store(election_event_id)
+            .await?
+            .mark_set_voted_unconfirmed(election_event_id, voter_id, &cast_vote_id.to_string())
+            .await
+            .map_err(|err| anyhow!("Error recording an unconfirmed SetVoted: {err:?}"))
+    }
+
+    async fn clear_unconfirmed_set_voted(
+        &self,
+        _tenant_id: &str,
+        election_event_id: &str,
+        voter_id: &str,
+    ) -> anyhow::Result<()> {
+        get_event_store(election_event_id)
+            .await?
+            .clear_unconfirmed_set_voted(election_event_id, voter_id)
+            .await
+            .map_err(|err| anyhow!("Error clearing an unconfirmed SetVoted: {err:?}"))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]

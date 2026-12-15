@@ -414,6 +414,46 @@ async fn pending_ballots_become_valid_or_rejected_and_rejections_give_votes_back
 
 #[tokio::test]
 #[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn an_unconfirmed_set_voted_is_kept_on_the_voters_pending_ballots_until_cleared() -> Result<()>
+{
+    let store = store().await?;
+    let (event, election, area, _) = ids();
+    store.create_ballot_box(&event).await?;
+    let ballot =
+        Vote::new(&event, &election, &area, "voter-a", 0).with_status(BallotStatus::Pending);
+    let (_, id) = ballot.accept_with_id(&store).await?;
+    assert!(!store.has_unconfirmed_set_voted(&event, "voter-a").await?);
+
+    store
+        .mark_set_voted_unconfirmed(&event, "voter-a", &id)
+        .await?;
+    assert!(store.has_unconfirmed_set_voted(&event, "voter-a").await?);
+    assert!(!store.has_unconfirmed_set_voted(&event, "voter-b").await?);
+
+    store.clear_unconfirmed_set_voted(&event, "voter-a").await?;
+    assert!(!store.has_unconfirmed_set_voted(&event, "voter-a").await?);
+
+    // Only pending ballots carry it.
+    store
+        .mark_set_voted_unconfirmed(&event, "voter-a", &id)
+        .await?;
+    assert!(
+        store
+            .set_ballot_status(
+                &event,
+                "voter-a",
+                &id,
+                BallotStatus::Pending,
+                BallotStatus::Valid
+            )
+            .await?
+    );
+    assert!(!store.has_unconfirmed_set_voted(&event, "voter-a").await?);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
 async fn pending_ballots_are_listed_for_review_in_pages() -> Result<()> {
     let store = store().await?;
     let (event, election, area, _) = ids();

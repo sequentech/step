@@ -170,8 +170,20 @@ Each ballot in the election event's ballot box carries a status (`pending`,
 `discarded`). Ordinary election events accept ballots as `valid`. A Datafix
 ballot is accepted as `pending` and becomes `valid` or `rejected` through
 `process_cast_vote`. A ballot whose `SetVoted` request could not be delivered,
-or whose outcome is ambiguous, stays `pending` and is retried automatically by
-the `review_cast_votes` beat.
+whose outcome is ambiguous, or that VoterView answered with a SOAP fault, stays
+`pending` and is retried automatically by the `review_cast_votes` beat.
+
+VoterView can also refuse `SetVoted`: it answers that the voter has already
+voted, or it rejects the request. An "already voted" answer that follows an
+earlier `SetVoted` for the same voter that ended without a usable reply
+confirms that earlier request, and the ballot becomes `valid`. Any other
+refusal follows the event's `datafix:set_voted_conflict_policy` annotation:
+
+| Value | Outcome |
+| ----- | ------- |
+| `hold-for-review` (default) | The ballot stays `pending` and the beat sends `SetVoted` again. It becomes `valid` once VoterView accepts it, and `rejected` if an operator disables the voter. |
+| `validate-and-reconcile` | The ballot becomes `valid`, and the next reconciliation reports the conflict. |
+| `discard` | The ballot becomes `rejected`. |
 
 Only `valid` ballots are extracted. To avoid silently under-counting, a tally
 session refuses to proceed while its election and area contain a `pending`
@@ -179,8 +191,9 @@ ballot. A second check runs immediately before ballot extraction.
 
 Wait for `pending` ballots to drain, then re-run the tally. A ballot that stays
 `pending` needs an operator to investigate why `SetVoted` keeps failing to
-be delivered or keeps ending in an ambiguous outcome. See the Datafix /
-VoterView integration reference in the `beyond` repository
+be delivered, keeps ending in an ambiguous outcome or a SOAP fault, or is held
+by the `hold-for-review` policy. The electoral log records each attempt. See
+the Datafix / VoterView integration reference in the `beyond` repository
 (`docs/docusaurus/docs/engineering/datafix_voterview_integration.md`) for the
 state machine and runbook.
 

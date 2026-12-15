@@ -6,8 +6,9 @@
 //! become valid or discarded here.
 
 use crate::domain::datafix_cast_vote::{
-    discard_audit, pre_send_decision, screen_voter, set_voted_audit, set_voted_reply_update,
-    set_voted_retry, InternetChannelUpdate, PreSendDecision, VoterScreening,
+    discard_audit, pre_send_decision, refutes_unconfirmed_set_voted, screen_voter, set_voted_audit,
+    set_voted_decision, set_voted_retry, InternetChannelUpdate, PreSendDecision, SetVotedDecision,
+    UnconfirmedSetVoted, VoterScreening,
 };
 use crate::ports::clock::{Clock, IdGenerator};
 use crate::ports::datafix_cast_vote::{
@@ -18,6 +19,7 @@ use crate::services::cast_votes::{CastVote, CastVoteStatus};
 use crate::services::external::utils::{
     datafix_annotations, external_voter_lock_key, DATAFIX_VOTER_LOCK_SECS,
 };
+use crate::services::external::voterview_requests::SoapSendError;
 use crate::types::error::{Error, Result};
 use chrono::Duration;
 use sequent_core::services::keycloak::get_event_realm;
@@ -110,9 +112,12 @@ where
 
     /// Runs the Datafix send while the per-voter lock is held: validates the
     /// event's Datafix configuration, resolves the voter, and sends `SetVoted`,
-    /// transitioning the row to its terminal status. A request without a
-    /// usable reply leaves the vote `in-progress`: it is retried on the next
-    /// beat and, if the situation persists, requires manual reconciliation.
+    /// moving the row as `set_voted_decision` says. A request without a
+    /// usable reply or answered with a SOAP fault leaves the vote
+    /// `in-progress`: it is retried on the next beat and, if the situation
+    /// persists, requires manual reconciliation. An ambiguous outcome is
+    /// recorded on the vote, so a later "already voted" answer is known to
+    /// confirm it.
     #[instrument(skip(self, lock), fields(cast_vote_id = %cast_vote_id), err)]
     async fn process_locked(
         &self,
@@ -137,9 +142,10 @@ where
             .as_deref()
             .ok_or("Voter id not found")?;
         let election_event = self.load_election_event(&cast_vote).await?;
-        datafix_annotations(&election_event)
+        let conflict_policy = datafix_annotations(&election_event)
             .map_err(|err| format!("Invalid Datafix configuration: {err}"))?
-            .ok_or("Cast vote is pending but the election event is not configured for Datafix")?;
+            .ok_or("Cast vote is pending but the election event is not configured for Datafix")?
+            .set_voted_conflict_policy;
 
         let realm = get_event_realm(&cast_vote.tenant_id, &cast_vote.election_event_id);
         let user = self
@@ -187,6 +193,7 @@ where
             PreSendDecision::SendSetVoted => {}
         }
 
+        let unconfirmed = self.unconfirmed_set_voted(&cast_vote, voter_id).await?;
         let prepared = self
             .voter_view
             .prepare_set_voted(election_event, &username)
@@ -214,12 +221,26 @@ where
 
         match result {
             Ok(result) => {
-                let changed = match set_voted_reply_update(&result.response) {
-                    InternetChannelUpdate::Mark => {
+                let response = &result.response;
+                let decision = set_voted_decision(response, conflict_policy, unconfirmed);
+                if unconfirmed == UnconfirmedSetVoted::Present
+                    && refutes_unconfirmed_set_voted(response)
+                {
+                    self.votes
+                        .clear_unconfirmed_set_voted(
+                            &cast_vote.tenant_id,
+                            &cast_vote.election_event_id,
+                            voter_id,
+                        )
+                        .await
+                        .map_err(task_error)?;
+                }
+                let changed = match decision {
+                    SetVotedDecision::Validate(InternetChannelUpdate::Mark) => {
                         self.transition_cast_vote_and_mark_internet(&cast_vote, &realm, voter_id)
                             .await?
                     }
-                    InternetChannelUpdate::Leave => {
+                    SetVotedDecision::Validate(InternetChannelUpdate::Leave) => {
                         self.transition_cast_vote(
                             &cast_vote,
                             CastVoteStatus::InProgress,
@@ -227,16 +248,49 @@ where
                         )
                         .await?
                     }
+                    SetVotedDecision::Discard => {
+                        self.transition_cast_vote(
+                            &cast_vote,
+                            CastVoteStatus::InProgress,
+                            CastVoteStatus::Discarded,
+                        )
+                        .await?
+                    }
+                    SetVotedDecision::Hold | SetVotedDecision::Retry => false,
                 };
-                let operation = set_voted_audit(&result.response, changed, &result.template_sha256);
+                let operation = set_voted_audit(
+                    response,
+                    decision,
+                    unconfirmed,
+                    changed,
+                    &result.template_sha256,
+                );
                 self.audit_operation(&cast_vote, voter_id, &username, operation)
                     .await;
+                if decision == SetVotedDecision::Retry {
+                    return Err(format!(
+                        "VoterView SetVoted answered {}; the vote stays in-progress",
+                        response.classification()
+                    )
+                    .into());
+                }
                 Ok(())
             }
             Err(err) => {
                 let retry = set_voted_retry(&err, &template_sha256);
                 self.audit_operation(&cast_vote, voter_id, &username, retry.audit)
                     .await;
+                if matches!(err, SoapSendError::Ambiguous(_)) {
+                    self.votes
+                        .mark_set_voted_unconfirmed(
+                            &cast_vote.tenant_id,
+                            &cast_vote.election_event_id,
+                            voter_id,
+                            cast_vote_id,
+                        )
+                        .await
+                        .map_err(task_error)?;
+                }
                 Err(retry.error.into())
             }
         }
@@ -275,6 +329,26 @@ where
             .has_valid_vote(&cast_vote.tenant_id, &cast_vote.election_event_id, voter_id)
             .await
             .map_err(task_error)
+    }
+
+    /// Whether one of the voter's in-progress votes carries an unconfirmed
+    /// `SetVoted`.
+    #[instrument(skip(self, cast_vote), fields(cast_vote_id = %cast_vote.id), err)]
+    async fn unconfirmed_set_voted(
+        &self,
+        cast_vote: &CastVote,
+        voter_id: &str,
+    ) -> Result<UnconfirmedSetVoted> {
+        let present = self
+            .votes
+            .has_unconfirmed_set_voted(&cast_vote.tenant_id, &cast_vote.election_event_id, voter_id)
+            .await
+            .map_err(task_error)?;
+        Ok(if present {
+            UnconfirmedSetVoted::Present
+        } else {
+            UnconfirmedSetVoted::Absent
+        })
     }
 
     /// Compare-and-sets the vote from `expected` to `next` in its own
