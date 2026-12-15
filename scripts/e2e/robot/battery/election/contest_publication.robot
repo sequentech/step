@@ -127,7 +127,7 @@ The ballot style carries external-procedure tie breaking with the contest
 
 An unknown tie breaking policy is silently dropped by the ballot style builder
     [Documentation]    The builder reads the policy with .ok() (sequent-core ballot_style.rs:323-330);
-    ...    on the stack the import check refuses the value first (import_check_stack.robot).
+    ...    on the OVCS stack the import check refuses the value first (import_check_stack.robot).
     [Tags]    scope:contest.tally_configuration    field:tie_breaking_policy    value:unknown    layer:import-persistence-publication-contract
     [Template]    The ballot style carries the contest setting
     tally_configuration    {"tie_breaking_policy": "coin-toss"}    contest    tie_breaking_policy    null
@@ -177,7 +177,7 @@ An unknown preference gaps policy is refused by the ballot style builder
     [Template]    The ballot style builder refuses the contest setting
     presentation.preference_gaps_policy    ignore    unknown variant `ignore`
 
-The release ballot style gives a contest without presentation permissive policies and write-ins
+The ballot style gives a contest without presentation permissive policies and write-ins
     [Tags]    scope:contest    field:presentation    value:absent    layer:import-persistence-publication-contract
     Given A council contest with permissive policies where voters choose between 0 and 2 candidates
     And the contest setting presentation is <absent>
@@ -190,24 +190,24 @@ The release ballot style gives a contest without presentation permissive policie
     And the ballot style contest presentation setting base32_writeins should be true
 
 The ballot style carries the list candidate layout
-    [Tags]    scope:contest.presentation    field:candidates_layout    value:list    layer:import-persistence-publication-contract
+    [Tags]    product:ovcs    scope:contest.presentation    field:candidates_layout    value:list    layer:import-persistence-publication-contract
     [Template]    The ballot style keeps the contest presentation setting unchanged
     candidates_layout    list
 
 The ballot style carries the paper grid candidate layout
-    [Tags]    scope:contest.presentation    field:candidates_layout    value:paper-grid    layer:import-persistence-publication-contract
+    [Tags]    product:ovcs    scope:contest.presentation    field:candidates_layout    value:paper-grid    layer:import-persistence-publication-contract
     [Template]    The ballot style keeps the contest presentation setting unchanged
     candidates_layout    paper-grid
 
 The ballot style writes no candidate layout for a contest without one
-    [Tags]    scope:contest.presentation    field:candidates_layout    value:absent    layer:import-persistence-publication-contract
+    [Tags]    product:ovcs    scope:contest.presentation    field:candidates_layout    value:absent    layer:import-persistence-publication-contract
     Given A council contest with permissive policies where voters choose between 0 and 2 candidates
     And the contest setting presentation.candidates_layout is <absent>
     When the ballot style is built
     Then the ballot style contest presentation setting candidates_layout should be <absent>
 
 An unknown candidate layout is refused by the ballot style builder
-    [Tags]    scope:contest.presentation    field:candidates_layout    layer:expected-refusal
+    [Tags]    product:ovcs    scope:contest.presentation    field:candidates_layout    layer:expected-refusal
     [Template]    The ballot style builder refuses the contest setting
     presentation.candidates_layout    grid    unknown variant `grid`
 
@@ -278,7 +278,7 @@ The ballot style carries collapsible lists enabled-collapsed
 
 The ballot style keeps an unlisted collapsible lists value because the setting is free text
     [Documentation]    ContestPresentation.collapsible_lists is an Option<String> (sequent-core
-    ...    ballot.rs:2083); on the stack the import check refuses the value first
+    ...    ballot.rs:2083); on the OVCS stack the import check refuses the value first
     ...    (import_check_stack.robot).
     [Tags]    scope:contest.presentation    field:collapsible_lists    value:unknown    layer:import-persistence-publication-contract
     [Template]    The ballot style keeps the contest presentation setting unchanged

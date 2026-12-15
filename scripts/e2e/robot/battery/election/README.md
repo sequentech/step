@@ -9,6 +9,12 @@ Robot cases for the OVCS rows of the field index in the scopes `election*`,
 `contest.presentation.candidates_layout`. `evidence.json` maps each row and
 value to its cases.
 
+The same suites serve OVCS and release 10.1. A case only one product supports
+carries `product:ovcs` or `product:release-10.1` (`import_check_stack.robot` is
+OVCS only), and `ElectionStack.py` branches on the product where the refusal
+wording or the published fields differ. A configuration of `stack-events.json`
+may add product-only settings under `products.<product>`.
+
 | Suite | Lane | What it shows |
 | --- | --- | --- |
 | `contest_selection_rules.robot` | `lane-core` | Over-, under-, blank and invalid vote policies on a voter's marks |
@@ -135,9 +141,10 @@ event that offers only Asia/Kolkata and Asia/Dubai.
 portal, so this directory covers their publication; how the portal shows them
 needs browser cases.
 
-Removed for OVCS: the slate `alias`, `description` and `external_id` cases.
-An OVCS slate has only `id`, `name` and `members` and refuses other fields
-(sequent-core `election_config/slates/mod.rs`, `deny_unknown_fields`). The
+The slate `alias`, `description` and `external_id` cases are release 10.1 only
+(`product:release-10.1`): an OVCS slate has only `id`, `name` and `members` and
+refuses other fields (sequent-core `election_config/slates/mod.rs`,
+`deny_unknown_fields`). The
 read-back cases of settings no OVCS code decides with (`election.is_kiosk`,
 `spoil_ballot_option`, `is_consolidated_ballot_encoding`, `contest.is_active`,
 `is_encrypted`, `conditions`, and the presentation keys `is_grace_priod`,

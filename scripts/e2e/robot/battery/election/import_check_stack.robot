@@ -14,11 +14,15 @@ Documentation    Election and contest values the OVCS import check refuses befor
 ...              election_config/problem.rs:303-317), which step-cli prints. Paths name the
 ...              file as authored, before import gives every record a new id. Every case
 ...              changes one value of the fixture that imports in the other suites.
+...
+...              OVCS only (product:ovcs): release 10.1 has no sequent-core election_config, so
+...              harvest checks only the zip and JSON shape and these values fail inside the
+...              import task instead.
 Library          ../common/BatteryElection.py
 Library          ElectionStack.py
 Test Teardown    Remove the local fixture and CLI session
 Test Timeout     5 minutes
-Test Tags        lane-stack
+Test Tags        lane-stack    product:ovcs
 
 *** Test Cases ***
 The import check refuses a grace period policy it does not know

@@ -200,40 +200,40 @@ The ballot style carries back from voting to the start screen
     voting_screen_back_policy    start-screen
 
 The ballot style carries the election's time zone
-    [Tags]    scope:election.presentation    field:timezone    value:configured    layer:import-persistence-publication-contract
+    [Tags]    product:ovcs    scope:election.presentation    field:timezone    value:configured    layer:import-persistence-publication-contract
     [Template]    The ballot style keeps the election presentation setting unchanged
     timezone    Asia/Dubai
 
 The ballot style gives an election without a time zone a null zone
-    [Tags]    scope:election.presentation    field:timezone    value:absent    layer:import-persistence-publication-contract
+    [Tags]    product:ovcs    scope:election.presentation    field:timezone    value:absent    layer:import-persistence-publication-contract
     Given A council contest with permissive policies where voters choose between 0 and 2 candidates
     And the election setting presentation.timezone is <absent>
     When the ballot style is built
     Then the ballot style election presentation setting timezone should be null
 
 The ballot style carries a planned voting close with its zone
-    [Tags]    scope:election.presentation    field:planned_voting_close    layer:import-persistence-publication-contract
+    [Tags]    product:ovcs    scope:election.presentation    field:planned_voting_close    layer:import-persistence-publication-contract
     [Template]    The ballot style keeps the election presentation setting unchanged
     planned_voting_close    {"scheduled_at": "2027-03-01T20:00:00Z", "timezone": "Asia/Dubai"}
 
 The ballot style carries a planned voting close without a zone and writes no zone
-    [Tags]    scope:election.presentation.planned_voting_close    field:timezone    value:absent    layer:import-persistence-publication-contract
+    [Tags]    product:ovcs    scope:election.presentation.planned_voting_close    field:timezone    value:absent    layer:import-persistence-publication-contract
     [Template]    The ballot style keeps the election presentation setting unchanged
     planned_voting_close    {"scheduled_at": "2027-03-01T20:00:00Z"}
 
 The ballot style writes no planned voting close for an election without one
-    [Tags]    scope:election.presentation    field:planned_voting_close    value:absent    layer:import-persistence-publication-contract
+    [Tags]    product:ovcs    scope:election.presentation    field:planned_voting_close    value:absent    layer:import-persistence-publication-contract
     Given A council contest with permissive policies where voters choose between 0 and 2 candidates
     And the election setting presentation.planned_voting_close is <absent>
     When the ballot style is built
     Then the ballot style election presentation setting planned_voting_close should be <absent>
 
 A planned voting close without its date is refused by the ballot style builder
-    [Tags]    scope:election.presentation.planned_voting_close    field:scheduled_at    value:absent    layer:expected-refusal
+    [Tags]    product:ovcs    scope:election.presentation.planned_voting_close    field:scheduled_at    value:absent    layer:expected-refusal
     [Template]    The ballot style builder refuses the election presentation setting
     planned_voting_close    {"timezone": "Asia/Dubai"}    missing field `scheduled_at`
 
-The release ballot style gives an election without presentation the release defaults
+The ballot style gives an election without presentation the defaults
     [Tags]    scope:election    field:presentation    value:absent    layer:import-persistence-publication-contract
     Given A council contest with permissive policies where voters choose between 0 and 2 candidates
     And the election setting presentation is <absent>
@@ -356,7 +356,7 @@ The ballot style carries disallowing the initialization report
 
 An initialization report flag inside the election presentation is dropped by the ballot style builder
     [Documentation]    The TypeScript ElectionPresentation declares initialization_report_generated,
-    ...    but the OVCS Rust ElectionPresentation has no such field, so publication drops it.
+    ...    but the Rust ElectionPresentation has no such field, so publication drops it.
     ...    The real flag is the election column of the same name, set by windmill.
     [Tags]    scope:election.presentation    field:initialization_report_generated    layer:import-persistence-publication-contract
     [Template]    The ballot style builder drops the election presentation setting

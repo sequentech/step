@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Election, contest, slate and area settings that the OVCS services
+Documentation    Election, contest, slate and area settings that the services
 ...              only carry: import stores them, windmill publishes them in the ballot style
 ...              voters download, and no service decides anything with them. Each case reads
 ...              one value back from the published ballot style of a named configuration in
@@ -11,6 +11,9 @@ Documentation    Election, contest, slate and area settings that the OVCS servic
 ...              policy, the slate checks at import) are asserted as that decision.
 ...
 ...              These are publication contracts, not observations of the voting portal.
+...              Settings only one product has (OVCS time zones and candidate layouts, release
+...              10.1 slate alias, description and external id) are set by the `products` part
+...              of their configuration in stack-events.json, and their cases carry the product tag.
 Library          ../common/BatteryElection.py
 Library          ElectionStack.py
 Test Teardown    Remove the local fixture and CLI session
@@ -131,27 +134,27 @@ The published ballot carries the legacy multi-contest encoding derived from over
     published-west    "not-allowed-with-msg-and-disable"    "legacy"
 
 The published ballot carries the paper grid candidate layout
-    [Tags]    scope:contest.presentation    field:candidates_layout    value:paper-grid    layer:import-persistence-publication-contract
+    [Tags]    product:ovcs    scope:contest.presentation    field:candidates_layout    value:paper-grid    layer:import-persistence-publication-contract
     [Template]    The stored and published contest presentation carries
     published-north    candidates_layout    "paper-grid"
 
 The published ballot carries the list candidate layout
-    [Tags]    scope:contest.presentation    field:candidates_layout    value:list    layer:import-persistence-publication-contract
+    [Tags]    product:ovcs    scope:contest.presentation    field:candidates_layout    value:list    layer:import-persistence-publication-contract
     [Template]    The stored and published contest presentation carries
     published-south    candidates_layout    "list"
 
 The published ballot carries the election's time zone
-    [Tags]    scope:election.presentation    field:timezone    layer:import-persistence-publication-contract
+    [Tags]    product:ovcs    scope:election.presentation    field:timezone    layer:import-persistence-publication-contract
     [Template]    The published ballot style of the configured event carries
     published-north    election_presentation.timezone    "Asia/Dubai"
 
 The published ballot carries a planned voting close with its zone
-    [Tags]    scope:election.presentation    field:planned_voting_close    field:scheduled_at    field:timezone    layer:import-persistence-publication-contract
+    [Tags]    product:ovcs    scope:election.presentation    field:planned_voting_close    field:scheduled_at    field:timezone    layer:import-persistence-publication-contract
     [Template]    The published ballot style of the configured event carries
     published-north    election_presentation.planned_voting_close    {"scheduled_at": "2027-03-01T20:00:00Z", "timezone": "Asia/Dubai"}
 
 The published ballot carries a planned voting close without a zone
-    [Tags]    scope:election.presentation.planned_voting_close    field:timezone    value:absent    layer:import-persistence-publication-contract
+    [Tags]    product:ovcs    scope:election.presentation.planned_voting_close    field:timezone    value:absent    layer:import-persistence-publication-contract
     [Template]    The published ballot style of the configured event carries
     published-south    election_presentation.planned_voting_close    {"scheduled_at": "2027-03-01T20:00:00Z"}
 
@@ -176,6 +179,14 @@ The published slate carries its id and names
     Given the configured election event published-north is imported and published
     Then the published slate blue should have name {"en": "Blue team", "fr": "Équipe bleue"}
 
+The published slate carries its id, names, alias, description and external identifier
+    [Tags]    product:release-10.1    scope:slate    field:id    field:name    field:alias    field:description    field:external_id    layer:import-persistence-publication-contract
+    Given the configured election event published-north is imported and published
+    Then the published slate blue should have name {"en": "Blue team", "fr": "Équipe bleue"}
+    And the published slate blue should have alias "Blue"
+    And the published slate blue should have description "Two councillors for the north"
+    And the published slate blue should have external_id "blue-2026"
+
 The published slate carries the exact members its configuration lists, in order
     [Tags]    scope:slate    field:members    layer:import-persistence-publication-contract
     Given the configured election event published-west is imported and published
@@ -199,6 +210,24 @@ Import refuses a slate with an empty English name
     [Template]    Import refuses the slate configuration
     {"version": 1, "slates": [{"id": "blue", "name": {"en": ""}, "members": {"{contest}": ["{Alice}"]}}]}
     ...    slate 'blue' has an empty name in 'en'
+
+Import refuses a slate alias of 121 characters
+    [Tags]    product:release-10.1    scope:slate    field:alias    layer:expected-refusal
+    [Template]    Import refuses the slate configuration
+    {"version": 1, "slates": [{"id": "blue", "name": {"en": "Blue team"}, "alias": "${{'a' * 121}}", "members": {"{contest}": ["{Alice}"]}}]}
+    ...    the alias of slate 'blue' is longer than 120 characters
+
+Import refuses a slate description of 1001 characters
+    [Tags]    product:release-10.1    scope:slate    field:description    layer:expected-refusal
+    [Template]    Import refuses the slate configuration
+    {"version": 1, "slates": [{"id": "blue", "name": {"en": "Blue team"}, "description": "${{'d' * 1001}}", "members": {"{contest}": ["{Alice}"]}}]}
+    ...    the description of slate 'blue' is longer than 1000 characters
+
+Import refuses a slate external identifier of 256 characters
+    [Tags]    product:release-10.1    scope:slate    field:external_id    layer:expected-refusal
+    [Template]    Import refuses the slate configuration
+    {"version": 1, "slates": [{"id": "blue", "name": {"en": "Blue team"}, "external_id": "${{'x' * 256}}", "members": {"{contest}": ["{Alice}"]}}]}
+    ...    the external_id of slate 'blue' is longer than 255 characters
 
 The published ballot carries the init report setting allowed
     [Tags]    scope:election.presentation    field:init_report    value:allowed    layer:import-persistence-publication-contract

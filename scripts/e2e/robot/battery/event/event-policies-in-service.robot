@@ -5,7 +5,7 @@
 Documentation    Event settings the services act on. Each case imports its own synthetic event and
 ...              observes what the product does with the setting: whether the ballot can be published,
 ...              whether a voter may read the cast vote log, which language the voter sign-in uses,
-...              and whether an archived event takes ballots. Every
+...              whether an archived event takes ballots and who may import a labelled event. Every
 ...              refusal has a matched case that differs only in that one setting and is accepted.
 Library          ../common/BatteryElection.py
 Library          EventContracts.py
@@ -93,9 +93,10 @@ An event that is not archived takes a ballot and closes on request
     Then the stored online voting status of the election should be CLOSED
 
 An event that publishes only after lockdown still publishes before it is locked down
-    [Documentation]    Ignored-path case: OVCS declares publish_policy (sequent-core src/ballot.rs:1366)
-    ...                but no service decides on it; publication is gated by locked_down alone
-    ...                (harvest/src/routes/ballot_publication.rs:169-180). Storage contract, not behaviour.
+    [Documentation]    Ignored-path case: the product declares publish_policy (sequent-core src/ballot.rs:1366
+    ...                on OVCS) but no service decides on it; publication is gated by locked_down alone
+    ...                (harvest/src/routes/ballot_publication.rs:169-180; :155-160 on release 10.1, where no
+    ...                harvest or windmill code reads publish_policy either). Storage contract, not behaviour.
     [Tags]    scope:event.presentation
     Given a synthetic election event with 1 eligible voters
     And the event setting "presentation.publish_policy" is "after-lockdown"
@@ -107,7 +108,9 @@ An event that publishes only after lockdown still publishes before it is locked 
 
 A candidate picture is accepted when its address names the same document
     [Documentation]    Keep the address from the mismatched picture refusal. Only the document ID changes.
-    [Tags]    scope:candidate
+    ...                OVCS checks that a picture address names its document (sequent-core
+    ...                election_config/validate.rs check_images); release 10.1 has no such check.
+    [Tags]    scope:candidate    product:ovcs
     Given a synthetic election event with 1 eligible voters
     And the candidate Alice setting "image_document_id" is "robot-image-other"
     And the candidate Alice setting "presentation.urls" is [{"url": "https://example.invalid/robot/robot-image-other/alice.png", "kind": "image", "title": "Alice portrait", "is_image": true}]
@@ -116,8 +119,35 @@ A candidate picture is accepted when its address names the same document
 
 An administrator missing the election permission label cannot start the event's key ceremony
     [Documentation]    In the Keys tab case the same administrator succeeds with an unlabelled election.
-    [Tags]    scope:election    expected-refusal    layer:expected-refusal    -layer:service-behaviour
+    ...                OVCS only for now: release 10.1 answers an administrator without permission labels
+    ...                with an error instead of the permission-labels refusal
+    ...                (windmill services/ceremonies/keys_ceremony.rs validate_permission_labels).
+    [Tags]    scope:election    expected-refusal    layer:expected-refusal    -layer:service-behaviour    product:ovcs
     Given a synthetic election event with 1 eligible voters
     And the election setting "permission_label" is "harbour"
     When the administrator imports the election event
     Then the administrator without the election label should be refused a key ceremony
+
+An administrator without the event's permission label cannot import it
+    [Documentation]    Release 10.1 refuses the import of an event whose permission label the
+    ...                administrator does not hold (harvest src/routes/insert_election_event.rs:70).
+    [Tags]    scope:event    expected-refusal    -layer:service-behaviour    layer:expected-refusal    product:release-10.1
+    Given a synthetic election event with 1 eligible voters
+    And the event setting "permission_label" is "robot-label-held-by-nobody"
+    When importing the election event should be refused
+    Then the import refusal should report "The election event's permission label is outside the user's permission labels"
+    And no election event from this case should be stored
+
+The stored event has no permission label when none is imported
+    [Tags]    scope:event    -layer:service-behaviour    layer:import-persistence-publication-contract    product:release-10.1
+    Given a synthetic election event with 1 eligible voters
+    And the fixture leaves out the event setting "permission_label"
+    When the administrator imports the election event
+    Then the stored event has no "permission_label" setting
+
+The stored event has no permission label when an empty one is imported
+    [Tags]    scope:event    -layer:service-behaviour    layer:import-persistence-publication-contract    product:release-10.1
+    Given a synthetic election event with 1 eligible voters
+    And the event setting "permission_label" is ""
+    When the administrator imports the election event
+    Then the stored event has no "permission_label" setting

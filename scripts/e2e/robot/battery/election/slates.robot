@@ -10,7 +10,9 @@ Documentation    Slates: named groups of candidates a voter can choose in one st
 ...              and the slate code applies a chosen slate to the voter's marks, as the voting
 ...              portal does through sequent-core. A slate has only id, name and members on OVCS
 ...              (election_config/slates/mod.rs:72-80, deny_unknown_fields), so any other slate
-...              field is refused as unknown. `{Alice}` in a configuration stands for Alice's candidate id
+...              field is refused as unknown. Release 10.1 also accepts a slate alias, description
+...              and external id within limits (sequent-core slates/mod.rs:316-368); those cases
+...              carry product:release-10.1. `{Alice}` in a configuration stands for Alice's candidate id
 ...              and `{contest}` for the council contest id.
 Resource         election.resource
 Test Tags        lane-core
@@ -117,6 +119,51 @@ A candidate in two slates is refused by the ballot style builder
     Given a two-seat contest with the slates    ${BLUE}, {"id": "green", "name": {"en": "Green team"}, "members": {"{contest}": ["{Bob}"]}}
     When the ballot style is built
     Then building the ballot style should be refused because a candidate belongs to one slate at most
+
+The ballot style carries a slate alias
+    [Tags]    product:release-10.1    scope:slate    field:alias    layer:core-library
+    Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "alias": "Blues", "members": {"{contest}": ["{Alice}"]}}
+    When the voter chooses slate blue after marking nothing
+    Then the ballot style slate blue should have alias Blues
+
+A slate alias of 121 characters is refused by the ballot style builder
+    [Tags]    product:release-10.1    scope:slate    field:alias    value:above-limit    layer:expected-refusal
+    ${alias}=    Evaluate    "A" * 121
+    Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "alias": "${alias}", "members": {"{contest}": ["{Alice}"]}}
+    When the ballot style is built
+    Then building the ballot style should be refused because the alias of slate 'blue' is longer than 120 characters
+
+A slate alias on two lines is refused by the ballot style builder
+    [Tags]    product:release-10.1    scope:slate    field:alias    layer:expected-refusal
+    Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "alias": "Blue\\nteam", "members": {"{contest}": ["{Alice}"]}}
+    When the ballot style is built
+    Then building the ballot style should be refused because the alias of slate 'blue' must be plain text on one line
+
+The ballot style carries a slate description on two lines
+    [Tags]    product:release-10.1    scope:slate    field:description    layer:core-library
+    Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "description": "Two members\\nfor the council", "members": {"{contest}": ["{Alice}"]}}
+    When the voter chooses slate blue after marking nothing
+    Then the ballot style slate blue should have description "Two members\\nfor the council"
+
+A slate description of 1001 characters is refused by the ballot style builder
+    [Tags]    product:release-10.1    scope:slate    field:description    value:above-limit    layer:expected-refusal
+    ${text}=    Evaluate    "d" * 1001
+    Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "description": "${text}", "members": {"{contest}": ["{Alice}"]}}
+    When the ballot style is built
+    Then building the ballot style should be refused because the description of slate 'blue' is longer than 1000 characters
+
+The ballot style carries a slate external identifier
+    [Tags]    product:release-10.1    scope:slate    field:external_id    layer:core-library
+    Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "external_id": "EA-0042", "members": {"{contest}": ["{Alice}"]}}
+    When the voter chooses slate blue after marking nothing
+    Then the ballot style slate blue should have external_id EA-0042
+
+A slate external identifier of 256 characters is refused by the ballot style builder
+    [Tags]    product:release-10.1    scope:slate    field:external_id    value:above-limit    layer:expected-refusal
+    ${text}=    Evaluate    "x" * 256
+    Given a two-seat contest with the slates    {"id": "blue", "name": {"en": "Blue team"}, "external_id": "${text}", "members": {"{contest}": ["{Alice}"]}}
+    When the ballot style is built
+    Then building the ballot style should be refused because the external_id of slate 'blue' is longer than 255 characters
 
 The ballot style carries a slate name per language
     [Tags]    scope:slate    field:name    layer:core-library

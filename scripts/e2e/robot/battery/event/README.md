@@ -20,8 +20,18 @@ event fails at once with the first error instead of importing again. Each case c
 by name.
 
 Event A uses the manual ceremony policy. OVCS requires a real ceremony key for its
-publication. Event P isolates forensic storage, which needs a pseudonymous event,
-signed receipts and signed ballots. Event B keeps unsigned voting.
+publication; release 10.1 publishes it without one. Event P isolates forensic storage, which
+needs a pseudonymous event, signed receipts and signed ballots. Event B keeps unsigned voting.
+
+## Two products
+
+The same suites serve `ovcs` and `release-10.1` (`../common/product.py`). Cases only one
+product supports carry `product:ovcs` or `product:release-10.1`, and each lane excludes the other
+product's tag. In `configured-events.json` a configured event's `product:<name>` block holds the
+settings only that product declares (OVCS receipts, time zones, lifecycle and other P5 policies;
+release 10.1 number format, page title, tab icon and platform branding). `EventContracts.owners`
+writes them after the shared settings, and only for that product. On release 10.1 the import task
+cases check the failed step only: its task log drops serde's reason.
 
 Cases that change product state (publish, archive, open voting, cast, close voting, import a census,
 configure the results website, write the tenant, export the tenant log) use their own event, imported

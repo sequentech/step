@@ -6,7 +6,7 @@ Documentation    How many marks a contest accepts, how rankings, points and writ
 ...              are recorded, and what the voter sees when they are wrong.
 ...
 ...              The ballot style is built and the marks are encoded, decoded and checked by
-...              OVCS sequent-core, as the voting portal and the tally decode them.
+...              sequent-core, as the voting portal and the tally decode them.
 Resource         election.resource
 Test Tags        lane-core
 

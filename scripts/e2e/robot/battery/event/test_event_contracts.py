@@ -1,13 +1,29 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The configured events apply cleanly to the release's exported fixture."""
+"""The configured events apply cleanly to the exported fixture of each product."""
 
+import os
 import unittest
+from unittest import mock
 
 from scripts.e2e.robot.battery.common import settings
 from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection
 from scripts.e2e.robot.battery.event import EventContracts
+from scripts.e2e.robot.battery.common.product import PRODUCTS, TAG_PREFIX
 from scripts.e2e.robot.battery.event.BallotBuilderRefusals import plain
+
+
+def as_product(name):
+    return mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": name})
+
+
+def authored_document(name, product):
+    """Configured event `name` as `product` authors it."""
+    election = BatteryElection()
+    election.new_event(1)
+    with as_product(product):
+        EventContracts.author(election, EventContracts.authored_events()[name])
+    return election
 
 
 class ConfiguredEventTests(unittest.TestCase):
@@ -18,17 +34,48 @@ class ConfiguredEventTests(unittest.TestCase):
         return election
 
     def test_every_configured_event_applies_to_the_fixture(self):
-        for name, authored in EventContracts.authored_events().items():
-            with self.subTest(event=name):
-                election = self.authored(name)
-                for owner, assignments in EventContracts.owners(authored).items():
-                    item = election.fixture_item(owner)
-                    for path, value in assignments.items():
-                        self.assertEqual(settings.read(item, path), value)
+        """Each assignment holds in the authored fixture, but for the parts a later
+        assignment of the same owner (a product's `presentation.<key>`) replaces."""
+        for product in PRODUCTS:
+            for name, authored in EventContracts.authored_events().items():
+                with self.subTest(product=product, event=name):
+                    election = authored_document(name, product)
+                    for owner, assignments in EventContracts.owners(authored, product).items():
+                        item = election.fixture_item(owner)
+                        for path, value in assignments.items():
+                            later = {p[len(path) + 1:] for p in assignments if p.startswith(path + ".")}
+                            if later:
+                                value = {k: v for k, v in value.items() if k not in later}
+                                actual = settings.read(item, path)
+                                actual = {k: actual[k] for k in value}
+                            else:
+                                actual = settings.read(item, path)
+                            self.assertEqual(actual, value, f"{owner} {path}")
 
     def test_the_event_presentation_is_replaced_not_merged(self):
-        presentation = self.authored("D").document["election_event"]["presentation"]
+        presentation = authored_document("D", "ovcs").document["election_event"]["presentation"]
         self.assertEqual(sorted(presentation), ["i18n", "voting_portal_datetime_format"])
+
+    def test_each_product_authors_only_its_own_block(self):
+        for name in ("D", "E"):
+            with self.subTest(event=name):
+                ovcs = authored_document(name, "ovcs").document["election_event"]["presentation"]
+                release = authored_document(name, "release-10.1").document["election_event"]["presentation"]
+                self.assertEqual(sorted(ovcs), ["i18n", "voting_portal_datetime_format"])
+                self.assertEqual(sorted(release), ["i18n", "number_format_policy", "voting_portal_datetime_format"])
+
+    def test_product_blocks_name_known_products_and_fixture_owners(self):
+        for name, authored in EventContracts.authored_events().items():
+            for key, block in authored.items():
+                if key.startswith(TAG_PREFIX):
+                    with self.subTest(event=name, block=key):
+                        self.assertIn(key[len(TAG_PREFIX):], PRODUCTS)
+                        self.assertNotIn("tally", block)
+                        self.assertFalse([owner for owner in block if owner.startswith(TAG_PREFIX)])
+
+    def test_an_unknown_product_is_refused(self):
+        with self.assertRaises(ValueError):
+            EventContracts.owners(EventContracts.authored_events()["A"], "robot-product")
 
     def test_candidate_names_survive_a_replaced_presentation(self):
         election = self.authored("A")
@@ -60,10 +107,7 @@ class OvcsBundleCheckTests(unittest.TestCase):
     CHANNELS = ("online", "kiosk", "telephone", "early_voting")  # validate.rs VOTING_CHANNELS
 
     def authored(self, name):
-        election = BatteryElection()
-        election.new_event(1)
-        EventContracts.author(election, EventContracts.authored_events()[name])
-        return election.document
+        return authored_document(name, "ovcs").document
 
     def test_forensic_storage_uses_a_pseudonymous_event_with_signed_receipts(self):
         # OVCS also enforces the identity restriction when inserting the database row.
@@ -104,12 +148,37 @@ class OvcsBundleCheckTests(unittest.TestCase):
                         self.assertIn(document, images[0])
 
     def test_no_configured_event_authors_a_release_only_setting(self):
-        for name, owners in EventContracts.authored_events().items():
-            presentation = owners.get("event", {}).get("presentation", {})
+        for name in EventContracts.authored_events():
+            event = self.authored(name)["election_event"]
             with self.subTest(event=name):
-                self.assertFalse(self.RELEASE_ONLY & set(presentation))
-                self.assertNotIn("permission_label", owners.get("event", {}))
+                self.assertFalse(self.RELEASE_ONLY & set(event.get("presentation") or {}))
+                self.assertNotIn("permission_label", event)
 
+
+class ReleaseViewTests(unittest.TestCase):
+    """Release 10.1 imports the same configured events without the OVCS-only settings."""
+
+    # OVCS-only event presentation settings (sequent-core ballot.rs on OVCS; none on 10.1).
+    OVCS_ONLY = {
+        "ballot_identity", "network_data_policy", "receipts", "voter_accessibility_settings_policy",
+        "audio_instructions_policy", "screen_capture_policy", "timezones", "lifecycle_policies",
+        "ballot_tracker_policy", "electoral_log_signer_policy", "batch_anonymity_policy",
+        "file_integrity_policy",
+    }
+    # Configured events only product:ovcs cases read.
+    OVCS_EVENTS = {"P"}
+
+    def test_no_release_event_authors_an_ovcs_only_setting(self):
+        for name in set(EventContracts.authored_events()) - self.OVCS_EVENTS:
+            presentation = authored_document(name, "release-10.1").document["election_event"]["presentation"]
+            with self.subTest(event=name):
+                self.assertFalse(self.OVCS_ONLY & set(presentation or {}))
+
+    def test_the_release_keeps_its_own_settings(self):
+        presentation = authored_document("A", "release-10.1").document["election_event"]["presentation"]
+        self.assertEqual(presentation["number_format_policy"], "comma-period")
+        self.assertEqual(presentation["page_title"], "Robot contract event A")
+        self.assertEqual(presentation["voting_portal_datetime_format"], "legacy-gb-24h")
 
 
 class BallotBuilderReasonTests(unittest.TestCase):

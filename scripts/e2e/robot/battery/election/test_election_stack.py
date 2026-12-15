@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """ElectionStack helpers: the results publication source, the failed import step and election schedules."""
 
+import json
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -16,6 +18,16 @@ from scripts.e2e.robot.battery.election.ElectionStack import (
     _post_tally_settled,
     _redact,
 )
+
+OVCS = {"STEP_E2E_PRODUCT": "ovcs"}
+RELEASE = {"STEP_E2E_PRODUCT": "release-10.1"}
+
+
+def on_product(test, environment):
+    patch = mock.patch.dict(os.environ, environment)
+    patch.start()
+    test.addCleanup(patch.stop)
+
 
 SESSION = "0d6c1b5e-2f3a-4c1d-9e8f-7a6b5c4d3e2f"
 RESULTS = "5b4a3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d"
@@ -203,6 +215,9 @@ if __name__ == "__main__":
 class KeysCeremonyKeyTests(unittest.TestCase):
     """The published ballot style takes its key from the election's keys ceremony
     (windmill services/ballot_styles/ballot_style.rs:135-147)."""
+
+    def setUp(self):
+        on_product(self, OVCS)
 
     def stack(self, ceremony_key, styles):
         stack = ElectionStack.ElectionStack()
@@ -400,3 +415,124 @@ class RefusedImportProblemTests(unittest.TestCase):
         election.last_outcome = None
         with self.assertRaises(AssertionError):
             stack.refusal_lists_warning("election.spoil-without-revote", "elections[0].spoil_ballot_option")
+
+
+class ReleaseKeysCeremonyKeyTests(KeysCeremonyKeyTests):
+    """Release 10.1 publishes the ceremony key without the ceremony id (sequent-core ballot.rs:82-85)."""
+
+    def setUp(self):
+        on_product(self, RELEASE)
+
+    @staticmethod
+    def style(key, ceremony, demo=False):
+        public_key = {"public_key": key, "is_demo": demo}
+        if ceremony is not None:
+            public_key["keys_ceremony_id"] = ceremony
+        return {"election_id": "election-id", "area_id": "area", "public_key": public_key}
+
+    def test_the_ceremony_key_without_an_id_passes(self):
+        stack, _ = self.stack("KEY", self.style("KEY", None))
+        stack.published_key_is_ceremony_key()
+
+    def test_another_ceremony_fails(self):
+        """No ceremony id is published on release 10.1, so none is compared."""
+        stack, _ = self.stack("KEY", self.style("KEY", "other-ceremony"))
+        stack.published_key_is_ceremony_key()
+
+
+class StackConfigurationTests(unittest.TestCase):
+    """stack-events.json: shared settings plus the product's own under `products`."""
+
+    def test_ovcs_adds_its_time_zones_and_layouts(self):
+        on_product(self, OVCS)
+        north = ElectionStack.stack_configuration("published-north")
+        self.assertNotIn("products", north)
+        self.assertEqual(north["event"]["presentation.timezones"]["primary"], "UTC")
+        self.assertEqual(north["election"]["presentation.timezone"], "Asia/Dubai")
+        self.assertEqual(north["election"]["presentation.tally"], "always-allow")
+        self.assertEqual(north["contest"]["presentation.candidates_layout"], "paper-grid")
+        self.assertEqual(north["contest"]["external_id"], "north-seat-2026")
+        self.assertNotIn("alias", north["slates"])
+        south = ElectionStack.stack_configuration("published-south")
+        self.assertEqual(south["contest"]["presentation.candidates_layout"], "list")
+
+    def test_release_adds_its_slate_fields_and_no_ovcs_policy(self):
+        on_product(self, RELEASE)
+        north = ElectionStack.stack_configuration("published-north")
+        self.assertNotIn("products", north)
+        self.assertNotIn("event", north)
+        self.assertNotIn("presentation.timezone", north["election"])
+        self.assertNotIn("presentation.planned_voting_close", north["election"])
+        self.assertNotIn("presentation.candidates_layout", north["contest"])
+        self.assertEqual(north["election"]["presentation.tally"], "always-allow")
+        slate = json.loads(north["slates"])["slates"][0]
+        self.assertEqual((slate["alias"], slate["external_id"]), ("Blue", "blue-2026"))
+        self.assertTrue(north["publish"])
+
+    def test_every_configuration_is_known_to_both_products(self):
+        names = json.loads(ElectionStack.STACK_EVENTS.read_text())
+        self.assertIn("tallied-north", names)
+        for environment in (OVCS, RELEASE):
+            with mock.patch.dict(os.environ, environment):
+                for name in names:
+                    configured = ElectionStack.stack_configuration(name)
+                    self.assertNotIn("products", configured)
+                    self.assertLessEqual(set(configured), {"publish", "tally", "event", "election", "contest", "area", "slates"})
+
+    def test_a_product_setting_replaces_the_shared_one(self):
+        on_product(self, OVCS)
+        text = json.dumps({"x": {"election": {"a": 1, "b": 2}, "slates": "shared",
+                                 "products": {"ovcs": {"election": {"b": 3}, "slates": "mine"},
+                                              "release-10.1": {"election": {"c": 4}}}}})  # fmt: skip
+        with mock.patch.object(ElectionStack, "STACK_EVENTS", mock.Mock(read_text=lambda: text)):
+            self.assertEqual(ElectionStack.stack_configuration("x"), {"election": {"a": 1, "b": 3}, "slates": "mine"})
+
+
+class ProductRefusalTests(unittest.TestCase):
+    """Import refusals whose wording differs by product (windmill import_election_event.rs:2087)."""
+
+    def stack(self, code="import-refused"):
+        stack = ElectionStack.ElectionStack()
+        election = mock.Mock(last_outcome=Outcome("Import", False, code, "message"))
+        patch = mock.patch.object(ElectionStack.ElectionStack, "election", new_callable=mock.PropertyMock,
+                                  return_value=election)  # fmt: skip
+        patch.start()
+        self.addCleanup(patch.stop)
+        return stack, election
+
+    def test_the_slate_import_check_message_follows_the_product(self):
+        for environment, reason in (
+            (OVCS, "Error checking import: The election event bundle cannot be imported"),
+            (RELEASE, "Error checking import: Invalid slate configuration"),
+        ):
+            with mock.patch.dict(os.environ, environment):
+                stack, election = self.stack()
+                stack.import_check_refuses_slates()
+                election.import_refusal_reports.assert_called_once_with(reason)
+
+
+class SealPolicyTests(unittest.TestCase):
+    """Only OVCS seals ballot boxes; release 10.1 imports no seal policy."""
+
+    def stack(self):
+        stack = ElectionStack.ElectionStack()
+        election = mock.Mock()
+        patch = mock.patch.object(ElectionStack.ElectionStack, "election", new_callable=mock.PropertyMock,
+                                  return_value=election)  # fmt: skip
+        patch.start()
+        self.addCleanup(patch.stop)
+        return stack, election
+
+    def test_ovcs_sets_do_not_seal(self):
+        on_product(self, OVCS)
+        stack, election = self.stack()
+        stack.event_without_seals()
+        election.set_fixture_setting.assert_called_once_with(
+            "event", "presentation.ballot_box_seal_policy", '"do-not-seal"'
+        )
+
+    def test_release_sets_nothing(self):
+        on_product(self, RELEASE)
+        stack, election = self.stack()
+        stack.event_without_seals()
+        election.set_fixture_setting.assert_not_called()

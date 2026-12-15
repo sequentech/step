@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The reason the OVCS ballot style builder gives for an event or candidate setting.
+"""The reason the product's ballot style builder gives for an event or candidate setting.
 
 The builder is sequent-core create_ballot_style, run through the battery_rules example
 by ElectionRules. It reads the event presentation with the same typed structs the

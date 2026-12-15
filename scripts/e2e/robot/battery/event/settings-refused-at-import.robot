@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    An administrator who imports an event file with a value OVCS does not accept gets
-...              the import refused, and no event is created. Each case changes one setting of the
+Documentation    An administrator who imports an event file with a value the product does not accept
+...              gets the import refused, and no event is created. Each case changes one setting of the
 ...              exported fixture (or one combination, where the rule is about the combination) and
 ...              imports it through step-cli.
 ...
@@ -19,6 +19,15 @@ Documentation    An administrator who imports an event file with a value OVCS do
 ...              failed, "Error inserting election event" (:1983-1985) or "Error inserting candidates"
 ...              (:2071-2078), and serde's own reason, and these cases check both. The control case
 ...              imports the unchanged file and finds it by the case file's external id.
+...
+...              Release 10.1 has no such file check (no sequent-core election_config): harvest checks
+...              only the zip and the JSON shape (src/routes/insert_election_event.rs:278-308), so
+...              presentation values fail in the import task. Its task log names only the failed step:
+...              windmill wraps the error with Display (services/import/import_election_event.rs:2087),
+...              which drops serde's reason, so on 10.1 the import task cases check the step and
+...              settings-refused-by-ballot-builder.robot shows the reason. Values OVCS refuses when
+...              the file is checked but 10.1 refuses in the import task have one tagged case per
+...              product; refusals of OVCS-only settings are tagged product:ovcs.
 Library          ../common/BatteryElection.py
 Library          EventContracts.py
 Test Teardown    Remove the local fixture and CLI session
@@ -33,7 +42,7 @@ An event with this setting is refused by the import task
     When importing the election event should be refused
     Then the import task should have failed
     And the import refusal should report "Error processing election event file: ${step}"
-    And the import refusal should report "${reason}"
+    And the failed import task should give the cause "${reason}"
     And no election event from this case should be stored
 
 An event with this setting is refused when the file is checked
@@ -54,9 +63,15 @@ The unchanged event file imports and its election is found by the case's externa
 
 The import refuses an unknown election order
     [Documentation]    Harvest's file check (sequent-core election_config/validate.rs check_event_presentation).
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:ovcs
     [Template]    An event with this setting is refused when the file is checked
     event    presentation.elections_order    "robot-shuffled"    'robot-shuffled' is not a valid elections_order; expected one of custom, alphabetical, random
+
+The import task refuses an unknown election order
+    [Documentation]    Release 10.1 has no file check for this value; the import task refuses it.
+    [Tags]    scope:event.presentation    product:release-10.1
+    [Template]    An event with this setting is refused by the import task
+    event    presentation.elections_order    "robot-shuffled"    Error inserting election event    unknown variant `robot-shuffled`, expected one of `random`, `custom`, `alphabetical`
 
 The import refuses an unknown ceremonies policy
     [Tags]    scope:event.presentation
@@ -109,9 +124,15 @@ The import refuses an unknown publish policy
     event    presentation.publish_policy    "robot-publish"    Error inserting election event    unknown variant `robot-publish`, expected `always` or `after-lockdown`
 
 The import refuses an unknown cast vote log policy
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:ovcs
     [Template]    An event with this setting is refused when the file is checked
     event    presentation.show_cast_vote_logs    "robot-logs"    'robot-logs' is not a valid show_cast_vote_logs; expected one of show-logs-tab, hide-logs-tab
+
+The import task refuses an unknown cast vote log policy
+    [Documentation]    Release 10.1 has no file check for this value; the import task refuses it.
+    [Tags]    scope:event.presentation    product:release-10.1
+    [Template]    An event with this setting is refused by the import task
+    event    presentation.show_cast_vote_logs    "robot-logs"    Error inserting election event    unknown variant `robot-logs`, expected `show-logs-tab` or `hide-logs-tab`
 
 The import refuses an unknown voter certificate policy
     [Tags]    scope:event.presentation
@@ -119,9 +140,18 @@ The import refuses an unknown voter certificate policy
     event    presentation.voter_certificate_policy    "robot-certificates"    Error inserting election event    unknown variant `robot-certificates`, expected `disabled` or `enabled`
 
 The import refuses an unknown voter signing policy
+    [Documentation]    Both products refuse it in the import task; release 10.1 offers no
+    ...                `with-credential` variant, which only its unchecked reason would name.
     [Tags]    scope:event.presentation
     [Template]    An event with this setting is refused by the import task
     event    presentation.voter_signing_policy    "robot-signing"    Error inserting election event    unknown variant `robot-signing`, expected one of `no-signature`, `with-signature`, `with-credential`
+
+The import refuses the credential signing policy where the product does not offer it
+    [Documentation]    Release 10.1 signs ballots with no credential (sequent-core ballot.rs
+    ...                VoterSigningPolicy); OVCS accepts `with-credential`.
+    [Tags]    scope:event.presentation    product:release-10.1
+    [Template]    An event with this setting is refused by the import task
+    event    presentation.voter_signing_policy    "with-credential"    Error inserting election event    unknown variant `with-credential`, expected `no-signature` or `with-signature`
 
 The import refuses an unknown weighted voting policy
     [Tags]    scope:event.presentation
@@ -202,9 +232,15 @@ The import refuses an online channel flag that is not yes or no, which leaves no
     [Documentation]    The fixture opens only the online channel, so no other channel is on either:
     ...                harvest's file check refuses an event with no way of voting
     ...                (sequent-core election_config/validate.rs check_voting_channels).
-    [Tags]    scope:voting_channels
+    [Tags]    scope:voting_channels    product:ovcs
     [Template]    An event with this setting is refused when the file is checked
     event    voting_channels.online    "robot-yes-online"    no way of voting is open, so nobody can vote
+
+The import refuses an online channel flag that is not yes or no
+    [Documentation]    Release 10.1 has no file check; the import task refuses the flag itself.
+    [Tags]    scope:voting_channels    product:release-10.1
+    [Template]    An event with this setting is refused by the import task
+    event    voting_channels.online    "robot-yes-online"    Error inserting election event    invalid type: string "robot-yes-online", expected a boolean
 
 The import refuses a kiosk channel flag that is not yes or no
     [Tags]    scope:voting_channels
@@ -315,113 +351,114 @@ The import refuses an event file without an encryption protocol
     Then the import refusal should report "missing field `encryption_protocol`"
     And no election event from this case should be stored
 
-# OVCS-only event settings. Values harvest's file check refuses carry its reason; the others
-# are refused by the import task with serde's reason, as above.
+# OVCS-only event settings (sequent-core election_config and ballot.rs on OVCS, absent on release
+# 10.1). Values harvest's file check refuses carry its reason; the others are refused by the
+# import task with serde's reason, as above.
 
 The import refuses an unknown electoral log signer
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:ovcs
     [Template]    An event with this setting is refused when the file is checked
     event    presentation.electoral_log_signer_policy    "robot-signer"    'robot-signer' is not a valid electoral_log_signer_policy; expected one of software, external
 
 The import refuses an unknown screen capture policy
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:ovcs
     [Template]    An event with this setting is refused when the file is checked
     event    presentation.screen_capture_policy    "robot-capture"    'robot-capture' is not a valid screen_capture_policy; expected one of disabled, warn, warn-and-mask
 
 The import refuses an unknown ballot identity mode
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:ovcs
     [Template]    An event with this setting is refused when the file is checked
     event    presentation.ballot_identity    "robot-identity"    is not a valid ballot_identity; expected one of voter-id, pseudonym
 
 The import refuses an unknown receipt policy
-    [Tags]    scope:event.presentation.receipts
+    [Tags]    scope:event.presentation.receipts    product:ovcs
     [Template]    An event with this setting is refused when the file is checked
     event    presentation.receipts    {"policy": "robot-receipts"}    unknown variant `robot-receipts`, expected `disabled` or `signed-by-ballot-box`
 
 The import refuses an unknown ballot check period policy
-    [Tags]    scope:event.presentation.receipts
+    [Tags]    scope:event.presentation.receipts    product:ovcs
     [Template]    An event with this setting is refused when the file is checked
     event    presentation.receipts    {"policy": "disabled", "checks_period_policy": "robot-period"}    unknown variant `robot-period`, expected `unlimited` or `until-date`
 
 The import refuses a ballot check period until a date without the date
-    [Tags]    scope:event.presentation.receipts
+    [Tags]    scope:event.presentation.receipts    product:ovcs
     [Template]    An event with this setting is refused when the file is checked
     event    presentation.receipts    {"policy": "disabled", "checks_period_policy": "until-date"}    checks_available_until is required with the until-date checks period policy
 
 The import refuses a ballot check end that is not a date and time with an offset
-    [Tags]    scope:event.presentation.receipts
+    [Tags]    scope:event.presentation.receipts    product:ovcs
     [Template]    An event with this setting is refused when the file is checked
     event    presentation.receipts    {"policy": "disabled", "checks_period_policy": "until-date", "checks_available_until": "robot-tomorrow"}    checks_available_until is not a date and time with an offset
 
 The import refuses an unknown audio instructions policy
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:ovcs
     [Template]    An event with this setting is refused by the import task
     event    presentation.audio_instructions_policy    "robot-audio"    Error inserting election event    unknown variant `robot-audio`, expected one of `disabled`, `recorded`, `recorded-or-synthesized`
 
 The import refuses an unknown voter accessibility settings policy
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:ovcs
     [Template]    An event with this setting is refused by the import task
     event    presentation.voter_accessibility_settings_policy    "robot-access"    Error inserting election event    unknown variant `robot-access`, expected `disabled` or `enabled`
 
 The import refuses an unknown ballot box seal policy
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:ovcs
     [Template]    An event with this setting is refused by the import task
     event    presentation.ballot_box_seal_policy    "robot-seal"    Error inserting election event    unknown variant `robot-seal`, expected `do-not-seal` or `seal-at-close`
 
 The import refuses an unknown seal record policy
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:ovcs
     [Template]    An event with this setting is refused by the import task
     event    presentation.ballot_box_seal_record_policy    "robot-record"    Error inserting election event    unknown variant `robot-record`, expected `restricted` or `public`
 
 The import refuses an unknown ballot tracker policy
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:ovcs
     [Template]    An event with this setting is refused by the import task
     event    presentation.ballot_tracker_policy    "robot-tracker"    Error inserting election event    unknown variant `robot-tracker`, expected `style-bound` or `allow-legacy`
 
 The import refuses an unknown batch anonymity policy
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:ovcs
     [Template]    An event with this setting is refused by the import task
     event    presentation.batch_anonymity_policy    "robot-batches"    Error inserting election event    unknown variant `robot-batches`, expected `warn` or `refuse`
 
 The import refuses an unknown voter file integrity policy
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:ovcs
     [Template]    An event with this setting is refused by the import task
     event    presentation.file_integrity_policy    "robot-integrity"    Error inserting election event    unknown variant `robot-integrity`, expected `OPTIONAL` or `REQUIRED_SHA256`
 
 The import refuses an unknown network data policy
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:ovcs
     [Template]    An event with this setting is refused by the import task
     event    presentation.network_data_policy    "robot-network"    Error inserting election event    unknown variant `robot-network`, expected `forensic-store` or `do-not-store`
 
 The import refuses an unknown log time zone policy
-    [Tags]    scope:event.presentation.timezones
+    [Tags]    scope:event.presentation.timezones    product:ovcs
     [Template]    An event with this setting is refused by the import task
     event    presentation.timezones    {"configured": ["UTC"], "primary": "UTC", "logs": "robot-logs"}    Error inserting election event    unknown variant `robot-logs`, expected `primary` or `election`
 
 The import refuses time zones without a primary one
-    [Tags]    scope:event.presentation.timezones
+    [Tags]    scope:event.presentation.timezones    product:ovcs
     [Template]    An event with this setting is refused by the import task
     event    presentation.timezones    {"configured": ["UTC"]}    Error inserting election event    missing field `primary`
 
 The import refuses configured time zones given as one text
-    [Tags]    scope:event.presentation.timezones
+    [Tags]    scope:event.presentation.timezones    product:ovcs
     [Template]    An event with this setting is refused by the import task
     event    presentation.timezones    {"configured": "UTC", "primary": "UTC"}    Error inserting election event    invalid type: string "UTC", expected a sequence
 
 The import refuses an unknown initialization scope
-    [Tags]    scope:event.presentation.lifecycle_policies
+    [Tags]    scope:event.presentation.lifecycle_policies    product:ovcs
     [Template]    An event with this setting is refused by the import task
     event    presentation.lifecycle_policies    {"initialization_scope": "robot-scope"}    Error inserting election event    unknown variant `robot-scope`, expected one of `post`, `event`, `post-and-country`
 
 The import refuses an unknown unsigned scheduled close policy
-    [Tags]    scope:event.presentation.lifecycle_policies
+    [Tags]    scope:event.presentation.lifecycle_policies    product:ovcs
     [Template]    An event with this setting is refused by the import task
     event    presentation.lifecycle_policies    {"unsigned_scheduled_close": "robot-close"}    Error inserting election event    unknown variant `robot-close`, expected `refuse` or `run-as-system`
 
 A pseudonymous event without signed ballot-box receipts is refused
     [Documentation]    sequent-core election_config/validate.rs check_ballot_identity. The matched
     ...                accepted combination is in ballot-box-and-privacy-policies.robot.
-    [Tags]    scope:event.presentation    scope:event.presentation.receipts
+    [Tags]    scope:event.presentation    scope:event.presentation.receipts    product:ovcs
     [Template]    NONE
     Given a synthetic election event with 1 eligible voters
     And the event setting "presentation.ballot_identity" is "pseudonym"
@@ -432,7 +469,7 @@ A pseudonymous event without signed ballot-box receipts is refused
     And no election event from this case should be stored
 
 A pseudonymous event without voter signatures is refused
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:ovcs
     [Template]    NONE
     Given a synthetic election event with 1 eligible voters
     And the event setting "presentation.ballot_identity" is "pseudonym"
@@ -443,7 +480,7 @@ A pseudonymous event without voter signatures is refused
     And no election event from this case should be stored
 
 A pseudonymous event that takes telephone votes is refused
-    [Tags]    scope:event.presentation    scope:voting_channels
+    [Tags]    scope:event.presentation    scope:voting_channels    product:ovcs
     [Template]    NONE
     Given a synthetic election event with 1 eligible voters
     And the event setting "presentation.ballot_identity" is "pseudonym"
@@ -459,7 +496,7 @@ A candidate picture whose address does not name its document is refused
     ...                image document (sequent-core election_config/validate.rs:612-690, check_images).
     ...                The accepted counterpart is configured event A, whose Alice link names
     ...                robot-image-alice (candidates.robot).
-    [Tags]    scope:candidate    scope:candidate.presentation.urls
+    [Tags]    scope:candidate    scope:candidate.presentation.urls    product:ovcs
     [Template]    NONE
     Given a synthetic election event with 1 eligible voters
     And the candidate Alice setting "image_document_id" is "robot-image-alice"

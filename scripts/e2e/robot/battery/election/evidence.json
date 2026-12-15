@@ -2651,6 +2651,83 @@
     "rationale": "sequent-core ballot_style.rs:58 create_ballot_style refuses the slate configuration through election_config::slates::check_ballot_style; the case asserts the problem text. Windmill's publication service is not run in lane-core (ancestor-area contests, the packed ballot size refusal, validate_elections_slates and datafix stripping in windmill services/ballot_styles/ballot_style.rs), so a publication refusal or acceptance on the stack is shown only by election_stack.robot."
   },
   {
+    "scope": "slate",
+    "field": "alias",
+    "value": "configured value",
+    "layer": "core-library",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/slates.robot",
+    "case": "The ballot style carries a slate alias",
+    "rationale": "The slate configuration is published by create_ballot_style and read with slates::ballot_style_slates; choosing a slate runs slates::selection::apply_slate on the voter's marks."
+  },
+  {
+    "scope": "slate",
+    "field": "alias",
+    "value": "above-limit",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/slates.robot",
+    "case": "A slate alias of 121 characters is refused by the ballot style builder",
+    "rationale": "sequent-core ballot_style.rs:40 create_ballot_style refuses the slate configuration through slates::check_ballot_style; the case asserts the problem text. Windmill's publication service is not run in lane-core (ancestor-area contests, the packed ballot size refusal, validate_elections_slates and datafix stripping in windmill services/ballot_styles/ballot_style.rs), so a publication refusal or acceptance on the stack is shown only by election_stack.robot."
+  },
+  {
+    "scope": "slate",
+    "field": "alias",
+    "value": "configured value",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/slates.robot",
+    "case": "A slate alias on two lines is refused by the ballot style builder",
+    "rationale": "sequent-core ballot_style.rs:40 create_ballot_style refuses the slate configuration through slates::check_ballot_style; the case asserts the problem text. Windmill's publication service is not run in lane-core (ancestor-area contests, the packed ballot size refusal, validate_elections_slates and datafix stripping in windmill services/ballot_styles/ballot_style.rs), so a publication refusal or acceptance on the stack is shown only by election_stack.robot."
+  },
+  {
+    "scope": "slate",
+    "field": "description",
+    "value": "configured value",
+    "layer": "core-library",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/slates.robot",
+    "case": "The ballot style carries a slate description on two lines",
+    "rationale": "The slate configuration is published by create_ballot_style and read with slates::ballot_style_slates; choosing a slate runs slates::selection::apply_slate on the voter's marks."
+  },
+  {
+    "scope": "slate",
+    "field": "description",
+    "value": "above-limit",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/slates.robot",
+    "case": "A slate description of 1001 characters is refused by the ballot style builder",
+    "rationale": "sequent-core ballot_style.rs:40 create_ballot_style refuses the slate configuration through slates::check_ballot_style; the case asserts the problem text. Windmill's publication service is not run in lane-core (ancestor-area contests, the packed ballot size refusal, validate_elections_slates and datafix stripping in windmill services/ballot_styles/ballot_style.rs), so a publication refusal or acceptance on the stack is shown only by election_stack.robot."
+  },
+  {
+    "scope": "slate",
+    "field": "external_id",
+    "value": "configured value",
+    "layer": "core-library",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/slates.robot",
+    "case": "The ballot style carries a slate external identifier",
+    "rationale": "The slate configuration is published by create_ballot_style and read with slates::ballot_style_slates; choosing a slate runs slates::selection::apply_slate on the voter's marks."
+  },
+  {
+    "scope": "slate",
+    "field": "external_id",
+    "value": "above-limit",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/slates.robot",
+    "case": "A slate external identifier of 256 characters is refused by the ballot style builder",
+    "rationale": "sequent-core ballot_style.rs:40 create_ballot_style refuses the slate configuration through slates::check_ballot_style; the case asserts the problem text. Windmill's publication service is not run in lane-core (ancestor-area contests, the packed ballot size refusal, validate_elections_slates and datafix stripping in windmill services/ballot_styles/ballot_style.rs), so a publication refusal or acceptance on the stack is shown only by election_stack.robot."
+  },
+  {
     "scope": "election",
     "field": "keys_ceremony_id",
     "value": "a v4 UUID",
@@ -4037,6 +4114,94 @@
     "rationale": "On the OVCS stack, import stores the election presentation as authored and the case reads the flag from the stored row; publication drops it because the Rust ElectionPresentation has no such field (sequent-core/src/ballot.rs:1518-1546), and the case asserts it is absent from the published ballot style. No service or portal decision reads the presentation key: the opening check reads the election column initialization_report_generated (windmill/src/services/election_event_status.rs:360-370), which import sets to false (windmill/src/services/import/import_election_event.rs:1560)."
   },
   {
+    "scope": "slate",
+    "field": "id",
+    "value": "blue",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/publication_stack.robot",
+    "case": "The published slate carries its id, names, alias, description and external identifier",
+    "rationale": "On the release stack, import-election stores the value, windmill publishes the ballot style (services/ballot_styles/ballot_style.rs via sequent-core create_ballot_style) and the case reads it from the published ballot_eml of a configuration in stack-events.json. The voting portal reads the id and name (voting-portal/src/services/Slates.ts:50-53)."
+  },
+  {
+    "scope": "slate",
+    "field": "name",
+    "value": "{en: Blue team, fr: Équipe bleue}",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/publication_stack.robot",
+    "case": "The published slate carries its id, names, alias, description and external identifier",
+    "rationale": "On the release stack, import-election stores the value, windmill publishes the ballot style (services/ballot_styles/ballot_style.rs via sequent-core create_ballot_style) and the case reads it from the published ballot_eml of a configuration in stack-events.json. The voting portal reads the id and name (voting-portal/src/services/Slates.ts:50-53)."
+  },
+  {
+    "scope": "slate",
+    "field": "alias",
+    "value": "Blue",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/publication_stack.robot",
+    "case": "The published slate carries its id, names, alias, description and external identifier",
+    "rationale": "On the release stack, import-election stores the value, windmill publishes the ballot style (services/ballot_styles/ballot_style.rs via sequent-core create_ballot_style) and the case reads it from the published ballot_eml of a configuration in stack-events.json. No service or portal decision reads it in release/10.1: sequent-core only checks its length and form (slates/mod.rs:341-385); the voting portal reads only id and name (Slates.ts:50-53)."
+  },
+  {
+    "scope": "slate",
+    "field": "description",
+    "value": "Two councillors for the north",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/publication_stack.robot",
+    "case": "The published slate carries its id, names, alias, description and external identifier",
+    "rationale": "On the release stack, import-election stores the value, windmill publishes the ballot style (services/ballot_styles/ballot_style.rs via sequent-core create_ballot_style) and the case reads it from the published ballot_eml of a configuration in stack-events.json. No service or portal decision reads it in release/10.1: sequent-core only checks its length and form (slates/mod.rs:341-385); the voting portal reads only id and name (Slates.ts:50-53)."
+  },
+  {
+    "scope": "slate",
+    "field": "external_id",
+    "value": "blue-2026",
+    "layer": "import-persistence-publication-contract",
+    "state": "read-back",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/publication_stack.robot",
+    "case": "The published slate carries its id, names, alias, description and external identifier",
+    "rationale": "On the release stack, import-election stores the value, windmill publishes the ballot style (services/ballot_styles/ballot_style.rs via sequent-core create_ballot_style) and the case reads it from the published ballot_eml of a configuration in stack-events.json. No service or portal decision reads it in release/10.1: sequent-core only checks its length and form (slates/mod.rs:341-385); the voting portal reads only id and name (Slates.ts:50-53)."
+  },
+  {
+    "scope": "slate",
+    "field": "alias",
+    "value": "refused",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/publication_stack.robot",
+    "case": "Import refuses a slate alias of 121 characters",
+    "rationale": "On the release stack, harvest checks the slates of the uploaded document before queuing the import (windmill services/import/import_election_event.rs:1465) and tells the administrator the reason (harvest routes/insert_election_event.rs:304-316); the case asserts the sequent-core text (slates/mod.rs:341-372, MAX_NAME_CHARS :49) and that nothing was stored."
+  },
+  {
+    "scope": "slate",
+    "field": "description",
+    "value": "refused",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/publication_stack.robot",
+    "case": "Import refuses a slate description of 1001 characters",
+    "rationale": "On the release stack, harvest checks the slates of the uploaded document before queuing the import (windmill services/import/import_election_event.rs:1465) and tells the administrator the reason (harvest routes/insert_election_event.rs:304-316); the case asserts the sequent-core text (slates/mod.rs:341-372, MAX_DESCRIPTION_CHARS :52) and that nothing was stored."
+  },
+  {
+    "scope": "slate",
+    "field": "external_id",
+    "value": "refused",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/publication_stack.robot",
+    "case": "Import refuses a slate external identifier of 256 characters",
+    "rationale": "On the release stack, harvest checks the slates of the uploaded document before queuing the import (windmill services/import/import_election_event.rs:1465) and tells the administrator the reason (harvest routes/insert_election_event.rs:304-316); the case asserts the sequent-core text (slates/mod.rs:341-372, MAX_EXTERNAL_ID_CHARS :55) and that nothing was stored."
+  },
+  {
     "scope": "election",
     "field": "eml",
     "value": "<EML>synthetic</EML>",
@@ -4322,7 +4487,8 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/election_stack.robot",
     "case": "Opening voting is refused under a required initialization report when none was generated, whatever the import file says",
-    "rationale": "windmill refuses OPEN under a required initialization report while the election's initialization_report_generated is not true (packages/windmill/src/services/election_event_status.rs:1472-1480). Import resets the column to false whatever the file says (packages/windmill/src/services/import/import_election_event.rs:1884); the case authors true, asserts the stored false and the refusal. The true-level case is its accepted counterpart."
+    "rationale": "windmill refuses OPEN under a required initialization report while the election's initialization_report_generated is not true (packages/windmill/src/services/election_event_status.rs:1472-1480). Import resets the column to false whatever the file says (packages/windmill/src/services/import/import_election_event.rs:1884); the case authors true, asserts the stored false and the refusal. The true-level case is its accepted counterpart.",
+    "product": "ovcs"
   },
   {
     "scope": "election",
@@ -4333,7 +4499,8 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/election/election_stack.robot",
     "case": "Opening voting is accepted under a required initialization report once the report was generated",
-    "rationale": "The case runs an initialization report (step-cli start-tally --tally-type INITIALIZATION_REPORT, exempt from ballot box seals at packages/windmill/src/services/ceremonies/tally_ceremony.rs:408); windmill then sets initialization_report_generated (packages/windmill/src/services/initialization_record.rs:304-311). The case asserts the stored true and that OPEN is accepted under the required policy (packages/windmill/src/services/election_event_status.rs:1472-1480); the false-level case is the refused counterpart."
+    "rationale": "The case runs an initialization report (step-cli start-tally --tally-type INITIALIZATION_REPORT, exempt from ballot box seals at packages/windmill/src/services/ceremonies/tally_ceremony.rs:408); windmill then sets initialization_report_generated (packages/windmill/src/services/initialization_record.rs:304-311). The case asserts the stored true and that OPEN is accepted under the required policy (packages/windmill/src/services/election_event_status.rs:1472-1480); the false-level case is the refused counterpart.",
+    "product": "ovcs"
   },
   {
     "scope": "contest",
@@ -4346,6 +4513,17 @@
     "suite": "scripts/e2e/robot/battery/election/contest_stack.robot",
     "case": "An inactive contest is still voted on and counted",
     "rationale": "What stayed the same: an inactive contest is published, receives the ballot for Alice and is tallied with Alice=1, as an active contest is in the other tally cases. No OVCS service reads contest.is_active (see the unsupported-behaviour record)."
+  },
+  {
+    "scope": "contest.presentation",
+    "field": "over_vote_policy",
+    "value": "configured value",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/election/contest_stack.robot",
+    "case": "Import refuses an unknown contest presentation policy",
+    "rationale": "On the release stack, windmill's import task refuses the value while storing the document (Election/Contest::validate, sequent-core types/hasura/extra.rs:64-99; uuid_validation.rs:11 for keys ceremony ids). step-cli says 'Failed to create election event: Import election event task failed' (step-cli commands/import_election_event.rs:47,62-64) and the task log written at windmill tasks/import_election_event.rs:71-73 ends with the failing step 'Error inserting contest' (services/import/import_election_event.rs:1652-1656, re-wrapped at :2087, which drops the serde reason). The case asserts both, and that no election from its file was stored; 'Import accepts a known contest presentation policy' is the matched control with a valid value."
   },
   {
     "scope": "election",

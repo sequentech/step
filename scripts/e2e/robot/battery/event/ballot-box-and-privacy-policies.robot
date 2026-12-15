@@ -9,11 +9,13 @@ Documentation    OVCS-only event policies the services act on: ballot box seals,
 ...              The stack is the battery's: it has no voter credential HSM and no external electoral
 ...              log signer (VOTER_CREDENTIAL_HSM_URL is empty in .devcontainer/docker-compose-base.yml),
 ...              so the cases that need one observe the refusal OVCS gives without it.
+...              Release 10.1 has none of these policies (no seals, receipts, credentials or
+...              ballot identity), so the whole suite is tagged product:ovcs.
 Library          ../common/BatteryElection.py
 Library          EventContracts.py
 Test Teardown    Archive the election event and remove the local fixture
 Test Timeout     15 minutes
-Test Tags        lane-stack    service-behaviour    layer:service-behaviour
+Test Tags        lane-stack    service-behaviour    layer:service-behaviour    product:ovcs
 
 *** Test Cases ***
 Closing voting seals each ballot box and keeps the seal record restricted

@@ -2,16 +2,22 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Companion P8: the event's branding as the voter sees it in the OVCS voting portal.
-...              The portal reads the event presentation from the published ballot style
+Documentation    Companion P8: the event's branding as the voter sees it in the voting portal.
+...              On OVCS the portal reads the event presentation from the published ballot style
 ...              (voting-portal/src/components/PortalChrome.tsx:124-127,221-222): the header logo is
 ...              the event's logo address, or the platform logo when the published presentation has
 ...              none (PortalChrome.tsx:135-140; the published presentation always names logo_url,
 ...              null when unset), and the event style sheet is applied after sanitizing
 ...              (PortalChrome.tsx:223-231, ui-core/src/services/sanitizePresentationCss.ts). Every
 ...              case keeps the same voter choice: Alice alone, whose challenged ballot is decoded
-...              with OVCS sequent-core and must select her candidate ID. Branding must change what
-...              the voter sees and never what the ballot records.
+...              with the product's sequent-core and must select her candidate ID. Branding must change
+...              what the voter sees and never what the ballot records.
+...
+...              Release 10.1 also brands the browser tab and the platform: its portal applies the
+...              event's page title and icon and the platform branding policy (ui-core
+...              src/services/pageBranding.ts:15-90, voting-portal App.tsx:177,
+...              components/EventBranding/EventBranding.tsx:28-29); those cases are tagged
+...              product:release-10.1. Without the policy the 10.1 portal shows the platform's branding.
 Resource         ../portal/voter-ballot.resource
 Resource         ../portal/voter-review.resource
 Library          EventBranding.py
@@ -43,11 +49,66 @@ The voting portal header shows the event's own logo
     And the voter chooses Alice and the challenged ballot selects her by candidate ID
 
 Without an event logo the voting portal header shows the platform logo
-    [Tags]    nightly
+    [Documentation]    Release 10.1 checks the same logo with the version beside it in the case below.
+    [Tags]    nightly    product:ovcs
     Given an event whose voter chooses Alice alone
     And the event setting "presentation.logo_url" is null
     When the ballot of the imported event is open for its voter
     Then the header logo should be the platform logo
+    And the voter chooses Alice and the challenged ballot selects her by candidate ID
+
+Without an event logo the voting portal header shows the platform logo and version
+    [Tags]    nightly    product:release-10.1
+    Given an event whose voter chooses Alice alone
+    And the event setting "presentation.logo_url" is null
+    And the event setting "presentation.platform_branding_policy" is "show"
+    When the ballot of the imported event is open for its voter
+    Then the header logo should be the platform logo
+    And the application version should be shown by the event's styles
+    And the voter chooses Alice and the challenged ballot selects her by candidate ID
+
+With platform branding hidden the voting portal header shows a blank logo and no version
+    [Tags]    nightly    product:release-10.1
+    Given an event whose voter chooses Alice alone
+    And the event setting "presentation.logo_url" is null
+    And the event setting "presentation.platform_branding_policy" is "hide"
+    When the ballot of the imported event is open for its voter
+    Then the header logo should be the blank logo
+    And the application version should be hidden by the event's styles
+    And the voter chooses Alice and the challenged ballot selects her by candidate ID
+
+The voting portal browser tab shows the event's page title
+    [Tags]    nightly    product:release-10.1
+    Given an event whose voter chooses Alice alone
+    And the event setting "presentation.page_title" is "Robot Council Vote 2026"
+    When the ballot of the imported event is open for its voter
+    Then the browser tab title should be "Robot Council Vote 2026"
+    And the voter chooses Alice and the challenged ballot selects her by candidate ID
+
+The voting portal browser tab shows the event's icon
+    [Tags]    nightly    product:release-10.1
+    Given an event whose voter chooses Alice alone
+    And the event setting "presentation.favicon_url" is "https://example.invalid/robot/event-icon.png"
+    When the ballot of the imported event is open for its voter
+    Then the browser tab icon should be "https://example.invalid/robot/event-icon.png"
+    And the voter chooses Alice and the challenged ballot selects her by candidate ID
+
+Without an event icon the voting portal browser tab shows the platform icon
+    [Tags]    nightly    product:release-10.1
+    Given an event whose voter chooses Alice alone
+    And the event setting "presentation.favicon_url" is null
+    And the event setting "presentation.platform_branding_policy" is "show"
+    When the ballot of the imported event is open for its voter
+    Then the browser tab icon should be "/favicon-96x96.png"
+    And the voter chooses Alice and the challenged ballot selects her by candidate ID
+
+With platform branding hidden and no event icon the voting portal browser tab shows no icon
+    [Tags]    nightly    product:release-10.1
+    Given an event whose voter chooses Alice alone
+    And the event setting "presentation.favicon_url" is null
+    And the event setting "presentation.platform_branding_policy" is "hide"
+    When the ballot of the imported event is open for its voter
+    Then the browser tab icon should be "data:,"
     And the voter chooses Alice and the challenged ballot selects her by candidate ID
 
 The event's style sheet changes how the voting portal shows candidate names
@@ -73,9 +134,11 @@ Without a style sheet the voting portal shows candidate names with the portal's 
     And the voter chooses Alice and the challenged ballot selects her by candidate ID
 
 Candidate information and language choices leave Alice’s vote unchanged
-    [Tags]    pr    scope:candidate.presentation.urls    scope:presentation.language_conf
+    [Tags]    pr    scope:candidate.presentation.urls    scope:presentation.language_conf    product:ovcs
     [Documentation]    An address titled URL offers information. A picture needs the image flag.
     ...    Bob has the same picture address without that flag and Carol has no addresses.
+    ...    OVCS only for now: the language menu is read by its items' menuitemradio role and lang
+    ...    attribute (ui-essentials LanguageMenu.tsx), which release 10.1's menu items lack.
     Given an event whose voter chooses Alice alone
     And the event setting "presentation.language_conf" is {"enabled_language_codes":["en","fr"],"default_language_code":"en"}
     And the candidate Alice setting "presentation.urls" is [{"url":"https://example.invalid/alice","title":"URL","is_image":false},{"url":"portrait.png","title":"Portrait","is_image":true,"kind":"image"}]
@@ -90,8 +153,9 @@ Candidate information and language choices leave Alice’s vote unchanged
 
 The ballot list shows the planned close in Dubai on the next day while voting stays open
     [Documentation]    A display-only close at 20:15 UTC falls at 00:15 the next day in Dubai.
-    ...    No automatic close is scheduled. Both the event and the election use UTC.
-    [Tags]    scope:election.presentation.planned_voting_close
+    ...    No automatic close is scheduled. Both the event and the election use UTC. Time zones
+    ...    and the planned close are OVCS settings.
+    [Tags]    scope:election.presentation.planned_voting_close    product:ovcs
     Given an event whose voter chooses Alice alone
     And the event setting "presentation.voting_portal_datetime_format" is "iso-local"
     And the event setting "presentation.timezones" is {"primary":"UTC","configured":["UTC","Asia/Dubai"]}

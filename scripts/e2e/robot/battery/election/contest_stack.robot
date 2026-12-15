@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Contest settings on the OVCS stack: what import stores and refuses, and
+Documentation    Contest settings on the stack: what import stores and refuses, and
 ...              how the number of winners and the mark limits decide the tally of real cast
 ...              ballots. Totals are written by hand from the ballots each case casts.
 ...              Read-back cases read the named configurations of stack-events.json, each
@@ -47,7 +47,9 @@ The published ballot carries the contest's tie breaking policy
     Then the published ballot style setting "contests.0.tie_breaking_policy" should be "external-procedure"
 
 Import refuses an unknown contest presentation policy before the import task starts
-    [Tags]    scope:contest.presentation    field:over_vote_policy    layer:expected-refusal
+    [Documentation]    OVCS: harvest's import check (sequent-core election_config/validate.rs)
+    ...    refuses the bundle before any import task, naming the path and the value.
+    [Tags]    product:ovcs    scope:contest.presentation    field:over_vote_policy    layer:expected-refusal
     Given a synthetic election event with 1 eligible voters
     And the contest setting "presentation.over_vote_policy" is "bogus"
     Then importing the election event should be refused
@@ -55,10 +57,22 @@ Import refuses an unknown contest presentation policy before the import task sta
     And the import refusal should report "error: contests[0].presentation.over_vote_policy: 'bogus' is not a valid over_vote_policy"
     And no election from this case's import file should be stored
 
+Import refuses an unknown contest presentation policy
+    [Documentation]    Release 10.1 has no import check for presentation values: the import task
+    ...    starts and fails inserting the contest, and the task log names only that step
+    ...    (windmill services/import/import_election_event.rs:2087).
+    [Tags]    product:release-10.1    scope:contest.presentation    field:over_vote_policy    layer:expected-refusal
+    Given a synthetic election event with 1 eligible voters
+    And the contest setting "presentation.over_vote_policy" is "bogus"
+    Then importing the election event should be refused
+    And the import refusal should report "Failed to create election event: Import election event task failed"
+    And the failed import task should name the step "Error inserting contest"
+    And no election from this case's import file should be stored
+
 Import refuses an unknown candidate layout in the import task
     [Documentation]    The import check does not list candidates_layout, so the file reaches the
     ...    import task, whose contest insert reads the typed contest presentation.
-    [Tags]    scope:contest.presentation    field:candidates_layout    layer:expected-refusal
+    [Tags]    product:ovcs    scope:contest.presentation    field:candidates_layout    layer:expected-refusal
     Given a synthetic election event with 1 eligible voters
     And the contest setting "presentation.candidates_layout" is "grid"
     Then importing the election event should be refused
@@ -136,7 +150,7 @@ Two marks above a maximum of one are tallied as invalid and not counted
     And the candidate totals should be    Alice=1    Bob=0    Carol=0
 
 An inactive contest is still voted on and counted
-    [Documentation]    Ignored path: no OVCS service reads is_active, so an inactive contest is
+    [Documentation]    Ignored path: no service reads is_active, so an inactive contest is
     ...    published, voted and tallied like an active one.
     [Tags]    scope:contest    field:is_active    value:false    layer:tally-behaviour
     Given a synthetic election event with 1 eligible voters

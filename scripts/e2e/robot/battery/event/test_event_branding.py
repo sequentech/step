@@ -3,6 +3,7 @@
 """The branding observer recognises the release logos by their bytes."""
 
 import base64
+import os
 import urllib.parse
 import unittest
 from unittest import mock
@@ -117,6 +118,67 @@ class SpacingTests(unittest.TestCase):
         self.check("check_not_spacing", "0.15008px", "7px")
         with self.assertRaisesRegex(AssertionError, "7px"):
             self.check("check_not_spacing", "7px", "7px")
+
+
+class Icons:
+    def __init__(self, hrefs):
+        self.hrefs = hrefs
+
+    def count(self):
+        return len(self.hrefs)
+
+    @property
+    def first(self):
+        return self
+
+    def get_attribute(self, name):
+        return self.hrefs[0]
+
+
+class TabPage:
+    def __init__(self, title="", icons=(), display="block"):
+        self._title, self.icons, self.display = title, list(icons), display
+
+    def title(self):
+        return self._title
+
+    def locator(self, selector, has_text=None):
+        return Icons(self.icons) if selector == branding.BRANDING_ICON else Title(self.display)
+
+
+class ReleaseTabTests(unittest.TestCase):
+    """Release 10.1 tab title, tab icon and version keywords (pageBranding.ts)."""
+
+    def check(self, page, keyword, *arguments):
+        library = branding.EventBranding()
+        with mock.patch.object(branding, "BuiltIn") as builtin:
+            builtin.return_value.get_library_instance.return_value.page = page
+            getattr(library, keyword)(*arguments)
+
+    def test_the_tab_title_must_be_the_event_title(self):
+        self.check(TabPage(title="Robot Council Vote 2026"), "check_title", "Robot Council Vote 2026")
+        with self.assertRaises(AssertionError):
+            self.check(TabPage(title="Voting portal"), "check_title", "Robot Council Vote 2026")
+
+    def test_the_tab_icon_is_the_first_branding_icon_and_none_without_one(self):
+        self.check(TabPage(icons=["/favicon-96x96.png", "/favicon.svg"]), "check_icon", "/favicon-96x96.png")
+        with self.assertRaises(AssertionError):
+            self.check(TabPage(icons=[]), "check_icon", "data:,")
+
+    def test_a_version_without_display_is_hidden(self):
+        self.check(TabPage(display="none"), "check_version", "hidden")
+        self.check(TabPage(display="block"), "check_version", "shown")
+        with self.assertRaises(AssertionError):
+            self.check(TabPage(display="none"), "check_version", "shown")
+
+
+class VotingTitleTests(unittest.TestCase):
+    def test_each_product_reads_its_own_voting_screen(self):
+        with mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "ovcs"}):
+            self.assertEqual(branding.voting_title(), ".candidate-item .candidate-title")
+        with mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "release-10.1"}):
+            self.assertEqual(branding.voting_title(), ".voting-screen .contest .candidate-item .candidate-title")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Election settings on the OVCS stack: what import stores, which values
+Documentation    Election settings on the stack: what import stores, which values
 ...              import refuses, and the settings that decide whether voting may open, the
 ...              tally may start and the ballot may be published again.
 ...
@@ -83,7 +83,7 @@ Import refuses a keys ceremony reference that is not a UUID
     Then importing the election event should be refused
     And the import refusal should report "Failed to create election event: Import election event task failed"
     And the failed import task should name the step "Error inserting election"
-    And the import refusal should report "invalid UUID 'first-ceremony'"
+    And the failed import task should give the cause "invalid UUID 'first-ceremony'"
     And no election from this case's import file should be stored
 
 Import accepts a keys ceremony reference that is a UUID and stores it under the event's own identifiers
@@ -101,7 +101,7 @@ Import refuses an unknown election presentation policy
     Then importing the election event should be refused
     And the import refusal should report "Failed to create election event: Import election event task failed"
     And the failed import task should name the step "Error inserting election"
-    And the import refusal should report "unknown variant `sometimes`"
+    And the failed import task should give the cause "unknown variant `sometimes`"
     And no election from this case's import file should be stored
 
 Import accepts a known election presentation policy
@@ -173,7 +173,7 @@ A tally runs while voting is open when the election allows tallying
     ...    online voting still open; only the tally permission decides.
     [Tags]    scope:election.status    field:allow_tally    value:allowed    layer:tally-behaviour
     Given a synthetic election event with 1 eligible voters
-    And the event setting "presentation.ballot_box_seal_policy" is "do-not-seal"
+    And the event does not seal its ballot boxes
     And the election setting "status.allow_tally" is "allowed"
     And the administrator imports the election event
     And the administrator prepares the election and opens online voting
@@ -195,7 +195,7 @@ A tally runs while voting is open when the presentation says to wait for the vot
     ...    still starts with voting open because only status.allow_tally decides.
     [Tags]    scope:election.presentation    field:tally    value:allow-when-voting-period-ends    layer:service-behaviour
     Given a synthetic election event with 1 eligible voters
-    And the event setting "presentation.ballot_box_seal_policy" is "do-not-seal"
+    And the event does not seal its ballot boxes
     And the election setting "status.allow_tally" is "allowed"
     And the election setting "presentation.tally" is "allow-when-voting-period-ends"
     And the administrator imports the election event
@@ -299,7 +299,7 @@ Import refuses a slate configuration that names a candidate twice
     Given a synthetic election event with 1 eligible voters
     And the election slate configuration is    {"version": 1, "slates": [{"id": "blue", "name": {"en": "Blue team"}, "members": {"{contest}": ["{Alice}"]}}, {"id": "green", "name": {"en": "Green team"}, "members": {"{contest}": ["{Alice}"]}}]}
     Then importing the election event should be refused
-    And the import refusal should report "Error checking import: The election event bundle cannot be imported"
+    And the import check should refuse the slate configuration
     And the import refusal should report "a candidate belongs to one slate at most"
     And no election from this case's import file should be stored
 
@@ -371,12 +371,12 @@ Publishing again is accepted when the acclamation value is unchanged after votin
     Then the status change outcome should be accepted
 
 A voting start saved without a zone is read in the election's own time zone
-    [Tags]    scope:election.presentation    field:timezone    value:configured    layer:service-behaviour
+    [Tags]    product:ovcs    scope:election.presentation    field:timezone    value:configured    layer:service-behaviour
     [Template]    A voting start saved without a zone for an election in time zone
     "Asia/Dubai"    2027-06-15T05:00:00Z    Asia/Dubai
 
 Import refuses an election in a time zone its event does not offer
-    [Tags]    scope:election.presentation    field:timezone    value:not-configured    layer:expected-refusal
+    [Tags]    product:ovcs    scope:election.presentation    field:timezone    value:not-configured    layer:expected-refusal
     Given a synthetic election event with 1 eligible voters
     And the event setting "presentation.timezones" is {"configured": ["Asia/Kolkata", "Asia/Dubai"], "primary": "Asia/Kolkata"}
     And the election time zone is "Europe/Paris"
@@ -386,12 +386,12 @@ Import refuses an election in a time zone its event does not offer
     And no election from this case's import file should be stored
 
 A voting start saved without a zone falls back to the event's primary zone for an election without a zone
-    [Tags]    scope:election.presentation    field:timezone    value:absent    layer:service-behaviour
+    [Tags]    product:ovcs    scope:election.presentation    field:timezone    value:absent    layer:service-behaviour
     [Template]    A voting start saved without a zone for an election in time zone
     <absent>    2027-06-15T03:30:00Z    Asia/Kolkata
 
 Import refuses a planned voting close without its date
-    [Tags]    scope:election.presentation.planned_voting_close    field:scheduled_at    value:absent    layer:expected-refusal
+    [Tags]    product:ovcs    scope:election.presentation.planned_voting_close    field:scheduled_at    value:absent    layer:expected-refusal
     Given a synthetic election event with 1 eligible voters
     And the election setting "presentation.planned_voting_close" is {"timezone": "Asia/Dubai"}
     Then importing the election event should be refused

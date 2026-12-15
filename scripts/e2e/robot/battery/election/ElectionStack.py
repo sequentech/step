@@ -1,9 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Election and contest steps on the OVCS stack beyond the shared keywords.
+"""Election and contest steps on the stack beyond the shared keywords.
 
 Works on the case's BatteryElection instance: the same fixture document,
 imported event, step-cli session and outcome that the shared keywords use.
+The same keywords serve OVCS and release 10.1; they branch on product() only
+where the products differ.
 """
 
 import atexit
@@ -19,7 +21,8 @@ from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
 from scripts.e2e.robot.battery.common import settings
-from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Outcome
+from scripts.e2e.robot.battery.common.BatteryElection import DO_NOT_SEAL, BatteryElection, Outcome
+from scripts.e2e.robot.battery.common.product import is_ovcs, product
 
 STACK_EVENTS = Path(__file__).with_name("stack-events.json")
 SHARED = ("event", "elections", "contest", "names", "document", "tag", "electorate", "voters", "overlay")
@@ -27,6 +30,23 @@ _IMPORTED = {}
 _TALLIED = set()
 _FAILED = {}
 
+
+
+def stack_configuration(name):
+    """The named configuration of stack-events.json for the product under test.
+
+    A configuration may hold `products`: per product, owners (`event`, `election`,
+    `contest`, `area`) whose settings are added to the shared ones (a product setting
+    replaces a shared setting of the same path) and any other key, such as `slates`,
+    that replaces the shared value. The other product's entry is ignored."""
+    configured = dict(json.loads(STACK_EVENTS.read_text())[name])
+    overlay = (configured.pop("products", None) or {}).get(product()) or {}
+    for key, value in overlay.items():
+        if isinstance(value, dict) and isinstance(configured.get(key), dict):
+            configured[key] = {**configured[key], **value}
+        else:
+            configured[key] = value
+    return configured
 
 
 def _names(text):
@@ -158,14 +178,37 @@ class ElectionStack:
     def failed_step(self, step):
         """windmill logs `Error processing election event document: {error:#}`
         (tasks/import_election_event.rs:252-253). The step that failed follows
-        `Error processing election event file: `, and its cause stays in the chain
-        after it (services/import/import_election_event.rs:2994)."""
+        `Error processing election event file: `. On OVCS its cause stays in the chain
+        after it (services/import/import_election_event.rs:2994); release 10.1 wraps the
+        step with `{err}` and drops the cause, so the line ends with the step
+        (import_election_event.rs:2087). Both forms match."""
         outcome = self.election.last_outcome
         if outcome is None or outcome.code != "import-refused":
             raise AssertionError("No import was refused in this case")
         named = re.compile(re.escape(f"Error processing election event file: {step}") + r"(:|$)")
         if not any(named.search(line.rstrip()) for line in outcome.message.splitlines()):
             raise AssertionError(f"No failed import task names the step {step!r}: {outcome.message[:800]}")
+
+    @keyword("the import check should refuse the slate configuration")
+    def import_check_refuses_slates(self):
+        """harvest checks the bundle before the import task. OVCS answers with the shared
+        sequent-core check's summary (election_config/problem.rs:495); release 10.1 with
+        the slate check's own message (sequent-core slates/election.rs:44)."""
+        if is_ovcs():
+            reason = "Error checking import: The election event bundle cannot be imported"
+        else:
+            reason = "Error checking import: Invalid slate configuration"
+        self.election.import_refusal_reports(reason)
+
+    @keyword("the event does not seal its ballot boxes")
+    def event_without_seals(self):
+        """OVCS seals the ballot boxes at close unless the event says do-not-seal
+        (presentation.ballot_box_seal_policy). Release 10.1 has no ballot box seals, so
+        the import file keeps no such setting."""
+        if is_ovcs():
+            self.election.set_fixture_setting("event", "presentation.ballot_box_seal_policy", json.dumps(DO_NOT_SEAL))
+            return
+        logger.info("Release 10.1 has no ballot box seals: the event needs no seal policy.")
 
     @keyword('the stored keys ceremony reference should be the stored annotation "${key}", rewritten from ${authored} as a new UUID')
     def rewritten_reference(self, key, authored):
@@ -232,7 +275,7 @@ class ElectionStack:
         if name in _FAILED:
             raise AssertionError(f"The configured event {name} could not be imported: {_FAILED[name]}")
         if name not in _IMPORTED:
-            configured = json.loads(STACK_EVENTS.read_text())[name]
+            configured = stack_configuration(name)
             shared = BatteryElection()
             shared.new_event(1)
             for owner in ("event", "election", "contest", "area"):
@@ -260,7 +303,7 @@ class ElectionStack:
 
     @keyword("the configured election event ${name} is imported and published")
     def configured_published(self, name):
-        if not json.loads(STACK_EVENTS.read_text())[name].get("publish"):
+        if not stack_configuration(name).get("publish"):
             raise ValueError(f"The configured event {name} is not marked to be published")
         self.configured(name)
 
@@ -558,7 +601,10 @@ class ElectionStack:
         """Publication reads the stored election's keys_ceremony_id, takes that ceremony's
         public key (windmill services/ballot_styles/ballot_style.rs:135-147) and the
         builder writes it with the ceremony id and is_demo false (sequent-core
-        ballot_style.rs:155-168). Without a ceremony the builder falls back to a demo key."""
+        ballot_style.rs:155-168). Without a ceremony the builder falls back to a demo key.
+        Release 10.1 publishes the same key (windmill ballot_style.rs:176-185) but its
+        PublicKeyConfig has only public_key and is_demo (sequent-core ballot.rs:82-85), so
+        no ceremony id is compared there."""
         election = self.election
         ceremony = election.stored("election", "keys_ceremony_id")
         if not ceremony:
@@ -573,6 +619,10 @@ class ElectionStack:
         if not key:
             raise AssertionError(f"Keys ceremony {ceremony} has no public key")
         published = election.published_style().get("public_key") or {}
+        if not is_ovcs():
+            _equal({"public_key": published.get("public_key"), "is_demo": published.get("is_demo")},
+                   {"public_key": key, "is_demo": False}, "Published ballot style key")  # fmt: skip
+            return
         _equal({"public_key": published.get("public_key"), "is_demo": published.get("is_demo"),
                 "keys_ceremony_id": published.get("keys_ceremony_id")},
                {"public_key": key, "is_demo": False, "keys_ceremony_id": ceremony},
@@ -626,7 +676,7 @@ class ElectionStack:
     @keyword("the configured election event ${name} is imported and tallied")
     def configured_tallied(self, name):
         """One import, one cast ballot and one tally per run for a configuration marked `tally`."""
-        if not json.loads(STACK_EVENTS.read_text())[name].get("tally"):
+        if not stack_configuration(name).get("tally"):
             raise ValueError(f"The configured event {name} is not marked to be tallied")
         key = f"{name} tallied"
         if key in _FAILED:

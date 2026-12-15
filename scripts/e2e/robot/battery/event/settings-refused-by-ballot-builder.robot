@@ -2,14 +2,17 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Why OVCS refuses each event and candidate setting that settings-refused-at-import.robot
-...              shows refused by the import task, read without a stack: sequent-core
+Documentation    Why the product refuses each event and candidate setting that
+...              settings-refused-at-import.robot shows refused by the import task, read without a
+...              stack: sequent-core
 ...              create_ballot_style, run on the exported fixture through the battery_rules example,
 ...              parses the event presentation as ElectionEventPresentation and each candidate
 ...              presentation as CandidatePresentation, the structs the import validates with
 ...              (sequent-core types/hasura/extra.rs:34-110), and reports serde's reason. On OVCS the
 ...              import task's log keeps that reason too (the import suite checks it), so these cases
-...              show the same structs give the same reason without a stack. They are not an
+...              show the same structs give the same reason without a stack. Release 10.1's task log
+...              drops it (windmill services/import/import_election_event.rs:2087), so on 10.1 these
+...              cases are the only record of the reason. They are not an
 ...              observation of the import or of windmill's publication service. Event channel flags
 ...              are not read by the ballot style builder, so their reason has no case here.
 Resource         ../election/election.resource
@@ -80,8 +83,13 @@ The ballot style builder refuses an unknown voter certificate policy
     the event    presentation.voter_certificate_policy    "robot-certificates"    unknown variant `robot-certificates`, expected `disabled` or `enabled`
 
 The ballot style builder refuses an unknown voter signing policy
-    [Tags]    scope:event.presentation
+    [Tags]    scope:event.presentation    product:ovcs
     the event    presentation.voter_signing_policy    "robot-signing"    unknown variant `robot-signing`, expected one of `no-signature`, `with-signature`, `with-credential`
+
+The ballot style builder refuses the credential signing policy where the product does not offer it
+    [Documentation]    Release 10.1's VoterSigningPolicy has no credential variant (sequent-core ballot.rs).
+    [Tags]    scope:event.presentation    product:release-10.1
+    the event    presentation.voter_signing_policy    "with-credential"    unknown variant `with-credential`, expected `no-signature` or `with-signature`
 
 The ballot style builder refuses an unknown weighted voting policy
     [Tags]    scope:event.presentation

@@ -5,6 +5,10 @@
 Read-back suites share the configured events in `configured-events.json`: each
 is imported and published once per Robot process and every case only reads it.
 Cases that change product state use their own BatteryElection event.
+
+The same file serves both product lines (common/product.py). A configured event's
+`product:<name>` block holds the settings only that product declares; they are written
+after the shared ones, and only for that product.
 """
 
 import atexit
@@ -18,6 +22,7 @@ from robot.libraries.BuiltIn import BuiltIn
 
 from scripts.e2e.robot.battery.common import settings
 from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Outcome, file_sha256
+from scripts.e2e.robot.battery.common.product import PRODUCTS, TAG_PREFIX, is_ovcs, product
 
 CONFIGURED_EVENTS = Path(__file__).with_name("configured-events.json")
 FIXTURE_EVENT_ID = "bdb79900-a46f-4539-8eb6-09c428b5e9c9"
@@ -34,9 +39,20 @@ def authored_events():
     return json.loads(CONFIGURED_EVENTS.read_text())
 
 
-def owners(authored):
-    """The fixture owners of one configured event, without its run markers (`tally`)."""
-    return {owner: assignments for owner, assignments in authored.items() if owner != "tally"}
+def owners(authored, name=None):
+    """The fixture owners of one configured event for product `name` (default: this one),
+    without its run markers (`tally`): the shared assignments, then those of the event's
+    `product:<name>` block, in that order. The other product's block is left out."""
+    name = product() if name is None else name
+    if name not in PRODUCTS:
+        raise ValueError(f"Unknown product {name!r}")
+    merged = {}
+    for owner, assignments in authored.items():
+        if owner != "tally" and not owner.startswith(TAG_PREFIX):
+            merged[owner] = dict(assignments)
+    for owner, assignments in authored.get(TAG_PREFIX + name, {}).items():
+        merged.setdefault(owner, {}).update(assignments)
+    return merged
 
 
 def results_database_value(row, path, expected=None):
@@ -120,9 +136,10 @@ class EventContracts:
                     election.cast_accepted("1", "Alice")
                     election.close_and_tally()
                 else:
-                    # OVCS rejects a demo key on a manual-ceremonies event.
+                    # OVCS rejects a demo key on a manual-ceremonies event; release 10.1
+                    # publishes it without a key ceremony.
                     presentation = election.document["election_event"]["presentation"]
-                    if presentation.get("ceremonies_policy") == "manual-ceremonies":
+                    if is_ovcs() and presentation.get("ceremonies_policy") == "manual-ceremonies":
                         election.key_ceremony()
                     election.publish()
             except Exception as error:
@@ -438,15 +455,18 @@ class EventContracts:
 
     @keyword("refreshing the public results index should report the website is ${status:enabled|disabled}")
     def check_results_index(self, status):
-        """Ask the results publication service to rebuild the event's public index."""
+        """Ask the results publication service to rebuild the event's public index. The
+        action takes the event id as a uuid on OVCS and as a String on release 10.1
+        (hasura/metadata/actions.graphql refreshResultsPublicationIndex)."""
         election = self.election()
         _, admin = self.tenant_admin()
+        event_type = "uuid!" if is_ovcs() else "String!"
         result = admin.query(
-            """mutation ($event: uuid!) {
-              refreshResultsPublicationIndex(election_event_id: $event) {
+            f"""mutation ($event: {event_type}) {{
+              refreshResultsPublicationIndex(election_event_id: $event) {{
                 election_event_id results_enabled
-              }
-            }""",
+              }}
+            }}""",
             {"event": election.event},
         )["refreshResultsPublicationIndex"]
         _equal(result["election_event_id"], election.event, "Results index owner")

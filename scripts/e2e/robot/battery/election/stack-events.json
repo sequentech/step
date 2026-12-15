@@ -87,12 +87,6 @@
   },
   "published-north": {
     "publish": true,
-    "event": {
-      "presentation.timezones": {
-        "primary": "UTC",
-        "configured": ["UTC", "Asia/Dubai"]
-      }
-    },
     "election": {
       "presentation.cast_vote_gold_level": "gold-level",
       "presentation.consolidated_report_policy": "generate",
@@ -104,12 +98,7 @@
       "presentation.initialization_report_generated": "required",
       "presentation.is_grace_priod": true,
       "presentation.manual_start_voting_period": "allowed",
-      "presentation.tally": "always-allow",
-      "presentation.timezone": "Asia/Dubai",
-      "presentation.planned_voting_close": {
-        "scheduled_at": "2027-03-01T20:00:00Z",
-        "timezone": "Asia/Dubai"
-      }
+      "presentation.tally": "always-allow"
     },
     "contest": {
       "external_id": "north-seat-2026",
@@ -129,10 +118,32 @@
         "mayor": {
           "name": "Mayor"
         }
-      },
-      "presentation.candidates_layout": "paper-grid"
+      }
     },
-    "slates": "{\"version\": 1, \"mobile_candidate_lists\": \"collapsed\", \"slates\": [{\"id\": \"blue\", \"name\": {\"en\": \"Blue team\", \"fr\": \"Équipe bleue\"}, \"members\": {\"{contest}\": [\"{Alice}\"]}}]}"
+    "slates": "{\"version\": 1, \"mobile_candidate_lists\": \"collapsed\", \"slates\": [{\"id\": \"blue\", \"name\": {\"en\": \"Blue team\", \"fr\": \"Équipe bleue\"}, \"members\": {\"{contest}\": [\"{Alice}\"]}}]}",
+    "products": {
+      "ovcs": {
+        "event": {
+          "presentation.timezones": {
+            "primary": "UTC",
+            "configured": ["UTC", "Asia/Dubai"]
+          }
+        },
+        "election": {
+          "presentation.timezone": "Asia/Dubai",
+          "presentation.planned_voting_close": {
+            "scheduled_at": "2027-03-01T20:00:00Z",
+            "timezone": "Asia/Dubai"
+          }
+        },
+        "contest": {
+          "presentation.candidates_layout": "paper-grid"
+        }
+      },
+      "release-10.1": {
+        "slates": "{\"version\": 1, \"mobile_candidate_lists\": \"collapsed\", \"slates\": [{\"id\": \"blue\", \"name\": {\"en\": \"Blue team\", \"fr\": \"Équipe bleue\"}, \"members\": {\"{contest}\": [\"{Alice}\"]}, \"alias\": \"Blue\", \"description\": \"Two councillors for the north\", \"external_id\": \"blue-2026\"}]}"
+      }
+    }
   },
   "published-south": {
     "publish": true,
@@ -143,19 +154,27 @@
       "presentation.initialization_report_generated": "not-required",
       "presentation.is_grace_priod": false,
       "presentation.manual_start_voting_period": "only-when-initialization-report-has-been-performed",
-      "presentation.tally": "allow-when-voting-period-ends",
-      "presentation.planned_voting_close": {
-        "scheduled_at": "2027-03-01T20:00:00Z"
-      }
+      "presentation.tally": "allow-when-voting-period-ends"
     },
     "contest": {
       "is_encrypted": false,
       "presentation.enable_checkable_lists": "disabled",
       "presentation.over_vote_policy": "allowed-with-msg-and-alert",
-      "presentation.show_points": false,
-      "presentation.candidates_layout": "list"
+      "presentation.show_points": false
     },
-    "slates": "{\"version\": 1, \"mobile_candidate_lists\": \"expanded\", \"slates\": [{\"id\": \"blue\", \"name\": {\"en\": \"Blue team\", \"fr\": \"Équipe bleue\"}, \"members\": {\"{contest}\": [\"{Alice}\"]}}]}"
+    "slates": "{\"version\": 1, \"mobile_candidate_lists\": \"expanded\", \"slates\": [{\"id\": \"blue\", \"name\": {\"en\": \"Blue team\", \"fr\": \"Équipe bleue\"}, \"members\": {\"{contest}\": [\"{Alice}\"]}}]}",
+    "products": {
+      "ovcs": {
+        "election": {
+          "presentation.planned_voting_close": {
+            "scheduled_at": "2027-03-01T20:00:00Z"
+          }
+        },
+        "contest": {
+          "presentation.candidates_layout": "list"
+        }
+      }
+    }
   },
   "published-east": {
     "publish": true,
