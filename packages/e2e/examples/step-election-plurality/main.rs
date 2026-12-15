@@ -3,6 +3,7 @@
 
 //! Native election stories, run only inside the bootstrapped disposable Compose driver.
 mod access;
+mod authoring;
 mod channels;
 mod contracts;
 mod downloads;
@@ -745,6 +746,10 @@ fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let first = args.next();
     let replay = replay_target(&args.collect::<Vec<_>>())?;
+    if first.as_deref() == Some("--authoring") {
+        ensure!(replay.is_none(), "Authoring checks do not support replay");
+        return authoring::run(Path::new(OUT));
+    }
     if first.as_deref() == Some("--access-checks") {
         ensure!(replay.is_none(), "Access checks do not support replay");
         return access::run(Path::new(OUT));

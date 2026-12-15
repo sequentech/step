@@ -97,3 +97,12 @@ or failed artifact scan. A partial private report can still help diagnose
 failures. Do not share the source output tree, including Compose files or
 logs. This opt-in trial neither runs nor substitutes for the required
 465 native cases, the separate browser capture or the Robot baseline.
+
+## OVCS settings and publication readback
+
+Run `scripts/e2e/run.sh --suite rust-authoring` only on a disposable
+stack. Sixteen tenant settings use an administrator session and restore
+the original column. Two results website cases refresh the index, check
+its election event and enabled flag, and verify the stored configuration.
+This separate suite does not cover audit log exports, use a browser,
+or contribute to the default count or the optional 272-case trial.
