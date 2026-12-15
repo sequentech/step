@@ -4224,7 +4224,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Behaviour unsupported. Declared only: packages/sequent-core/src/ballot.rs:1366 (field) and packages/sequent-core/src/ballot.rs:2780-2790 (enum Publish), packages/ui-core/src/types/ElectionEventPresentation.ts:111-114 and packages/ui-core/src/types/ElectionEventPresentation.ts:305 (type only). Searched windmill, harvest, velvet, sequent-core, step-cli, admin-portal, voting-portal, results-portal, ballot-verifier, ui-core, ui-essentials, template-renderer, keycloak-extensions and hasura metadata for the key: no code decides on the value. Publication is gated by locked_down (packages/harvest/src/routes/ballot_publication.rs:169-180). The presentation is copied whole into the tally results database (packages/sequent-core/src/sqlite/election_event.rs:43-47), a storage carry-through, not a decision.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"publish_policy\", \"EElectionEventPublishPolicy\", \"Publish::\", \"AFTER_LOCKDOWN\", \"after-lockdown\""
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"publish_policy\", \"EElectionEventPublishPolicy\", \"Publish::\", \"AFTER_LOCKDOWN\", \"after-lockdown\"",
+    "product": "ovcs"
   },
   {
     "scope": "event.presentation",
@@ -4235,7 +4236,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Behaviour unsupported. Declared only: packages/sequent-core/src/ballot.rs:1366 (field) and packages/sequent-core/src/ballot.rs:2780-2790 (enum Publish), packages/ui-core/src/types/ElectionEventPresentation.ts:111-114 and packages/ui-core/src/types/ElectionEventPresentation.ts:305 (type only). Searched windmill, harvest, velvet, sequent-core, step-cli, admin-portal, voting-portal, results-portal, ballot-verifier, ui-core, ui-essentials, template-renderer, keycloak-extensions and hasura metadata for the key: no code decides on the value. Publication is gated by locked_down (packages/harvest/src/routes/ballot_publication.rs:169-180). The presentation is copied whole into the tally results database (packages/sequent-core/src/sqlite/election_event.rs:43-47), a storage carry-through, not a decision.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"publish_policy\", \"EElectionEventPublishPolicy\", \"Publish::\", \"AFTER_LOCKDOWN\", \"after-lockdown\""
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"publish_policy\", \"EElectionEventPublishPolicy\", \"Publish::\", \"AFTER_LOCKDOWN\", \"after-lockdown\"",
+    "product": "ovcs"
   },
   {
     "scope": "tenant.settings",
@@ -4246,7 +4248,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Behaviour unsupported. Declared only in packages/ui-core/src/types/TenantSettings.ts:23 (ITenantSettings.sms). Searched windmill, harvest, velvet, sequent-core, step-cli, admin-portal, voting-portal, results-portal, ballot-verifier, ui-core, ui-essentials, template-renderer, keycloak-extensions and hasura metadata for the key: no code decides on the value. The admin portal audit log viewer names settings.sms in a label map only (packages/admin-portal/src/components/logs/logFieldLabels.ts:20-21), which is not a decision. The tenant configuration export copies the settings whole (packages/windmill/src/services/export/export_tenant.rs:48-82), a storage carry-through, not a decision. election_config reads tenant settings only as an opaque map (packages/sequent-core/src/election_config/tenant_package.rs:61) and its \"sms\" and \"mail\" are message template channels (packages/sequent-core/src/election_config/message_templates.rs:188), not these settings.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"sms\", \"settings.sms\", \"settings?.sms\", \".get(\\\"sms\\\")\""
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"sms\", \"settings.sms\", \"settings?.sms\", \".get(\\\"sms\\\")\"",
+    "product": "ovcs"
   },
   {
     "scope": "tenant.settings",
@@ -4257,7 +4260,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Behaviour unsupported. Declared only in packages/ui-core/src/types/TenantSettings.ts:24 (ITenantSettings.mail). Searched windmill, harvest, velvet, sequent-core, step-cli, admin-portal, voting-portal, results-portal, ballot-verifier, ui-core, ui-essentials, template-renderer, keycloak-extensions and hasura metadata for the key: no code decides on the value. The admin portal audit log viewer names settings.mail in a label map only (packages/admin-portal/src/components/logs/logFieldLabels.ts:20-21), which is not a decision. The tenant configuration export copies the settings whole (packages/windmill/src/services/export/export_tenant.rs:48-82), a storage carry-through, not a decision. election_config reads tenant settings only as an opaque map (packages/sequent-core/src/election_config/tenant_package.rs:61) and its \"sms\" and \"mail\" are message template channels (packages/sequent-core/src/election_config/message_templates.rs:188), not these settings.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"mail\", \"settings.mail\", \"settings?.mail\", \".get(\\\"mail\\\")\""
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"mail\", \"settings.mail\", \"settings?.mail\", \".get(\\\"mail\\\")\"",
+    "product": "ovcs"
   },
   {
     "scope": "tenant.settings",
@@ -4268,7 +4272,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Behaviour unsupported. Declared only in packages/ui-core/src/types/TenantSettings.ts:25 (ITenantSettings.schedules). Searched windmill, harvest, velvet, sequent-core, step-cli, admin-portal, voting-portal, results-portal, ballot-verifier, ui-core, ui-essentials, template-renderer, keycloak-extensions and hasura metadata for the key: no code decides on the value. The tenant configuration export copies the settings whole (packages/windmill/src/services/export/export_tenant.rs:48-82), a storage carry-through, not a decision. election_config reads tenant settings only as an opaque map (packages/sequent-core/src/election_config/tenant_package.rs:61) and its \"sms\" and \"mail\" are message template channels (packages/sequent-core/src/election_config/message_templates.rs:188), not these settings.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"schedules\", \"settings.schedules\", \"settings?.schedules\", \".get(\\\"schedules\\\")\""
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"schedules\", \"settings.schedules\", \"settings?.schedules\", \".get(\\\"schedules\\\")\"",
+    "product": "ovcs"
   },
   {
     "scope": "tenant.settings",
@@ -4279,7 +4284,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Behaviour unsupported. Declared only in packages/ui-core/src/types/TenantSettings.ts:26 (ITenantSettings.schedulesIds). Searched windmill, harvest, velvet, sequent-core, step-cli, admin-portal, voting-portal, results-portal, ballot-verifier, ui-core, ui-essentials, template-renderer, keycloak-extensions and hasura metadata for the key: no code decides on the value. The tenant configuration export copies the settings whole (packages/windmill/src/services/export/export_tenant.rs:48-82), a storage carry-through, not a decision. election_config reads tenant settings only as an opaque map (packages/sequent-core/src/election_config/tenant_package.rs:61) and its \"sms\" and \"mail\" are message template channels (packages/sequent-core/src/election_config/message_templates.rs:188), not these settings.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"schedulesIds\", \"settings.schedulesIds\", \"settings?.schedulesIds\", \".get(\\\"schedulesIds\\\")\""
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"schedulesIds\", \"settings.schedulesIds\", \"settings?.schedulesIds\", \".get(\\\"schedulesIds\\\")\"",
+    "product": "ovcs"
   },
   {
     "scope": "event",
@@ -4433,7 +4439,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Behaviour unsupported: nothing branches on the value. Declared at packages/sequent-core/src/types/hasura/core.rs:97-110 (ElectionEvent) and copied by the import (packages/windmill/src/services/import/import_election_event.rs:1179) and the insert (packages/windmill/src/postgres/election_event.rs:81). Readers found only copy it: the tally results database (packages/sequent-core/src/sqlite/election_event.rs:43-47) and the election_config template (packages/sequent-core/src/election_config/templates/election_event.hbs:102).",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"is_audit\", \"isAudit\""
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"is_audit\", \"isAudit\"",
+    "product": "ovcs"
   },
   {
     "scope": "event",
@@ -4466,7 +4473,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Behaviour unsupported: nothing branches on the value. Declared at packages/sequent-core/src/types/hasura/core.rs:210 and set by the candidate import (packages/windmill/src/tasks/import_candidates.rs:421). election_config only documents it (packages/sequent-core/src/election_config/validate.rs:521); the tally results database copies it (packages/sequent-core/src/sqlite/candidate.rs:46-50).",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"is_public\" on candidates"
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"is_public\" on candidates",
+    "product": "ovcs"
   },
   {
     "scope": "candidate",
@@ -4532,7 +4540,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Behaviour unsupported. Declared only: packages/sequent-core/src/ballot.rs:1366 (field) and packages/sequent-core/src/ballot.rs:2780-2790 (enum Publish), packages/ui-core/src/types/ElectionEventPresentation.ts:111-114 and packages/ui-core/src/types/ElectionEventPresentation.ts:305 (type only). Searched windmill, harvest, velvet, sequent-core, step-cli, admin-portal, voting-portal, results-portal, ballot-verifier, ui-core, ui-essentials, template-renderer, keycloak-extensions and hasura metadata for the key: no code decides on the value. Publication is gated by locked_down (packages/harvest/src/routes/ballot_publication.rs:169-180). The presentation is copied whole into the tally results database (packages/sequent-core/src/sqlite/election_event.rs:43-47), a storage carry-through, not a decision.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"publish_policy\", \"EElectionEventPublishPolicy\", \"Publish::\", \"AFTER_LOCKDOWN\", \"after-lockdown\""
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"publish_policy\", \"EElectionEventPublishPolicy\", \"Publish::\", \"AFTER_LOCKDOWN\", \"after-lockdown\"",
+    "product": "ovcs"
   },
   {
     "scope": "candidate.presentation",
@@ -4730,7 +4739,8 @@
     "kind": "configurable",
     "rationale": "packages/ui-essentials/src/ballot/presentation.ts:28 uses the URL title and the image flag to select a link or portrait. Changing the kind string neither selects a link nor makes it an image.",
     "reason": "no-behaviour-reader",
-    "reader_search": "url.kind, url?.kind and candidate URL rendering in ui-essentials, both portals, sequent-core and windmill"
+    "reader_search": "url.kind, url?.kind and candidate URL rendering in ui-essentials, both portals, sequent-core and windmill",
+    "product": "ovcs"
   },
   {
     "scope": "election.presentation.planned_voting_close",

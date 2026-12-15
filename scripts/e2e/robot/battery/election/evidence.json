@@ -3759,7 +3759,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Declared at packages/sequent-core/src/ballot.rs:1904 (enum ManualStartVotingPeriod at :3120, default at :1965). Searched windmill, harvest, velvet, sequent-core, voting-portal, admin-portal, ui-core, ui-essentials, results-portal, ballot-verifier, template-renderer, keycloak-extensions and step-cli (node_modules and build output excluded): apart from its wire-format test (packages/sequent-core/tests/policy_wire_format.rs:239) and a null in the authoring template (packages/sequent-core/src/election_config/templates/election.hbs:38) no code reads it; starting voting is gated by initialization_report_policy instead (packages/windmill/src/services/election_event_status.rs:1474). Import stores it and the ballot style carries it, which is stored-only. The tally results database copies the column verbatim (packages/sequent-core/src/sqlite/election.rs:44-60, packages/sequent-core/src/sqlite/contests.rs:25-39) and nothing decides on the copy.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: manual_start_voting_period and its enum or camelCase forms"
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: manual_start_voting_period and its enum or camelCase forms",
+    "product": "ovcs"
   },
   {
     "scope": "election",
@@ -3781,7 +3782,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Declared at packages/sequent-core/src/types/hasura/core.rs:193 and stored by packages/windmill/src/postgres/contest.rs:166. Searched windmill, harvest, velvet, sequent-core, voting-portal, admin-portal, ui-core, ui-essentials, results-portal, ballot-verifier, template-renderer, keycloak-extensions and step-cli (node_modules, generated GraphQL and build output excluded). The admin portal fetches it (packages/admin-portal/src/queries/GetTallyData.ts:123) but nothing reads the fetched value; the other 'conditions' in windmill belong to approval matrix rules (packages/windmill/src/services/approval_matrix/evaluate.rs:247), not to contests. The tally results database copies the column verbatim (packages/sequent-core/src/sqlite/election.rs:44-60, packages/sequent-core/src/sqlite/contests.rs:25-39) and nothing decides on the copy.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: conditions and its enum or camelCase forms"
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: conditions and its enum or camelCase forms",
+    "product": "ovcs"
   },
   {
     "scope": "election.presentation",
@@ -3792,7 +3794,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Declared at packages/sequent-core/src/ballot.rs:1906 (enum Tally at :3170, default at :1967). Searched windmill, harvest, velvet, sequent-core, voting-portal, admin-portal, ui-core, ui-essentials, results-portal, ballot-verifier, template-renderer, keycloak-extensions and step-cli (node_modules, generated GraphQL and build output excluded). Apart from its wire-format test (packages/sequent-core/tests/policy_wire_format.rs:248) nothing reads it. Whether a tally may start is decided from election.status.allow_tally (packages/windmill/src/services/ceremonies/tally_validation.rs:50-57), which the allow_tally cases of election_stack.robot observe. The tally results database copies the column verbatim (packages/sequent-core/src/sqlite/election.rs:44-60, packages/sequent-core/src/sqlite/contests.rs:25-39) and nothing decides on the copy.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: tally and its enum or camelCase forms"
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: tally and its enum or camelCase forms",
+    "product": "ovcs"
   },
   {
     "scope": "election.presentation",
@@ -3814,7 +3817,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "ElectionPresentation (packages/sequent-core/src/ballot.rs:1890-1960) declares no such key, so the ballot style builder drops it. Searched windmill, harvest, velvet, sequent-core, voting-portal, admin-portal, ui-core, ui-essentials, results-portal, ballot-verifier, template-renderer, keycloak-extensions and step-cli (node_modules, generated GraphQL and build output excluded). The only reader of initialization_report_generated reads the election column (packages/sequent-core/src/types/hasura/core.rs:167, read at packages/windmill/src/services/election_event_status.rs:1476), never a key inside presentation. The tally results database copies the column verbatim (packages/sequent-core/src/sqlite/election.rs:44-60, packages/sequent-core/src/sqlite/contests.rs:25-39) and nothing decides on the copy.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: initialization_report_generated and its enum or camelCase forms"
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: initialization_report_generated and its enum or camelCase forms",
+    "product": "ovcs"
   },
   {
     "scope": "election.status",
@@ -4534,7 +4538,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Declared at packages/sequent-core/src/types/hasura/core.rs:159. Only admin forms write and list it (packages/admin-portal/src/resources/Election/EditElection.tsx:110, packages/admin-portal/src/resources/Election/ListElection.tsx:106); the voting portal only types it (packages/voting-portal/src/store/elections/electionsSlice.ts:12). Multi-contest encoding is decided from contest_encryption_policy and over_vote_policy instead (packages/sequent-core/src/ballot_style.rs:216-239). The tally results database copies the column verbatim (packages/sequent-core/src/sqlite/election.rs:44-60, packages/sequent-core/src/sqlite/contests.rs:25-39) and nothing decides on the copy.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: is_consolidated_ballot_encoding"
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: is_consolidated_ballot_encoding",
+    "product": "ovcs"
   },
   {
     "scope": "contest",
@@ -4633,7 +4638,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Declared at packages/sequent-core/src/types/hasura/core.rs:156 (Election.eml). The eml handled in windmill consolidation and signing (packages/windmill/src/services/consolidation/verify_transmission_package.rs:432) is a transmission package member, not this column; no reader branches on the election column. The tally results database copies the column verbatim (packages/sequent-core/src/sqlite/election.rs:44-60, packages/sequent-core/src/sqlite/contests.rs:25-39) and nothing decides on the copy.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: eml, .eml, \"eml\""
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: eml, .eml, \"eml\"",
+    "product": "ovcs"
   },
   {
     "scope": "election",
@@ -4644,7 +4650,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Declared at packages/sequent-core/src/types/hasura/core.rs:151. Results publication copies the labels column into the results website (packages/windmill/src/services/results_publication.rs:141) and the tally database copies it; the permission-label warning (packages/sequent-core/src/election_config/validate.rs:1912) reads permission_label, not labels. Nothing branches on election labels. The tally results database copies the column verbatim (packages/sequent-core/src/sqlite/election.rs:44-60, packages/sequent-core/src/sqlite/contests.rs:25-39) and nothing decides on the copy.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: labels, .labels, \"labels\""
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: labels, .labels, \"labels\"",
+    "product": "ovcs"
   },
   {
     "scope": "contest",
@@ -4688,7 +4695,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Declared at packages/sequent-core/src/types/hasura/core.rs:165 (the election column). Only the admin election form loads and saves it (packages/admin-portal/src/resources/Election/ElectionDataForm.tsx:323-328). Receipt behaviour is decided from the event's presentation.receipts.policy (packages/windmill/src/services/receive_ballot.rs:413, packages/windmill/src/services/insert_cast_vote.rs:511), not this column. The tally results database copies the column verbatim (packages/sequent-core/src/sqlite/election.rs:44-60, packages/sequent-core/src/sqlite/contests.rs:25-39) and nothing decides on the copy.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: receipts, .receipts, \"receipts\""
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: receipts, .receipts, \"receipts\"",
+    "product": "ovcs"
   },
   {
     "scope": "election.annotations",
@@ -4699,7 +4707,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "The annotation is written and read back only by the configuration wizard (packages/sequent-core/src/election_config/build.rs:1109, packages/sequent-core/src/election_config/plan_from_event.rs:877) and the admin portal's IVR helper (packages/admin-portal/src/utils/ivr.ts). No windmill, harvest or portal code plays or branches on it. The tally results database copies the column verbatim (packages/sequent-core/src/sqlite/election.rs:44-60, packages/sequent-core/src/sqlite/contests.rs:25-39) and nothing decides on the copy.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: ivr:i18n, IVR_I18N, \"ivr\""
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: ivr:i18n, IVR_I18N, \"ivr\"",
+    "product": "ovcs"
   },
   {
     "scope": "contest.annotations",
@@ -4710,7 +4719,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "The annotation is written and read back only by the configuration wizard (packages/sequent-core/src/election_config/build.rs:1109, packages/sequent-core/src/election_config/plan_from_event.rs:877) and the admin portal's IVR helper (packages/admin-portal/src/utils/ivr.ts). No windmill, harvest or portal code plays or branches on it. The tally results database copies the column verbatim (packages/sequent-core/src/sqlite/election.rs:44-60, packages/sequent-core/src/sqlite/contests.rs:25-39) and nothing decides on the copy.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: ivr:i18n, IVR_I18N, \"ivr\""
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: ivr:i18n, IVR_I18N, \"ivr\"",
+    "product": "ovcs"
   },
   {
     "scope": "election.presentation",
@@ -4721,7 +4731,8 @@
     "kind": "configurable",
     "reason": "no-behaviour-reader",
     "rationale": "Declared at packages/sequent-core/src/ballot.rs:1892 (VotingPeriodDates at :1653). Only the admin election form initialises it (packages/admin-portal/src/resources/Election/ElectionDataForm.tsx:255-261). Voting dates services use come from election.status and scheduled events (packages/windmill/src/domain/readiness.rs:730-733, packages/windmill/src/services/ceremonies/velvet_tally.rs:336), not this key.",
-    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: dates, .dates, presentation.dates, \"dates\""
+    "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, profile.rs, policy.rs, build.rs, templates), packages/windmill/src (including templates), packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/keycloak-extensions; node_modules, generated GraphQL and build output excluded; identifiers: dates, .dates, presentation.dates, \"dates\"",
+    "product": "ovcs"
   },
   {
     "scope": "contest.presentation",
