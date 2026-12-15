@@ -126,7 +126,9 @@ class StoreUserDataNotesTest {
       AuthenticationSessionModel notes = storeNotes(formData, voter, "LOGIN", true, "locale,email");
       verify(notes).setAuthNote(UserModel.EMAIL, "roster@example.com");
       verify(notes, never()).setAuthNote(UserModel.EMAIL, "form@example.com");
-      verify(notes).setAuthNote("keyUserdata", UserModel.FIRST_NAME);
+      verify(notes).setAuthNote("keyUserdata", "");
+      verify(notes).removeAuthNote(UserModel.FIRST_NAME);
+      verify(notes, never()).setAuthNote(eq(UserModel.FIRST_NAME), anyString());
       verify(notes).setAuthNote("userId", "voter-id");
     }
     verify(voter, never()).setFirstName(anyString());
@@ -168,6 +170,25 @@ class StoreUserDataNotesTest {
     }
   }
 
+  @Test
+  void importedFourFieldLoginDoesNotHandSubmittedNamesToProfileUpdate() {
+    MultivaluedMap<String, String> form = new MultivaluedHashMap<>();
+    form.putSingle(UserModel.FIRST_NAME, "Example");
+    form.putSingle(UserModel.LAST_NAME, "Voter");
+    form.putSingle("dateOfBirth", "2000-01-01");
+    form.putSingle("ssn4", "0000");
+    UserModel voter = mock(UserModel.class);
+    when(voter.getEmail()).thenReturn("synthetic@example.invalid");
+    AuthenticationSessionModel notes =
+        storeNotes(form, voter, "LOGIN", null, "email", "ssn4,lastName,firstName,dateOfBirth");
+    verify(notes).setAuthNote("userId", "voter-id");
+    verify(notes).setAuthNote(UserModel.EMAIL, "synthetic@example.invalid");
+    for (String name : List.of(UserModel.FIRST_NAME, UserModel.LAST_NAME)) {
+      verify(notes).removeAuthNote(name);
+      verify(notes, never()).setAuthNote(eq(name), anyString());
+    }
+  }
+
   private static AuthenticationSessionModel storeNotes(MultivaluedMap<String, String> formData) {
     return storeNotes(formData, mock(UserModel.class), "REGISTRATION", false, "locale");
   }
@@ -178,6 +199,17 @@ class StoreUserDataNotesTest {
       String mode,
       boolean lookupNameInputs,
       String hidden) {
+    return storeNotes(
+        formData, user, mode, Boolean.toString(lookupNameInputs), hidden, UserModel.FIRST_NAME);
+  }
+
+  private static AuthenticationSessionModel storeNotes(
+      MultivaluedMap<String, String> formData,
+      UserModel user,
+      String mode,
+      String lookupNameInputs,
+      String hidden,
+      String search) {
     FormContext context = mock(FormContext.class);
     HttpRequest request = mock(HttpRequest.class);
     AuthenticationSessionModel authSession = mock(AuthenticationSessionModel.class);
@@ -185,16 +217,14 @@ class StoreUserDataNotesTest {
     RealmModel realm = mock(RealmModel.class);
     UserProvider users = mock(UserProvider.class);
     AuthenticatorConfigModel config = new AuthenticatorConfigModel();
-    config.setConfig(
-        Map.of(
-            DeferredRegistrationUserCreation.FORM_MODE,
-            mode,
-            DeferredRegistrationUserCreation.LOGIN_NAME_LOOKUP_INPUTS,
-            Boolean.toString(lookupNameInputs),
-            DeferredRegistrationUserCreation.HIDDEN_PROFILE_ATTRIBUTES,
-            hidden,
-            DeferredRegistrationUserCreation.SEARCH_ATTRIBUTES,
-            UserModel.FIRST_NAME));
+    Map<String, String> settings = new java.util.HashMap<>();
+    settings.put(DeferredRegistrationUserCreation.FORM_MODE, mode);
+    if (lookupNameInputs != null) {
+      settings.put(DeferredRegistrationUserCreation.LOGIN_NAME_LOOKUP_INPUTS, lookupNameInputs);
+    }
+    settings.put(DeferredRegistrationUserCreation.HIDDEN_PROFILE_ATTRIBUTES, hidden);
+    settings.put(DeferredRegistrationUserCreation.SEARCH_ATTRIBUTES, search);
+    config.setConfig(settings);
     when(context.getAuthenticatorConfig()).thenReturn(config);
     when(context.getEvent()).thenReturn(mock(EventBuilder.class));
 
