@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4996/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4996/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.158f8e1d.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.1ea860ff.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4996/assets/js/main.ce7f8661.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -30,8 +30,12 @@ whose only public contract is storage and from objects checked through their chi
 The four instant-runoff examples with approved sheets record current behaviour while the
 expected rule is unsettled. They cannot establish that a particular policy is correct.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="lanes">Lanes<a href="#lanes" class="hash-link" aria-label="Direct link to Lanes" title="Direct link to Lanes" translate="no">​</a></h2>
-<p>Every Robot case carries exactly one lane tag and one <code>layer:</code> tag.</p>
-<table><thead><tr><th>Lane</th><th>Tag</th><th>Needs</th><th>What runs</th></tr></thead><tbody><tr><td>core</td><td><code>lane-core</code></td><td>The native tools listed in <code>scripts/e2e/robot/battery/common/core-tools.txt</code></td><td>OVCS crates (<code>sequent-core</code>, <code>velvet</code>) without services</td></tr><tr><td>plurality</td><td>none (<code>scripts/e2e/robot/plurality.robot</code>)</td><td>The backend E2E stack</td><td>The five-ballot plurality election</td></tr><tr><td>stack</td><td><code>lane-stack</code></td><td>The backend E2E stack</td><td>Import, key ceremony, publication, casts and tally through <code>step-cli</code>, Hasura and harvest</td></tr><tr><td>browser</td><td><code>lane-browser</code></td><td>The stack and <code>.devcontainer/docker-compose-robot-portal.yml</code></td><td>The OVCS voting and admin portals in headless Chromium</td></tr></tbody></table>
+<p>Every case carries exactly one lane tag and one <code>layer:</code> tag. The core, plurality and stack lanes
+run with <strong>step-robot</strong> (<code>packages/step-robot</code>): it reads the <code>.robot</code> and <code>.resource</code> files and
+implements Robot Framework&#x27;s execution rules and the battery&#x27;s keyword libraries in Rust, so these
+lanes need neither Robot Framework nor Python. The browser lane still runs with Robot Framework
+until its Playwright libraries are ported.</p>
+<table><thead><tr><th>Lane</th><th>Tag</th><th>Needs</th><th>What runs</th></tr></thead><tbody><tr><td>core</td><td><code>lane-core</code></td><td>step-robot and the native tools listed in <code>scripts/e2e/robot/battery/common/core-tools.txt</code></td><td>OVCS crates (<code>sequent-core</code>, <code>velvet</code>) without services</td></tr><tr><td>plurality</td><td>none (<code>scripts/e2e/robot/plurality.robot</code>)</td><td>The backend E2E stack</td><td>The five-ballot plurality election</td></tr><tr><td>stack</td><td><code>lane-stack</code></td><td>The backend E2E stack</td><td>Import, key ceremony, publication, casts and tally through <code>step-cli</code>, Hasura and harvest</td></tr><tr><td>browser</td><td><code>lane-browser</code></td><td>The stack and <code>.devcontainer/docker-compose-robot-portal.yml</code></td><td>The OVCS voting and admin portals in headless Chromium</td></tr></tbody></table>
 <p><code>scripts/e2e/run-battery.sh</code> (also <code>scripts/e2e/run.sh --suite battery</code>) builds what the selected
 lanes need and runs them in order. The core lane needs no services. The other lanes share one stack
 that <code>scripts/e2e/run.sh --keep --bootstrap-only</code> starts in a Compose project of the run&#x27;s own, under
@@ -39,14 +43,18 @@ its project lock, and that <code>scripts/e2e/run.sh --down</code> removes. A run
 or another run&#x27;s project.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="first-start">First start<a href="#first-start" class="hash-link" aria-label="Direct link to First start" title="Direct link to First start" translate="no">​</a></h2>
 <ol>
-<li class="">Build the native tools of the core lane once: <code>STEP_E2E_BINARIES=battery scripts/e2e/build.sh</code>.
-It builds only the examples and binaries in <code>core-tools.txt</code> into <code>.cache/backend-e2e/bin</code>.</li>
+<li class="">Build step-robot and the native tools of the core lane once:
+<code>STEP_E2E_BINARIES=battery scripts/e2e/build.sh</code>. It builds only the examples and binaries in
+<code>core-tools.txt</code> into <code>.cache/backend-e2e/bin</code>.</li>
 <li class="">Check the suites without Docker: <code>scripts/e2e/run-battery.sh --dry-run-only</code>. It runs Robot&#x27;s
 dry run per lane, <code>check_harness.py</code> and a coverage report, and fails when the selection picks
 no case.</li>
 <li class="">Run the core lane: <code>scripts/e2e/run-battery.sh --lanes core --skip-build</code>.</li>
-<li class="">Read <code>coverage/coverage.md</code> and each lane&#x27;s <code>robot/&lt;lane&gt;/log.html</code> under the output directory
-the runner prints at the start (<code>.cache/backend-e2e/&lt;project&gt;</code> by default).</li>
+<li class="">Read <code>coverage/coverage.md</code> under the output directory the runner prints at the start
+(<code>.cache/backend-e2e/&lt;project&gt;</code> by default), and open every lane&#x27;s stories, steps and failures
+in the <a href="https://github.com/sequentech/step/blob/ovcs/packages/election-test-explorer/README.md" target="_blank" rel="noopener noreferrer" class="">Election Test Explorer</a>:
+<code>node packages/election-test-explorer/index.mjs serve &lt;output dir&gt;/robot</code>. Each lane&#x27;s
+<code>robot/&lt;lane&gt;/output.xml</code> is Robot&#x27;s schema 5 for any other result tool.</li>
 </ol>
 <p>A stack run needs free space for Docker&#x27;s data and the results: below <code>STEP_E2E_MIN_FREE_GB</code>
 (20 GB by default) the run stops before the stack starts and before each lane.</p>
@@ -76,7 +84,7 @@ An optional, separate Robot case in <code>scripts/e2e/robot/telephone/</code> al
 <p><code>.github/workflows/robot-election.yml</code> runs on pull requests that touch the stack, the packages or
 the harness, and on manual dispatch. <strong>The pull request run is the complete run</strong>: every core,
 plurality and stack case and every browser combination, with strict coverage.</p>
-<table><thead><tr><th>Job</th><th>What it does</th></tr></thead><tbody><tr><td><code>plan</code></td><td>Reads the shard plan <code>scripts/e2e/battery-shards.json</code> and writes the matrix and the expected shards</td></tr><tr><td><code>checks</code></td><td>The harness unit tests, the planning tests, the preflight and a dry run</td></tr><tr><td><code>build</code></td><td>Builds the native tools, the binaries and the images once and uploads them</td></tr><tr><td><code>battery</code></td><td>One job per shard, each with its own stack from the build job&#x27;s images and binaries</td></tr><tr><td><code>coverage</code></td><td>Checks the expected reports and strict coverage across the shards, including when a dependency fails</td></tr></tbody></table>
+<table><thead><tr><th>Job</th><th>What it does</th></tr></thead><tbody><tr><td><code>plan</code></td><td>Reads the shard plan <code>scripts/e2e/battery-shards.json</code> and writes the matrix and the expected shards</td></tr><tr><td><code>checks</code></td><td>The Explorer, step-robot and harness unit tests, a step-robot dry run that requires every keyword to be ported, the planning tests, the preflight and a dry run</td></tr><tr><td><code>build</code></td><td>Builds step-robot, the native tools, the binaries and the images once and uploads them</td></tr><tr><td><code>battery</code></td><td>One job per shard, each with its own stack from the build job&#x27;s images and binaries</td></tr><tr><td><code>coverage</code></td><td>Checks the expected reports and strict coverage across the shards, including when a dependency fails, and publishes one Election Test Explorer for every shard</td></tr></tbody></table>
 <p>The shard plan is the only list of shards: the matrix, the coverage job&#x27;s expected shards and
 <code>check_harness.py</code> all read it. <code>check_harness.py</code> fails unless every lane-tagged case runs in
 exactly one shard and every shard selects a case.</p>
