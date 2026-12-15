@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Open the OVCS voting portal's ballot for a freshly imported event as its
+Documentation    Open the voting portal's ballot for a freshly imported event as its
 ...              first synthetic voter. Author the event with BatteryElection's setting keywords
 ...              first (`A synthetic election event with 1 eligible voters`, then
 ...              `The ${owner} setting "${path}" is ${value}`), then call

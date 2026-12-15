@@ -10,6 +10,11 @@ each inherited instruction is rewritten in the OVCS portal's own wording for the
 contest's maximum (`contest.paperBallot.voteForNoMoreThan` in
 `packages/voting-portal/src/translations/<lang>.ts`). A description a case authored
 itself is never touched.
+
+Release 10.1 has no `voteForNoMoreThan` translation (its portal shows the same
+`.contest-description`, voting-portal components/Question/Question.tsx). There the inherited
+instruction is rewritten in the fixture's own wording for the contest's maximum instead, the
+text 10.1's own PC-08 authored by hand.
 """
 
 import re
@@ -18,16 +23,24 @@ from pathlib import Path
 from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
+from scripts.e2e.robot.battery.common.product import is_ovcs
+
 TRANSLATIONS = Path(__file__).resolve().parents[5] / "packages/voting-portal/src/translations"
 # The fixture's inherited instruction, in the languages it carries.
 INHERITED = {
     "en": re.compile(r"^Vote for no more than (\d+)$"),
     "fr": re.compile(r"^(?:Votez pour au plus (\d+)|Votez pour (\d+) au maximum)$"),
 }
+# The fixture's own wording (packages/voting-load/fixtures/election.json), used where the
+# portal has no instruction translation (release 10.1).
+FIXTURE_WORDING = {"en": "Vote for no more than {count}", "fr": "Votez pour au plus {count}"}
 
 
 def wording(language, count):
-    """`contest.paperBallot.voteForNoMoreThan_other` of the OVCS portal, for `count`."""
+    """`contest.paperBallot.voteForNoMoreThan_other` of the OVCS portal, for `count`.
+    Release 10.1: the fixture's own wording (FIXTURE_WORDING), for `count`."""
+    if not is_ovcs():
+        return FIXTURE_WORDING[language].format(count=count)
     text = (TRANSLATIONS / f"{language}.ts").read_text(encoding="utf-8")
     found = re.search(r'voteForNoMoreThan_other:\s*"((?:[^"\\]|\\.)*)"', text)
     if not found:

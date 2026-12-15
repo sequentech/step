@@ -23,8 +23,12 @@ stream's overlay at `ADMIN_PORTAL_URL`. After sign-in the page is never loaded b
 portal starts Keycloak with `login-required` and the current address as `redirect_uri`
 (`providers/AuthContextProvider.tsx`), and only the portal's own links are followed.
 
-The selectors below are taken from the OVCS source. None of the OVCS-only controls has run in a real
-browser yet; the first browser run of this directory is the live check.
+The selectors below are taken from the OVCS source. The same stories run on release-10.1: a case
+whose control exists only on OVCS (event policies, time zones, candidate layout, the area
+autocompletes) is tagged `product:ovcs`, and the 10.1-only `settings.gapi_key` case is tagged
+`product:release-10.1`; every other selector was checked in the release-10.1 admin portal source.
+None of the OVCS-only controls has run in a real browser yet; the first browser run of this
+directory is the live check.
 
 ## Selectors and their OVCS source
 
@@ -68,7 +72,7 @@ a Save button the case fails and names the missing permission.
 | Event Data | `election-event-write` (or realm attribute read and write) | `EditElectionEventDataForm.tsx:362-382`, `:1497-1506` |
 | Election Data | `election-write` | `Election/ElectionDataForm.tsx:138-142`, `:622` |
 | Contest Data | `contest-write` | `Contest/EditContestDataForm.tsx:311`, `:664` |
-| Candidate Data | `candidate-write` (10.1 used `contest-write`) | `Candidate/CandidateDataForm.tsx:95-99`, `:382` |
+| Candidate Data | `candidate-write` (release-10.1: `contest-write`, see `save_permission`) | `Candidate/CandidateDataForm.tsx:95-99`, `:382` |
 | Area (edit icon in the Areas list) | `area-write` | `Area/useAreaPermissions.tsx:18`; `Area/ListArea.tsx:234-238` |
 | Settings screen and its Save | `settings-menu` and `tenant-write` | `services/settingsAccess.ts:20-26`; `Settings/SettingsLookAndFeel.tsx:46` |
 
@@ -79,13 +83,13 @@ every field and value with its case and the control's line.
 
 | Form | Fields |
 |---|---|
-| Event (`EditElectionEventDataForm.tsx`) | `external_id` (OVCS binds it in the General section, editable while the event has none); `voting_channels` (one switch per channel, `:758-771`); `presentation.` `redirect_finish_url`, `kiosk_redirect_finish_url`, `css`, `voting_portal_countdown_policy` seconds, `elections_order`, `show_cast_vote_logs`, `skip_election_list`, `show_user_profile`, `logo_url`, `language_conf.language_detection_policy`, `voting_portal_datetime_format` (every value, `custom` with its pattern), `automatic_recount_policy` (radio), `materials.policy`, `contest_encryption_policy`, `decoded_ballot_inclusion_policy`, `ceremonies_policy`, `weighted_voting_policy`, `delegated_voting_policy`, `voting_portal_countdown_policy.policy`, `voter_signing_policy`, `voter_certificate_policy`, `enrollment`, `otp`; OVCS-only: `voter_accessibility_settings_policy`, `audio_instructions_policy`, `screen_capture_policy`, `file_integrity_policy`, `ballot_box_seal_policy`, `ballot_box_seal_record_policy` (offered with Seal at close), `batch_anonymity_policy`, `receipts.policy`, `receipts.checks_period_policy`, `receipts.checks_available_until` (the browser's zone is pinned, below), `custom_urls` `login`, `enrollment`, `saml` (saving also asks `set_custom_urls`, which writes Cloudflare page rules and DNS records, `packages/windmill/src/services/custom_url.rs:317-364`, `:549-609`; that effect is outside the stack and not asserted), `network_data_policy` (Privacy section; needs a pseudonymous event), `timezones.configured`, `timezones.primary`, `timezones.logs`, `lifecycle_policies.initialization_scope`, `lifecycle_policies.unsigned_scheduled_close` |
+| Event (`EditElectionEventDataForm.tsx`) | `external_id` (OVCS binds it in the General section, editable while the event has none); `voting_channels` (one switch per channel, `:758-771`); `presentation.` `redirect_finish_url`, `kiosk_redirect_finish_url`, `css`, `voting_portal_countdown_policy` seconds, `elections_order`, `show_cast_vote_logs`, `skip_election_list`, `show_user_profile`, `logo_url`, `language_conf.language_detection_policy`, `voting_portal_datetime_format` (every value, `custom` with its pattern), `automatic_recount_policy` (radio), `materials.policy`, `contest_encryption_policy`, `decoded_ballot_inclusion_policy`, `ceremonies_policy`, `weighted_voting_policy`, `delegated_voting_policy`, `voting_portal_countdown_policy.policy`, `voter_signing_policy`, `voter_certificate_policy`, `enrollment`, `otp`; OVCS-only: `voter_accessibility_settings_policy`, `audio_instructions_policy`, `screen_capture_policy`, `file_integrity_policy`, `ballot_box_seal_policy`, `ballot_box_seal_record_policy` (offered with Seal at close), `batch_anonymity_policy`, `receipts.policy`, `receipts.checks_period_policy`, `receipts.checks_available_until` (the browser's zone is pinned, below); on both products: `custom_urls` `login`, `enrollment`, `saml` (saving also asks `set_custom_urls`, which writes Cloudflare page rules and DNS records, `packages/windmill/src/services/custom_url.rs:317-364`, `:549-609`; that effect is outside the stack and not asserted); OVCS-only again: `network_data_policy` (Privacy section; needs a pseudonymous event), `timezones.configured`, `timezones.primary`, `timezones.logs`, `lifecycle_policies.initialization_scope`, `lifecycle_policies.unsigned_scheduled_close` |
 | Election (`Election/ElectionDataForm.tsx`) | `external_id`, `num_allowed_revotes`, `permission_label` (drawn for `permission-label-write`), `voting_channels`; `presentation.` `grace_period_secs`, `audit_button_cfg`, `cast_vote_confirm`, `contests_order`, `cast_vote_gold_level`, `start_screen_title_policy`, `initialization_report_policy`, `grace_period_policy`, `security_confirmation_policy`, `consolidated_report_policy`, `decline_to_vote_policy` and `blank_ballots_policy` (offered when the event encrypts contests together, `:587-593`), `voting_screen_back_policy`; `status.allow_tally`; OVCS-only `presentation.timezone` (one of the event's configured zones) |
 | Contest (`Contest/EditContestDataForm.tsx`) | `external_id`, `min_votes`, `max_votes`, `winning_candidates_num`, `presentation.columns`, `presentation.max_selections_per_type`, `presentation.pagination_policy`, `counting_algorithm` (index values), `tally_configuration.tie_breaking_policy`, `is_acclaimed`; `presentation.` `under_vote_policy`, `candidates_order`, `invalid_vote_policy`, `blank_vote_policy`, `over_vote_policy`, `enable_checkable_lists`, `collapsible_lists`, `candidates_icon_checkbox_policy`, `allow_writeins`, `duplicated_rank_policy` and `preference_gaps_policy` (offered for instant runoff); OVCS-only `candidates_layout` |
 | Candidate (`Candidate/CandidateDataForm.tsx`) | `type`, `external_id`; `presentation.` `subtype`, `is_category_list`, `is_disabled`, `is_explicit_invalid`, `is_explicit_blank`, `is_write_in`, `invalid_vote_position` |
 | Area (`Area/FormContent.tsx`) | `name`, `description`, `annotations.weight` (drawn when the event weights votes by area), `parent_id` and `area_contest_ids` (reference autocompletes; the case adds a second area to its own fixture) |
 | Tenant Look & Feel | `annotations.logo_url`, `annotations.css` (index scope `tenant.theme`), `settings.help_links` (shown as formatted JSON, compared as data) |
-| Tenant Integrations | `settings.gapi_email` |
+| Tenant Integrations | `settings.gapi_email`; release-10.1-only `settings.gapi_key` (`SettingsIntegrations.tsx:111-116` there) |
 | Tenant Languages | `settings.language_conf` (French turned on, default language, detection policy); OVCS-only `settings.logs_timezone` |
 
 Several settings of one form are changed in a single save where the values are independent

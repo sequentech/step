@@ -1,5 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
+import os
 import types
 import unittest
 from unittest import mock
@@ -79,6 +80,7 @@ class Fixture(unittest.TestCase):
         (contest,) = [c for c in self.election.document["contests"] if c["election_id"] == election["id"]]
         return contest
 
+    @mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "ovcs"})
     def test_opening_the_kiosk_matches_each_election_even_if_rows_are_reordered(self):
         self.library.election_with_setting("Offered", "voting_channels.kiosk", "true")
         self.library.election_with_setting("Withheld", "voting_channels.kiosk", "false")
@@ -103,6 +105,23 @@ class Fixture(unittest.TestCase):
             self.election.stored_rows.return_value = wrong
             with self.assertRaises(AssertionError):
                 self.library._open_kiosk(self.election)
+
+    @mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "release-10.1"})
+    def test_release_opens_the_kiosk_channel_in_every_election(self):
+        self.library.election_with_setting("Offered", "voting_channels.kiosk", "true")
+        self.library.election_with_setting("Withheld", "voting_channels.kiosk", "false")
+        self.library.offer_kiosk()
+        self.election.event = "event"
+        self.election.step = mock.Mock()
+        self.election.stored_rows = mock.Mock(
+            return_value=[{"status": {"kiosk_voting_status": "OPEN"}}, {"status": {"kiosk_voting_status": "OPEN"}}]
+        )
+        self.library._open_kiosk(self.election)
+        self.election.stored_rows.assert_called_with("election", "status")
+        self.election.stored_rows.return_value = [{"status": {"kiosk_voting_status": "OPEN"}},
+                                                  {"status": {"kiosk_voting_status": "NOT_STARTED"}}]
+        with self.assertRaises(AssertionError):
+            self.library._open_kiosk(self.election)
 
     def test_each_row_is_an_election_with_its_own_contest_value_and_external_ids(self):
         path = "presentation.blank_vote_policy"
@@ -230,6 +249,45 @@ class NextOutcome(unittest.TestCase):
         self.assertEqual(seen.next_outcome("Review your ballot", True),
                          'a warning "Review your ballot" the voter may continue past')
         self.assertEqual(seen.next_outcome("Your vote is invalid or blank", False), 'a refusal "Your vote is invalid or blank"')
+
+
+class ProductWording(unittest.TestCase):
+    """The stories quote the OVCS portal; the keywords compare the product's own wording (P8)."""
+
+    def library(self, seen_title):
+        library = behaviour.BallotBehaviour()
+        library.next_seen = seen.next_outcome(seen_title, False)
+        return library
+
+    @mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "ovcs"})
+    def test_ovcs_compares_the_quoted_title(self):
+        self.library("Your vote is invalid or blank").check_next('a refusal "Your vote is invalid or blank"')
+        with self.assertRaises(AssertionError):
+            self.library("Invalid or blank vote").check_next('a refusal "Your vote is invalid or blank"')
+
+    @mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "release-10.1"})
+    def test_release_compares_its_own_title(self):
+        self.library("Invalid or blank vote").check_next('a refusal "Your vote is invalid or blank"')
+        with self.assertRaises(AssertionError):
+            self.library("Your vote is invalid or blank").check_next('a refusal "Your vote is invalid or blank"')
+
+    def note(self, message):
+        library = behaviour.BallotBehaviour()
+        library._review_notes = lambda: [{"severity": "Information", "message": message, "key": "errors.explicit.alert"}]
+        return library
+
+    @mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "release-10.1"})
+    def test_release_reads_its_own_review_note(self):
+        expected = dict(severity="Information", message="This selection will be counted as an invalid vote",
+                        key="errors.explicit.alert")
+        self.note("Selection marked will be considered invalid vote.").check_review_note(**expected)
+        with self.assertRaises(AssertionError):
+            self.note("This selection will be counted as an invalid vote").check_review_note(**expected)
+
+    @mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "ovcs"})
+    def test_ovcs_reads_the_quoted_review_note(self):
+        expected = dict(severity="Information", message="This selection will be counted as an invalid vote")
+        self.note("This selection will be counted as an invalid vote").check_review_note(**expected)
 
 
 if __name__ == "__main__":

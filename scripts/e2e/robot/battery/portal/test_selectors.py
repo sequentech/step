@@ -1,14 +1,22 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Every class the browser libraries select is a class the OVCS voter screens render.
+"""Every class the browser libraries select is a class the checkout's voter screens render.
 
-Read from the OVCS source (voting portal, ui-essentials) and the Keycloak voting theme, so a
-selector copied from another release that OVCS never renders fails here, offline.
+Read from the checkout's source (voting portal, ui-essentials) and the Keycloak voting theme, so
+a selector copied from another release that the product never renders fails here, offline. A
+library's `BY_PRODUCT` names the selectors only one product renders; those of the other product
+are left out (the checkout's product is scripts/e2e/product, not STEP_E2E_PRODUCT: the source
+on disk is that product's).
 """
 
+import importlib
+import os
 import re
 import unittest
 from pathlib import Path
+from unittest import mock
+
+from scripts.e2e.robot.battery.common import product as products
 
 PORTAL = Path(__file__).parent
 ROOT = PORTAL.parents[4]
@@ -37,6 +45,25 @@ def selector_classes(source):
     return found
 
 
+def checkout():
+    return products.FILE.read_text().strip()
+
+
+def other_product_classes():
+    """Classes only another product's `BY_PRODUCT` selectors name: not this product's, and not
+    in a library's other module-level selector constants."""
+    mine, theirs = set(), set()
+    for name in LIBRARIES:
+        module = importlib.import_module(f"scripts.e2e.robot.battery.portal.{name[:-3]}")
+        for owner, selectors in getattr(module, "BY_PRODUCT", {}).items():
+            found = set().union(*(selector_classes(f'"{css}"') for css in selectors.values()))
+            (mine if owner == checkout() else theirs).update(found)
+        for key, value in vars(module).items():
+            if isinstance(value, str) and not key.startswith("__"):
+                mine.update(selector_classes(f'"{value}"'))
+    return theirs - mine
+
+
 def rendered_classes():
     text = []
     for base in UI_SOURCES:
@@ -51,26 +78,42 @@ class SelectorsOnOvcs(unittest.TestCase):
     def setUpClass(cls):
         cls.rendered = rendered_classes()
 
-    def test_every_selected_class_is_rendered_by_the_ovcs_voter_screens(self):
+    def test_every_selected_class_is_rendered_by_the_checkouts_voter_screens(self):
         missing = []
+        skipped = DIAGNOSTIC_ONLY | other_product_classes()
         for name in LIBRARIES:
-            for css in sorted(selector_classes((PORTAL / name).read_text()) - DIAGNOSTIC_ONLY):
+            for css in sorted(selector_classes((PORTAL / name).read_text()) - skipped):
                 if not re.search(rf"(?<![\w-]){re.escape(css)}(?![\w-])", self.rendered):
                     missing.append(f"{name}: .{css}")
         self.assertEqual(missing, [])
 
     def test_a_class_from_another_release_is_caught(self):
-        source = 'PAPER = ".unfilled-contests-dialog .slate-dialog-paper"'
-        self.assertEqual(selector_classes(source), {"unfilled-contests-dialog", "slate-dialog-paper"})
-        self.assertNotRegex(self.rendered, r"(?<![\w-])slate-dialog-paper(?![\w-])")
+        foreign = "slate-dialog-paper" if checkout() == "ovcs" else "slate-apply-status"
+        source = f'PAPER = ".unfilled-contests-dialog .{foreign}"'
+        self.assertEqual(selector_classes(source), {"unfilled-contests-dialog", foreign})
+        self.assertNotRegex(self.rendered, rf"(?<![\w-]){foreign}(?![\w-])")
+        self.assertIn(foreign, other_product_classes())
 
     def test_the_unfilled_positions_dialog_is_the_shared_dialog_on_ovcs(self):
         from scripts.e2e.robot.battery.portal import PortalVoter
 
-        source = (ROOT / "packages/voting-portal/src/components/UnfilledContestsDialog/UnfilledContestsDialog.tsx").read_text()
-        self.assertIn('styled(Dialog)', source)
-        self.assertIn('className="unfilled-contests-dialog"', source)
-        self.assertEqual(PortalVoter.DIALOG_PAPER["unfilled"], ".unfilled-contests-dialog .dialog-paper")
+        if checkout() == "ovcs":
+            source = (ROOT / "packages/voting-portal/src/components/UnfilledContestsDialog/UnfilledContestsDialog.tsx").read_text()
+            self.assertIn('styled(Dialog)', source)
+            self.assertIn('className="unfilled-contests-dialog"', source)
+        with mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "ovcs"}):
+            self.assertEqual(PortalVoter.dialog_paper("unfilled"), ".unfilled-contests-dialog .dialog-paper")
+            self.assertEqual(PortalVoter.dialog_paper("confirm"), ".confirm-cast-ballot-dialog .dialog-paper")
+
+    def test_the_unfilled_positions_dialog_is_a_slate_dialog_on_release(self):
+        from scripts.e2e.robot.battery.portal import PortalVoter
+
+        if checkout() == "release-10.1":
+            source = (ROOT / "packages/voting-portal/src/components/UnfilledContestsDialog/UnfilledContestsDialog.tsx").read_text()
+            self.assertIn("<SlateDialog", source)
+        with mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "release-10.1"}):
+            self.assertEqual(PortalVoter.dialog_paper("unfilled"), ".unfilled-contests-dialog .slate-dialog-paper")
+            self.assertEqual(PortalVoter.dialog_paper("confirm"), ".confirm-cast-ballot-dialog .dialog-paper")
 
 
 if __name__ == "__main__":

@@ -189,7 +189,7 @@ The administrator sets the logo address in the event form
 The administrator sets the event's external id in the general section of the event form
     [Documentation]    OVCS binds the event's external id in the event form's General section
     ...                (EditElectionEventDataForm.tsx:1530-1535), editable while the event has none.
-    [Tags]    pr    scope:event
+    [Tags]    pr    scope:event    product:ovcs
     Given a synthetic election event with 1 eligible voters
     And the fixture leaves out the event setting "external_id"
     When the administrator imports the election event
@@ -202,129 +202,129 @@ The administrator sets the event's external id in the general section of the eve
     And the stored event setting "external_id" should be "robot-admin-event-2026"
 
 The administrator turns on the voter accessibility settings in the event form
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     [Template]    The administrator chooses an event policy in the form
     voter_accessibility_settings_policy    disabled    enabled
 
 The administrator turns off the voter accessibility settings in the event form
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     [Template]    The administrator chooses an event policy in the form
     voter_accessibility_settings_policy    enabled    disabled
 
 The administrator offers recorded audio instructions in the event form
-    [Tags]    pr
+    [Tags]    pr    product:ovcs
     [Template]    The administrator chooses an event policy in the form
     audio_instructions_policy    disabled    recorded
 
 The administrator offers recorded or synthesized audio instructions in the event form
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     [Template]    The administrator chooses an event policy in the form
     audio_instructions_policy    disabled    recorded-or-synthesized
 
 The administrator turns off audio instructions in the event form
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     [Template]    The administrator chooses an event policy in the form
     audio_instructions_policy    recorded    disabled
 
 The administrator sets a screen capture warning in the event form
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     [Template]    The administrator chooses an event policy in the form
     screen_capture_policy    disabled    warn
 
 The administrator sets a screen capture warning with masking in the event form
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     [Template]    The administrator chooses an event policy in the form
     screen_capture_policy    disabled    warn-and-mask
 
 The administrator turns off the screen capture warning in the event form
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     [Template]    The administrator chooses an event policy in the form
     screen_capture_policy    warn    disabled
 
 The administrator requires SHA-256 file integrity in the event form
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     [Template]    The administrator chooses an event policy in the form
     file_integrity_policy    OPTIONAL    REQUIRED_SHA256
 
 The administrator makes file integrity optional in the event form
     [Documentation]    The initial event requires a SHA-256, so the fixture supplies the digest
     ...                of the synthetic voter file before the administrator changes the policy.
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     [Template]    The administrator chooses an event policy in the form
     file_integrity_policy    REQUIRED_SHA256    OPTIONAL
 
 The administrator turns off the ballot box seal in the event form
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     [Template]    The administrator chooses an event policy in the form
     ballot_box_seal_policy    seal-at-close    do-not-seal
 
 The administrator seals the ballot box at close in the event form
-    [Tags]    pr
+    [Tags]    pr    product:ovcs
     [Template]    The administrator chooses an event policy in the form
     ballot_box_seal_policy    do-not-seal    seal-at-close
 
 The administrator makes the seal records public in the event form
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     [Template]    The administrator chooses the seal record policy in the form
     restricted    public
 
 The administrator restricts the seal records in the event form
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     [Template]    The administrator chooses the seal record policy in the form
     public    restricted
 
 The administrator refuses small anonymity batches in the event form
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     [Template]    The administrator chooses an event policy in the form
     batch_anonymity_policy    warn    refuse
 
 The administrator only warns about small anonymity batches in the event form
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     [Template]    The administrator chooses an event policy in the form
     batch_anonymity_policy    refuse    warn
 
 The administrator turns on ballot receipts signed by the ballot box in the event form
-    [Tags]    nightly    scope:event.presentation.receipts
+    [Tags]    nightly    scope:event.presentation.receipts    product:ovcs
     [Template]    The administrator chooses the receipts policy in the form
     disabled    signed-by-ballot-box
 
 The administrator turns off ballot receipts in the event form
-    [Tags]    nightly    scope:event.presentation.receipts
+    [Tags]    nightly    scope:event.presentation.receipts    product:ovcs
     [Template]    The administrator chooses the receipts policy in the form
     signed-by-ballot-box    disabled
 
 The administrator limits receipt checks until a date in the event form
-    [Tags]    nightly    scope:event.presentation.receipts
+    [Tags]    nightly    scope:event.presentation.receipts    product:ovcs
     [Template]    The administrator chooses the receipts check period in the form
     unlimited    until-date
 
 The administrator allows receipt checks without a limit in the event form
-    [Tags]    nightly    scope:event.presentation.receipts
+    [Tags]    nightly    scope:event.presentation.receipts    product:ovcs
     [Template]    The administrator chooses the receipts check period in the form
     until-date    unlimited
 
 The administrator keeps network data for forensic review in the privacy section
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     [Template]    The administrator picks the network data policy in the privacy section
     do-not-store    forensic-store
 
 The administrator stores no network data in the privacy section
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     [Template]    The administrator picks the network data policy in the privacy section
     forensic-store    do-not-store
 
 The administrator shows log times in the primary time zone
-    [Tags]    nightly    scope:event.presentation.timezones
+    [Tags]    nightly    scope:event.presentation.timezones    product:ovcs
     [Template]    The administrator picks the log times in the time zone settings
     election    primary
 
 The administrator shows log times in each election's time zone
-    [Tags]    nightly    scope:event.presentation.timezones
+    [Tags]    nightly    scope:event.presentation.timezones    product:ovcs
     [Template]    The administrator picks the log times in the time zone settings
     primary    election
 
 The administrator makes another configured time zone primary
-    [Tags]    nightly    scope:event.presentation.timezones
+    [Tags]    nightly    scope:event.presentation.timezones    product:ovcs
     Given the election event is imported with event setting "presentation.timezones" as {"configured": ["Europe/Madrid", "Asia/Tokyo"], "primary": "Europe/Madrid", "logs": "election"}
     When the administrator opens the event data form
     And the administrator opens the "Language, Date and Time" section
@@ -336,7 +336,7 @@ The administrator makes another configured time zone primary
     And the stored event setting "presentation.timezones.primary" should be "Asia/Tokyo"
 
 The administrator adds a configured time zone
-    [Tags]    nightly    scope:event.presentation.timezones
+    [Tags]    nightly    scope:event.presentation.timezones    product:ovcs
     Given the election event is imported with event setting "presentation.timezones" as {"configured": ["Europe/Madrid"], "primary": "Europe/Madrid", "logs": "election"}
     When the administrator opens the event data form
     And the administrator opens the "Language, Date and Time" section
@@ -348,27 +348,27 @@ The administrator adds a configured time zone
     And the stored event setting "presentation.timezones.configured" should be ["Europe/Madrid", "Asia/Tokyo"]
 
 The administrator sets the initialization scope to the post
-    [Tags]    nightly    scope:event.presentation.lifecycle_policies
+    [Tags]    nightly    scope:event.presentation.lifecycle_policies    product:ovcs
     [Template]    The administrator picks a lifecycle policy in the form
     lifecycle-initialization-scope    initialization_scope    event    post
 
 The administrator sets the initialization scope to the event
-    [Tags]    nightly    scope:event.presentation.lifecycle_policies
+    [Tags]    nightly    scope:event.presentation.lifecycle_policies    product:ovcs
     [Template]    The administrator picks a lifecycle policy in the form
     lifecycle-initialization-scope    initialization_scope    post    event
 
 The administrator sets the initialization scope to the post and country
-    [Tags]    nightly    scope:event.presentation.lifecycle_policies
+    [Tags]    nightly    scope:event.presentation.lifecycle_policies    product:ovcs
     [Template]    The administrator picks a lifecycle policy in the form
     lifecycle-initialization-scope    initialization_scope    post    post-and-country
 
 The administrator refuses unsigned scheduled closes
-    [Tags]    nightly    scope:event.presentation.lifecycle_policies
+    [Tags]    nightly    scope:event.presentation.lifecycle_policies    product:ovcs
     [Template]    The administrator picks a lifecycle policy in the form
     lifecycle-unsigned-close    unsigned_scheduled_close    run-as-system    refuse
 
 The administrator runs unsigned scheduled closes as the system
-    [Tags]    nightly    scope:event.presentation.lifecycle_policies
+    [Tags]    nightly    scope:event.presentation.lifecycle_policies    product:ovcs
     [Template]    The administrator picks a lifecycle policy in the form
     lifecycle-unsigned-close    unsigned_scheduled_close    refuse    run-as-system
 
@@ -448,7 +448,7 @@ The administrator turns off the event's optional voting features in one save
     [Documentation]    The opposite values of the previous case, from those values. Voter weights
     ...                need delegation off and decoded ballots left out (the form's validator,
     ...                EditElectionEventDataForm.tsx:700-735).
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     Given a synthetic election event with 1 eligible voters
     And apply fixture settings    event.presentation.language_conf.language_detection_policy=force-default
     ...    event.presentation.voting_portal_datetime_format=iso-local
@@ -652,7 +652,7 @@ The administrator sets the receipt check deadline in the event form
     ...                browser's time zone and stores `new Date(local).toISOString()`
     ...                (services/BallotReceipts.ts:37-38), so the browser keeps time in a pinned zone
     ...                and both the shown and the stored values are computed for that zone.
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     Given a synthetic election event with 1 eligible voters
     And the event setting "presentation.receipts" is {"policy": "disabled", "checks_period_policy": "until-date", "checks_available_until": "2026-12-31T10:00:00.000Z"}
     When the administrator imports the election event

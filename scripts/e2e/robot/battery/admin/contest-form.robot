@@ -52,10 +52,10 @@ The administrator sets alphabetical candidate order in the contest form
     [Tags]    pr
     candidates_order    random    alphabetical
 The administrator lays out the candidates as a paper grid in the contest form
-    [Tags]    pr
+    [Tags]    pr    product:ovcs
     candidates_layout    list    paper-grid
 The administrator lays out the candidates as a list in the contest form
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     candidates_layout    paper-grid    list
 
 The administrator sets the contest's ballot checks to warnings in one save

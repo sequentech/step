@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The OVCS sequent-core decisions behind the review family, without a stack.
+"""The product's sequent-core decisions behind the review family, without a stack.
 
 The ballot style is built by `create_ballot_style` (the publication function)
 from the exported release fixture with the five settings written in; the
@@ -65,7 +65,7 @@ class ReviewRules:
             self.public_key = audit_tool.run("keygen", {}, self._directory())["public_key"]
         return self.public_key
 
-    @keyword("the release publishes the council contest with")
+    @keyword("the council contest is published with")
     def publish(self, max_votes, unfilled, confirm, audit, order):
         """Author the five settings on the fixture and build the ballot style from it."""
         document = fixtures.council_event("http://127.0.0.1:3000", uuid.uuid4().hex[:12])

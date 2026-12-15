@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""One synthetic voter in a real browser on the OVCS voting portal.
+"""One synthetic voter in a real browser on the voting portal.
 
 Each case gets a fresh browser context and the first synthetic voter of the
 case's own election event (see BatteryElection). The challenged ballot is
-downloaded into a private temporary directory and opened with the OVCS
+downloaded into a private temporary directory and opened with the product's
 sequent-core tool outside the portal session; only its meaning and the
 verification verdict are logged. The cast ballot is never opened. Nothing
 logged or captured contains a password, a token or a cookie.
@@ -21,6 +21,7 @@ from robot.api import logger
 from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
+from scripts.e2e.robot.battery.common.product import product
 from scripts.e2e.robot.battery.portal import audit_tool
 from scripts.e2e.robot.battery.portal import browser_session as session
 from scripts.e2e.robot.battery.portal import observations as seen
@@ -28,7 +29,8 @@ from scripts.e2e.robot.battery.portal import observations as seen
 UNDER_VOTE = "errors.implicit.underVote"
 CREDENTIAL_POLICY = "credential-input-policy"
 
-# Selectors, each from the OVCS source; README.md lists file and line.
+# Selectors, each from the OVCS source; README.md lists file and line. A selector the products
+# render differently is in BY_PRODUCT.
 LOGIN_BUTTON = "#kc-login"
 CLICK_TO_VOTE = ".election-item .click-to-vote-button"
 # The ballot list's error or notice in place of the description (ElectionSelectionScreen.tsx:655).
@@ -62,13 +64,25 @@ CONFIRM_OK = f"{CONFIRM_DIALOG} .ok-button"
 # ui-essentials/src/components/Dialog/Dialog.tsx:183): the unfilled-positions dialog styles it
 # (voting-portal/src/components/UnfilledContestsDialog/UnfilledContestsDialog.tsx:13, :54) and
 # the cast confirmation uses it directly (voting-portal/src/routes/ReviewScreen.tsx:599-600).
-DIALOG_PAPER = {
-    "unfilled": f"{UNFILLED_DIALOG} .dialog-paper",
-    "confirm": f"{CONFIRM_DIALOG} .dialog-paper",
+# Release 10.1's unfilled-positions dialog is a SlateDialog instead (voting-portal/src/components/
+# UnfilledContestsDialog/UnfilledContestsDialog.tsx:53, SlateDialog.tsx:151, paper "slate-dialog-paper").
+BY_PRODUCT = {
+    "ovcs": {"unfilled": f"{UNFILLED_DIALOG} .dialog-paper"},
+    "release-10.1": {"unfilled": f"{UNFILLED_DIALOG} .slate-dialog-paper"},
 }
+CONFIRM_PAPER = f"{CONFIRM_DIALOG} .dialog-paper"
+# The dialogs at cast whose paper a step captures or accepts.
+DIALOGS_AT_CAST = ("unfilled", "confirm")
 RECEIPT_ID = ".confirmation-screen .ballot-id-value-desktop"
 CONTEST_INSTRUCTION = ".voting-screen .contest .contest-description"
 CONFIRMATION_SCREEN = ".confirmation-screen"
+
+
+def dialog_paper(kind):
+    """The paper selector of the dialog `kind` ("unfilled" or "confirm") on the product under test."""
+    if kind == "confirm":
+        return CONFIRM_PAPER
+    return BY_PRODUCT[product()][kind]
 
 
 @library(scope="TEST")
@@ -139,7 +153,7 @@ class PortalVoter:
         """Only the dialog the cast step asserted, not the review of the ballot behind it."""
         if self.open_dialog is None:
             raise AssertionError("No dialog is open to capture")
-        paper = self.page.locator(DIALOG_PAPER[self.open_dialog])
+        paper = self.page.locator(dialog_paper(self.open_dialog))
         session.screenshot(self.page, f"browser/{name}", element=paper)
 
     @keyword("a screenshot of the ballot ID help named ${name} is saved")
@@ -152,7 +166,7 @@ class PortalVoter:
 
     @keyword("the event realm asks voters for a plain password")
     def plain_password(self):
-        """The OVCS login theme renders a plain password field unless the realm's
+        """The login theme renders a plain password field unless the realm's
         `credential-input-policy` is `structured` or `pattern` (sequent.voting-portal
         login.ftl:10). The fixture asks for a ddd-ddd PIN; the synthetic census
         passwords are not PINs, so browser cases author the theme's default instead."""
@@ -184,7 +198,7 @@ class PortalVoter:
         logger.info("Voter 1 signed in through the event realm's login form.")
 
     def _fetch_warning(self):
-        """The ballot list's data-fetch warning as OVCS renders it in the voter's
+        """The ballot list's data-fetch warning as the portal renders it in the voter's
         language: the warning Alert (ElectionSelectionScreen.tsx:655) holding the text of
         `electionSelectionScreen.errors.unableToFetchData` (translations/<lang>.ts). None when
         that text cannot be read, so the case keeps the bounded wait."""
@@ -302,7 +316,8 @@ class PortalVoter:
     @keyword('the contest instruction should read "${text}"')
     def check_instruction(self, text):
         """The council contest's description on the voting screen (ui-essentials
-        ballot/Question.tsx:410-418), which carries the instruction for its limit."""
+        ballot/Question.tsx:410-418; release 10.1 voting-portal components/Question/Question.tsx:461),
+        which carries the instruction for its limit (instructions.py)."""
         actual = [" ".join(t.split()) for t in self.page.locator(CONTEST_INSTRUCTION).all_inner_texts()]
         if actual != [text]:
             raise AssertionError(f"The contest instruction reads {actual}, expected {[text]}")
@@ -312,7 +327,7 @@ class PortalVoter:
     def check_legend(self, text):
         """The visually hidden legend that names the contest and its limits for assistive
         technology, from min_votes and max_votes (ui-essentials ballot/Question.tsx:342-355,
-        :473-477)."""
+        :473-477; release 10.1 voting-portal components/Question/Question.tsx:345-358, :522-526)."""
         actual = [" ".join((t or "").split()) for t in
                   self.page.locator(".voting-screen .contest .candidates-legend").all_text_contents()]
         if actual != [text]:
@@ -516,7 +531,8 @@ class PortalVoter:
         """The event's accepted ballots as [{ballot_id, status, election_id}]. OVCS dropped
         `sequent_backend_cast_vote` (hasura/migrations/backend-db/1791308916074_drop_table_
         sequent_backend_cast_vote); the ballot box keeps them (`ballot_box_ballot`, harvest
-        routes/ballot_privacy.rs), read through the shared BatteryElection library."""
+        routes/ballot_privacy.rs), read through the shared BatteryElection library. Release 10.1:
+        the same library reads the administrator's accepted sequent_backend_cast_vote rows."""
         return self.election.stored_ballots()
 
     @keyword("no ballot should be stored for the voter")
@@ -549,7 +565,7 @@ class PortalVoter:
                     )
                 )
         self.cast_seen = seen.cast_dialog(kind, entries)
-        self.open_dialog = kind if kind in DIALOG_PAPER else None
+        self.open_dialog = kind if kind in DIALOGS_AT_CAST else None
         logger.info(f"After Cast the voter met: {self.cast_seen}.")
 
     @keyword("the dialog at cast should be ${expected}")
@@ -561,7 +577,7 @@ class PortalVoter:
     def accept(self):
         if self.open_dialog is None:
             raise AssertionError("No dialog is open to accept")
-        paper = session.the_one(self.page.locator(DIALOG_PAPER[self.open_dialog]), "The open dialog")
+        paper = session.the_one(self.page.locator(dialog_paper(self.open_dialog)), "The open dialog")
         paper.locator(".ok-button").click()
         # MUI keeps the closing dialog visible while it fades out.
         paper.wait_for(state="hidden")

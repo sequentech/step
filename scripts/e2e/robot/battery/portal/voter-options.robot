@@ -19,7 +19,7 @@ Library          VoterOptions.py
 Test Timeout     15 minutes
 Test Teardown    Close the voter session and the fixture
 Test Tags        lane-browser    family:portal-options    nightly    layer:portal-behaviour
-...              scope:event.presentation    scope:contest.presentation
+...              scope:event.presentation    scope:contest.presentation    product:ovcs
 
 
 *** Keywords ***

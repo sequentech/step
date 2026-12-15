@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""What the OVCS voting portal shows for read-back-only ballot presentation fields.
+"""What the voting portal shows for read-back-only ballot presentation fields.
 
 Fixture steps extend the case's own event before import (a second contest, an
 explicit invalid option); page steps read the start and voting screens of the
@@ -21,6 +21,7 @@ from robot.libraries.BuiltIn import BuiltIn
 
 from scripts.e2e.journeys import fixtures
 from scripts.e2e.robot.battery.common import settings
+from scripts.e2e.robot.battery.common.product import is_ovcs, product
 from scripts.e2e.robot.battery.portal import browser_session as session
 from scripts.e2e.robot.battery.portal import shared_events
 
@@ -53,8 +54,13 @@ SLATE_NAME = ".slate-name"
 SLATE_TOGGLE = ".slate-candidate-list-toggle"
 SLATE_LIST = ".slate-candidate-list"
 SLATE_APPLY = ".slate-apply-button"
-# The card's status line, filled once its slate is chosen (SlateApplyAction.tsx:121-129).
-SLATE_STATUS = ".slate-apply-status"
+# What shows a slate was applied. OVCS: the card's status line, filled once its slate is chosen
+# (SlateApplyAction.tsx:121-129). Release 10.1 has no status line on the card: the chooser's one
+# applied notice (voting-portal components/SlateChooser/SlateSelectionChooser.tsx:182).
+BY_PRODUCT = {
+    "ovcs": {"slate applied": ".slate-apply-status"},
+    "release-10.1": {"slate applied": ".slate-applied-notice-text"},
+}
 OWN_LIST_TOGGLE = (
     "xpath=ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' candidates-list ')][1]"
     "//*[contains(concat(' ', normalize-space(@class), ' '), ' candidates-list-toggle ')]"
@@ -197,7 +203,7 @@ class BallotLayout:
 
     @keyword("the voter signs in through the kiosk entry")
     def kiosk_sign_in(self):
-        """The OVCS portal signs in with the `voting-portal-kiosk` client when the login
+        """The portal signs in with the `voting-portal-kiosk` client when the login
         address carries `kiosk` (voting-portal AuthContextProvider.tsx:173-215); with
         KIOSK_VOTING_PORTAL_URL and KIOSK_KEYCLOAK_URL empty it stays on the same portal and
         Keycloak (global-settings.json:8-9, utils/kioskUrls.ts:5-30)."""
@@ -215,7 +221,9 @@ class BallotLayout:
 
     @keyword('the election "${title}" should be listed as ${state} with ${buttons} vote button')
     def check_listed(self, title, state, buttons):
-        """Check both the status label and the vote button on this election card."""
+        """Check both the status label and the vote button on this election card. OVCS reads
+        Open, Paused, Closed or Not started (ui-essentials SelectElection.tsx:382-392); release 10.1
+        only Open or Closed (SelectElection.tsx:367-368)."""
         exact = re.compile(rf"^\s*{re.escape(title)}\s*$")
         item = session.the_one(
             self.page.locator(ELECTION_ITEM).filter(has=self.page.locator(".election-title", has_text=exact)),
@@ -462,7 +470,8 @@ class BallotLayout:
     @keyword("the review should list the contests in the order the voting pages showed them")
     def check_review_repeats_pages(self):
         """OVCS draws a random contest order once per ballot and browser session and the review
-        repeats it (voting-portal services/ContestsOrder.ts:38-53, :66-71)."""
+        repeats it (voting-portal services/ContestsOrder.ts:38-53, :66-71). Release 10.1's review
+        does not repeat the random order (P8), so only OVCS cases use this step."""
         shown = [title for page in self.pages for title in page]
         actual = [t.strip() for t in self.page.locator(".review-screen .contest .contest-title-text").all_inner_texts()]
         if not shown or actual != shown:
@@ -576,7 +585,7 @@ class BallotLayout:
 
     @keyword("the voter uses a phone-sized screen")
     def phone(self):
-        """390 px is below the OVCS theme's `sm` breakpoint (ui-essentials theme.ts:134, 750 px),
+        """390 px is below the theme's `sm` breakpoint (ui-essentials theme.ts:134, 750 px),
         where SlateCandidateList offers its toggle."""
         self.page.set_viewport_size(PHONE)
 
@@ -622,7 +631,11 @@ class BallotLayout:
             self._slate_cards().filter(has=self.page.locator(SLATE_NAME, has_text=exact)), f"The slate card {name!r}"
         )
         card.locator(SLATE_APPLY).click()
-        status = card.locator(SLATE_STATUS).filter(has_text=re.compile(r"\S"))
+        applied = BY_PRODUCT[product()]["slate applied"]
+        if is_ovcs():
+            status = card.locator(applied).filter(has_text=re.compile(r"\S"))
+        else:
+            status = self.page.locator(applied)
         status.wait_for(timeout=session.TRANSITION_MS)
         logger.info(f"Applied slate {name}: {' '.join(status.inner_text().split())}")
 

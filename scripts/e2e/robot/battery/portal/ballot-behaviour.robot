@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    Ballot behaviour in the OVCS voting portal: what the voting screen lets the
+Documentation    Ballot behaviour in the voting portal: what the voting screen lets the
 ...              voter mark, what Next answers, what the review notes, and what the challenged
 ...              ballot means when it is opened outside the portal. Each case is one event whose
 ...              elections differ only in the setting under test, so one import, key ceremony and

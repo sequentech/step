@@ -162,7 +162,7 @@ The administrator places an area under another and links its contest in the area
     [Documentation]    The parent is a reference AutocompleteInput (components/area/SelectArea.tsx:31-56,
     ...                Area/FormContent.tsx:220-224) and the contests a reference AutocompleteArrayInput
     ...                (:202-218); upsert_area stores the parent and the area-contest links (:80).
-    [Tags]    nightly    scope:area
+    [Tags]    nightly    scope:area    product:ovcs
     Given a synthetic election event with 1 eligible voters
     And the fixture adds the area "Robot second area"
     When the administrator imports the election event

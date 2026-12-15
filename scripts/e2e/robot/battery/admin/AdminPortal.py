@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""The battery's administrator in a real browser on the OVCS admin portal.
+"""The battery's administrator in a real browser on the admin portal of the product under test
+(OVCS or release-10.1, see common/product.py).
 
 Each case signs in at the portal's root with a fresh browser context, then reaches
 the data form of a record of its own election event (see BatteryElection) the way
@@ -10,7 +11,8 @@ saves, leaves the form and opens it again through the same navigation, and reads
 the control. After sign-in the page is never loaded by address, so the browser
 does not go back through the sign-in redirect. Inputs are found by the
 react-admin `source` they are bound to; README.md lists every selector with the
-OVCS file and line it comes from. Credentials and one-time codes are passed
+OVCS file and line it comes from (the same sources exist on release-10.1 unless a
+case is tagged product:ovcs). Credentials and one-time codes are passed
 as Python values and never logged or captured.
 """
 
@@ -31,6 +33,7 @@ from robot.libraries.BuiltIn import BuiltIn
 
 from scripts.e2e.journeys import diagnostics
 from scripts.e2e.robot.battery.admin import framing
+from scripts.e2e.robot.battery.common.product import is_ovcs
 from scripts.e2e.robot.battery.common.settings import english_name
 from scripts.e2e.robot.battery.portal import browser_session as session
 from scripts.e2e.robot.battery.portal import observations as seen
@@ -49,6 +52,9 @@ SAVE_PERMISSION = {
     "area": "area-write",
     "settings": "tenant-write",
 }
+# release-10.1 draws the candidate form's Save button for contest-write
+# (release-10.1 Candidate/CandidateDataForm.tsx:95, :378).
+RELEASE_SAVE_PERMISSION = {**SAVE_PERMISSION, "candidate": "contest-write"}
 PORTAL_READY = "#root .layout"
 ACCORDION = 'xpath=ancestor::div[contains(concat(" ", @class, " "), " MuiAccordion-root ")][1]'
 ACCORDION_SUMMARY = ".MuiAccordionSummary-root"
@@ -95,6 +101,11 @@ SETTINGS_TABS = {"look and feel": "Look & Feel", "integrations": "Integrations",
 ADMIN_LANGUAGES = ["en", "es", "cat", "fr", "tl", "gl", "nl", "eu"]
 LANGUAGE_SWITCH = "input.MuiSwitch-input"
 _NORMAL_MODE = {}
+
+
+def save_permission(form):
+    """The permission the product's form needs to draw its Save button."""
+    return (SAVE_PERMISSION if is_ovcs() else RELEASE_SAVE_PERMISSION)[form]
 
 
 def select_box(source, scope="form"):
@@ -597,7 +608,7 @@ class AdminPortal:
         if not self.page.locator(f"{scope}{SAVE}").count():
             raise AssertionError(
                 f"The {form} form offers no Save button to this administrator; the release shows it "
-                f"only with the {SAVE_PERMISSION[form]} permission"
+                f"only with the {save_permission(form)} permission"
             )
 
     @keyword('the tenant settings should offer a tab named "${caption}"')

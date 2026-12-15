@@ -60,6 +60,26 @@ picks Alice only and casts. Rule at cast (`ReviewScreen.tsx:366-374`): unfilled 
 dialog first; accepting it casts directly (`:357-362`); otherwise the cast confirmation when
 `cast_vote_confirm` is true.
 
+## Products
+
+The same suites and libraries serve OVCS and release 10.1 (`scripts/e2e/product`, overridden by
+`STEP_E2E_PRODUCT`; see `../common/product.py`). Stories quote the OVCS portal; keywords compare
+what the product under test shows:
+
+- Next's dialog title and the explicit-invalid review note: `observations.portal_text` maps
+  "Your vote is invalid or blank" to "Invalid or blank vote" and "This selection will be counted
+  as an invalid vote" to "Selection marked will be considered invalid vote." on release 10.1.
+- Contest instructions: release 10.1 has no `voteForNoMoreThan` translation, so `instructions.py`
+  rewrites the inherited instruction in the fixture's own wording there.
+- The unfilled-positions dialog's paper (`PortalVoter.dialog_paper`) and the applied-slate notice
+  (`BallotLayout`) use each product's own class.
+- Stored ballots and channels come from `BatteryElection.stored_ballots()` and
+  `voters_by_channel()`, which read the administrator's `sequent_backend_cast_vote` on 10.1.
+
+Cases only one product supports carry `product:ovcs` or `product:release-10.1`: the whole of
+`voter-options.robot` (OVCS-only event options), and the two variants of P20c (OVCS's review
+repeats the random contest order, 10.1's does not) and K1b (Not started on OVCS, Closed on 10.1).
+
 ## Suites
 
 | Suite | Lane and tags | What it runs |
@@ -257,7 +277,8 @@ publication (`update-event-voting-status --voting-channel KIOSK`). With seal at 
 the election that enables kiosk voting opens that channel (Windmill
 `election_event_status.rs:1949-1965`). The other four keep their initial kiosk status.
 K1b checks that the withheld election reads **Not started** without a vote button, while
-the offered election reads **Open**. The portal and Keycloak kiosk URLs are
+the offered election reads **Open** (OVCS; on release 10.1 the KIOSK channel opens in every
+election and the withheld one reads **Closed**, see "Products" below). The portal and Keycloak kiosk URLs are
 empty in the overlay, so the kiosk entry stays on the same portal and Keycloak
 (`global-settings.json:8-9`, `utils/kioskUrls.ts`). The fixture realm carries the
 `voting-portal-kiosk` client and its browser flow; import points it at the voting portal

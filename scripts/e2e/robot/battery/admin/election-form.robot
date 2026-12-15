@@ -66,7 +66,7 @@ The administrator moves the audit button into help in the election form
 The administrator sets the election's time zone in the election form
     [Documentation]    OVCS offers the event's configured zones in the Language, Date and Time
     ...                section (ElectionDataForm.tsx:655-700, components/timezones/ElectionTimeZoneInput.tsx).
-    [Tags]    nightly
+    [Tags]    nightly    product:ovcs
     Given a synthetic election event with 1 eligible voters
     And the event setting "presentation.timezones" is {"configured": ["Europe/Madrid", "Asia/Tokyo"], "primary": "Europe/Madrid", "logs": "election"}
     And the fixture leaves out the election setting "presentation.timezone"

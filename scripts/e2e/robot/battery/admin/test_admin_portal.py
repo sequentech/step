@@ -75,6 +75,20 @@ class AddressTests(unittest.TestCase):
             {"event", "election", "contest", "candidate", "area", "settings"},
         )
 
+    def test_the_ovcs_candidate_form_saves_with_candidate_write(self):
+        with mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "ovcs"}):
+            self.assertEqual(admin.save_permission("candidate"), "candidate-write")
+            self.assertEqual(admin.save_permission("contest"), "contest-write")
+
+    def test_the_release_candidate_form_saves_with_contest_write(self):
+        # release-10.1 CandidateDataForm.tsx:95 offers Save with contest-write.
+        with mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "release-10.1"}):
+            self.assertEqual(admin.save_permission("candidate"), "contest-write")
+            self.assertEqual(
+                {form: admin.save_permission(form) for form in admin.SAVE_PERMISSION if form != "candidate"},
+                {form: value for form, value in admin.SAVE_PERMISSION.items() if form != "candidate"},
+            )
+
     def test_no_scoped_selector_starts_with_its_own_scope_element(self):
         scopes = {"form": "form", "accordion": ".MuiAccordion-root", "sidebar": admin.SIDEBAR}
         inner = dict(admin.SCOPED)

@@ -5,6 +5,8 @@
 import re
 import urllib.parse
 
+from scripts.e2e.robot.battery.common.product import product
+
 HEX_ID = re.compile(r"\b[0-9a-f]{16,}\b")
 COUNT = re.compile(r"(\d+)\s+of\s+(\d+)")
 
@@ -137,6 +139,25 @@ def decoded_reading(contest, names):
         "alerts": _listed(sorted(contest["invalid_alerts"])),
         "write_ins": _listed(sorted(f"{names.get(cid, cid)}: {text}" for cid, text in contest["write_ins"].items())),
     }
+
+
+# P8: the stories quote the OVCS portal's English texts; another product's portal words the
+# same message its own way. OVCS reads them unchanged.
+PORTAL_TEXTS = {
+    "release-10.1": {
+        # votingScreen.nonVotedDialog.title (voting-portal translations/en.ts:72 on 10.1, :279 on OVCS)
+        "Your vote is invalid or blank": "Invalid or blank vote",
+        # errors.explicit.alert (ui-core translations/en.ts:137 on 10.1; voting-portal en.ts:631 on OVCS)
+        "This selection will be counted as an invalid vote": "Selection marked will be considered invalid vote.",
+    },
+}
+
+
+def portal_text(text, name=None):
+    """`text`, quoted as the OVCS portal words it, as the product under test words it."""
+    for ovcs, own in PORTAL_TEXTS.get(product() if name is None else name, {}).items():
+        text = text.replace(ovcs, own)
+    return text
 
 
 def next_outcome(dialog_title, can_continue):

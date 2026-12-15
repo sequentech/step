@@ -187,5 +187,41 @@ class MarkedChoice(unittest.TestCase):
                 seen.require_marked(["Alice", "Bob"], checked, {"Alice"})
 
 
+class PortalText(unittest.TestCase):
+    """P8: each product's English wording of the texts the stories quote from OVCS."""
+
+    def test_ovcs_reads_the_quoted_text(self):
+        self.assertEqual(seen.portal_text('a refusal "Your vote is invalid or blank"', "ovcs"),
+                         'a refusal "Your vote is invalid or blank"')
+
+    def test_release_reads_its_own_wording(self):
+        self.assertEqual(seen.portal_text('a warning "Your vote is invalid or blank" the voter may continue past',
+                                          "release-10.1"),
+                         'a warning "Invalid or blank vote" the voter may continue past')
+        self.assertEqual(seen.portal_text("This selection will be counted as an invalid vote", "release-10.1"),
+                         "Selection marked will be considered invalid vote.")
+        self.assertEqual(seen.portal_text('a warning "Review your ballot"', "release-10.1"), 'a warning "Review your ballot"')
+
+    def test_the_product_under_test_is_the_default(self):
+        with mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "release-10.1"}):
+            self.assertEqual(seen.portal_text("Your vote is invalid or blank"), "Invalid or blank vote")
+        with mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "ovcs"}):
+            self.assertEqual(seen.portal_text("Your vote is invalid or blank"), "Your vote is invalid or blank")
+
+    def test_each_wording_is_in_the_checkouts_translations(self):
+        # On an OVCS checkout the quoted texts are its English translations; on a release 10.1
+        # checkout the mapped texts are.
+        from scripts.e2e.robot.battery.common import product
+
+        checkout = product.FILE.read_text().strip()
+        root = Path(__file__).resolve().parents[5]
+        english = "".join(
+            path.read_text() for path in (root / "packages/voting-portal/src/translations/en.ts",
+                                          root / "packages/ui-core/src/translations/en.ts") if path.is_file()
+        )
+        for quoted, own in seen.PORTAL_TEXTS["release-10.1"].items():
+            self.assertIn(f'"{quoted if checkout == "ovcs" else own}"', english)
+
+
 if __name__ == "__main__":
     unittest.main()

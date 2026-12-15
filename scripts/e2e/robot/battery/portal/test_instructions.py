@@ -1,6 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
+import os
 import unittest
+from unittest import mock
 
 from scripts.e2e.journeys import fixtures
 from scripts.e2e.robot.battery.portal import instructions
@@ -19,6 +21,7 @@ def contest(max_votes, description="Vote for no more than 1", english=None, fren
     }
 
 
+@mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "ovcs"})
 class Instructions(unittest.TestCase):
     def test_the_inherited_instruction_follows_two_selections(self):
         document = {"contests": [contest(2)]}
@@ -58,6 +61,29 @@ class Instructions(unittest.TestCase):
         self.assertNotEqual(instructions.contradictions(document), [])
         instructions.follow_selection_limits(document)
         self.assertEqual(instructions.contradictions(document), [])
+
+
+@mock.patch.dict(os.environ, {"STEP_E2E_PRODUCT": "release-10.1"})
+class ReleaseInstructions(unittest.TestCase):
+    """Release 10.1 has no voteForNoMoreThan translation: the fixture's own wording is used."""
+
+    def test_wording_is_the_fixtures_own(self):
+        self.assertEqual(instructions.wording("en", 2), "Vote for no more than 2")
+        self.assertEqual(instructions.wording("fr", 3), "Votez pour au plus 3")
+
+    def test_the_inherited_instruction_follows_two_selections(self):
+        document = {"contests": [contest(2)]}
+        instructions.follow_selection_limits(document)
+        (changed,) = document["contests"]
+        self.assertEqual(changed["description"], "Vote for no more than 2")
+        self.assertEqual(changed["presentation"]["i18n"]["en"]["description"], "Vote for no more than 2")
+        self.assertEqual(changed["presentation"]["i18n"]["fr"]["description"], "Votez pour au plus 2")
+        self.assertEqual(instructions.contradictions(document), [])
+
+    def test_an_authored_description_is_kept(self):
+        document = {"contests": [contest(2, "Choose one councillor.", french="Choisissez un conseiller.")]}
+        instructions.follow_selection_limits(document)
+        self.assertEqual(document["contests"][0]["description"], "Choose one councillor.")
 
 
 if __name__ == "__main__":

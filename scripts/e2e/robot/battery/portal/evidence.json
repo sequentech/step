@@ -9,7 +9,20 @@
   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
   "case": "PC-03 At most one, confirm unfilled, no confirmation, audit in help, alphabetical: cast with no dialog",
   "rationale": "With at most one seat and Alice chosen, the OVCS portal casts with no unfilled positions dialog. The voting screen's contest legend reads \"Select up to 1 option\" and the instruction \"Vote for no more than 1\".",
-  "binding": "packages/ui-essentials/src/ballot/Question.tsx"
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest",
+  "field": "max_votes",
+  "value": "1",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+  "case": "PC-03 At most one, confirm unfilled, no confirmation, audit in help, alphabetical: cast with no dialog",
+  "rationale": "With at most one seat and Alice chosen, the portal casts with no unfilled positions dialog. The voting screen's contest legend reads \"Select up to 1 option\" and the instruction \"Vote for no more than 1\".",
+  "product": "release-10.1"
  },
  {
   "scope": "contest",
@@ -21,7 +34,20 @@
   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
   "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
   "rationale": "With at most two seats and Alice alone, the OVCS portal's unfilled positions dialog lists Council seats 1 of 2. The voting screen's contest legend reads \"Select up to 2 options\" and the instruction \"Vote for no more than 2\".",
-  "binding": "packages/ui-essentials/src/ballot/Question.tsx"
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest",
+  "field": "max_votes",
+  "value": "2",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+  "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
+  "rationale": "With at most two seats and Alice alone, the portal's unfilled positions dialog lists Council seats 1 of 2. The voting screen's contest legend reads \"Select up to 2 options\" and the instruction \"Vote for no more than 2\".",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -99,7 +125,20 @@
   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
   "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
   "rationale": "The OVCS voting screen lists Alice, Bob, Carol.",
-  "binding": "packages/ui-essentials/src/ballot/Question.tsx"
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "candidates_order",
+  "value": "alphabetical",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+  "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
+  "rationale": "The voting screen lists Alice, Bob, Carol.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -111,7 +150,20 @@
   "suite": "scripts/e2e/robot/battery/portal/matched-companions.robot",
   "case": "PC-08a Like PC-08 but candidates in the custom order: only the listed order changes",
   "rationale": "The OVCS voting screen lists Carol, Alice, Bob, the candidates' sort order.",
-  "binding": "packages/ui-essentials/src/ballot/Question.tsx"
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "candidates_order",
+  "value": "custom",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/matched-companions.robot",
+  "case": "PC-08a Like PC-08 but candidates in the custom order: only the listed order changes",
+  "rationale": "The voting screen lists Carol, Alice, Bob, the candidates' sort order.",
+  "product": "release-10.1"
  },
  {
   "scope": "candidate.presentation",
@@ -288,7 +340,20 @@
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P1a Two contests with the same page name share the first voting page",
   "rationale": "The OVCS voting screen shows Council seats and Board seats together on its first page.",
-  "binding": "packages/voting-portal/src/services/ContestsOrder.ts"
+  "binding": "packages/voting-portal/src/services/ContestsOrder.ts",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "pagination_policy",
+  "value": "ballot (both contests)",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P1a Two contests with the same page name share the first voting page",
+  "rationale": "The voting screen shows Council seats and Board seats together on its first page.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -300,7 +365,20 @@
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P1b Two contests with different page names get a voting page each",
   "rationale": "The OVCS voting screen shows Council seats alone, then Board seats after Next.",
-  "binding": "packages/voting-portal/src/services/ContestsOrder.ts"
+  "binding": "packages/voting-portal/src/services/ContestsOrder.ts",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "pagination_policy",
+  "value": "page-one, page-two",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P1b Two contests with different page names get a voting page each",
+  "rationale": "The voting screen shows Council seats alone, then Board seats after Next.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -422,7 +500,20 @@
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P6a Lists that cannot collapse show their candidates without a toggle",
   "rationale": "The OVCS voting screen shows no list toggle and Alice is visible.",
-  "binding": "packages/ui-essentials/src/ballot/Question.tsx"
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "collapsible_lists",
+  "value": "disabled",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P6a Lists that cannot collapse show their candidates without a toggle",
+  "rationale": "The voting screen shows no list toggle and Alice is visible.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -434,7 +525,20 @@
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P6b Collapsible lists that start expanded show their candidates",
   "rationale": "The OVCS voting screen shows the list toggle expanded and Alice visible.",
-  "binding": "packages/ui-essentials/src/ballot/Question.tsx"
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "collapsible_lists",
+  "value": "enabled-expanded",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P6b Collapsible lists that start expanded show their candidates",
+  "rationale": "The voting screen shows the list toggle expanded and Alice visible.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -446,7 +550,20 @@
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P6c Collapsible lists that start collapsed hide their candidates until expanded",
   "rationale": "The OVCS voting screen shows the list toggle collapsed with Alice hidden until the voter expands it.",
-  "binding": "packages/ui-essentials/src/ballot/Question.tsx"
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "collapsible_lists",
+  "value": "enabled-collapsed",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P6c Collapsible lists that start collapsed hide their candidates until expanded",
+  "rationale": "The voting screen shows the list toggle collapsed with Alice hidden until the voter expands it.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -546,7 +663,20 @@
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P10a Candidate lists and subtypes are headed and ordered as the contest presents them",
   "rationale": "The OVCS voting screen heads the candidate lists North ward and South ward.",
-  "binding": "packages/ui-essentials/src/ballot/Question.tsx"
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "types_presentation",
+  "value": "north and south lists",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P10a Candidate lists and subtypes are headed and ordered as the contest presents them",
+  "rationale": "The voting screen heads the candidate lists North ward and South ward.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation.types_presentation",
@@ -679,7 +809,20 @@
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P13a Round checkbox icons mark every candidate with a circle",
   "rationale": "Every candidate of the OVCS voting screen carries the round checkbox icon.",
-  "binding": "packages/ui-essentials/src/ballot/Question.tsx"
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "candidates_icon_checkbox_policy",
+  "value": "round-checkbox",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P13a Round checkbox icons mark every candidate with a circle",
+  "rationale": "Every candidate of the voting screen carries the round checkbox icon.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -691,7 +834,20 @@
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P13b Square checkbox icons mark every candidate with a box",
   "rationale": "No candidate of the OVCS voting screen carries the round checkbox icon. square-checkbox is the fixture's value; P13a with round-checkbox is the contrasting value.",
-  "binding": "packages/ui-essentials/src/ballot/Question.tsx"
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest.presentation",
+  "field": "candidates_icon_checkbox_policy",
+  "value": "square-checkbox",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P13b Square checkbox icons mark every candidate with a box",
+  "rationale": "No candidate of the voting screen carries the round checkbox icon. square-checkbox is the fixture's value; P13a with round-checkbox is the contrasting value.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest.presentation",
@@ -857,7 +1013,20 @@
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P20a A custom contest order reviews Council seats before Board seats",
   "rationale": "With Council seats at sort order 0 and Board seats at 1, the OVCS review lists Council seats, Board seats.",
-  "binding": "packages/voting-portal/src/services/ContestsOrder.ts"
+  "binding": "packages/voting-portal/src/services/ContestsOrder.ts",
+  "product": "ovcs"
+ },
+ {
+  "scope": "election.presentation",
+  "field": "contests_order",
+  "value": "custom",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P20a A custom contest order reviews Council seats before Board seats",
+  "rationale": "With Council seats at sort order 0 and Board seats at 1, the review lists Council seats, Board seats.",
+  "product": "release-10.1"
  },
  {
   "scope": "election.presentation",
@@ -869,7 +1038,20 @@
   "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
   "case": "P20b An alphabetical contest order reviews Board seats before Council seats",
   "rationale": "Under the same sort orders the OVCS review lists Board seats, Council seats.",
-  "binding": "packages/voting-portal/src/services/ContestsOrder.ts"
+  "binding": "packages/voting-portal/src/services/ContestsOrder.ts",
+  "product": "ovcs"
+ },
+ {
+  "scope": "election.presentation",
+  "field": "contests_order",
+  "value": "alphabetical",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P20b An alphabetical contest order reviews Board seats before Council seats",
+  "rationale": "Under the same sort orders the review lists Board seats, Council seats.",
+  "product": "release-10.1"
  },
  {
   "scope": "election.presentation",
@@ -1355,7 +1537,20 @@
   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
   "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
   "rationale": "With at least 0 and at most 2 selections the voting screen's contest legend reads \"Council seats Select up to 2 options\" (ui-essentials ballot/Question.tsx:342-355, :473-477), and Alice alone reaches the review with no warning.",
-  "binding": "packages/ui-essentials/src/ballot/Question.tsx"
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest",
+  "field": "min_votes",
+  "value": "0",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+  "case": "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog",
+  "rationale": "With at least 0 and at most 2 selections the voting screen's contest legend reads \"Council seats Select up to 2 options\" (voting-portal components/Question/Question.tsx:345-358, :522-526), and Alice alone reaches the review with no warning.",
+  "product": "release-10.1"
  },
  {
   "scope": "contest",
@@ -1367,7 +1562,20 @@
   "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
   "case": "PC-03 At most one, confirm unfilled, no confirmation, audit in help, alphabetical: cast with no dialog",
   "rationale": "With at least 0 and at most 1 selection the contest legend reads \"Council seats Select up to 1 option\" (Question.tsx:342-355).",
-  "binding": "packages/ui-essentials/src/ballot/Question.tsx"
+  "binding": "packages/ui-essentials/src/ballot/Question.tsx",
+  "product": "ovcs"
+ },
+ {
+  "scope": "contest",
+  "field": "min_votes",
+  "value": "0",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/cast-dialogs.robot",
+  "case": "PC-03 At most one, confirm unfilled, no confirmation, audit in help, alphabetical: cast with no dialog",
+  "rationale": "With at least 0 and at most 1 selection the contest legend reads \"Council seats Select up to 1 option\" (voting-portal components/Question/Question.tsx:345-358).",
+  "product": "release-10.1"
  },
  {
   "scope": "event.presentation",
@@ -1643,5 +1851,27 @@
   "suite": "scripts/e2e/robot/battery/portal/ballot-behaviour.robot",
   "case": "BB4 A write-in field is offered only where write-ins are allowed, and reads the same in base32 and UTF-8",
   "rationale": "A challenged browser ballot must open to ZOE PARK. Changing just the character map on a copy of the opening must fail to recover the same write-in."
+ },
+ {
+  "scope": "election.presentation",
+  "field": "contests_order",
+  "value": "random",
+  "layer": "portal-behaviour",
+  "state": "read-back",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "P20c A random contest order reviews both contests; only the set is asserted, the review does not shuffle",
+  "rationale": "Configured only: the release review lists both contests but sorts without applying random (voting-portal ReviewScreen.tsx:932-933, sequent-core wasm.rs:604-609), so no voter-visible effect of random is asserted; the case checks the set of contests."
+ },
+ {
+  "scope": "voting_channels",
+  "field": "kiosk",
+  "value": "false",
+  "layer": "portal-behaviour",
+  "state": "observed",
+  "kind": "configurable",
+  "suite": "scripts/e2e/robot/battery/portal/ballot-layout.robot",
+  "case": "K1b With the kiosk channel withheld, the same kiosk sign-in lists the election as Closed with no vote button, so the portal offers no way to cast and nothing is stored",
+  "rationale": "With the event offering kiosk voting but the election not, the same kiosk sign-in lists the election as Closed with no vote button (voting-portal services/VotingAvailability.ts:27-32, ui-essentials SelectElection.tsx:367-417), while the kiosk election beside it reads Open, a status that does not depend on whether K1a has cast. The portal offers no way to cast, so no ballot is stored; the service's own channel check (insert_cast_vote.rs:1297-1302) is not exercised."
  }
 ]

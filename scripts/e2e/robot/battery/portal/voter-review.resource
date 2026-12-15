@@ -73,7 +73,7 @@ The published ballot should carry
 
 The voter challenges one ballot for Alice and it opens correctly
     [Arguments]    ${screenshot}=${EMPTY}
-    [Documentation]    Observations O5 to O8: the challenged ballot is opened with the OVCS
+    [Documentation]    Observations O5 to O8: the challenged ballot is opened with the product's
     ...                sequent-core code outside the portal session.
     The voter challenges the ballot and downloads it
     The downloaded ballot should open correctly against the published election key

@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
-"""What the OVCS voting portal does with a ballot the voter marks, through ordinary voter actions.
+"""What the voting portal does with a ballot the voter marks, through ordinary voter actions.
 
 Fixture steps give one event several elections, each with its own contest, so one import, key
 ceremony and publication serve every value of a setting. Page steps mark the options the
@@ -21,6 +21,7 @@ from robot.libraries.BuiltIn import BuiltIn
 
 from scripts.e2e.journeys import fixtures
 from scripts.e2e.robot.battery.common import settings
+from scripts.e2e.robot.battery.common.product import is_ovcs
 from scripts.e2e.robot.battery.portal import browser_session as session
 from scripts.e2e.robot.battery.portal import instructions
 from scripts.e2e.robot.battery.portal import observations as seen
@@ -275,6 +276,15 @@ class BallotBehaviour:
             "update-event-voting-status", "--election-event-id", builder.event,
             "--voting-status", "OPEN", "--voting-channel", "KIOSK",
         )  # fmt: skip
+        if not is_ovcs():
+            # Release 10.1 opens the event's KIOSK channel in every election
+            # (windmill election_event_status.rs:247-254); the portal still lists an election
+            # whose own kiosk flag is off as Closed.
+            statuses = [(row["status"] or {}).get("kiosk_voting_status")
+                        for row in builder.stored_rows("election", "status")]
+            if statuses != ["OPEN"] * len(statuses):
+                raise AssertionError(f"Election kiosk statuses {statuses}, expected all OPEN")
+            return
         # With seal at close, an event-wide start only opens channels enabled
         # by the individual election (windmill election_event_status.rs:1949).
         # Match by title, since import assigns new IDs and Hasura can reorder rows.
@@ -442,6 +452,8 @@ class BallotBehaviour:
 
     @keyword("Next should lead to ${expected}")
     def check_next(self, expected):
+        """`expected` quotes the OVCS dialog title; another product's own wording is compared (P8)."""
+        expected = seen.portal_text(expected)
         if self.next_seen != expected:
             raise AssertionError(f"Next led to {self.next_seen}, expected {expected}")
 
@@ -472,7 +484,7 @@ class BallotBehaviour:
     # Review
 
     def _review_notes(self):
-        """Each review note as the OVCS WarnBox renders it (ui-essentials WarnBox.tsx:98-106):
+        """Each review note as the WarnBox renders it (ui-essentials WarnBox.tsx:98-106):
         a visually hidden severity label, then the message. Both are read in their own scope."""
         notes = self.page.locator(REVIEW_NOTES)
         read = []
@@ -496,7 +508,7 @@ class BallotBehaviour:
 
     @keyword('the review should show the empty choice as "${label}"')
     def check_blank_label(self, label):
-        """The OVCS review labels an empty contest with BlankAnswer (ui-essentials BlankAnswer.tsx:33):
+        """The review labels an empty contest with BlankAnswer (ui-essentials BlankAnswer.tsx:33):
         "Blank ballot" for a wholly blank ballot (Question.tsx:489-491), otherwise the default
         "Blank Vote" (Question.tsx:509-515)."""
         shown = [text.strip() for text in self.page.locator(REVIEW_BLANK_LABEL).all_inner_texts()]
@@ -511,10 +523,12 @@ class BallotBehaviour:
 
     @keyword("the review should note")
     def check_review_note(self, **expected):
-        """Exactly one note: `severity`, `message` and optionally `key` (the OVCS message key)."""
+        """Exactly one note: `severity`, `message` and optionally `key` (the message key). The
+        message quotes the OVCS text; another product's own wording is compared (P8)."""
         unknown = set(expected) - {"severity", "message", "key"}
         if unknown or not {"severity", "message"} <= set(expected):
             raise ValueError(f"Give severity= and message= (and optionally key=), not {sorted(expected)}")
+        expected = dict(expected, message=seen.portal_text(expected["message"]))
         notes = self._review_notes()
         if len(notes) != 1:
             raise AssertionError(f"The review shows {len(notes)} notes, expected exactly 1: {notes}")
@@ -637,7 +651,7 @@ class BallotBehaviour:
 
     def _election_titles(self):
         """Stored election id to English title, in this tenant and this case's event. The
-        OVCS election row has no name column: the title is in presentation.i18n."""
+        election row has no name column: the title is in presentation.i18n."""
         rows = self.election.admin.query(ELECTIONS_QUERY, self._scoped())["rows"]
         return {row["id"]: settings.english_name(row) for row in rows}
 
@@ -645,7 +659,8 @@ class BallotBehaviour:
         """(election title, ballot_id, status, annotations) of every stored cast vote."""
         titles = self._election_titles()
         # OVCS keeps accepted ballots in its ballot box; `sequent_backend_cast_vote` is dropped.
-        # BatteryElection.stored_ballots() reads them as each census voter sees them.
+        # BatteryElection.stored_ballots() reads them as each census voter sees them (release
+        # 10.1: the administrator's accepted sequent_backend_cast_vote rows of census voters).
         rows = self.election.stored_ballots()
         return titles, [(titles.get(row["election_id"]), row["ballot_id"], row["status"],
                          row.get("ballot_id_source")) for row in rows]
@@ -678,7 +693,8 @@ class BallotBehaviour:
         the ballot box's own ID; and its one voter counted on `channel` and on no other. OVCS
         keeps the channel with the accepted ballot (`ballot_box_ballot.voting_channel`,
         electoral-log adapters/ballot_box.rs:139-148), read through BatteryElection's per-channel
-        voter count of the election."""
+        voter count of the election. Release 10.1 keeps it in the cast vote's annotations
+        (windmill postgres/cast_vote.rs:138-147), which that same count reads there."""
         titles, stored = self._stored_by_election()
         mine = [(ballot_id, source) for owner, ballot_id, _, source in stored if owner == title]
         if len(mine) != 1:
