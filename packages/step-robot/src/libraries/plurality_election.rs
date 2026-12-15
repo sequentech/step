@@ -695,7 +695,10 @@ fn on(
 }
 
 fn integer(args: &Args, name: &str) -> Result<i64, Failure> {
-    let value = args.get(name)?;
+    let value = match args.kwargs.get(name) {
+        Some(value) => value,
+        None => args.get(name)?,
+    };
     py::int(value).map_err(|_| {
         Failure::fail(format!(
             "ValueError: Argument '{name}' got value {} that cannot be converted to integer.",
