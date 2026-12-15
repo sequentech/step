@@ -409,7 +409,7 @@ class GraphqlTraffic:
         if request in self.pending:
             self.pending.remove(request)
 
-    def settle(self, timeout_ms):
+    def settle(self, timeout_ms, after="the save"):
         deadline = time.monotonic() + timeout_ms / 1000
         try:
             while True:
@@ -420,7 +420,7 @@ class GraphqlTraffic:
                 if time.monotonic() >= deadline:
                     names = sorted({operation(request) for request in self.pending})
                     raise AssertionError(
-                        f"The admin portal did not settle after the save: open GraphQL requests {names}, "
+                        f"The admin portal did not settle after {after}: open GraphQL requests {names}, "
                         f"route {redact(urllib.parse.urlsplit(self.page.url).path)}"
                     )
                 if self.pending:
@@ -582,13 +582,23 @@ class AdminPortal:
             self._go(tree_link(resource, self._record_id(kind, record_owner)))
 
     def _open(self, form, owner):
-        self._follow_tree(form, owner)
-        tab, record_page = DATA_TABS.get(form), RECORD_PAGES.get(form)
-        if tab:
-            page = self.page.locator(record_page).first
-            page.wait_for(timeout=session.TRANSITION_MS)
-            page.get_by_role("tab", name=tab, exact=True).click(timeout=session.TRANSITION_MS)
-        self._save_offered(f"{record_page} " if record_page else "", form)
+        """Open the form and let its reads answer: a form whose record changes while they
+        answer is reset to it, dropping what was already written (the release 10.1 candidate
+        form reads its election by the tenant id until its contest answers,
+        Candidate/CandidateDataForm.tsx:110-113)."""
+        traffic = GraphqlTraffic(self.page)
+        try:
+            self._follow_tree(form, owner)
+            tab, record_page = DATA_TABS.get(form), RECORD_PAGES.get(form)
+            if tab:
+                page = self.page.locator(record_page).first
+                page.wait_for(timeout=session.TRANSITION_MS)
+                page.get_by_role("tab", name=tab, exact=True).click(timeout=session.TRANSITION_MS)
+            self._save_offered(f"{record_page} " if record_page else "", form)
+        except BaseException:
+            traffic.close()
+            raise
+        traffic.settle(session.TRANSITION_MS, after=f"opening the {form} form")
         self.form, self.owner = form, owner
 
     def _open_area(self, name=None):
