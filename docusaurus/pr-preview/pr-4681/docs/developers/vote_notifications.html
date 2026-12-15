@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Vote notifications | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4681/docs/developers/vote_notifications"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Vote notifications | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4681/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4681/docs/developers/vote_notifications"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4681/docs/developers/vote_notifications" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4681/docs/developers/vote_notifications" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Vote notifications","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4681/docs/developers/vote_notifications"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4681/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4681/assets/js/runtime~main.6f8bd4de.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4681/assets/js/runtime~main.2d5ab6f7.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4681/assets/js/main.d0d2c924.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -201,11 +201,12 @@ and an existing key ID is refused too: a key is never replaced.</p>
 <p>A key ID has up to 64 letters, digits, <code>-</code>, <code>_</code> or <code>.</code>.</p>
 <p>The private key passes through the GraphQL API once, as a variable of the
 import, so import it over TLS. Hasura can write that request, the key
-included, to its logs: <code>query-log</code> records the variables of every request,
-and <code>http-log</code> can record the request too, also when the import is refused.
-Before importing, check <code>HASURA_GRAPHQL_ENABLED_LOG_TYPES</code> and that
-<code>HASURA_GRAPHQL_DEV_MODE</code> is off; <code>query-log</code> is not among the log types
-Hasura enables by default. After importing, search Hasura&#x27;s logs for
+included, to its logs: its query log records the variables of every
+request, and <code>http-log</code> can record the request too, also when the import is
+refused. Before importing, check that <code>HASURA_GRAPHQL_ENABLED_LOG_TYPES</code>
+does not include the query log and that <code>HASURA_GRAPHQL_DEV_MODE</code> is off.
+The deployment templates leave the query log out, and only the development
+environment enables it. After importing, search Hasura&#x27;s logs for
 <code>PRIVATE KEY</code>. A key found there is exposed: leave it out of the settings
 and import a new one under another key ID.</p>
 <p>Check that the printed <code>public_key_sha256</code> is the fingerprint the receiver
