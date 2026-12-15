@@ -72,6 +72,7 @@ below, without rerunning smoke IDs unnecessarily.
 | Layout A: pages, order, invalid placement | `P1a P1b P2a P2b P11a P11b P20a P20b P20c` |
 | Layout B: start, back, list controls | `P3a P3b P4a P4b P5a P5b P6a P6b P6c P7a P7b` |
 | Layout C: names, translations, appearance | `P9a P9b P9c P10a P10b P12a P12b P13a P13b P14a P14b` |
+| Kiosk | `K1a K1b` |
 | Layout D: sorting, language, selection | `P15a P15b P16a P16b P17a P17b P18a P18b P19a P19b` |
 | Layout E: shuffle, names, mobile slate | `P21a P21b P22a P22b S1a S1b S2` |
 
@@ -92,7 +93,7 @@ budget startup separately each time.
 Maintain a private comparison per exact case ID with statuses **matching**,
 **different**, **not run**, or **blocked before browser**; missing manifests
 must not count as passes. A native run checks only the scope implemented for
-that case. Keep Robot authoritative for K1a/b (kiosk channel), the altered-opening negative assertion
+that case. Keep Robot authoritative for the altered-opening negative assertion
 shared by all PC rows, the extra PC-08 screenshots, and grouped event
 dispatch. A clean native comparison is evidence to review coverage changes
 later, not approval to remove any existing Robot case or required gate.

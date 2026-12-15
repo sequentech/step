@@ -5,7 +5,8 @@ import assert from "node:assert/strict"
 import {readFile, writeFile} from "node:fs/promises"
 import {readFileSync} from "node:fs"
 import {chromium} from "playwright-core"
-import {checkBackControl, checkBallotControls, checkMarkingPolicy, checkStartControls, checkVisitOrders, chooseExpectedSlate, checkTwoContestReview, isElectionOrderCase, isLayoutCase, isSlateCase, isTwoContestCase, layoutLanguage, layoutViewport, openCouncilElectionInExpectedOrder, selectAcrossContestPages} from "./layout-controls.mjs"
+import {castThroughExpectedDialog} from "./cast-dialog-controls.mjs"
+import {kioskEntry, checkBackControl, checkBallotControls, checkMarkingPolicy, checkStartControls, checkVisitOrders, chooseExpectedSlate, checkTwoContestReview, isElectionOrderCase, isLayoutCase, isSlateCase, isTwoContestCase, layoutLanguage, layoutViewport, openCouncilElectionInExpectedOrder, selectAcrossContestPages} from "./layout-controls.mjs"
 
 const portal = "http://localhost:3000"
 const issuer = "http://keycloak:8090"
@@ -111,7 +112,8 @@ async function journey(scratch) {
         const loc = selector => page.locator(selector)
         page.setDefaultTimeout(30000)
         stage = "Sign in and open the live synthetic ballot"
-        await page.goto(portal + "/tenant/" + tenant + "/event/" + event + "/login?lang=" + layoutLanguage(name))
+        const kiosk = name === "K1a" || name === "K1b"
+        await page.goto(portal + "/tenant/" + tenant + "/event/" + event + "/login?" + (kiosk ? "kiosk&" : "") + "lang=" + layoutLanguage(name))
         await loc("#kc-login").waitFor()
         const current = new URL(page.url())
         const realm = "/realms/tenant-" + tenant + "-event-" + event + "/"
@@ -123,7 +125,14 @@ async function journey(scratch) {
         await loc('input[name="username"]').fill(user)
         await loc('input[name="password"]').fill(user)
         await loc("#kc-login").click()
-        if (isElectionOrderCase(name)) {
+        if (kiosk) {
+            const vote = await kioskEntry(page)
+            if (name === "K1b") {
+                await writeFile(scratch + "/brand-result.json", JSON.stringify({withheld:true}), {flag:"wx",mode:0o600})
+                return
+            }
+            await vote.click()
+        } else if (isElectionOrderCase(name)) {
             stage = "Verify both elections and select City council by its label"
             await openCouncilElectionInExpectedOrder(page, name)
         } else await loc(".election-item .click-to-vote-button").first().click()
@@ -174,6 +183,13 @@ async function journey(scratch) {
         else assert.deepEqual((await loc(review + " .contest .candidate-item .candidate-title").allInnerTexts()).map(s => s.trim()).sort(), pair ? ["Alice", "Bob"] : [(marksAlreadySet || name === "S2") ? "Bob" : "Alice"])
         const ids = (await loc(review + " .hash-text").innerText()).toLowerCase().match(/\b[0-9a-f]{16,}\b/g)
         assert.equal(ids?.length, 1)
+        if (kiosk) {
+            const result = await castThroughExpectedDialog(page, "none", target => target.waitFor({timeout:90000}))
+            const receipts = (await result.innerText()).toLowerCase().match(/\b[0-9a-f]{16,}\b/g)
+            assert.deepEqual(receipts, ids)
+            await writeFile(scratch + "/brand-result.json", JSON.stringify({received:receipts[0]}), {flag:"wx",mode:0o600})
+            return
+        }
         if (await audit.count()) {
             await audit.click()
         } else {

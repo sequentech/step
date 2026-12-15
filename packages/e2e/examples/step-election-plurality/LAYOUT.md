@@ -9,7 +9,7 @@ scripts/e2e/run.sh --suite rust-ballot-layout
 scripts/e2e/run.sh --suite rust-ballot-layout --layout-case P6c
 ```
 
-This opt-in local pack preserves 48 exact Robot IDs and case titles from
+This opt-in local pack preserves 50 exact Robot IDs and case titles from
 `ballot-layout.robot`. Each imports and opens a fresh synthetic product
 election, observes its named behavior through the browser at the right
 stage, then challenges Alice, Bob, or Alice and Dan as named in the corresponding
@@ -30,14 +30,14 @@ No auth data, opening, browser trace, or screenshot is exported.
 | P15a/b, P22a/b | Configured subtype order and key fallback when using legacy heading fields |
 | P16a/b, P21a/b | Eight real visits with exact complete sets and stable or changing order |
 | P17a/b | English-reader experience with French or English election defaults |
+| K1a/b | Open and closed kiosk entries, channel and receipt match, empty withheld election |
 | P18a/b | Matching pair of north candidates with or without the exact per-type error |
 | P19a/b | Radio replaces a mark; cumulative keeps two until the voter removes Alice |
 | S1a/b and S2 | Mobile slate expansion/visibility, stable IDs, localization fallback, and clicking the mapped slate |
 
 The named shared-event cases recreate the referenced Robot election
 independently. They do not replace coverage of dispatching among elections in
-the original shared contest-looks or orders-and-languages events. The separate K1a/b kiosk
-channel cases also stay in Robot. No
+the original shared contest-looks or orders-and-languages events. Kiosk uses the two channel variants together without the three other slate elections. No
 ported case has been accepted as an authoritative replacement.
 
 The probes also run against a deliberately small synthetic DOM in the pinned

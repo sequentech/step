@@ -4,6 +4,7 @@
 import assert from "node:assert/strict"
 
 const ids = new Set([
+    "K1a", "K1b",
     "P11a", "P11b", "P1a", "P1b", "P20a", "P20b", "P20c", "P2a", "P2b", "S1a", "S1b", "S2", "P3a", "P3b", "P4a", "P4b", "P5a", "P5b", "P6a", "P6b", "P6c", "P7a", "P7b",
     "P9a", "P9b", "P9c", "P10a", "P10b", "P12a", "P12b", "P13a", "P13b", "P14a", "P14b",
     "P15a", "P15b", "P16a", "P16b", "P17a", "P17b", "P18a", "P18b", "P19a", "P19b", "P21a", "P21b", "P22a", "P22b",
@@ -314,4 +315,17 @@ export async function openCouncilElectionInExpectedOrder(page, id) {
     })
     assert.equal(await city.count(), 1)
     await city.locator(".click-to-vote-button").click()
+}
+
+export async function kioskEntry(page) {
+    const item = title => page.locator(".election-item").filter({has: page.locator(".election-title", {hasText:title})})
+    const open = item(/^\s*Kiosk offered\s*$/)
+    const closed = item(/^\s*Kiosk withheld\s*$/)
+    for (const [row,status,count] of [[open,"Open",1],[closed,"Closed",0]]) {
+        const badge = row.locator(".election-open-status")
+        await badge.waitFor()
+        assert.equal((await badge.innerText()).trim(),status)
+        assert.equal(await row.locator(".click-to-vote-button").count(),count)
+    }
+    return open.locator(".click-to-vote-button")
 }

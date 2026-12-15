@@ -23,7 +23,9 @@ const CASES: [Case; 9] = [
     Case {id:"branding-event-css", title:"The event's style sheet changes how the voting portal shows candidate names", fields:r#"{"css":".candidate-title { letter-spacing: 7px; }"}"#},
     Case {id:"branding-default-css", title:"Without a style sheet the voting portal shows candidate names with the portal's default spacing", fields:r#"{"css":""}"#},
 ];
-const LAYOUT_CASES: [Case; 48] = [
+const LAYOUT_CASES: [Case; 50] = [
+    Case { id: "K1a", title: "K1a With the kiosk channel offered, a voter signing in at the kiosk entry casts and the ballot is stored as kiosk", fields: r#"{}"# },
+    Case { id: "K1b", title: "K1b With the kiosk channel withheld, the same kiosk sign-in lists the election as Closed with no vote button, so the portal offers no way to cast and nothing is stored", fields: r#"{}"# },
     Case { id: "P11a", title: "P11a A custom election order lists City council before School board", fields: r#"{}"# },
     Case { id: "P11b", title: "P11b Swapping the custom order lists School board before City council", fields: r#"{}"# },
 
@@ -308,7 +310,7 @@ fn configure_layout(doc: &mut Value, id: &str) -> Result<()> {
     }
     if matches!(
         id,
-        "P1a" | "P1b" | "P11a" | "P11b" | "P20a" | "P20b" | "P20c"
+        "P1a" | "P1b" | "P11a" | "P11b" | "K1a" | "K1b" | "P20a" | "P20b" | "P20c"
     ) {
         let mut board = doc["contests"][0].clone();
         let id_for_board = uuid::Uuid::new_v4().to_string();
@@ -320,7 +322,7 @@ fn configure_layout(doc: &mut Value, id: &str) -> Result<()> {
         board["external_id"] = format!("{external}-2").into();
         doc["contests"][0]["external_id"] = external.to_owned().into();
         fixture::rename(&mut board, "Board seats")?;
-        if matches!(id, "P11a" | "P11b") {
+        if matches!(id, "P11a" | "P11b" | "K1a" | "K1b") {
             let council_rank = u8::from(id == "P11b");
             let mut school = doc["elections"][0].clone();
             let school_id = uuid::Uuid::new_v4().to_string();
@@ -364,6 +366,16 @@ fn configure_layout(doc: &mut Value, id: &str) -> Result<()> {
                 .as_array_mut()
                 .context("Missing candidates")?
                 .push(candidate);
+        }
+    }
+    if is_kiosk(id) {
+        doc["election_event"]["voting_channels"]["kiosk"] = true.into();
+        for (i, name) in ["Kiosk offered", "Kiosk withheld"].iter().enumerate() {
+            let election = &mut doc["elections"][i];
+            fixture::rename(election, name)?;
+            election["voting_channels"]["kiosk"] = (i == 0).into();
+            election["presentation"]["cast_vote_confirm"] = false.into();
+            election["presentation"]["cast_vote_gold_level"] = "no-gold-level".into();
         }
     }
     if matches!(id, "P2a" | "P2b") {
@@ -530,8 +542,19 @@ fn browser(driver: &Driver, case: Case) -> Result<()> {
 }
 
 fn manifest(out: &Path, case: Case, pack: Pack, completed: usize, state: &str) -> Result<()> {
-    let steps = STEPS.iter().enumerate().map(|(i, title)| json!({
-        "title":if i == 1 {pack.observation()} else {*title},"status":if i < completed {"passed"} else if i == completed {state} else {"pending"}
+    let mut titles = STEPS;
+    if is_kiosk(case.id) {
+        titles[1] = "Check the open and closed kiosk elections in the Voting Portal";
+        titles[2] = if case.id == "K1a" {
+            "Match the receipt to the only ballot and verify its kiosk channel"
+        } else {
+            "Verify the closed election has no stored ballots"
+        };
+    } else {
+        titles[1] = pack.observation();
+    }
+    let steps = titles.iter().enumerate().map(|(i, title)| json!({
+        "title":*title,"status":if i < completed {"passed"} else if i == completed {state} else {"pending"}
     })).collect::<Vec<_>>();
     let row = json!({"schemaVersion":1,"caseId":case.id,"title":case.title,"status":state,
         "buildSha":env::var("STEP_E2E_BUILD_SHA").unwrap_or_default(),"steps":steps,"artifacts":[]});
@@ -563,6 +586,25 @@ fn verify_two_openings(verdict: &Value, expected: [(&str, &str); 2]) -> Result<(
     Ok(())
 }
 
+fn is_kiosk(id: &str) -> bool {
+    matches!(id, "K1a" | "K1b")
+}
+
+fn check_kiosk_rows(rows: &Value, election: &str, receipt: Option<&str>) -> Result<()> {
+    if let Some(receipt) = receipt {
+        let row = one(rows)?;
+        ensure!(receipt.len() >= 16 && receipt.bytes().all(|c| c.is_ascii_hexdigit()));
+        ensure!(
+            row["ballot_id"] == receipt
+                && row["election_id"] == election
+                && row["annotations"]["voting_channel"] == "KIOSK"
+        );
+    } else {
+        ensure!(array(rows)?.is_empty());
+    }
+    Ok(())
+}
+
 fn run_case(out: &Path, case: Case, pack: Pack) -> Result<()> {
     let out = out.join(case.id);
     fs::create_dir(&out)?;
@@ -575,7 +617,7 @@ fn run_case(out: &Path, case: Case, pack: Pack) -> Result<()> {
         advance(0)?;
         let mut driver = Driver::new(1)?;
         let document = document(&driver.tag, case, pack)?;
-        let two_elections = matches!(case.id, "P11a" | "P11b");
+        let two_elections = matches!(case.id, "P11a" | "P11b" | "K1a" | "K1b");
         if two_elections {
             driver.import_configuration(&serde_json::to_vec(&document)?)?;
             let authorized = array(&document["elections"])?
@@ -590,6 +632,42 @@ fn run_case(out: &Path, case: Case, pack: Pack) -> Result<()> {
         driver.ceremony()?;
         driver.step(&["publish", "--election-event-id", &driver.event])?;
         driver.voting_with_election_count("OPEN", if two_elections { 2 } else { 1 })?;
+        if is_kiosk(case.id) {
+            driver.step(&[
+                "update-event-voting-status",
+                "--election-event-id",
+                &driver.event,
+                "--voting-status",
+                "OPEN",
+                "--voting-channel",
+                "KIOSK",
+            ])?;
+            let query=driver.query(None,"query ($event:uuid!) {rows:sequent_backend_election(where:{election_event_id:{_eq:$event}}){status}}",json!({"event":driver.event}))?;
+            let elections = array(&query["rows"])?;
+            ensure!(
+                elections.len() == 2
+                    && elections
+                        .iter()
+                        .all(|row| row["status"]["kiosk_voting_status"] == "OPEN")
+            );
+            advance(1)?;
+            browser(&driver, case)?;
+            advance(2)?;
+            let receipt: Value = serde_json::from_slice(&pc08::read(
+                &driver.scratch.path().join("brand-result.json"),
+                1024,
+            )?)?;
+            let expected = if case.id == "K1a" {
+                Some(text(&receipt["received"])?)
+            } else {
+                ensure!(receipt == json!({"withheld":true}));
+                None
+            };
+            let stored=driver.query(None,"query ($event:uuid!){rows:sequent_backend_cast_vote(where:{election_event_id:{_eq:$event}}){ballot_id election_id annotations}}",json!({"event":driver.event}))?;
+            check_kiosk_rows(&stored["rows"], &driver.election, expected)?;
+            driver.scratch.close()?;
+            return manifest(&out, case, pack, 3, "passed");
+        }
         let style = revote::published_style(&driver)?;
         advance(1)?;
         browser(&driver, case)?;
@@ -702,12 +780,31 @@ pub(super) fn run(out: &Path, selected: Option<&str>, pack: Pack) -> Result<()> 
 mod tests {
     use super::*;
     #[test]
-    fn layout_controls_map_only_the_exact_forty_eight_original_cases() {
+    fn kiosk_checks_match_only_the_offered_election_and_receipt() {
+        let receipt = "123456789abcdef0";
+        let rows = json!([{"ballot_id":receipt,"election_id":"offered","annotations":{"voting_channel":"KIOSK"}}]);
+        assert!(check_kiosk_rows(&rows, "offered", Some(receipt)).is_ok());
+        assert!(check_kiosk_rows(&rows, "withheld", Some(receipt)).is_err());
+        assert!(check_kiosk_rows(&rows, "offered", Some("fedcba9876543210")).is_err());
+        assert!(check_kiosk_rows(&rows, "offered", None).is_err());
+        assert!(check_kiosk_rows(&json!([]), "offered", None).is_ok());
+        let mut online = rows.clone();
+        online[0]["annotations"]["voting_channel"] = "ONLINE".into();
+        assert!(check_kiosk_rows(&online, "offered", Some(receipt)).is_err());
+    }
+
+    #[test]
+    fn layout_controls_map_only_the_exact_fifty_original_cases() {
         let source =
             include_str!("../../../../scripts/e2e/robot/battery/portal/ballot-layout.robot");
         for case in LAYOUT_CASES {
             assert!(source.lines().any(|line| line == case.title));
             let document = document("000000000000", case, Pack::Layout).unwrap();
+            if is_kiosk(case.id) {
+                assert_eq!(document["election_event"]["voting_channels"]["kiosk"], true);
+                assert_eq!(document["elections"][0]["voting_channels"]["kiosk"], true);
+                assert_eq!(document["elections"][1]["voting_channels"]["kiosk"], false);
+            }
             if case.id.starts_with("P18") {
                 assert_eq!(document["contests"][0]["max_votes"], 2);
                 assert_eq!(

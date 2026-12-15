@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import {test} from "node:test"
 import {chromium} from "playwright-core"
-import {checkBackControl, checkBallotControls, checkMarkingPolicy, checkStartControls, checkVisitOrders, checkTwoContestReview, chooseExpectedSlate, isLayoutCase, layoutLanguage, layoutViewport, openCouncilElectionInExpectedOrder, selectAcrossContestPages} from "./layout-controls.mjs"
+import {kioskEntry, checkBackControl, checkBallotControls, checkMarkingPolicy, checkStartControls, checkVisitOrders, checkTwoContestReview, chooseExpectedSlate, isLayoutCase, layoutLanguage, layoutViewport, openCouncilElectionInExpectedOrder, selectAcrossContestPages} from "./layout-controls.mjs"
 
 test("private Chromium DOM probes distinguish P3/P4 states and reject swapped controls", async t => {
     const browser = await chromium.launch()
@@ -312,5 +312,20 @@ test("election order follows both configured orders; City council opens by label
         await assert.rejects(openCouncilElectionInExpectedOrder(page, id === "P11a" ? "P11b" : "P11a"))
         await openCouncilElectionInExpectedOrder(page, id)
         assert.equal(await page.locator("body").getAttribute("data-opened"), "City council")
+    }
+})
+
+test("only the offered kiosk election displays an open vote button",async t => {
+    const browser = await chromium.launch()
+    t.after(() => browser.close())
+    const page = await browser.newPage()
+    page.setDefaultTimeout(1200)
+    const item = (name,status,button) => '<div class="election-item"><div class="election-title">'+name+'</div><div class="election-open-status">'+status+'</div>'+(button?'<button class="click-to-vote-button"></button>':'')+'</div>'
+    const offered = item("Kiosk offered","Open",true)
+    await page.setContent(offered + item("Kiosk withheld","Closed",false))
+    assert.equal(await (await kioskEntry(page)).count(),1)
+    for (const bad of [item("Kiosk withheld","Open",false),item("Kiosk withheld","Closed",true)]) {
+        await page.setContent(offered + bad)
+        await assert.rejects(kioskEntry(page))
     }
 })
