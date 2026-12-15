@@ -692,6 +692,12 @@ pub trait TemplateRenderer: Debug {
                 items_count, per_report_limit
             );
 
+            if report_options.max_items_per_report == Some(0) {
+                return Err(anyhow!(
+                    "Invalid report_options.max_items_per_report for activity logs report: must be greater than 0"
+                ));
+            }
+
             // Calculate the number of batches needed.
             let num_batches =
                 std::cmp::max((items_count + per_report_limit - 1) / per_report_limit, 1);
