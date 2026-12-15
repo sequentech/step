@@ -130,8 +130,8 @@ if $dry_only; then
     # The host has no driver: a step-robot built for the host checks the step-robot lanes.
     host_robot=${STEP_E2E_STEP_ROBOT:-packages/target/debug/step-robot}
     if [[ ! -x $host_robot ]]; then
-        echo "Missing $host_robot: build it with cargo build --locked --manifest-path packages/Cargo.toml" \
-            "-p step-robot, or set STEP_E2E_STEP_ROBOT to a step-robot for this host." >&2
+        echo "Missing $host_robot: build it with (cd packages && cargo build --locked" \
+            "-p step-robot), or set STEP_E2E_STEP_ROBOT to a step-robot for this host." >&2
         exit 1
     fi
     libraries=$(mktemp -d)
