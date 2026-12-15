@@ -54,6 +54,23 @@ class StoreUserDataNotesTest {
           "emailInUseRejection",
           "fields_match");
 
+  @Test
+  void legacyFourKeyLoginUsesLookupOnlyNamesWithoutChangingOtherForms() {
+    var config = new java.util.HashMap<String, String>();
+    config.put(DeferredRegistrationUserCreation.FORM_MODE, "LOGIN");
+    config.put(
+        DeferredRegistrationUserCreation.SEARCH_ATTRIBUTES, "ssn4,dateOfBirth,lastName,firstName");
+    assertTrue(DeferredRegistrationUserCreation.loginNameLookupEnabled(config));
+    config.put(DeferredRegistrationUserCreation.LOGIN_NAME_LOOKUP_INPUTS, "false");
+    assertFalse(DeferredRegistrationUserCreation.loginNameLookupEnabled(config));
+    config.put(DeferredRegistrationUserCreation.LOGIN_NAME_LOOKUP_INPUTS, "auto");
+    config.put(DeferredRegistrationUserCreation.SEARCH_ATTRIBUTES, "dateOfBirth,ssn4");
+    assertFalse(DeferredRegistrationUserCreation.loginNameLookupEnabled(config));
+    config.put(DeferredRegistrationUserCreation.FORM_MODE, "REGISTRATION");
+    config.put(DeferredRegistrationUserCreation.LOGIN_NAME_LOOKUP_INPUTS, "true");
+    assertFalse(DeferredRegistrationUserCreation.loginNameLookupEnabled(config));
+  }
+
   /**
    * Profile attributes and other form fields such as the password and terms acceptance must still
    * reach the notes the later authenticators read, while the notes those authenticators own keep
@@ -294,6 +311,17 @@ class StoreUserDataNotesTest {
       verify(notes, never()).setAuthNote(eq(UserModel.EMAIL), anyString());
       verify(notes, never()).removeAuthNote(UserModel.EMAIL);
     }
+  }
+
+  @Test
+  void matchedNameDoesNotReachTheProfileDraft() {
+    var values = new MultivaluedHashMap<String, String>();
+    values.add(UserModel.FIRST_NAME, "Example");
+    var notes = storeNotes(values, mock(UserModel.class), "LOGIN", true, "locale");
+    verify(notes).setAuthNote("userId", "voter-id");
+    verify(notes).removeAuthNote(UserModel.FIRST_NAME);
+    verify(notes, never()).setAuthNote(eq(UserModel.FIRST_NAME), anyString());
+    verify(notes).setAuthNote("keyUserdata", "");
   }
 
   private static AuthenticationSessionModel storeNotes(MultivaluedMap<String, String> formData) {
