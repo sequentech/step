@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use super::validate_keycloak_path_segment;
 use crate::services::keycloak::KeycloakAdminClient;
 use crate::types::keycloak::*;
 use crate::util::convert_vec::convert_map;
@@ -294,8 +295,19 @@ impl From<User> for UserRepresentation {
     }
 }
 
+/// A Keycloak error without the request's URL, whose query holds the search
+/// text and email of a voter search.
+fn error_without_url(error: KeycloakError) -> anyhow::Error {
+    match error {
+        KeycloakError::ReqwestFailure(error) => {
+            anyhow!("{:?}", error.without_url())
+        }
+        error => anyhow!("{:?}", error),
+    }
+}
+
 impl KeycloakAdminClient {
-    #[instrument(skip(self), err)]
+    #[instrument(skip(self, search, email), err)]
     pub async fn list_users(
         self,
         tenant_id: &str,
@@ -306,6 +318,7 @@ impl KeycloakAdminClient {
         limit: Option<i32>,
         offset: Option<i32>,
     ) -> Result<(Vec<User>, i32)> {
+        validate_keycloak_path_segment(realm)?;
         let user_representations: Vec<UserRepresentation> = self
             .client
             .realm_users_get(
@@ -326,14 +339,14 @@ impl KeycloakAdminClient {
                 None,
             )
             .await
-            .map_err(|err| anyhow!("{:?}", err))?;
+            .map_err(error_without_url)?;
         let count: i32 = self
             .client
             .realm_users_count_get(
                 realm, email, None, None, None, None, search, None, None,
             )
             .await
-            .map_err(|err| anyhow!("{:?}", err))?;
+            .map_err(error_without_url)?;
         let users = user_representations
             .clone()
             .into_iter()
@@ -344,6 +357,8 @@ impl KeycloakAdminClient {
 
     #[instrument(skip(self), err)]
     pub async fn get_user(&self, realm: &str, user_id: &str) -> Result<User> {
+        validate_keycloak_path_segment(realm)?;
+        validate_keycloak_path_segment(user_id)?;
         let current_user: UserRepresentation = self
             .client
             .realm_users_with_user_id_get(realm, user_id, None)
@@ -352,7 +367,12 @@ impl KeycloakAdminClient {
         Ok(current_user.into())
     }
 
-    #[instrument(skip(self, password), err)]
+    #[instrument(
+        skip(
+            self, attributes, email, first_name, last_name, username, password
+        ),
+        err
+    )]
     pub async fn edit_user(
         self,
         realm: &str,
@@ -366,6 +386,8 @@ impl KeycloakAdminClient {
         password: Option<String>,
         temporary: Option<bool>,
     ) -> Result<User> {
+        validate_keycloak_path_segment(realm)?;
+        validate_keycloak_path_segment(user_id)?;
         let credentials = match password {
             Some(val) => Some(
                 [
@@ -400,7 +422,18 @@ impl KeycloakAdminClient {
         .await
     }
 
-    #[instrument(skip(self, credentials), err)]
+    #[instrument(
+        skip(
+            self,
+            attributes,
+            email,
+            first_name,
+            last_name,
+            username,
+            credentials
+        ),
+        err
+    )]
     pub async fn edit_user_with_credentials(
         self,
         realm: &str,
@@ -414,6 +447,8 @@ impl KeycloakAdminClient {
         credentials: Option<Vec<CredentialRepresentation>>,
         temporary: Option<bool>,
     ) -> Result<User> {
+        validate_keycloak_path_segment(realm)?;
+        validate_keycloak_path_segment(user_id)?;
         let mut current_user: UserRepresentation = self
             .client
             .realm_users_with_user_id_get(realm, user_id, None)
@@ -484,6 +519,8 @@ impl KeycloakAdminClient {
 
     #[instrument(skip(self), err)]
     pub async fn delete_user(&self, realm: &str, user_id: &str) -> Result<()> {
+        validate_keycloak_path_segment(realm)?;
+        validate_keycloak_path_segment(user_id)?;
         self.client
             .realm_users_with_user_id_delete(realm, user_id)
             .await
@@ -499,6 +536,7 @@ impl KeycloakAdminClient {
         attributes: Option<HashMap<String, Vec<String>>>,
         groups: Option<Vec<String>>,
     ) -> Result<User> {
+        validate_keycloak_path_segment(realm)?;
         let mut new_user_keycloak: UserRepresentation = user.clone().into();
         new_user_keycloak.id = None;
         new_user_keycloak.attributes = attributes.clone();
@@ -536,6 +574,7 @@ impl KeycloakAdminClient {
         self: &KeycloakAdminClient,
         realm: &str,
     ) -> Result<Vec<UserProfileAttribute>> {
+        validate_keycloak_path_segment(realm)?;
         Ok(self.get_user_profile_configuration(realm).await?.attributes)
     }
 
@@ -548,6 +587,7 @@ impl KeycloakAdminClient {
         self: &KeycloakAdminClient,
         realm: &str,
     ) -> Result<UPConfig> {
+        validate_keycloak_path_segment(realm)?;
         self.client
             .realm_users_profile_get(realm)
             .await
@@ -559,6 +599,7 @@ impl KeycloakAdminClient {
         self: &KeycloakAdminClient,
         realm: &str,
     ) -> Result<UserProfileConfiguration> {
+        validate_keycloak_path_segment(realm)?;
         let response = self.get_user_profile(realm).await?;
         Ok(Self::get_formatted_user_profile_configuration(response))
     }
@@ -569,6 +610,8 @@ impl KeycloakAdminClient {
         realm: &str,
         user_id: &str,
     ) -> Result<Vec<GroupInfo>> {
+        validate_keycloak_path_segment(realm)?;
+        validate_keycloak_path_segment(user_id)?;
         let response: Vec<GroupRepresentation> = self
             .client
             .realm_users_with_user_id_groups_get(
@@ -909,5 +952,137 @@ mod tests {
         });
 
         assert!(!is_keycloak_bad_request(&error));
+    }
+
+    #[rocket::async_test]
+    async fn a_failed_voter_search_logs_no_voter_data() {
+        use crate::util::log_capture::LogCapture;
+        use keycloak::{KeycloakAdmin, KeycloakAdminToken};
+
+        const SEARCH: &str = "SearchValue8d1c";
+        const EMAIL_NAME: &str = "email-value-2f7a";
+
+        let token: KeycloakAdminToken = serde_json::from_str(
+            r#"{"access_token":"opaque","expires_in":60,"scope":"openid","token_type":"Bearer"}"#,
+        )
+        .expect("token");
+        // Nothing listens on port 1, so the request itself fails.
+        let admin_client = KeycloakAdminClient {
+            client: KeycloakAdmin::new(
+                "http://127.0.0.1:1",
+                token,
+                reqwest::Client::new(),
+            ),
+        };
+        let (capture, _guard) = LogCapture::install();
+
+        let error = admin_client
+            .list_users(
+                "tenant",
+                "event",
+                "realm",
+                Some(SEARCH.to_string()),
+                Some(format!("{EMAIL_NAME}@example.test")),
+                Some(10),
+                Some(0),
+            )
+            .await
+            .expect_err("nothing listens on the port");
+
+        let logs = capture.contents();
+        assert!(logs.contains("list_users"), "{logs}");
+        let error = format!("{error:?}");
+        for value in [SEARCH, EMAIL_NAME] {
+            assert!(!logs.contains(value), "{value} in logs: {logs}");
+            assert!(!error.contains(value), "{value} in error: {error}");
+        }
+    }
+
+    #[rocket::async_test]
+    async fn keycloak_user_spans_record_no_voter_data() {
+        use crate::util::http_stub::HttpStub;
+        use crate::util::log_capture::LogCapture;
+        use keycloak::{KeycloakAdmin, KeycloakAdminToken};
+        use std::collections::HashMap;
+
+        const SEARCH: &str = "SearchValue3e9a";
+        const EMAIL: &str = "email-value-6b2d@example.test";
+        const FIRST_NAME: &str = "FirstNameValue1f8c";
+        const LAST_NAME: &str = "LastNameValue7a4e";
+        const USERNAME: &str = "UsernameValue5d0b";
+        const ATTRIBUTE_VALUE: &str = "AttributeValue9c3f";
+
+        let keycloak = HttpStub::start(|request_line| {
+            let body = if request_line.contains("/users/count") {
+                "0"
+            } else if request_line.starts_with("GET")
+                && request_line.contains("/users?")
+            {
+                "[]"
+            } else if request_line.starts_with("GET") {
+                "{}"
+            } else {
+                ""
+            };
+            (200, body.to_string())
+        })
+        .expect("keycloak stub");
+        let token: KeycloakAdminToken = serde_json::from_str(
+            r#"{"access_token":"opaque","expires_in":60,"scope":"openid","token_type":"Bearer"}"#,
+        )
+        .expect("token");
+        let admin_client = || KeycloakAdminClient {
+            client: KeycloakAdmin::new(
+                keycloak.url(),
+                token.clone(),
+                reqwest::Client::new(),
+            ),
+        };
+        let (capture, _guard) = LogCapture::install();
+
+        admin_client()
+            .list_users(
+                "tenant",
+                "event",
+                "realm",
+                Some(SEARCH.to_string()),
+                Some(EMAIL.to_string()),
+                Some(10),
+                Some(0),
+            )
+            .await
+            .expect("list users");
+        admin_client()
+            .edit_user(
+                "realm",
+                "user-id",
+                Some(true),
+                Some(HashMap::from([(
+                    "national-id".to_string(),
+                    vec![ATTRIBUTE_VALUE.to_string()],
+                )])),
+                Some(EMAIL.to_string()),
+                Some(FIRST_NAME.to_string()),
+                Some(LAST_NAME.to_string()),
+                Some(USERNAME.to_string()),
+                None,
+                None,
+            )
+            .await
+            .expect("edit user");
+
+        let logs = capture.contents();
+        assert!(logs.contains("list_users"), "{logs}");
+        assert!(logs.contains("edit_user_with_credentials"), "{logs}");
+        for value in [
+            SEARCH,
+            EMAIL,
+            FIRST_NAME,
+            LAST_NAME,
+            USERNAME,
+            ATTRIBUTE_VALUE,
+        ] {
+            assert!(!logs.contains(value), "{value} in logs: {logs}");
+        }
     }
 }

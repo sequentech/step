@@ -482,7 +482,8 @@ mod tests {
     use crate::pipes::generate_reports::{ReportDataComputed, TemplateData};
     use crate::pipes::mark_winners::OUTPUT_WINNERS;
     use crate::pipes::pipe_inputs::{
-        MALFORMED_PLAINTEXT_LINE, PREFIX_AREA, PREFIX_CONTEST, PREFIX_ELECTION,
+        AreaConfig, ElectionConfig, MALFORMED_PLAINTEXT_LINE, PREFIX_AREA, PREFIX_CONTEST,
+        PREFIX_ELECTION,
     };
     use crate::pipes::pipe_name::PipeNameOutputDir;
     use anyhow::{Error, Result};
@@ -493,6 +494,7 @@ mod tests {
     use sequent_core::serialization::deserialize_with_path::deserialize_str;
     use sequent_core::types::ceremonies::CountingAlgType;
     use sequent_core::types::participation::{ParticipationChannel, VotesByChannel};
+    use sequent_core::types::tally_sheets::VotingChannel;
     use sequent_core::util::init_log;
     use std::fs;
     use std::io::Read;
@@ -1659,6 +1661,320 @@ mod tests {
         assert_eq!(contest_result.total_blank_votes, 5);
         assert_eq!(contest_result.total_valid_votes, 10);
         assert_eq!(contest_result.total_invalid_votes, 0);
+
+        Ok(())
+    }
+
+    /// An election with one plurality contest and `area_num` leaf areas,
+    /// each with 10 electronic ballots: 5 for the first candidate and 5 blank.
+    fn tally_sheet_election(
+        fixture: &TestFixture,
+        area_num: usize,
+    ) -> Result<(ElectionConfig, Contest, Vec<AreaConfig>)> {
+        disable_ballot_images_pdfs(fixture)?;
+        let election_event_id = Uuid::new_v4();
+        let area_ids: Vec<Uuid> = (0..area_num).map(|_| Uuid::new_v4()).collect();
+        let mut election = fixture.create_election_config(&election_event_id, area_ids)?;
+        election.ballot_styles.clear();
+        let contest =
+            fixture.create_contest_config(&election.tenant_id, &election_event_id, &election.id)?;
+        let mut areas = vec![];
+        for area in election.areas.clone() {
+            let area_config = fixture.create_area_config(
+                &election.tenant_id,
+                &election_event_id,
+                &election.id,
+                &Uuid::from_str(&contest.id).unwrap(),
+                100,
+                0,
+                None,
+                Some(area.id),
+            )?;
+            election.ballot_styles.push(generate_ballot_style(
+                &election.tenant_id,
+                &election.election_event_id,
+                &election.id,
+                &area_config.id,
+                vec![contest.clone()],
+            ));
+            let ballot_file = fixture
+                .input_dir_ballots
+                .join(format!("{PREFIX_ELECTION}{}", &election.id))
+                .join(format!("{PREFIX_CONTEST}{}", &contest.id))
+                .join(format!("{PREFIX_AREA}{}", area_config.id))
+                .join("ballots.csv");
+            let mut file = fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(ballot_file)?;
+            for i in 0..10 {
+                let mut plaintext = get_blank_decoded_contest_plurality(&contest);
+                if i < 5 {
+                    plaintext.choices[0].selected = 0;
+                }
+                writeln!(
+                    file,
+                    "{}",
+                    contest.encode_plaintext_contest_bigint(&plaintext).unwrap()
+                )?;
+            }
+            areas.push(area_config);
+        }
+        Ok((election, contest, areas))
+    }
+
+    /// Writes an approved tally sheet for `area` with the given candidate
+    /// votes, blank votes and explicit invalid votes.
+    #[allow(clippy::too_many_arguments)]
+    fn write_tally_sheet(
+        fixture: &TestFixture,
+        election: &ElectionConfig,
+        contest: &Contest,
+        area: &AreaConfig,
+        channel: VotingChannel,
+        candidate_votes: &[u64],
+        blank: u64,
+        invalid: u64,
+    ) -> Result<()> {
+        use crate::pipes::do_tally::INPUT_TALLY_SHEET_FILE;
+        use sequent_core::types::hasura::core::TallySheet;
+        use sequent_core::types::tally_sheets::{
+            AreaContestResults, CandidateResults, InvalidVotes, TallySheetStatus,
+        };
+
+        let valid = candidate_votes.iter().sum::<u64>() + blank;
+        let tally_sheet = TallySheet {
+            id: Uuid::new_v4().to_string(),
+            tenant_id: election.tenant_id.to_string(),
+            election_event_id: election.election_event_id.to_string(),
+            election_id: election.id.to_string(),
+            contest_id: contest.id.clone(),
+            area_id: area.id.to_string(),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            reviewed_at: None,
+            reviewed_by_user_id: None,
+            content: Some(AreaContestResults {
+                area_id: area.id.to_string(),
+                contest_id: contest.id.clone(),
+                total_votes: Some(valid + invalid),
+                total_valid_votes: Some(valid),
+                invalid_votes: Some(InvalidVotes {
+                    total_invalid: Some(invalid),
+                    implicit_invalid: Some(0),
+                    explicit_invalid: Some(invalid),
+                }),
+                total_blank_votes: Some(blank),
+                blank_ballots: None,
+                census: Some(valid + invalid),
+                candidate_results: contest
+                    .candidates
+                    .iter()
+                    .zip(candidate_votes)
+                    .map(|(candidate, votes)| {
+                        (
+                            candidate.id.clone(),
+                            CandidateResults {
+                                candidate_id: candidate.id.clone(),
+                                total_votes: Some(*votes),
+                            },
+                        )
+                    })
+                    .collect(),
+                annotations: None,
+            }),
+            channel: Some(channel.to_string()),
+            deleted_at: None,
+            created_by_user_id: "user".to_string(),
+            status: TallySheetStatus::APPROVED,
+            version: 1,
+            import_id: None,
+        };
+        let tally_sheet_dir = fixture
+            .root_dir
+            .join("tests")
+            .join("input-dir")
+            .join("default")
+            .join("tally_sheets")
+            .join(format!("{PREFIX_ELECTION}{}", &election.id))
+            .join(format!("{PREFIX_CONTEST}{}", &contest.id))
+            .join(format!("{PREFIX_AREA}{}", area.id))
+            .join(format!("tally_sheet__{}", tally_sheet.id));
+        fs::create_dir_all(&tally_sheet_dir)?;
+        fs::write(
+            tally_sheet_dir.join(INPUT_TALLY_SHEET_FILE),
+            serde_json::to_string(&tally_sheet)?,
+        )?;
+        Ok(())
+    }
+
+    fn tally_sheet_cli(fixture: &TestFixture) -> CliRun {
+        CliRun {
+            stage: "main".to_string(),
+            pipe_id: "decode-ballots".to_string(),
+            config: fixture.config_path.clone(),
+            input_dir: fixture.root_dir.join("tests").join("input-dir"),
+            output_dir: fixture.root_dir.join("tests").join("output-dir"),
+        }
+    }
+
+    fn do_tally_result_file(
+        cli: &CliRun,
+        election: &ElectionConfig,
+        contest: &Contest,
+        area: Option<&AreaConfig>,
+    ) -> std::path::PathBuf {
+        let mut path = cli
+            .output_dir
+            .join(PipeNameOutputDir::DoTally.as_ref())
+            .join(format!("{PREFIX_ELECTION}{}", &election.id))
+            .join(format!("{PREFIX_CONTEST}{}", &contest.id));
+        if let Some(area) = area {
+            path = path.join(format!("{PREFIX_AREA}{}", area.id));
+        }
+        path.join(OUTPUT_CONTEST_RESULT_FILE)
+    }
+
+    #[test]
+    fn test_tally_sheet_is_added_to_the_electronic_results_across_the_full_pipeline() -> Result<()>
+    {
+        let fixture = TestFixture::new()?;
+        let (election, contest, areas) = tally_sheet_election(&fixture, 1)?;
+        let area = &areas[0];
+        // Paper: 3 + 2 candidate votes, 1 blank and 1 explicit invalid vote.
+        write_tally_sheet(
+            &fixture,
+            &election,
+            &contest,
+            area,
+            VotingChannel::PAPER,
+            &[3, 2],
+            1,
+            1,
+        )?;
+
+        let cli = tally_sheet_cli(&fixture);
+        let config = cli.validate()?;
+        let mut state = State::new(&cli, &config)?;
+        state.exec_next()?; // DecodeBallots
+        state.exec_next()?; // BallotImages
+        state.exec_next()?; // DoTally
+        state.exec_next()?; // MarkWinners
+        state.exec_next()?; // GenerateReports
+        state.exec_next()?; // GenerateDatabase
+
+        let path = cli
+            .output_dir
+            .join("velvet-generate-reports")
+            .join(format!("{PREFIX_ELECTION}{}", &election.id))
+            .join(format!("{PREFIX_CONTEST}{}", &contest.id))
+            .join(format!("{PREFIX_AREA}{}", &area.id))
+            .join("report.json");
+        let reports: TemplateData = serde_json::from_reader(fs::File::open(&path)?)?;
+        let report = &reports.reports[0];
+        let contest_result = report.contest_result.clone().unwrap_or_default();
+        let count_of = |candidate_id: &str| {
+            report
+                .candidate_result
+                .iter()
+                .find(|candidate_result| candidate_result.candidate.id == candidate_id)
+                .map(|candidate_result| candidate_result.total_count)
+        };
+
+        // Electronic: 5 + 0 candidate votes and 5 blank.
+        assert_eq!(contest_result.total_votes, 17);
+        assert_eq!(contest_result.total_valid_votes, 16);
+        assert_eq!(contest_result.total_blank_votes, 6);
+        assert_eq!(contest_result.total_invalid_votes, 1);
+        assert_eq!(count_of(&contest.candidates[0].id), Some(8));
+        assert_eq!(count_of(&contest.candidates[1].id), Some(2));
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_tally_sheets_overflowing_an_area_stop_the_tally() -> Result<()> {
+        let fixture = TestFixture::new()?;
+        let (election, contest, areas) = tally_sheet_election(&fixture, 1)?;
+        let area = &areas[0];
+        // Each sheet fits a counter; together they do not.
+        let half = 1u64 << 63;
+        write_tally_sheet(
+            &fixture,
+            &election,
+            &contest,
+            area,
+            VotingChannel::PAPER,
+            &[half, 0],
+            0,
+            0,
+        )?;
+        write_tally_sheet(
+            &fixture,
+            &election,
+            &contest,
+            area,
+            VotingChannel::POSTAL,
+            &[half, 0],
+            0,
+            0,
+        )?;
+
+        let cli = tally_sheet_cli(&fixture);
+        let config = cli.validate()?;
+        let mut state = State::new(&cli, &config)?;
+        state.exec_next()?; // DecodeBallots
+        state.exec_next()?; // BallotImages
+        let error = state
+            .exec_next()
+            .expect_err("DoTally should refuse the counts");
+
+        assert!(format!("{error:?}").contains("overflow"), "{error:?}");
+        assert!(!do_tally_result_file(&cli, &election, &contest, Some(area)).exists());
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_tally_sheets_overflowing_a_contest_across_areas_stop_the_tally() -> Result<()> {
+        let fixture = TestFixture::new()?;
+        let (election, contest, areas) = tally_sheet_election(&fixture, 2)?;
+        // Each area fits a counter; the contest total does not.
+        let half = 1u64 << 63;
+        write_tally_sheet(
+            &fixture,
+            &election,
+            &contest,
+            &areas[0],
+            VotingChannel::PAPER,
+            &[half, 0],
+            0,
+            0,
+        )?;
+        write_tally_sheet(
+            &fixture,
+            &election,
+            &contest,
+            &areas[1],
+            VotingChannel::POSTAL,
+            &[half, 0],
+            0,
+            0,
+        )?;
+
+        let cli = tally_sheet_cli(&fixture);
+        let config = cli.validate()?;
+        let mut state = State::new(&cli, &config)?;
+        state.exec_next()?; // DecodeBallots
+        state.exec_next()?; // BallotImages
+        let error = state
+            .exec_next()
+            .expect_err("DoTally should refuse the counts");
+
+        assert!(format!("{error:?}").contains("overflow"), "{error:?}");
+        assert!(!do_tally_result_file(&cli, &election, &contest, None).exists());
 
         Ok(())
     }
