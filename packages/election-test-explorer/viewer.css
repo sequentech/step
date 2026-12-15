@@ -65,7 +65,7 @@ nav { max-height: calc(100vh - 230px); min-height: 200px; overflow: auto; paddin
 .tags { display: flex; flex-wrap: wrap; gap: 5px; margin: 10px 0 }
 .tag { font-size: .76rem; padding: 2px 8px; border-radius: 50px; background: #f0f4f8; border-color: transparent; color: var(--subtle) }
 pre.message { white-space: pre-wrap; overflow-wrap: anywhere; font: .84rem/1.45 ui-monospace, monospace; margin: 6px 0 4px; padding: 10px 12px; background: #fff4f4; border-left: 3px solid #af2937; border-radius: 6px; max-height: 360px; overflow: auto }
-li.step:not(.failed) > pre.message { background: #f6f9fc; border-left-color: #b8c4d0 }
+li.step:not(.failed) > pre.message, #scenario > pre.message:not(.failure) { background: #f6f9fc; border-left-color: #b8c4d0 }
 ol { list-style: none; padding: 0 }
 .story > li { border-top: 1px solid var(--line); padding: 10px 0 }
 li.step ol { margin-left: 18px; border-left: 2px solid var(--line); padding-left: 10px }
