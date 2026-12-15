@@ -200,6 +200,24 @@ pub(super) fn verify_opening(
     alice: &str,
     under_vote: bool,
 ) -> Result<()> {
+    verify_marks(
+        verdict,
+        contest_id,
+        json!([alice]),
+        json!({alice:0}),
+        json!([]),
+        under_vote,
+    )
+}
+
+pub(super) fn verify_marks(
+    verdict: &Value,
+    contest_id: &str,
+    selected: Value,
+    ranks: Value,
+    errors: Value,
+    under_vote: bool,
+) -> Result<()> {
     for check in [
         "ciphertext_verified",
         "ballot_id_matches_file",
@@ -212,9 +230,9 @@ pub(super) fn verify_opening(
     let contest = one(&verdict["contests"])?;
     ensure!(
         contest["contest_id"] == contest_id
-            && contest["selected_candidate_ids"] == json!([alice])
-            && contest["ranks"] == json!({alice: 0})
-            && contest["invalid_errors"] == json!([])
+            && contest["selected_candidate_ids"] == selected
+            && contest["ranks"] == ranks
+            && contest["invalid_errors"] == errors
             && array(&contest["invalid_alerts"])?.contains(&json!("errors.implicit.underVote"))
                 == under_vote
             && [

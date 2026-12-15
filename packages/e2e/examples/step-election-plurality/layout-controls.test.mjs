@@ -25,7 +25,7 @@ test("private Chromium DOM probes distinguish P3/P4 states and reject swapped co
         await checkStartControls(page, branch)
         await assert.rejects(checkStartControls(page, branch === "P4a" ? "P4b" : "P4a"))
     }
-    assert(!isLayoutCase("P18a"))
+    assert(!isLayoutCase("P18c"))
 })
 
 test("private Chromium DOM probes follow Back to the exact destination, then restart", async t => {
@@ -208,6 +208,12 @@ test("private DOM distinguishes radio from cumulative marking and ends with Bob 
             })
         }
     },radio))
+    for (const id of ["P18a","P18b"]) {
+        assert(isLayoutCase(id))
+        await show(false)
+        await checkMarkingPolicy(page,id)
+        assert.deepEqual((await page.locator(".candidate-item:has(input:checked) .candidate-title").allInnerTexts()).sort(),["Alice","Bob"])
+    }
     for (const [radio,id] of [[true,"P19a"],[false,"P19b"]]) {
         await show(radio)
         await checkMarkingPolicy(page,id)

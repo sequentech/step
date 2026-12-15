@@ -23,7 +23,7 @@ const CASES: [Case; 9] = [
     Case {id:"branding-event-css", title:"The event's style sheet changes how the voting portal shows candidate names", fields:r#"{"css":".candidate-title { letter-spacing: 7px; }"}"#},
     Case {id:"branding-default-css", title:"Without a style sheet the voting portal shows candidate names with the portal's default spacing", fields:r#"{"css":""}"#},
 ];
-const LAYOUT_CASES: [Case; 46] = [
+const LAYOUT_CASES: [Case; 48] = [
     Case { id: "P11a", title: "P11a A custom election order lists City council before School board", fields: r#"{}"# },
     Case { id: "P11b", title: "P11b Swapping the custom order lists School board before City council", fields: r#"{}"# },
 
@@ -157,6 +157,8 @@ const LAYOUT_CASES: [Case; 46] = [
     Case { id: "P16b", title: "P16b Shuffled lists keep their set but not their order across visits", fields: r#"{"shuffle_categories":true}"# },
     Case { id: "P17a", title: "P17a An election defaulting to French describes itself in French to an English reader", fields: r#"{}"# },
     Case { id: "P17b", title: "P17b An election defaulting to English falls back to its plain description", fields: r#"{}"# },
+    Case { id: "P18a", title: "P18a One selection per type: two north candidates decode with the per-type error", fields: r#"{"under_vote_policy":"allowed","max_selections_per_type":1}"# },
+    Case { id: "P18b", title: "P18b No per-type limit: the same two north candidates decode without an error", fields: r#"{"under_vote_policy":"allowed"}"# },
     Case { id: "P19a", title: "P19a Radio selection: marking Bob after Alice replaces her", fields: r#"{"over_vote_policy":"allowed-with-msg","candidates_selection_policy":"radio"}"# },
     Case { id: "P19b", title: "P19b Cumulative selection: marking Bob after Alice keeps both", fields: r#"{"over_vote_policy":"allowed-with-msg","candidates_selection_policy":"cumulative"}"# },
     Case { id: "P21a", title: "P21a A list named for shuffling shows its candidates in changing orders", fields: r#"{"candidates_order":"custom","shuffle_categories":false,"shuffle_category_list":["north"]}"# },
@@ -201,7 +203,7 @@ const STEPS: [&str; 3] = [
 ];
 
 fn is_contest_control(id: &str) -> bool {
-    ["P6", "P7", "P10", "P13", "P14", "P16", "P19", "P21"]
+    ["P6", "P7", "P10", "P13", "P14", "P16", "P18", "P19", "P21"]
         .iter()
         .any(|prefix| id.starts_with(*prefix))
 }
@@ -400,7 +402,27 @@ fn configure_layout(doc: &mut Value, id: &str) -> Result<()> {
         doc["elections"][0]["presentation"]["language_conf"]["default_language_code"] =
             if id == "S2" { "fr" } else { "en" }.into();
     }
+    if matches!(id, "P18a" | "P18b") {
+        let contest = &mut doc["contests"][0];
+        contest["max_votes"] = 2.into();
+        if id == "P18b" {
+            contest["presentation"]
+                .as_object_mut()
+                .context("Expected contest presentation")?
+                .remove("max_selections_per_type");
+        }
+        for (idx, kind) in ["north", "north", "south"].iter().enumerate() {
+            let candidate = &mut doc["candidates"][idx];
+            candidate["type"] = json!(kind);
+            candidate["presentation"]
+                .as_object_mut()
+                .context("Expected candidate presentation")?
+                .remove("subtype");
+        }
+    }
     let named_election = match id {
+        "P18a" => Some("One per type"),
+        "P18b" => Some("No per-type limit"),
         "P20a" => Some("Custom contest order"),
         "P20b" => Some("Alphabetical contest order"),
         "P20c" => Some("Random contest order"),
@@ -611,6 +633,28 @@ fn run_case(out: &Path, case: Case, pack: Pack) -> Result<()> {
                 &verdict,
                 [(&driver.contest, candidate), (text(&board["id"])?, dan)],
             )?;
+        } else if matches!(case.id, "P18a" | "P18b") {
+            let bob = driver
+                .names
+                .iter()
+                .find(|(_, name)| name.as_str() == "Bob")
+                .context("Missing Bob")?
+                .0;
+            let mut ids = [candidate, bob];
+            ids.sort();
+            let errors = if case.id == "P18a" {
+                json!(["errors.implicit.maxSelectionsPerType"])
+            } else {
+                json!([])
+            };
+            pc08::verify_marks(
+                &verdict,
+                &driver.contest,
+                json!(ids),
+                json!({candidate:0,bob:0}),
+                errors,
+                false,
+            )?;
         } else {
             pc08::verify_opening(&verdict, &driver.contest, candidate, false)?;
         }
@@ -658,12 +702,30 @@ pub(super) fn run(out: &Path, selected: Option<&str>, pack: Pack) -> Result<()> 
 mod tests {
     use super::*;
     #[test]
-    fn layout_controls_map_only_the_exact_forty_six_original_cases() {
+    fn layout_controls_map_only_the_exact_forty_eight_original_cases() {
         let source =
             include_str!("../../../../scripts/e2e/robot/battery/portal/ballot-layout.robot");
         for case in LAYOUT_CASES {
             assert!(source.lines().any(|line| line == case.title));
             let document = document("000000000000", case, Pack::Layout).unwrap();
+            if case.id.starts_with("P18") {
+                assert_eq!(document["contests"][0]["max_votes"], 2);
+                assert_eq!(
+                    document["contests"][0]["presentation"]
+                        .get("max_selections_per_type")
+                        .is_some(),
+                    case.id == "P18a"
+                );
+                assert_eq!(
+                    document["candidates"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|c| c["type"].as_str().unwrap())
+                        .collect::<Vec<_>>(),
+                    ["north", "north", "south"]
+                );
+            }
             let fields: serde_json::Map<String, Value> = serde_json::from_str(case.fields).unwrap();
             for (key, expected) in fields {
                 let scoped = if is_contest_control(case.id) {
@@ -811,6 +873,33 @@ mod tests {
             json!([slate["candidates"][1]["id"]])
         );
         assert_eq!(expected_candidate("S2"), "Bob");
+    }
+
+    #[test]
+    fn per_type_openings_require_the_exact_pair_and_error() {
+        let error = json!(["errors.implicit.maxSelectionsPerType"]);
+        let mut verdict = json!({"ciphertext_verified":true, "ballot_id_matches_file":true,
+            "ballot_id_matches_expected":true, "ballot_style_matches":true, "decode_error":null,
+            "contests":[{"contest_id":"council","selected_candidate_ids":["a","b"],"ranks":{"a":0,"b":0},
+                "invalid_errors":error,"invalid_alerts":[],"is_blank_ballot":false,
+                "is_explicit_invalid":false,"is_decline_to_vote":false}]});
+        let verify = |v: &Value, errors| {
+            pc08::verify_marks(
+                v,
+                "council",
+                json!(["a", "b"]),
+                json!({"a":0,"b":0}),
+                errors,
+                false,
+            )
+        };
+        assert!(verify(&verdict, error.clone()).is_ok());
+        assert!(verify(&verdict, json!([])).is_err());
+        verdict["contests"][0]["invalid_errors"] = json!([]);
+        assert!(verify(&verdict, json!([])).is_ok());
+        assert!(verify(&verdict, error).is_err());
+        verdict["contests"][0]["selected_candidate_ids"] = json!(["a", "c"]);
+        assert!(verify(&verdict, json!([])).is_err());
     }
 
     #[test]

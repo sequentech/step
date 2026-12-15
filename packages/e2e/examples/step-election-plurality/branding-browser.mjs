@@ -158,7 +158,8 @@ async function journey(scratch) {
         }
 
         stage = "Verify the ballot selection and download the challenge privately"
-        const marksAlreadySet = name === "P19a" || name === "P19b"
+        const pair = name === "P18a" || name === "P18b"
+        const marksAlreadySet = pair || name === "P19a" || name === "P19b"
         if (isTwoContestCase(name)) {
             await selectAcrossContestPages(page, name)
         } else {
@@ -170,7 +171,7 @@ async function journey(scratch) {
         const audit = loc(".review-actions .actions-container .audit-button")
         await loc(review + " .hash-text").waitFor()
         if (isTwoContestCase(name)) await checkTwoContestReview(page, name)
-        else assert.deepEqual((await loc(review + " .contest .candidate-item .candidate-title").allInnerTexts()).map(s => s.trim()), [(marksAlreadySet || name === "S2") ? "Bob" : "Alice"])
+        else assert.deepEqual((await loc(review + " .contest .candidate-item .candidate-title").allInnerTexts()).map(s => s.trim()).sort(), pair ? ["Alice", "Bob"] : [(marksAlreadySet || name === "S2") ? "Bob" : "Alice"])
         const ids = (await loc(review + " .hash-text").innerText()).toLowerCase().match(/\b[0-9a-f]{16,}\b/g)
         assert.equal(ids?.length, 1)
         if (await audit.count()) {
