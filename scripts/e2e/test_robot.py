@@ -22,7 +22,7 @@ from scripts.e2e.journeys import fixtures
 
 class CouncilFixtureTests(unittest.TestCase):
     def test_candidate_area_and_contest_links(self):
-        doc = fixtures.election_event("http://localhost:3000", "sample")
+        doc = fixtures.council_event("http://localhost:3000", "sample")
         (election,) = doc["elections"]
         (contest,) = doc["contests"]
         (area,) = doc["areas"]
@@ -230,9 +230,10 @@ class ImagePlanTests(unittest.TestCase):
     def test_each_shard_plan_from_the_resolved_configuration(self):
         import re
 
-        workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
-        shards = re.findall(r"- shard: (\S+)\n\s+lanes: (\S+)", workflow)
-        self.assertEqual(len(shards), 7)
+        from scripts.e2e import selection
+
+        shards = [(row["shard"], row["lanes"]) for row in selection.plan_shards()]
+        self.assertEqual(len(shards), 8)
         overlay = ".devcontainer/docker-compose-robot-portal.yml"
         base, full = compose_services(), compose_services(overlay)
         listed = run_sh_array("services") + ["driver"]
@@ -611,8 +612,9 @@ class BackgroundSeedTests(unittest.TestCase):
         core = (battery / "ballot/ballot-backgrounds.robot").read_text()
         self.assertIn("lane-core    family:ballot-background", core)
         self.assertIn("${BACKGROUND_SEED}", core)
-        workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
-        self.assertIn("- shard: stack-tally\n            lanes: stack\n            paths: tally", workflow)
+        from scripts.e2e import selection
+
+        self.assertIn({"shard": "stack-tally", "lanes": "stack", "paths": ["tally"]}, selection.plan_shards())
 
     def test_pull_requests_use_a_fixed_seed_and_other_runs_record_theirs(self):
         workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
@@ -734,14 +736,18 @@ class FailureSummaryTests(unittest.TestCase):
 
 
 class WorkflowShardTests(unittest.TestCase):
-    def test_the_coverage_job_expects_exactly_the_matrix_shards_and_lanes(self):
-        import re
-
+    def test_the_matrix_and_the_aggregate_derive_from_the_plan(self):
         workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
-        matrix = re.findall(r"- shard: (\S+)\n\s+lanes: (\S+)", workflow)
-        listed = re.search(r"ROBOT_SHARDS: >-\n((?:\s+.+\n)+?)\s+steps:", workflow).group(1).split()
-        self.assertEqual(len(matrix), 7)
-        self.assertEqual(sorted(f"{name}={lanes}" for name, lanes in matrix), sorted(listed))
+        self.assertIn("include: ${{ fromJSON(needs.plan.outputs.matrix) }}", workflow)
+        self.assertIn("ROBOT_SHARDS: ${{ needs.plan.outputs.shards }}", workflow)
+        self.assertIn("--plan scripts/e2e/battery-shards.json", workflow)
+        self.assertNotIn("- shard:", workflow)
+        plan = workflow[workflow.index("\n  plan:\n"):workflow.index("\n  checks:\n")]
+        self.assertIn('--browser-set "$BROWSER_SET"', plan)
+        self.assertIn("robotframework-", plan)
+        for job in ("battery", "coverage"):
+            header = workflow[workflow.index(f"\n  {job}:\n"):]
+            self.assertIn("needs: [plan, ", header[:header.index("\n    steps:")])
 
     def test_the_preflight_collects_every_battery_test_module(self):
         from scripts.e2e import preflight
@@ -760,12 +766,13 @@ class WorkflowShardTests(unittest.TestCase):
         self.assertTrue(any("does not run python3 -m scripts.e2e.preflight" in p for p in problems))
 
     def test_only_the_hosted_plurality_shard_raises_the_electorate(self):
-        import re
+        from scripts.e2e import selection
 
+        shards = selection.plan_shards()
+        (plurality,) = [shard for shard in shards if "plurality" in shard["lanes"].split(",")]
+        self.assertEqual((plurality["lanes"], plurality["paths"], plurality["electorate"]), ("plurality", [], 1000))
+        self.assertEqual([shard for shard in shards if "electorate" in shard], [plurality])
         workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
-        electorates = re.findall(r"- shard: (\S+)\n(?:\s+(?:lanes|paths): .*\n)+(?:\s+#.*\n)?\s+electorate: '(\d+)'",
-                                 workflow)  # fmt: skip
-        self.assertEqual(electorates, [("core-plurality", "1000")])
         self.assertIn("STEP_ROBOT_ELECTORATE: ${{ matrix.electorate }}", workflow)
         run_sh = (fixtures.ROOT / "scripts/e2e/run.sh").read_text()
         self.assertIn('--variable "ELECTORATE:${STEP_ROBOT_ELECTORATE:-5}"', run_sh)
@@ -782,8 +789,10 @@ class WorkflowShardTests(unittest.TestCase):
         import fnmatch
         import re
 
+        from scripts.e2e import selection
+
         workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
-        shards = re.findall(r"- shard: (\S+)\n", workflow)
+        shards = [row["shard"] for row in selection.plan_shards()]
         coverage = workflow[workflow.index("\n  coverage:\n"):]
         battery = workflow[workflow.index("\n  battery:\n"):workflow.index("\n  coverage:\n")]
         uploaded = re.findall(r"name: (robot-election-10-1-[\w${}. -]+)", workflow)
@@ -791,7 +800,7 @@ class WorkflowShardTests(unittest.TestCase):
         reports = sorted({name.replace("${{ matrix.shard }}", shard) for name in uploaded if "matrix.shard" in name
                           for shard in shards})  # fmt: skip
         builds = [name for name in uploaded if "matrix.shard" not in name and not name.endswith("-coverage")]
-        self.assertEqual(len(reports), 7)
+        self.assertEqual(len(reports), len(shards))
         self.assertEqual(sorted(set(builds)), ["robot-election-10-1-binaries", "robot-election-10-1-overlay-images",
                                                "robot-election-10-1-stack-images"])  # fmt: skip
         (pattern,) = re.findall(r"pattern: (\S+)", coverage)
@@ -799,8 +808,7 @@ class WorkflowShardTests(unittest.TestCase):
         self.assertFalse(any(fnmatch.fnmatch(name, pattern) for name in builds))
         prefix = re.search(r"--shard-prefix (\S+)", coverage).group(1)
         self.assertEqual(sorted(prefix + shard for shard in shards), sorted(reports))
-        listed = re.search(r"ROBOT_SHARDS: >-\n((?:\s+.+\n)+?)\s+steps:", coverage).group(1).split()
-        self.assertEqual(sorted(item.split("=")[0] for item in listed), sorted(shards))
+        self.assertIn("ROBOT_SHARDS: ${{ needs.plan.outputs.shards }}", coverage)
         downloads = re.findall(r"download-artifact@\S+.*\n\s+with:\n\s+name: (\S+)", battery)
         self.assertEqual(downloads, ["robot-election-10-1-binaries", "robot-election-10-1-stack-images",
                                      "robot-election-10-1-overlay-images"])  # fmt: skip
@@ -1410,10 +1418,13 @@ class ShardPartitionTests(unittest.TestCase):
                 (base / "portal" / f"{name}.robot").write_text(
                     f"*** Test Cases ***\n{name} case\n    [Tags]    lane-{lane}\n    No Operation\n"
                 )
+            plan = Path(directory) / "battery-shards.json"
+            plan.write_text(json.dumps({"shards": [{"shard": shard, "lanes": lanes, "paths": [] if paths == "''" else [paths]}
+                                        for shard, lanes, paths in matrix]}))  # fmt: skip
             workflow = Path(directory) / "robot-election.yml"
-            workflow.write_text("".join(f"          - shard: {shard}\n            lanes: {lanes}\n"
-                                        f"            paths: {paths}\n" for shard, lanes, paths in matrix))  # fmt: skip
-            return check_harness.shard_problems(workflow, base)
+            workflow.write_text(f"run: selection.py --plan {plan.name}\n"
+                                + "".join(f"{line}\n" for line in check_harness.DERIVED.values()))  # fmt: skip
+            return check_harness.shard_problems(plan, workflow, base, plurality=Path(directory) / "none.robot")
 
     def test_every_case_lands_in_exactly_one_shard_of_its_lane(self):
         split = [("core", "core", "''"), ("layout", "browser", "portal/layout.robot"),
@@ -2142,6 +2153,18 @@ class StepRobotLaneTests(unittest.TestCase):
         self.assertNotIn("native", script)
         self.assertNotIn("RUST_PARITY", script)
 
+    def test_every_lane_leaves_out_the_other_products_cases_and_the_driver_gets_the_product(self):
+        self.assertEqual((fixtures.ROOT / "scripts/e2e/product").read_text().strip(), "release-10.1")
+        result = self.run_sh("--dry-run-only", STEP_E2E_PRODUCT="nope")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("must name ovcs or release-10.1", result.stderr)
+        script = (fixtures.ROOT / "scripts/e2e/run.sh").read_text()
+        self.assertIn('filters+=(--exclude "$exclusion")', script)
+        self.assertIn("export STEP_E2E_PRODUCT=$product", script)
+        self.assertLess(script.index('filters+=(--exclude "$exclusion")'), script.index("lane_filters() {"))
+        robot_in = script[script.index("robot_in() {"):script.index("\nreport() {")]
+        self.assertIn('--env "STEP_E2E_PRODUCT=$product" "${runner[@]}"', robot_in)
+
     def test_a_dry_run_without_step_robot_fails_before_installing_anything(self):
         result = self.run_sh("--dry-run-only", STEP_E2E_STEP_ROBOT="/nonexistent/step-robot")
         self.assertEqual(result.returncode, 1)
@@ -2162,8 +2185,8 @@ class StepRobotLaneTests(unittest.TestCase):
         self.assertIn("--listener scripts.e2e.journeys.lane_guard.LaneGuard", robot_in)
         # Every step-robot lane is checked before it runs, and a missing step-robot stops the run.
         self.assertIn("--dryrun --require-ported", script)
-        self.assertIn("step_robot_dry_run compose run --rm --no-deps -T --entrypoint /opt/step-e2e/bin/step-robot "
-                      "driver", script)  # fmt: skip
+        self.assertIn('step_robot_dry_run compose run --rm --no-deps -T --env "STEP_E2E_PRODUCT=$product" \\\n'
+                      "    --entrypoint /opt/step-e2e/bin/step-robot driver", script)  # fmt: skip
         self.assertLess(script.index('[[ ! -x "$STEP_E2E_BIN_DIR/step-robot" ]]'), script.index("$build_only && exit 0"))
 
     def test_the_build_makes_step_robot_with_the_battery_tools(self):
@@ -2179,7 +2202,8 @@ class StepRobotLaneTests(unittest.TestCase):
         checks = workflow[workflow.index("\n  checks:\n"):workflow.index("\n  build:\n")]
         self.assertIn("cargo test --locked -p step-robot\n", checks)
         self.assertIn("cargo test --locked -p e2e --example step-record-pc08\n", checks)
-        self.assertIn('--include "lane-$lane" scripts/e2e/robot/battery', checks)
+        self.assertIn('--include "lane-$lane" --exclude "$exclusion" scripts/e2e/robot/battery', checks)
+        self.assertIn("exclusion=$(python3 scripts/e2e/robot/battery/common/product.py --exclude)", checks)
         self.assertIn("--require-ported", checks)
         battery = workflow[workflow.index("\n  battery:\n"):workflow.index("\n  coverage:\n")]
         self.assertIn("-o -name explorer.json", battery)

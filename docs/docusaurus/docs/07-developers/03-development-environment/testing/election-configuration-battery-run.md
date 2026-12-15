@@ -150,7 +150,7 @@ name does not pass with nothing run. A lane that selects nothing is fine while a
 case, and unfiltered runs are unchanged.
 
 The original plurality smoke test, with a census of 1,000 eligible voters of whom the same five
-cast (`STEP_ROBOT_ELECTORATE`, 5 by default; the `core-plurality` shard sets 1000):
+cast (`STEP_ROBOT_ELECTORATE`, 5 by default; the `plurality` shard sets 1000):
 
 ```bash
 STEP_ROBOT_ELECTORATE=1000 scripts/e2e/run.sh --suite robot --lanes plurality \
@@ -218,9 +218,10 @@ The work is too long for one hosted job, so the workflow splits it:
 
 | Job | What it does |
 | --- | --- |
+| `plan` | Selects the shards from the committed plan `scripts/e2e/battery-shards.json` with `scripts/e2e/selection.py --plan`: the battery matrix and the coverage job's expected shards derive from it, and a shard that would select no case of this product is left out |
 | `checks` | The Explorer and step-robot tests, a step-robot dry run of the core, stack and plurality lanes that requires every keyword to be ported, every harness unit-test module, the plan tests, a Robot dry run and `check_harness.py` |
 | `build` | Builds the service images, the release binaries, step-robot and the examples once, uploads them for the shards and saves the cargo cache |
-| `battery` | Seven shards on separate runners, each with its own stack from the build job's images and binaries: `core-plurality`, `stack-event`, `stack-election-access-ballot`, `stack-tally`, `browser-admin-event`, `browser-portal-layout` and `browser-portal-voter` |
+| `battery` | Eight shards on separate runners, each with its own stack from the build job's images and binaries: `core`, `plurality`, `stack-event`, `stack-election-access-ballot`, `stack-tally`, `browser-admin-event`, `browser-portal-layout` and `browser-portal-voter` |
 | `coverage` | Strict coverage over every shard's `output.xml`, and one Election Test Explorer for every shard; runs even when a shard failed, but not when the run was cancelled |
 
 The `checks` job runs every unit-test module under `scripts/e2e` in one process with the pinned
@@ -248,7 +249,7 @@ packages. So the build job builds them once, under the commit as tag, with
 
 | Artifact | Images | Shards that load it |
 | --- | --- | --- |
-| `robot-election-10-1-stack-images` | runtime (harvest, windmill, trustees, driver), Keycloak, PostgreSQL, PostgreSQL for B3, MinIO setup, immudb | all seven |
+| `robot-election-10-1-stack-images` | runtime (harvest, windmill, trustees, driver), Keycloak, PostgreSQL, PostgreSQL for B3, MinIO setup, immudb | all eight |
 | `robot-election-10-1-overlay-images` | voting portal, admin portal | the three browser shards |
 
 Each shard loads its archives, deletes them, and runs with `--skip-images`. `run.sh` plans the images
@@ -293,7 +294,8 @@ the time after the stack is up, and a hosted runner can be slower than the local
 | Job or shard | Cases | Time after the stack is up |
 | --- | --- | --- |
 | `build`, cold cache | none | estimated 2 to 4 hours; warm cache 10 to 20 minutes |
-| `core-plurality` | about 460 core cases and the plurality smoke test | estimated 15 to 30 minutes |
+| `core` | 460 core cases | estimated 10 to 25 minutes, no stack |
+| `plurality` | the plurality smoke test with 1,000 eligible voters | estimated 5 to 10 minutes |
 | `stack-event` | 243 stack cases, mostly import and read-back | measured 9.6 minutes, upper bound 27.9 |
 | `stack-election-access-ballot` | 142 stack cases with key ceremonies, casts and tallies | measured 28.9 minutes for the 63 cases of that run, upper bound 36.3; the later cases unmeasured |
 | `stack-tally` | 41 stack cases with ceremonies, sheets and tallies | measured 20.2 minutes for the 37 cases of that run, upper bound 21.7; the later cases unmeasured |
@@ -305,9 +307,15 @@ Shard jobs time out after 300 minutes and lanes stop after 200. Inside a shard, 
 record the seed, collect the reports and upload them run with `always()`. They also run after a
 lane is interrupted or the job is cancelled at its timeout, which is when the logs matter most. The
 `coverage` job runs with `!cancelled()`, after failed shards but not after a cancelled run, where it
-would only report the missing shards. `core-plurality` runs two lanes. Each has the 200-minute
-budget, but the core lane needs no stack and the smoke test takes minutes, so together they stay
-well inside the job's 300 minutes.
+would only report the missing shards.
+
+The stories and their Python and Rust libraries are shared with the OVCS branch. `scripts/e2e/product`
+names this branch's product, `release-10.1` (`STEP_E2E_PRODUCT` overrides it); a case only one product
+supports carries `product:ovcs` or `product:release-10.1`. `run.sh` adds `--exclude product:ovcs` to
+every lane, dry runs included, and passes `STEP_E2E_PRODUCT` to the driver; the `checks` job's
+step-robot dry run, the plan job and `check_harness.py` leave out the same cases. The shard plan must
+also place every OVCS case, since `check_harness.py` checks the partition for both products, which is
+why `browser-portal-voter` lists the OVCS-only `portal/voter-options.robot`.
 
 A green result from an older revision, or from a smoke test such as the plurality election alone,
 says nothing about this revision's battery. Only this revision's workflow run, with its `coverage`
@@ -464,8 +472,8 @@ in any of these cases:
 - a case is neither referenced nor listed as supplementary, or an evidence or family file is
   malformed.
 
-The CI coverage job lists the seven shards and their lanes, and a unit test keeps that list equal to the
-matrix. It also fails when any shard job did not succeed.
+The CI coverage job expects the shards and lanes the plan job selected, the same list the battery
+matrix runs. It also fails when any shard job did not succeed.
 
 Local runs report without failing. Set `STEP_E2E_COVERAGE=strict` to get the CI behaviour.
 

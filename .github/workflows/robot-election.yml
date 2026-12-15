@@ -54,6 +54,28 @@ env:
   CARGO_BUILD_JOBS: "4"
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      shards: ${{ steps.plan.outputs.shards }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      # The shards come from one committed plan, scripts/e2e/battery-shards.json; the matrix and
+      # the coverage job's expected shards derive from this selection. Each shard leaves out the
+      # cases only the other product line supports (scripts/e2e/product), as run.sh does.
+      - name: Select the shards from the plan
+        id: plan
+        run: |
+          wheelhouse="$RUNNER_TEMP/robot-wheels"
+          python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
+            -r scripts/e2e/robot/requirements.txt --dest "$wheelhouse"
+          wheels=("$wheelhouse"/robotframework-*.whl)
+          PYTHONPATH="${wheels[0]}" python3 scripts/e2e/selection.py --plan scripts/e2e/battery-shards.json \
+            --browser-set "$BROWSER_SET" --github-output "$GITHUB_OUTPUT"
+
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -73,11 +95,13 @@ jobs:
         run: |
           cargo build --locked --manifest-path packages/Cargo.toml -p step-robot
           robot=packages/target/debug/step-robot
+          # The cases only the other product line supports (scripts/e2e/product) are not this branch's.
+          exclusion=$(python3 scripts/e2e/robot/battery/common/product.py --exclude)
           for lane in core stack; do
             "$robot" --dryrun --require-ported --console dotted --output NONE --name "$lane" \
-              --include "lane-$lane" scripts/e2e/robot/battery
+              --include "lane-$lane" --exclude "$exclusion" scripts/e2e/robot/battery
           done
-          "$robot" --dryrun --require-ported --console dotted --output NONE \
+          "$robot" --dryrun --require-ported --console dotted --output NONE --exclude "$exclusion" \
             --variable ELECTORATE:5 scripts/e2e/robot/plurality.robot
 
       - name: Check the fixture and isolation of the Compose project
@@ -163,37 +187,15 @@ jobs:
           retention-days: 1
 
   battery:
-    needs: build
+    needs: [plan, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - shard: core-plurality
-            lanes: core,plurality
-            paths: ''
-            # The original plurality smoke test publishes for 1,000 eligible voters; five still cast.
-            electorate: '1000'
-          - shard: stack-event
-            lanes: stack
-            paths: event
-          - shard: stack-election-access-ballot
-            lanes: stack
-            paths: election,access,ballot
-          - shard: stack-tally
-            lanes: stack
-            paths: tally
-          - shard: browser-admin-event
-            lanes: browser
-            paths: admin,event
-          # The ballot layout alone is estimated (unmeasured) near the 200-minute lane budget.
-          - shard: browser-portal-layout
-            lanes: browser
-            paths: portal/ballot-layout.robot
-          - shard: browser-portal-voter
-            lanes: browser
-            paths: portal/ballot-behaviour.robot,portal/cast-dialogs.robot,portal/matched-companions.robot
+        # The plan job's selection from scripts/e2e/battery-shards.json. The plurality shard
+        # publishes for 1,000 eligible voters; five still cast.
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       STEP_E2E_PROJECT: step-robot-10-1-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
       # When a lane's budget runs out, run.sh interrupts the lane's runner (step-robot, or Robot on
@@ -369,17 +371,14 @@ jobs:
           printf '[Download the Voting Portal ballot preview](%s). Extract and open index.html.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
 
   coverage:
-    needs: battery
+    needs: [plan, battery]
     # After failed shards, not after a cancelled run.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
-      # Every battery shard and the lanes it runs, as in the matrix above.
-      ROBOT_SHARDS: >-
-        core-plurality=core,plurality stack-event=stack stack-election-access-ballot=stack
-        stack-tally=stack browser-admin-event=browser browser-portal-layout=browser
-        browser-portal-voter=browser
+      # Every battery shard and the lanes it runs, as the plan job selected them.
+      ROBOT_SHARDS: ${{ needs.plan.outputs.shards }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 

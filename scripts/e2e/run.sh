@@ -49,6 +49,14 @@ for lane in ${lanes//,/ }; do
     case "$lane" in core|plurality|stack|browser) ;; *) echo "Unknown lane: $lane" >&2; exit 2 ;; esac
 done
 battery=scripts/e2e/robot/battery
+# The product line this branch tests: scripts/e2e/product (release-10.1), unless STEP_E2E_PRODUCT
+# names another. The battery's stories are shared with the OVCS branch: every lane (dry runs
+# included) leaves out the cases only the other product supports (tag product:<other>), and the
+# driver's libraries read the product from STEP_E2E_PRODUCT.
+product=$(python3 "$battery/common/product.py") && exclusion=$(python3 "$battery/common/product.py" --exclude) ||
+    { echo 'STEP_E2E_PRODUCT or scripts/e2e/product must name ovcs or release-10.1' >&2; exit 2; }
+export STEP_E2E_PRODUCT=$product
+filters+=(--exclude "$exclusion")
 # The battery directories or suite files the core, stack and browser lanes run, for sharded CI jobs.
 targets=("$battery")
 if [[ -n $paths ]]; then
@@ -383,7 +391,7 @@ robot_in() {
     compose run --rm --no-deps --name "$container" ${lane_env[@]+"${lane_env[@]}"} \
         --env "TMPDIR=$scratch_root" --env "STEP_E2E_TMP_ROOT=$scratch_root" \
         --env "STEP_E2E_SUITE_MIN_FREE_MB=${STEP_E2E_SUITE_MIN_FREE_MB:-1024}" \
-        --env "STEP_E2E_TMP_REPORT=${STEP_E2E_TMP_REPORT:-}" "${runner[@]}" \
+        --env "STEP_E2E_TMP_REPORT=${STEP_E2E_TMP_REPORT:-}" --env "STEP_E2E_PRODUCT=$product" "${runner[@]}" \
         --listener scripts.e2e.journeys.lane_guard.LaneGuard \
         --variable "BACKGROUND_SEED:$background_seed" --metadata "Background seed:$background_seed" \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
@@ -478,14 +486,15 @@ finish() {
     rm -rf -- "$libraries"
     exit "$status"
 }
-echo "Starting $STEP_E2E_PROJECT. Results: $STEP_E2E_OUTPUT_DIR"
+echo "Starting $STEP_E2E_PROJECT ($product, leaving out $exclusion). Results: $STEP_E2E_OUTPUT_DIR"
 printf '%s\n' "$STEP_E2E_PROJECT" > "$marker"
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # Before any lane: step-robot can run every keyword the selected step-robot lanes reach.
-step_robot_dry_run compose run --rm --no-deps -T --entrypoint /opt/step-e2e/bin/step-robot driver ||
+step_robot_dry_run compose run --rm --no-deps -T --env "STEP_E2E_PRODUCT=$product" \
+    --entrypoint /opt/step-e2e/bin/step-robot driver ||
     { echo 'step-robot cannot run every keyword of the selected lanes; see above.' >&2; exit 1; }
 if selected core; then
     args=()
