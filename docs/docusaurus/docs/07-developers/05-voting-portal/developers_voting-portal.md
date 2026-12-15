@@ -30,6 +30,22 @@ public URL as soon as the policy is enabled. Publish right after enabling the
 policy; until then a receipt's link opens a page that says the check is not
 available.
 
+### Limits on the public route
+
+The route takes no credentials, so both harvest and the deployment bound it:
+
+- **Harvest** runs at most `PUBLIC_BALLOT_LOOKUP_MAX_CONCURRENT` lookups at once
+  in each process (default `4`). Each lookup waits at most 2 seconds for a
+  database connection and its query is cancelled after 2 seconds. Further
+  requests are answered `503` with `Retry-After`, without touching the
+  database, and the page asks the visitor to try again later. Keep the number
+  well below harvest's database pool size, so lookups cannot take the
+  connections that casting a vote needs.
+- **The gateway** that publishes `/api/public/locate-ballot` must rate-limit
+  it per client address and cap its total rate. Harvest's own limit protects
+  the database, not harvest's request handling, and it does not tell clients
+  apart. Do not publish the route without these limits.
+
 ## Dedicated kiosk URLs
 
 An environment can expose kiosk voting through separate voting portal and

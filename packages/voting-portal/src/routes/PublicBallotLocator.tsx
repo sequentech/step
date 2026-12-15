@@ -109,14 +109,25 @@ const PublicBallotLocator: React.FC = () => {
     const available = isPublicBallotLookupAvailable(electionEvent?.presentation, harvestUrl)
 
     const hashText = ballotIdFromHash(location.hash)
-    const hashBallotId = normalizeBallotId(hashText)
+    // The fragment the page was opened with is taken as a Ballot ID, and a wrong
+    // one is reported. A later fragment counts only when it is a whole Ballot
+    // ID: the page's own links, such as the skip link to the main content,
+    // change the fragment too, and must leave the input and the result alone.
+    const [hashBallotId, setHashBallotId] = useState<string | undefined>(() =>
+        normalizeBallotId(hashText)
+    )
     const [inputBallotId, setInputBallotId] = useState<string>(hashText)
     const [invalidInput, setInvalidInput] = useState<boolean>(
         hashText.trim() !== "" && !hashBallotId
     )
     useEffect(() => {
+        const ballotId = normalizeBallotId(hashText)
+        if (!ballotId) {
+            return
+        }
+        setHashBallotId(ballotId)
         setInputBallotId(hashText)
-        setInvalidInput(hashText.trim() !== "" && !normalizeBallotId(hashText))
+        setInvalidInput(false)
     }, [hashText])
     // Counts checks, so that checking the same Ballot ID again asks again.
     const [attempt, setAttempt] = useState<number>(0)

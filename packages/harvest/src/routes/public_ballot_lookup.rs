@@ -8,6 +8,13 @@
 //! the ballot box of an election, without logging in. The answer is found or
 //! not found and nothing else: no ballot content, voter, area, time or cast
 //! order. An election event allows it with its `public_ballot_lookup_policy`.
+//!
+//! The route takes no credentials, so it bounds its own use of the database:
+//! at most [`max_concurrent_lookups`] lookups run at once in a harvest
+//! process, each gives up after [`LOOKUP_TIMEOUT`], and the rest are answered
+//! `503` without touching the database. Lookups therefore cannot take the
+//! connections that casting a vote needs. Rate limiting per client belongs to
+//! the gateway that publishes the route.
 
 use deadpool_postgres::Client as DbClient;
 use rocket::http::{Header, Status};
@@ -15,11 +22,43 @@ use rocket::response::{self, Responder, Response};
 use rocket::serde::json::Json;
 use rocket::Request;
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
+use std::time::Duration;
+use tokio::sync::Semaphore;
 use tracing::{error, info, instrument};
 use uuid::Uuid;
 use windmill::postgres::cast_vote::is_ballot_publicly_recorded;
 use windmill::services::database::get_hasura_pool;
 use windmill::services::electoral_log::BALLOT_ID_LENGTH_CHARS;
+
+/// Sets how many lookups a harvest process runs at once. Each one holds a
+/// database connection, so keep it well below the size of the pool.
+pub const MAX_CONCURRENT_LOOKUPS_ENV: &str =
+    "PUBLIC_BALLOT_LOOKUP_MAX_CONCURRENT";
+const DEFAULT_MAX_CONCURRENT_LOOKUPS: usize = 4;
+/// How long a lookup may wait for a connection, and how long its query may
+/// run. An indexed lookup takes a few milliseconds.
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
+/// Seconds a refused caller is asked to wait.
+const RETRY_AFTER_SECS: &str = "2";
+
+fn parse_max_concurrent_lookups(value: Option<&str>) -> usize {
+    value
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|max| *max > 0)
+        .unwrap_or(DEFAULT_MAX_CONCURRENT_LOOKUPS)
+}
+
+fn max_concurrent_lookups() -> usize {
+    parse_max_concurrent_lookups(
+        std::env::var(MAX_CONCURRENT_LOOKUPS_ENV).ok().as_deref(),
+    )
+}
+
+fn lookup_permits() -> &'static Semaphore {
+    static PERMITS: OnceLock<Semaphore> = OnceLock::new();
+    PERMITS.get_or_init(|| Semaphore::new(max_concurrent_lookups()))
+}
 
 #[derive(Deserialize)]
 pub struct PublicBallotLookupInput {
@@ -60,11 +99,20 @@ impl PublicBallotLookupResponse {
     fn error(status: Status, message: &'static str) -> Self {
         Self(status, PublicBallotLookupBody::Error { message })
     }
+
+    fn busy() -> Self {
+        Self::error(Status::ServiceUnavailable, "Busy, try again later")
+    }
 }
 
 impl<'r> Responder<'r, 'static> for PublicBallotLookupResponse {
     fn respond_to(self, request: &'r Request<'_>) -> response::Result<'static> {
-        Response::build_from(Json(self.1).respond_to(request)?)
+        let mut response =
+            Response::build_from(Json(self.1).respond_to(request)?);
+        if self.0 == Status::ServiceUnavailable {
+            response.header(Header::new("Retry-After", RETRY_AFTER_SECS));
+        }
+        response
             .status(self.0)
             .header(Header::new("Access-Control-Allow-Origin", "*"))
             .header(Header::new("Cache-Control", "no-store"))
@@ -121,8 +169,19 @@ fn parse_input(input: &PublicBallotLookupInput) -> Option<PublicBallotLookup> {
 }
 
 async fn lookup(lookup: &PublicBallotLookup) -> anyhow::Result<bool> {
-    let mut hasura_db_client: DbClient = get_hasura_pool().await.get().await?;
+    let pool = get_hasura_pool().await;
+    let mut hasura_db_client: DbClient =
+        tokio::time::timeout(LOOKUP_TIMEOUT, pool.get())
+            .await
+            .map_err(|_| anyhow::anyhow!("no database connection in time"))??;
     let hasura_transaction = hasura_db_client.transaction().await?;
+    // Ends with the transaction, so the pooled connection keeps its setting.
+    hasura_transaction
+        .batch_execute(&format!(
+            "SET LOCAL statement_timeout = {}",
+            LOOKUP_TIMEOUT.as_millis()
+        ))
+        .await?;
     is_ballot_publicly_recorded(
         &hasura_transaction,
         &lookup.tenant_id,
@@ -151,6 +210,13 @@ pub async fn public_locate_ballot(
             Status::BadRequest,
             "Invalid request",
         );
+    };
+
+    // Refused before the database is touched: a flood of lookups must not
+    // queue for the connections that casting a vote needs.
+    let Ok(_permit) = lookup_permits().try_acquire() else {
+        info!("public_locate_ballot result=busy");
+        return PublicBallotLookupResponse::busy();
     };
 
     match lookup(&input).await {
@@ -240,6 +306,31 @@ mod tests {
             assert!(parse_input(&bad).is_none());
         }
         assert!(parse_input(&input("0123")).is_none());
+    }
+
+    #[test]
+    fn the_lookup_limit_is_a_positive_number_or_the_default() {
+        assert_eq!(parse_max_concurrent_lookups(Some(" 12 ")), 12);
+        for value in [None, Some(""), Some("0"), Some("-3"), Some("many")] {
+            assert_eq!(
+                parse_max_concurrent_lookups(value),
+                DEFAULT_MAX_CONCURRENT_LOOKUPS,
+                "accepted {value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_lookup_is_a_503() {
+        assert_eq!(
+            PublicBallotLookupResponse::busy(),
+            PublicBallotLookupResponse(
+                Status::ServiceUnavailable,
+                PublicBallotLookupBody::Error {
+                    message: "Busy, try again later"
+                }
+            )
+        );
     }
 
     #[test]

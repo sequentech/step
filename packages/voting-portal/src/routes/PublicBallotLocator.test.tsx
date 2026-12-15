@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React from "react"
-import {render, screen, waitFor} from "@testing-library/react"
+import {act, render, screen, waitFor} from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import {ThemeProvider} from "@mui/material/styles"
 import {createMemoryRouter, RouterProvider} from "react-router-dom"
@@ -165,6 +165,36 @@ describe("PublicBallotLocator", () => {
 
         expect(screen.getByRole("alert")).toHaveTextContent("publicBallotLocator.invalidBallotId")
         expect(fetchMock).not.toHaveBeenCalled()
+    })
+
+    it("keeps the result and the input when a page link changes the fragment", async () => {
+        answer(200, {status: "found"})
+        const {router} = renderPage(`#${BALLOT_ID}`)
+        await screen.findByText(`publicBallotLocator.found ${BALLOT_ID}`)
+
+        await act(() => router.navigate({pathname: PATH, hash: "#main-content"}))
+
+        expect(screen.getByRole("alert")).toHaveTextContent("")
+        expect(screen.getByRole("textbox")).toHaveValue(BALLOT_ID)
+        expect(screen.getByText(`publicBallotLocator.found ${BALLOT_ID}`)).toBeInTheDocument()
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
+
+    it("still checks a Ballot ID typed after a page link changed the fragment", async () => {
+        answer(200, {status: "found"})
+        const user = userEvent.setup()
+        const {router} = renderPage()
+        await act(() => router.navigate({pathname: PATH, hash: "#main-content"}))
+        expect(screen.getByRole("alert")).toHaveTextContent("")
+        expect(screen.getByRole("textbox")).toHaveValue("")
+
+        await user.type(screen.getByRole("textbox"), OTHER_BALLOT_ID)
+        await user.click(screen.getByRole("button", {name: "publicBallotLocator.check"}))
+
+        expect(
+            await screen.findByText(`publicBallotLocator.found ${OTHER_BALLOT_ID}`)
+        ).toBeInTheDocument()
+        expect(router.state.location.hash).toBe(`#${OTHER_BALLOT_ID}`)
     })
 
     it.each([
