@@ -98,7 +98,7 @@ class DeferredLoginTemplateTest {
     data.put("realm", Map.of("registrationEmailAsUsername", false));
     data.put("register", Map.of("formData", Map.of("firstName", "typed")));
     var fields = List.of(attr("firstName", true), attr("dateOfBirth", false), attr("ssn4", false));
-    data.put("profile", Map.of("attributes", fields));
+    data.put("profile", Map.of("attributes", fields, "html5DataAnnotations", Map.of()));
     StringWriter out = new StringWriter();
     cfg.getTemplate("register.ftl").process(data, out);
     String html = out.toString();
