@@ -184,6 +184,11 @@ public class Utils {
    */
   static void storeUserDataInAuthSessionNotes(
       FormContext context, List<String> searchAttributesList) {
+    storeUserDataInAuthSessionNotes(context, searchAttributesList, false);
+  }
+
+  static void storeUserDataInAuthSessionNotes(
+      FormContext context, List<String> searchAttributesList, boolean lookupOnlyNames) {
     log.info("storeUserDataInAuthSessionNotes: start");
     MultivaluedMap<String, String> formData = context.getHttpRequest().getDecodedFormParameters();
     AuthenticationSessionModel sessionModel = context.getAuthenticationSession();
@@ -191,8 +196,19 @@ public class Utils {
     // Lookup user by attributes using form data
     UserModel user = Utils.lookupUserByFormData(context, searchAttributesList, formData);
 
+    // These typed values identify the voter; they are not changes to the roster.
+    List<String> lookupNames =
+        lookupOnlyNames
+            ? Stream.of(UserModel.FIRST_NAME, UserModel.LAST_NAME)
+                .filter(searchAttributesList::contains)
+                .toList()
+            : List.of();
+    lookupNames.forEach(sessionModel::removeAuthNote);
     Map<Boolean, List<String>> fieldsByStored =
-        formData.keySet().stream().collect(Collectors.partitioningBy(Utils::isStoredFormField));
+        formData.keySet().stream()
+            .collect(
+                Collectors.partitioningBy(
+                    key -> isStoredFormField(key) && !lookupNames.contains(key)));
     List<String> storedFields = fieldsByStored.get(true);
     List<String> ignoredFields = fieldsByStored.get(false);
 

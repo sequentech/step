@@ -69,6 +69,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
       Set.of(Utils.EVENT_DETAIL_TYPE, Utils.EVENT_DETAIL_MSG_BODY);
 
   public static final String PASSWORD_REQUIRED = "password-required";
+  static final String LOGIN_NAME_LOOKUP_INPUTS = "login-name-lookup-inputs";
   public static final String FORM_MODE = "form-mode";
   public static final String PASSWORD_EXPIRATION_USER_ATTRIBUTE =
       "password-expiration-user-attribute";
@@ -106,12 +107,23 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
 
   @Override
   public String getHelpText() {
-    return "Sequent: This action must always be first! Validates the username and user profile of the user in validation phase.  In success phase, this will save the info necessary in auth notes to create the user - or attach to a pre-registered user.";
+    return "Sequent: This action must always be first! Validates the username and user profile of"
+               + " the user in validation phase.  In success phase, this will save the info"
+               + " necessary in auth notes to create the user - or attach to a pre-registered"
+               + " user.";
   }
 
   @Override
   public List<ProviderConfigProperty> getConfigProperties() {
 
+    ProviderConfigProperty loginNameInputs =
+        new ProviderConfigProperty(
+            LOGIN_NAME_LOOKUP_INPUTS,
+            "Show lookup-only name fields on login",
+            "Auto shows the names for a first name, last name, date of birth and SSN4 lookup.",
+            ProviderConfigProperty.LIST_TYPE,
+            "auto");
+    loginNameInputs.setOptions(asList("auto", "true", "false"));
     ProviderConfigProperty formMode =
         new ProviderConfigProperty(
             FORM_MODE,
@@ -138,13 +150,15 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
         new ProviderConfigProperty(
             UNSET_ATTRIBUTES,
             "Unset Attributes",
-            "Comma-separated list of attributes that the user needs to have unset and otherwise the authenticator should fail.",
+            "Comma-separated list of attributes that the user needs to have unset and otherwise the"
+                + " authenticator should fail.",
             ProviderConfigProperty.STRING_TYPE,
             ""),
         new ProviderConfigProperty(
             UNIQUE_ATTRIBUTES,
             "Unique Attributes",
-            "Comma-separated list of attributes that should not be set to other users and otherwise the authenticator should fail.",
+            "Comma-separated list of attributes that should not be set to other users and otherwise"
+                + " the authenticator should fail.",
             ProviderConfigProperty.STRING_TYPE,
             ""),
         new ProviderConfigProperty(
@@ -156,9 +170,11 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
         new ProviderConfigProperty(
             PASSWORD_EXPIRATION_USER_ATTRIBUTE,
             "Password Expiration User Attribute",
-            "User attribute to use for storing the Password Expiration Date. Should be read-only. If the attribute is set and the password has expired, login will fail.",
+            "User attribute to use for storing the Password Expiration Date. Should be read-only."
+                + " If the attribute is set and the password has expired, login will fail.",
             ProviderConfigProperty.STRING_TYPE,
             PASSWORD_EXPIRATION_USER_ATTRIBUTE_DEFAULT),
+        loginNameInputs,
         formMode);
   }
 
@@ -491,7 +507,8 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
                   "Unique attribute %s with value=%s present in more than one user",
                   attribute, value);
           log.infov(
-              "lookupUserByFormData(): checkUniqueAttributes attribute {0} with value {0} present in other users",
+              "lookupUserByFormData(): checkUniqueAttributes attribute {0} with value {0} present"
+                  + " in other users",
               attribute, value);
           return Optional.of(formattedErrorMessage);
         }
@@ -512,6 +529,25 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
 
     form.setAttribute("passwordRequired", passwordRequired);
     form.setAttribute("formMode", formMode);
+    if (loginNameLookupEnabled(configMap)) {
+      List<String> lookup = parseAttributesList(configMap.get(SEARCH_ATTRIBUTES));
+      // Only declared, non-hidden names; no voter profile value is loaded.
+      var names =
+          Utils.getRealmUserProfileAttributes(context.getSession()).stream()
+              .filter(a -> lookup.contains(a.getName()))
+              .filter(
+                  a ->
+                      UserModel.FIRST_NAME.equals(a.getName())
+                          || UserModel.LAST_NAME.equals(a.getName()))
+              .filter(
+                  a ->
+                      a.getAnnotations() == null
+                          || !"true"
+                              .equalsIgnoreCase(String.valueOf(a.getAnnotations().get("hidden"))))
+              .map(a -> a.getName())
+              .toList();
+      form.setAttribute("lookupOnlyNameFields", names);
+    }
     log.infov("buildPage(): formMode = {0}", formMode);
     checkNotOtherUserAuthenticating(context);
   }
@@ -540,7 +576,21 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     // information in the authentication session notes. This stored
     // information is then retrieved at a later time to create the user
     // account.
-    Utils.storeUserDataInAuthSessionNotes(context, searchAttributesList);
+    Utils.storeUserDataInAuthSessionNotes(
+        context, searchAttributesList, loginNameLookupEnabled(configMap));
+  }
+
+  static boolean loginNameLookupEnabled(Map<String, String> configMap) {
+    if (!FormMode.LOGIN.getValue().equals(configMap.get(FORM_MODE))) {
+      return false;
+    }
+    String mode = configMap.getOrDefault(LOGIN_NAME_LOOKUP_INPUTS, "auto");
+    if (!"auto".equals(mode)) {
+      return Boolean.parseBoolean(mode);
+    }
+    // Old exports predate this setting. Only infer it for the full four-key lookup.
+    return Set.of(UserModel.FIRST_NAME, UserModel.LAST_NAME, "dateOfBirth", "ssn4")
+        .equals(Set.copyOf(parseAttributesList(configMap.get(SEARCH_ATTRIBUTES))));
   }
 
   private void checkNotOtherUserAuthenticating(FormContext context) {
@@ -647,7 +697,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     return profile;
   }
 
-  private List<String> parseAttributesList(String attributes) {
+  private static List<String> parseAttributesList(String attributes) {
     if (attributes == null || attributes.trim().isEmpty()) {
       return Collections.emptyList();
     }
@@ -868,7 +918,8 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     if (passwordExpirationUserAttribute == null) {
       // shouldn't happen since we have a fall-back attribute name
       log.info(
-          "checkPasswordExpiration: password expiration user attribute configuration is null - return true");
+          "checkPasswordExpiration: password expiration user attribute configuration is null -"
+              + " return true");
       return true;
     }
 
@@ -887,7 +938,8 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
       if (currentTime > passwordExpirationInt) {
         // the user has an expired password
         log.infov(
-            "checkPasswordExpiration: expired password, currentTime[{0}] > passwordExpirationInt[{1}]",
+            "checkPasswordExpiration: expired password, currentTime[{0}] >"
+                + " passwordExpirationInt[{1}]",
             currentTime, passwordExpirationInt);
 
         context.getEvent().user(user);
@@ -906,7 +958,8 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
       }
 
       log.infov(
-          "checkPasswordExpiration: password not expired, currentTime[{0}] <= passwordExpirationInt[{1}]",
+          "checkPasswordExpiration: password not expired, currentTime[{0}] <="
+              + " passwordExpirationInt[{1}]",
           currentTime, passwordExpirationInt);
       return true;
 
