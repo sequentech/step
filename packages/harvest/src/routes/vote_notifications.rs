@@ -57,7 +57,7 @@ impl From<PublicKey> for VoteNotificationPublicKey {
         Self {
             kid: key.kid,
             alg: key.alg.to_string(),
-            active_from: timestamp(&key.active_from),
+            active_from: rfc3339_timestamp(&key.active_from),
             public_key: key.pem,
             public_key_sha256: key.sha256,
         }
@@ -162,7 +162,7 @@ async fn settings_of(
         })
 }
 
-fn timestamp(time: &DateTime<Utc>) -> String {
+fn rfc3339_timestamp(time: &DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::AutoSi, true)
 }
 

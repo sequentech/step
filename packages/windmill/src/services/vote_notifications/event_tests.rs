@@ -1,14 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+//
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! When a voter has cast all their ballots, as the voter event of a vote
-//! says it, against a real PostgreSQL with synthetic data only. Run with
-//! the tests of [`super::tests`], whose fixture these use.
+//! says it, against the database of [`super::test_fixture`].
 
 use super::event::tests::style_eml;
-use super::event::{finishing_vote, load_vote, required_elections, Finishing, Vote};
+use super::event::{finishing_vote, required_elections, Finishing, Vote};
 use super::notify::Notified;
-use super::tests::{one_key, Fixture, MockEndpoint, DAY};
+use super::test_fixture::{one_key, Fixture, MockEndpoint, DAY};
+use crate::postgres::cast_vote::get_cast_vote_for_notification;
 use crate::services::cast_votes::CastVoteStatus;
 use uuid::Uuid;
 
@@ -17,22 +18,39 @@ const NO_ENDPOINT: &str = "http://receiver.invalid/";
 
 impl Fixture {
     async fn load(&self, vote: Uuid) -> Vote {
-        load_vote(&self.client, &self.tenant, &self.event, &vote)
+        let mut client = self.pool.get().await.unwrap();
+        let transaction = client.transaction().await.unwrap();
+        let vote = get_cast_vote_for_notification(&transaction, &self.tenant, &self.event, &vote)
             .await
             .unwrap()
-            .unwrap()
+            .unwrap();
+        transaction.commit().await.unwrap();
+        vote
+    }
+
+    /// The elections the voter of `vote` must cast a ballot in, in a session
+    /// authorized for `authorized` elections.
+    async fn required(&self, vote: &Vote, authorized: Option<&[String]>) -> Vec<Uuid> {
+        let mut client = self.pool.get().await.unwrap();
+        let transaction = client.transaction().await.unwrap();
+        let required = required_elections(&transaction, vote, authorized)
+            .await
+            .unwrap();
+        transaction.commit().await.unwrap();
+        required
     }
 
     /// Whether the voter of `vote` has cast all their ballots, in a session
     /// authorized for `authorized` elections: now, and before the vote.
     async fn finished(&self, vote: Uuid, authorized: Option<&[String]>) -> (bool, bool) {
         let vote = self.load(vote).await;
-        let required = required_elections(&self.client, &vote, authorized)
+        let required = self.required(&vote, authorized).await;
+        let mut client = self.pool.get().await.unwrap();
+        let transaction = client.transaction().await.unwrap();
+        let finishing = finishing_vote(&transaction, &vote, &required)
             .await
             .unwrap();
-        let finishing = finishing_vote(&self.client, &vote, &required)
-            .await
-            .unwrap();
+        transaction.commit().await.unwrap();
         (
             finishing != Finishing::None,
             finishing == Finishing::Earlier,
@@ -55,7 +73,7 @@ impl Fixture {
 }
 
 #[tokio::test]
-#[ignore = "requires the disposable database fixture"]
+#[ignore = "requires the disposable devenv database fixture"]
 async fn a_voter_has_finished_once_every_election_published_for_the_area_has_a_vote() {
     let fixture = Fixture::new(NO_ENDPOINT, one_key(), DAY).await;
     let first = fixture.election;
@@ -70,9 +88,7 @@ async fn a_voter_has_finished_once_every_election_published_for_the_area_has_a_v
 
     let vote = fixture.vote("voter-1", first).await;
     let loaded = fixture.load(vote).await;
-    let mut required = required_elections(&fixture.client, &loaded, None)
-        .await
-        .unwrap();
+    let mut required = fixture.required(&loaded, None).await;
     required.sort();
     let mut expected = vec![first, second];
     expected.sort();
@@ -98,7 +114,7 @@ async fn a_voter_has_finished_once_every_election_published_for_the_area_has_a_v
 }
 
 #[tokio::test]
-#[ignore = "requires the disposable database fixture"]
+#[ignore = "requires the disposable devenv database fixture"]
 async fn a_voter_authorized_for_some_elections_has_finished_once_those_have_a_vote() {
     let fixture = Fixture::new(NO_ENDPOINT, one_key(), DAY).await;
     let first = fixture.election;
@@ -153,7 +169,7 @@ async fn a_voter_authorized_for_some_elections_has_finished_once_those_have_a_vo
 }
 
 #[tokio::test]
-#[ignore = "requires the disposable database fixture"]
+#[ignore = "requires the disposable devenv database fixture"]
 async fn an_election_whose_contests_are_all_acclaimed_needs_no_vote() {
     let fixture = Fixture::new(NO_ENDPOINT, one_key(), DAY).await;
     let voted = fixture.election;
@@ -190,7 +206,7 @@ async fn an_election_whose_contests_are_all_acclaimed_needs_no_vote() {
 }
 
 #[tokio::test]
-#[ignore = "requires the disposable database fixture"]
+#[ignore = "requires the disposable devenv database fixture"]
 async fn a_voter_with_five_ballots_is_notified_of_by_the_fifth() {
     let endpoint = MockEndpoint::start(&[]).await;
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
@@ -213,7 +229,7 @@ async fn a_voter_with_five_ballots_is_notified_of_by_the_fifth() {
 }
 
 #[tokio::test]
-#[ignore = "requires the disposable database fixture"]
+#[ignore = "requires the disposable devenv database fixture"]
 async fn only_valid_votes_count() {
     let endpoint = MockEndpoint::start(&[]).await;
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;

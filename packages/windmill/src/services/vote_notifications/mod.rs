@@ -20,17 +20,22 @@
 //! document, built from the votes, lists every voter who cast all their
 //! ballots.
 
-pub mod backoff;
-pub mod event;
+mod backoff;
+pub(crate) mod event;
 pub mod keys;
-pub mod marker;
-pub mod notify;
+pub(crate) mod marker;
+pub(crate) mod notify;
 pub mod reconcile;
 pub mod settings;
 pub mod webhook;
 
 #[cfg(test)]
-pub(crate) mod tests;
-
-#[cfg(test)]
 mod event_tests;
+#[cfg(test)]
+mod notify_tests;
+#[cfg(test)]
+mod reconcile_tests;
+#[cfg(test)]
+mod review_tests;
+#[cfg(test)]
+mod test_fixture;

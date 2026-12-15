@@ -406,8 +406,19 @@ export CAST_VOTE_TEST_DATABASE_URL=…
 cargo test -p windmill --lib \
   services::vote_notifications::event_tests -- --include-ignored --test-threads=1
 
-# Key storage, delivery to a mock endpoint, the marker, the review's scan and
-# reconciliation
+# Key storage, settings and delivery to a mock endpoint
 cargo test -p windmill --lib \
-  services::vote_notifications::tests -- --include-ignored --test-threads=1
+  services::vote_notifications::notify_tests -- --include-ignored --test-threads=1
+
+# Reconciliation
+cargo test -p windmill --lib \
+  services::vote_notifications::reconcile_tests -- --include-ignored --test-threads=1
+
+# The marker and the review's scan
+cargo test -p windmill --lib \
+  services::vote_notifications::review_tests -- --include-ignored --test-threads=1
+
+# All of them, with the unit tests
+cargo test -p windmill --lib \
+  services::vote_notifications -- --include-ignored --test-threads=1
 ```

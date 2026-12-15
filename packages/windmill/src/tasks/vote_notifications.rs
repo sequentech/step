@@ -2,18 +2,17 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::postgres::cast_vote::{
+    get_cast_vote_for_notification, take_overdue_cast_vote_notifications,
+};
 use crate::services::celery_app::get_celery_app;
 use crate::services::database::{get_hasura_pool, get_keycloak_pool, PgConfig};
 use crate::services::users::get_username_by_id;
-use crate::services::vote_notifications::event::load_vote;
-use crate::services::vote_notifications::marker::{take_overdue, OVERDUE_AFTER};
-use crate::services::vote_notifications::notify::{
-    http_client, notify_vote_cast as notify, Notified, VoteCast,
-};
+use crate::services::vote_notifications::marker::OVERDUE_AFTER;
+use crate::services::vote_notifications::notify::{http_client, notify_vote, Notified, VoteCast};
 use crate::types::error::Result;
 use anyhow::{anyhow, Context};
 use celery::error::TaskError;
-use celery::prelude::TaskResult;
 use chrono::{DateTime, Utc};
 use sequent_core::services::keycloak::get_event_realm;
 use std::sync::OnceLock;
@@ -26,17 +25,18 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(2);
 /// Most batches of overdue votes one review sends.
 const REVIEW_BATCHES: usize = 20;
 
-fn http() -> std::result::Result<&'static reqwest::Client, TaskError> {
+fn http() -> Result<&'static reqwest::Client> {
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
     if let Some(http) = HTTP.get() {
         return Ok(http);
     }
-    let http = http_client().map_err(|err| TaskError::UnexpectedError(format!("{err:#}")))?;
+    let http = http_client().map_err(|err| format!("{err:#}"))?;
     Ok(HTTP.get_or_init(|| http))
 }
 
-/// Notifies of an accepted vote, if it is the one that finishes its voter. It calls a service outside the platform, so it runs
-/// on the communication queue.
+/// Notifies of an accepted vote, if it is the one that finishes its voter.
+/// It calls a service outside the platform, so it runs on the communication
+/// queue.
 ///
 /// The vote's marker is the notification's state, and `attempts` is what the
 /// marker counted when the task was sent. An attempt that must be repeated
@@ -45,6 +45,7 @@ fn http() -> std::result::Result<&'static reqwest::Client, TaskError> {
 /// another; a task that is lost is sent again by `review_vote_notifications`.
 /// Either way a request may be sent twice, with the same notification ID.
 #[instrument(skip_all, fields(cast_vote_id = %cast_vote_id))]
+#[wrap_map_err::wrap_map_err(TaskError)]
 #[celery::task(acks_late = true, max_retries = 0)]
 pub async fn notify_vote_cast(
     tenant_id: String,
@@ -52,10 +53,8 @@ pub async fn notify_vote_cast(
     cast_vote_id: String,
     username: Option<String>,
     attempts: u32,
-) -> TaskResult<()> {
-    let parse = |id: &str| {
-        Uuid::parse_str(id).map_err(|err| TaskError::UnexpectedError(format!("Invalid ID: {err}")))
-    };
+) -> Result<()> {
+    let parse = |id: &str| Uuid::parse_str(id).map_err(|err| format!("Invalid ID: {err}"));
     let mut cast = VoteCast {
         tenant_id: parse(&tenant_id)?,
         election_event_id: parse(&election_event_id)?,
@@ -75,9 +74,8 @@ pub async fn notify_vote_cast(
         }
     }
     let pool = get_hasura_pool().await;
-    if let Notified::Retry(delay) = notify(&pool, http()?, &cast).await {
-        let delay = chrono::Duration::from_std(delay)
-            .map_err(|err| TaskError::UnexpectedError(err.to_string()))?;
+    if let Notified::Retry(delay) = notify_vote(&pool, http()?, &cast).await {
+        let delay = chrono::Duration::from_std(delay).map_err(|err| err.to_string())?;
         send_notify_vote_cast(
             &tenant_id,
             &election_event_id,
@@ -92,20 +90,23 @@ pub async fn notify_vote_cast(
 }
 
 /// The username of the vote's voter, as the identity provider has it.
+#[instrument(skip_all)]
 async fn username_of(cast: &VoteCast) -> anyhow::Result<Option<String>> {
     let voter_id = {
-        let client = get_hasura_pool()
+        let mut client = get_hasura_pool()
             .await
             .get()
             .await
             .context("Error getting DB pool")?;
-        let vote = load_vote(
-            &client,
+        let transaction = client.transaction().await?;
+        let vote = get_cast_vote_for_notification(
+            &transaction,
             &cast.tenant_id,
             &cast.election_event_id,
             &cast.cast_vote_id,
         )
         .await?;
+        transaction.commit().await?;
         match vote {
             Some(vote) => vote.voter_id,
             None => return Ok(None),
@@ -173,11 +174,15 @@ pub async fn review_vote_notifications() -> Result<()> {
     let celery_app = get_celery_app().await;
     for _ in 0..REVIEW_BATCHES {
         let overdue = {
-            let client = pool
+            let mut client = pool
                 .get()
                 .await
                 .map_err(|err| anyhow!("Error getting DB pool: {err:?}"))?;
-            take_overdue(&client, limit).await?
+            let transaction = client.transaction().await?;
+            let overdue =
+                take_overdue_cast_vote_notifications(&transaction, OVERDUE_AFTER, limit).await?;
+            transaction.commit().await?;
+            overdue
         };
         if overdue.is_empty() {
             break;

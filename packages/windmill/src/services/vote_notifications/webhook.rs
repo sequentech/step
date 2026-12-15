@@ -14,12 +14,12 @@ use std::time::Duration;
 use uuid::Uuid;
 
 /// Part of what a notification's ID is made of.
-pub const NAME: &str = "vote-completion-webhook";
+pub(super) const NAME: &str = "vote-completion-webhook";
 /// Seconds a signed notification is valid for.
-pub const SIGNATURE_LIFETIME_SECS: i64 = 300;
-pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-pub const JWS_CONTENT_TYPE: &str = "application/jose";
-pub const JWT_TYPE: &str = "JWT";
+pub(super) const SIGNATURE_LIFETIME_SECS: i64 = 300;
+pub(super) const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const JWS_CONTENT_TYPE: &str = "application/jose";
+pub(super) const JWT_TYPE: &str = "JWT";
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -41,7 +41,7 @@ pub struct WebhookConfig {
 /// voter by their username, as the receiver knows them, and nothing about
 /// the area, the elections, the ballots or their trackers.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Notification {
+pub(super) struct Notification {
     pub id: Uuid,
     pub username: String,
     /// When the vote that finished the voter was cast.
@@ -50,7 +50,7 @@ pub struct Notification {
 
 /// The endpoint's answer to an attempt.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Response {
+pub(super) struct Response {
     pub status: u16,
     /// The `Retry-After` header.
     pub retry_after: Option<String>,
@@ -59,7 +59,7 @@ pub struct Response {
 
 /// How a response is read. A code is what the endpoint called its answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Outcome {
+pub(super) enum Outcome {
     Delivered(Option<String>),
     /// Send again after this long, or after the backoff.
     Retry(Option<Duration>),
@@ -67,12 +67,12 @@ pub enum Outcome {
 }
 
 /// ISO 8601 in UTC with milliseconds and `Z`.
-fn timestamp(time: &DateTime<Utc>) -> String {
+fn claim_timestamp(time: &DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 /// The claims of a notification signed at `now`.
-pub fn notification_claims(
+pub(super) fn notification_claims(
     tenant_id: &Uuid,
     election_event_id: &Uuid,
     notification: &Notification,
@@ -89,7 +89,7 @@ pub fn notification_claims(
         "election_event_id": election_event_id,
         "realm": get_event_realm(&tenant_id.to_string(), &election_event_id.to_string()),
         "voter_id": notification.username,
-        "voted_at": timestamp(&notification.voted_at),
+        "voted_at": claim_timestamp(&notification.voted_at),
     })
 }
 
@@ -100,7 +100,7 @@ pub fn notification_claims(
 /// settings can name the codes of the `401` answers worth trying again, and
 /// then the others are final too. The code is the `code` of a JSON body, or
 /// the status of a refusal.
-pub fn classify(response: &Response, config: &WebhookConfig) -> Outcome {
+pub(super) fn classify(response: &Response, config: &WebhookConfig) -> Outcome {
     let code = serde_json::from_slice::<Value>(&response.body)
         .ok()
         .and_then(|body| body.get("code")?.as_str().map(str::to_string));
@@ -128,7 +128,7 @@ fn retries_unauthorized(config: &WebhookConfig, code: Option<&str>) -> bool {
 
 /// The claims of the reconciliation: every voter who cast all their ballots,
 /// whether or not their notification was delivered.
-pub fn reconciliation_claims(
+pub(super) fn reconciliation_claims(
     tenant_id: &Uuid,
     election_event_id: &Uuid,
     notifications: &[Notification],
@@ -142,7 +142,7 @@ pub fn reconciliation_claims(
             json!({
                 "notification_id": notification.id,
                 "voter_id": notification.username,
-                "voted_at": timestamp(&notification.voted_at),
+                "voted_at": claim_timestamp(&notification.voted_at),
             })
         })
         .collect();
@@ -153,7 +153,7 @@ pub fn reconciliation_claims(
         "reconciliation_id": reconciliation_id,
         "election_event_id": election_event_id,
         "realm": get_event_realm(&tenant_id.to_string(), &election_event_id.to_string()),
-        "generated_at": timestamp(&now),
+        "generated_at": claim_timestamp(&now),
         "total_voters": votes.len(),
         "votes": votes,
     })

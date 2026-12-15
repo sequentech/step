@@ -22,6 +22,7 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use strum_macros::{Display, EnumString};
+use tracing::instrument;
 use uuid::Uuid;
 
 const PKCS8_PEM_TAG: &str = "PRIVATE KEY";
@@ -58,7 +59,7 @@ pub struct KeyConfig {
 
 /// The name of the secret that holds the private key `kid` of a tenant.
 /// Secret names are unique across the platform.
-pub fn secret_name(tenant_id: &Uuid, kid: &str) -> String {
+pub(super) fn secret_name(tenant_id: &Uuid, kid: &str) -> String {
     format!("{SECRET_KEY_PREFIX}-{tenant_id}-{kid}")
 }
 
@@ -91,13 +92,14 @@ fn encode_pem(tag: &str, der: Vec<u8>) -> String {
 }
 
 #[derive(Default)]
-pub struct KeyRing {
+pub(super) struct KeyRing {
     keys: Vec<SigningKey>,
 }
 
 impl KeyRing {
     /// Reads every configured key of the tenant from the secrets.
-    pub async fn load(
+    #[instrument(skip(transaction, configs), err)]
+    pub(super) async fn load(
         transaction: &Transaction<'_>,
         tenant_id: &Uuid,
         configs: &[KeyConfig],
@@ -119,7 +121,7 @@ impl KeyRing {
         Ok(ring)
     }
 
-    pub fn add(
+    fn add(
         &mut self,
         kid: &str,
         alg: KeyAlgorithm,
@@ -165,12 +167,7 @@ impl KeyRing {
             .ok_or_else(|| anyhow!("No signing key is active"))
     }
 
-    pub fn jws_sign_at(
-        &self,
-        payload: &str,
-        typ: Option<&str>,
-        now: DateTime<Utc>,
-    ) -> Result<String> {
+    fn jws_sign_at(&self, payload: &str, typ: Option<&str>, now: DateTime<Utc>) -> Result<String> {
         let key = self.active(now)?;
         let payload: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(payload).context("The payload to sign is not a JSON object")?;
@@ -181,11 +178,11 @@ impl KeyRing {
     }
 
     /// A compact JWS of `payload`, a JSON object, signed with the active key.
-    pub fn jws_sign(&self, payload: &str, typ: Option<&str>) -> Result<String> {
+    pub(super) fn jws_sign(&self, payload: &str, typ: Option<&str>) -> Result<String> {
         self.jws_sign_at(payload, typ, Utc::now())
     }
 
-    pub fn public_keys(&self) -> Vec<PublicKey> {
+    fn public_keys(&self) -> Vec<PublicKey> {
         self.keys
             .iter()
             .map(|key| PublicKey {
@@ -249,7 +246,7 @@ impl PrivateKey {
     }
 
     /// The public key of this private key under the entry `config`.
-    pub fn public_key(&self, config: &KeyConfig) -> Result<PublicKey> {
+    fn public_key(&self, config: &KeyConfig) -> Result<PublicKey> {
         let mut ring = KeyRing::default();
         ring.add(&config.kid, config.alg, config.active_from, &self.pkcs8_pem)?;
         ring.public_keys()
@@ -259,6 +256,7 @@ impl PrivateKey {
 }
 
 /// Whether the tenant already has a private key called `kid`.
+#[instrument(skip(transaction), err)]
 pub async fn exists(transaction: &Transaction<'_>, tenant_id: &Uuid, kid: &str) -> Result<bool> {
     let secret = vault::read_secret(
         transaction,
@@ -274,6 +272,7 @@ pub async fn exists(transaction: &Transaction<'_>, tenant_id: &Uuid, kid: &str) 
 /// Stores `key`, the private key `config` names, in the secrets and returns
 /// its public key. The secrets refuse a name they already hold, so a signing
 /// key is never replaced under the same key ID.
+#[instrument(skip(transaction, config, key), fields(kid = %config.kid), err)]
 pub async fn store(
     transaction: &Transaction<'_>,
     tenant_id: &Uuid,
@@ -295,7 +294,7 @@ pub async fn store(
 
 /// Keys generated for tests.
 #[cfg(test)]
-pub mod testing {
+pub(super) mod testing {
     use super::*;
 
     /// A new private key as PKCS#8 PEM, with the smallest RSA modulus

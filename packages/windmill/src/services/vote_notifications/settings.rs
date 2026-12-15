@@ -8,24 +8,26 @@
 //! an election event are not used because they are copied into the ballot
 //! styles it publishes.
 
+use crate::postgres::tenant::get_tenant_setting;
 use crate::services::vote_notifications::keys::KeyConfig;
 use crate::services::vote_notifications::webhook::WebhookConfig;
 use anyhow::{bail, Context, Result};
-use deadpool_postgres::GenericClient;
+use deadpool_postgres::Transaction;
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;
+use tracing::instrument;
 use uuid::Uuid;
 
 /// The key of the tenant's settings that holds the vote notification settings.
-pub const SETTINGS_KEY: &str = "vote_notification";
+pub(super) const SETTINGS_KEY: &str = "vote_notification";
 
 /// Retry window of settings that set none.
-pub const DEFAULT_RETRY_WINDOW_SECS: u64 = 24 * 60 * 60;
+pub(super) const DEFAULT_RETRY_WINDOW_SECS: u64 = 24 * 60 * 60;
 
 /// Longest retry window the settings can ask for: one that can still be
 /// added to a vote's time.
-pub const MAX_RETRY_WINDOW_SECS: u64 = 10 * 365 * 24 * 60 * 60;
+const MAX_RETRY_WINDOW_SECS: u64 = 10 * 365 * 24 * 60 * 60;
 
 fn default_retry_window_secs() -> u64 {
     DEFAULT_RETRY_WINDOW_SECS
@@ -67,33 +69,28 @@ impl Settings {
     }
 }
 
-/// The tenant's vote notification settings as they are stored, unread.
-async fn stored(client: &impl GenericClient, tenant_id: &Uuid) -> Result<Option<Value>> {
-    let row = client
-        .query_opt(
-            &format!("SELECT settings->'{SETTINGS_KEY}' FROM sequent_backend.tenant WHERE id = $1"),
-            &[tenant_id],
-        )
-        .await
-        .context("Error reading the tenant's settings")?;
-    match row {
-        Some(row) => Ok(row.try_get(0)?),
-        None => Ok(None),
-    }
-}
-
 /// Whether the tenant has vote notifications: the votes of its election
 /// events send the notification task. Settings that cannot be read still
 /// count, so that no vote goes without its task while they are being
 /// corrected.
-pub async fn is_enabled(client: &impl GenericClient, tenant_id: &Uuid) -> Result<bool> {
-    Ok(stored(client, tenant_id).await?.is_some())
+#[instrument(skip(hasura_transaction), err)]
+pub async fn is_enabled(hasura_transaction: &Transaction<'_>, tenant_id: &Uuid) -> Result<bool> {
+    Ok(
+        get_tenant_setting(hasura_transaction, tenant_id, SETTINGS_KEY)
+            .await?
+            .is_some(),
+    )
 }
 
 /// The settings of a tenant, or nothing when it has none or does not exist.
 /// Settings that cannot be read are an error.
-pub async fn load(client: &impl GenericClient, tenant_id: &Uuid) -> Result<Option<Settings>> {
-    stored(client, tenant_id)
+// No `err`: the error of settings that cannot be read can quote them.
+#[instrument(skip(hasura_transaction))]
+pub async fn load(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+) -> Result<Option<Settings>> {
+    get_tenant_setting(hasura_transaction, tenant_id, SETTINGS_KEY)
         .await?
         .as_ref()
         .map(Settings::parse)

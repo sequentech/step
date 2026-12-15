@@ -10,10 +10,11 @@
 //! A vote cast before the tenant had vote notifications has no marker: its
 //! voter is taken to have a ballot in all the elections of their area.
 
-use crate::services::cast_votes::CastVoteStatus;
+use crate::postgres::cast_vote::get_valid_cast_votes_for_notification;
 use crate::services::database::get_keycloak_pool;
+use crate::services::users::get_usernames_by_ids;
 use crate::services::vote_notifications::event::{
-    all_cast, authorized_only, elections_with_ballot, Vote, VOTE_COLUMNS, VOTE_IS_COMPLETE,
+    all_cast, authorized_only, elections_with_ballot, Vote,
 };
 use crate::services::vote_notifications::keys::KeyRing;
 use crate::services::vote_notifications::notify::notification_id;
@@ -21,46 +22,59 @@ use crate::services::vote_notifications::settings;
 use crate::services::vote_notifications::webhook::{reconciliation_claims, Notification, JWT_TYPE};
 use anyhow::{anyhow, Context, Result};
 use chrono::Utc;
-use deadpool_postgres::{GenericClient, Pool};
+use deadpool_postgres::{Pool, Transaction};
 use sequent_core::services::keycloak::get_event_realm;
 use std::collections::{HashMap, HashSet};
-use tracing::warn;
+use tracing::{instrument, warn};
 use uuid::Uuid;
 
 /// Usernames read from the identity provider at once.
 const USERNAME_BATCH: usize = 5000;
 
+// No `err`: the error of settings that cannot be read can quote them.
+#[instrument(skip(pool))]
 pub async fn reconcile(pool: &Pool, tenant_id: &Uuid, election_event_id: &Uuid) -> Result<Vec<u8>> {
-    let votes = valid_votes(&get_reader(pool).await?, tenant_id, election_event_id).await?;
+    let votes = {
+        let mut client = pool.get().await.context("Error getting DB pool")?;
+        let transaction = client.transaction().await?;
+        let votes =
+            get_valid_cast_votes_for_notification(&transaction, tenant_id, election_event_id)
+                .await?;
+        transaction.commit().await?;
+        votes
+    };
     let voter_ids: Vec<String> = votes
         .iter()
         .map(|vote| vote.voter_id.clone())
         .collect::<HashSet<_>>()
         .into_iter()
         .collect();
-    let keycloak = get_keycloak_pool().await;
-    let keycloak = keycloak
+    let mut keycloak = get_keycloak_pool()
+        .await
         .get()
         .await
         .context("Error getting the Keycloak DB pool")?;
+    let keycloak_transaction = keycloak.transaction().await?;
     let realm = get_event_realm(&tenant_id.to_string(), &election_event_id.to_string());
-    let usernames = usernames(&keycloak, &realm, &voter_ids).await?;
+    let mut usernames = HashMap::with_capacity(voter_ids.len());
+    for batch in voter_ids.chunks(USERNAME_BATCH) {
+        usernames.extend(get_usernames_by_ids(&keycloak_transaction, &realm, batch).await?);
+    }
+    keycloak_transaction.commit().await?;
     reconcile_votes(pool, tenant_id, election_event_id, votes, &usernames).await
 }
 
-async fn get_reader(pool: &Pool) -> Result<deadpool_postgres::Client> {
-    pool.get().await.context("Error getting DB pool")
-}
-
 /// The document for `votes`, the election event's valid votes, oldest first.
-pub async fn reconcile_votes(
+// No `err`: the error of settings that cannot be read can quote them.
+#[instrument(skip(pool, votes, usernames), fields(votes = votes.len()))]
+pub(super) async fn reconcile_votes(
     pool: &Pool,
     tenant_id: &Uuid,
     election_event_id: &Uuid,
     votes: Vec<Vote>,
     usernames: &HashMap<String, String>,
 ) -> Result<Vec<u8>> {
-    let mut client = get_reader(pool).await?;
+    let mut client = pool.get().await.context("Error getting DB pool")?;
     let transaction = client.transaction().await?;
     let settings = settings::load(&transaction, tenant_id)
         .await?
@@ -80,63 +94,13 @@ pub async fn reconcile_votes(
         .into_bytes())
 }
 
-/// The election event's valid votes, oldest first.
-pub async fn valid_votes(
-    client: &impl GenericClient,
-    tenant_id: &Uuid,
-    election_event_id: &Uuid,
-) -> Result<Vec<Vote>> {
-    let status = CastVoteStatus::Valid.to_string();
-    let rows = client
-        .query(
-            &format!(
-                "SELECT {VOTE_COLUMNS} FROM sequent_backend.cast_vote \
-                 WHERE tenant_id = $1 AND election_event_id = $2 AND status = $3 \
-                   AND {VOTE_IS_COMPLETE} \
-                 ORDER BY created_at, id"
-            ),
-            &[tenant_id, election_event_id, &status],
-        )
-        .await
-        .context("Error reading the election event's votes")?;
-    rows.iter()
-        .map(|row| Vote::from_row(row, tenant_id, election_event_id))
-        .collect()
-}
-
-/// The usernames of the realm's users with these IDs.
-async fn usernames(
-    keycloak: &impl GenericClient,
-    realm: &str,
-    voter_ids: &[String],
-) -> Result<HashMap<String, String>> {
-    let mut usernames = HashMap::with_capacity(voter_ids.len());
-    for batch in voter_ids.chunks(USERNAME_BATCH) {
-        let rows = keycloak
-            .query(
-                "SELECT u.id, u.username FROM user_entity AS u \
-                 JOIN realm AS ra ON ra.id = u.realm_id \
-                 WHERE ra.name = $1 AND u.id = ANY($2)",
-                &[&realm, &batch],
-            )
-            .await
-            .context("Error reading the voters' usernames")?;
-        for row in rows {
-            let username: Option<String> = row.try_get(1)?;
-            if let Some(username) = username {
-                usernames.insert(row.try_get(0)?, username);
-            }
-        }
-    }
-    Ok(usernames)
-}
-
 /// Replays the votes in order and keeps, of each voter, the vote that
 /// finished them: the one that sent the notification. A voter the receiver
 /// could not be told about (no username) is left out, as the task leaves
 /// them.
-pub(crate) async fn notifications(
-    client: &impl GenericClient,
+#[instrument(skip_all, fields(votes = votes.len()), err)]
+pub(super) async fn notifications(
+    hasura_transaction: &Transaction<'_>,
     votes: Vec<Vote>,
     usernames: &HashMap<String, String>,
 ) -> Result<Vec<Notification>> {
@@ -147,7 +111,7 @@ pub(crate) async fn notifications(
     for vote in votes {
         if !with_ballot.contains_key(&vote.area_id) {
             let elections = elections_with_ballot(
-                client,
+                hasura_transaction,
                 &vote.tenant_id,
                 &vote.election_event_id,
                 &vote.area_id,

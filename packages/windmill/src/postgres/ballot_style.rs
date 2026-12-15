@@ -398,6 +398,49 @@ pub async fn get_publication_ballot_styles(
     Ok(styles)
 }
 
+/// The election and stored `ballot_eml` of each published ballot style of an
+/// area, as the voting portal lists them.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_published_area_ballot_emls(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    area_id: &Uuid,
+) -> Result<Vec<(Uuid, Option<String>)>> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+            SELECT
+                style.election_id,
+                style.ballot_eml
+            FROM
+                sequent_backend.ballot_style AS style
+            JOIN sequent_backend.ballot_publication AS publication ON
+                publication.id = style.ballot_publication_id AND
+                publication.tenant_id = style.tenant_id AND
+                publication.election_event_id = style.election_event_id
+            WHERE
+                style.tenant_id = $1 AND
+                style.election_event_id = $2 AND
+                style.area_id = $3 AND
+                style.deleted_at IS NULL AND
+                publication.is_generated IS TRUE AND
+                publication.published_at IS NOT NULL AND
+                publication.deleted_at IS NULL
+            "#,
+        )
+        .await
+        .context("Error reading the area's published ballot styles")?;
+
+    hasura_transaction
+        .query(&statement, &[tenant_id, election_event_id, area_id])
+        .await
+        .context("Error reading the area's published ballot styles")?
+        .into_iter()
+        .map(|row| Ok((row.try_get("election_id")?, row.try_get("ballot_eml")?)))
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -6,16 +6,19 @@
 //! all their ballots: the event a notification is sent for. It is read from
 //! the committed votes when it is needed, so it is not stored.
 
+use crate::postgres::ballot_style::get_published_area_ballot_emls;
+use crate::postgres::cast_vote::get_voter_valid_cast_vote_annotations;
 use crate::services::cast_votes::CastVoteStatus;
 use crate::services::vote_notifications::marker::{Marker, Status};
-use anyhow::{Context, Result};
+use anyhow::Result;
 use chrono::{DateTime, Utc};
-use deadpool_postgres::GenericClient;
+use deadpool_postgres::Transaction;
 use sequent_core::ballot::BallotStyle;
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
 use serde_json::Value;
 use std::collections::HashSet;
 use tokio_postgres::Row;
+use tracing::instrument;
 use uuid::Uuid;
 
 /// A vote as the notifications read it.
@@ -33,27 +36,24 @@ pub struct Vote {
     pub notification: Option<Marker>,
 }
 
-/// The columns [`Vote::from_row`] reads, and the votes it can read.
-pub(crate) const VOTE_COLUMNS: &str =
-    "id, election_id, area_id, voter_id_string, status, created_at, annotations";
-pub(crate) const VOTE_IS_COMPLETE: &str = "election_id IS NOT NULL AND area_id IS NOT NULL \
-     AND voter_id_string IS NOT NULL AND created_at IS NOT NULL";
-
-impl Vote {
-    pub(crate) fn from_row(row: &Row, tenant_id: &Uuid, election_event_id: &Uuid) -> Result<Self> {
+impl TryFrom<Row> for Vote {
+    type Error = anyhow::Error;
+    fn try_from(row: Row) -> Result<Self> {
         Ok(Vote {
-            id: row.try_get(0)?,
-            tenant_id: *tenant_id,
-            election_event_id: *election_event_id,
-            election_id: row.try_get(1)?,
-            area_id: row.try_get(2)?,
-            voter_id: row.try_get(3)?,
-            status: row.try_get(4)?,
-            created_at: row.try_get(5)?,
-            notification: Marker::of(row.try_get::<_, Option<Value>>(6)?.as_ref()),
+            id: row.try_get("id")?,
+            tenant_id: row.try_get("tenant_id")?,
+            election_event_id: row.try_get("election_event_id")?,
+            election_id: row.try_get("election_id")?,
+            area_id: row.try_get("area_id")?,
+            voter_id: row.try_get("voter_id_string")?,
+            status: row.try_get("status")?,
+            created_at: row.try_get("created_at")?,
+            notification: Marker::of(row.try_get::<_, Option<Value>>("annotations")?.as_ref()),
         })
     }
+}
 
+impl Vote {
     pub fn is_valid(&self) -> bool {
         self.status == CastVoteStatus::Valid.to_string()
     }
@@ -61,28 +61,6 @@ impl Vote {
     pub fn is_in_progress(&self) -> bool {
         self.status == CastVoteStatus::InProgress.to_string()
     }
-}
-
-/// Reads a vote of a voter, or nothing when it does not exist.
-pub async fn load_vote(
-    client: &impl GenericClient,
-    tenant_id: &Uuid,
-    election_event_id: &Uuid,
-    cast_vote_id: &Uuid,
-) -> Result<Option<Vote>> {
-    let row = client
-        .query_opt(
-            &format!(
-                "SELECT {VOTE_COLUMNS} FROM sequent_backend.cast_vote \
-                 WHERE tenant_id = $1 AND election_event_id = $2 AND id = $3 \
-                   AND {VOTE_IS_COMPLETE}"
-            ),
-            &[tenant_id, election_event_id, cast_vote_id],
-        )
-        .await
-        .context("Error reading the vote")?;
-    row.map(|row| Vote::from_row(&row, tenant_id, election_event_id))
-        .transpose()
 }
 
 /// Whether a ballot style has a ballot to cast. It has none when it has
@@ -98,33 +76,18 @@ fn has_ballot(ballot_eml: Option<&str>) -> bool {
 
 /// The elections with a ballot to cast for an area: those with a published
 /// ballot style for it, as the voting portal lists them, that has a ballot.
-pub async fn elections_with_ballot(
-    client: &impl GenericClient,
+#[instrument(skip(hasura_transaction), err)]
+pub(super) async fn elections_with_ballot(
+    hasura_transaction: &Transaction<'_>,
     tenant_id: &Uuid,
     election_event_id: &Uuid,
     area_id: &Uuid,
 ) -> Result<Vec<Uuid>> {
-    let rows = client
-        .query(
-            "SELECT style.election_id, style.ballot_eml \
-             FROM sequent_backend.ballot_style AS style \
-             JOIN sequent_backend.ballot_publication AS publication ON \
-                 publication.id = style.ballot_publication_id AND \
-                 publication.tenant_id = style.tenant_id AND \
-                 publication.election_event_id = style.election_event_id \
-             WHERE style.tenant_id = $1 AND style.election_event_id = $2 \
-               AND style.area_id = $3 AND style.deleted_at IS NULL \
-               AND publication.is_generated IS TRUE \
-               AND publication.published_at IS NOT NULL \
-               AND publication.deleted_at IS NULL",
-            &[tenant_id, election_event_id, area_id],
-        )
-        .await
-        .context("Error reading the area's published ballot styles")?;
+    let styles =
+        get_published_area_ballot_emls(hasura_transaction, tenant_id, election_event_id, area_id)
+            .await?;
     let mut elections = Vec::new();
-    for row in rows {
-        let election_id: Uuid = row.try_get(0)?;
-        let ballot_eml: Option<String> = row.try_get(1)?;
+    for (election_id, ballot_eml) in styles {
         if has_ballot(ballot_eml.as_deref()) && !elections.contains(&election_id) {
             elections.push(election_id);
         }
@@ -135,7 +98,7 @@ pub async fn elections_with_ballot(
 /// `elections` without the ones outside `authorized_election_ids`, when the
 /// voter's session was authorized for some elections only. An ID of that
 /// list that cannot be read is left out, as the election it names would be.
-pub fn authorized_only(
+pub(super) fn authorized_only(
     mut elections: Vec<Uuid>,
     authorized_election_ids: Option<&[String]>,
 ) -> Vec<Uuid> {
@@ -151,13 +114,18 @@ pub fn authorized_only(
 
 /// The elections the voter of `vote` has a ballot to cast in: those of the
 /// vote's area that the voter's session was authorized for.
-pub async fn required_elections(
-    client: &impl GenericClient,
+#[instrument(
+    skip(hasura_transaction, vote, authorized_election_ids),
+    fields(cast_vote_id = %vote.id),
+    err
+)]
+pub(super) async fn required_elections(
+    hasura_transaction: &Transaction<'_>,
     vote: &Vote,
     authorized_election_ids: Option<&[String]>,
 ) -> Result<Vec<Uuid>> {
     let elections = elections_with_ballot(
-        client,
+        hasura_transaction,
         &vote.tenant_id,
         &vote.election_event_id,
         &vote.area_id,
@@ -169,14 +137,14 @@ pub async fn required_elections(
 /// Whether a voter with a valid vote in the `voted` elections has cast all
 /// their ballots: one in every one of `required`. With no election to vote
 /// in there is nothing to have finished.
-pub fn all_cast(required: &[Uuid], voted: &HashSet<Uuid>) -> bool {
+pub(super) fn all_cast(required: &[Uuid], voted: &HashSet<Uuid>) -> bool {
     !required.is_empty() && required.iter().all(|election| voted.contains(election))
 }
 
 /// Which of a voter's votes finishes them: the first, in the order they
 /// were cast, that leaves a valid vote in every required election.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Finishing {
+pub(super) enum Finishing {
     /// The voter has ballots left.
     None,
     /// A vote cast before this one: the voter had finished already.
@@ -191,7 +159,7 @@ impl Finishing {
     /// finishing vote. An earlier vote stands in for it only when the
     /// finishing one was settled as giving no notification: its task ran
     /// before this vote was committed, and did not see the voter finished.
-    pub fn notifies(self) -> bool {
+    pub(super) fn notifies(self) -> bool {
         matches!(
             self,
             Finishing::This | Finishing::Later(None | Some(Status::NotDue))
@@ -201,11 +169,7 @@ impl Finishing {
 
 /// Which of `votes`, a voter's valid votes in the order they were cast as
 /// (vote, election, marker status), finishes the voter for the vote `this`.
-pub fn finishing(
-    required: &[Uuid],
-    votes: &[(Uuid, Uuid, Option<Status>)],
-    this: &Uuid,
-) -> Finishing {
+fn finishing(required: &[Uuid], votes: &[(Uuid, Uuid, Option<Status>)], this: &Uuid) -> Finishing {
     let mut voted = HashSet::new();
     let mut after_this = false;
     for (vote, election, status) in votes {
@@ -224,47 +188,35 @@ pub fn finishing(
 
 /// Which of the valid votes of the voter of `vote` finishes them, with a
 /// vote in every one of `required`.
-pub async fn finishing_vote(
-    client: &impl GenericClient,
+#[instrument(skip(hasura_transaction, vote, required), fields(cast_vote_id = %vote.id), err)]
+pub(super) async fn finishing_vote(
+    hasura_transaction: &Transaction<'_>,
     vote: &Vote,
     required: &[Uuid],
 ) -> Result<Finishing> {
-    let rows = client
-        .query(
-            "SELECT id, election_id, annotations FROM sequent_backend.cast_vote \
-             WHERE tenant_id = $1 AND election_event_id = $2 \
-               AND voter_id_string = $3 AND status = $4 AND election_id IS NOT NULL \
-             ORDER BY created_at, id",
-            &[
-                &vote.tenant_id,
-                &vote.election_event_id,
-                &vote.voter_id,
-                &CastVoteStatus::Valid.to_string(),
-            ],
-        )
-        .await
-        .context("Error reading the voter's votes")?;
-    let votes = rows
-        .iter()
-        .map(|row| {
-            let marker = Marker::of(row.try_get::<_, Option<Value>>(2)?.as_ref());
-            Ok((
-                row.try_get(0)?,
-                row.try_get(1)?,
-                marker.map(|marker| marker.status),
-            ))
-        })
-        .collect::<Result<Vec<_>>>()?;
+    let votes: Vec<(Uuid, Uuid, Option<Status>)> = get_voter_valid_cast_vote_annotations(
+        hasura_transaction,
+        &vote.tenant_id,
+        &vote.election_event_id,
+        &vote.voter_id,
+    )
+    .await?
+    .into_iter()
+    .map(|(id, election_id, annotations)| {
+        let marker = Marker::of(annotations.as_ref());
+        (id, election_id, marker.map(|marker| marker.status))
+    })
+    .collect();
     Ok(finishing(required, &votes, &vote.id))
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+pub(super) mod tests {
     use super::*;
     use sequent_core::ballot::Contest;
 
     /// The EML of a ballot style with one contest per item of `acclaimed`.
-    pub(crate) fn style_eml(acclaimed: &[Option<bool>]) -> String {
+    pub(in crate::services::vote_notifications) fn style_eml(acclaimed: &[Option<bool>]) -> String {
         let contests = acclaimed
             .iter()
             .enumerate()

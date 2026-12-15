@@ -7,12 +7,12 @@
 use std::time::Duration;
 
 /// Delay before the second attempt.
-pub const BASE_DELAY: Duration = Duration::from_secs(1);
+pub(super) const BASE_DELAY: Duration = Duration::from_secs(1);
 /// Longest delay between two attempts, also for a delay the endpoint asks for.
 /// A notification waits for its next attempt as a task a worker holds without
 /// acknowledging it, and the broker takes back a task held for too long
 /// (RabbitMQ: 30 minutes by default), so the delay stays well below that.
-pub const MAX_DELAY: Duration = Duration::from_secs(5 * 60);
+pub(super) const MAX_DELAY: Duration = Duration::from_secs(5 * 60);
 
 /// The delay after `attempts` failed attempts: exponential from
 /// [`BASE_DELAY`], capped at [`MAX_DELAY`], then reduced by up to half by
@@ -20,7 +20,7 @@ pub const MAX_DELAY: Duration = Duration::from_secs(5 * 60);
 /// together. A delay the endpoint asked for replaces the exponential one and
 /// gets no jitter, but is never shorter than [`BASE_DELAY`]: an endpoint that
 /// asks for no wait must not be sent a request on every poll.
-pub fn retry_delay(attempts: u32, requested: Option<Duration>, jitter: f64) -> Duration {
+pub(super) fn retry_delay(attempts: u32, requested: Option<Duration>, jitter: f64) -> Duration {
     if let Some(requested) = requested {
         return requested.clamp(BASE_DELAY, MAX_DELAY);
     }

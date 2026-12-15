@@ -5,12 +5,13 @@
 //! Sends the notification of an accepted vote and writes how it went in the
 //! vote's [`marker`](crate::services::vote_notifications::marker).
 
-use crate::services::vote_notifications::backoff::{retry_delay, MAX_DELAY};
-use crate::services::vote_notifications::event::{
-    finishing_vote, load_vote, required_elections, Finishing,
+use crate::postgres::cast_vote::{
+    compare_and_set_cast_vote_notification_marker, get_cast_vote_for_notification,
 };
+use crate::services::vote_notifications::backoff::{retry_delay, MAX_DELAY};
+use crate::services::vote_notifications::event::{finishing_vote, required_elections, Finishing};
 use crate::services::vote_notifications::keys::KeyRing;
-use crate::services::vote_notifications::marker::{self, Marker, Status};
+use crate::services::vote_notifications::marker::{Marker, Status};
 use crate::services::vote_notifications::settings::{self, DEFAULT_RETRY_WINDOW_SECS};
 use crate::services::vote_notifications::webhook::{
     classify, notification_claims, Notification, Outcome, Response, JWS_CONTENT_TYPE, JWT_TYPE,
@@ -22,15 +23,15 @@ use deadpool_postgres::Pool;
 use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
 use sha2::{Digest, Sha256};
 use std::time::Duration;
-use tracing::{error, info, warn};
+use tracing::{error, info, instrument, warn};
 use uuid::Uuid;
 
 /// The part of a response body that is read.
-pub const RESPONSE_BODY_LIMIT: usize = 64 * 1024;
+const RESPONSE_BODY_LIMIT: usize = 64 * 1024;
 
 /// The HTTP client notifications are sent with. Redirects are not followed:
 /// a signed notification goes to the configured endpoint only.
-pub fn http_client() -> Result<reqwest::Client> {
+pub(crate) fn http_client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .build()
@@ -40,7 +41,7 @@ pub fn http_client() -> Result<reqwest::Client> {
 /// The ID of a voter's notification in an election event. It is made of
 /// them, so every attempt, a vote sent twice and the reconciliation all give
 /// the same notification the same ID.
-pub fn notification_id(election_event_id: &Uuid, voter_id: &str) -> Uuid {
+pub(super) fn notification_id(election_event_id: &Uuid, voter_id: &str) -> Uuid {
     let mut hash = Sha256::new();
     hash.update(b"vote-notification\0");
     hash.update(election_event_id.as_bytes());
@@ -54,7 +55,7 @@ pub fn notification_id(election_event_id: &Uuid, voter_id: &str) -> Uuid {
 
 /// The vote a notification may be due for, as the task carries it.
 #[derive(Debug, Clone)]
-pub struct VoteCast {
+pub(crate) struct VoteCast {
     pub tenant_id: Uuid,
     pub election_event_id: Uuid,
     pub cast_vote_id: Uuid,
@@ -67,7 +68,7 @@ pub struct VoteCast {
 
 /// How an attempt to notify ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Notified {
+pub(crate) enum Notified {
     /// No notification is due for the vote.
     Nothing(&'static str),
     Delivered,
@@ -103,7 +104,8 @@ struct Detail {
 /// vote that is not valid yet, settings or keys that cannot be read and an
 /// answer that asks for it give [`Notified::Retry`] until the retry window,
 /// counted from the vote, ends.
-pub async fn notify_vote_cast(pool: &Pool, http: &reqwest::Client, cast: &VoteCast) -> Notified {
+#[instrument(skip_all)]
+pub(crate) async fn notify_vote(pool: &Pool, http: &reqwest::Client, cast: &VoteCast) -> Notified {
     let attempt = cast.attempts.saturating_add(1);
     let mut detail = Detail::default();
     let outcome = match attempt_once(pool, http, cast, attempt, &mut detail).await {
@@ -168,6 +170,7 @@ pub async fn notify_vote_cast(pool: &Pool, http: &reqwest::Client, cast: &VoteCa
 /// of this task's there is nothing to write. Returns whether the marker was
 /// still as the task read it: when it was not, another task of the same vote
 /// has written first.
+#[instrument(skip_all, err)]
 async fn record(
     pool: &Pool,
     cast: &VoteCast,
@@ -185,18 +188,23 @@ async fn record(
         Notified::Retry(delay) => marker.postponed(Utc::now() + *delay),
         Notified::Unknown => return Ok(true),
     };
-    let client = pool.get().await.context("Error getting DB pool")?;
-    marker::replace(
-        &client,
+    let mut client = pool.get().await.context("Error getting DB pool")?;
+    let transaction = client.transaction().await?;
+    let written = compare_and_set_cast_vote_notification_marker(
+        &transaction,
         &cast.tenant_id,
         &cast.election_event_id,
         &cast.cast_vote_id,
         marker.attempts,
         &next,
     )
-    .await
+    .await?;
+    transaction.commit().await?;
+    Ok(written)
 }
 
+// No `err`: the error of settings that cannot be read can quote them.
+#[instrument(skip_all)]
 async fn attempt_once(
     pool: &Pool,
     http: &reqwest::Client,
@@ -208,7 +216,7 @@ async fn attempt_once(
     let (settings, keys, notification, window_ends) = {
         let mut client = pool.get().await.context("Error getting DB pool")?;
         let transaction = client.transaction().await?;
-        let Some(vote) = load_vote(
+        let Some(vote) = get_cast_vote_for_notification(
             &transaction,
             &cast.tenant_id,
             &cast.election_event_id,
@@ -321,6 +329,7 @@ fn backoff(attempt: u32, requested: Option<Duration>) -> Duration {
     retry_delay(attempt, requested, rand::random::<f64>())
 }
 
+#[instrument(skip_all, err)]
 async fn send(http: &reqwest::Client, endpoint: &str, jws: String) -> Result<Response> {
     // The URL is the tenant's own configuration and may carry a
     // secret path, so errors are reported without it.
