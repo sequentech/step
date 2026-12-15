@@ -13,8 +13,12 @@ authoritative coverage gate, including these stories.
 | rust-revote-contract | battery/access/revote-limit.robot, first two cases | One synthetic voter; persisted limit of two ballots, online enabled and kiosk disabled, no grace, and cast confirmation; automatic ceremony and publication; published limit of two, no grace, and a one-mark contest. |
 
 The revote contract story does not cast a ballot or verify a rejected third
-attempt or results. The third revote case stays in Robot. Its native report
-contains assertion statuses, not raw imported documents or service responses.
+attempt or results. The separate opt-in suite
+`scripts/e2e/run.sh --suite rust-revote-stack` runs all four OVCS revote
+cases with independent events, including replacement through tally and
+the missing-limit case. Neither this nor the service trial substitutes
+for the baseline. The reports contain assertion statuses, not raw imported
+documents or service responses.
 A full battery run also starts a sibling native job; targeted dispatches skip it.
 
 Run from the repository root with Docker available:

@@ -768,12 +768,16 @@ fn main() -> Result<()> {
         ensure!(replay.is_none(), "Contracts do not support replay");
         return contracts::run(Path::new(OUT));
     }
+    if first.as_deref() == Some("--revote-stack") {
+        ensure!(replay.is_none(), "Revote checks do not support replay");
+        return revote::run(Path::new(OUT));
+    }
     if first.as_deref() == Some("--revote-contract") {
         ensure!(
             replay.is_none(),
             "Replay is only supported for the council story"
         );
-        return revote::run(Path::new(OUT));
+        return revote::baseline(Path::new(OUT));
     }
     let size = first.as_deref().unwrap_or("5").parse()?;
     ensure!(

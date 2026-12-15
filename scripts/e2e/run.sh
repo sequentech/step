@@ -4,7 +4,7 @@
 
 # Run the backend E2E journeys on a fresh, isolated compose stack.
 #
-#   scripts/e2e/run.sh [--suite journeys|robot|all|rust-plurality|rust-revote-contract|rust-event-contracts|rust-election-contracts|rust-import-checks|rust-voting-checks|rust-access-checks] [--keep] [--skip-images] [--skip-build] [--build-only] [-k PATTERN]
+#   scripts/e2e/run.sh [--suite journeys|robot|all|rust-plurality|rust-revote-contract|rust-revote-stack|rust-event-contracts|rust-election-contracts|rust-import-checks|rust-voting-checks|rust-access-checks] [--keep] [--skip-images] [--skip-build] [--build-only] [-k PATTERN]
 #   scripts/e2e/run.sh --suite battery ARGS...   runs scripts/e2e/run-battery.sh ARGS
 #
 #   --keep          leave the stack running (tear it down with --down)
@@ -96,8 +96,8 @@ while (($#)); do
         --replay-to) replay_to=${2:?--replay-to needs a checkpoint}; shift ;;
         --suite)
             case "${2:-}" in
-                journeys|robot|all|rust-plurality|rust-revote-contract|rust-event-contracts|rust-election-contracts|rust-import-checks|rust-voting-checks|rust-access-checks) suite=$2; shift ;;
-                *) echo '--suite requires journeys, robot, all, battery, rust-plurality, rust-revote-contract, rust-event-contracts, rust-election-contracts, rust-import-checks, rust-voting-checks or rust-access-checks' >&2; exit 2 ;;
+                journeys|robot|all|rust-plurality|rust-revote-contract|rust-revote-stack|rust-event-contracts|rust-election-contracts|rust-import-checks|rust-voting-checks|rust-access-checks) suite=$2; shift ;;
+                *) echo '--suite requires journeys, robot, all, battery, rust-plurality, rust-revote-contract, rust-revote-stack, rust-event-contracts, rust-election-contracts, rust-import-checks, rust-voting-checks or rust-access-checks' >&2; exit 2 ;;
             esac ;;
         -k)
             [[ $# -ge 2 && -n "$2" ]] || { echo '-k requires a pattern' >&2; exit 2; }
@@ -337,7 +337,7 @@ if [[ $suite == rust-* ]]; then
     if [[ -n $replay_to ]]; then native_args+=(--replay-to "$replay_to"); fi
     native_timeout=10m
     case "$suite" in
-        rust-event-contracts|rust-election-contracts|rust-import-checks|rust-voting-checks|rust-access-checks)
+        rust-revote-stack|rust-event-contracts|rust-election-contracts|rust-import-checks|rust-voting-checks|rust-access-checks)
             native_args=("--${suite#rust-}")
             native_timeout=30m
             ;;
