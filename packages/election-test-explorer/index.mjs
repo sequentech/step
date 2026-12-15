@@ -271,8 +271,9 @@ async function collectReport(root) {
         else if (names.has("explorer.jsonl")) found = await readRun(dir, "explorer.jsonl")
         else if (names.has("run.json")) found = await readCapture(dir, attachments)
         if (found) {
-            // CI shards run lanes of the same name: label each run by its shard.
-            const shard = /(?:^|[\\/])robot-election-shard-([a-z0-9._-]+)(?:[\\/]|$)/i.exec(relative(root, dir))?.[1]
+            // CI shards run lanes of the same name: label each run by its shard. A branch may
+            // name its shard artifacts robot-election-<branch>-shard-<shard>.
+            const shard = /(?:^|[\\/])robot-election-(?:[a-z0-9.-]+?-)?shard-([a-z0-9._-]+)(?:[\\/]|$)/i.exec(relative(root, dir))?.[1]
             found.run.label = shard ? shard + " · " + found.run.name : found.run.name
             const index = runs.length
             const caseTests = found.run.name === "Voting Portal capture" ? found.tests :

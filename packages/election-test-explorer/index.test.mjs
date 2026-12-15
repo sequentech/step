@@ -120,14 +120,16 @@ test("invalid, linked, escaping or duplicate results are refused", async t => {
 test("CI shards that run lanes of the same name are labelled by shard", async t => {
     const dir = await fixture(t)
     await rm(join(dir, "core"), {recursive: true})
-    for (const [shard, name] of [["core-ballot", "Ballot"], ["core-tally", "Tally"]]) {
-        const lane = join(dir, "robot-election-shard-" + shard, "robot", "core", "explorer")
+    // Shard artifacts may carry the branch: robot-election-10-1-shard-core-tally.
+    for (const [artifact, shard, name] of [["robot-election-shard-", "core-ballot", "Ballot"],
+        ["robot-election-10-1-shard-", "core-tally", "Tally"]]) {
+        const lane = join(dir, artifact + shard, "robot", "core", "explorer")
         await mkdir(lane, {recursive: true})
         await writeFile(join(lane, "explorer.json"), JSON.stringify({...lane0, tests: [{...story,
             id: "Core lane." + name + ".T", suite: "Core lane." + name}]}))
     }
     const report = await snapshot(dir)
-    assert.deepEqual(report.runs.map(run => run.label), ["core-ballot · Core lane", "core-tally · Core lane"])
+    assert.deepEqual(report.runs.map(run => run.label).sort(), ["core-ballot · Core lane", "core-tally · Core lane"])
     assert.equal(report.tests.length, 2)
 })
 
