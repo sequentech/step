@@ -17,6 +17,16 @@ function make(tag, text, className) {
     return node
 }
 
+// Robot marks rich messages with *HTML*, for instance the note Rebot's --merge puts on a
+// re-executed test. Show their text: the parser runs no scripts and the result is only
+// ever set as textContent.
+function messageText(message) {
+    if (!message.startsWith("*HTML*")) return message
+    const html = message.slice(6).replace(/<(br|hr)\s*\/?>/gi, "\n")
+    const text = new DOMParser().parseFromString(html, "text/html").body.textContent
+    return text.replace(/\n{3,}/g, "\n\n").trim()
+}
+
 function badge(status) {
     const name = status === "running" && !live ? "Incomplete" : NAMES[status] || status
     return make("span", name, "badge " + status)
@@ -50,7 +60,7 @@ function stepNode(item, path) {
     }
     head.append(timing(item.durationMs), badge(item.status))
     if (item.message) {
-        node.append(head, make("pre", item.message, "message"))
+        node.append(head, make("pre", messageText(item.message), "message"))
     } else {
         node.append(head)
     }
@@ -133,7 +143,11 @@ function inspect(test) {
         }
         panel.append(tags)
     }
-    if (test.message) panel.append(make("h3", "Failure"), make("pre", test.message, "message failure"))
+    if (test.message) {
+        const failed = test.status === "failed"
+        panel.append(make("h3", failed ? "Failure" : "Message"),
+            make("pre", messageText(test.message), failed ? "message failure" : "message"))
+    }
     if (test.preview) panel.append(ballotPreview(test.preview))
     panel.append(make("h3", "Story"))
     if (test.steps.length) {
