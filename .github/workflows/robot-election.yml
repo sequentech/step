@@ -622,7 +622,7 @@ jobs:
           retention-days: 30
 
   optional-ovcs-services:
-    # Diagnostic only. Neither Robot nor the default 465-case gate consumes these results.
+    # Diagnostic only. Neither Robot nor the default 472-case gate consumes these results.
     # Marking the PR alone cannot trigger it; the next same-repository sync must also build.
     needs: [plan, build]
     if: >-

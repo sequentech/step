@@ -55,6 +55,7 @@ fn publish(
     helper: &Path,
     settings: [&'static str; 6],
     background: Option<[&str; 4]>,
+    legacy: bool,
 ) -> Result<(Value, Value)> {
     let [blank_votes, invalid_votes, whole_blank, decline, layout, _] = settings;
     let rules = Story {
@@ -70,6 +71,11 @@ fn publish(
     let keys = Operation::Keygen.run(helper, &json!({}))?;
     let key = text(&keys["public_key"])?;
     let mut rows = rules.publication_request(key)?;
+    if legacy {
+        for contest in rows["contests"].as_array_mut().context("No contests")? {
+            contest["presentation"]["over_vote_policy"] = json!("not-allowed-with-msg-and-alert");
+        }
+    }
     if let Some([order, listing, audit, confirm]) = background {
         for c in rows["contests"].as_array_mut().context("No contests")? {
             c["presentation"]["candidates_order"] = json!(order);
@@ -287,7 +293,7 @@ impl Case {
                 _ => bail!("Unknown packed comparison"),
             }
             let display = matches!(codec, "confirmation" | "order");
-            let (style, _) = publish(helper, settings, display.then_some(bg))?;
+            let (style, _) = publish(helper, settings, display.then_some(bg), false)?;
             inputs.push(json!({"ballot_style":style,"selections":selection(&style,"Ada",false)?}));
         }
         *stage = 1;
@@ -302,7 +308,7 @@ impl Case {
     }
 
     fn check_audit(&self, helper: &Path, control: &str, stage: &mut usize) -> Result<()> {
-        let (style, _) = publish(helper, self.settings, None)?;
+        let (style, _) = publish(helper, self.settings, None, control == "legacy")?;
         *stage = 1;
         if control == "capacity" {
             ensure!(
@@ -310,6 +316,12 @@ impl Case {
                 "Expected expanded-capacity packed layout"
             );
             return Ok(());
+        }
+        if control == "legacy" {
+            ensure!(
+                style["multi_contest_encoding_mode"] == "legacy",
+                "Expected legacy packed layout"
+            );
         }
         let enc = Operation::Encrypt.run(
             helper,
@@ -322,7 +334,7 @@ impl Case {
         let ballot = &enc["auditable_ballot"];
         *stage = 2;
         match control {
-            "original" => {
+            "original" | "legacy" => {
                 let verified=Operation::Verify.run(helper,&json!({"auditable_ballot":ballot,"expected_ballot_id":text(&enc["ballot_id"])?}))?;
                 ensure!(
                     verified["layout"] == self.settings[4],
@@ -345,7 +357,7 @@ impl Case {
                     "Unrelated key matched the opening"
                 );
             }
-            "plaintext" | "randomness" => {
+            "plaintext" | "randomness" | "ciphertext" | "second-ciphertext" | "proof" => {
                 let inconsistent = Operation::IntegrityControl
                     .run(helper, &json!({"auditable_ballot":ballot,"part":control}))?;
                 let checked = Operation::Verify.run(
@@ -418,10 +430,10 @@ impl Case {
             if let Some(bg) = self.background {
                 if self.id != "ballot-background-reference" {
                     ensure!(bg != REFERENCE, "No background change");
-                    publish(helper, self.settings, Some(REFERENCE))?;
+                    publish(helper, self.settings, Some(REFERENCE), false)?;
                 }
             }
-            let (style, keys) = publish(helper, self.settings, self.background)?;
+            let (style, keys) = publish(helper, self.settings, self.background, false)?;
             ensure!(!self.checks.is_empty(), "No ballot checks");
             for &check in &self.checks {
                 check_voter(
@@ -530,7 +542,7 @@ mod tests {
             assert_eq!(c.checks, base);
         }
         assert_eq!(cases.iter().filter(|c| c.codec.is_some()).count(), 4);
-        assert_eq!(cases.len(), 134);
+        assert_eq!(cases.len(), 141);
         let source =
             include_str!("../../../../scripts/e2e/robot/battery/ballot/audit-verification.robot");
         let titles = source
@@ -539,20 +551,7 @@ mod tests {
             .1
             .lines()
             .filter(|s| !s.is_empty() && !s.starts_with(char::is_whitespace));
-        // OVCS adds six proof/ciphertext controls and a legacy layout story.
-        // Keep their Robot coverage separate from the shared native plan.
-        let ovcs_only = [
-            "A packed challenge ballot with a ciphertext component swapped does not verify",
-            "A packed challenge ballot with its second Naor-Yung ciphertext swapped does not verify",
-            "A packed challenge ballot with its proof commitments swapped does not verify",
-            "A per-contest challenge ballot with a ciphertext component swapped does not verify",
-            "A per-contest challenge ballot with its second Naor-Yung ciphertext swapped does not verify",
-            "A per-contest challenge ballot with its proof commitments swapped does not verify",
-            "Contests that refuse over-votes publish the legacy packed layout and Ada's challenge ballot verifies in it",
-        ];
-        let (branch, shared): (Vec<_>, Vec<_>) = titles.partition(|s| ovcs_only.contains(s));
-        assert_eq!(branch, ovcs_only);
-        assert!(shared.into_iter().eq(cases
+        assert!(titles.eq(cases
             .iter()
             .filter(|c| c.audit.is_some())
             .map(|c| c.title.as_str())));

@@ -463,6 +463,13 @@ audit-verification-packed-plaintext	ballot-screen
 audit-verification-packed-randomness	ballot-screen
 audit-verification-per-contest-plaintext	ballot-screen
 audit-verification-per-contest-randomness	ballot-screen
+audit-verification-packed-ciphertext	ballot-screen
+audit-verification-packed-second-ciphertext	ballot-screen
+audit-verification-packed-proof	ballot-screen
+audit-verification-per-contest-ciphertext	ballot-screen
+audit-verification-per-contest-second-ciphertext	ballot-screen
+audit-verification-per-contest-proof	ballot-screen
 audit-verification-packed-unrelated-key	ballot-screen
 audit-verification-per-contest-unrelated-key	ballot-screen
 audit-verification-packed-capacity	ballot-screen
+audit-verification-packed-legacy	ballot-screen
