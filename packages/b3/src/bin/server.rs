@@ -58,7 +58,7 @@ cfg_if::cfg_if! {
 
             let config = ServerConfig::from_env()?;
 
-            info!("Starting b3 with configuration: {:#?}", config);
+            info!("Starting b3");
 
             let c = PgsqlConnectionParams::new(&config.pg_host, config.pg_port, &config.pg_user, &config.pg_password);
             let c_db = c.with_database(&config.pg_database);
