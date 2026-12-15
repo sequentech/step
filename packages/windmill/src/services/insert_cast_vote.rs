@@ -40,6 +40,7 @@ use anyhow::Error;
 #[cfg(test)]
 use sequent_core::ballot::EGracePeriodPolicy;
 use sequent_core::ballot::ElectionEventPresentation;
+use sequent_core::ballot::PeriodDates;
 use sequent_core::ballot::LEGACY_TYPES_VERSION;
 use sequent_core::ballot::{
     AreaPresentation, EarlyVotingPolicy, ElectionPresentation, ElectionStatus, VoterSigningPolicy,
@@ -1384,6 +1385,42 @@ fn check_signed_channel_deadline(
     Ok(())
 }
 
+/// Whether voting ran without a pause from its last start until it stopped.
+/// Only such a close can be extended by the grace period: a channel paused
+/// before it was closed, by hand or by an event-wide schedule, gets none.
+fn was_running_until_stopped(dates: &PeriodDates) -> bool {
+    dates
+        .last_started_at
+        .is_some_and(|started| dates.last_paused_at.map_or(true, |paused| paused < started))
+}
+
+/// Whether voting was running at the scheduled close, so the grace period
+/// can extend it: it is still OPEN and was last started by the close, or it is
+/// CLOSED after running from a start by the close until a stop at or after
+/// the close (the scheduled end). Voting closed by hand before the close,
+/// paused at it, resumed or started after it, or never started gets no grace
+/// period, even when a later automatic close records a new stop time.
+fn was_open_at_scheduled_close(
+    current_voting_status: &VotingStatus,
+    dates: &PeriodDates,
+    close_date: DateTime<Local>,
+) -> bool {
+    let started_by_close = dates
+        .last_started_at
+        .map_or(true, |started| started.with_timezone(&Local) <= close_date);
+    match current_voting_status {
+        VotingStatus::OPEN => started_by_close,
+        VotingStatus::CLOSED => {
+            was_running_until_stopped(dates)
+                && started_by_close
+                && dates
+                    .last_stopped_at
+                    .is_some_and(|stopped| stopped.with_timezone(&Local) >= close_date)
+        }
+        VotingStatus::NOT_STARTED | VotingStatus::PAUSED => false,
+    }
+}
+
 /// Applies the existing vote-acceptance policy after `check_status` has loaded
 /// the election state. The requested channel continues to drive status, date,
 /// and grace-period checks; the effective channel is derived only after the
@@ -1427,6 +1464,13 @@ fn check_status_with_loaded_election(
         && voting_channel == VotingStatusChannel::ONLINE
         && current_voting_status != VotingStatus::PAUSED;
     let grace_period_duration = grace_period.unwrap_or_else(Duration::zero);
+    let allow_early_voting =
+        effective_voting_channel_for_status(voting_channel, is_early_voting_area, election_status)
+            == VotingStatusChannel::EARLY_VOTING;
+    // Before the scheduled close, Online must be Open, or Not started with
+    // early voting Open for the voter's Area.
+    let open_or_early = current_voting_status == VotingStatus::OPEN
+        || (current_voting_status == VotingStatus::NOT_STARTED && allow_early_voting);
 
     if let Some(close_date_esq_event) = close_date_esq_event_opt {
         let close_date_plus_grace_period = close_date_esq_event + grace_period_duration;
@@ -1438,10 +1482,25 @@ fn check_status_with_loaded_election(
                 ));
             }
 
-            if now <= close_date_esq_event && current_voting_status != VotingStatus::OPEN {
+            if now <= close_date_esq_event && !open_or_early {
                 return Err(CastVoteError::CheckStatusFailed(
                     format!("Election voting status is not open (={current_voting_status:?}) while voting before the closing date of the election"),
                 ));
+            }
+
+            // The grace period extends voting that was open at the scheduled
+            // close. Voting that was closed by hand before it, paused at it,
+            // or never opened, gets no grace.
+            if now > close_date_esq_event
+                && !was_open_at_scheduled_close(
+                    &current_voting_status,
+                    &dates_by_channel,
+                    close_date_esq_event,
+                )
+            {
+                return Err(CastVoteError::CheckStatusFailed(format!(
+                    "Voting for voting_channel={voting_channel:?} was not open at the scheduled close (status {current_voting_status:?}), so the grace period does not apply"
+                )));
             }
         } else {
             if now > close_date_esq_event {
@@ -1451,26 +1510,22 @@ fn check_status_with_loaded_election(
                 ));
             }
 
-            if current_voting_status != VotingStatus::OPEN {
+            if !open_or_early {
                 return Err(CastVoteError::CheckStatusFailed(format!(
                     "Election Voting Status for voting_channel={voting_channel:?} is {current_voting_status:?} instead of Open and grace_period_policy does not apply or is not set"
                 )));
             }
         }
     } else {
-        // Preserve the pre-ticket acceptance rule: this exception is only
-        // consulted when there is no configured online close date.
-        let allow_early_voting = is_early_voting_area
-            && election_status.status_by_channel(VotingStatusChannel::EARLY_VOTING)
-                == VotingStatus::OPEN
-            && election_status.status_by_channel(VotingStatusChannel::ONLINE)
-                == VotingStatus::NOT_STARTED;
         let last_stopped_at = dates_by_channel
             .last_stopped_at
             .map(|val| val.with_timezone(&Local));
+        // Without a scheduled close, grace extends only voting that was running
+        // when it was closed, not voting paused before the close.
         let allow_grace_period_voting = match last_stopped_at {
             Some(close_date) => {
                 apply_grace_period
+                    && was_running_until_stopped(&dates_by_channel)
                     && now < close_date + grace_period_duration
                     && auth_time_local < close_date
             }
@@ -1555,7 +1610,6 @@ pub(crate) async fn check_status(
             "Election event is archived".to_string(),
         ));
     }
-    let now = ISO8601::now();
 
     let auth_time_local = parse_voter_auth_time(*auth_time)?;
 
@@ -1576,6 +1630,9 @@ pub(crate) async fn check_status(
     )
     .await
     .map_err(|e| CastVoteError::CheckStatusInternalFailed(e.to_string()))?;
+    // Read the clock after the status: a close committed while it was being
+    // loaded must not find `now` still before that close.
+    let now = ISO8601::now();
     let election_presentation = parse_election_presentation(presentation)?;
 
     let election_status: ElectionStatus = status
@@ -1630,7 +1687,7 @@ pub(crate) async fn check_status(
     )
     .await?;
 
-    check_status_with_loaded_election(
+    let effective_voting_channel = check_status_with_loaded_election(
         now,
         auth_time_local,
         voting_channel,
@@ -1639,7 +1696,29 @@ pub(crate) async fn check_status(
         &election_status,
         &election_presentation,
         election_id,
+    )?;
+    check_effective_channel_enabled(
+        voting_channel,
+        effective_voting_channel,
+        &election_voting_channels,
     )
+}
+
+/// An early vote also needs Early voting enabled in the election: an
+/// event-wide Start opens it in every election of the event.
+fn check_effective_channel_enabled(
+    voting_channel: VotingStatusChannel,
+    effective_voting_channel: VotingStatusChannel,
+    election_voting_channels: &VotingChannels,
+) -> Result<VotingStatusChannel, CastVoteError> {
+    if effective_voting_channel != voting_channel
+        && effective_voting_channel.channel_from(election_voting_channels) != Some(true)
+    {
+        return Err(CastVoteError::VotingChannelNotEnabled(format!(
+            "Voting Channel {effective_voting_channel:?} is not enabled in the election"
+        )));
+    }
+    Ok(effective_voting_channel)
 }
 
 /// With the Ballot Box Seal Policy set to Seal at close, voting into a
