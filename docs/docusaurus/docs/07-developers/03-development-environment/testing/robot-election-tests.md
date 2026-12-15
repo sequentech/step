@@ -21,7 +21,7 @@ Five synthetic voters elect two council members in one plurality-at-large contes
 
 The test imports the event and census, waits for two trustees to generate the public key, publishes the ballot style and opens online voting. Each voter logs in through Keycloak, downloads the published style, encrypts a ballot and receives a distinct matching receipt. Its authenticated vote history must contain exactly one valid record matching the server’s receipt ID. The administrator closes voting and starts an electoral-results tally through `step-cli`. The assertions read the contest produced by **that tally session**. They check the eligible census, five valid ballots, zero blank or invalid ballots, every candidate's count, and the stored winner positions of Alice first and Bob second. The fixture uses automatic ceremonies, online voting, zero grace period and the explicit do-not-seal policy.
 
-On the OVCS branch, use the [backend runner prerequisites](./backend-e2e.md) and Python 3 with pip on the Docker host. From the checkout root run one of the following commands. Each invocation owns its own Compose project and volumes.
+On the OVCS branch, use the [backend runner prerequisites](./backend-e2e.md). From the checkout root run one of the following commands. Each invocation owns its own Compose project and volumes.
 
 ```bash
 scripts/e2e/run.sh --suite robot
@@ -30,7 +30,7 @@ scripts/e2e/run.sh --suite robot
 STEP_ROBOT_ELECTORATE=1000 scripts/e2e/run.sh --suite robot --skip-images --skip-build
 ```
 
-Reuse cached images and binaries only when their inputs match the checkout. The runner installs the pinned Robot wheel into a temporary directory and mounts it into the driver. An offline host can use a preloaded wheelhouse with pip's `PIP_NO_INDEX` and `PIP_FIND_LINKS`. Open `robot/log.html` under the run's output directory to expand the election steps and see observed values and timings. `robot/report.html` gives the summary and `robot/output.xml` is machine-readable. CI checks the keyword definitions before compiling and reuses the verified wheel offline in the driver. The backend CI workflow uses `--suite all` so the Robot case shares the existing build and bootstrap with the Python journeys. Either suite failing fails the job.
+Reuse cached images and binaries only when their inputs match the checkout. The `.robot` files are run by **step-robot** (`packages/step-robot`), a Rust runner that reads Robot Framework's test data format and implements its keyword libraries in Rust: no Robot Framework or Python is installed for it. It writes Robot's `robot/output.xml` (schema 5), so existing result tools keep working, and Election Test Explorer data under `robot/explorer/`. Open that run with `node packages/election-test-explorer/index.mjs serve <output dir>/robot`; the Explorer shows each test's Given/When/Then steps, arguments, timings and failures. The backend CI workflow uses `--suite all` so the five-ballot case shares the existing build and bootstrap with the Python journeys. Either suite failing fails the job.
 
 The [configuration battery](./election-configuration-battery-run.md) runs this case as its `plurality` lane, beside the core, stack and browser lanes, with `scripts/e2e/run-battery.sh`. Its CI workflow runs it with 1,000 registered voters in a shard of its own.
 

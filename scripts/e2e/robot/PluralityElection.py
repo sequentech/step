@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Robot keywords for a council election in the isolated backend stack."""
 
+import base64
 import json
 import uuid
+from urllib.parse import urlsplit
 
 from robot.api import logger
 from robot.api.deco import keyword, library
@@ -42,6 +44,7 @@ class PluralityElection:
             max_votes=2,
             winning_candidates_num=2,
         )
+        self.document = document
         path = self.cli.directory / "event.json"
         path.write_text(json.dumps(document))
         self.event = client.StepCli.last_id(
@@ -98,6 +101,58 @@ class PluralityElection:
         self.voters = voters[:5]
         logger.info(
             f"Imported one election, one contest, two seats and {census_count:,} synthetic voters."
+        )
+
+    @keyword("the import should keep the area, the area's contest, the titles and a revote limit of ${limit}")
+    def check_import(self, limit: int):
+        rows = self.admin.query(
+            """query ($event: uuid!) {
+              areas: sequent_backend_area(where: {election_event_id: {_eq: $event}}) { id name }
+              links: sequent_backend_area_contest(where: {election_event_id: {_eq: $event}}) { area_id contest_id }
+              contests: sequent_backend_contest(where: {election_event_id: {_eq: $event}}) { id presentation }
+              elections: sequent_backend_election(where: {election_event_id: {_eq: $event}}) { num_allowed_revotes presentation }
+            }""",
+            {"event": self.event},
+        )
+        (area,) = self.document["areas"]
+        self._equal([row["name"] for row in rows["areas"]], [area["name"]], "Imported areas")
+        self._equal(
+            [(link["area_id"], link["contest_id"]) for link in rows["links"]],
+            [(rows["areas"][0]["id"], self.contest)],
+            "The area's contest",
+        )
+        (contest,) = self.document["contests"]
+        (election,) = self.document["elections"]
+        self._equal(
+            [fixtures.display_name(row) for row in rows["contests"]],
+            [fixtures.display_name(contest)],
+            "Contest title",
+        )
+        self._equal(
+            [(row["num_allowed_revotes"], fixtures.display_name(row)) for row in rows["elections"]],
+            [(int(limit), fixtures.display_name(election))],
+            "Election revote limit and title",
+        )
+        logger.info(
+            f"The import kept area {area['name']!r}, its contest and a revote limit of {limit}."
+        )
+
+    @keyword("every receipt should name the event, hold the submitted ciphertext and carry a cast signature")
+    def check_receipts(self):
+        self._equal(len(self.receipts), len(self.voters), "Receipts")
+        for number, (ballot, receipt) in enumerate(self.receipts, 1):
+            self._equal(receipt["election_event_id"], self.event, f"Receipt {number} event")
+            if receipt.get("content") != ballot["content"]:
+                raise AssertionError(f"Receipt {number} does not hold the submitted ciphertext")
+            signature = receipt.get("cast_ballot_signature")
+            if isinstance(signature, str):
+                signature = list(base64.b64decode(signature))
+            if not isinstance(signature, list) or len(signature) != 64:
+                raise AssertionError(f"Receipt {number} signature is not 64 bytes")
+            if not any(signature):
+                raise AssertionError(f"Receipt {number} signature is all zero")
+        logger.info(
+            f"{len(self.receipts)} receipts name the event, hold their ciphertext and a 64-byte signature."
         )
 
     def _step(self, *args):
@@ -200,6 +255,8 @@ class PluralityElection:
     def cast_ballots(self, *ballots):
         self._equal(len(ballots), len(self.voters), "Number of ballots specified")
         receipts = set()
+        self.receipts = []
+        storage = urlsplit(self.client.S3_URL)
         for voter, choices in zip(self.voters, ballots):
             token = self.portal.login(voter.username)
             files = self.portal.status(token)["get_ballot_files_urls"]["files"]
@@ -207,8 +264,15 @@ class PluralityElection:
                 len(files), 1, f"Published ballot styles for voter {len(receipts) + 1}"
             )
             (file,) = files
+            for name in ("event_url", "style_url"):
+                origin = urlsplit(file["urls"][name])
+                if (origin.scheme, origin.netloc) != (storage.scheme, storage.netloc):
+                    raise AssertionError(
+                        f"Ballot file {name} is not served by the event's object storage"
+                    )
             style, _ = self.portal.ballot_style(file)
             ballot = self.portal.encrypt(style, {self.contest: choices.split(",")})
+            self._equal(ballot["electionId"], self.election, "Encrypted ballot election")
             receipt, errors = self.portal.cast(token, ballot)
             if errors or not receipt:
                 raise AssertionError(
@@ -226,6 +290,7 @@ class PluralityElection:
                 "Voter's stored ballot",
             )
             receipts.add(receipt["ballot_id"])
+            self.receipts.append((ballot, receipt))
         self._equal(len(receipts), len(ballots), "Distinct accepted receipts")
         logger.info(
             f"{len(receipts)} different voters received distinct ballot receipts."

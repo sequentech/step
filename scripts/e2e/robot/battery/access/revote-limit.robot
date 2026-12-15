@@ -24,12 +24,13 @@ The import keeps the authored revote limit and the fixture's own cast confirmati
     And the stored election setting "presentation.cast_vote_confirm" should be true
     And the effective configuration is recorded in the log
 
-The published ballot carries the revote limit and the grace period policy
+The published ballot carries the revote limit the import stored and the grace period policy
     [Tags]    layer:import-persistence-publication-contract
     Given a synthetic election event with 1 eligible voters
     And the election setting "num_allowed_revotes" is 2
-    When the administrator imports the election event
-    And the trustees complete the automatic key ceremony
+    And the administrator imports the election event
+    And the stored election setting "num_allowed_revotes" should be 2
+    When the trustees complete the automatic key ceremony
     And the administrator publishes the ballot
     Then the published ballot style setting "num_allowed_revotes" should be 2
     And the published ballot style setting "election_presentation.grace_period_policy" should be "no-grace-period"

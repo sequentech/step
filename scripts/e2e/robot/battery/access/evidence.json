@@ -18,7 +18,7 @@
     "state": "read-back",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/access/revote-limit.robot",
-    "case": "The published ballot carries the revote limit and the grace period policy",
+    "case": "The published ballot carries the revote limit the import stored and the grace period policy",
     "rationale": "The published ballot style of the election carries num_allowed_revotes 2."
   },
   {
@@ -73,7 +73,7 @@
     "state": "read-back",
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/access/revote-limit.robot",
-    "case": "The published ballot carries the revote limit and the grace period policy",
+    "case": "The published ballot carries the revote limit the import stored and the grace period policy",
     "rationale": "The published ballot style election_presentation carries no-grace-period."
   },
   {

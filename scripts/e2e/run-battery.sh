@@ -35,7 +35,7 @@
 #   STEP_E2E_BATTERY_COVERAGE  report (default) or strict
 #   STEP_E2E_IMAGE_TAG         tag of the portal images: local (default), a name, or tree
 #                              (HEAD plus a digest of uncommitted changes)
-#   STEP_E2E_LANE_MINUTES      per-lane budget; past it Robot is interrupted
+#   STEP_E2E_LANE_MINUTES      per-lane budget; past it the lane's runner is interrupted
 #   STEP_E2E_MIN_FREE_GB, STEP_E2E_WARN_FREE_GB  free-space gate (scripts/e2e/free_space.sh)
 set -euo pipefail
 
@@ -402,6 +402,10 @@ if selected core; then
         [[ -x $STEP_E2E_BIN_DIR/$tool ]] || missing+=("$STEP_E2E_BIN_DIR/$tool")
     done
 fi
+# step-robot runs the core, plurality and stack lanes (and is built with the core tools).
+if selected plurality || selected stack; then
+    [[ -x $STEP_E2E_BIN_DIR/step-robot ]] || missing+=("$STEP_E2E_BIN_DIR/step-robot")
+fi
 if ((${#missing[@]})); then
     echo "Missing battery tool(s): ${missing[*]}. Build them (without --skip-build)." >&2
     exit 1
@@ -459,8 +463,9 @@ robot_in() {
     mkdir -p "$results/$lane"
     echo "Lane $lane: background seed $background_seed"
     local container="$PROJECT-robot-$lane"
-    # Past the lane budget Robot gets SIGINT inside its container (tini passes it on): it stops,
-    # fails the cases left and writes its output. 15 minutes later the container is killed.
+    # Past the lane budget the runner (step-robot, or Robot on the browser lane) gets SIGINT
+    # inside its container (tini passes it on): it stops, fails the cases left and writes its
+    # output. 15 minutes later the container is killed.
     if [[ -n ${STEP_E2E_LANE_MINUTES:-} ]]; then
         (
             trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
@@ -477,16 +482,31 @@ robot_in() {
     # Every temporary file of the lane lives under one root inside the driver; the lane guard stops
     # the lane when free space falls under the suite minimum and removes the root at the end.
     local scratch_root="/tmp/step-e2e-$lane"
-    compose run --rm --no-deps --name "$container" --volume "$libraries:/opt/robot-framework:ro" \
-        --env PYTHONPATH=/opt/robot-framework \
+    local runner=(--entrypoint /opt/step-e2e/bin/step-robot driver)
+    # The browser lane's Playwright libraries are still Python: Robot Framework runs it.
+    if [[ $lane == browser ]]; then
+        runner=(--volume "$libraries:/opt/robot-framework:ro" --env PYTHONPATH=/opt/robot-framework
+            --entrypoint python3 driver -m robot --pythonpath .)
+    else
+        runner+=(--explorer "/out/robot/$lane/explorer")
+    fi
+    compose run --rm --no-deps --name "$container" \
         --env "TMPDIR=$scratch_root" --env "STEP_E2E_TMP_ROOT=$scratch_root" \
         --env "STEP_E2E_SUITE_MIN_FREE_MB=${STEP_E2E_SUITE_MIN_FREE_MB:-1024}" \
         --env "STEP_E2E_TMP_REPORT=${STEP_E2E_TMP_REPORT:-}" \
-        --env "STEP_E2E_CREDENTIAL_ISSUER=$credential_issuer" --entrypoint python3 driver \
-        -m robot --pythonpath . --listener scripts.e2e.journeys.lane_guard.LaneGuard \
+        --env "STEP_E2E_CREDENTIAL_ISSUER=$credential_issuer" "${runner[@]}" \
+        --listener scripts.e2e.journeys.lane_guard.LaneGuard \
         --variable "BACKGROUND_SEED:$background_seed" --metadata "Background seed:$background_seed" \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
     if [[ -n $watchdog ]]; then kill "$watchdog" 2>/dev/null || true; fi
+    # Robot's output.xml becomes Explorer data the same way step-robot's does.
+    if [[ $lane == browser && -f $results/$lane/output.xml && ! -x $STEP_E2E_BIN_DIR/step-robot ]]; then
+        echo "No $STEP_E2E_BIN_DIR/step-robot: the browser lane has no Explorer data" >&2
+    elif [[ $lane == browser && -f $results/$lane/output.xml ]]; then
+        compose run --rm --no-deps -T --entrypoint /opt/step-e2e/bin/step-robot driver \
+            --explorer-from "/out/robot/$lane/output.xml" --explorer "/out/robot/$lane/explorer" \
+            || failed+=("$lane-explorer")
+    fi
 }
 report() {
     local outputs=() lane mode=--report-only ran=() set=pr

@@ -133,6 +133,7 @@ class ElectionRules:
         style = self._write("style.json", self._style())
         broken = Path(self.directory) / "broken.json"
         broken.write_text("{ this is not json")
+        self.malformed = str(broken)
         try:
             self._run("interpret", style, str(broken))
         except AssertionError as error:
@@ -141,6 +142,22 @@ class ElectionRules:
             logger.info(f"The runner failure was reported as: {error}")
             return
         raise AssertionError("The runner accepted a malformed selection")
+
+    @keyword("the runner's result file should say it could not parse the selection file")
+    def malformed_selection_result(self):
+        out = Path(self.directory) / "result.json"
+        try:
+            document = json.loads(out.read_text())
+        except (OSError, json.JSONDecodeError) as error:
+            raise AssertionError(f"The runner left no readable result: {error}") from error
+        if not isinstance(document, dict) or document.get("ok") is not False:
+            raise AssertionError(f"The runner's result is not a failure: {str(document)[:STDERR_TAIL]}")
+        expected = f"parsing {self.malformed}"
+        if expected not in str(document.get("error")):
+            raise AssertionError(
+                f"The runner's error {str(document.get('error'))[:STDERR_TAIL]!r} does not mention {expected!r}"
+            )
+        logger.info(f"The runner's result reports: {document['error']}")
 
     def _write(self, name, value):
         path = Path(self.directory) / name

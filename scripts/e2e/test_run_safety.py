@@ -805,7 +805,7 @@ elif args[0] == "compose" and "run" in args and "-c" in args:
     print("3.11")
 elif args[0] == "compose" and "run" in args and "bootstrap" in args and mode == "bootstrap-failure":
     sys.exit(9)
-elif args[0] == "compose" and "run" in args and "robot" in args:
+elif args[0] == "compose" and "run" in args and "--outputdir" in args:
     lane = args[args.index("--outputdir") + 1].rsplit("/", 1)[1]
     output = Path(os.environ["STEP_E2E_OUTPUT_DIR"], "robot", lane, "output.xml")
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -843,7 +843,7 @@ with open(os.environ["FAKE_PYTHON_LOG"], "a") as output:
 class BatteryRunSafety(unittest.TestCase):
     """scripts/e2e/run-battery.sh over OVCS's run.sh, with fake Docker, pip and Robot."""
 
-    TOOLS = ["battery_rules", "battery_audit_ballot", "velvet"]
+    TOOLS = ["battery_rules", "battery_audit_ballot", "velvet", "step-robot"]
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="step-e2e-battery-test-")
@@ -901,6 +901,11 @@ class BatteryRunSafety(unittest.TestCase):
             FAKE_BUILT=" ".join(self.TOOLS),
             STEP_E2E_MIN_FREE_GB="0",
         )
+        # A previous build's step-robot, for the runs that pass --skip-build.
+        built = self.root / ".cache/backend-e2e/bin"
+        built.mkdir(parents=True)
+        (built / "step-robot").write_text("#!/bin/sh\n")
+        (built / "step-robot").chmod(0o755)
 
     def run_battery(self, *args, script="run-battery.sh", **environment):
         return subprocess.run([str(self.root / "scripts/e2e" / script), *args],
@@ -917,16 +922,23 @@ class BatteryRunSafety(unittest.TestCase):
 
     def robot_lanes(self):
         return [a[a.index("--outputdir") + 1].rsplit("/", 1)[1]
-                for a in self.compose("run") if "robot" in a]  # fmt: skip
+                for a in self.compose("run") if "--outputdir" in a]  # fmt: skip
+
+    def lane_run(self):
+        (lane,) = [a for a in self.compose("run") if "--outputdir" in a]
+        return lane
 
     def test_the_core_lane_claims_runs_and_releases_without_a_stack(self):
         result = self.run_battery("--lanes", "core", "--paths", "ballot", STEP_E2E_PROJECT="battery-core")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.compose("up"), [])
         self.assertEqual(self.robot_lanes(), ["core"])
-        (lane,) = [a for a in self.compose("run") if "robot" in a]
+        lane = self.lane_run()
         self.assertIn("--no-deps", lane)
-        self.assertEqual(lane[lane.index("--entrypoint") + 1], "python3")
+        # step-robot runs the lane: no Robot Framework or Python libraries are mounted.
+        self.assertEqual(lane[lane.index("--entrypoint") + 1], "/opt/step-e2e/bin/step-robot")
+        self.assertEqual(lane[lane.index("--explorer") + 1], "/out/robot/core/explorer")
+        self.assertFalse(any("/opt/robot-framework" in arg for arg in lane))
         self.assertEqual(lane[-1], "scripts/e2e/robot/battery/ballot")
         self.assertEqual(lane[lane.index("--include") + 1], "lane-core")
         builds = [c for c in self.calls() if c["args"][0] == "run"]
@@ -992,8 +1004,10 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertEqual(len(ups), 2)
         self.assertIn(overlay, ups[0])
         self.assertEqual(ups[1][-3:], ["voting-portal", "admin-portal", "portal-browser"])
-        (lane,) = [a for a in self.compose("run") if "robot" in a]
+        lane = self.lane_run()
         self.assertIn("lane-browserANDpr", lane)
+        # The browser lane's Playwright libraries are still Python: Robot runs it.
+        self.assertEqual(lane[lane.index("--entrypoint") + 1], "python3")
         self.assertIn(overlay, lane)
         self.assertEqual(len(self.compose("down")), 1)
 
@@ -1170,7 +1184,7 @@ class BatteryRunSafety(unittest.TestCase):
         result = self.run_battery("--lanes", "plurality", "--skip-images", "--skip-build",
                                   STEP_E2E_PROJECT="battery-plurality", STEP_ROBOT_ELECTORATE="1000")  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
-        (lane,) = [a for a in self.compose("run") if "robot" in a]
+        lane = self.lane_run()
         self.assertIn("ELECTORATE:1000", lane)
         self.assertIn("Electorate:1000", lane)
         self.assertEqual(lane[-1], "scripts/e2e/robot/plurality.robot")
@@ -1179,13 +1193,13 @@ class BatteryRunSafety(unittest.TestCase):
         result = self.run_battery("--lanes", "core", "--skip-images", "--include", "family:ballot",
                                   STEP_E2E_PROJECT="battery-strict", STEP_E2E_BATTERY_COVERAGE="strict")  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
-        (lane,) = [a for a in self.compose("run") if "robot" in a]
+        lane = self.lane_run()
         self.assertIn("lane-coreANDfamily:ballot", lane)
         logged = self.python_log.read_text()
         self.assertIn("coverage.py --strict --require-lanes core", logged)
 
     def lane_runs(self):
-        return [a for a in self.compose("run") if "robot" in a]
+        return [a for a in self.compose("run") if "--outputdir" in a]
 
     def test_the_credential_issuer_is_an_explicit_switch_that_defaults_to_none(self):
         issuer = str(self.root / ".devcontainer/docker-compose-robot-credential-issuer.yml")

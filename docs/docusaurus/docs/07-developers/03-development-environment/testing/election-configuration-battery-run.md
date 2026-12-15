@@ -39,11 +39,15 @@ expected rule is unsettled. They cannot establish that a particular policy is co
 
 ## Lanes
 
-Every Robot case carries exactly one lane tag and one `layer:` tag.
+Every case carries exactly one lane tag and one `layer:` tag. The core, plurality and stack lanes
+run with **step-robot** (`packages/step-robot`): it reads the `.robot` and `.resource` files and
+implements Robot Framework's execution rules and the battery's keyword libraries in Rust, so these
+lanes need neither Robot Framework nor Python. The browser lane still runs with Robot Framework
+until its Playwright libraries are ported.
 
 | Lane | Tag | Needs | What runs |
 | --- | --- | --- | --- |
-| core | `lane-core` | The native tools listed in `scripts/e2e/robot/battery/common/core-tools.txt` | OVCS crates (`sequent-core`, `velvet`) without services |
+| core | `lane-core` | step-robot and the native tools listed in `scripts/e2e/robot/battery/common/core-tools.txt` | OVCS crates (`sequent-core`, `velvet`) without services |
 | plurality | none (`scripts/e2e/robot/plurality.robot`) | The backend E2E stack | The five-ballot plurality election |
 | stack | `lane-stack` | The backend E2E stack | Import, key ceremony, publication, casts and tally through `step-cli`, Hasura and harvest |
 | browser | `lane-browser` | The stack and `.devcontainer/docker-compose-robot-portal.yml` | The OVCS voting and admin portals in headless Chromium |
@@ -56,14 +60,18 @@ or another run's project.
 
 ## First start
 
-1. Build the native tools of the core lane once: `STEP_E2E_BINARIES=battery scripts/e2e/build.sh`.
-   It builds only the examples and binaries in `core-tools.txt` into `.cache/backend-e2e/bin`.
+1. Build step-robot and the native tools of the core lane once:
+   `STEP_E2E_BINARIES=battery scripts/e2e/build.sh`. It builds only the examples and binaries in
+   `core-tools.txt` into `.cache/backend-e2e/bin`.
 2. Check the suites without Docker: `scripts/e2e/run-battery.sh --dry-run-only`. It runs Robot's
    dry run per lane, `check_harness.py` and a coverage report, and fails when the selection picks
    no case.
 3. Run the core lane: `scripts/e2e/run-battery.sh --lanes core --skip-build`.
-4. Read `coverage/coverage.md` and each lane's `robot/<lane>/log.html` under the output directory
-   the runner prints at the start (`.cache/backend-e2e/<project>` by default).
+4. Read `coverage/coverage.md` under the output directory the runner prints at the start
+   (`.cache/backend-e2e/<project>` by default), and open every lane's stories, steps and failures
+   in the [Election Test Explorer](https://github.com/sequentech/step/blob/ovcs/packages/election-test-explorer/README.md):
+   `node packages/election-test-explorer/index.mjs serve <output dir>/robot`. Each lane's
+   `robot/<lane>/output.xml` is Robot's schema 5 for any other result tool.
 
 A stack run needs free space for Docker's data and the results: below `STEP_E2E_MIN_FREE_GB`
 (20 GB by default) the run stops before the stack starts and before each lane.
@@ -122,10 +130,10 @@ plurality and stack case and every browser combination, with strict coverage.
 | Job | What it does |
 | --- | --- |
 | `plan` | Reads the shard plan `scripts/e2e/battery-shards.json` and writes the matrix and the expected shards |
-| `checks` | The harness unit tests, the planning tests, the preflight and a dry run |
-| `build` | Builds the native tools, the binaries and the images once and uploads them |
+| `checks` | The Explorer, step-robot and harness unit tests, a step-robot dry run that requires every keyword to be ported, the planning tests, the preflight and a dry run |
+| `build` | Builds step-robot, the native tools, the binaries and the images once and uploads them |
 | `battery` | One job per shard, each with its own stack from the build job's images and binaries |
-| `coverage` | Checks the expected reports and strict coverage across the shards, including when a dependency fails |
+| `coverage` | Checks the expected reports and strict coverage across the shards, including when a dependency fails, and publishes one Election Test Explorer for every shard |
 
 The shard plan is the only list of shards: the matrix, the coverage job's expected shards and
 `check_harness.py` all read it. `check_harness.py` fails unless every lane-tagged case runs in

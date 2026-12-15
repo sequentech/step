@@ -18,10 +18,11 @@
 # STEP_E2E_CARGO_HOME     registry/git cache: a volume name or an absolute host
 #                         path (default volume step-e2e-cargo-home)
 # STEP_E2E_BINARIES       all (default), debug (windmill, beat, harvest,
-#                         messaging-webhooks, step-cli), release (trustee, b4v6)
-#                         or battery (the configuration battery's native tools
-#                         listed in scripts/e2e/robot/battery/common/core-tools.txt,
-#                         dev profile); CI builds the sets on separate runners
+#                         messaging-webhooks, step-cli, step-robot), release (trustee, b4v6)
+#                         or battery (step-robot and the configuration battery's
+#                         native tools listed in
+#                         scripts/e2e/robot/battery/common/core-tools.txt, dev
+#                         profile); CI builds the sets on separate runners
 # CARGO_BUILD_JOBS        parallel rustc jobs (default: all cores)
 set -euo pipefail
 
@@ -122,13 +123,9 @@ $DOCKER run --rm \
                     fi
                 done
             done < /workspaces/step/scripts/e2e/robot/battery/common/core-tools.txt
-            examples=(step-election-checkpoint step-election-plurality step-ballot-screen step-native-coverage step-contest-marks step-record-pc08 step-area-count)
-            flags=(-p e2e)
-            for name in "${examples[@]}"; do flags+=(--example "$name"); done
-            build "${flags[@]}"
-            for name in "${examples[@]}"; do
-                install -m 0755 "$CARGO_TARGET_DIR/debug/examples/$name" "/out/$name"
-            done
+            # The PC-08 importer turns the browser lane'"'"'s Voting Portal capture into Explorer data.
+            build -p e2e --example step-record-pc08
+            install -m 0755 "$CARGO_TARGET_DIR/debug/examples/step-record-pc08" /out/step-record-pc08
             chown "$OUT_UID:$OUT_GID" /out/*
             exit 0
         fi
@@ -142,6 +139,9 @@ $DOCKER run --rm \
             install -m 0755 "$CARGO_TARGET_DIR/debug/harvest" /out/harvest
             install -m 0755 "$CARGO_TARGET_DIR/debug/messaging-webhooks" /out/messaging-webhooks
             install -m 0755 "$CARGO_TARGET_DIR/debug/step-cli" /out/step-cli
+            # Its own Cargo call, so its dependencies do not change the services'"'"' features.
+            build -p step-robot --bin step-robot
+            install -m 0755 "$CARGO_TARGET_DIR/debug/step-robot" /out/step-robot
         fi
         if [[ "$STEP_E2E_BINARIES" != debug ]]; then
             build --release -p trustee --bin trustee

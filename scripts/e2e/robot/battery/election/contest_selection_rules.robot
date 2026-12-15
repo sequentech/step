@@ -162,6 +162,7 @@ A malformed selection file is reported as a runner failure, not as a parse error
     Given A council contest with permissive policies where voters choose between 0 and 2 candidates
     When the ballot style is built
     Then checking a selection file that is not JSON should fail because exited 1
+    And the runner's result file should say it could not parse the selection file
 
 *** Keywords ***
 Three marks in a two-seat contest under over-vote policy
