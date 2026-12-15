@@ -11704,7 +11704,6 @@ dependencies = [
  "openssl",
  "ordered-float 5.1.0",
  "ouroboros 0.18.5",
- "pem",
  "postgres-openssl",
  "quick-error",
  "rand 0.9.3",

@@ -16,6 +16,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use aws_lc_rs::encoding::AsDer;
 use aws_lc_rs::error::KeyRejected;
 use aws_lc_rs::signature::KeyPair as _;
+use base64::engine::general_purpose;
+use base64::Engine as _;
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
@@ -24,6 +26,7 @@ use sha2::{Digest, Sha256};
 use strum_macros::{Display, EnumString};
 use tracing::instrument;
 use uuid::Uuid;
+use x509_parser::pem::parse_x509_pem;
 
 const PKCS8_PEM_TAG: &str = "PRIVATE KEY";
 const PKCS1_PEM_TAG: &str = "RSA PRIVATE KEY";
@@ -83,12 +86,25 @@ pub struct PublicKey {
     pub sha256: String,
 }
 
-/// PEM with the line endings OpenSSL writes.
-fn encode_pem(tag: &str, der: Vec<u8>) -> String {
-    pem::encode_config(
-        &pem::Pem::new(tag, der),
-        pem::EncodeConfig::new().set_line_ending(pem::LineEnding::LF),
-    )
+/// Characters in a line of PEM.
+const PEM_LINE_LENGTH: usize = 64;
+
+/// PEM as OpenSSL writes it.
+fn encode_pem(tag: &str, der: &[u8]) -> String {
+    let encoded = general_purpose::STANDARD.encode(der);
+    let mut pem = format!("-----BEGIN {tag}-----\n");
+    for line in encoded.as_bytes().chunks(PEM_LINE_LENGTH) {
+        pem.push_str(&String::from_utf8_lossy(line));
+        pem.push('\n');
+    }
+    pem.push_str(&format!("-----END {tag}-----\n"));
+    pem
+}
+
+/// The tag and the contents of a PEM text. The error never quotes the text.
+fn parse_pem(pem: &str) -> Result<(String, Vec<u8>)> {
+    let (_, parsed) = parse_x509_pem(pem.as_bytes()).map_err(|_| anyhow!("The key is not PEM"))?;
+    Ok((parsed.label, parsed.contents))
 }
 
 #[derive(Default)]
@@ -131,13 +147,13 @@ impl KeyRing {
         if self.keys.iter().any(|key| key.kid == kid) {
             bail!("Key ID {kid} is configured twice");
         }
-        let parsed = pem::parse(private_key_pem).context("The key is not PEM")?;
-        if parsed.tag() != PKCS8_PEM_TAG {
+        let (tag, contents) = parse_pem(private_key_pem)?;
+        if tag != PKCS8_PEM_TAG {
             bail!("The key must be PKCS#8 (-----BEGIN {PKCS8_PEM_TAG}-----)");
         }
         let (encoding, public_key_der) = match alg {
             KeyAlgorithm::RS256 => {
-                let pair = aws_lc_rs::rsa::KeyPair::from_pkcs8(parsed.contents())
+                let pair = aws_lc_rs::rsa::KeyPair::from_pkcs8(&contents)
                     .map_err(|err| anyhow!("Not an RSA key: {err}"))?;
                 let public =
                     AsDer::<aws_lc_rs::encoding::PublicKeyX509Der>::as_der(pair.public_key())
@@ -189,7 +205,7 @@ impl KeyRing {
                 kid: key.kid.clone(),
                 alg: key.alg,
                 active_from: key.active_from,
-                pem: encode_pem(SPKI_PEM_TAG, key.public_key_der.clone()),
+                pem: encode_pem(SPKI_PEM_TAG, &key.public_key_der),
                 sha256: hex::encode(Sha256::digest(&key.public_key_der)),
             })
             .collect()
@@ -222,12 +238,12 @@ impl PrivateKey {
     /// PKCS#1 (`BEGIN RSA PRIVATE KEY`). An RSA key must have at least
     /// 2048 bits. Errors never quote the key.
     pub fn from_pem(alg: KeyAlgorithm, pem: &str) -> Result<Self> {
-        let parsed = pem::parse(pem).map_err(|_| anyhow!("The key is not PEM"))?;
+        let (tag, contents) = parse_pem(pem)?;
         let der = match alg {
             KeyAlgorithm::RS256 => {
-                let pair = match parsed.tag() {
-                    PKCS8_PEM_TAG => aws_lc_rs::rsa::KeyPair::from_pkcs8(parsed.contents()),
-                    PKCS1_PEM_TAG => aws_lc_rs::rsa::KeyPair::from_der(parsed.contents()),
+                let pair = match tag.as_str() {
+                    PKCS8_PEM_TAG => aws_lc_rs::rsa::KeyPair::from_pkcs8(&contents),
+                    PKCS1_PEM_TAG => aws_lc_rs::rsa::KeyPair::from_der(&contents),
                     tag => bail!(
                         "The key must be PKCS#8 (-----BEGIN {PKCS8_PEM_TAG}-----) or \
                          PKCS#1 (-----BEGIN {PKCS1_PEM_TAG}-----), not {tag}"
@@ -241,7 +257,7 @@ impl PrivateKey {
             }
         };
         Ok(Self {
-            pkcs8_pem: encode_pem(PKCS8_PEM_TAG, der),
+            pkcs8_pem: encode_pem(PKCS8_PEM_TAG, &der),
         })
     }
 
@@ -310,7 +326,7 @@ pub(super) mod testing {
                     .to_vec()
             }
         };
-        encode_pem(PKCS8_PEM_TAG, der)
+        encode_pem(PKCS8_PEM_TAG, &der)
     }
 
     /// A new private key, read as an import reads it.
