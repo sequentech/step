@@ -13,9 +13,16 @@ test("each synthetic authoring field requires a change and detects a stale reloa
     const page = await browser.newPage()
     page.setDefaultTimeout(1200)
     const cases = JSON.parse(readFileSync(new URL("./admin-forms.json",import.meta.url)))
-    assert.equal(cases.length,25)
+    assert.equal(cases.length,31)
     for (const form of cases) {
         const {field, from, to} = form
+        if(form.scope==="tenant"){
+            await page.setContent("<form>"+(field==="settings.language_conf" ? '<input class="MuiSwitch-input" type="checkbox">'.repeat(8) : '<textarea name="'+field+'"></textarea>')+"</form>")
+            await assert.rejects(changeField(page,form,true))
+            await changeField(page,form,false)
+            await changeField(page,form,true)
+            continue
+        }
         const name = ["type","description"].includes(field)?field:"presentation." + field
         const initial = typeof to === "boolean" ? '<label>Switch<input type="checkbox" name="' + name + '"' + (from ? " checked" : "") + '></label>'
             : '<div class="MuiFormControl-root"><input name="' + name + '" value="' + from + '"><button type="button" role="combobox" onclick="document.querySelector(\'ul\').hidden=false">Select</button></div>' +

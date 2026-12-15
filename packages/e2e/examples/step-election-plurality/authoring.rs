@@ -26,7 +26,7 @@ struct Case {
     value: Value,
 }
 
-fn tenant(driver: &Driver, token: &str) -> Result<Value> {
+pub(super) fn tenant(driver: &Driver, token: &str) -> Result<Value> {
     let data = driver.query(
         Some(token),
         "query($id:uuid!){rows:sequent_backend_tenant(where:{id:{_eq:$id}}){settings annotations}}",
@@ -35,7 +35,7 @@ fn tenant(driver: &Driver, token: &str) -> Result<Value> {
     Ok(one(&data["rows"])?.clone())
 }
 
-fn save(driver: &Driver, token: &str, field: &str, value: &Value) -> Result<()> {
+pub(super) fn save(driver: &Driver, token: &str, field: &str, value: &Value) -> Result<()> {
     let mutation=format!("mutation($id:uuid!, $value:jsonb){{result:update_sequent_backend_tenant(where:{{id:{{_eq:$id}}}},_set:{{{field}:$value}}){{affected_rows}}}}");
     let result = driver.query(
         Some(token),

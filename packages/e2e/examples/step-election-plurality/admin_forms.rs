@@ -84,13 +84,67 @@ impl Case {
         Ok(id.clone())
     }
 
+    fn tenant_edit(
+        &self,
+        driver: &Driver,
+        advance: &mut impl FnMut(usize) -> Result<()>,
+    ) -> Result<()> {
+        let (column, key) = self.field.split_once('.').context("Missing tenant field")?;
+        ensure!(matches!(column, "settings" | "annotations"));
+        let token = authoring::admin_token(driver)?;
+        let original = authoring::tenant(driver, &token)?;
+        let result = (|| -> Result<()> {
+            if key == "language_conf" {
+                let mut settings = original["settings"].clone();
+                settings["language_conf"] =
+                    json!({"enabled_language_codes":["en"],"default_language_code":"en"});
+                authoring::save(driver, &token, "settings", &settings)?;
+            }
+            advance(1)?;
+            admin_replay::inspect_with(
+                driver,
+                Some(
+                    json!({"scope":"tenant","record":driver.tenant,"field":self.field,"to":self.to}),
+                ),
+            )?;
+            advance(2)?;
+            let current = authoring::tenant(driver, &authoring::admin_token(driver)?)?;
+            let mut observed = &current[column][key];
+            if key == "language_conf" {
+                observed = &observed["enabled_language_codes"];
+            }
+            ensure!(observed == &self.to, "Unexpected tenant setting");
+            advance(3)
+        })();
+        // Both columns can change when Look & Feel is saved. Never print their values.
+        let fresh = authoring::admin_token(driver)?;
+        let restore_settings = authoring::save(driver, &fresh, "settings", &original["settings"]);
+        let restore_annotations =
+            authoring::save(driver, &fresh, "annotations", &original["annotations"]);
+        restore_settings?;
+        restore_annotations?;
+        ensure!(
+            authoring::tenant(driver, &fresh)? == original,
+            "Tenant restoration failed"
+        );
+        result
+    }
     fn record(&self, dir: &Path, n: usize, state: &str) -> Result<()> {
-        let steps = [
-            "Import the initial setting and verify the stored record",
-            "Edit through the Admin Portal, save and reopen the form",
-            "Verify the changed setting in storage",
-            "Publish and verify the exact setting in the ballot style",
-        ];
+        let steps = if self.scope == "tenant" {
+            [
+                "Keep the original synthetic tenant settings",
+                "Edit through Admin Portal settings",
+                "Verify the changed tenant setting",
+                "Restore and verify the original tenant",
+            ]
+        } else {
+            [
+                "Import the initial setting and verify the stored record",
+                "Edit through the Admin Portal, save and reopen the form",
+                "Verify the changed setting in storage",
+                "Publish and verify the exact setting in the ballot style",
+            ]
+        };
         let count = if self.scope == "area" { 3 } else { 4 };
         let steps=steps.iter().take(count).enumerate().map(|(i,title)|json!({"title":title,"status":if i<n{"passed"}else if i==n{state}else{"pending"}})).collect::<Vec<_>>();
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
@@ -110,6 +164,12 @@ impl Case {
             advance(0)?;
             let mut driver = Driver::new(1)?;
             let mut doc = fixture::document(&driver.tag)?;
+            if self.scope == "tenant" {
+                driver.import(&doc)?;
+                self.tenant_edit(&driver, &mut advance)?;
+                driver.scratch.close()?;
+                return self.record(&dir, 4, "passed");
+            }
             *self.source(&mut doc)? = self.from.clone();
             driver.import(&doc)?;
             let record = self.check_store(&driver, &self.from)?;
@@ -143,7 +203,7 @@ impl Case {
 fn cases() -> Result<Vec<Case>> {
     let cases: Vec<Case> = serde_json::from_str(include_str!("admin-forms.json"))?;
     let mut seen = HashSet::new();
-    ensure!(cases.len() == 25);
+    ensure!(cases.len() == 31);
     for case in &cases {
         ensure!(
             case.id.starts_with("admin-")
@@ -189,9 +249,16 @@ fn exact_authoring_titles_and_distinct_initial_values() {
             "candidate" | "area" => include_str!(
                 "../../../../scripts/e2e/robot/battery/admin/candidate-and-area-forms.robot"
             ),
+            "tenant" => include_str!(
+                "../../../../scripts/e2e/robot/battery/admin/tenant-settings-forms.robot"
+            ),
             _ => panic!(),
         };
         assert_eq!(source.lines().filter(|l| *l == case.title).count(), 1);
+        if case.scope == "tenant" {
+            assert!(source.contains(&case.field) || case.field == "settings.language_conf");
+            continue;
+        }
         let mut doc = fixture::document("0123456789ab").unwrap();
         *case.source(&mut doc).unwrap() = case.from.clone();
         assert_ne!(*case.source(&mut doc).unwrap(), case.to);
