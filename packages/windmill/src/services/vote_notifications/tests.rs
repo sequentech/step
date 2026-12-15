@@ -3,19 +3,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Vote notifications against a real PostgreSQL and a mock endpoint, with
-//! synthetic data: settings in an election event's annotation, keys in the
-//! secrets, synthetic votes with their markers, the attempts of the
+//! synthetic data: settings in a tenant's settings, keys in the secrets, synthetic votes with their markers, the attempts of the
 //! notification task, the review's scan and the reconciliation. Run with
 //! `CAST_VOTE_TEST_DATABASE_URL=… cargo test -p windmill --lib
 //! services::vote_notifications -- --include-ignored --test-threads=1`. The database has no foreign keys
 //! enforced: the votes name areas that have no row.
 
 use super::backoff::{BASE_DELAY, MAX_DELAY};
-use super::keys::{generate_and_store, secret_name, KeyAlgorithm, KeyConfig, PublicKey};
-use super::marker::{take_overdue, Marker, Status, OVERDUE_AFTER};
+use super::keys::{secret_name, store, testing, KeyAlgorithm, KeyConfig, PublicKey};
+use super::marker::{take_overdue, Marker, Status, MARKER_ANNOTATION, OVERDUE_AFTER};
 use super::notify::{http_client, notification_id, notify_vote_cast, Notified, VoteCast};
 use super::reconcile::{notifications, reconcile_votes, valid_votes};
-use super::settings::ANNOTATION;
+use super::settings::{self, SETTINGS_KEY};
 use super::webhook::SIGNATURE_LIFETIME_SECS;
 use crate::services::cast_votes::CastVoteStatus;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
@@ -108,8 +107,8 @@ impl MockEndpoint {
     }
 }
 
-/// An election event with vote notifications, one area and one election
-/// published for it.
+/// An election event of a tenant with vote notifications, one area and one
+/// election published for it.
 pub(super) struct Fixture {
     pub(super) pool: Pool,
     pub(super) client: deadpool_postgres::Client,
@@ -137,8 +136,8 @@ pub(super) fn username_of(voter: &str) -> String {
 }
 
 impl Fixture {
-    /// An election event whose annotation sends to `url`, with `keys`
-    /// generated and stored in the secrets.
+    /// An election event of a new tenant whose settings send to `url`, with
+    /// `keys` generated and imported into the secrets.
     pub(super) async fn new(url: &str, keys: Vec<KeyConfig>, retry_window_secs: u64) -> Self {
         std::env::set_var("SECRETS_BACKEND", "EnvVarMasterSecret");
         std::env::set_var("MASTER_SECRET", MASTER_SECRET);
@@ -153,42 +152,66 @@ impl Fixture {
             )
             .unwrap();
         let mut client = pool.get().await.unwrap();
-        let (tenant, event) = (Uuid::new_v4(), Uuid::new_v4());
+        let tenant = Uuid::new_v4();
         let transaction = client.transaction().await.unwrap();
         let mut public_keys = Vec::new();
         for key in &keys {
             public_keys.push(
-                generate_and_store(&transaction, &tenant, &event, key)
+                store(&transaction, &tenant, key, &testing::private_key(key.alg))
                     .await
                     .unwrap(),
             );
         }
-        transaction.commit().await.unwrap();
-        let fixture = Self {
-            pool,
-            client,
-            tenant,
-            event,
-            area: Uuid::new_v4(),
-            election: Uuid::new_v4(),
-            public_keys,
-        };
         let settings = json!({
             "retry_window_secs": retry_window_secs,
             "keys": keys,
             "webhook": {"endpoint": url, "issuer": "voting", "audience": "receiver"},
         });
+        transaction
+            .execute(
+                "INSERT INTO sequent_backend.tenant (id, settings) VALUES ($1, $2)",
+                &[&tenant, &json!({ SETTINGS_KEY: settings })],
+            )
+            .await
+            .unwrap();
+        transaction.commit().await.unwrap();
+        Self::with_event(pool, client, tenant, public_keys).await
+    }
+
+    /// Another election event of the fixture's tenant, with its own area and
+    /// election.
+    pub(super) async fn another_event(&self) -> Self {
+        let client = self.pool.get().await.unwrap();
+        Self::with_event(
+            self.pool.clone(),
+            client,
+            self.tenant,
+            self.public_keys.clone(),
+        )
+        .await
+    }
+
+    async fn with_event(
+        pool: Pool,
+        client: deadpool_postgres::Client,
+        tenant: Uuid,
+        public_keys: Vec<PublicKey>,
+    ) -> Self {
+        let fixture = Self {
+            pool,
+            client,
+            tenant,
+            event: Uuid::new_v4(),
+            area: Uuid::new_v4(),
+            election: Uuid::new_v4(),
+            public_keys,
+        };
         fixture
             .client
             .execute(
                 "INSERT INTO sequent_backend.election_event \
-                 (id, tenant_id, encryption_protocol, annotations) \
-                 VALUES ($1, $2, 'synthetic', $3)",
-                &[
-                    &event,
-                    &tenant,
-                    &json!({ ANNOTATION: settings.to_string() }),
-                ],
+                 (id, tenant_id, encryption_protocol) VALUES ($1, $2, 'synthetic')",
+                &[&fixture.event, &fixture.tenant],
             )
             .await
             .unwrap();
@@ -280,7 +303,7 @@ impl Fixture {
                     &self.area,
                     &voter,
                     &status.to_string(),
-                    &json!({ "ip": "203.0.113.1", ANNOTATION: Marker::pending(authorized) }),
+                    &json!({ "ip": "203.0.113.1", MARKER_ANNOTATION: Marker::pending(authorized) }),
                 ],
             )
             .await
@@ -316,7 +339,10 @@ impl Fixture {
             }
         };
         self.client
-            .execute(statement, &[&vote, &ANNOTATION, &marker.map(|m| json!(m))])
+            .execute(
+                statement,
+                &[&vote, &MARKER_ANNOTATION, &marker.map(|m| json!(m))],
+            )
             .await
             .unwrap();
     }
@@ -389,35 +415,33 @@ impl Fixture {
         notification_id(&self.event, voter).to_string()
     }
 
-    async fn annotations(&self) -> Value {
+    /// The settings of the fixture's tenant.
+    async fn tenant_settings(&self) -> Value {
         self.client
             .query_one(
-                "SELECT annotations FROM sequent_backend.election_event WHERE id = $1",
-                &[&self.event],
+                "SELECT settings FROM sequent_backend.tenant WHERE id = $1",
+                &[&self.tenant],
             )
             .await
             .unwrap()
             .get(0)
     }
 
-    async fn set_annotations(&self, annotations: Value) {
+    async fn set_tenant_settings(&self, settings: Value) {
         self.client
             .execute(
-                "UPDATE sequent_backend.election_event SET annotations = $2 WHERE id = $1",
-                &[&self.event, &annotations],
+                "UPDATE sequent_backend.tenant SET settings = $2 WHERE id = $1",
+                &[&self.tenant, &settings],
             )
             .await
             .unwrap();
     }
 
-    /// Changes the settings in the annotation.
+    /// Changes the vote notification settings of the tenant.
     async fn change_settings(&self, change: impl FnOnce(&mut Value)) {
-        let annotations = self.annotations().await;
-        let mut settings: Value =
-            serde_json::from_str(annotations[ANNOTATION].as_str().unwrap()).unwrap();
-        change(&mut settings);
-        self.set_annotations(json!({ ANNOTATION: settings.to_string() }))
-            .await;
+        let mut tenant_settings = self.tenant_settings().await;
+        change(&mut tenant_settings[SETTINGS_KEY]);
+        self.set_tenant_settings(tenant_settings).await;
     }
 }
 
@@ -754,12 +778,12 @@ async fn a_new_key_signs_from_its_active_from() {
 
 #[tokio::test]
 #[ignore = "requires the disposable database fixture"]
-async fn election_events_sign_with_their_own_keys() {
+async fn tenants_sign_with_their_own_keys() {
     let endpoints = [
         MockEndpoint::start(&[]).await,
         MockEndpoint::start(&[]).await,
     ];
-    // Two election events with a key of the same name.
+    // Two tenants with a key of the same name.
     let first = Fixture::new(&endpoints[0].url, one_key(), DAY).await;
     let second = Fixture::new(&endpoints[1].url, one_key(), DAY).await;
     let mut attempts = Vec::new();
@@ -770,7 +794,7 @@ async fn election_events_sign_with_their_own_keys() {
             attempts.push(async move { fixture.notify(vote, &name).await });
         }
     }
-    // The tasks of both events run at once.
+    // The tasks of both tenants run at once.
     for outcome in futures::future::join_all(attempts).await {
         assert_eq!(outcome, Notified::Delivered);
     }
@@ -793,9 +817,33 @@ async fn election_events_sign_with_their_own_keys() {
         assert_eq!(bodies.len(), 8);
         for jws in &bodies {
             let claims = verified_claims(jws, &own.public_keys[0]);
+            let realm = claims["realm"].as_str().unwrap();
+            assert!(realm.contains(&own.tenant.to_string()));
             assert_eq!(claims["election_event_id"], json!(own.event));
             assert!(!decodes(jws, &other.public_keys[0]));
         }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable database fixture"]
+async fn the_election_events_of_a_tenant_share_its_settings_and_keys() {
+    let endpoint = MockEndpoint::start(&[]).await;
+    let first = Fixture::new(&endpoint.url, one_key(), DAY).await;
+    let second = first.another_event().await;
+    for fixture in [&first, &second] {
+        let vote = fixture.vote("voter-0", fixture.election).await;
+        assert_eq!(fixture.notify(vote, "voter-0").await, Notified::Delivered);
+    }
+
+    // Both go to the tenant's endpoint, signed with its key, each with the
+    // election event of its vote.
+    let bodies = endpoint.bodies();
+    assert_eq!(bodies.len(), 2);
+    for (jws, fixture) in bodies.iter().zip([&first, &second]) {
+        let claims = verified_claims(jws, &first.public_keys[0]);
+        assert_eq!(claims["election_event_id"], json!(fixture.event));
+        assert_eq!(claims["jti"], json!(fixture.notification_id("voter-0")));
     }
     // The same voter of another election event is another notification.
     assert_ne!(
@@ -806,11 +854,71 @@ async fn election_events_sign_with_their_own_keys() {
 
 #[tokio::test]
 #[ignore = "requires the disposable database fixture"]
+async fn the_settings_are_read_from_the_tenant() {
+    let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    let enabled = |tenant: Uuid| {
+        let client = &fixture.client;
+        async move { settings::is_enabled(client, &tenant).await.unwrap() }
+    };
+    assert!(enabled(fixture.tenant).await);
+    assert!(settings::load(&fixture.client, &fixture.tenant)
+        .await
+        .unwrap()
+        .is_some());
+    // A tenant that does not exist has none.
+    assert!(!enabled(Uuid::new_v4()).await);
+    assert!(settings::load(&fixture.client, &Uuid::new_v4())
+        .await
+        .unwrap()
+        .is_none());
+
+    // The settings can be JSON in a string.
+    let tenant_settings = fixture.tenant_settings().await;
+    fixture
+        .set_tenant_settings(json!({
+            SETTINGS_KEY: tenant_settings[SETTINGS_KEY].to_string(),
+            "other": "x",
+        }))
+        .await;
+    let read = settings::load(&fixture.client, &fixture.tenant)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.webhook.audience, "receiver");
+    // Settings that cannot be read still enable vote notifications, so that
+    // no vote goes without its marker while they are being corrected.
+    fixture
+        .set_tenant_settings(json!({ SETTINGS_KEY: "not json" }))
+        .await;
+    assert!(enabled(fixture.tenant).await);
+    assert!(settings::load(&fixture.client, &fixture.tenant)
+        .await
+        .is_err());
+    // Without the key, or without any settings, they are off.
+    fixture.set_tenant_settings(json!({"other": "x"})).await;
+    assert!(!enabled(fixture.tenant).await);
+    fixture
+        .client
+        .execute(
+            "UPDATE sequent_backend.tenant SET settings = NULL WHERE id = $1",
+            &[&fixture.tenant],
+        )
+        .await
+        .unwrap();
+    assert!(!enabled(fixture.tenant).await);
+    assert!(settings::load(&fixture.client, &fixture.tenant)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable database fixture"]
 async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
     let endpoint = MockEndpoint::start(&[]).await;
     let fixture = Fixture::new(&endpoint.url, one_key(), DAY).await;
     let vote = fixture.vote("voter-1", fixture.election).await;
-    let annotations = fixture.annotations().await;
+    let tenant_settings = fixture.tenant_settings().await;
 
     // The settings name a key that is not in the secrets.
     fixture
@@ -821,7 +929,7 @@ async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
         Notified::Retry(MAX_DELAY)
     );
     // They have no webhook.
-    fixture.set_annotations(annotations.clone()).await;
+    fixture.set_tenant_settings(tenant_settings.clone()).await;
     fixture
         .change_settings(|settings| {
             settings.as_object_mut().unwrap().remove("webhook");
@@ -833,7 +941,7 @@ async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
     );
     // They cannot be read.
     fixture
-        .set_annotations(json!({ ANNOTATION: "{not json" }))
+        .set_tenant_settings(json!({ SETTINGS_KEY: "{not json" }))
         .await;
     assert_eq!(
         fixture.notify(vote, "voter-1").await,
@@ -842,13 +950,13 @@ async fn a_notification_waits_while_its_settings_or_its_key_are_missing() {
     assert!(endpoint.bodies().is_empty());
 
     // Once the settings are right again, the next attempt delivers it.
-    fixture.set_annotations(annotations).await;
+    fixture.set_tenant_settings(tenant_settings).await;
     assert_eq!(fixture.notify(vote, "voter-1").await, Notified::Delivered);
     assert_eq!(endpoint.bodies().len(), 1);
 
-    // An election event whose settings were removed has no notifications.
+    // A tenant whose settings were removed has no notifications.
     let later = fixture.vote("voter-2", fixture.election).await;
-    fixture.set_annotations(json!({})).await;
+    fixture.set_tenant_settings(json!({})).await;
     assert_eq!(
         fixture.notify(later, "voter-2").await,
         Notified::Nothing("no_settings")
@@ -864,7 +972,7 @@ async fn a_key_is_stored_encrypted_and_never_replaced() {
         .client
         .query_one(
             "SELECT value FROM sequent_backend.secret WHERE key = $1",
-            &[&secret_name(&fixture.tenant, &fixture.event, "key-1")],
+            &[&secret_name(&fixture.tenant, "key-1")],
         )
         .await
         .unwrap()
@@ -874,11 +982,15 @@ async fn a_key_is_stored_encrypted_and_never_replaced() {
 
     let mut client = fixture.pool.get().await.unwrap();
     let transaction = client.transaction().await.unwrap();
-    assert!(
-        generate_and_store(&transaction, &fixture.tenant, &fixture.event, &one_key()[0])
-            .await
-            .is_err()
-    );
+    let key = &one_key()[0];
+    assert!(store(
+        &transaction,
+        &fixture.tenant,
+        key,
+        &testing::private_key(key.alg)
+    )
+    .await
+    .is_err());
 }
 
 #[tokio::test]
@@ -984,11 +1096,11 @@ async fn the_reconciliation_lists_every_voter_who_finished_whatever_became_of_th
         .unwrap();
     assert_eq!(voted_at.timestamp_millis(), finished_at.timestamp_millis());
 
-    // An election event without settings has no reconciliation.
+    // A tenant without settings has no reconciliation.
     assert!(reconcile_votes(
         &fixture.pool,
-        &fixture.tenant,
         &Uuid::new_v4(),
+        &fixture.event,
         Vec::new(),
         &usernames
     )

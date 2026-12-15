@@ -832,24 +832,10 @@ actions:
               version: 2
       permissions:
           - role: generate-preview
-    - name: generate_vote_notification_key
+    - name: import_vote_notification_key
       definition:
           kind: synchronous
-          handler: http://{{HARVEST_DOMAIN}}/generate-vote-notification-key
-          forward_client_headers: true
-          request_transform:
-              body:
-                  action: transform
-                  template: "{{$body.input}}"
-              template_engine: Kriti
-              version: 2
-      permissions:
-          - role: election-event-write
-          - role: admin-user
-    - name: vote_notification_keys
-      definition:
-          kind: ""
-          handler: http://{{HARVEST_DOMAIN}}/vote-notification-keys
+          handler: http://{{HARVEST_DOMAIN}}/import-vote-notification-key
           forward_client_headers: true
           request_transform:
               body:
@@ -2046,7 +2032,6 @@ custom_types:
         - name: GenerateGoogleMeetOutput
         - name: GeneratePreviewUrlOutput
         - name: VoteNotificationPublicKey
-        - name: VoteNotificationKeysOutput
         - name: VoteNotificationReconciliationOutput
         - name: ImportCertificateAuthorityOutput
         - name: DeleteCertificateAuthorityOutput

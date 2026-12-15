@@ -3,11 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The marker a vote carries for its notification, in the vote's
-//! `vote_notification` annotation. It is written with the vote, so a vote of
-//! an election event with vote notifications is never without it, and it
+//! `vote_notification` annotation. It is written with the vote, so a vote cast
+//! while its tenant has vote notifications is never without it, and it
 //! says how the notification went.
 
-use crate::services::vote_notifications::settings::ANNOTATION;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::GenericClient;
@@ -16,6 +15,9 @@ use serde_json::Value;
 use std::time::Duration;
 use strum_macros::{Display, EnumString};
 use uuid::Uuid;
+
+/// The annotation of the vote that holds its marker.
+pub const MARKER_ANNOTATION: &str = "vote_notification";
 
 /// How long a pending marker may be overdue before the review task sends its
 /// vote again: longer than a request may take, so an attempt that is still
@@ -73,7 +75,7 @@ impl Marker {
     /// The marker read from a vote's annotations, when it has one that can
     /// be read.
     pub fn of(annotations: Option<&Value>) -> Option<Self> {
-        serde_json::from_value(annotations?.get(ANNOTATION)?.clone()).ok()
+        serde_json::from_value(annotations?.get(MARKER_ANNOTATION)?.clone()).ok()
     }
 
     pub fn is_pending(&self) -> bool {
@@ -124,7 +126,7 @@ pub async fn replace(
                 tenant_id,
                 election_event_id,
                 cast_vote_id,
-                &ANNOTATION,
+                &MARKER_ANNOTATION,
                 &marker,
                 &Status::Pending.to_string(),
                 &i64::from(seen),
@@ -159,22 +161,22 @@ pub async fn take_overdue(client: &impl GenericClient, limit: i64) -> Result<Vec
         "WITH overdue AS ( \
              SELECT tenant_id, election_event_id, id \
              FROM sequent_backend.cast_vote \
-             WHERE annotations->'{ANNOTATION}'->>'status' = '{pending}' \
+             WHERE annotations->'{MARKER_ANNOTATION}'->>'status' = '{pending}' \
                AND COALESCE( \
-                       (annotations->'{ANNOTATION}'->>'next_attempt_at')::timestamptz, \
+                       (annotations->'{MARKER_ANNOTATION}'->>'next_attempt_at')::timestamptz, \
                        created_at) < now() - make_interval(secs => $1) \
              ORDER BY created_at \
              LIMIT $2 \
              FOR UPDATE SKIP LOCKED) \
          UPDATE sequent_backend.cast_vote AS vote \
          SET annotations = jsonb_set(vote.annotations, \
-                 '{{{ANNOTATION},next_attempt_at}}', to_jsonb(now())) \
+                 '{{{MARKER_ANNOTATION},next_attempt_at}}', to_jsonb(now())) \
          FROM overdue \
          WHERE vote.tenant_id = overdue.tenant_id \
            AND vote.election_event_id = overdue.election_event_id \
            AND vote.id = overdue.id \
          RETURNING vote.tenant_id, vote.election_event_id, vote.id, \
-             COALESCE((vote.annotations->'{ANNOTATION}'->>'attempts')::bigint, 0)"
+             COALESCE((vote.annotations->'{MARKER_ANNOTATION}'->>'attempts')::bigint, 0)"
     );
     let rows = client
         .query(&statement, &[&OVERDUE_AFTER.as_secs_f64(), &limit])

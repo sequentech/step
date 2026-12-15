@@ -1,14 +1,14 @@
-mutation GenerateVoteNotificationKeyMutation(
-    $election_event_id: uuid!
+mutation ImportVoteNotificationKeyMutation(
     $kid: String!
     $alg: String!
     $active_from: String!
+    $private_key: String!
     ) {
-    generate_vote_notification_key(
-      election_event_id: $election_event_id
+    import_vote_notification_key(
       kid: $kid
       alg: $alg
       active_from: $active_from
+      private_key: $private_key
       ) {
           kid
           alg

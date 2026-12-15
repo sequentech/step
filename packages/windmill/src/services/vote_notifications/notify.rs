@@ -229,9 +229,7 @@ async fn attempt_once(
         }
         detail.window_ends = Some(vote.created_at + Duration::from_secs(DEFAULT_RETRY_WINDOW_SECS));
         detail.marker = Some(marker.clone());
-        let Some(settings) =
-            settings::load(&transaction, &cast.tenant_id, &cast.election_event_id).await?
-        else {
+        let Some(settings) = settings::load(&transaction, &cast.tenant_id).await? else {
             return Ok(Notified::Nothing("no_settings"));
         };
         let window_ends = vote.created_at + settings.retry_window();
@@ -266,13 +264,7 @@ async fn attempt_once(
         if Utc::now() >= window_ends {
             return Ok(Notified::Expired);
         }
-        let keys = KeyRing::load(
-            &transaction,
-            &cast.tenant_id,
-            &cast.election_event_id,
-            &settings.keys,
-        )
-        .await?;
+        let keys = KeyRing::load(&transaction, &cast.tenant_id, &settings.keys).await?;
         let notification = Notification {
             id,
             username,
@@ -330,7 +322,7 @@ fn backoff(attempt: u32, requested: Option<Duration>) -> Duration {
 }
 
 async fn send(http: &reqwest::Client, endpoint: &str, jws: String) -> Result<Response> {
-    // The URL is the election event's own configuration and may carry a
+    // The URL is the tenant's own configuration and may carry a
     // secret path, so errors are reported without it.
     let mut response = http
         .post(endpoint)

@@ -2,17 +2,19 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The signing keys of an election event's vote notifications. A key has an
+//! The signing keys of a tenant's vote notifications. A key has an
 //! `active_from`: the newest key whose time has come signs, so a new key can
 //! be configured, and its public key handed over, ahead of its first use.
-//! Private keys are kept in the platform's secrets (`sequent_backend.secret`,
-//! encrypted with the master secret of the configured secrets backend), under
-//! a name made of the tenant, the election event and the key ID.
+//! The operator creates the key pair outside the platform and imports the
+//! private key, which is kept in the platform's secrets
+//! (`sequent_backend.secret`, encrypted with the master secret of the
+//! configured secrets backend), under a name made of the tenant and the key
+//! ID.
 
 use crate::services::vault;
 use anyhow::{anyhow, bail, Context, Result};
 use aws_lc_rs::encoding::AsDer;
-use aws_lc_rs::rsa::KeySize;
+use aws_lc_rs::error::KeyRejected;
 use aws_lc_rs::signature::KeyPair as _;
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
@@ -23,8 +25,14 @@ use strum_macros::{Display, EnumString};
 use uuid::Uuid;
 
 const PKCS8_PEM_TAG: &str = "PRIVATE KEY";
+const PKCS1_PEM_TAG: &str = "RSA PRIVATE KEY";
 const SPKI_PEM_TAG: &str = "PUBLIC KEY";
 const SECRET_KEY_PREFIX: &str = "vote_notification_signing_key";
+/// The smallest RSA modulus accepted, in bits.
+const MIN_RSA_BITS: usize = 2048;
+/// How the RSA library names the size limits it refuses keys for.
+const REJECTED_TOO_SMALL: &str = "TooSmall";
+const REJECTED_TOO_LARGE: &str = "TooLarge";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Display, EnumString)]
 pub enum KeyAlgorithm {
@@ -39,7 +47,7 @@ impl From<KeyAlgorithm> for Algorithm {
     }
 }
 
-/// A key as the election event's settings name it.
+/// A key as the tenant's settings name it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeyConfig {
@@ -48,10 +56,10 @@ pub struct KeyConfig {
     pub active_from: DateTime<Utc>,
 }
 
-/// The name of the secret that holds the private key `kid` of an election
-/// event. Secret names are unique across the platform.
-pub fn secret_name(tenant_id: &Uuid, election_event_id: &Uuid, kid: &str) -> String {
-    format!("{SECRET_KEY_PREFIX}-{tenant_id}-{election_event_id}-{kid}")
+/// The name of the secret that holds the private key `kid` of a tenant.
+/// Secret names are unique across the platform.
+pub fn secret_name(tenant_id: &Uuid, kid: &str) -> String {
+    format!("{SECRET_KEY_PREFIX}-{tenant_id}-{kid}")
 }
 
 struct SigningKey {
@@ -88,11 +96,10 @@ pub struct KeyRing {
 }
 
 impl KeyRing {
-    /// Reads every configured key of the election event from the secrets.
+    /// Reads every configured key of the tenant from the secrets.
     pub async fn load(
         transaction: &Transaction<'_>,
         tenant_id: &Uuid,
-        election_event_id: &Uuid,
         configs: &[KeyConfig],
     ) -> Result<Self> {
         let mut ring = Self::default();
@@ -100,8 +107,8 @@ impl KeyRing {
             let pem = vault::read_secret(
                 transaction,
                 &tenant_id.to_string(),
-                Some(&election_event_id.to_string()),
-                &secret_name(tenant_id, election_event_id, &config.kid),
+                None,
+                &secret_name(tenant_id, &config.kid),
             )
             .await
             .with_context(|| format!("Error reading key {} from the secrets", config.kid))?
@@ -192,63 +199,98 @@ impl KeyRing {
     }
 }
 
-/// A new private key as PKCS#8 PEM.
-pub fn generate_private_key(alg: KeyAlgorithm, rsa_size: KeySize) -> Result<String> {
-    let der = match alg {
-        KeyAlgorithm::RS256 => {
-            let pair = aws_lc_rs::rsa::KeyPair::generate(rsa_size)
-                .map_err(|err| anyhow!("Error generating an RSA key: {err}"))?;
-            AsDer::<aws_lc_rs::encoding::Pkcs8V1Der>::as_der(&pair)
-                .map_err(|err| anyhow!("Error encoding the key: {err}"))?
-                .as_ref()
-                .to_vec()
-        }
-    };
-    Ok(encode_pem(PKCS8_PEM_TAG, der))
+/// A private key to import, held as the PKCS#8 PEM the secrets store. Its
+/// `Debug` does not show the key.
+pub struct PrivateKey {
+    pkcs8_pem: String,
 }
 
-/// Whether the election event already has a private key called `kid`.
-pub async fn exists(
-    transaction: &Transaction<'_>,
-    tenant_id: &Uuid,
-    election_event_id: &Uuid,
-    kid: &str,
-) -> Result<bool> {
+impl std::fmt::Debug for PrivateKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PrivateKey(..)")
+    }
+}
+
+/// Why the RSA library refused a key, without the key.
+fn rejected(error: KeyRejected) -> anyhow::Error {
+    match error.description_() {
+        REJECTED_TOO_SMALL => anyhow!("The RSA key must have at least {MIN_RSA_BITS} bits"),
+        REJECTED_TOO_LARGE => anyhow!("The RSA key is too large"),
+        reason => anyhow!("Not an RSA private key ({reason})"),
+    }
+}
+
+impl PrivateKey {
+    /// Reads a private key in PEM: PKCS#8 (`BEGIN PRIVATE KEY`) or, for RSA,
+    /// PKCS#1 (`BEGIN RSA PRIVATE KEY`). An RSA key must have at least
+    /// 2048 bits. Errors never quote the key.
+    pub fn from_pem(alg: KeyAlgorithm, pem: &str) -> Result<Self> {
+        let parsed = pem::parse(pem).map_err(|_| anyhow!("The key is not PEM"))?;
+        let der = match alg {
+            KeyAlgorithm::RS256 => {
+                let pair = match parsed.tag() {
+                    PKCS8_PEM_TAG => aws_lc_rs::rsa::KeyPair::from_pkcs8(parsed.contents()),
+                    PKCS1_PEM_TAG => aws_lc_rs::rsa::KeyPair::from_der(parsed.contents()),
+                    tag => bail!(
+                        "The key must be PKCS#8 (-----BEGIN {PKCS8_PEM_TAG}-----) or \
+                         PKCS#1 (-----BEGIN {PKCS1_PEM_TAG}-----), not {tag}"
+                    ),
+                }
+                .map_err(rejected)?;
+                AsDer::<aws_lc_rs::encoding::Pkcs8V1Der>::as_der(&pair)
+                    .map_err(|err| anyhow!("Error encoding the key: {err}"))?
+                    .as_ref()
+                    .to_vec()
+            }
+        };
+        Ok(Self {
+            pkcs8_pem: encode_pem(PKCS8_PEM_TAG, der),
+        })
+    }
+
+    /// The public key of this private key under the entry `config`.
+    pub fn public_key(&self, config: &KeyConfig) -> Result<PublicKey> {
+        let mut ring = KeyRing::default();
+        ring.add(&config.kid, config.alg, config.active_from, &self.pkcs8_pem)?;
+        ring.public_keys()
+            .pop()
+            .ok_or_else(|| anyhow!("The key was not loaded"))
+    }
+}
+
+/// Whether the tenant already has a private key called `kid`.
+pub async fn exists(transaction: &Transaction<'_>, tenant_id: &Uuid, kid: &str) -> Result<bool> {
     let secret = vault::read_secret(
         transaction,
         &tenant_id.to_string(),
-        Some(&election_event_id.to_string()),
-        &secret_name(tenant_id, election_event_id, kid),
+        None,
+        &secret_name(tenant_id, kid),
     )
     .await
     .with_context(|| format!("Error reading key {kid} from the secrets"))?;
     Ok(secret.is_some())
 }
 
-/// Generates the key `config` names, stores its private key in the secrets
-/// and returns its public key. The secrets refuse a name they already hold,
-/// so a signing key is never replaced under the same key ID.
-pub async fn generate_and_store(
+/// Stores `key`, the private key `config` names, in the secrets and returns
+/// its public key. The secrets refuse a name they already hold, so a signing
+/// key is never replaced under the same key ID.
+pub async fn store(
     transaction: &Transaction<'_>,
     tenant_id: &Uuid,
-    election_event_id: &Uuid,
     config: &KeyConfig,
+    key: &PrivateKey,
 ) -> Result<PublicKey> {
-    let private_key = generate_private_key(config.alg, KeySize::Rsa3072)?;
-    let mut ring = KeyRing::default();
-    ring.add(&config.kid, config.alg, config.active_from, &private_key)?;
+    let public_key = key.public_key(config)?;
     vault::save_secret(
         transaction,
         &tenant_id.to_string(),
-        Some(&election_event_id.to_string()),
-        &secret_name(tenant_id, election_event_id, &config.kid),
-        &private_key,
+        None,
+        &secret_name(tenant_id, &config.kid),
+        &key.pkcs8_pem,
     )
     .await
     .with_context(|| format!("Error storing key {} in the secrets", config.kid))?;
-    ring.public_keys()
-        .pop()
-        .ok_or_else(|| anyhow!("The generated key was not loaded"))
+    Ok(public_key)
 }
 
 /// Keys generated for tests.
@@ -256,9 +298,25 @@ pub async fn generate_and_store(
 pub mod testing {
     use super::*;
 
-    /// A new private key as PKCS#8 PEM, with a small RSA modulus to be quick.
+    /// A new private key as PKCS#8 PEM, with the smallest RSA modulus
+    /// accepted to be quick.
     pub fn generate(alg: KeyAlgorithm) -> String {
-        generate_private_key(alg, KeySize::Rsa2048).unwrap()
+        let der = match alg {
+            KeyAlgorithm::RS256 => {
+                let pair =
+                    aws_lc_rs::rsa::KeyPair::generate(aws_lc_rs::rsa::KeySize::Rsa2048).unwrap();
+                AsDer::<aws_lc_rs::encoding::Pkcs8V1Der>::as_der(&pair)
+                    .unwrap()
+                    .as_ref()
+                    .to_vec()
+            }
+        };
+        encode_pem(PKCS8_PEM_TAG, der)
+    }
+
+    /// A new private key, read as an import reads it.
+    pub fn private_key(alg: KeyAlgorithm) -> PrivateKey {
+        PrivateKey::from_pem(alg, &generate(alg)).unwrap()
     }
 }
 
@@ -267,6 +325,10 @@ mod tests {
     use super::*;
     use chrono::Duration;
     use jsonwebtoken::{decode, decode_header, DecodingKey, Validation};
+    use openssl::ec::{EcGroup, EcKey};
+    use openssl::nid::Nid;
+    use openssl::pkey::PKey;
+    use openssl::rsa::Rsa;
 
     fn verify(jws: &str, key: &PublicKey) -> serde_json::Value {
         let decoding = DecodingKey::from_rsa_pem(key.pem.as_bytes()).unwrap();
@@ -349,19 +411,103 @@ mod tests {
     }
 
     #[test]
-    fn generated_keys_load_and_their_secret_names_differ_per_key() {
-        let pem = generate_private_key(KeyAlgorithm::RS256, KeySize::Rsa2048).unwrap();
-        KeyRing::default()
-            .add("k", KeyAlgorithm::RS256, Utc::now(), &pem)
+    fn secret_names_differ_per_key_and_tenant() {
+        let tenant = Uuid::new_v4();
+        assert_ne!(
+            secret_name(&tenant, "2026-01"),
+            secret_name(&tenant, "2026-02")
+        );
+        assert_ne!(secret_name(&tenant, "k"), secret_name(&Uuid::new_v4(), "k"));
+    }
+
+    fn config() -> KeyConfig {
+        KeyConfig {
+            kid: "k".to_string(),
+            alg: KeyAlgorithm::RS256,
+            active_from: Utc::now(),
+        }
+    }
+
+    fn import(pem: &[u8]) -> Result<PrivateKey> {
+        PrivateKey::from_pem(KeyAlgorithm::RS256, std::str::from_utf8(pem).unwrap())
+    }
+
+    fn error(pem: &[u8]) -> String {
+        format!("{:#}", import(pem).unwrap_err())
+    }
+
+    #[test]
+    fn imports_an_rsa_key_in_pkcs8_or_pkcs1_and_reports_its_public_key() {
+        let rsa = Rsa::generate(3072).unwrap();
+        let pkey = PKey::from_rsa(rsa.clone()).unwrap();
+        let spki = pkey.public_key_to_der().unwrap();
+        for pem in [
+            pkey.private_key_to_pem_pkcs8().unwrap(),
+            rsa.private_key_to_pem().unwrap(),
+        ] {
+            let key = import(&pem).unwrap();
+            assert!(key.pkcs8_pem.starts_with("-----BEGIN PRIVATE KEY-----\n"));
+            let public = key.public_key(&config()).unwrap();
+            assert_eq!(
+                public.pem.as_bytes(),
+                pkey.public_key_to_pem().unwrap().as_slice()
+            );
+            assert_eq!(public.sha256, hex::encode(Sha256::digest(&spki)));
+            let mut ring = KeyRing::default();
+            ring.add("k", KeyAlgorithm::RS256, Utc::now(), &key.pkcs8_pem)
+                .unwrap();
+            assert_eq!(
+                verify(&ring.jws_sign(r#"{"a": 1}"#, None).unwrap(), &public),
+                serde_json::json!({"a": 1})
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_what_is_not_an_rsa_key_of_2048_bits_or_more() {
+        assert_eq!(error(b"not a key"), "The key is not PEM");
+        assert!(
+            error(b"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")
+                .starts_with("Not an RSA private key")
+        );
+
+        let ec =
+            EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap();
+        assert!(error(
+            &PKey::from_ec_key(ec.clone())
+                .unwrap()
+                .private_key_to_pem_pkcs8()
+                .unwrap()
+        )
+        .starts_with("Not an RSA private key"));
+        assert!(error(&ec.private_key_to_pem().unwrap()).contains("not EC PRIVATE KEY"));
+
+        let small = Rsa::generate(1024).unwrap();
+        for pem in [
+            PKey::from_rsa(small.clone())
+                .unwrap()
+                .private_key_to_pem_pkcs8()
+                .unwrap(),
+            small.private_key_to_pem().unwrap(),
+        ] {
+            assert_eq!(error(&pem), "The RSA key must have at least 2048 bits");
+        }
+
+        let public = PKey::from_rsa(Rsa::generate(2048).unwrap())
+            .unwrap()
+            .public_key_to_pem()
             .unwrap();
-        let (tenant, event) = (Uuid::new_v4(), Uuid::new_v4());
-        assert_ne!(
-            secret_name(&tenant, &event, "2026-01"),
-            secret_name(&tenant, &event, "2026-02")
-        );
-        assert_ne!(
-            secret_name(&tenant, &event, "k"),
-            secret_name(&tenant, &Uuid::new_v4(), "k")
-        );
+        assert!(error(&public).contains("not PUBLIC KEY"));
+    }
+
+    #[test]
+    fn errors_and_debug_never_show_the_key() {
+        let pem = testing::generate(KeyAlgorithm::RS256);
+        let body: String = pem.lines().nth(1).unwrap().to_string();
+        let key = import(pem.as_bytes()).unwrap();
+        assert_eq!(format!("{key:?}"), "PrivateKey(..)");
+        let broken = pem.replace(&body, &body[..body.len() / 2]);
+        let message = format!("{:#}", import(broken.as_bytes()).unwrap_err());
+        assert!(!message.contains(&body[..16]), "{message}");
     }
 }

@@ -17,14 +17,10 @@ type CommandResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Args)]
 #[command(
-    about = "Generate a signing key for an election event's vote notifications",
+    about = "Import a signing key for the tenant's vote notifications",
     long_about = None
 )]
-pub struct GenerateVoteNotificationKey {
-    /// Election event id - the election event the key signs for
-    #[arg(long)]
-    election_event_id: String,
-
+pub struct ImportVoteNotificationKey {
     /// Key id - the name the settings and the signatures give the key
     #[arg(long)]
     kid: String,
@@ -36,17 +32,10 @@ pub struct GenerateVoteNotificationKey {
     /// Active from - when the key starts signing, as an RFC 3339 time
     #[arg(long)]
     active_from: DateTime<Utc>,
-}
 
-#[derive(Args)]
-#[command(
-    about = "Print the public keys of an election event's vote notifications",
-    long_about = None
-)]
-pub struct VoteNotificationKeys {
-    /// Election event id - the election event the keys sign for
+    /// Private key file - the private key in PEM, PKCS#8 or PKCS#1
     #[arg(long)]
-    election_event_id: String,
+    private_key_file: PathBuf,
 }
 
 #[derive(Args)]
@@ -67,18 +56,10 @@ pub struct VoteNotificationReconciliation {
 #[derive(GraphQLQuery)]
 #[graphql(
     schema_path = "src/graphql/schema.json",
-    query_path = "src/graphql/generate_vote_notification_key.graphql",
+    query_path = "src/graphql/import_vote_notification_key.graphql",
     response_derives = "Debug,Clone,Deserialize,Serialize"
 )]
-pub struct GenerateVoteNotificationKeyMutation;
-
-#[derive(GraphQLQuery)]
-#[graphql(
-    schema_path = "src/graphql/schema.json",
-    query_path = "src/graphql/get_vote_notification_keys.graphql",
-    response_derives = "Debug,Clone,Deserialize,Serialize"
-)]
-pub struct GetVoteNotificationKeys;
+pub struct ImportVoteNotificationKeyMutation;
 
 #[derive(GraphQLQuery)]
 #[graphql(
@@ -117,37 +98,32 @@ fn send<V: Serialize, D: DeserializeOwned>(request_body: &QueryBody<V>) -> Comma
         .ok_or_else(|| Box::from("The response has no data"))
 }
 
-impl GenerateVoteNotificationKey {
-    /// Execute the command, preserving failures for shell automation.
-    pub fn run(&self) -> CommandResult<()> {
-        let variables = generate_vote_notification_key_mutation::Variables {
-            election_event_id: self.election_event_id.clone(),
+impl ImportVoteNotificationKey {
+    /// The mutation's variables, with the content of the private key file.
+    fn variables(&self) -> CommandResult<import_vote_notification_key_mutation::Variables> {
+        let private_key = std::fs::read_to_string(&self.private_key_file).map_err(|error| {
+            format!("Error reading {}: {error}", self.private_key_file.display())
+        })?;
+        Ok(import_vote_notification_key_mutation::Variables {
             kid: self.kid.clone(),
             alg: self.alg.to_string(),
             active_from: self
                 .active_from
                 .to_rfc3339_opts(SecondsFormat::AutoSi, true),
-        };
-        let data: generate_vote_notification_key_mutation::ResponseData =
-            send(&GenerateVoteNotificationKeyMutation::build_query(variables))?;
+            private_key,
+        })
+    }
+
+    /// Execute the command, preserving failures for shell automation. The
+    /// private key is sent once and never printed.
+    pub fn run(&self) -> CommandResult<()> {
+        let variables = self.variables()?;
+        let data: import_vote_notification_key_mutation::ResponseData =
+            send(&ImportVoteNotificationKeyMutation::build_query(variables))?;
         let key = data
-            .generate_vote_notification_key
+            .import_vote_notification_key
             .ok_or("No key was returned")?;
         println!("{}", serde_json::to_string_pretty(&key)?);
-        Ok(())
-    }
-}
-
-impl VoteNotificationKeys {
-    /// Execute the command, preserving failures for shell automation.
-    pub fn run(&self) -> CommandResult<()> {
-        let variables = get_vote_notification_keys::Variables {
-            election_event_id: self.election_event_id.clone(),
-        };
-        let data: get_vote_notification_keys::ResponseData =
-            send(&GetVoteNotificationKeys::build_query(variables))?;
-        let keys = data.vote_notification_keys.ok_or("No keys were returned")?;
-        println!("{}", serde_json::to_string_pretty(&keys)?);
         Ok(())
     }
 }
@@ -167,5 +143,54 @@ impl VoteNotificationReconciliation {
         std::fs::write(&self.output, document)
             .map_err(|error| format!("Error writing {}: {error}", self.output.display()))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::Parser;
+
+    #[derive(Parser)]
+    struct Cli {
+        #[command(flatten)]
+        import: ImportVoteNotificationKey,
+    }
+
+    fn import(file: &std::path::Path) -> ImportVoteNotificationKey {
+        Cli::try_parse_from([
+            "step",
+            "--kid",
+            "2026-01",
+            "--alg",
+            "RS256",
+            "--active-from",
+            "2026-01-02T03:04:05Z",
+            "--private-key-file",
+            file.to_str().unwrap(),
+        ])
+        .unwrap()
+        .import
+    }
+
+    #[test]
+    fn the_import_sends_the_content_of_the_private_key_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("key.pem");
+        std::fs::write(&file, "-----BEGIN PRIVATE KEY-----\n").unwrap();
+        let variables = import(&file).variables().unwrap();
+        assert_eq!(variables.kid, "2026-01");
+        assert_eq!(variables.alg, "RS256");
+        assert_eq!(variables.active_from, "2026-01-02T03:04:05Z");
+        assert_eq!(variables.private_key, "-----BEGIN PRIVATE KEY-----\n");
+    }
+
+    #[test]
+    fn a_missing_private_key_file_is_an_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let Err(error) = import(&directory.path().join("missing.pem")).variables() else {
+            panic!("a missing file was read");
+        };
+        assert!(error.to_string().contains("missing.pem"));
     }
 }

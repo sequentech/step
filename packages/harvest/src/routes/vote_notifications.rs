@@ -18,7 +18,7 @@ use uuid::Uuid;
 use windmill::postgres::election_event::get_election_event_by_id_if_exist;
 use windmill::services::database::get_hasura_pool;
 use windmill::services::vote_notifications::keys::{
-    exists, generate_and_store, KeyAlgorithm, KeyConfig, KeyRing, PublicKey,
+    exists, store, KeyAlgorithm, KeyConfig, PrivateKey, PublicKey,
 };
 use windmill::services::vote_notifications::reconcile::reconcile;
 use windmill::services::vote_notifications::settings::{self, Settings};
@@ -27,16 +27,18 @@ use windmill::services::vote_notifications::settings::{self, Settings};
 /// travels in the header of every signature.
 const MAX_KID_LENGTH: usize = 64;
 
-#[derive(Serialize, Deserialize, Debug)]
-pub struct GenerateVoteNotificationKeyInput {
-    election_event_id: Uuid,
+/// No `Debug`: it holds the private key.
+#[derive(Deserialize)]
+pub struct ImportVoteNotificationKeyInput {
     kid: String,
     alg: KeyAlgorithm,
     active_from: DateTime<Utc>,
+    /// PKCS#8 or PKCS#1 PEM.
+    private_key: String,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
-pub struct VoteNotificationEventInput {
+pub struct VoteNotificationReconciliationInput {
     election_event_id: Uuid,
 }
 
@@ -60,11 +62,6 @@ impl From<PublicKey> for VoteNotificationPublicKey {
             public_key_sha256: key.sha256,
         }
     }
-}
-
-#[derive(Serialize, Deserialize, Debug)]
-pub struct VoteNotificationKeysOutput {
-    keys: Vec<VoteNotificationPublicKey>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -108,8 +105,9 @@ fn authorized_tenant(claims: &JwtClaims) -> Result<Uuid, RouteError> {
     })
 }
 
-/// Refuses an election event the caller's permission labels do not cover.
-async fn authorize_permission_label(
+/// Refuses an election event the caller may not see or the tenant does not
+/// have.
+async fn authorize_election_event(
     transaction: &Transaction<'_>,
     claims: &JwtClaims,
     tenant_id: &Uuid,
@@ -122,24 +120,7 @@ async fn authorize_permission_label(
         &election_event_id.to_string(),
     )
     .await
-    .map_err(unauthorized)
-}
-
-/// Refuses an election event the caller may not see or the tenant does not
-/// have.
-async fn authorize_election_event(
-    transaction: &Transaction<'_>,
-    claims: &JwtClaims,
-    tenant_id: &Uuid,
-    election_event_id: &Uuid,
-) -> Result<(), RouteError> {
-    authorize_permission_label(
-        transaction,
-        claims,
-        tenant_id,
-        election_event_id,
-    )
-    .await?;
+    .map_err(unauthorized)?;
     get_election_event_by_id_if_exist(
         transaction,
         &tenant_id.to_string(),
@@ -157,14 +138,13 @@ async fn authorize_election_event(
     Ok(())
 }
 
-/// The election event's settings; an election event without vote
-/// notifications has no keys and no reconciliation.
+/// The tenant's settings; a tenant without vote notifications has no
+/// reconciliation.
 async fn settings_of(
     transaction: &Transaction<'_>,
     tenant_id: &Uuid,
-    election_event_id: &Uuid,
 ) -> Result<Settings, RouteError> {
-    settings::load(transaction, tenant_id, election_event_id)
+    settings::load(transaction, tenant_id)
         .await
         .map_err(|error| {
             ErrorResponse::new(
@@ -176,7 +156,7 @@ async fn settings_of(
         .ok_or_else(|| {
             ErrorResponse::new(
                 Status::NotFound,
-                "The election event has no vote notification settings",
+                "The tenant has no vote notification settings",
                 ErrorCode::VoteNotificationsNotConfigured,
             )
         })
@@ -194,14 +174,14 @@ fn valid_kid(kid: &str) -> bool {
     !kid.is_empty() && kid.len() <= MAX_KID_LENGTH && kid.chars().all(allowed)
 }
 
-/// Generates a signing key for the election event's vote notifications and
-/// stores its private key in the secrets. Answers with the key's entry for
-/// the settings and its public key; the private key never leaves the secrets.
-#[instrument(skip(claims))]
-#[post("/generate-vote-notification-key", format = "json", data = "<input>")]
-pub async fn generate_vote_notification_key(
+/// Imports a signing key for the tenant's vote notifications: stores its
+/// private key in the secrets and answers with the key's entry for the
+/// settings and its public key. The private key is never logged.
+#[instrument(skip(claims, input))]
+#[post("/import-vote-notification-key", format = "json", data = "<input>")]
+pub async fn import_vote_notification_key(
     claims: JwtClaims,
-    input: Json<GenerateVoteNotificationKeyInput>,
+    input: Json<ImportVoteNotificationKeyInput>,
 ) -> Result<Json<VoteNotificationPublicKey>, RouteError> {
     let tenant_id = authorized_tenant(&claims)?;
     let body = input.into_inner();
@@ -214,6 +194,14 @@ pub async fn generate_vote_notification_key(
             ErrorCode::InvalidVoteNotificationKey,
         ));
     }
+    let private_key = PrivateKey::from_pem(body.alg, &body.private_key)
+        .map_err(|error| {
+            ErrorResponse::new(
+                Status::BadRequest,
+                &format!("{error:#}"),
+                ErrorCode::InvalidVoteNotificationKey,
+            )
+        })?;
     let key = KeyConfig {
         kid: body.kid,
         alg: body.alg,
@@ -223,76 +211,25 @@ pub async fn generate_vote_notification_key(
     let mut client: DbClient =
         get_hasura_pool().await.get().await.map_err(internal)?;
     let transaction = client.transaction().await.map_err(internal)?;
-    authorize_election_event(
-        &transaction,
-        &claims,
-        &tenant_id,
-        &body.election_event_id,
-    )
-    .await?;
-
-    let taken =
-        exists(&transaction, &tenant_id, &body.election_event_id, &key.kid)
-            .await
-            .map_err(internal)?;
+    let taken = exists(&transaction, &tenant_id, &key.kid)
+        .await
+        .map_err(internal)?;
     if taken {
         return Err(ErrorResponse::new(
             Status::Conflict,
             &format!(
-                "The election event already has a key {}; a signing key is never replaced",
+                "The tenant already has a key {}; a signing key is never replaced",
                 key.kid
             ),
             ErrorCode::VoteNotificationKeyExists,
         ));
     }
 
-    let public_key = generate_and_store(
-        &transaction,
-        &tenant_id,
-        &body.election_event_id,
-        &key,
-    )
-    .await
-    .map_err(internal)?;
+    let public_key = store(&transaction, &tenant_id, &key, &private_key)
+        .await
+        .map_err(internal)?;
     transaction.commit().await.map_err(internal)?;
     Ok(Json(public_key.into()))
-}
-
-/// The public key of every key in the election event's settings.
-#[instrument(skip(claims))]
-#[post("/vote-notification-keys", format = "json", data = "<input>")]
-pub async fn vote_notification_keys(
-    claims: JwtClaims,
-    input: Json<VoteNotificationEventInput>,
-) -> Result<Json<VoteNotificationKeysOutput>, RouteError> {
-    let tenant_id = authorized_tenant(&claims)?;
-    let election_event_id = input.into_inner().election_event_id;
-
-    let mut client: DbClient =
-        get_hasura_pool().await.get().await.map_err(internal)?;
-    let transaction = client.transaction().await.map_err(internal)?;
-    authorize_permission_label(
-        &transaction,
-        &claims,
-        &tenant_id,
-        &election_event_id,
-    )
-    .await?;
-    let settings =
-        settings_of(&transaction, &tenant_id, &election_event_id).await?;
-    let keys = KeyRing::load(
-        &transaction,
-        &tenant_id,
-        &election_event_id,
-        &settings.keys,
-    )
-    .await
-    .map_err(internal)?
-    .public_keys()
-    .into_iter()
-    .map(VoteNotificationPublicKey::from)
-    .collect();
-    Ok(Json(VoteNotificationKeysOutput { keys }))
 }
 
 /// The election event's signed reconciliation document: one compact JWS.
@@ -300,7 +237,7 @@ pub async fn vote_notification_keys(
 #[post("/vote-notification-reconciliation", format = "json", data = "<input>")]
 pub async fn vote_notification_reconciliation(
     claims: JwtClaims,
-    input: Json<VoteNotificationEventInput>,
+    input: Json<VoteNotificationReconciliationInput>,
 ) -> Result<Json<VoteNotificationReconciliationOutput>, RouteError> {
     let tenant_id = authorized_tenant(&claims)?;
     let election_event_id = input.into_inner().election_event_id;
@@ -309,14 +246,14 @@ pub async fn vote_notification_reconciliation(
     {
         let mut client: DbClient = pool.get().await.map_err(internal)?;
         let transaction = client.transaction().await.map_err(internal)?;
-        authorize_permission_label(
+        authorize_election_event(
             &transaction,
             &claims,
             &tenant_id,
             &election_event_id,
         )
         .await?;
-        settings_of(&transaction, &tenant_id, &election_event_id).await?;
+        settings_of(&transaction, &tenant_id).await?;
     }
 
     let document = Box::pin(reconcile(&pool, &tenant_id, &election_event_id))

@@ -291,7 +291,7 @@ struct CastVoteIds<'a> {
     tenant_id: &'a str,
     voter_id: &'a str,
     area_id: &'a str,
-    /// The vote's notification marker, in an election event with vote
+    /// The vote's notification marker, when its tenant has vote
     /// notifications.
     vote_notification: Option<&'a serde_json::Value>,
 }
@@ -466,10 +466,15 @@ pub async fn try_insert_cast_vote(
 
     // Written with the vote, so that no vote is left without its notification
     // when the task below cannot be sent.
-    let vote_notification = vote_notification_settings::is_enabled(&election_event)
-        .then(|| serde_json::to_value(Marker::pending(authorized_election_ids)))
-        .transpose()
-        .map_err(|err| CastVoteError::InsertFailed(err.to_string()))?;
+    let tenant_uuid = parse_uuid_v4(tenant_id)
+        .map_err(|e| CastVoteError::UuidParseFailed(e.to_string(), "tenant_id".to_string()))?;
+    let vote_notification =
+        vote_notification_settings::is_enabled(&hasura_transaction, &tenant_uuid)
+            .await
+            .map_err(|err| CastVoteError::InsertFailed(format!("{err:#}")))?
+            .then(|| serde_json::to_value(Marker::pending(authorized_election_ids)))
+            .transpose()
+            .map_err(|err| CastVoteError::InsertFailed(err.to_string()))?;
     let ids = CastVoteIds {
         election_event_id,
         tenant_id,

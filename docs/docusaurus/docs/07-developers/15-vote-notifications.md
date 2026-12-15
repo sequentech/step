@@ -8,23 +8,25 @@ SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 SPDX-License-Identifier: AGPL-3.0-only
 -->
 
-An election event can tell a system outside the platform that a voter has
-finished voting. Windmill sends a signed HTTP request, once per voter, when
-the voter has cast every ballot available to them. The receiver's endpoint
-and the names it expects in the token are settings of the election event.
+A tenant can tell a system outside the platform that a voter has finished
+voting. Windmill sends a signed HTTP request, once per voter, when the voter
+has cast every ballot available to them in an election event. The
+receiver's endpoint and the names it expects in the token are settings of
+the tenant, and apply to every election event of the tenant.
 
 The browser redirect at the end of voting is best effort, because the voter
 can close the tab before it happens. A notification does not depend on the
-browser: every vote of the election event is stored with a marker for its
-notification, and the marker is followed until the notification is delivered,
-refused or given up (see [Delivery guarantee](#delivery-guarantee)). The
+browser: every vote cast while the tenant has notifications is stored with a
+marker for its notification, and the marker is followed until the
+notification is delivered, refused or given up (see [Delivery guarantee](#delivery-guarantee)). The
 [reconciliation](#reconciliation) lists every voter with what became of their
 notification.
 
 ## Settings
 
-Notifications are off unless the election event has a `vote_notification`
-annotation. Its value is JSON, written as a string like any other annotation:
+Notifications are off unless the tenant has a `vote_notification` key in
+its `settings` (`sequent_backend.tenant.settings`). Its value is a JSON
+object, or the same JSON written as a string:
 
 ```json
 {
@@ -49,8 +51,28 @@ annotation. Its value is JSON, written as a string like any other annotation:
 | `webhook.audience` | The `aud` claim. |
 | `webhook.retryable_unauthorized_codes` | Optional. The `code`s of the `401` answers that are sent again, for example `["bad_signature", "signature_expired"]`. Without it every `401` is sent again. |
 
-Unknown fields are refused. The settings are in the annotations and not in
-the presentation because voters can read the presentation.
+Unknown fields are refused. There is one configuration per tenant: it
+applies to every election event of the tenant, and so do its
+[keys](#keys).
+
+The settings are in the tenant's `settings` because voters cannot read
+them. They are not in the election event's annotations, because those are
+copied into the ballot styles the election event publishes, which voters
+download, nor in its presentation, which voters can read.
+
+To turn notifications on, import the keys first (see [Keys](#keys)), then
+add `vote_notification` to the tenant's settings without replacing their
+other entries, for example:
+
+```sql
+UPDATE sequent_backend.tenant
+SET settings = coalesce(settings, '{}') || jsonb_build_object('vote_notification', '{…}'::jsonb)
+WHERE id = '<tenant>';
+```
+
+To turn them off, remove the entry (`settings - 'vote_notification'`). Votes
+read the settings when they are cast, so either change applies to the next
+vote of every election event of the tenant.
 
 The Windmill beat must run: it schedules the review that sends again the
 votes whose task was lost (see [How it works](#how-it-works)).
@@ -91,7 +113,7 @@ can arrive more than once.
 
 ## How it works
 
-1. **The vote.** When the election event has the annotation, a vote is
+1. **The vote.** When the vote's tenant has the settings, a vote is
    stored with a pending [marker](#the-marker) in its own annotations, in
    the same `INSERT` as the vote. Once the transaction is committed the
    `notify_vote_cast` task is sent. A refused vote stores nothing and sends
@@ -157,7 +179,7 @@ The marker is the `vote_notification` key of the vote's `annotations`:
 | `attempts` | The attempts made so far. A vote that was just cast has 0. |
 | `next_attempt_at` | While pending, when the next attempt is due. |
 | `updated_at` | When the marker was last written by an attempt. For a delivered notification, when it was delivered. |
-| `reason` | For `not_due`, why: `no_notification` (the voter has ballots left), `duplicate` (another vote of the voter is the one that notifies), `refused` (the voter has no username to send), `no_settings` (the annotation was removed) or `vote_not_valid` (the vote was discarded). |
+| `reason` | For `not_due`, why: `no_notification` (the voter has ballots left), `duplicate` (another vote of the voter is the one that notifies), `refused` (the voter has no username to send), `no_settings` (the tenant's settings were removed) or `vote_not_valid` (the vote was discarded). |
 | `authorized_election_ids` | The elections the voter's session was authorized for, when the session was restricted to some. |
 
 A marker is written only while it is pending and counts the attempts the
@@ -168,8 +190,8 @@ Whoever can read a vote's `annotations` can read its marker. That includes
 the voter, for their own votes, as with the IP address and the country
 already kept there.
 
-A vote cast before the election event had the annotation has no marker and
-gives no notification. The [reconciliation](#reconciliation) lists it.
+A vote cast before the tenant had the settings has no marker and gives no
+notification. The [reconciliation](#reconciliation) lists it.
 
 ### When a voter has cast all their ballots
 
@@ -193,8 +215,8 @@ cannot be read, is waited for.
 A vote that waits for an external confirmation (still in progress) is
 retried until the vote is valid; a vote that was discarded gives no
 notification. While the settings or a signing key cannot be read, the vote
-is retried every 5 minutes. If the annotation
-was removed, the marker is settled as `not_due` with nothing sent.
+is retried every 5 minutes. If the tenant's settings were removed, the
+marker is settled as `not_due` with nothing sent.
 
 ### Delivery guarantee
 
@@ -244,35 +266,75 @@ metrics for notifications.
 
 ## Keys
 
-Private keys are PKCS#8 in PEM, `RS256` (RSA, 3,072 bits).
-They are kept in the platform's secrets, under
-`vote_notification_signing_key-<tenant>-<election event>-<kid>`, and never
-appear in the settings.
+Each tenant has its own keys, which sign for all its election events. Keys
+are `RS256`: RSA of at least 2,048 bits; 3,072 bits are recommended. The
+platform does not create keys: the operator creates the key pair, hands the
+public key to the receiver and imports the private key into the platform's
+secrets, where it is kept under
+`vote_notification_signing_key-<tenant>-<kid>`. Private keys never appear in
+the settings.
 
-Keys are managed with `step-cli`, by an administrator with the
-`election-event-write` permission. `generate-vote-notification-key` creates
-a key, stores its private part and prints it as JSON, with the fields
-`kid`, `alg`, `active_from` (the entry for the `keys` setting),
-`public_key` (SPKI PEM) and `public_key_sha256` (the fingerprint). The
-private key is never printed, and an existing key is never replaced:
+### Creating a key pair
+
+Create the private key, as PKCS#8 PEM, on a machine you trust:
 
 ```bash
-cli step generate-vote-notification-key \
-  --election-event-id <election event> \
-  --kid 2026-02 --alg RS256 --active-from 2026-02-01T00:00:00Z
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out 2026-02.key.pem
+chmod 600 2026-02.key.pem
+```
+
+Derive the public key, as SubjectPublicKeyInfo (SPKI) PEM, and send it to
+the receiver:
+
+```bash
+openssl pkey -in 2026-02.key.pem -pubout -out 2026-02.pub.pem
+```
+
+The key's fingerprint, the `public_key_sha256` the platform reports, is the
+SHA-256 of the public key's SPKI in DER, in lowercase hexadecimal. The
+receiver can compare it with the one computed from the public key it got:
+
+```bash
+openssl pkey -pubin -in 2026-02.pub.pem -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
+```
+
+### Importing a key
+
+Keys are imported with `step-cli`, by an administrator of the tenant with
+the `election-event-write` permission. `import-vote-notification-key` reads
+the private key from a file, in PKCS#8 PEM (`BEGIN PRIVATE KEY`) or PKCS#1
+PEM (`BEGIN RSA PRIVATE KEY`), stores it for the administrator's tenant and
+prints, as JSON, the fields `kid`, `alg`, `active_from` (the entry for the
+`keys` setting), `public_key` (SPKI PEM) and `public_key_sha256` (the
+fingerprint). The private key is never printed. A key the platform cannot
+use, such as one that is not RSA or has fewer than 2,048 bits, is refused,
+and an existing key ID is refused too: a key is never replaced.
+
+```bash
+cli step import-vote-notification-key \
+  --kid 2026-02 --alg RS256 --active-from 2026-02-01T00:00:00Z \
+  --private-key-file 2026-02.key.pem
 ```
 
 A key ID has up to 64 letters, digits, `-`, `_` or `.`.
 
-The newest key whose `active_from` has passed signs. To rotate, generate the
-new key with a future `active_from`, add it to the settings, hand its public
-key to the receiver, and remove the old key from the settings once it no
-longer signs. Print the public key of every key in the settings, as a JSON
-object whose `keys` list has the same fields, with:
+The private key passes through the GraphQL API once, as a variable of the
+import. Import it over TLS, and with Hasura's logging of query variables
+off. Check that the printed `public_key_sha256` is the fingerprint the
+receiver has, then add the printed entry (`kid`, `alg`, `active_from`) to
+the `keys` of the tenant's settings (see [Settings](#settings)), and delete
+the private key file:
 
 ```bash
-cli step vote-notification-keys --election-event-id <election event>
+rm 2026-02.key.pem
 ```
+
+### Rotation
+
+The newest key whose `active_from` has passed signs. To rotate, create a
+new key pair, hand its public key to the receiver, import the private key
+with a future `active_from` and add its entry to the settings. Once the new
+key signs, remove the old key's entry from the settings.
 
 ## Reconciliation
 
@@ -281,10 +343,13 @@ cli step vote-notification-reconciliation \
   --election-event-id <election event> --output reconciliation.jws
 ```
 
-The command needs the same permission as the keys. The document is built
-while the command waits, for up to two minutes.
+The command needs the same permission as the key import, and the election
+event must be one of the administrator's tenant that their permission
+labels cover. The document is built while the command waits, for up to two
+minutes.
 
-The file is one compact JWS, signed like a notification, with `iss`, `aud`,
+The file is one compact JWS, signed like a notification with the tenant's
+active key, with `iss`, `aud`,
 `iat`, `reconciliation_id`, `election_event_id`, `realm`, `generated_at`,
 `total_voters` and `votes`: the `notification_id`, `voter_id` and `voted_at`
 of every notification the votes on record give.
@@ -322,8 +387,8 @@ WHERE annotations->'vote_notification'->>'status' = 'pending';
 
 The tests need a disposable PostgreSQL database with the migrations of
 `hasura/migrations/backend-db` applied and the foreign keys of the
-`sequent_backend` schema dropped: their fixture inserts an election without
-its tenant. To drop the foreign keys:
+`sequent_backend` schema dropped: their fixture inserts votes for areas that
+have no row. To drop the foreign keys:
 
 ```sql
 DO $$ DECLARE r record; BEGIN
@@ -341,7 +406,7 @@ export CAST_VOTE_TEST_DATABASE_URL=…
 cargo test -p windmill --lib \
   services::vote_notifications::event_tests -- --include-ignored --test-threads=1
 
-# Keys, delivery to a mock endpoint, the marker, the review's scan and
+# Key storage, delivery to a mock endpoint, the marker, the review's scan and
 # reconciliation
 cargo test -p windmill --lib \
   services::vote_notifications::tests -- --include-ignored --test-threads=1

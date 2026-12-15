@@ -2,23 +2,25 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The vote notification settings of an election event: the JSON in its
-//! `vote_notification` annotation. Annotations are not readable by voters.
+//! The vote notification settings of a tenant: the JSON under
+//! `vote_notification` in its `settings`. They apply to every election event
+//! of the tenant. Voters cannot read a tenant's settings; the annotations of
+//! an election event are not used because they are copied into the ballot
+//! styles it publishes.
 
 use crate::services::vote_notifications::keys::KeyConfig;
 use crate::services::vote_notifications::webhook::WebhookConfig;
 use anyhow::{bail, Context, Result};
 use deadpool_postgres::GenericClient;
-use sequent_core::types::hasura::core::ElectionEvent;
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;
 use uuid::Uuid;
 
-/// The annotation of the election event that holds the settings.
-pub const ANNOTATION: &str = "vote_notification";
+/// The key of the tenant's settings that holds the vote notification settings.
+pub const SETTINGS_KEY: &str = "vote_notification";
 
-/// Retry window of an election event that sets none.
+/// Retry window of settings that set none.
 pub const DEFAULT_RETRY_WINDOW_SECS: u64 = 24 * 60 * 60;
 
 /// Longest retry window the settings can ask for: one that can still be
@@ -43,17 +45,17 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// Reads the settings from the annotation's value: JSON in a string, as
-    /// annotations hold it, or the object itself.
-    pub fn parse(annotation: &Value) -> Result<Self> {
-        let settings: Self = match annotation {
+    /// Reads the settings from their value: the object itself or JSON in a
+    /// string.
+    pub fn parse(value: &Value) -> Result<Self> {
+        let settings: Self = match value {
             Value::String(text) => serde_json::from_str(text),
             other => serde_json::from_value(other.clone()),
         }
-        .with_context(|| format!("Error reading the {ANNOTATION} annotation"))?;
+        .with_context(|| format!("Error reading the tenant's {SETTINGS_KEY} settings"))?;
         if settings.retry_window_secs > MAX_RETRY_WINDOW_SECS {
             bail!(
-                "{ANNOTATION}: retry_window_secs is {}, more than the {MAX_RETRY_WINDOW_SECS} allowed",
+                "{SETTINGS_KEY}: retry_window_secs is {}, more than the {MAX_RETRY_WINDOW_SECS} allowed",
                 settings.retry_window_secs
             );
         }
@@ -65,37 +67,35 @@ impl Settings {
     }
 }
 
-fn annotation(annotations: Option<&Value>) -> Option<&Value> {
-    annotations?.get(ANNOTATION)
-}
-
-/// Whether the election event has vote notifications: its votes send the
-/// notification task. Settings that cannot be read still count, so that no
-/// vote goes without its task while they are being corrected.
-pub fn is_enabled(election_event: &ElectionEvent) -> bool {
-    annotation(election_event.annotations.as_ref()).is_some()
-}
-
-/// The settings of an election event, or nothing when it has none or does not
-/// exist. Settings that cannot be read are an error.
-pub async fn load(
-    client: &impl GenericClient,
-    tenant_id: &Uuid,
-    election_event_id: &Uuid,
-) -> Result<Option<Settings>> {
+/// The tenant's vote notification settings as they are stored, unread.
+async fn stored(client: &impl GenericClient, tenant_id: &Uuid) -> Result<Option<Value>> {
     let row = client
         .query_opt(
-            "SELECT annotations FROM sequent_backend.election_event \
-             WHERE tenant_id = $1 AND id = $2",
-            &[tenant_id, election_event_id],
+            &format!("SELECT settings->'{SETTINGS_KEY}' FROM sequent_backend.tenant WHERE id = $1"),
+            &[tenant_id],
         )
         .await
-        .context("Error reading the election event's annotations")?;
-    let annotations: Option<Value> = match row {
-        Some(row) => row.try_get(0)?,
-        None => None,
-    };
-    annotation(annotations.as_ref())
+        .context("Error reading the tenant's settings")?;
+    match row {
+        Some(row) => Ok(row.try_get(0)?),
+        None => Ok(None),
+    }
+}
+
+/// Whether the tenant has vote notifications: the votes of its election
+/// events send the notification task. Settings that cannot be read still
+/// count, so that no vote goes without its task while they are being
+/// corrected.
+pub async fn is_enabled(client: &impl GenericClient, tenant_id: &Uuid) -> Result<bool> {
+    Ok(stored(client, tenant_id).await?.is_some())
+}
+
+/// The settings of a tenant, or nothing when it has none or does not exist.
+/// Settings that cannot be read are an error.
+pub async fn load(client: &impl GenericClient, tenant_id: &Uuid) -> Result<Option<Settings>> {
+    stored(client, tenant_id)
+        .await?
+        .as_ref()
         .map(Settings::parse)
         .transpose()
 }
@@ -107,30 +107,6 @@ mod tests {
 
     const WEBHOOK: &str =
         r#""webhook": {"endpoint": "https://receiver.invalid/v1", "issuer": "i", "audience": "a"}"#;
-
-    fn election_event(annotations: Option<Value>) -> ElectionEvent {
-        serde_json::from_value(json!({
-            "id": "event",
-            "tenant_id": "tenant",
-            "encryption_protocol": "protocol",
-            "is_archived": false,
-            "annotations": annotations,
-        }))
-        .unwrap()
-    }
-
-    #[test]
-    fn the_annotation_enables_vote_notifications() {
-        assert!(!is_enabled(&election_event(None)));
-        assert!(!is_enabled(&election_event(Some(json!({"other": "x"})))));
-        assert!(is_enabled(&election_event(Some(
-            json!({ ANNOTATION: format!("{{{WEBHOOK}}}") })
-        ))));
-        // Settings that cannot be read must not leave votes without events.
-        assert!(is_enabled(&election_event(Some(
-            json!({ ANNOTATION: "not json" })
-        ))));
-    }
 
     #[test]
     fn settings_are_read_from_a_string_or_an_object_with_a_default_window() {

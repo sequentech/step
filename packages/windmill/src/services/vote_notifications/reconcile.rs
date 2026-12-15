@@ -2,14 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The reconciliation document of an election event, signed with its active
-//! key. It lists the notifications the votes on record give, whatever became
-//! of them: one per voter who cast all their ballots, of the vote that
-//! finished them.
+//! The reconciliation document of an election event, signed with the active
+//! key of its tenant. It lists the notifications the votes on record give,
+//! whatever became of them: one per voter who cast all their ballots, of the
+//! vote that finished them.
 //!
-//! A vote cast before the election event had vote notifications has no
-//! marker: its voter is taken to have a ballot in all the elections of their
-//! area.
+//! A vote cast before the tenant had vote notifications has no marker: its
+//! voter is taken to have a ballot in all the elections of their area.
 
 use crate::services::cast_votes::CastVoteStatus;
 use crate::services::database::get_keycloak_pool;
@@ -63,10 +62,10 @@ pub async fn reconcile_votes(
 ) -> Result<Vec<u8>> {
     let mut client = get_reader(pool).await?;
     let transaction = client.transaction().await?;
-    let settings = settings::load(&transaction, tenant_id, election_event_id)
+    let settings = settings::load(&transaction, tenant_id)
         .await?
-        .ok_or_else(|| anyhow!("The election event has no vote notification settings"))?;
-    let keys = KeyRing::load(&transaction, tenant_id, election_event_id, &settings.keys).await?;
+        .ok_or_else(|| anyhow!("The tenant has no vote notification settings"))?;
+    let keys = KeyRing::load(&transaction, tenant_id, &settings.keys).await?;
     let notifications = notifications(&transaction, votes, usernames).await?;
     let claims = reconciliation_claims(
         tenant_id,

@@ -1182,11 +1182,6 @@ export type UserProfileConfiguration = {
   groups: Array<UserProfileAttributeGroup>;
 };
 
-export type VoteNotificationKeysOutput = {
-  __typename?: 'VoteNotificationKeysOutput';
-  keys: Array<VoteNotificationPublicKey>;
-};
-
 export type VoteNotificationPublicKey = {
   __typename?: 'VoteNotificationPublicKey';
   active_from: Scalars['String']['output'];
@@ -1586,7 +1581,6 @@ export type Mutation_Root = {
   generate_report?: Maybe<GenerateReportOutput>;
   generate_template?: Maybe<GenerateTemplateOutput>;
   generate_transmission_report?: Maybe<GenerateReportOutput>;
-  generate_vote_notification_key?: Maybe<VoteNotificationPublicKey>;
   generate_voter_information_letter: VoterInformationLetterOutput;
   get_ballot_publication_changes?: Maybe<GetBallotPublicationChangesOutput>;
   get_manual_verification_pdf?: Maybe<GetManualVerificationOutput>;
@@ -1605,6 +1599,7 @@ export type Mutation_Root = {
   import_templates?: Maybe<TemplateOutput>;
   import_tenant_config?: Maybe<ImportTenantOutput>;
   import_users?: Maybe<TaskOutput>;
+  import_vote_notification_key?: Maybe<VoteNotificationPublicKey>;
   insertElectionEvent?: Maybe<CreateElectionEventOutput>;
   /** insertTenant */
   insertTenant?: Maybe<InsertTenantOutput>;
@@ -3076,15 +3071,6 @@ export type Mutation_RootGenerate_Transmission_ReportArgs = {
 
 
 /** mutation root */
-export type Mutation_RootGenerate_Vote_Notification_KeyArgs = {
-  active_from: Scalars['String']['input'];
-  alg: Scalars['String']['input'];
-  election_event_id: Scalars['uuid']['input'];
-  kid: Scalars['String']['input'];
-};
-
-
-/** mutation root */
 export type Mutation_RootGenerate_Voter_Information_LetterArgs = {
   election_event_id: Scalars['String']['input'];
   voter_id: Scalars['String']['input'];
@@ -3202,6 +3188,15 @@ export type Mutation_RootImport_UsersArgs = {
   election_event_id?: InputMaybe<Scalars['String']['input']>;
   sha256?: InputMaybe<Scalars['String']['input']>;
   tenant_id: Scalars['String']['input'];
+};
+
+
+/** mutation root */
+export type Mutation_RootImport_Vote_Notification_KeyArgs = {
+  active_from: Scalars['String']['input'];
+  alg: Scalars['String']['input'];
+  kid: Scalars['String']['input'];
+  private_key: Scalars['String']['input'];
 };
 
 
@@ -5728,7 +5723,6 @@ export type Query_Root = {
   sequent_backend_trustee_aggregate: Sequent_Backend_Trustee_Aggregate;
   /** fetch data from the table: "sequent_backend.trustee" using primary key columns */
   sequent_backend_trustee_by_pk?: Maybe<Sequent_Backend_Trustee>;
-  vote_notification_keys?: Maybe<VoteNotificationKeysOutput>;
   vote_notification_reconciliation?: Maybe<VoteNotificationReconciliationOutput>;
 };
 
@@ -6945,11 +6939,6 @@ export type Query_RootSequent_Backend_Trustee_AggregateArgs = {
 
 export type Query_RootSequent_Backend_Trustee_By_PkArgs = {
   id: Scalars['uuid']['input'];
-};
-
-
-export type Query_RootVote_Notification_KeysArgs = {
-  election_event_id: Scalars['uuid']['input'];
 };
 
 

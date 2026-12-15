@@ -554,41 +554,28 @@ cli step hash-passwords \
 
 ---
 
-## Generate Vote Notification Key
+## Import Vote Notification Key
 
-Generates a signing key for the election event's [vote notifications](../../15-vote-notifications.md), stores its private key in the platform's secrets and prints it as JSON (`kid`, `alg`, `active_from`, `public_key`, `public_key_sha256`). Requires the `election-event-write` permission.
+Imports a signing key for the tenant's [vote notifications](../../15-vote-notifications.md): reads the private key from a file, stores it in the platform's secrets and prints the key as JSON (`kid`, `alg`, `active_from`, `public_key`, `public_key_sha256`). The private key is never printed, and an existing key ID is refused. Requires the `election-event-write` permission.
 
 ```bash
-cli step generate-vote-notification-key \
-  --election-event-id <ELECTION_EVENT_ID> \
+cli step import-vote-notification-key \
   --kid <KEY_ID> \
   --alg <ALGORITHM> \
-  --active-from <ACTIVE_FROM>
+  --active-from <ACTIVE_FROM> \
+  --private-key-file <FILE>
 ```
 
-* `--election-event-id` – Election event ID **(required)**
 * `--kid` – Key ID: up to 64 letters, digits, `-`, `_` or `.` **(required)**
 * `--alg` – `RS256` **(required)**
 * `--active-from` – When the key starts signing, as an RFC 3339 time such as `2026-02-01T00:00:00Z` **(required)**
-
----
-
-## Vote Notification Keys
-
-Prints the public key of every signing key in the election event's vote notification settings, as a JSON object with a `keys` list of `kid`, `alg`, `active_from`, `public_key` and `public_key_sha256`. Requires the `election-event-write` permission.
-
-```bash
-cli step vote-notification-keys \
-  --election-event-id <ELECTION_EVENT_ID>
-```
-
-* `--election-event-id` – Election event ID **(required)**
+* `--private-key-file` – The private key: RSA of at least 2,048 bits, in PKCS#8 or PKCS#1 PEM **(required)**
 
 ---
 
 ## Vote Notification Reconciliation
 
-Writes the election event's signed reconciliation document, one compact JWS that lists every voter who cast all their ballots. Requires the `election-event-write` permission.
+Writes the election event's signed reconciliation document, one compact JWS signed with the tenant's active key that lists every voter who cast all their ballots. Requires the `election-event-write` permission.
 
 ```bash
 cli step vote-notification-reconciliation \
