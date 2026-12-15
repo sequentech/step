@@ -320,11 +320,12 @@ A key ID has up to 64 letters, digits, `-`, `_` or `.`.
 
 The private key passes through the GraphQL API once, as a variable of the
 import, so import it over TLS. Hasura can write that request, the key
-included, to its logs: `query-log` records the variables of every request,
-and `http-log` can record the request too, also when the import is refused.
-Before importing, check `HASURA_GRAPHQL_ENABLED_LOG_TYPES` and that
-`HASURA_GRAPHQL_DEV_MODE` is off; `query-log` is not among the log types
-Hasura enables by default. After importing, search Hasura's logs for
+included, to its logs: its query log records the variables of every
+request, and `http-log` can record the request too, also when the import is
+refused. Before importing, check that `HASURA_GRAPHQL_ENABLED_LOG_TYPES`
+does not include the query log and that `HASURA_GRAPHQL_DEV_MODE` is off.
+The deployment templates leave the query log out, and only the development
+environment enables it. After importing, search Hasura's logs for
 `PRIVATE KEY`. A key found there is exposed: leave it out of the settings
 and import a new one under another key ID.
 
