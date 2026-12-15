@@ -134,10 +134,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
 
   @Override
   public String getHelpText() {
-    return "Sequent: This action must always be first! Validates the username and user profile of"
-               + " the user in validation phase.  In success phase, this will save the info"
-               + " necessary in auth notes to create the user - or attach to a pre-registered"
-               + " user.";
+    return "Sequent: This action must always be first! Validates the username and user profile of the user in validation phase.  In success phase, this will save the info necessary in auth notes to create the user - or attach to a pre-registered user.";
   }
 
   @Override
@@ -216,15 +213,13 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
         new ProviderConfigProperty(
             UNSET_ATTRIBUTES,
             "Unset Attributes",
-            "Comma-separated list of attributes that the user needs to have unset and otherwise the"
-                + " authenticator should fail.",
+            "Comma-separated list of attributes that the user needs to have unset and otherwise the authenticator should fail.",
             ProviderConfigProperty.STRING_TYPE,
             ""),
         new ProviderConfigProperty(
             UNIQUE_ATTRIBUTES,
             "Unique Attributes",
-            "Comma-separated list of attributes that should not be set to other users and otherwise"
-                + " the authenticator should fail.",
+            "Comma-separated list of attributes that should not be set to other users and otherwise the authenticator should fail.",
             ProviderConfigProperty.STRING_TYPE,
             ""),
         new ProviderConfigProperty(
@@ -236,23 +231,20 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
         new ProviderConfigProperty(
             PASSWORD_EXPIRATION_USER_ATTRIBUTE,
             "Password Expiration User Attribute",
-            "User attribute to use for storing the Password Expiration Date. Should be read-only."
-                + " If the attribute is set and the password has expired, login will fail.",
+            "User attribute to use for storing the Password Expiration Date. Should be read-only. If the attribute is set and the password has expired, login will fail.",
             ProviderConfigProperty.STRING_TYPE,
             PASSWORD_EXPIRATION_USER_ATTRIBUTE_DEFAULT),
         new ProviderConfigProperty(
             HIDDEN_PROFILE_ATTRIBUTES,
             "Hidden Profile Attributes",
-            "Comma-separated list of profile attributes to hide from the form and ignore if"
-                + " Keycloak marks them as required.",
+            "Comma-separated list of profile attributes to hide from the form and ignore if Keycloak marks them as required.",
             ProviderConfigProperty.STRING_TYPE,
             HIDDEN_PROFILE_ATTRIBUTES_DEFAULT),
         new ProviderConfigProperty(
             POST_ELECTION_ATTRIBUTE,
             "Post Election Attribute",
-            "Form field with the voter's Post: the ID or any label (name, alias, external ID) of"
-                + " its election, which restricts the channels offered for codes. When empty or"
-                + " matching no election, only channels every Post offers are shown.",
+            "Form field with the voter's Post: the ID or any label (name, alias, external ID) of its election, which restricts the channels"
+                + " offered for codes. When empty or matching no election, only channels every Post offers are shown.",
             ProviderConfigProperty.STRING_TYPE,
             ""),
         channelChoicePolicy,
@@ -674,8 +666,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
       iterations = policy.getHashIterations();
       if (provider == null) {
         log.warnv(
-            "Password hash provider {0} is unavailable; using the default provider for dummy"
-                + " hashing",
+            "Password hash provider {0} is unavailable; using the default provider for dummy hashing",
             policy.getHashAlgorithm());
         provider = context.getSession().getProvider(PasswordHashProvider.class);
         iterations = -1;
@@ -715,8 +706,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
                   "Unique attribute %s with value=%s present in more than one user",
                   attribute, value);
           log.infov(
-              "lookupUserByFormData(): checkUniqueAttributes attribute {0} with value {0} present"
-                  + " in other users",
+              "lookupUserByFormData(): checkUniqueAttributes attribute {0} with value {0} present in other users",
               attribute, value);
           return Optional.of(formattedErrorMessage);
         }
@@ -764,10 +754,21 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     if (loginNameLookupEnabled(configMap)) {
       List<String> configuredSearchAttributes =
           parseAttributesList(configMap.get(SEARCH_ATTRIBUTES));
+      // The profile definition can explicitly hide a name independently of the flow.
+      var hiddenByProfile =
+          Utils.getRealmUserProfileAttributes(context.getSession()).stream()
+              .filter(
+                  a ->
+                      a.getAnnotations() != null
+                          && "true"
+                              .equalsIgnoreCase(String.valueOf(a.getAnnotations().get("hidden"))))
+              .map(a -> a.getName())
+              .collect(Collectors.toSet());
       form.setAttribute(
           "lookupOnlyNameFields",
           Stream.of(UserModel.FIRST_NAME, UserModel.LAST_NAME)
               .filter(configuredSearchAttributes::contains)
+              .filter(name -> !hiddenByProfile.contains(name))
               .filter(name -> !hiddenProfileAttributes.contains(name))
               .collect(Collectors.toList()));
     }
@@ -1422,8 +1423,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     if (passwordExpirationUserAttribute == null) {
       // shouldn't happen since we have a fall-back attribute name
       log.info(
-          "checkPasswordExpiration: password expiration user attribute configuration is null -"
-              + " return true");
+          "checkPasswordExpiration: password expiration user attribute configuration is null - return true");
       return true;
     }
 
@@ -1442,8 +1442,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
       if (currentTime > passwordExpirationInt) {
         // the user has an expired password
         log.infov(
-            "checkPasswordExpiration: expired password, currentTime[{0}] >"
-                + " passwordExpirationInt[{1}]",
+            "checkPasswordExpiration: expired password, currentTime[{0}] > passwordExpirationInt[{1}]",
             currentTime, passwordExpirationInt);
 
         context.getEvent().user(user);
@@ -1459,8 +1458,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
       }
 
       log.infov(
-          "checkPasswordExpiration: password not expired, currentTime[{0}] <="
-              + " passwordExpirationInt[{1}]",
+          "checkPasswordExpiration: password not expired, currentTime[{0}] <= passwordExpirationInt[{1}]",
           currentTime, passwordExpirationInt);
       return true;
 

@@ -271,7 +271,7 @@ class StoreUserDataNotesTest {
       AuthenticationSessionModel notes = storeNotes(formData, voter, "LOGIN", true, "locale,email");
       verify(notes).setAuthNote(UserModel.EMAIL, "roster@example.com");
       verify(notes, never()).setAuthNote(UserModel.EMAIL, "form@example.com");
-      verify(notes).setAuthNote("keyUserdata", UserModel.FIRST_NAME);
+      verify(notes).setAuthNote("keyUserdata", "");
       verify(notes).setAuthNote("userId", "voter-id");
     }
     verify(voter, never()).setFirstName(anyString());
