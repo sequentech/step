@@ -166,5 +166,37 @@
     "field": "audit_button_cfg",
     "from": "show",
     "to": "show-in-help"
+  },
+  {
+    "id": "admin-candidate-1",
+    "title": "The administrator sets a candidate's type in the candidate form",
+    "scope": "candidate",
+    "field": "type",
+    "from": "robot-old-type",
+    "to": "robot-admin-type"
+  },
+  {
+    "id": "admin-candidate-2",
+    "title": "The administrator marks a candidate as a category list in the candidate form",
+    "scope": "candidate",
+    "field": "is_category_list",
+    "from": false,
+    "to": true
+  },
+  {
+    "id": "admin-candidate-3",
+    "title": "The administrator marks a candidate as not a category list in the candidate form",
+    "scope": "candidate",
+    "field": "is_category_list",
+    "from": true,
+    "to": false
+  },
+  {
+    "id": "admin-area-1",
+    "title": "The administrator describes an area in the area form",
+    "scope": "area",
+    "field": "description",
+    "from": "Robot old area description",
+    "to": "Robot admin area description"
   }
 ]

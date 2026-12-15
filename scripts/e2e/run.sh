@@ -69,7 +69,7 @@ if [[ $native_case == rust-event-branding || $native_case == rust-ballot-layout 
         exit 2
     fi
 fi
-if [[ -n $admin_case && ( $native_case != rust-admin-forms || ! $admin_case =~ ^admin-((event|contest)-[1-8]|election-[1-5])$ ) ]]; then
+if [[ -n $admin_case && ( $native_case != rust-admin-forms || ! $admin_case =~ ^admin-((event|contest)-[1-8]|election-[1-5]|candidate-[1-3]|area-1)$ ) ]]; then
     echo 'Choose a known admin form case with --suite rust-admin-forms' >&2
     exit 2
 fi

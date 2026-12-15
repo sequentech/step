@@ -71,7 +71,7 @@ pub(super) fn english(row: &Value) -> Option<&str> {
     .filter_map(Value::as_str)
     .find(|v| !v.is_empty())
 }
-fn named<'a>(rows: &'a Value, name: &str) -> Result<&'a Value> {
+pub(super) fn named<'a>(rows: &'a Value, name: &str) -> Result<&'a Value> {
     let mut matches = array(rows)?.iter().filter(|r| english(r) == Some(name));
     let result = matches.next().context("Named item missing")?;
     ensure!(matches.next().is_none(), "Ambiguous name");
