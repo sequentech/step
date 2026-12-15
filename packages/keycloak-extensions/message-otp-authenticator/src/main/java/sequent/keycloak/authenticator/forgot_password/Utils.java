@@ -424,7 +424,7 @@ public class Utils {
     formparams.add(new BasicNameValuePair("secret", secret));
     formparams.add(new BasicNameValuePair("response", captcha));
     formparams.add(new BasicNameValuePair("remoteip", context.getConnection().getRemoteAddr()));
-    log.debugv("validateRecaptcha(): secret={0},  captcha={1}", secret, captcha);
+    log.debug("validateRecaptcha(): sending verification request");
     try {
       UrlEncodedFormEntity form = new UrlEncodedFormEntity(formparams, "UTF-8");
       post.setEntity(form);
