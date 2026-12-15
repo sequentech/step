@@ -3181,12 +3181,10 @@ name = "e2e"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
  "clap",
  "crc32fast",
  "csv",
  "flate2",
- "html5ever 0.35.0",
  "rand 0.9.3",
  "reqwest",
  "rocket",
@@ -3194,11 +3192,8 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "sha2 0.10.9",
- "tar",
  "tempfile",
  "tokio",
- "url",
  "uuid",
 ]
 

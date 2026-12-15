@@ -2,25 +2,26 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
 
-# Run an election scenario or the Robot battery on one isolated 10.1 stack.
+# Run the five-ballot election and the configuration battery on one isolated 10.1 stack.
+# step-robot (packages/step-robot) runs the core, plurality and stack lanes; Robot Framework
+# still runs the browser lane, whose Playwright libraries are Python.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$root"
 original=("$@")
-keep=false down=false images=true build=true dry_only=false nightly=false build_only=false native=false
-save_images='' load_images='' native_case='' replay_to='' inspect_admin=false admin_case='' branding_case='' layout_case='' cast_case=''
+keep=false down=false images=true build=true dry_only=false nightly=false build_only=false
+save_images='' load_images=''
 lanes=core,plurality,stack,browser
 filters=() includes=() paths='' seed='' chosen=()
-usage='run.sh [--suite robot|rust-plurality|rust-revote-contract|rust-revote-stack|rust-pc08-browser|rust-event-contracts|rust-import-checks|rust-mayoral|rust-ballot-service|rust-event-branding|rust-ballot-layout|rust-ballot-behaviour|rust-admin-forms|rust-cast-dialogs] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
-       [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--replay-to imported|ceremony|open|cast|tally] [--inspect-admin-replay] [--admin-case ID] [--branding-case ID] [--layout-case ID] [--cast-case PC-01] [--skip-images]
+usage='run.sh [--suite robot] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
+       [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--skip-images]
        [--skip-build] [--build-only] [--save-images DIR] [--load-images DIR] [--dry-run-only] | --down'
 while (($#)); do
     case "$1" in
         --suite)
             case "${2:-}" in
-                robot) native=false; native_case='' ;;
-                rust-plurality|rust-revote-contract|rust-revote-stack|rust-pc08-browser|rust-event-contracts|rust-import-checks|rust-mayoral|rust-ballot-service|rust-event-branding|rust-ballot-layout|rust-ballot-behaviour|rust-admin-forms|rust-cast-dialogs) native=true; native_case=$2 ;;
-                *) echo 'Use --suite robot, rust-plurality, rust-revote-contract, rust-revote-stack, rust-pc08-browser, rust-event-contracts, rust-import-checks, rust-mayoral, rust-ballot-service, rust-event-branding, rust-ballot-layout, rust-ballot-behaviour, rust-admin-forms or rust-cast-dialogs' >&2; exit 2 ;;
+                robot) ;;
+                *) echo 'Use --suite robot' >&2; exit 2 ;;
             esac
             shift ;;
         --lanes) lanes=${2:?--lanes needs a list}; shift ;;
@@ -33,12 +34,6 @@ while (($#)); do
         --dry-run-only) dry_only=true ;;
         --build-only) build_only=true ;;
         --keep) keep=true ;;
-        --cast-case) cast_case=${2:?--cast-case needs an id}; shift ;;
-        --layout-case) layout_case=${2:?--layout-case needs an id}; shift ;;
-        --branding-case) branding_case=${2:?--branding-case needs an id}; shift ;;
-        --admin-case) admin_case=${2:?--admin-case needs an id}; shift ;;
-        --inspect-admin-replay) inspect_admin=true ;;
-        --replay-to) replay_to=${2:?--replay-to needs a checkpoint}; shift ;;
         --down) down=true ;;
         --skip-images) images=false ;;
         --save-images) save_images=${2:?--save-images needs a directory}; shift ;;
@@ -49,70 +44,11 @@ while (($#)); do
     esac
     shift
 done
-if [[ -n $replay_to ]]; then
-    if [[ $native_case != rust-plurality || -n ${CI:-} || -n ${GITHUB_ACTIONS:-} ]] || ! $keep || $down || $build_only; then
-        echo 'Replay requires a local --suite rust-plurality --keep run outside CI.' >&2
-        exit 2
-    fi
-    case "$replay_to" in
-        imported|ceremony|open|cast|tally) ;;
-        *) echo 'Unknown replay checkpoint' >&2; exit 2 ;;
-    esac
-fi
-if $inspect_admin && { [[ $replay_to != imported || -n ${STEP_E2E_COMPOSE_OVERLAY:-} || -n ${STEP_E2E_EXTRA_SERVICES+set} ]]; }; then
-    echo 'Admin inspection requires the local imported replay with its own private overlay.' >&2
-    exit 2
-fi
-if [[ $native_case == rust-event-branding || $native_case == rust-ballot-layout || $native_case == rust-ballot-behaviour || $native_case == rust-admin-forms || $native_case == rust-cast-dialogs ]]; then
-    if [[ -n ${CI:-} || -n ${GITHUB_ACTIONS:-} || -n ${STEP_E2E_COMPOSE_OVERLAY:-} || -n ${STEP_E2E_EXTRA_SERVICES+set} ]] || $keep || $down || $build_only; then
-        echo 'Native voting portal cases require a fresh local stack with its private browser overlay.' >&2
-        exit 2
-    fi
-fi
-if [[ -n $admin_case && ( $native_case != rust-admin-forms || ! $admin_case =~ ^admin-((event|contest)-[1-8]|election-[1-5]|candidate-[1-3]|area-1|tenant-[1-6])$ ) ]]; then
-    echo 'Choose a known admin form case with --suite rust-admin-forms' >&2
-    exit 2
-fi
-if [[ $native_case == rust-event-branding ]]; then
-    case "$branding_case" in
-        ''|branding-event-logo|branding-platform-logo|branding-blank-logo|branding-page-title|branding-event-icon|branding-platform-icon|branding-blank-icon|branding-event-css|branding-default-css) ;;
-        *) echo 'Unknown native branding case' >&2; exit 2 ;;
-    esac
-elif [[ -n $branding_case ]]; then
-    echo '--branding-case is only for the native event branding suite.' >&2
-    exit 2
-fi
-if [[ $native_case == rust-ballot-layout ]]; then
-    case "$layout_case" in
-        ''|P1a|P1b|P2a|P2b|P3a|P3b|P4a|P4b|P5a|P5b|P6a|P6b|P6c|P7a|P7b|P9a|P9b|P9c|P10a|P10b|P11a|P11b|P12a|P12b|P13a|P13b|P14a|P14b|P15a|P15b|P16a|P16b|P17a|P17b|K1a|K1b|P18a|P18b|P19a|P19b|P20a|P20b|P20c|P21a|P21b|P22a|P22b|S1a|S1b|S2) ;;
-        *) echo 'Unknown native ballot layout case' >&2; exit 2 ;;
-    esac
-elif [[ -n $layout_case ]]; then
-    echo '--layout-case is only for the native ballot layout suite.' >&2
-    exit 2
-fi
-if [[ $native_case == rust-cast-dialogs ]]; then
-    case "$cast_case" in
-        ''|PC-01|PC-02|PC-03|PC-04|PC-05|PC-06|PC-07|PC-08a|PC-08b|PC-04c|PC-07c) ;;
-        *) echo 'Unknown native cast-dialog case; use rust-pc08-browser for PC-08.' >&2; exit 2 ;;
-    esac
-elif [[ -n $cast_case ]]; then
-    echo '--cast-case is only for the native cast-dialog suite.' >&2
-    exit 2
-fi
-if $native; then
-    if [[ -n $paths || ${#filters[@]} -ne 0 || ${#includes[@]} -ne 0 ]] || $nightly || $dry_only; then
-        echo 'A native suite runs a fixed story; Robot filters do not apply.' >&2
-        exit 2
-    fi
-    lanes=plurality
-fi
 selected() { [[ ",$lanes," == *",$1,"* ]]; }
 for lane in ${lanes//,/ }; do
     case "$lane" in core|plurality|stack|browser) ;; *) echo "Unknown lane: $lane" >&2; exit 2 ;; esac
 done
 battery=scripts/e2e/robot/battery
-suites=(scripts/e2e/robot/plurality.robot "$battery")
 # The battery directories or suite files the core, stack and browser lanes run, for sharded CI jobs.
 targets=("$battery")
 if [[ -n $paths ]]; then
@@ -135,17 +71,66 @@ install_browser() {
         --platform manylinux_2_28_x86_64 --platform manylinux1_x86_64 --upgrade \
         --target "$1" -r "$battery/portal/requirements-browser.txt"
 }
+lane_filters() {
+    local tag=$1
+    if ((${#includes[@]})); then
+        for include in ${includes[@]+"${includes[@]}"}; do printf '%s\n' --include "${tag}AND${include}"; done
+    else
+        printf '%s\n' --include "$tag"
+    fi
+    for filter in ${filters[@]+"${filters[@]}"}; do printf '%s\n' "$filter"; done
+}
+# What a lane runs, one argument per line: its name, tag selection, variables and suites.
+lane_selection() {
+    local scope
+    case "$1" in
+        core) printf '%s\n' --name 'Core lane'; lane_filters lane-core; printf '%s\n' "${targets[@]}" ;;
+        plurality)
+            for filter in ${filters[@]+"${filters[@]}"}; do printf '%s\n' "$filter"; done
+            for include in ${includes[@]+"${includes[@]}"}; do printf '%s\n' --include "$include"; done
+            printf '%s\n' --variable "ELECTORATE:${STEP_ROBOT_ELECTORATE:-5}" scripts/e2e/robot/plurality.robot ;;
+        stack) printf '%s\n' --name 'Stack lane'; lane_filters lane-stack; printf '%s\n' "${targets[@]}" ;;
+        browser)
+            scope='lane-browserANDpr'
+            $nightly && scope='lane-browser'
+            printf '%s\n' --name 'Browser lane'; lane_filters "$scope"; printf '%s\n' "${targets[@]}" ;;
+    esac
+}
+# Robot Framework checks the browser lane's stories, and the harness checks need no stack.
 dry_run() {
-    PYTHONPATH="$1" python3 -m robot --dryrun --pythonpath . --output NONE --log NONE \
-        --report NONE --name 'Dry run' "${suites[@]}"
+    local args=()
+    if selected browser; then
+        while IFS= read -r arg; do args+=("$arg"); done < <(lane_selection browser)
+        PYTHONPATH="$1" python3 -m robot --dryrun --pythonpath . --output NONE --log NONE \
+            --report NONE --runemptysuite "${args[@]}"
+    fi
     PYTHONPATH="$1" python3 "$battery/coverage/check_harness.py"
+}
+# step-robot checks the lanes it runs: every keyword they reach must be ported to Rust.
+# The arguments are the step-robot command, on the host or in the driver.
+step_robot_dry_run() {
+    local lane args
+    for lane in core plurality stack; do
+        selected "$lane" || continue
+        args=()
+        while IFS= read -r arg; do args+=("$arg"); done < <(lane_selection "$lane")
+        "$@" --dryrun --require-ported --console dotted --output NONE --runemptysuite "${args[@]}" || return 1
+    done
 }
 
 if $dry_only; then
+    # The host has no driver: a step-robot built for the host checks the step-robot lanes.
+    host_robot=${STEP_E2E_STEP_ROBOT:-packages/target/debug/step-robot}
+    if [[ ! -x $host_robot ]]; then
+        echo "Missing $host_robot: build it with cargo build --locked --manifest-path packages/Cargo.toml" \
+            "-p step-robot, or set STEP_E2E_STEP_ROBOT to a step-robot for this host." >&2
+        exit 1
+    fi
     libraries=$(mktemp -d)
     trap 'rm -rf -- "$libraries"' EXIT
     install_robot "$libraries"
     dry_run "$libraries"
+    step_robot_dry_run "$host_robot"
     PYTHONPATH="$libraries" python3 "$battery/coverage/coverage.py" --report-only \
         --report-dir "${STEP_E2E_OUTPUT_DIR:-$root/.cache/robot-election/dry-run}/coverage"
     exit 0
@@ -191,19 +176,13 @@ STEP_E2E_BIN_DIR=$(cd -- "$STEP_E2E_BIN_DIR" && pwd)
 STEP_E2E_OUTPUT_DIR=$(cd -- "$STEP_E2E_OUTPUT_DIR" && pwd)
 export STEP_E2E_UID=$(id -u) STEP_E2E_GID=$(id -g)
 # The seeded background suites read BACKGROUND_SEED; the seed and its replay commands are recorded.
-if ! $native; then
-    read -r background_seed seed_source < <(python3 scripts/e2e/background_seed.py ${seed:+--seed "$seed"} \
-        --record "$STEP_E2E_OUTPUT_DIR/background-seed.json") || exit 2
-    [[ -n ${background_seed:-} ]] || exit 2
-    echo "Background seed $background_seed ($seed_source); replay commands in $STEP_E2E_OUTPUT_DIR/background-seed.json"
-fi
+read -r background_seed seed_source < <(python3 scripts/e2e/background_seed.py ${seed:+--seed "$seed"} \
+    --record "$STEP_E2E_OUTPUT_DIR/background-seed.json") || exit 2
+[[ -n ${background_seed:-} ]] || exit 2
+echo "Background seed $background_seed ($seed_source); replay commands in $STEP_E2E_OUTPUT_DIR/background-seed.json"
 marker="$STEP_E2E_OUTPUT_DIR/.robot-project"
 files=(-f .devcontainer/docker-compose.yml -f .devcontainer/docker-compose-robot.yml)
-if [[ $native_case == rust-pc08-browser || $native_case == rust-event-branding || $native_case == rust-ballot-layout || $native_case == rust-ballot-behaviour || $native_case == rust-admin-forms || $native_case == rust-cast-dialogs ]] || $inspect_admin; then
-    STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-native-pc08.yml
-fi
 if [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then files+=(-f "$STEP_E2E_COMPOSE_OVERLAY"); fi
-if $inspect_admin || [[ $native_case == rust-admin-forms ]]; then files+=(-f .devcontainer/docker-compose-native-admin-replay.yml); fi
 # Overlay services mount the Robot libraries, so they exist before any Compose call.
 libraries=$(mktemp -d)
 trap 'rm -rf -- "$libraries"' EXIT
@@ -257,11 +236,9 @@ for resource in container network volume; do
     if [[ -n $found ]]; then echo "Compose project $STEP_E2E_PROJECT is in use" >&2; exit 1; fi
 done
 [[ -f .devcontainer/.env ]] || cp .devcontainer/.env.development .devcontainer/.env
-if ! $native; then
-    install_robot "$libraries"
-    dry_run "$libraries"
-    if selected browser && [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then install_browser "$libraries"; fi
-fi
+install_robot "$libraries"
+dry_run "$libraries"
+if selected browser && [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then install_browser "$libraries"; fi
 
 # Services an overlay adds start with the stack unless STEP_E2E_EXTRA_SERVICES names them.
 if [[ -z ${STEP_E2E_EXTRA_SERVICES+set} && -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then
@@ -333,6 +310,15 @@ if $stack_lanes; then
         [[ -x "$STEP_E2E_BIN_DIR/$binary" ]] || { echo "Missing $STEP_E2E_BIN_DIR/$binary" >&2; exit 1; }
     done
 fi
+# step-robot runs the core, plurality and stack lanes and turns the browser lane's output into
+# Explorer data; it is built with the battery's tools.
+step_robot_lanes=false
+for lane in core plurality stack; do if selected "$lane"; then step_robot_lanes=true; fi; done
+if $step_robot_lanes && [[ ! -x "$STEP_E2E_BIN_DIR/step-robot" ]]; then
+    echo "Missing $STEP_E2E_BIN_DIR/step-robot, which runs the core, plurality and stack lanes;" \
+        "build it (run.sh without --skip-build)." >&2
+    exit 1
+fi
 $build_only && exit 0
 if selected browser && [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then
     driver_python=$(compose run --rm --no-deps -T driver -c \
@@ -366,16 +352,12 @@ robot_in() {
     if [[ $lane == browser ]]; then
         lane_env=(--env "ADMIN_PORTAL_URL=${STEP_E2E_ADMIN_PORTAL_URL:-http://localhost:3002}")
     fi
-    if [[ $lane == plurality && ${STEP_E2E_RUST_PARITY:-false} == true ]]; then
-        local checkpoint="$STEP_E2E_BIN_DIR/step-election-checkpoint"
-        [[ -x $checkpoint ]] || { echo 'Missing Linux step-election-checkpoint binary' >&2; return 1; }
-        lane_env+=(--env STEP_E2E_RUST_PARITY=true --env "STEP_E2E_BUILD_SHA=$(git rev-parse HEAD)")
-    fi
     mkdir -p "$results/$lane"
     echo "Lane $lane: background seed $background_seed"
     local container="$STEP_E2E_PROJECT-robot-$lane"
-    # Past the lane budget Robot gets SIGINT inside its container (tini passes it on): it stops,
-    # fails the cases left and writes its output. 15 minutes later the container is killed.
+    # Past the lane budget the runner (step-robot, or Robot on the browser lane) gets SIGINT
+    # inside its container (tini passes it on): it stops, fails the cases left and writes its
+    # output. 15 minutes later the container is killed.
     if [[ -n ${STEP_E2E_LANE_MINUTES:-} ]]; then
         (
             trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
@@ -392,24 +374,28 @@ robot_in() {
     # Every temporary file of the lane lives under one root inside the driver; the lane guard stops
     # the lane when free space falls under the suite minimum and removes the root at the end.
     local scratch_root="/tmp/step-e2e-$lane"
-    compose run --rm --no-deps --name "$container" --volume "$libraries:/opt/robot-framework:ro" \
-        --env PYTHONPATH=/opt/robot-framework ${lane_env[@]+"${lane_env[@]}"} \
+    local runner=(--entrypoint /opt/step-e2e/bin/step-robot "$service" --explorer "/out/robot/$lane/explorer")
+    # The browser lane's Playwright libraries are still Python: Robot Framework runs it.
+    if [[ $lane == browser ]]; then
+        runner=(--volume "$libraries:/opt/robot-framework:ro" --env PYTHONPATH=/opt/robot-framework
+            "$service" -m robot --pythonpath .)
+    fi
+    compose run --rm --no-deps --name "$container" ${lane_env[@]+"${lane_env[@]}"} \
         --env "TMPDIR=$scratch_root" --env "STEP_E2E_TMP_ROOT=$scratch_root" \
         --env "STEP_E2E_SUITE_MIN_FREE_MB=${STEP_E2E_SUITE_MIN_FREE_MB:-1024}" \
-        --env "STEP_E2E_TMP_REPORT=${STEP_E2E_TMP_REPORT:-}" "$service" -m robot --pythonpath . \
+        --env "STEP_E2E_TMP_REPORT=${STEP_E2E_TMP_REPORT:-}" "${runner[@]}" \
         --listener scripts.e2e.journeys.lane_guard.LaneGuard \
         --variable "BACKGROUND_SEED:$background_seed" --metadata "Background seed:$background_seed" \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
     if [[ -n $watchdog ]]; then kill "$watchdog" 2>/dev/null || true; fi
-}
-lane_filters() {
-    local tag=$1
-    if ((${#includes[@]})); then
-        for include in ${includes[@]+"${includes[@]}"}; do printf '%s\n' --include "${tag}AND${include}"; done
-    else
-        printf '%s\n' --include "$tag"
+    # Robot's output.xml becomes Explorer data the same way step-robot's does.
+    if [[ $lane == browser && -f $results/$lane/output.xml && ! -x $STEP_E2E_BIN_DIR/step-robot ]]; then
+        echo "No $STEP_E2E_BIN_DIR/step-robot: the browser lane has no Explorer data" >&2
+    elif [[ $lane == browser && -f $results/$lane/output.xml ]]; then
+        compose run --rm --no-deps -T --entrypoint /opt/step-e2e/bin/step-robot driver \
+            --explorer-from "/out/robot/$lane/output.xml" --explorer "/out/robot/$lane/explorer" \
+            || failed+=("$lane-explorer")
     fi
-    for filter in ${filters[@]+"${filters[@]}"}; do printf '%s\n' "$filter"; done
 }
 report() {
     local outputs=()
@@ -478,17 +464,12 @@ finish() {
             service_health | tee -a "$STEP_E2E_OUTPUT_DIR/services.txt" || true
         fi
     fi
-    if $native; then
-        python3 "$battery/coverage/scan_artifacts.py" "$STEP_E2E_OUTPUT_DIR" || failed+=(secret-scan)
-    else
-        report
-    fi
+    report
     if ((${#failed[@]})); then
         echo "Failed: ${failed[*]}" >&2
         ((status)) || status=1
     fi
-    # A failed or interrupted Admin proof cannot retain a possibly modified test realm.
-    if $keep && { ! $inspect_admin || ((status == 0)); }; then
+    if $keep; then
         printf 'Retained %s. To remove: STEP_E2E_OUTPUT_DIR=%q STEP_E2E_PROJECT=%q scripts/e2e/run.sh --down\n' \
             "$STEP_E2E_PROJECT" "$STEP_E2E_OUTPUT_DIR" "$STEP_E2E_PROJECT"
     else
@@ -503,10 +484,13 @@ trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# Before any lane: step-robot can run every keyword the selected step-robot lanes reach.
+step_robot_dry_run compose run --rm --no-deps -T --entrypoint /opt/step-e2e/bin/step-robot driver ||
+    { echo 'step-robot cannot run every keyword of the selected lanes; see above.' >&2; exit 1; }
 if selected core; then
     args=()
-    while IFS= read -r arg; do args+=("$arg"); done < <(lane_filters lane-core)
-    robot_in driver core --name 'Core lane' "${args[@]}" "${targets[@]}"
+    while IFS= read -r arg; do args+=("$arg"); done < <(lane_selection core)
+    robot_in driver core "${args[@]}"
 fi
 $stack_lanes || exit 0
 
@@ -525,82 +509,25 @@ else
     compose up --detach --wait --wait-timeout 300 graphql-engine
     bootstrap
 fi
-if $native; then
-    stack_ready plurality || exit 1
-    native_driver=step-election-plurality
-    [[ -x "$STEP_E2E_BIN_DIR/$native_driver" && -x "$STEP_E2E_BIN_DIR/step-election-checkpoint" ]] || {
-        echo 'Missing the Linux native plurality driver or tally checkpoint; rebuild the driver binaries.' >&2
-        exit 1
-    }
-    native_timeout=10m
-    native_args=("${STEP_ROBOT_ELECTORATE:-1000}")
-    if [[ -n $replay_to ]]; then native_args+=(--replay-to "$replay_to"); fi
-    if [[ $native_case == rust-ballot-service ]]; then native_args=(--ballot-service); native_timeout=55m; fi
-    if [[ $native_case == rust-mayoral ]]; then native_args=(--mayoral); native_timeout=30m; fi
-    if [[ $native_case == rust-import-checks ]]; then native_args=(--import-checks); fi
-    if [[ $native_case == rust-event-contracts ]]; then
-        native_args=(--event-contracts)
-        native_timeout=20m
-    fi
-    if [[ $native_case == rust-revote-stack ]]; then native_args=(--revote-stack); native_timeout=30m; fi
-    if [[ $native_case == rust-revote-contract ]]; then native_args=(--revote-contract); fi
-    if [[ $native_case == rust-pc08-browser ]]; then native_args=(--pc08-browser); fi
-    native_env=()
-    if [[ $native_case == rust-admin-forms ]]; then
-        native_timeout=40m
-        native_args=(--admin-forms)
-        if [[ -n $admin_case ]]; then native_args+=("$admin_case"); fi
-        native_env+=(--env STEP_E2E_NATIVE_ADMIN_REPLAY=true --env STEP_E2E_NATIVE_ADMIN_FORMS=true)
-    fi
-    if [[ $native_case == rust-event-branding ]]; then
-        native_timeout=30m
-        native_args=(--event-branding)
-        if [[ -n $branding_case ]]; then native_args+=("$branding_case"); fi
-        native_env+=(--env STEP_E2E_NATIVE_BRANDING=true)
-    elif [[ $native_case == rust-ballot-layout ]]; then
-        native_timeout=30m
-        native_args=(--ballot-layout)
-        if [[ -n $layout_case ]]; then native_args+=("$layout_case"); fi
-        native_env+=(--env STEP_E2E_NATIVE_LAYOUT=true)
-    elif [[ $native_case == rust-ballot-behaviour ]]; then
-        native_timeout=30m
-        native_args=(--ballot-behaviour)
-        native_env+=(--env STEP_E2E_NATIVE_BEHAVIOUR=true)
-    elif [[ $native_case == rust-cast-dialogs ]]; then
-        native_timeout=30m
-        native_args=(--cast-dialogs)
-        if [[ -n $cast_case ]]; then native_args+=("$cast_case"); fi
-        native_env+=(--env STEP_E2E_NATIVE_CAST_DIALOGS=true)
-    fi
-    if $inspect_admin; then native_env+=(--env STEP_E2E_NATIVE_ADMIN_REPLAY=true); fi
-    compose run --rm --no-deps --entrypoint /usr/bin/timeout \
-        --env "STEP_E2E_SEED_FLAG=$seed" --env "STEP_ROBOT_BACKGROUND_SEED=${STEP_ROBOT_BACKGROUND_SEED:-}" \
-        ${native_env[@]+"${native_env[@]}"} --env STEP_E2E_NATIVE_PLURALITY=true --env "STEP_E2E_BUILD_SHA=$(git rev-parse HEAD)" \
-        driver --kill-after=30s "$native_timeout" "/opt/step-e2e/bin/$native_driver" "${native_args[@]}"
-    exit 0
-fi
 if selected plurality; then
     stack_ready plurality || exit 1
-    plain=(${filters[@]+"${filters[@]}"})
-    for include in ${includes[@]+"${includes[@]}"}; do plain+=(--include "$include"); done
-    robot_in driver plurality ${plain[@]+"${plain[@]}"} \
-        --variable "ELECTORATE:${STEP_ROBOT_ELECTORATE:-5}" scripts/e2e/robot/plurality.robot
+    args=()
+    while IFS= read -r arg; do args+=("$arg"); done < <(lane_selection plurality)
+    robot_in driver plurality "${args[@]}"
 fi
 if selected stack; then
     stack_ready stack || exit 1
     args=()
-    while IFS= read -r arg; do args+=("$arg"); done < <(lane_filters lane-stack)
-    robot_in driver stack --name 'Stack lane' "${args[@]}" "${targets[@]}"
+    while IFS= read -r arg; do args+=("$arg"); done < <(lane_selection stack)
+    robot_in driver stack "${args[@]}"
 fi
 if selected browser; then
     if [[ -z ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then
         echo 'Browser lane skipped: set STEP_E2E_COMPOSE_OVERLAY to the portal overlay.'
     else
         stack_ready browser || exit 1
-        scope='lane-browserANDpr'
-        $nightly && scope='lane-browser'
         args=()
-        while IFS= read -r arg; do args+=("$arg"); done < <(lane_filters "$scope")
-        robot_in "${STEP_E2E_BROWSER_DRIVER:-driver}" browser --name 'Browser lane' "${args[@]}" "${targets[@]}"
+        while IFS= read -r arg; do args+=("$arg"); done < <(lane_selection browser)
+        robot_in "${STEP_E2E_BROWSER_DRIVER:-driver}" browser "${args[@]}"
     fi
 fi

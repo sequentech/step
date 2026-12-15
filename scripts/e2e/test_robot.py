@@ -2119,3 +2119,73 @@ class SeveralElectionsTests(unittest.TestCase):
             fixtures.write_census(path, "pair", 1, "council-a|council-b")
             (row,) = csv.DictReader(path.open())
         self.assertEqual(row["authorized-election-ids"], "council-a|council-b")
+
+
+class StepRobotLaneTests(unittest.TestCase):
+    """step-robot runs the core, plurality and stack lanes; Robot Framework the browser lane."""
+
+    def run_sh(self, *args, **environment):
+        return subprocess.run(["bash", str(fixtures.ROOT / "scripts/e2e/run.sh"), *args],
+                              env={**os.environ, **environment}, capture_output=True, text=True,
+                              timeout=60, check=False)  # fmt: skip
+
+    def test_the_native_suites_and_their_options_are_gone(self):
+        result = self.run_sh("--suite", "rust-plurality")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Use --suite robot", result.stderr)
+        for option in ("--replay-to", "--inspect-admin-replay", "--admin-case", "--branding-case",
+                       "--layout-case", "--cast-case"):  # fmt: skip
+            result = self.run_sh(option, "x")
+            self.assertEqual(result.returncode, 2, option)
+            self.assertIn(f"Unknown argument: {option}", result.stderr)
+        script = (fixtures.ROOT / "scripts/e2e/run.sh").read_text()
+        self.assertNotIn("native", script)
+        self.assertNotIn("RUST_PARITY", script)
+
+    def test_a_dry_run_without_step_robot_fails_before_installing_anything(self):
+        result = self.run_sh("--dry-run-only", STEP_E2E_STEP_ROBOT="/nonexistent/step-robot")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Missing /nonexistent/step-robot", result.stderr)
+        self.assertIn("-p step-robot", result.stderr)
+
+    def test_the_lanes_run_step_robot_with_explorer_data_and_robot_only_on_the_browser_lane(self):
+        script = (fixtures.ROOT / "scripts/e2e/run.sh").read_text()
+        robot_in = script[script.index("robot_in() {"):script.index("\nreport() {")]
+        self.assertIn('runner=(--entrypoint /opt/step-e2e/bin/step-robot "$service" '
+                      '--explorer "/out/robot/$lane/explorer")', robot_in)  # fmt: skip
+        browser = robot_in[robot_in.index('if [[ $lane == browser ]]; then'):]
+        self.assertIn('--volume "$libraries:/opt/robot-framework:ro"', browser)
+        self.assertIn('"$service" -m robot --pythonpath .', browser)
+        self.assertEqual(robot_in.count('--volume "$libraries:/opt/robot-framework:ro"'), 1)
+        self.assertIn('--explorer-from "/out/robot/$lane/output.xml" --explorer "/out/robot/$lane/explorer"',
+                      robot_in)  # fmt: skip
+        self.assertIn("--listener scripts.e2e.journeys.lane_guard.LaneGuard", robot_in)
+        # Every step-robot lane is checked before it runs, and a missing step-robot stops the run.
+        self.assertIn("--dryrun --require-ported", script)
+        self.assertIn("step_robot_dry_run compose run --rm --no-deps -T --entrypoint /opt/step-e2e/bin/step-robot "
+                      "driver", script)  # fmt: skip
+        self.assertLess(script.index('[[ ! -x "$STEP_E2E_BIN_DIR/step-robot" ]]'), script.index("$build_only && exit 0"))
+
+    def test_the_build_makes_step_robot_with_the_battery_tools(self):
+        build = (fixtures.ROOT / "scripts/e2e/build.sh").read_text()
+        self.assertLess(build.index("cargo build --locked -p step-robot --bin step-robot"),
+                        build.index("$SERVICES || exit 0"))  # fmt: skip
+        self.assertIn("cargo build --locked -p e2e --example step-record-pc08\n", build)
+        examples = sorted(p.name for p in (fixtures.ROOT / "packages/e2e/examples").iterdir())
+        self.assertEqual(examples, ["step-record-pc08.rs"])
+
+    def test_ci_tests_step_robot_and_publishes_one_explorer_for_every_shard(self):
+        workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
+        checks = workflow[workflow.index("\n  checks:\n"):workflow.index("\n  build:\n")]
+        self.assertIn("cargo test --locked -p step-robot\n", checks)
+        self.assertIn("cargo test --locked -p e2e --example step-record-pc08\n", checks)
+        self.assertIn('--include "lane-$lane" scripts/e2e/robot/battery', checks)
+        self.assertIn("--require-ported", checks)
+        battery = workflow[workflow.index("\n  battery:\n"):workflow.index("\n  coverage:\n")]
+        self.assertIn("-o -name explorer.json", battery)
+        self.assertIn("name: election-test-explorer-ballot-10.1", battery)
+        coverage = workflow[workflow.index("\n  coverage:\n"):]
+        self.assertIn('node packages/election-test-explorer/index.mjs export "$RUNNER_TEMP/shards"', coverage)
+        self.assertIn("name: election-test-explorer-battery-10.1", coverage)
+        for gone in ("native", "--suite rust-", "RUST_PARITY", "compare-pc08", "Dockerfile.pc08"):
+            self.assertFalse(gone in workflow, gone)

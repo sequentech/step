@@ -12,12 +12,19 @@ against.
 
 ## Lanes
 
-Every Robot case carries exactly one lane tag and one `layer:` tag. The layer names the evidence the case
+Every case carries exactly one lane tag and one `layer:` tag. The layer names the evidence the case
 produces, for example `layer:portal-behaviour` or `layer:import-persistence-publication-contract`.
+
+The core, plurality and stack lanes run with **step-robot** (`packages/step-robot`): it reads the
+`.robot` and `.resource` files and implements Robot Framework's execution rules and the battery's
+keyword libraries in Rust, so these lanes need neither Robot Framework nor Python in the driver. It
+writes Robot's `output.xml` (schema 5) and Election Test Explorer data. The browser lane still runs
+with Robot Framework until its Playwright libraries are ported; its `output.xml` is converted into
+Explorer data with `step-robot --explorer-from`.
 
 | Lane | Tag | Needs | What runs |
 | --- | --- | --- | --- |
-| core | `lane-core` | The cargo examples and binaries in `scripts/e2e/robot/battery/common/core-tools.txt` | Release crates (`sequent-core`, `velvet`) without services |
+| core | `lane-core` | step-robot and the cargo examples and binaries in `scripts/e2e/robot/battery/common/core-tools.txt` | Release crates (`sequent-core`, `velvet`) without services |
 | plurality | none (`plurality.robot`) | The isolated stack | The original plurality election smoke test |
 | stack | `lane-stack` | The isolated Compose stack | Import, key ceremony, publication, casts and tally through `step-cli`, Hasura and harvest |
 | browser | `lane-browser` | The stack and `.devcontainer/docker-compose-robot-portal.yml` | The release voting and admin portals in headless Chromium |
@@ -39,7 +46,8 @@ directory of its own, so it does not touch a developer stack.
    removed. The stack's object storage is a Compose volume of the run's own
    project, which `--down` and the normal teardown remove.
 2. Prefer the core lane and a dry run first: `scripts/e2e/run.sh --suite robot --lanes core`. It
-   needs no services.
+   needs no services. Before any lane runs, step-robot's dry run (`--dryrun --require-ported`)
+   checks that every keyword the selected step-robot lanes reach is ported to Rust.
 3. For the browser lane, set `STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml`.
    The overlay builds the release voting and admin portals and pulls a pinned Playwright image.
    Without it the browser lane is skipped with a message, and strict coverage then counts the
@@ -48,8 +56,12 @@ directory of its own, so it does not touch a developer stack.
    set `STEP_E2E_ADMIN_PORTAL_URL` to use another. Only that lane's driver gets this address: the
    services keep the `ADMIN_PORTAL_URL` of the environment file, which windmill uses to build event
    realms.
-4. Read `results/coverage/coverage.md` and the per-lane `log.html` under the results directory
-   that `run.sh` prints at the start.
+4. Read `results/coverage/coverage.md` under the results directory that `run.sh` prints at the
+   start, and open every lane's stories, steps and failures in the
+   [Election Test Explorer](https://github.com/sequentech/step/blob/release/10.1/packages/election-test-explorer/README.md):
+   `node packages/election-test-explorer/index.mjs serve <results directory>/robot`. Each lane's
+   `robot/<lane>/output.xml` is Robot's schema 5 for any other result tool; the browser lane also
+   writes `log.html` and `report.html`.
 
 Before each stack lane, `run.sh` also stops with the names of any service that is unhealthy,
 restarting or exited with an error, rather than letting the cases fail one by one.
@@ -63,8 +75,8 @@ the shared copy makes a second process that needs it at the same moment wait for
 rather than make another. Outside a
 lane, for example when a library is used directly, the root is a private directory of the process
 (mode 0700, random name) that is removed when the process exits. A case's session directory
-is removed when the case ends, even when it fails. A Robot listener checks the free space before
-each suite. Below `STEP_E2E_SUITE_MIN_FREE_MB` (1024 by default) it stops the lane once, with
+is removed when the case ends, even when it fails. The lane guard listener (built into step-robot,
+and a Robot listener on the browser lane) checks the free space before each suite. Below `STEP_E2E_SUITE_MIN_FREE_MB` (1024 by default) it stops the lane once, with
 the free space and the size of the temporary root in the message, rather than letting every later
 case fail with `No space left on device`. At lane end it prints the size of the temporary root and
 removes it. Set `STEP_E2E_TMP_REPORT=suite` to print that size after every suite.
@@ -79,16 +91,22 @@ root or copies an executable.
 STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml \
   scripts/e2e/run.sh --suite robot --nightly
 
-# Core lane only: builds just the cargo examples
+# Core lane only: builds just step-robot and the cargo examples
 scripts/e2e/run.sh --suite robot --lanes core
 
 # Browser lane, every combination
 STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml \
   scripts/e2e/run.sh --suite robot --lanes browser --nightly
 
-# Check every suite with Robot's dry run, without building anything
+# Check every lane's suites without Docker: step-robot's dry run for the core, plurality and
+# stack lanes (every keyword must be ported) and Robot's for the browser lane
+cargo build --locked --manifest-path packages/Cargo.toml -p step-robot
 scripts/e2e/run.sh --suite robot --dry-run-only
 ```
+
+`--dry-run-only` uses the host's `packages/target/debug/step-robot`, or the step-robot that
+`STEP_E2E_STEP_ROBOT` names, and stops with a message when it is missing. A stack run checks the
+lanes with the step-robot it built for the driver.
 
 Without `--nightly` the browser lane runs only the cases tagged `pr`. `--paths event,tally` limits the
 core, stack and browser lanes to those battery directories; an entry may also name one suite file,
@@ -112,11 +130,11 @@ share an image.
 Run one case by its full name. In the core lane:
 
 ```bash
-python3 -m pip install --target "$SCRATCH/robot" --require-hashes -r scripts/e2e/robot/requirements.txt
+cargo build --locked --manifest-path packages/Cargo.toml -p step-robot
 STEP_E2E_BIN_DIR=<directory with battery_rules, battery_audit_ballot and velvet> \
-PYTHONPATH="$SCRATCH/robot" python3 -m robot --pythonpath . \
+packages/target/debug/step-robot \
   --test "F01 Velvet counts plurality, areas side by side, weight 1, PAPER count still pending" \
-  --outputdir "$SCRATCH/out" scripts/e2e/robot/battery
+  --outputdir "$SCRATCH/out" --explorer "$SCRATCH/out/explorer" scripts/e2e/robot/battery
 ```
 
 On the stack:
@@ -186,7 +204,7 @@ Configurations are never drawn at random during a run.
   shown in the suite metadata, case names and tags. Replay with another seed:
 
   ```bash
-  PYTHONPATH="$SCRATCH/robot" python3 -m robot --pythonpath . --variable BACKGROUND_SEED:4711 \
+  packages/target/debug/step-robot --variable BACKGROUND_SEED:4711 \
     --outputdir "$SCRATCH/out" scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot
   ```
 
@@ -200,10 +218,10 @@ The work is too long for one hosted job, so the workflow splits it:
 
 | Job | What it does |
 | --- | --- |
-| `checks` | Every harness unit-test module, the plan tests, a Robot dry run and `check_harness.py` |
-| `build` | Builds the service images, the release binaries and the examples once, uploads them for the shards and saves the cargo cache |
+| `checks` | The Explorer and step-robot tests, a step-robot dry run of the core, stack and plurality lanes that requires every keyword to be ported, every harness unit-test module, the plan tests, a Robot dry run and `check_harness.py` |
+| `build` | Builds the service images, the release binaries, step-robot and the examples once, uploads them for the shards and saves the cargo cache |
 | `battery` | Seven shards on separate runners, each with its own stack from the build job's images and binaries: `core-plurality`, `stack-event`, `stack-election-access-ballot`, `stack-tally`, `browser-admin-event`, `browser-portal-layout` and `browser-portal-voter` |
-| `coverage` | Strict coverage over every shard's `output.xml`; runs even when a shard failed, but not when the run was cancelled |
+| `coverage` | Strict coverage over every shard's `output.xml`, and one Election Test Explorer for every shard; runs even when a shard failed, but not when the run was cancelled |
 
 The `checks` job runs every unit-test module under `scripts/e2e` in one process with the pinned
 Robot wheel: `PYTHONPATH=<wheel> python3 -m scripts.e2e.preflight`. It finds the modules by name
@@ -212,7 +230,8 @@ a module that collects no test fails. The planning directory keeps its own `unit
 `check_harness.py` fails when the workflow stops running either.
 
 Each shard gives its lane a budget (`STEP_E2E_LANE_MINUTES`). When the budget runs out, `run.sh` sends
-SIGINT to Robot inside its container. Robot stops and still writes its output: the interrupted case and
+SIGINT to the lane's runner (step-robot, or Robot on the browser lane) inside its container. It stops
+and still writes its output: the interrupted case and
 every case it never reached are FAIL with "Execution terminated by signal", and strict coverage
 reports them. A container still running 15 minutes later is killed.
 
@@ -322,11 +341,13 @@ neither `main` nor `release/10.1`. It comes with the pull request that adds it.
 
 Each shard uploads `robot-election-10-1-shard-<shard>` after scanning it for secrets. The
 `coverage` job downloads only `robot-election-10-1-shard-*`, never the binaries or image archives. The `coverage` job
-uploads `robot-election-10-1-coverage`. A shard's artifact holds:
+uploads `robot-election-10-1-coverage` and `election-test-explorer-battery-10.1`, one Election Test
+Explorer for every shard, and links it in the run summary. A shard's artifact holds:
 
 | Path | Content |
 | --- | --- |
-| `robot/core/`, `robot/plurality/`, `robot/stack/`, `robot/browser/` | `output.xml`, `log.html` and `report.html` of each lane |
+| `robot/core/`, `robot/plurality/`, `robot/stack/`, `robot/browser/` | `output.xml` of each lane; `log.html` and `report.html` of the browser lane |
+| `robot/<lane>/explorer/explorer.json` | The lane's Election Test Explorer data |
 | `robot/combined/` | All lanes merged with `rebot` |
 | `robot/browser/browser/*.png` | One screenshot per passing browser case |
 | `robot/browser/browser/demo-PC-08/NN-*.png` | The demo story: one synthetic voter goes from the election list through the voting screen, review and the unfilled-positions dialog to the receipt |

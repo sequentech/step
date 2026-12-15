@@ -7,6 +7,8 @@ title: Election Test Explorer migration plan
 
 # Election Test Explorer migration plan
 
+**Status:** the native drivers are retired. The core, plurality and stack lanes run the `.robot` stories with step-robot (`packages/step-robot`), which writes Explorer data for every lane, and CI publishes one Explorer for every shard. The browser lane still runs with Robot Framework and its output is converted for the Explorer. The plan below is kept for its record.
+
 Start on release/10.1 (Step #4999). Do not change OVCS until the pilot proves the interface. Use the repo's existing Rust, Node and browser tooling. The Explorer does not require Storybook, a public website, a database, or new hosted infrastructure.
 
 ## Pilot: five ballots elect two council members

@@ -2,8 +2,9 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
 
-# Build the 10.1 service and driver binaries, and the battery's release-crate
-# examples, in their runtime image. --core-only builds just the examples.
+# Build the 10.1 service and driver binaries, step-robot and the battery's
+# release-crate examples, in their runtime image. --core-only builds just step-robot
+# and the examples.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 : "${STEP_E2E_BIN_DIR:?}" "${STEP_E2E_RUNTIME_IMAGE:?}"
@@ -60,11 +61,14 @@ docker run --rm --user "$(id -u):$(id -g)" --workdir /workspaces/step/packages \
                 fi
             done
         done < "$tools"
+        # step-robot runs the core, plurality and stack lanes. Its own Cargo call, so its
+        # dependencies do not change the services'"'"' features.
+        cargo build --locked -p step-robot --bin step-robot
+        install /target/debug/step-robot /out/step-robot
         $SERVICES || exit 0
-        cargo build --locked -p e2e --example step-election-checkpoint --example step-election-plurality --example step-ballot-screen --example step-native-coverage --example step-contest-marks --example step-record-pc08 --example step-area-count
-        for example in step-election-checkpoint step-election-plurality step-ballot-screen step-native-coverage step-contest-marks step-record-pc08 step-area-count; do
-            install "/target/debug/examples/$example" "/out/$example"
-        done
+        # The PC-08 importer turns the browser lane'"'"'s Voting Portal capture into Explorer data.
+        cargo build --locked -p e2e --example step-record-pc08
+        install /target/debug/examples/step-record-pc08 /out/step-record-pc08
         cargo build --locked -p harvest -p windmill -p step-cli -p immu-board -p b3 \
             --features b3/server,b3/sqlcopy --bin harvest --bin main --bin beat \
             --bin step-cli --bin bb_helper --bin server

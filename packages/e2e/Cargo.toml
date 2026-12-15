@@ -26,14 +26,10 @@ uuid = { version = "1.5", features = ["v4", "fast-rng"] }
 reqwest = { version = "0.12", features = ["blocking", "json"] }
 clap = { version = "4.0", features = ["derive"] }
 
-# The synthetic election driver is a release-workspace example.
+# The PC-08 importer (examples/step-record-pc08.rs) turns the browser lane's
+# Voting Portal capture into Election Test Explorer data.
 [dev-dependencies]
 crc32fast = "1.5"
 roxmltree = "0.20"
-base64 = "0.22"
 flate2 = "1.0"
-html5ever = "0.35"
-sha2 = "0.10"
-tar = "0.4"
 tempfile = "3"
-url = "2"
