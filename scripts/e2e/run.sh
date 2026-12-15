@@ -8,19 +8,19 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$root"
 original=("$@")
 keep=false down=false images=true build=true dry_only=false nightly=false build_only=false native=false
-save_images='' load_images='' native_case='' replay_to=''
+save_images='' load_images='' native_case='' replay_to='' inspect_admin=false branding_case='' layout_case='' cast_case=''
 lanes=core,plurality,stack,browser
 filters=() includes=() paths='' seed='' chosen=()
-usage='run.sh [--suite robot|rust-plurality|rust-revote-contract|rust-revote-stack|rust-pc08-browser|rust-event-contracts|rust-import-checks|rust-mayoral|rust-ballot-service] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
-       [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--replay-to imported|ceremony|open|cast|tally] [--skip-images]
+usage='run.sh [--suite robot|rust-plurality|rust-revote-contract|rust-revote-stack|rust-pc08-browser|rust-event-contracts|rust-import-checks|rust-mayoral|rust-ballot-service|rust-event-branding|rust-ballot-layout|rust-cast-dialogs] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
+       [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--replay-to imported|ceremony|open|cast|tally] [--inspect-admin-replay] [--branding-case ID] [--layout-case ID] [--cast-case PC-01] [--skip-images]
        [--skip-build] [--build-only] [--save-images DIR] [--load-images DIR] [--dry-run-only] | --down'
 while (($#)); do
     case "$1" in
         --suite)
             case "${2:-}" in
                 robot) native=false; native_case='' ;;
-                rust-plurality|rust-revote-contract|rust-revote-stack|rust-pc08-browser|rust-event-contracts|rust-import-checks|rust-mayoral|rust-ballot-service) native=true; native_case=$2 ;;
-                *) echo 'Use --suite robot, rust-plurality, rust-revote-contract, rust-revote-stack, rust-pc08-browser, rust-event-contracts, rust-import-checks, rust-mayoral or rust-ballot-service' >&2; exit 2 ;;
+                rust-plurality|rust-revote-contract|rust-revote-stack|rust-pc08-browser|rust-event-contracts|rust-import-checks|rust-mayoral|rust-ballot-service|rust-event-branding|rust-ballot-layout|rust-cast-dialogs) native=true; native_case=$2 ;;
+                *) echo 'Use --suite robot, rust-plurality, rust-revote-contract, rust-revote-stack, rust-pc08-browser, rust-event-contracts, rust-import-checks, rust-mayoral, rust-ballot-service, rust-event-branding, rust-ballot-layout or rust-cast-dialogs' >&2; exit 2 ;;
             esac
             shift ;;
         --lanes) lanes=${2:?--lanes needs a list}; shift ;;
@@ -33,6 +33,10 @@ while (($#)); do
         --dry-run-only) dry_only=true ;;
         --build-only) build_only=true ;;
         --keep) keep=true ;;
+        --cast-case) cast_case=${2:?--cast-case needs an id}; shift ;;
+        --layout-case) layout_case=${2:?--layout-case needs an id}; shift ;;
+        --branding-case) branding_case=${2:?--branding-case needs an id}; shift ;;
+        --inspect-admin-replay) inspect_admin=true ;;
         --replay-to) replay_to=${2:?--replay-to needs a checkpoint}; shift ;;
         --down) down=true ;;
         --skip-images) images=false ;;
@@ -53,6 +57,43 @@ if [[ -n $replay_to ]]; then
         imported|ceremony|open|cast|tally) ;;
         *) echo 'Unknown replay checkpoint' >&2; exit 2 ;;
     esac
+fi
+if $inspect_admin && { [[ $replay_to != imported || -n ${STEP_E2E_COMPOSE_OVERLAY:-} || -n ${STEP_E2E_EXTRA_SERVICES+set} ]]; }; then
+    echo 'Admin inspection requires the local imported replay with its own private overlay.' >&2
+    exit 2
+fi
+if [[ $native_case == rust-event-branding || $native_case == rust-ballot-layout || $native_case == rust-cast-dialogs ]]; then
+    if [[ -n ${CI:-} || -n ${GITHUB_ACTIONS:-} || -n ${STEP_E2E_COMPOSE_OVERLAY:-} || -n ${STEP_E2E_EXTRA_SERVICES+set} ]] || $keep || $down || $build_only; then
+        echo 'Native voting portal cases require a fresh local stack with its private browser overlay.' >&2
+        exit 2
+    fi
+fi
+if [[ $native_case == rust-event-branding ]]; then
+    case "$branding_case" in
+        ''|branding-event-logo|branding-platform-logo|branding-blank-logo|branding-page-title|branding-event-icon|branding-platform-icon|branding-blank-icon|branding-event-css|branding-default-css) ;;
+        *) echo 'Unknown native branding case' >&2; exit 2 ;;
+    esac
+elif [[ -n $branding_case ]]; then
+    echo '--branding-case is only for the native event branding suite.' >&2
+    exit 2
+fi
+if [[ $native_case == rust-ballot-layout ]]; then
+    case "$layout_case" in
+        ''|P1a|P1b|P2a|P2b|P3a|P3b|P4a|P4b|P5a|P5b|P6a|P6b|P6c|P7a|P7b|P9a|P9b|P9c|P10a|P10b|P11a|P11b|P12a|P12b|P13a|P13b|P14a|P14b|P15a|P15b|P16a|P16b|P17a|P17b|P19a|P19b|P20a|P20b|P20c|P21a|P21b|P22a|P22b|S1a|S1b|S2) ;;
+        *) echo 'Unknown native ballot layout case' >&2; exit 2 ;;
+    esac
+elif [[ -n $layout_case ]]; then
+    echo '--layout-case is only for the native ballot layout suite.' >&2
+    exit 2
+fi
+if [[ $native_case == rust-cast-dialogs ]]; then
+    case "$cast_case" in
+        ''|PC-01|PC-02|PC-03|PC-04|PC-05|PC-06|PC-07) ;;
+        *) echo 'Unknown native cast-dialog case; use rust-pc08-browser for PC-08.' >&2; exit 2 ;;
+    esac
+elif [[ -n $cast_case ]]; then
+    echo '--cast-case is only for the native cast-dialog suite.' >&2
+    exit 2
 fi
 if $native; then
     if [[ -n $paths || ${#filters[@]} -ne 0 || ${#includes[@]} -ne 0 ]] || $nightly || $dry_only; then
@@ -153,10 +194,11 @@ if ! $native; then
 fi
 marker="$STEP_E2E_OUTPUT_DIR/.robot-project"
 files=(-f .devcontainer/docker-compose.yml -f .devcontainer/docker-compose-robot.yml)
-if [[ $native_case == rust-pc08-browser ]]; then
+if [[ $native_case == rust-pc08-browser || $native_case == rust-event-branding || $native_case == rust-ballot-layout || $native_case == rust-cast-dialogs ]] || $inspect_admin; then
     STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-native-pc08.yml
 fi
 if [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then files+=(-f "$STEP_E2E_COMPOSE_OVERLAY"); fi
+if $inspect_admin; then files+=(-f .devcontainer/docker-compose-native-admin-replay.yml); fi
 # Overlay services mount the Robot libraries, so they exist before any Compose call.
 libraries=$(mktemp -d)
 trap 'rm -rf -- "$libraries"' EXIT
@@ -440,7 +482,8 @@ finish() {
         echo "Failed: ${failed[*]}" >&2
         ((status)) || status=1
     fi
-    if $keep; then
+    # A failed or interrupted Admin proof cannot retain a possibly modified test realm.
+    if $keep && { ! $inspect_admin || ((status == 0)); }; then
         printf 'Retained %s. To remove: STEP_E2E_OUTPUT_DIR=%q STEP_E2E_PROJECT=%q scripts/e2e/run.sh --down\n' \
             "$STEP_E2E_PROJECT" "$STEP_E2E_OUTPUT_DIR" "$STEP_E2E_PROJECT"
     else
@@ -497,9 +540,27 @@ if $native; then
     if [[ $native_case == rust-revote-stack ]]; then native_args=(--revote-stack); native_timeout=30m; fi
     if [[ $native_case == rust-revote-contract ]]; then native_args=(--revote-contract); fi
     if [[ $native_case == rust-pc08-browser ]]; then native_args=(--pc08-browser); fi
+    native_env=()
+    if [[ $native_case == rust-event-branding ]]; then
+        native_timeout=30m
+        native_args=(--event-branding)
+        if [[ -n $branding_case ]]; then native_args+=("$branding_case"); fi
+        native_env+=(--env STEP_E2E_NATIVE_BRANDING=true)
+    elif [[ $native_case == rust-ballot-layout ]]; then
+        native_timeout=30m
+        native_args=(--ballot-layout)
+        if [[ -n $layout_case ]]; then native_args+=("$layout_case"); fi
+        native_env+=(--env STEP_E2E_NATIVE_LAYOUT=true)
+    elif [[ $native_case == rust-cast-dialogs ]]; then
+        native_timeout=30m
+        native_args=(--cast-dialogs)
+        if [[ -n $cast_case ]]; then native_args+=("$cast_case"); fi
+        native_env+=(--env STEP_E2E_NATIVE_CAST_DIALOGS=true)
+    fi
+    if $inspect_admin; then native_env+=(--env STEP_E2E_NATIVE_ADMIN_REPLAY=true); fi
     compose run --rm --no-deps --entrypoint /usr/bin/timeout \
         --env "STEP_E2E_SEED_FLAG=$seed" --env "STEP_ROBOT_BACKGROUND_SEED=${STEP_ROBOT_BACKGROUND_SEED:-}" \
-        --env STEP_E2E_NATIVE_PLURALITY=true --env "STEP_E2E_BUILD_SHA=$(git rev-parse HEAD)" \
+        ${native_env[@]+"${native_env[@]}"} --env STEP_E2E_NATIVE_PLURALITY=true --env "STEP_E2E_BUILD_SHA=$(git rev-parse HEAD)" \
         driver --kill-after=30s "$native_timeout" "/opt/step-e2e/bin/$native_driver" "${native_args[@]}"
     exit 0
 fi

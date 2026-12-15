@@ -18,22 +18,86 @@ const STEPS: [&str; 6] = [
     "Verify the tally: Alice 1, Bob 0, Carol 0",
 ];
 
-fn document(tag: &str) -> Result<Value> {
+#[derive(Clone, Copy)]
+struct ReviewCase {
+    id: &'static str,
+    title: &'static str,
+    max: u8,
+    warn: bool,
+    confirm: bool,
+    help: bool,
+    custom: bool,
+}
+
+impl ReviewCase {
+    fn unfilled(self) -> bool {
+        self.max == 2 && self.warn
+    }
+    fn policy(self) -> &'static str {
+        if self.warn {
+            "warn-and-confirm-in-review"
+        } else {
+            "allowed"
+        }
+    }
+    fn audit(self) -> &'static str {
+        if self.help {
+            "show-in-help"
+        } else {
+            "show"
+        }
+    }
+    fn order(self) -> &'static str {
+        if self.custom {
+            "custom"
+        } else {
+            "alphabetical"
+        }
+    }
+    fn dialog(self) -> &'static str {
+        if self.unfilled() {
+            "unfilled"
+        } else if self.confirm {
+            "confirm"
+        } else {
+            "none"
+        }
+    }
+}
+
+const REVIEW_CASES: [ReviewCase; 8] = [
+    ReviewCase { id: "PC-01", title: "PC-01 At most one, unfilled allowed, no confirmation, audit beside cast, alphabetical: cast with no dialog", max: 1, warn: false, confirm: false, help: false, custom: false },
+    ReviewCase { id: "PC-02", title: "PC-02 At most one, unfilled allowed, confirmation on, audit in help, custom order: the cast confirmation", max: 1, warn: false, confirm: true, help: true, custom: true },
+    ReviewCase { id: "PC-03", title: "PC-03 At most one, confirm unfilled, no confirmation, audit in help, alphabetical: cast with no dialog", max: 1, warn: true, confirm: false, help: true, custom: false },
+    ReviewCase { id: "PC-04", title: "PC-04 At most one, confirm unfilled, confirmation on, audit beside cast, custom order: the cast confirmation", max: 1, warn: true, confirm: true, help: false, custom: true },
+    ReviewCase { id: "PC-05", title: "PC-05 At most two, unfilled allowed, no confirmation, audit in help, custom order: cast with no dialog", max: 2, warn: false, confirm: false, help: true, custom: true },
+    ReviewCase { id: "PC-06", title: "PC-06 At most two, unfilled allowed, confirmation on, audit beside cast, alphabetical: the cast confirmation", max: 2, warn: false, confirm: true, help: false, custom: false },
+    ReviewCase { id: "PC-07", title: "PC-07 At most two, confirm unfilled, no confirmation, audit beside cast, custom order: the unfilled positions dialog", max: 2, warn: true, confirm: false, help: false, custom: true },
+    ReviewCase { id: "PC-08", title: "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog", max: 2, warn: true, confirm: true, help: true, custom: false },
+];
+const PC08: ReviewCase = REVIEW_CASES[7];
+
+fn document(tag: &str, case: ReviewCase) -> Result<Value> {
     let mut doc = fixture::document(tag)?;
     // The fixture otherwise renders a structured PIN field, not the standard
     // synthetic account/password form used by the original PC-08.
     doc["keycloak_event_realm"]["attributes"]["credential-input-policy"] = "standard".into();
     let election = &mut doc["elections"][0]["presentation"];
-    election["cast_vote_confirm"] = true.into();
-    election["audit_button_cfg"] = "show-in-help".into();
+    election["cast_vote_confirm"] = case.confirm.into();
+    election["audit_button_cfg"] = case.audit().into();
     let contest = &mut doc["contests"][0];
     contest["min_votes"] = 0.into();
     contest["winning_candidates_num"] = 1.into();
-    contest["description"] = "Vote for no more than 2".into();
+    contest["max_votes"] = case.max.into();
+    if case.id == PC08.id {
+        contest["description"] = "Vote for no more than 2".into();
+    }
     let presentation = &mut contest["presentation"];
-    presentation["under_vote_policy"] = "warn-and-confirm-in-review".into();
-    presentation["candidates_order"] = "alphabetical".into();
-    presentation["i18n"]["en"]["description"] = "Vote for no more than 2".into();
+    presentation["under_vote_policy"] = case.policy().into();
+    presentation["candidates_order"] = case.order().into();
+    if case.id == PC08.id {
+        presentation["i18n"]["en"]["description"] = "Vote for no more than 2".into();
+    }
     for (row, order) in doc["candidates"]
         .as_array_mut()
         .context("Candidate list missing")?
@@ -45,16 +109,16 @@ fn document(tag: &str) -> Result<Value> {
     Ok(doc)
 }
 
-fn published(style: &Value, driver: &Driver) -> Result<()> {
+fn published(style: &Value, driver: &Driver, case: ReviewCase) -> Result<()> {
     let contest = one(&style["contests"])?;
     ensure!(style["election_id"] == driver.election && contest["id"] == driver.contest);
     ensure!(
         contest["min_votes"] == 0
-            && contest["max_votes"] == 2
-            && contest["presentation"]["under_vote_policy"] == "warn-and-confirm-in-review"
-            && contest["presentation"]["candidates_order"] == "alphabetical"
-            && style["election_presentation"]["cast_vote_confirm"] == true
-            && style["election_presentation"]["audit_button_cfg"] == "show-in-help"
+            && contest["max_votes"] == case.max
+            && contest["presentation"]["under_vote_policy"] == case.policy()
+            && contest["presentation"]["candidates_order"] == case.order()
+            && style["election_presentation"]["cast_vote_confirm"] == case.confirm
+            && style["election_presentation"]["audit_button_cfg"] == case.audit()
     );
     let candidates = array(&contest["candidates"])?;
     ensure!(candidates.len() == 3);
@@ -84,7 +148,7 @@ impl Drop for Browser {
     }
 }
 
-fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
+pub(super) fn read(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let fd = fs::File::open(path)?;
     ensure!(fd.metadata()?.len() <= limit);
     let mut bytes = Vec::new();
@@ -107,7 +171,7 @@ fn pending(browser: &mut Browser, path: &Path) -> Result<Value> {
     }
 }
 
-fn audit(driver: &Driver, command: &str, request: Value) -> Result<Value> {
+pub(super) fn audit(driver: &Driver, command: &str, request: Value) -> Result<Value> {
     let input = driver.write("audit-request.json", serde_json::to_vec(&request)?)?;
     let output = driver.scratch.path().join("audit-response.json");
     if output.exists() {
@@ -125,7 +189,17 @@ fn audit(driver: &Driver, command: &str, request: Value) -> Result<Value> {
     Ok(value["result"].clone())
 }
 
+#[cfg(test)]
 fn verify_challenge(verdict: &Value, contest_id: &str, alice: &str) -> Result<()> {
+    verify_opening(verdict, contest_id, alice, true)
+}
+
+pub(super) fn verify_opening(
+    verdict: &Value,
+    contest_id: &str,
+    alice: &str,
+    under_vote: bool,
+) -> Result<()> {
     for check in [
         "ciphertext_verified",
         "ballot_id_matches_file",
@@ -142,6 +216,7 @@ fn verify_challenge(verdict: &Value, contest_id: &str, alice: &str) -> Result<()
             && contest["ranks"] == json!({alice: 0})
             && contest["invalid_errors"] == json!([])
             && array(&contest["invalid_alerts"])?.contains(&json!("errors.implicit.underVote"))
+                == under_vote
             && [
                 "is_blank_ballot",
                 "is_explicit_invalid",
@@ -153,7 +228,7 @@ fn verify_challenge(verdict: &Value, contest_id: &str, alice: &str) -> Result<()
     Ok(())
 }
 
-fn rows(driver: &Driver) -> Result<Value> {
+pub(super) fn rows(driver: &Driver) -> Result<Value> {
     Ok(driver.query(
         None,
         "query ($event: uuid!) {
@@ -166,15 +241,20 @@ fn rows(driver: &Driver) -> Result<Value> {
         .clone())
 }
 
-fn manifest(out: &Path, completed: usize, state: &str) -> Result<()> {
+fn manifest(out: &Path, case: ReviewCase, completed: usize, state: &str) -> Result<()> {
     use std::io::Write;
     let steps = STEPS.iter().enumerate().map(|(i, title)| json!({
-        "title":title, "status":if i < completed {"passed"} else if i > completed {"pending"} else {state}
+        "title":if i == 1 && !case.help { "Sign in, inspect the real ballot, mark Alice, and challenge beside Cast" }
+                else if i == 3 { match case.dialog() {
+                    "unfilled" => "Cast a fresh ballot after accepting only the unfilled-positions dialog",
+                    "confirm" => "Cast a fresh ballot after accepting exactly one cast confirmation",
+                    _ => "Cast a fresh ballot without a dialog",
+                } } else {title}, "status":if i < completed {"passed"} else if i > completed {"pending"} else {state}
     })).collect::<Vec<_>>();
-    let mut data = json!({"schemaVersion":1, "caseId":"pc08-native-browser",
+    let mut data = json!({"schemaVersion":1, "caseId":if case.id == PC08.id { "pc08-native-browser" } else { case.id },
         "buildSha":env::var("STEP_E2E_BUILD_SHA").unwrap_or_default(),
-        "title":"PC-08: City council ballot, audit and confirmation (native)", "status":state, "steps":steps});
-    if state == "passed" {
+        "title":if case.id == PC08.id { "PC-08: City council ballot, audit and confirmation (native)" } else { case.title }, "status":state, "steps":steps});
+    if state == "passed" && case.id == PC08.id {
         data["artifacts"] = json!([{"label":"Actual unmarked ballot", "path":"pc08-native-ballot.png", "kind":"png"}]);
     }
     let mut file = tempfile::NamedTempFile::new_in(out)?;
@@ -184,27 +264,55 @@ fn manifest(out: &Path, completed: usize, state: &str) -> Result<()> {
 }
 
 pub fn run(out: &Path) -> Result<()> {
+    run_case(out, PC08)
+}
+
+pub fn run_dialogs(out: &Path, selected: Option<&str>) -> Result<()> {
+    ensure!(
+        env::var("STEP_E2E_NATIVE_CAST_DIALOGS").as_deref() == Ok("true")
+            && env::var_os("CI").is_none()
+            && env::var_os("GITHUB_ACTIONS").is_none()
+    );
+    let cases = &REVIEW_CASES[..7];
+    ensure!(selected.is_none() || cases.iter().any(|case| Some(case.id) == selected));
+    let mut all_passed = true;
+    for case in cases
+        .iter()
+        .copied()
+        .filter(|case| selected.is_none() || Some(case.id) == selected)
+    {
+        if let Err(error) = run_case(&out.join(case.id), case) {
+            eprintln!("{error}");
+            all_passed = false;
+        }
+    }
+    ensure!(all_passed, "Native cast-dialog pack did not pass");
+    Ok(())
+}
+
+fn run_case(out: &Path, case: ReviewCase) -> Result<()> {
     ensure!(env::var("PORTAL_BROWSER_WS_ENDPOINT").as_deref() == Ok("ws://voting-portal:3333/"));
     fs::create_dir(out)?;
     let mut completed = 0;
     let result = (|| -> Result<()> {
         let mut advance = |step| {
             completed = step;
-            manifest(out, step, "running")
+            manifest(out, case, step, "running")
         };
         advance(0)?;
         let mut driver = Driver::new(1)?;
-        driver.import(&document(&driver.tag)?)?;
+        driver.import(&document(&driver.tag, case)?)?;
         driver.ceremony()?;
         driver.step(&["publish", "--election-event-id", &driver.event])?;
         driver.voting("OPEN")?;
         let style = revote::published_style(&driver)?;
-        published(&style, &driver)?;
+        published(&style, &driver, case)?;
         advance(1)?;
         driver.write(
             "browser-input.json",
             serde_json::to_vec(&json!({
-                "tenant":driver.tenant,"event":driver.event,"user":fixture::voter(&driver.tag, 1)
+                "tenant":driver.tenant,"event":driver.event,"user":fixture::voter(&driver.tag, 1),
+                "case":case.id,"dialog":case.dialog(),"custom":case.custom,"help":case.help
             }))?,
         )?;
         let path = driver.scratch.path();
@@ -239,7 +347,7 @@ pub fn run(out: &Path) -> Result<()> {
             .find(|(_, name)| *name == "Alice")
             .context("Missing Alice")?
             .0;
-        verify_challenge(&verdict, &driver.contest, alice)?;
+        verify_opening(&verdict, &driver.contest, alice, case.unfilled())?;
         ensure!(array(&rows(&driver)?)?.is_empty());
         advance(3)?;
         driver.write("continue", "verified")?;
@@ -268,16 +376,23 @@ pub fn run(out: &Path) -> Result<()> {
             let count = if candidate.name() == "Alice" { 1 } else { 0 };
             ensure!(row["cast_votes"] == count);
         }
-        let image = read(&path.join("ballot-screen.png"), 2 * 1024 * 1024)?;
-        ensure!(png::valid_png(&image));
+        let image = if case.id == PC08.id {
+            let image = read(&path.join("ballot-screen.png"), 2 * 1024 * 1024)?;
+            ensure!(png::valid_png(&image));
+            Some(image)
+        } else {
+            None
+        };
         driver.scratch.close()?;
-        fs::write(out.join("pc08-native-ballot.png"), image)?;
-        manifest(out, STEPS.len(), "passed")
+        if let Some(image) = image {
+            fs::write(out.join("pc08-native-ballot.png"), image)?;
+        }
+        manifest(out, case, STEPS.len(), "passed")
     })();
     if result.is_err() {
-        let _ = manifest(out, completed, "failed");
+        let _ = manifest(out, case, completed, "failed");
     }
-    result.map_err(|_| anyhow::anyhow!("PC-08 native browser step {} failed", completed + 1))
+    result.map_err(|_| anyhow::anyhow!("{} native browser step {} failed", case.id, completed + 1))
 }
 
 #[cfg(test)]
@@ -285,8 +400,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn review_cases_match_all_eight_original_published_settings_and_dialogs() {
+        let suite = include_str!("../../../../scripts/e2e/robot/battery/portal/cast-dialogs.robot");
+        let expected = [
+            "none", "confirm", "none", "confirm", "none", "confirm", "unfilled", "unfilled",
+        ];
+        for (case, expected) in REVIEW_CASES.into_iter().zip(expected) {
+            let narrative = suite.split_once(case.title).unwrap().1;
+            let settings = format!(
+                "Then the published ballot should carry    {}    {}    {}    {}    {}",
+                case.max,
+                case.policy(),
+                case.confirm,
+                case.audit(),
+                case.order()
+            );
+            assert!(narrative
+                .lines()
+                .skip(1)
+                .take_while(|line| !line.starts_with("PC-"))
+                .any(|line| line.trim() == settings));
+            let doc = document("000000000000", case).unwrap();
+            assert_eq!(doc["contests"][0]["max_votes"], case.max);
+            assert_eq!(
+                doc["elections"][0]["presentation"]["audit_button_cfg"],
+                case.audit()
+            );
+            assert_eq!(case.dialog(), expected);
+            assert_eq!(case.unfilled(), expected == "unfilled");
+        }
+    }
+
+    #[test]
     fn fixture_preserves_the_standard_synthetic_login_and_review_policy() {
-        let doc = document("000000000000").unwrap();
+        let doc = document("000000000000", PC08).unwrap();
         assert_eq!(
             doc["keycloak_event_realm"]["attributes"]["credential-input-policy"],
             "standard"

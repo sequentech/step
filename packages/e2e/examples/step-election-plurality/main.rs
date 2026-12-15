@@ -3,8 +3,10 @@
 
 //! Native election stories, run only inside the bootstrapped disposable Compose driver.
 mod access;
+mod admin_replay;
 mod authoring;
 mod ballot_service;
+mod branding;
 mod channels;
 mod contracts;
 mod downloads;
@@ -337,36 +339,69 @@ impl Driver {
         let rows = self.query(None,"query ($event: uuid!) {
           elections: sequent_backend_election(where:{election_event_id:{_eq:$event}}){id external_id voting_channels}
           contests: sequent_backend_contest(where:{election_event_id:{_eq:$event}}){
-            id counting_algorithm min_votes max_votes winning_candidates_num
+            id external_id counting_algorithm min_votes max_votes winning_candidates_num
           }
           candidates: sequent_backend_candidate(where:{election_event_id:{_eq:$event}}){id presentation}
         }", json!({"event":self.event}))?;
-        let election = one(&rows["elections"])?;
+        let (declared_elections, imported_elections) =
+            (array(&doc["elections"])?, array(&rows["elections"])?);
         ensure!(
-            election["external_id"] == doc["elections"][0]["external_id"]
-                && election["voting_channels"] == doc["elections"][0]["voting_channels"],
-            "Imported election differs"
+            !declared_elections.is_empty() && imported_elections.len() == declared_elections.len(),
+            "Wrong election count"
         );
-        self.election = text(&election["id"])?.to_owned();
-        self.external_id = text(&election["external_id"])?.to_owned();
-        ensure!(
-            self.external_id
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'-'),
-            "Invalid fixture election code"
-        );
-        let contest = one(&rows["contests"])?;
-        self.contest = text(&contest["id"])?.to_owned();
-        for key in [
-            "counting_algorithm",
-            "min_votes",
-            "max_votes",
-            "winning_candidates_num",
-        ] {
+        for (index, declared) in declared_elections.iter().enumerate() {
+            let matches = imported_elections
+                .iter()
+                .filter(|e| e["external_id"] == declared["external_id"])
+                .collect::<Vec<_>>();
+            let [election] = matches.as_slice() else {
+                bail!("Imported election external ID is not unique");
+            };
             ensure!(
-                contest[key] == doc["contests"][0][key],
-                "Wrong persisted contest setting: {key}"
+                election["voting_channels"] == declared["voting_channels"],
+                "Imported voting channels differ"
             );
+            if index == 0 {
+                self.election = text(&election["id"])?.to_owned();
+                self.external_id = text(&election["external_id"])?.to_owned();
+                ensure!(
+                    self.external_id
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || c == b'-'),
+                    "Invalid fixture election code"
+                );
+            }
+        }
+        let (declared, stored) = (array(&doc["contests"])?, array(&rows["contests"])?);
+        ensure!(
+            !declared.is_empty() && stored.len() == declared.len(),
+            "Wrong contest count"
+        );
+        self.contest = String::new();
+        for (index, expected) in declared.iter().enumerate() {
+            let matches = stored
+                .iter()
+                .filter(|contest| {
+                    declared.len() == 1 || contest["external_id"] == expected["external_id"]
+                })
+                .collect::<Vec<_>>();
+            let [contest] = matches.as_slice() else {
+                bail!("Imported contest external ID is not unique");
+            };
+            if index == 0 {
+                self.contest = text(&contest["id"])?.to_owned();
+            }
+            for key in [
+                "counting_algorithm",
+                "min_votes",
+                "max_votes",
+                "winning_candidates_num",
+            ] {
+                ensure!(
+                    contest[key] == expected[key],
+                    "Wrong persisted contest setting: {key}"
+                );
+            }
         }
         for candidate in array(&rows["candidates"])? {
             let key = text(&candidate["id"])?;
@@ -378,7 +413,12 @@ impl Driver {
         }
         let mut names: Vec<_> = self.names.values().map(String::as_str).collect();
         names.sort();
-        ensure!(names == fixture::CANDIDATES, "Wrong candidate roster");
+        let mut expected = array(&doc["candidates"])?
+            .iter()
+            .map(|candidate| text(&candidate["presentation"]["i18n"]["en"]["name"]))
+            .collect::<Result<Vec<_>>>()?;
+        expected.sort_unstable();
+        ensure!(names == expected, "Wrong candidate roster");
         Ok(())
     }
 
@@ -402,9 +442,12 @@ impl Driver {
     }
 
     fn import_census(&self) -> Result<()> {
+        self.import_census_for(&self.external_id)
+    }
+    fn import_census_for(&self, authorized: &str) -> Result<()> {
         let file = self.write(
             "census.csv",
-            fixture::census(&self.tag, self.size, &self.external_id),
+            fixture::census(&self.tag, self.size, authorized),
         )?;
         self.step(&[
             "import-voters",
@@ -492,6 +535,10 @@ impl Driver {
     }
 
     fn voting(&self, status: &str) -> Result<()> {
+        self.voting_with_election_count(status, 1)
+    }
+
+    fn voting_with_election_count(&self, status: &str, count: usize) -> Result<()> {
         self.step(&[
             "update-event-voting-status",
             "--election-event-id",
@@ -509,12 +556,15 @@ impl Driver {
         }",
             json!({"event":self.event}),
         )?;
-        for scope in ["events", "elections"] {
-            ensure!(
-                one(&data[scope])?["status"]["voting_status"] == status,
-                "Voting status did not change"
-            );
-        }
+        let elections = array(&data["elections"])?;
+        ensure!(
+            one(&data["events"])?["status"]["voting_status"] == status
+                && elections.len() == count
+                && elections
+                    .iter()
+                    .all(|e| e["status"]["voting_status"] == status),
+            "Voting status did not change"
+        );
         Ok(())
     }
 
@@ -630,6 +680,10 @@ fn run(size: usize, step: &mut usize, replay: Option<usize>) -> Result<()> {
     driver.import(&fixture::document(&driver.tag)?)?;
     setup::verify_persisted(&driver)?;
     if advance(1)? {
+        if env::var("STEP_E2E_NATIVE_ADMIN_REPLAY").as_deref() == Ok("true") {
+            admin_replay::inspect(&driver)
+                .map_err(|_| anyhow::anyhow!("Private Admin Portal inspection failed"))?;
+        }
         return Ok(());
     }
     driver.ceremony()?;
@@ -695,7 +749,32 @@ fn main() -> Result<()> {
     background_seed.record(Path::new("/out"))?;
     let mut args = env::args().skip(1);
     let first = args.next();
-    let replay = replay_target(&args.collect::<Vec<_>>())?;
+    let args = args.collect::<Vec<_>>();
+    let pack = match first.as_deref() {
+        Some("--event-branding") => Some(branding::Pack::Branding),
+        Some("--ballot-layout") => Some(branding::Pack::Layout),
+        _ => None,
+    };
+    if let Some(pack) = pack {
+        ensure!(
+            args.len() <= 1,
+            "Choose at most one native voting portal case"
+        );
+        return branding::run(Path::new(OUT), args.first().map(String::as_str), pack);
+    }
+    if first.as_deref() == Some("--cast-dialogs") {
+        ensure!(
+            args.len() <= 1,
+            "Choose at most one native cast-dialog case"
+        );
+        return pc08::run_dialogs(Path::new(OUT), args.first().map(String::as_str));
+    }
+    let replay = replay_target(&args)?;
+    let inspect_admin = env::var("STEP_E2E_NATIVE_ADMIN_REPLAY").as_deref() == Ok("true");
+    ensure!(
+        !inspect_admin || replay == Some(1),
+        "Admin check only supports private import replay"
+    );
     if first.as_deref() == Some("--pc08-browser") {
         ensure!(replay.is_none(), "PC-08 runs the entire browser journey");
         return pc08::run(&Path::new(OUT).join("pc08-native-browser"));
@@ -744,6 +823,10 @@ fn main() -> Result<()> {
     fs::create_dir_all(OUT)?;
     let mut step = 0;
     if let Err(error) = run(size, &mut step, replay) {
+        // The round-trip read is a local proof, not a full election test result.
+        if inspect_admin && step == 1 {
+            bail!("Could not verify the private Admin Portal replay");
+        }
         let failure = safe_failure(&error, Check::Stage);
         // Do not publish arbitrary errors, URLs, or product values.
         if manifest(step, "failed", size, Some(&failure)).is_err() {
