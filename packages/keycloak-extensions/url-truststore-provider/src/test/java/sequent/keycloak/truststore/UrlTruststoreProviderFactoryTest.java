@@ -201,25 +201,6 @@ class UrlTruststoreProviderFactoryTest {
   }
 
   @Test
-  void httpsTruststoreExposesSameCertificatesForX509ClientAuth() {
-    UrlTruststoreProviderFactory factory = initFactory(certUrl("root-ca.pem"));
-    factory.harvestDomainSupplier = () -> "test-harvest";
-    factory.realmUrlBuilder =
-        (domain, electionEventId) -> certsBaseUrl() + "client-ca-" + electionEventId + ".pem";
-    KeycloakSession session = sessionWithRealm("realm-1", "tenant-test-event-realm-chain");
-
-    TruststoreProvider realmProvider = factory.create(session);
-
-    assertSame(realmProvider.getTruststore(), realmProvider.getHttpsTruststore());
-    assertEquals(realmProvider.getRootCertificates(), realmProvider.getHttpsRootCertificates());
-    assertEquals(
-        realmProvider.getIntermediateCertificates(),
-        realmProvider.getHttpsIntermediateCertificates());
-    assertFalse(realmProvider.getHttpsRootCertificates().isEmpty());
-    assertFalse(realmProvider.getHttpsIntermediateCertificates().isEmpty());
-  }
-
-  @Test
   void createFallsBackToGlobalWhenEnvVarNotSet() {
     UrlTruststoreProviderFactory factory = initFactory(certUrl("root-ca.pem"));
     factory.harvestDomainSupplier = () -> null; // env var not configured
@@ -335,5 +316,22 @@ class UrlTruststoreProviderFactoryTest {
     assertTrue(
         pA.getIntermediateCertificates().isEmpty(),
         "realm-a uses realm-root so should have no intermediate CAs");
+  }
+
+  /**
+   * Keycloak 26.8 validates X.509 client certificates against the mTLS ("https") truststore
+   * methods. They must return the realm CA store itself; a null store would fail every login and a
+   * different store would trust the wrong CAs.
+   */
+  @Test
+  void httpsTruststoreIsTheRealmTruststore() {
+    UrlTruststoreProvider provider =
+        UrlTruststoreProviderFactory.fetchAndBuild(
+            certUrl("root-ca.pem"), HostnameVerificationPolicy.DEFAULT);
+
+    assertNotNull(provider.getHttpsTruststore());
+    assertSame(provider.getTruststore(), provider.getHttpsTruststore());
+    assertSame(provider.getRootCertificates(), provider.getHttpsRootCertificates());
+    assertSame(provider.getIntermediateCertificates(), provider.getHttpsIntermediateCertificates());
   }
 }

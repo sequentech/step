@@ -63,9 +63,9 @@ public class UrlTruststoreProvider implements TruststoreProvider {
     return intermediateCertificates;
   }
 
-  // Since Keycloak 26.8, X.509 client certificate validation reads the HTTPS (mTLS) truststore.
-  // The URL-fetched CAs serve both purposes, mirroring FileTruststoreProvider when no separate
-  // HTTPS truststore is configured.
+  // Keycloak 26.8 validates X.509 client certificates (voter mTLS login) against these "https"
+  // methods instead of the ones above. This provider has a single store per realm, so return it,
+  // as FileTruststoreProvider does when no separate HTTPS truststore is configured.
   @Override
   public KeyStore getHttpsTruststore() {
     return truststore;

@@ -29,6 +29,15 @@ public class X509UserResolutionAuthenticator extends X509ClientCertificateAuthen
   // a clone and leaves the builder's own event untouched.
   static final String AUTH_NOTE_USER_LOOKUP_FAILED = "x509-user-lookup-failed";
 
+  /**
+   * Keycloak 26.8 made the Key Usage / Extended Key Usage strictness a constructor argument; the
+   * factory passes its {@code legacyCriticalBehavior} SPI setting (default {@code false}: any
+   * mismatch rejects the certificate), as the built-in factory does.
+   */
+  public X509UserResolutionAuthenticator(boolean legacyCriticalBehavior) {
+    super(legacyCriticalBehavior);
+  }
+
   @Override
   public void authenticate(AuthenticationFlowContext context) {
     AuthenticationSessionModel authSession = context.getAuthenticationSession();

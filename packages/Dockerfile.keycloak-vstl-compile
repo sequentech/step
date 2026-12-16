@@ -16,7 +16,7 @@
 # WORKDIR /build/keycloak-extensions/
 # RUN mvn -o clean package
 
-FROM quay.io/keycloak/keycloak:26.8.0
+FROM quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
 
 # Enable health and metrics support
 ENV KC_HEALTH_ENABLED=true
