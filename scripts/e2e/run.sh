@@ -12,6 +12,10 @@
 #   STEP_E2E_STEP_ROBOT     the host's step-robot, which runs the harness tools. Default: with
 #                           --skip-build, STEP_E2E_BIN_DIR/step-robot if it runs on this host;
 #                           else this checkout's, built with cargo
+#   STEP_ROBOT_RANDOM_EXTRA_SEEDS  random elections the core lane adds, derived from the
+#                           seed (default 0)
+#   STEP_ROBOT_RANDOM_STACK_SEEDS  random elections the stack case runs, the seed's first
+#                           (default 1)
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$root"
@@ -377,6 +381,9 @@ robot_in() {
         --env "STEP_E2E_PRODUCT=$product" "${runner[@]}" \
         --listener LaneGuard \
         --variable "BACKGROUND_SEED:$background_seed" --metadata "Background seed:$background_seed" \
+        --variable "RANDOM_SEED:$background_seed" \
+        --variable "RANDOM_EXTRA_SEEDS:${STEP_ROBOT_RANDOM_EXTRA_SEEDS:-0}" \
+        --variable "RANDOM_STACK_SEEDS:${STEP_ROBOT_RANDOM_STACK_SEEDS:-1}" \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
     if [[ -n $watchdog ]]; then kill "$watchdog" 2>/dev/null || true; fi
 }

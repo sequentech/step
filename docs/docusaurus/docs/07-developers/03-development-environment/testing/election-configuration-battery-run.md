@@ -227,6 +227,50 @@ In CI the seed is fixed at 1 for pull requests, so they stay reproducible. Only 
 the whole workflow today (see "Which triggers run" below). For a run with another seed, use the replay
 commands above with an explicit `--seed`.
 
+### Random elections
+
+Two suites draw whole elections from seeds and check them against an independent reference
+count, which step-robot computes from the product's rules without velvet's or sequent-core's
+counting code. Each seed picks one feasible level per factor of the `system`, `marks`, `ranks`,
+`sheets` and `weights` batteries of the planning model, with its exclusions and product tags. It
+then draws two to four areas (nested or side by side, sometimes weighted), one to three contests of
+three to six candidates by plurality at large or instant runoff, and 20 to 200 ballots spread over
+the areas. Ballots can be blank, explicitly or implicitly invalid, over-voted or under-voted.
+Plurality contests can also have approved and unapproved paper counts. The same seed always draws
+the same election, on any machine.
+
+- `tally/random_elections.robot` (core lane) counts each election as the product does.
+  `battery_rules decode` encodes every ballot and gives the voting screen's verdict, then velvet
+  counts the ballots the screen accepts. The suite runs the 200 fixed seeds and the regression seeds
+  of `tally/random-seeds.json`, then the run's seed (`RANDOM_SEED`, the same as the background
+  seed: `--seed N`, else `STEP_ROBOT_BACKGROUND_SEED`, else 1). A scheduled run adds 100 seeds
+  derived from the run id (`STEP_ROBOT_RANDOM_EXTRA_SEEDS`); see "Which triggers run" below for
+  when a schedule fires on this line. It takes one to two minutes.
+- `tally/random_election_stack.robot` (the `stack-tally` shard) runs the seed's election end to end
+  on its first 30 ballots without paper counts: import, one voter per ballot, key ceremony,
+  publication, encrypted votes and the tally. It compares the stored contest and area results with
+  the reference. It runs one election on pull requests and three on a scheduled run
+  (`STEP_ROBOT_RANDOM_STACK_SEEDS`).
+
+Velvet's results must match the reference, and they must also hold without it: valid, blank and
+invalid votes add up to the votes cast, the areas add up to the contest, no refused ballot is
+counted, and as many candidates are elected as there are seats. A failing election is shrunk:
+fewer ballots (halves first, then one at a time), then fewer candidates, contests and areas, then
+factor defaults, for as long as it still fails the same way. The result is written to
+`random-election/<seed>.json` in the results directory. The record holds the election, both counts,
+the problems found, its size before shrinking and the replay command, which the failure message
+also prints:
+
+```bash
+scripts/e2e/run.sh --suite robot --lanes core --paths tally/random_elections.robot --seed 33 \
+    --test "Velvet counts the random election of RANDOM_SEED as the reference does"
+```
+
+When a seed of a scheduled or local run fails, add it to the `regression` list of
+`tally/random-seeds.json` with a note (`{"seed": 33, "note": "..."}`) so that every run checks it
+from then on. Do not adjust the reference count to a product result. Each rule in it cites the
+product code it restates.
+
 ### Tally benchmark
 
 `plurality.robot` also holds the tally benchmark, "A hundred thousand ballots in ten areas are
@@ -452,8 +496,8 @@ neither `main` nor `release/10.1`. It comes with the pull request that adds it.
   only the plurality shard, to record the tally benchmark's time for later pull requests (see
   "Tally benchmark" above).
 - **`schedule`:** GitHub fires a schedule only from the workflow file on the default branch
-  (`main`). The nightly run, with a seed taken from the run id, therefore does not exist until the
-  file is on `main`. That holds even after this pull request merges into `release/10.1`.
+  (`main`). The nightly run, with a seed taken from the run id and the extra random elections,
+  therefore does not exist until the file is on `main`. That holds even after this pull request merges into `release/10.1`.
 - **`workflow_dispatch`:** GitHub offers a manual run only once the workflow file exists on the
   default branch. From then on it can be run against the `release/10.1` ref, with `browser_set` and
   an optional `background_seed` (blank means the run id):

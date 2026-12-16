@@ -61,6 +61,10 @@ env:
   # dispatch only once the file is on the default branch; a dispatch then runs the copy on the ref
   # it is given. Both are dormant until the file is on the default branch.
   STEP_ROBOT_BACKGROUND_SEED: ${{ github.event_name == 'pull_request' && '1' || inputs.background_seed || github.run_id }}
+  # The nightly schedule adds random elections derived from that seed: 100 more counted by
+  # velvet on the core lane, and two more run end to end by the stack case.
+  STEP_ROBOT_RANDOM_EXTRA_SEEDS: ${{ github.event_name == 'schedule' && '100' || '0' }}
+  STEP_ROBOT_RANDOM_STACK_SEEDS: ${{ github.event_name == 'schedule' && '3' || '1' }}
   STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/results
   STEP_E2E_CARGO_CACHE: ${{ github.workspace }}/.cache/robot-election/cargo
   # The build job stages the binaries here and hands them to every shard as an artifact.
