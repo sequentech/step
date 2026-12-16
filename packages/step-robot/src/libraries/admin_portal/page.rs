@@ -444,6 +444,11 @@ pub trait Router {
     /// # Errors
     /// The driver's error.
     fn wait_until(&self, predicate: fn(&str) -> bool, timeout: f64) -> Result<(), Error>;
+    /// `page.locator(selector).wait_for(timeout=…)`: the element is on the page.
+    ///
+    /// # Errors
+    /// The driver's error.
+    fn wait_for_element(&self, selector: &str, timeout: f64) -> Result<(), Error>;
 }
 
 impl Router for Page {
@@ -457,21 +462,38 @@ impl Router for Page {
             WaitForUrl::default().timeout(timeout),
         )
     }
+
+    fn wait_for_element(&self, selector: &str, timeout: f64) -> Result<(), Error> {
+        self.locator(selector)
+            .wait_for_with(WaitFor::default().timeout(timeout))
+    }
 }
 
+/// The element an event's page draws once its record has loaded (`RECORD_PAGES["event"]`).
+const EVENT_RECORD: &str = RECORD_PAGES[0].1;
+
 /// On the root or the Election Events list, waits until the list has sent the
-/// administrator on.
+/// administrator on, and on an event's page, until the page has drawn the event.
 ///
 /// The root redirects to the list (App.tsx:150-155), and the list navigates to
 /// its first event as soon as its rows load (ElectionEventList.tsx:84-95). A
 /// battery event always exists, so the list always moves on; a click made
 /// before it does would be overridden by that navigation.
 ///
+/// The event's page shows a spinner until its record loads, and once it draws
+/// the event it navigates to its own path (ElectionEventTabs.tsx, "Clean URL
+/// on mount"). A sidebar link clicked in between is undone: the address moves
+/// to the link's page and, some 15 ms later, back to the event. So the
+/// administrator waits, as a person would, for the event to be on the page.
+///
 /// # Errors
-/// The driver's error (a `Page.wait_for_url` timeout).
+/// The driver's error.
 pub fn await_event_list_redirect<R: Router>(page: &R) -> Result<(), Error> {
     if awaits_event_redirect(&page.address()) {
         page.wait_until(is_event_page, TRANSITION_MS)?;
+    }
+    if is_event_page(&page.address()) {
+        page.wait_for_element(EVENT_RECORD, TRANSITION_MS)?;
     }
     Ok(())
 }
@@ -2420,9 +2442,12 @@ mod tests {
 
     type Predicate = fn(&str) -> bool;
 
+    /// A page that goes to `lands_on` when a URL is awaited, and records what it waits for.
     struct UrlWaiter {
         url: String,
+        lands_on: Option<String>,
         waited: RefCell<Vec<Predicate>>,
+        elements: RefCell<Vec<String>>,
     }
 
     impl Router for UrlWaiter {
@@ -2434,12 +2459,19 @@ mod tests {
             self.waited.borrow_mut().push(predicate);
             Ok(())
         }
+
+        fn wait_for_element(&self, selector: &str, _: f64) -> Result<(), Error> {
+            self.elements.borrow_mut().push(selector.into());
+            Ok(())
+        }
     }
 
     fn waiter(path: &str) -> UrlWaiter {
         UrlWaiter {
             url: format!("{ORIGIN}{path}"),
+            lands_on: None,
             waited: RefCell::default(),
+            elements: RefCell::default(),
         }
     }
 
@@ -2476,7 +2508,7 @@ mod tests {
     }
 
     #[test]
-    fn elsewhere_nothing_is_awaited() {
+    fn elsewhere_no_redirect_is_awaited() {
         for path in [
             "/settings",
             "/sequent_backend_election_event/e-1",
@@ -2486,6 +2518,27 @@ mod tests {
             await_event_list_redirect(&page).expect("nothing to wait for");
             assert!(page.waited.borrow().is_empty(), "{path}");
         }
+    }
+
+    /// ElectionEventTabs shows a spinner until its record loads, then
+    /// navigates to its own path ("Clean URL on mount"); a sidebar click made
+    /// before that is undone by it.
+    #[test]
+    fn once_on_an_event_page_its_record_is_awaited_before_anything_is_clicked() {
+        let mut page = waiter("/");
+        page.lands_on = Some(format!("{ORIGIN}/sequent_backend_election_event/e-1"));
+        page.url = page.lands_on.clone().unwrap_or_default();
+        // Landed through the redirect: the URL is awaited, then the event's record.
+        await_event_list_redirect(&page).expect("awaited");
+        assert_eq!(*page.elements.borrow(), [".events-box"]);
+        for path in ["/settings", "/sequent_backend_election/x"] {
+            let page = waiter(path);
+            await_event_list_redirect(&page).expect("nothing to wait for");
+            assert!(page.elements.borrow().is_empty(), "{path}");
+        }
+        let page = waiter("/sequent_backend_election_event/e-1");
+        await_event_list_redirect(&page).expect("awaited");
+        assert_eq!(*page.elements.borrow(), [".events-box"]);
     }
 
     // -- screenshots (ScreenshotTests) ---------------------------------------
