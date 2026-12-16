@@ -277,7 +277,9 @@ def main() -> int:
     checks.check(
         "Keycloak accepts the voter certificate",
         "code=" in location,
-        re.sub(r"code=[^&]*", "code=…", location)[:200],
+        re.sub(r"code=[^&]*", "code=…", location)[:200]
+        if "code=" in location
+        else "not accepted. If these checks already ran since Keycloak started, restart it: it keeps the first CA",
     )
 
     save_state(e2e_cert_voter=VOTER)

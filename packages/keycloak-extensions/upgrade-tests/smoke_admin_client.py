@@ -256,14 +256,7 @@ def main() -> int:
     checks = Checks()
     print("--- read-only calls", flush=True)
     read_only_calls(checks)
-    create_voter(
-        checks,
-        PASSWORD_EVENT_ID,
-        PASSWORD_EVENT_AREA_ID,
-        PASSWORD_VOTER,
-        PASSWORD_VOTER_SECRET,
-    )
-    create_voter(checks, PIN_EVENT_ID, PIN_EVENT_AREA_ID, PIN_VOTER, PIN_VOTER_SECRET)
+    # Recorded first, so that the cleanup also finds a voter if a later call fails.
     save_state(
         smoke_password_event_id=PASSWORD_EVENT_ID,
         smoke_password_voter=PASSWORD_VOTER,
@@ -273,6 +266,14 @@ def main() -> int:
         smoke_pin_voter_secret=PIN_VOTER_SECRET,
         smoke_voter_date_of_birth=VOTER_DATE_OF_BIRTH,
     )
+    create_voter(
+        checks,
+        PASSWORD_EVENT_ID,
+        PASSWORD_EVENT_AREA_ID,
+        PASSWORD_VOTER,
+        PASSWORD_VOTER_SECRET,
+    )
+    create_voter(checks, PIN_EVENT_ID, PIN_EVENT_AREA_ID, PIN_VOTER, PIN_VOTER_SECRET)
     return checks.finish()
 
 
