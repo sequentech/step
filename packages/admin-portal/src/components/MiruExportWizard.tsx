@@ -15,7 +15,8 @@ import React, {useCallback, useContext, useEffect, useMemo, useRef, useState} fr
 import {WizardStyles} from "./styles/WizardStyles"
 import {TallyStyles} from "./styles/TallyStyles"
 import {MiruServers} from "./MiruServers"
-import {MiruSignatures} from "./MiruSignatures"
+import {directHsmApprovalBuild} from "@/lib/signing/operationalApprovalPolicy"
+import {MiruSignatures, resolveAreaSbeiRoster} from "./MiruSignatures"
 import {theme, DropFile, Dialog} from "@sequentech/ui-essentials"
 import {Logs} from "./Logs"
 import {MiruPackageDownload} from "./MiruPackageDownload"
@@ -55,6 +56,7 @@ import {ElectionHeaderStyles} from "./styles/ElectionHeaderStyles"
 import {useAtomValue} from "jotai"
 import {tallyQueryData} from "@/atoms/tally-candidates"
 import {CREATE_TRANSMISSION_PACKAGE} from "@/queries/CreateTransmissionPackage"
+import {transmissionPackageStart} from "@/services/transmissionPackageStart"
 import {GET_UPLOAD_URL} from "@/queries/GetUploadUrl"
 import {translateFromPresentation} from "@sequentech/ui-core"
 import {ETasksExecution} from "@/types/tasksExecution"
@@ -67,6 +69,31 @@ import {useSigningRequest} from "@/components/signing/SigningProvider"
 import {SigningAction, SigningRequestStatus} from "@/lib/signing/types"
 import {useActionNeedsSignatures} from "@/components/signing/useSigningRule"
 import {createSigningApi} from "@/lib/signing/api"
+import {
+    ESignaturesState,
+    groupHash,
+    latestDocument,
+    networkServers,
+    onlyManualReceipt,
+    signaturesNeeded,
+    signaturesState,
+} from "@/services/transmissionPackage"
+
+/** A section's title and its status chip; on a phone the chip wraps below the title. */
+const sectionSummary = {
+    "& .MuiAccordionSummary-content": {
+        flexDirection: {xs: "column", sm: "row"},
+        flexWrap: "wrap",
+        gap: 1,
+        alignItems: {xs: "flex-start", sm: "center"},
+    },
+}
+const sectionChip = {
+    "marginLeft": {xs: 0, sm: "auto"},
+    "height": "auto",
+    "minHeight": 32,
+    "& .MuiChip-label": {whiteSpace: {xs: "normal", sm: "nowrap"}},
+}
 
 interface IMiruExportWizardProps {}
 
@@ -95,7 +122,7 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
     const aliasRenderer = useAliasRenderer()
     const [addWidget, setWidgetTaskId, updateWidgetFail] = useWidgetStore()
 
-    const {data: areaData} = useGetOne<Sequent_Backend_Area>(
+    const {data: areaData, error: areaError} = useGetOne<Sequent_Backend_Area>(
         "sequent_backend_area",
         {id: selectedTallySessionData?.area_id || electionEventId},
         {enabled: !!selectedTallySessionData?.area_id}
@@ -366,17 +393,13 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
         }
     )
 
-    const signaturesStatusColor: () => string = () => {
-        let signed = signedCount()
-        let trustees = trusteeCount()
-        let minimum = minimumSignatures()
+    const signaturesStatus = (): ESignaturesState =>
+        signaturesState(signedCount(), minimumSignatures())
 
-        return signed === 0
-            ? theme.palette.warning.main
-            : signed === minimum
-              ? theme.palette.info.main
-              : theme.palette.brandSuccess
-    }
+    const signaturesStatusColor: () => string = () =>
+        signaturesStatus() === ESignaturesState.REACHED
+            ? theme.palette.brandSuccess
+            : theme.palette.warning.main
 
     const signedCount: () => number = () => {
         let signatures =
@@ -387,15 +410,22 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
     }
 
     const trusteeCount: () => number = () => {
+        if (areaSbeiCount !== null) {
+            return areaSbeiCount
+        }
         let trustees = tallySessionExecution?.status?.trustees ?? []
         return trustees.length
     }
+
+    const manualReceipt = onlyManualReceipt(selectedTallySessionData?.servers ?? [])
 
     const serversStatusColor: () => string = () => {
         let sentTo = serverSentToCount()
         let servers = serversTotalCount()
 
-        return sentTo < servers ? theme.palette.info.main : theme.palette.brandSuccess
+        return manualReceipt || sentTo < servers
+            ? theme.palette.info.main
+            : theme.palette.brandSuccess
     }
 
     const serverSentToCount: () => number = () => {
@@ -406,10 +436,9 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
         return sentTo.filter((server) => server.status == "SUCCESS").length
     }
 
-    const serversTotalCount: () => number = () => {
-        let servers = selectedTallySessionData?.servers ?? []
-        return servers.length
-    }
+    // Destinations that receive the package by hand are never sent to.
+    const serversTotalCount: () => number = () =>
+        networkServers(selectedTallySessionData?.servers ?? []).length
 
     let documents: IResultDocuments | null = useMemo(
         () =>
@@ -433,6 +462,20 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
             ) ?? null,
         [selectedTallySessionData?.area_id, tallyData?.sequent_backend_area]
     )
+
+    // The SBEIs of the area sign the package: only the live area of the selected
+    // package lists them, never the tally's snapshot of it, nor data cached from
+    // before the area failed to load.
+    const areaSbeiRoster = useMemo(
+        () => resolveAreaSbeiRoster(selectedTallySessionData?.area_id, areaError ? null : areaData),
+        [selectedTallySessionData?.area_id, areaData, areaError]
+    )
+    const areaSbeiCount: number | null = areaSbeiRoster?.length ?? null
+
+    // The signatures table and the ER file's SHA-256 read the same, newest document.
+    const currentDocument = latestDocument(selectedTallySessionData?.documents)
+    const latestSignatures = currentDocument?.signatures ?? []
+    const erFileSha256 = currentDocument?.sha256?.eml
 
     const election = useMemo(
         () =>
@@ -486,9 +529,8 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
         !signingRequest &&
         (transmitNeedsSignatures === true || (requestEnded && transmitNeedsSignatures !== false))
 
-    let minimumSignatures = () => {
-        return signingRequest?.required ?? selectedTallySessionData?.threshold ?? 1
-    }
+    let minimumSignatures = () =>
+        signaturesNeeded(signingRequest, selectedTallySessionData?.threshold)
 
     // The signed package is the document the executed request added.
     const packageSigned = !!signingRequest && signedCount() >= signingRequest.required
@@ -513,7 +555,7 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
     // The panel's actions read the wizard as it stands, not as it was when
     // the panel opened.
     const sendable = useRef(false)
-    sendable.current = canSendMiru && !disableSendButton
+    sendable.current = canSendMiru && !manualReceipt && !disableSendButton
     const openSigningRequest = () => {
         if (!signingRequest) return
         signing.open(signingRequest.id, {
@@ -625,12 +667,14 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
                     },
                 })
 
-                if (errors) {
+                // No task means nothing to wait for: a refusal, with the
+                // server's reason when the caller may see it.
+                const start = transmissionPackageStart(nextStatus, errors)
+                if (!start.started) {
                     currWidget && updateWidgetFail(currWidget.identifier)
-                    !currWidget && notify(t("miruExport.create.error"), {type: "error"})
-                } else if (nextStatus) {
-                    const task_id = nextStatus?.create_transmission_package?.task_execution?.id
-                    currWidget && setWidgetTaskId(currWidget.identifier, task_id)
+                    notify(start.reason ?? t("miruExport.create.error"), {type: "error"})
+                } else {
+                    currWidget && setWidgetTaskId(currWidget.identifier, start.taskId)
                     !currWidget && notify(t("miruExport.create.success"), {type: "success"})
                     handleMiruExportSuccess?.({area_id, election_id})
                 }
@@ -668,10 +712,16 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
                     <ElectionHeaderStyles.SubTitle>
                         {t("tally.transmissionPackage.description")}
                     </ElectionHeaderStyles.SubTitle>
+                    {erFileSha256 ? (
+                        <TallyStyles.MiruHash data-testid="er-file-sha256">
+                            {t("tally.transmissionPackage.erFileSha256")}{" "}
+                            <code>{groupHash(erFileSha256)}</code>
+                        </TallyStyles.MiruHash>
+                    ) : null}
                 </ElectionHeaderStyles.ThinWrapper>
 
                 <TallyStyles.MiruToolbar>
-                    {canSendMiru ? (
+                    {canSendMiru && !manualReceipt ? (
                         <Tooltip
                             title={
                                 disableSendButton
@@ -711,8 +761,10 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
                             tenantId={tenantId ?? ""}
                             electionEventId={electionEventId ?? ""}
                             electionId={selectedTallySessionData?.election_id}
+                            areaId={selectedTallySessionData?.area_id}
                             tallySessionId={tallyId || undefined}
                             eventName={eventName}
+                            ovcsPublicKey={selectedTallySessionData?.ovcs_public_key}
                         />
                     ) : null}
                     {canCreateMiru ? (
@@ -741,7 +793,10 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
             </TallyStyles.MiruHeader>
             {signingRequest ? (
                 <Accordion sx={{width: "100%"}} expanded>
-                    <AccordionSummary>
+                    <AccordionSummary
+                        id="tally-miru-signing-request-header"
+                        aria-controls="tally-miru-signing-request-content"
+                    >
                         <Box className="flex flex-col items-start">
                             <WizardStyles.AccordionTitle>
                                 {t("signing.results.transmission.title")}
@@ -772,40 +827,47 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
                     {t("signing.results.transmission.ended")}
                 </WizardStyles.AccordionSubTitle>
             ) : null}
-            {!signingRequest && !recreateToSign && isTrustee && canSignMiru && (
-                <Accordion
-                    sx={{width: "100%"}}
-                    expanded={expandedExports["tally-miru-upload"]}
-                    onChange={() =>
-                        setExpandedDataExports((prev: IExpanded) => ({
-                            ...prev,
-                            "tally-miru-upload": !prev["tally-miru-upload"],
-                        }))
-                    }
-                >
-                    <AccordionSummary>
-                        <Box className="flex flex-col items-start">
-                            <WizardStyles.AccordionTitle>
-                                {t("tally.uploadTransmissionPackage")}
-                            </WizardStyles.AccordionTitle>
-                            <WizardStyles.AccordionSubTitle>
-                                {t("tally.uploadTransmissionPackageDesc")}
-                            </WizardStyles.AccordionSubTitle>
-                        </Box>
-                    </AccordionSummary>
-                    <WizardStyles.AccordionDetails style={{zIndex: 100}}>
-                        <DropFile handleFiles={handleFiles} />
-                        <WizardStyles.StatusBox>
-                            {uploading ? <WizardStyles.DownloadProgress /> : null}
-                            {errors ? (
-                                <WizardStyles.ErrorMessage variant="body2">
-                                    {errors}
-                                </WizardStyles.ErrorMessage>
-                            ) : null}
-                        </WizardStyles.StatusBox>
-                    </WizardStyles.AccordionDetails>
-                </Accordion>
-            )}
+            {!directHsmApprovalBuild() &&
+                !signingRequest &&
+                !recreateToSign &&
+                isTrustee &&
+                canSignMiru && (
+                    <Accordion
+                        sx={{width: "100%"}}
+                        expanded={expandedExports["tally-miru-upload"]}
+                        onChange={() =>
+                            setExpandedDataExports((prev: IExpanded) => ({
+                                ...prev,
+                                "tally-miru-upload": !prev["tally-miru-upload"],
+                            }))
+                        }
+                    >
+                        <AccordionSummary
+                            id="tally-miru-upload-header"
+                            aria-controls="tally-miru-upload-content"
+                        >
+                            <Box className="flex flex-col items-start">
+                                <WizardStyles.AccordionTitle>
+                                    {t("tally.uploadTransmissionPackage")}
+                                </WizardStyles.AccordionTitle>
+                                <WizardStyles.AccordionSubTitle>
+                                    {t("tally.uploadTransmissionPackageDesc")}
+                                </WizardStyles.AccordionSubTitle>
+                            </Box>
+                        </AccordionSummary>
+                        <WizardStyles.AccordionDetails style={{zIndex: 100}}>
+                            <DropFile handleFiles={handleFiles} />
+                            <WizardStyles.StatusBox>
+                                {uploading ? <WizardStyles.DownloadProgress /> : null}
+                                {errors ? (
+                                    <WizardStyles.ErrorMessage variant="body2">
+                                        {errors}
+                                    </WizardStyles.ErrorMessage>
+                                ) : null}
+                            </WizardStyles.StatusBox>
+                        </WizardStyles.AccordionDetails>
+                    </Accordion>
+                )}
             <Accordion
                 sx={{width: "100%"}}
                 expanded={expandedExports["tally-miru-signatures"]}
@@ -816,22 +878,35 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
                     }))
                 }
             >
-                <AccordionSummary expandIcon={<ExpandMoreIcon id="tally-miru-signatures" />}>
+                <AccordionSummary
+                    id="tally-miru-signatures-header"
+                    aria-controls="tally-miru-signatures-content"
+                    expandIcon={<ExpandMoreIcon id="tally-miru-signatures" />}
+                    sx={sectionSummary}
+                >
                     <WizardStyles.AccordionTitle>
                         {t("tally.transmissionPackage.signatures.title")}
                     </WizardStyles.AccordionTitle>
                     <WizardStyles.CeremonyStatus
+                        data-testid="signatures-status"
+                        data-state={signaturesStatus()}
                         sx={{
+                            ...sectionChip,
                             backgroundColor: signaturesStatusColor(),
                             color: theme.palette.common.black,
                             textTransform: "uppercase",
                         }}
                         label={String(
-                            t("tally.transmissionPackage.signatures.status", {
-                                signed: signedCount(),
-                                total: trusteeCount(),
-                                minimum: minimumSignatures(),
-                            })
+                            t(
+                                minimumSignatures() > 0
+                                    ? "tally.transmissionPackage.signatures.status"
+                                    : "tally.transmissionPackage.signatures.statusNoMinimum",
+                                {
+                                    signed: signedCount(),
+                                    total: trusteeCount(),
+                                    minimum: minimumSignatures(),
+                                }
+                            )
                         )}
                     />
                 </AccordionSummary>
@@ -839,14 +914,7 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
                     <WizardStyles.AccordionSubTitle>
                         {t("tally.transmissionPackage.signatures.description")}
                     </WizardStyles.AccordionSubTitle>
-                    <MiruSignatures
-                        signatures={
-                            selectedTallySessionData?.documents[
-                                selectedTallySessionData?.documents.length - 1
-                            ].signatures ?? []
-                        }
-                        area={area}
-                    />
+                    <MiruSignatures signatures={latestSignatures} roster={areaSbeiRoster} />
                 </WizardStyles.AccordionDetails>
             </Accordion>
             <Accordion
@@ -859,21 +927,29 @@ export const MiruExportWizard: React.FC<IMiruExportWizardProps> = () => {
                     }))
                 }
             >
-                <AccordionSummary expandIcon={<ExpandMoreIcon id="tally-miru-servers" />}>
+                <AccordionSummary
+                    id="tally-miru-servers-header"
+                    aria-controls="tally-miru-servers-content"
+                    expandIcon={<ExpandMoreIcon id="tally-miru-servers" />}
+                    sx={sectionSummary}
+                >
                     <WizardStyles.AccordionTitle>
                         {t("tally.transmissionPackage.destinationServers.title")}
                     </WizardStyles.AccordionTitle>
                     <WizardStyles.CeremonyStatus
                         sx={{
+                            ...sectionChip,
                             backgroundColor: serversStatusColor(),
                             color: theme.palette.common.black,
                             textTransform: "uppercase",
                         }}
                         label={String(
-                            t("tally.transmissionPackage.destinationServers.status", {
-                                signed: serverSentToCount(),
-                                total: serversTotalCount(),
-                            })
+                            manualReceipt
+                                ? t("tally.transmissionPackage.destinationServers.manualReceipt")
+                                : t("tally.transmissionPackage.destinationServers.status", {
+                                      signed: serverSentToCount(),
+                                      total: serversTotalCount(),
+                                  })
                         )}
                     />
                 </AccordionSummary>

@@ -8,6 +8,7 @@ use deadpool_postgres::Transaction;
 use sequent_core::services::date::ISO8601;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::hasura::core::BallotPublication;
+use serde_json::Value;
 use tokio::try_join;
 use tokio_postgres::row::Row;
 use tracing::instrument;
@@ -314,6 +315,7 @@ pub async fn insert_ballot_publication(
     election_ids: Vec<String>,
     user_id: String,
     election_id: Option<String>,
+    annotations: Option<Value>,
 ) -> Result<Option<BallotPublication>> {
     let election_id_uuid = election_id
         .map(|id_str| parse_uuid_v4(&id_str))
@@ -328,9 +330,10 @@ pub async fn insert_ballot_publication(
         .prepare(
             r#"
             INSERT INTO sequent_backend.ballot_publication
-                (election_ids, election_event_id, tenant_id, created_by_user_id, election_id)
+                (election_ids, election_event_id, tenant_id, created_by_user_id, election_id,
+                 annotations)
             VALUES
-                ($1, $2, $3, $4, $5)
+                ($1, $2, $3, $4, $5, $6)
             RETURNING
                 *;
             "#,
@@ -346,6 +349,7 @@ pub async fn insert_ballot_publication(
                 &parse_uuid_v4(tenant_id)?,
                 &user_id,
                 &election_id_uuid,
+                &annotations,
             ],
         )
         .await?;
@@ -362,6 +366,52 @@ pub async fn insert_ballot_publication(
     Ok(results
         .get(0)
         .map(|element: &BallotPublication| element.clone()))
+}
+
+#[instrument(skip(transaction, publication), err)]
+pub async fn restore_ballot_publication(
+    transaction: &Transaction<'_>,
+    publication: &BallotPublication,
+) -> Result<()> {
+    super::trusted_write::trusted_write(transaction).await?;
+    let election_ids = publication
+        .election_ids
+        .as_ref()
+        .map(|ids| {
+            ids.iter()
+                .map(|id| parse_uuid_v4(id))
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?;
+    let election_id = publication
+        .election_id
+        .as_deref()
+        .map(parse_uuid_v4)
+        .transpose()?;
+    transaction
+        .execute(
+            r#"INSERT INTO sequent_backend.ballot_publication
+            (id, tenant_id, election_event_id, labels, annotations, created_at, deleted_at,
+             created_by_user_id, is_generated, election_ids, published_at, election_id)
+           VALUES ($1, $2, $3, $4, $5, COALESCE($6, NOW()), $7, $8, $9, $10, $11, $12)"#,
+            &[
+                &parse_uuid_v4(&publication.id)?,
+                &parse_uuid_v4(&publication.tenant_id)?,
+                &parse_uuid_v4(&publication.election_event_id)?,
+                &publication.labels,
+                &publication.annotations,
+                &publication.created_at,
+                &publication.deleted_at,
+                &publication.created_by_user_id,
+                &publication.is_generated,
+                &election_ids,
+                &publication.published_at,
+                &election_id,
+            ],
+        )
+        .await
+        .context("restoring archived ballot publication")?;
+    Ok(())
 }
 
 #[instrument(skip(hasura_transaction), err)]

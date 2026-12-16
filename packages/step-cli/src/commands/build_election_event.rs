@@ -21,21 +21,42 @@ use colored::Colorize;
 use sequent_core::election_config::render::ENTITY_TEMPLATES;
 use sequent_core::election_config::sources::Sources;
 use sequent_core::election_config::xlsx::read_xlsx;
+use sequent_core::election_config::xlsx_password::{unlock_workbook, UnlockError};
 use sequent_core::election_config::{
     archive, build, presets, validate, BuildOptions, Bundle, ImportElectionEventSchema, Problem,
     Severity, TemplateSet, ValidationReport,
 };
 use sequent_core::types::ceremonies::CeremoniesPolicy;
+use std::borrow::Cow;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use zeroize::Zeroizing;
 
 /// Build an importable election event from an `.xlsx` workbook
 #[derive(Args)]
 #[command(about)]
 pub struct BuildElectionEvent {
-    /// Path to the authoring workbook
+    /// Path to the authoring workbook. With --historical-sql it is the
+    /// supplemental workbook: a full one, or a defaults workbook without an
+    /// `Elections` sheet, whose elections and areas come from the SQL.
     #[arg(short = 'w', long, value_name = "WORKBOOK")]
     workbook: PathBuf,
+
+    /// File holding the password of a workbook saved with one
+    ///
+    /// A file rather than an argument, which would show in the process list
+    /// and the shell history. One trailing newline is not part of the
+    /// password.
+    #[arg(long, value_name = "FILE")]
+    workbook_password_file: Option<PathBuf>,
+
+    /// Historical data-only SQL, legacy or post-qualification schema
+    #[arg(long, value_name = "SQL", requires = "historical_decisions")]
+    historical_sql: Option<PathBuf>,
+
+    /// JSON decisions for the legacy-seat-v1 profile (census, ballot, scope, timezone)
+    #[arg(long, value_name = "JSON", requires = "historical_sql")]
+    historical_decisions: Option<PathBuf>,
 
     /// Directory to write the bundle into, under a subdirectory named after the
     /// event
@@ -96,6 +117,24 @@ pub struct BuildElectionEvent {
 }
 
 impl BuildElectionEvent {
+    /// The password in `--workbook-password-file`, without the newline an
+    /// editor or `echo` leaves at the end.
+    fn workbook_password(&self) -> Result<Option<Zeroizing<String>>> {
+        let Some(path) = &self.workbook_password_file else {
+            return Ok(None);
+        };
+        let mut password = Zeroizing::new(
+            fs::read_to_string(path)
+                .with_context(|| format!("could not read {}", path.display()))?,
+        );
+        let len = password
+            .strip_suffix('\n')
+            .map(|line| line.strip_suffix('\r').unwrap_or(line).len())
+            .unwrap_or(password.len());
+        password.truncate(len);
+        Ok(Some(password))
+    }
+
     pub fn run(&self) {
         match self.build() {
             Ok(()) => (),
@@ -121,7 +160,51 @@ impl BuildElectionEvent {
 
         let bytes = fs::read(&self.workbook)
             .with_context(|| format!("could not read {}", self.workbook.display()))?;
-        let workbook = read_xlsx(&bytes).map_err(problem_error)?;
+        let password = self.workbook_password()?;
+        let bytes = match unlock_workbook(&bytes, password.as_ref().map(|p| p.as_str())) {
+            Ok(bytes) => bytes,
+            Err(UnlockError::PasswordRequired) => {
+                return Err(anyhow!(
+                    "{} is encrypted with a password: pass a file holding it with \
+                     --workbook-password-file",
+                    self.workbook.display()
+                ));
+            }
+            Err(error) => return Err(problem_error(error.problem())),
+        };
+        if password.is_some() && matches!(bytes, Cow::Borrowed(_)) {
+            eprintln!(
+                "{} {} is not encrypted; --workbook-password-file is not needed",
+                "warning:".yellow().bold(),
+                self.workbook.display()
+            );
+        }
+        drop(password);
+        let workbook = if let Some(sql_path) = &self.historical_sql {
+            use sequent_core::election_config::historical::{adapt, HistoricalOptions};
+            let sql = fs::read(sql_path).context("could not read historical SQL")?;
+            let decisions_path = self
+                .historical_decisions
+                .as_ref()
+                .ok_or_else(|| anyhow!("historical decisions are required"))?;
+            let decisions: HistoricalOptions = serde_json::from_slice(
+                &fs::read(decisions_path).context("could not read historical decisions")?,
+            )
+            .context("invalid historical decisions JSON")?;
+            match adapt(&sql, &bytes, &decisions) {
+                Ok(adapted) => {
+                    println!("{}", serde_json::to_string_pretty(&adapted.summary)?);
+                    adapted.workbook
+                }
+                Err(refused) => {
+                    println!("{}", serde_json::to_string_pretty(&refused.summary)?);
+                    report_problems(&refused.report);
+                    return Err(anyhow!("historical source conversion refused"));
+                }
+            }
+        } else {
+            read_xlsx(&bytes).map_err(problem_error)?
+        };
 
         for unread in workbook.unread_sheets() {
             // A misspelled tab is silently ignored otherwise, and the missing
@@ -157,6 +240,8 @@ impl BuildElectionEvent {
             // No ceremony from a workbook, so this labels nothing; the platform's
             // own default, named rather than defaulted for the reason above.
             ceremony_policy: CeremoniesPolicy::MANUAL_CEREMONIES,
+            // A historical census leaves contact details to enrollment.
+            census_contacts_at_enrollment: self.historical_sql.is_some(),
         };
 
         let bundle = match build(&workbook, &templates, &options, &Sources::default()) {
@@ -526,7 +611,10 @@ mod tests {
             let path = root.path().join("event.xlsx");
             fs::write(&path, bytes).unwrap();
             let command = BuildElectionEvent {
+                historical_sql: None,
+                historical_decisions: None,
                 workbook: path,
+                workbook_password_file: None,
                 out: root.path().join("out"),
                 tenant_id: Some(TENANT.to_string()),
                 base_export: None,
@@ -593,6 +681,57 @@ mod tests {
         for name in &names {
             assert!(fixture.directory().join(name).is_file(), "{name}");
         }
+    }
+
+    const ENCRYPTED: &[u8] = include_bytes!(
+        "../../../sequent-core/src/election_config/xlsx_password_fixtures/agile.xlsx"
+    );
+
+    #[test]
+    fn an_encrypted_workbook_asks_for_its_password_file() {
+        let fixture = Fixture::new(ENCRYPTED);
+        assert!(fixture.error().contains("--workbook-password-file"));
+        assert!(!fixture.directory().exists());
+    }
+
+    #[test]
+    fn an_encrypted_workbook_builds_with_its_password_file() {
+        let mut fixture = Fixture::new(ENCRYPTED);
+        // Made up for the fixture, with the newline an editor leaves.
+        let password = fixture.file("password.txt", "fixture-Contraseña\r\n".as_bytes());
+        fixture.command.workbook_password_file = Some(password);
+
+        fixture.command.build().unwrap();
+
+        assert!(fixture.directory().join("event.zip").is_file());
+    }
+
+    #[test]
+    fn a_wrong_password_file_writes_nothing() {
+        let mut fixture = Fixture::new(ENCRYPTED);
+        fixture.command.workbook_password_file = Some(fixture.file("password.txt", b"not it\n"));
+
+        assert!(fixture.error().contains("does not open this workbook"));
+        assert!(!fixture.directory().exists());
+    }
+
+    #[test]
+    fn a_sheet_nothing_reads_is_noted_and_still_builds() {
+        let fixture = Fixture::new(&workbook(vec![("Candidatez", vec![vec![text("name")]])]));
+
+        fixture.command.build().unwrap();
+
+        assert!(fixture.directory().join("event.zip").is_file());
+    }
+
+    #[test]
+    fn an_output_directory_that_cannot_be_created_is_an_error() {
+        let mut fixture = Fixture::new(&workbook(vec![]));
+        fixture.command.out = fixture.file("not-a-directory", b"");
+
+        let error = fixture.error();
+
+        assert!(error.contains("could not create"), "{error}");
     }
 
     #[test]
@@ -802,5 +941,148 @@ mod tests {
             assert!(error.to_string().contains("refusing"), "{error}");
         }
         assert!(!outside.exists());
+    }
+    fn historical_fixture(event_name: Option<&str>) -> Fixture {
+        let mut sql=String::from("CREATE TABLE `allbgy` (`ID_BARANGAY` text, `AREANAME` text); INSERT INTO `allbgy` VALUES ('B01','Area One');\nCREATE TABLE `allmun` (`ID_CITY` text, `AREANAME` text); INSERT INTO `allmun` VALUES ('001002','City One');\nCREATE TABLE `polling_centers` (`ID` text, `POLLING_PLACE` text); INSERT INTO `polling_centers` VALUES ('P01','Post One');\nCREATE TABLE `pop` (`CLUSTERPOLLCENTER` text, `POLLCENTER_CODE` text, `PROV_CODE` text, `MUN_CODE` text, `BRGY_CODE` text); INSERT INTO `pop` VALUES ('B01','P01','001','002','003');\nCREATE TABLE `trans_route` (`TRANS_SOURCE_ID` text, `TRANS_DEST_ID` text); INSERT INTO `trans_route` VALUES ('0010020003','DEST01');\nCREATE TABLE `seat` (`DISTRICTCODE` text, `CONTEST` text, `ELIGIBLEAMOUNT` int, `GEOCODE` text); INSERT INTO `seat` VALUES ('S01','Example Seat',1,'G01');\nCREATE TABLE `contest` (`POSTCODE` text, `POSTNAME` text, `SORT_ORDER` int); INSERT INTO `contest` VALUES ('C01','Example Seat',1);\nCREATE TABLE `candidate` (`CAND_CODE` text, `NAMEONBALLOT` text, `POST_CODE` text, `DISTRICTCODE` text, `NOMINATEDBY` text); INSERT INTO `candidate` VALUES ('0007','Example Candidate','C01','S01','PR01');\nCREATE TABLE `party_list` (`CODE_PARTY` text, `SHORT_NAME` text, `NAME_PARTY` text); INSERT INTO `party_list` VALUES ('PR01','EP','Example Party');\nCREATE TABLE `geographical` (`GEOCODE` text); INSERT INTO `geographical` VALUES ('G01');\nCREATE TABLE `voters` (`ID` text); INSERT INTO `voters` VALUES ('private-voter-id');\n");
+        for name in [
+            "allprov",
+            "canvass_center",
+            "district_type",
+            "ref_typeboard",
+        ] {
+            sql.push_str(&format!("CREATE TABLE `{name}` (`ID` text);\n"));
+        }
+        let grids = vec![
+            (
+                "ElectionEvent",
+                match event_name {
+                    Some(name) => vec![
+                        vec![text("name"), text("annotations.miru_election_event_id")],
+                        vec![text(name), text("fixture")],
+                    ],
+                    None => vec![
+                        vec![text("annotations.miru_election_event_id")],
+                        vec![text("fixture")],
+                    ],
+                },
+            ),
+            (
+                "Elections",
+                vec![
+                    vec![text("name"), text("election_post"), text("alias")],
+                    vec![text("Synthetic election"), text("Post One"), text("e1")],
+                ],
+            ),
+            ("Areas", vec![vec![text("name")], vec![text("Area One")]]),
+            ("CcsServers", vec![vec![text("tag")]]),
+            (
+                "ScheduledEvents",
+                vec![
+                    vec![text("election_alias"), text("type"), text("date")],
+                    vec![
+                        text("e1"),
+                        text("START_VOTING_PERIOD"),
+                        text("2027-01-01T00:00:00Z"),
+                    ],
+                ],
+            ),
+        ];
+        let book = Workbook::new(
+            grids
+                .into_iter()
+                .map(|(name, grid)| Sheet::from_grid(name, &grid).unwrap())
+                .collect(),
+        )
+        .unwrap();
+        let mut fixture = Fixture::new(&write_xlsx(&book).unwrap());
+        fixture.command.historical_sql = Some(fixture.file("synthetic.sql", sql.as_bytes()));
+        fixture.command.historical_decisions=Some(fixture.file("decisions.json",br#"{"census":"configuration-only","ballot":"seat-plurality-at-large","scope":"configured-seats-only"}"#));
+        fixture
+    }
+    #[test]
+    fn historical_sources_build_through_the_shared_validator_and_native_writer() {
+        let mut fixture = historical_fixture(Some("Synthetic event"));
+        fixture.command.check_only = true;
+        fixture.command.build().unwrap();
+        assert!(!fixture.directory().exists());
+        fixture.command.check_only = false;
+        fixture.command.build().unwrap();
+        let archive = fs::read(fixture.directory().join("event.zip")).unwrap();
+        let mut zip = zip::ZipArchive::new(std::io::Cursor::new(archive)).unwrap();
+        let name = zip
+            .file_names()
+            .find(|name| name.starts_with("export_election_event-"))
+            .unwrap()
+            .to_string();
+        let event: serde_json::Value =
+            serde_json::from_reader(zip.by_name(&name).unwrap()).unwrap();
+        assert_eq!(event["candidates"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            event["candidates"][0]["annotations"]["miru:candidate-id"],
+            "0007"
+        );
+        assert!(event["election_event"]["annotations"]["import:provenance"]
+            .as_str()
+            .unwrap()
+            .contains("configuration-only"));
+        assert!(!zip
+            .file_names()
+            .any(|name| name.starts_with("export_voters-")));
+        let realm: serde_json::Value = serde_json::from_slice(
+            &fs::read(fixture.directory().join("keycloak_event_realm_patch.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(realm["patch"]["displayName"], "Synthetic event");
+    }
+    /// An event without a name would show voters and administrators `-`, so
+    /// the conversion refuses it and nothing is written.
+    #[test]
+    fn a_historical_event_without_a_name_is_refused_before_anything_is_written() {
+        let mut fixture = historical_fixture(None);
+        let error = fixture.error();
+        assert!(
+            error.contains("historical source conversion refused"),
+            "{error}"
+        );
+        assert!(!fixture.directory().exists());
+    }
+    #[test]
+    fn historical_io_decision_and_conversion_failures_never_write_a_package() {
+        let mut fixture = historical_fixture(Some("Synthetic event"));
+        fixture.command.historical_sql = Some(fixture.root.path().join("missing.sql"));
+        assert!(fixture.error().contains("could not read historical SQL"));
+        fixture.command.historical_sql = Some(fixture.file("synthetic.sql", b"SELECT 1;"));
+        fixture.command.historical_decisions = None;
+        assert!(fixture
+            .error()
+            .contains("historical decisions are required"));
+        fixture.command.historical_decisions = Some(fixture.root.path().join("missing.json"));
+        assert!(fixture
+            .error()
+            .contains("could not read historical decisions"));
+        fixture.command.historical_decisions = Some(fixture.file("invalid.json", b"not JSON"));
+        assert!(fixture
+            .error()
+            .contains("invalid historical decisions JSON"));
+        fixture.command.historical_decisions = Some(fixture.file("decisions.json", b"{}"));
+        assert!(fixture
+            .error()
+            .contains("historical source conversion refused"));
+        assert!(!fixture.directory().exists());
+    }
+    /// Configured-seats-only scope filters valid candidates; it must not let a
+    /// candidate of a contest the source does not have through as "outside".
+    #[test]
+    fn a_dangling_historical_candidate_reference_never_writes_a_package() {
+        let mut fixture = historical_fixture(Some("Synthetic event"));
+        let mut sql = fs::read(fixture.command.historical_sql.as_ref().unwrap()).unwrap();
+        sql.extend_from_slice(
+            b"INSERT INTO `candidate` VALUES ('0008','Dangling Example','C99','S01',NULL);",
+        );
+        fixture.command.historical_sql = Some(fixture.file("dangling.sql", &sql));
+        assert!(fixture
+            .error()
+            .contains("historical source conversion refused"));
+        assert!(!fixture.directory().exists());
     }
 }

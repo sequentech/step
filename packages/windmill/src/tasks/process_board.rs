@@ -9,6 +9,7 @@ use tracing::{event, instrument, Level};
 
 use crate::adapters::keys_ceremony::{CeleryKeysCeremonyTasks, PgKeysCeremonyStore};
 use crate::postgres::election_event::get_election_event_by_id;
+use crate::postgres::tally_provenance::latest_session_results_event;
 use crate::postgres::tally_session::get_tally_session_by_election_event_id_pending_post_tally_task;
 use crate::postgres::tally_session::get_tally_sessions_by_election_event_id;
 use crate::services::celery_app::get_celery_app;
@@ -73,11 +74,32 @@ pub async fn process_board_impl(tenant_id: String, election_event_id: String) ->
     )
     .await?;
     for tally_session in tally_sessions {
+        // Post-tally works on the session's latest results event as the
+        // tally worker recorded it (tally_results_provenance), never on what
+        // the session or its executions name. A session with none is a
+        // legacy one, which post-tally refuses (LEGACY_POST_TALLY_POLICY):
+        // it is not queued.
+        let Some(recorded) = latest_session_results_event(
+            &hasura_transaction,
+            &tenant_id,
+            &election_event_id,
+            &tally_session.id,
+        )
+        .await?
+        else {
+            event!(
+                Level::WARN,
+                "Not queueing post-tally of session {}: it has no recorded results",
+                tally_session.id
+            );
+            continue;
+        };
         let task = celery_app
             .send_task(post_tally_task::new(
                 tenant_id.clone(),
                 election_event_id.clone(),
                 tally_session.id.clone(),
+                Some(recorded.results_event_id),
             ))
             .await?;
         event!(Level::INFO, "Sent task {}", task.task_id);

@@ -24,16 +24,17 @@ use velvet::pipes::{do_tally::ContestResult, generate_reports::ReportData};
 pub const MIRU_PLUGIN_PREPEND: &str = "miru";
 pub const MIRU_ELECTION_EVENT_ID: &str = "election-event-id";
 pub const MIRU_ELECTION_EVENT_NAME: &str = "election-event-name";
-const MIRU_ELECTION_ID: &str = "election-id";
-const MIRU_ELECTION_NAME: &str = "election-name";
-const MIRU_CONTEST_ID: &str = "contest-id";
-const MIRU_CONTEST_NAME: &str = "contest-name";
-const MIRU_CANDIDATE_ID: &str = "candidate-id";
-const MIRU_CANDIDATE_NAME: &str = "candidate-name";
-const MIRU_CANDIDATE_SETTING: &str = "candidate-setting";
-const MIRU_CANDIDATE_AFFILIATION_ID: &str = "candidate-affiliation-id";
-const MIRU_CANDIDATE_AFFILIATION_REGISTERED_NAME: &str = "candidate-affiliation-registered-name";
-const MIRU_CANDIDATE_AFFILIATION_PARTY: &str = "candidate-affiliation-party";
+pub const MIRU_ELECTION_ID: &str = "election-id";
+pub const MIRU_ELECTION_NAME: &str = "election-name";
+pub const MIRU_CONTEST_ID: &str = "contest-id";
+pub const MIRU_CONTEST_NAME: &str = "contest-name";
+pub const MIRU_CANDIDATE_ID: &str = "candidate-id";
+pub const MIRU_CANDIDATE_NAME: &str = "candidate-name";
+pub const MIRU_CANDIDATE_SETTING: &str = "candidate-setting";
+pub const MIRU_CANDIDATE_AFFILIATION_ID: &str = "candidate-affiliation-id";
+pub const MIRU_CANDIDATE_AFFILIATION_REGISTERED_NAME: &str =
+    "candidate-affiliation-registered-name";
+pub const MIRU_CANDIDATE_AFFILIATION_PARTY: &str = "candidate-affiliation-party";
 pub const MIRU_AREA_CCS_SERVERS: &str = "area-ccs-servers";
 pub const MIRU_AREA_STATION_ID: &str = "area-station-id";
 pub const MIRU_AREA_STATION_NAME: &str = "area-station-name";
@@ -205,7 +206,7 @@ impl ValidateAnnotations for ElectionEvent {
             .clone()
             .ok_or_else(|| anyhow!("Missing election event annotations"))?;
 
-        let annotations: Annotations = deserialize_value(annotations_js)?;
+        let annotations = string_annotations(annotations_js)?;
 
         check_annotations_exist(
             vec![
@@ -239,8 +240,8 @@ impl ValidateAnnotations for ElectionEvent {
         let sbei_users_js =
             find_miru_annotation(MIRU_SBEI_USERS, &annotations).with_context(|| {
                 format!(
-                    "Missing election event annotation: '{}:{}::: {:?}'",
-                    MIRU_PLUGIN_PREPEND, MIRU_SBEI_USERS, &annotations
+                    "Missing election event annotation: '{}:{}'",
+                    MIRU_PLUGIN_PREPEND, MIRU_SBEI_USERS
                 )
             })?;
         let sbei_users: Vec<MiruSbeiUser> = deserialize_str(&sbei_users_js)
@@ -285,7 +286,7 @@ impl ValidateAnnotations for ElectionEvent {
             .clone()
             .unwrap_or_else(|| Value::Object(Default::default()));
 
-        let annotations: Annotations = deserialize_value(annotations_js).unwrap_or_default();
+        let annotations = string_annotations(annotations_js).unwrap_or_default();
 
         let event_id = find_miru_annotation_opt(MIRU_ELECTION_EVENT_ID, &annotations)?
             .unwrap_or("-".to_string());
@@ -334,9 +335,9 @@ impl ValidateAnnotations for core::Election {
         let annotations_js = self
             .annotations
             .clone()
-            .ok_or_else(|| anyhow!("Missing election event annotations"))?;
+            .ok_or_else(|| anyhow!("Missing election annotations"))?;
 
-        let annotations: Annotations = deserialize_value(annotations_js)?;
+        let annotations = string_annotations(annotations_js)?;
 
         check_annotations_exist(
             vec![
@@ -348,7 +349,7 @@ impl ValidateAnnotations for core::Election {
             ],
             &annotations,
         )
-        .with_context(|| "Contest: ")?;
+        .with_context(|| "Election: ")?;
 
         let election_id =
             find_miru_annotation(MIRU_ELECTION_ID, &annotations).with_context(|| {
@@ -411,7 +412,7 @@ impl ValidateAnnotations for core::Election {
             .clone()
             .unwrap_or_else(|| Value::Object(Default::default()));
 
-        let annotations: Annotations = deserialize_value(annotations_js)?;
+        let annotations = string_annotations(annotations_js)?;
 
         let election_id =
             find_miru_annotation_opt(MIRU_ELECTION_ID, &annotations)?.unwrap_or("-".to_string());
@@ -463,9 +464,9 @@ impl ValidateAnnotations for core::Area {
         let annotations_js = self
             .annotations
             .clone()
-            .ok_or_else(|| anyhow!("Missing election event annotations"))?;
+            .ok_or_else(|| anyhow!("Missing area annotations"))?;
 
-        let annotations: Annotations = deserialize_value(annotations_js)?;
+        let annotations = string_annotations(annotations_js)?;
 
         check_annotations_exist(
             vec![
@@ -539,7 +540,7 @@ impl ValidateAnnotations for core::Area {
             find_miru_annotation(MIRU_AREA_REGISTERED_VOTERS, &annotations)
                 .with_context(|| {
                     format!(
-                        "Missing election annotation: '{}:{}'",
+                        "Missing area annotation: '{}:{}'",
                         MIRU_PLUGIN_PREPEND, MIRU_AREA_REGISTERED_VOTERS
                     )
                 })?
@@ -564,7 +565,7 @@ impl ValidateAnnotations for core::Area {
             .clone()
             .unwrap_or_else(|| Value::Object(Default::default()));
 
-        let annotations: Annotations = deserialize_value(annotations_js).unwrap_or_default();
+        let annotations = string_annotations(annotations_js).unwrap_or_default();
 
         let station_id = find_miru_annotation_opt(MIRU_AREA_STATION_ID, &annotations)?
             .unwrap_or("-".to_string());
@@ -613,18 +614,12 @@ impl ValidateAnnotations for core::TallySession {
 
     #[instrument(skip_all, err, name = "TallySession::get_annotations")]
     fn get_annotations(&self) -> Result<Self::Item> {
-        let annotations_js = self
-            .annotations
-            .clone()
-            .ok_or_else(|| anyhow!("Missing tally session annotations"))?;
-
-        let annotations: Annotations = deserialize_value(annotations_js)?;
-
-        let tally_session_data_js = find_miru_annotation(MIRU_TALLY_SESSION_DATA, &annotations)
-            .with_context(|| {
-                format!(
-                    "Missing area annotation: '{}:{}'",
-                    MIRU_PLUGIN_PREPEND, MIRU_TALLY_SESSION_DATA
+        let tally_session_data_js = tally_session_data_text(self.annotations.as_ref())?
+            .ok_or_else(|| {
+                anyhow!(
+                    "Missing tally session annotation: '{}:{}'",
+                    MIRU_PLUGIN_PREPEND,
+                    MIRU_TALLY_SESSION_DATA
                 )
             })?;
 
@@ -636,17 +631,37 @@ impl ValidateAnnotations for core::TallySession {
 
     #[instrument(err, skip_all)]
     fn get_annotations_or_empty_values(&self) -> Result<Self::Item> {
-        let annotations_js = self
-            .annotations
-            .clone()
-            .unwrap_or_else(|| Value::Object(Default::default()));
-        let annotations: Annotations = deserialize_value(annotations_js).unwrap_or_default();
-        let tally_session_data_js =
-            find_miru_annotation_opt(MIRU_TALLY_SESSION_DATA, &annotations)?.unwrap_or_default();
+        let tally_session_data_js = tally_session_data_text(self.annotations.as_ref())
+            .ok()
+            .flatten()
+            .unwrap_or_default();
 
         let tally_session_data: MiruTallySessionData =
             deserialize_str(&tally_session_data_js).unwrap_or_else(|_| Vec::new());
         Ok(tally_session_data)
+    }
+}
+
+/// The tally session's `miru:tally-session-data`, whatever else its
+/// annotations hold: the tally itself writes values that are not strings
+/// there (`is_post_task_completed`).
+pub fn tally_session_data_text(annotations: Option<&Value>) -> Result<Option<String>> {
+    match annotations {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(map)) => {
+            match map.get(&prepend_miru_annotation(MIRU_TALLY_SESSION_DATA)) {
+                None => Ok(None),
+                Some(Value::String(text)) => Ok(Some(text.clone())),
+                Some(other) => Err(anyhow!(
+                    "The tally session's '{}:{}' is not a string: {other}",
+                    MIRU_PLUGIN_PREPEND,
+                    MIRU_TALLY_SESSION_DATA
+                )),
+            }
+        }
+        Some(other) => Err(anyhow!(
+            "The tally session's annotations are not an object: {other}"
+        )),
     }
 }
 
@@ -678,7 +693,7 @@ impl ValidateAnnotations for Contest {
         let contest_name =
             find_miru_annotation(MIRU_CONTEST_NAME, &annotations).with_context(|| {
                 format!(
-                    "Missing area annotation: '{}:{}'",
+                    "Missing contest annotation: '{}:{}'",
                     MIRU_PLUGIN_PREPEND, MIRU_CONTEST_NAME
                 )
             })?;
@@ -686,7 +701,7 @@ impl ValidateAnnotations for Contest {
         let contest_id =
             find_miru_annotation(MIRU_CONTEST_ID, &annotations).with_context(|| {
                 format!(
-                    "Missing area annotation: '{}:{}'",
+                    "Missing contest annotation: '{}:{}'",
                     MIRU_PLUGIN_PREPEND, MIRU_CONTEST_ID
                 )
             })?;
@@ -733,7 +748,7 @@ impl ValidateAnnotations for Candidate {
         let candidate_name =
             find_miru_annotation(MIRU_CANDIDATE_NAME, &annotations).with_context(|| {
                 format!(
-                    "Missing area annotation: '{}:{}'",
+                    "Missing candidate annotation: '{}:{}'",
                     MIRU_PLUGIN_PREPEND, MIRU_CANDIDATE_NAME
                 )
             })?;
@@ -741,7 +756,7 @@ impl ValidateAnnotations for Candidate {
         let candidate_id =
             find_miru_annotation(MIRU_CANDIDATE_ID, &annotations).with_context(|| {
                 format!(
-                    "Missing area annotation: '{}:{}'",
+                    "Missing candidate annotation: '{}:{}'",
                     MIRU_PLUGIN_PREPEND, MIRU_CANDIDATE_ID
                 )
             })?;
@@ -749,7 +764,7 @@ impl ValidateAnnotations for Candidate {
         let candidate_setting = find_miru_annotation(MIRU_CANDIDATE_SETTING, &annotations)
             .with_context(|| {
                 format!(
-                    "Missing area annotation: '{}:{}'",
+                    "Missing candidate annotation: '{}:{}'",
                     MIRU_PLUGIN_PREPEND, MIRU_CANDIDATE_SETTING
                 )
             })?;
@@ -758,7 +773,7 @@ impl ValidateAnnotations for Candidate {
             find_miru_annotation(MIRU_CANDIDATE_AFFILIATION_ID, &annotations).with_context(
                 || {
                     format!(
-                        "Missing area annotation: '{}:{}'",
+                        "Missing candidate annotation: '{}:{}'",
                         MIRU_PLUGIN_PREPEND, MIRU_CANDIDATE_AFFILIATION_ID
                     )
                 },
@@ -768,7 +783,7 @@ impl ValidateAnnotations for Candidate {
             find_miru_annotation(MIRU_CANDIDATE_AFFILIATION_REGISTERED_NAME, &annotations)
                 .with_context(|| {
                     format!(
-                        "Missing area annotation: '{}:{}'",
+                        "Missing candidate annotation: '{}:{}'",
                         MIRU_PLUGIN_PREPEND, MIRU_CANDIDATE_AFFILIATION_REGISTERED_NAME
                     )
                 })?;
@@ -777,7 +792,7 @@ impl ValidateAnnotations for Candidate {
             find_miru_annotation(MIRU_CANDIDATE_AFFILIATION_PARTY, &annotations).with_context(
                 || {
                     format!(
-                        "Missing area annotation: '{}:{}'",
+                        "Missing candidate annotation: '{}:{}'",
                         MIRU_PLUGIN_PREPEND, MIRU_CANDIDATE_AFFILIATION_PARTY
                     )
                 },
@@ -801,6 +816,21 @@ impl ValidateAnnotations for Candidate {
 pub fn parse_area_threshold(text: &str) -> Result<i64> {
     text.parse::<i64>()
         .with_context(|| anyhow!("Can't parse threshold"))
+}
+
+/// The string annotations of an object; values that are not strings, which
+/// other parts of the platform keep beside the `miru:` ones, are left out.
+pub fn string_annotations(annotations: Value) -> Result<Annotations> {
+    match annotations {
+        Value::Object(map) => Ok(map
+            .into_iter()
+            .filter_map(|(key, value)| match value {
+                Value::String(text) => Some((key, text)),
+                _ => None,
+            })
+            .collect()),
+        other => Err(anyhow!("The annotations are not an object: {other}")),
+    }
 }
 
 pub fn prepend_miru_annotation(data: &str) -> String {
@@ -942,4 +972,41 @@ pub fn render_eml_file(
         }],
     };
     Ok(eml_file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn annotations_that_are_not_strings_are_left_out() {
+        let annotations = string_annotations(json!({
+            "miru:area-station-id": "90010001",
+            "is_post_task_completed": false,
+            "weight": 2,
+            "nested": {"a": "b"},
+        }))
+        .unwrap();
+        assert_eq!(
+            annotations,
+            Annotations::from([("miru:area-station-id".to_string(), "90010001".to_string())])
+        );
+        assert!(string_annotations(json!(["miru:area-station-id"])).is_err());
+        assert!(string_annotations(Value::Null).is_err());
+    }
+
+    #[test]
+    fn the_packages_text_is_read_whatever_else_the_session_holds() {
+        let key = prepend_miru_annotation(MIRU_TALLY_SESSION_DATA);
+        assert_eq!(
+            tally_session_data_text(Some(&json!({key.clone(): "[]", "done": true}))).unwrap(),
+            Some("[]".to_string())
+        );
+        assert_eq!(tally_session_data_text(None).unwrap(), None);
+        assert_eq!(tally_session_data_text(Some(&Value::Null)).unwrap(), None);
+        assert_eq!(tally_session_data_text(Some(&json!({}))).unwrap(), None);
+        assert!(tally_session_data_text(Some(&json!({key: 1}))).is_err());
+        assert!(tally_session_data_text(Some(&json!("text"))).is_err());
+    }
 }

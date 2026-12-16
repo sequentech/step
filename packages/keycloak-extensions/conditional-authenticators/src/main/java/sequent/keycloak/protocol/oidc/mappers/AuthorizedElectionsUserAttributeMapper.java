@@ -18,7 +18,6 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -36,7 +35,7 @@ import org.keycloak.protocol.oidc.mappers.TokenIntrospectionTokenMapper;
 import org.keycloak.protocol.oidc.mappers.UserInfoTokenMapper;
 import org.keycloak.provider.ProviderConfigProperty;
 import org.keycloak.representations.IDToken;
-import org.keycloak.util.JsonSerialization;
+import sequent.keycloak.authenticator.harvest.ServiceAccountTokenClient;
 import sequent.keycloak.realm.RealmNames;
 
 /**
@@ -51,9 +50,7 @@ public class AuthorizedElectionsUserAttributeMapper extends AbstractOIDCProtocol
         UserInfoTokenMapper,
         TokenIntrospectionTokenMapper {
 
-  private String keycloakUrl = System.getenv("KEYCLOAK_URL");
-  private String clientId = System.getenv("KEYCLOAK_CLIENT_ID");
-  private String clientSecret = System.getenv("KEYCLOAK_CLIENT_SECRET");
+  private final ServiceAccountTokenClient tokenClient = ServiceAccountTokenClient.fromEnvironment();
   private String hasuraEndpoint = System.getenv("HASURA_ENDPOINT");
   private final HttpClient client = HttpClient.newHttpClient();
   private final ObjectMapper objectMapper = new ObjectMapper();
@@ -68,8 +65,8 @@ public class AuthorizedElectionsUserAttributeMapper extends AbstractOIDCProtocol
   private static final String CACHE_EXPIRE_LABEL = "Election Alias cache timeout";
   private static final String CACHE_EXPIRE_HELP_TEXT = "Number of Minutes before cache invalidates";
 
-  // User attribute name for area_id
-  private static final String AREA_ID_ATTRIBUTE = "area_id";
+  // User attribute holding the voter area, matching sequent-core's AREA_ID_ATTR_NAME.
+  private static final String AREA_ID_ATTRIBUTE = "area-id";
   static final String HASURA_CLAIMS = "https://hasura.io/jwt/claims";
   static final String HASURA_ELECTION_EVENT_ID = "x-hasura-election-event-id";
 
@@ -139,8 +136,8 @@ public class AuthorizedElectionsUserAttributeMapper extends AbstractOIDCProtocol
     String attributeName = mappingModel.getConfig().get(ProtocolMapperUtils.USER_ATTRIBUTE);
     boolean aggregateAttrs =
         Boolean.valueOf(mappingModel.getConfig().get(ProtocolMapperUtils.AGGREGATE_ATTRS));
-    Collection<String> attributeValue =
-        KeycloakModelUtils.resolveAttribute(user, attributeName, aggregateAttrs);
+    List<String> attributeValue =
+        nonBlankValues(KeycloakModelUtils.resolveAttribute(user, attributeName, aggregateAttrs));
 
     Map<String, String> electionsExternalIds;
     String tenantId = null;
@@ -164,7 +161,7 @@ public class AuthorizedElectionsUserAttributeMapper extends AbstractOIDCProtocol
     List<String> authorizedElectionIds = new ArrayList<>();
 
     // Priority 1: If user has explicit election assignments (as external IDs), use them
-    if (attributeValue != null && !attributeValue.isEmpty()) {
+    if (!attributeValue.isEmpty()) {
       log.infov(
           "User has explicitly authorized elections: {0}",
           attributeValue.stream().collect(Collectors.joining("|")));
@@ -172,13 +169,13 @@ public class AuthorizedElectionsUserAttributeMapper extends AbstractOIDCProtocol
       // They will be mapped to IDs later in the stream processing
       authorizedElectionIds.addAll(attributeValue);
     } else {
-      // Priority 2: Check if user has area_id attribute
-      Collection<String> areaIdAttribute =
-          KeycloakModelUtils.resolveAttribute(user, AREA_ID_ATTRIBUTE, false);
+      // Priority 2: Check if user has area-id attribute
+      List<String> areaIdAttribute =
+          nonBlankValues(KeycloakModelUtils.resolveAttribute(user, AREA_ID_ATTRIBUTE, false));
 
-      if (areaIdAttribute != null && !areaIdAttribute.isEmpty()) {
-        String areaId = areaIdAttribute.iterator().next(); // Take first area_id if multiple exist
-        log.infov("User has area_id: {0}, looking up area-based elections", areaId);
+      if (!areaIdAttribute.isEmpty()) {
+        String areaId = areaIdAttribute.get(0); // Take first area-id if multiple exist
+        log.infov("User has area-id: {0}, looking up area-based elections", areaId);
 
         try {
           Map<String, List<String>> areaElectionsMap =
@@ -201,7 +198,7 @@ public class AuthorizedElectionsUserAttributeMapper extends AbstractOIDCProtocol
               authorizedElectionIds.add(external_id);
             }
           } else {
-            log.warnv("No elections found for area_id: {0}, falling back to all elections", areaId);
+            log.warnv("No elections found for area-id: {0}, falling back to all elections", areaId);
             authorizedElectionIds.addAll(electionsExternalIds.keySet());
           }
         } catch (Exception e) {
@@ -209,9 +206,9 @@ public class AuthorizedElectionsUserAttributeMapper extends AbstractOIDCProtocol
           authorizedElectionIds.addAll(electionsExternalIds.keySet());
         }
       } else {
-        // Priority 3: No explicit elections and no area_id - authorize all elections
+        // Priority 3: No explicit elections and no area-id - authorize all elections
         log.infov(
-            "No authorized elections or area_id found, authorizing all elections: {0}",
+            "No authorized elections or area-id found, authorizing all elections: {0}",
             electionsExternalIds.keySet().stream().collect(Collectors.joining("|")));
         authorizedElectionIds.addAll(electionsExternalIds.keySet());
       }
@@ -241,6 +238,17 @@ public class AuthorizedElectionsUserAttributeMapper extends AbstractOIDCProtocol
       OIDCAttributeMapperHelper.mapClaim(token, mappingModel, result);
     }
     putElectionEventIdClaim(token, electionEventId);
+  }
+
+  /**
+   * The values of an attribute that say something. A blank value ("" or whitespace) assigns
+   * nothing, so an attribute holding only blank values counts as missing.
+   */
+  static List<String> nonBlankValues(Collection<String> values) {
+    if (values == null) {
+      return List.of();
+    }
+    return values.stream().filter(value -> value != null && !value.isBlank()).toList();
   }
 
   static void putElectionEventIdClaim(IDToken token, String electionEventId) {
@@ -333,49 +341,8 @@ public class AuthorizedElectionsUserAttributeMapper extends AbstractOIDCProtocol
         false);
   }
 
-  public String authenticate(String tenantId) {
-    HttpClient client = HttpClient.newHttpClient();
-    String url =
-        this.keycloakUrl
-            + "/realms/"
-            + getTenantRealmName(tenantId)
-            + "/protocol/openid-connect/token";
-    Map<Object, Object> data = new HashMap<>();
-    data.put("client_id", this.clientId);
-    data.put("scope", "openid");
-    data.put("client_secret", this.clientSecret);
-    data.put("grant_type", "client_credentials");
-
-    String form =
-        data.entrySet().stream()
-            .map(entry -> entry.getKey() + "=" + entry.getValue())
-            .reduce((entry1, entry2) -> entry1 + "&" + entry2)
-            .orElse("");
-    log.info(form);
-    HttpRequest request =
-        HttpRequest.newBuilder()
-            .uri(URI.create(url))
-            .header("Content-Type", "application/x-www-form-urlencoded")
-            .POST(HttpRequest.BodyPublishers.ofString(form))
-            .build();
-
-    CompletableFuture<HttpResponse<String>> responseFuture;
-    responseFuture = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
-    String responseBody = responseFuture.join().body();
-    Object accessToken;
-    try {
-      log.info("responseBody " + responseBody);
-      accessToken = JsonSerialization.readValue(responseBody, Map.class).get("access_token");
-      log.info("authenticate " + accessToken.toString());
-      return accessToken.toString();
-    } catch (IOException e) {
-      e.printStackTrace();
-    }
-    return responseBody;
-  }
-
-  private String getTenantRealmName(String tenantId) {
-    return "tenant-" + tenantId;
+  public String authenticate(String tenantId) throws IOException {
+    return tokenClient.fetchAccessToken(ServiceAccountTokenClient.tenantRealmName(tenantId));
   }
 
   // Cache results for each electionEventId with expiration after 5 minutes

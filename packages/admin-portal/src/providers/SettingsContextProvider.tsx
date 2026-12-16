@@ -11,8 +11,11 @@ export interface GlobalSettings {
     DEFAULT_TENANT_ID: string
     ONLINE_VOTING_CLIENT_ID: string
     KEYCLOAK_URL: string
+    WBRAID_BOARD_URL?: string
     HASURA_URL: string
     APP_VERSION: string
+    /** The installed release to show (e.g. v11.0.0-rc.33); APP_VERSION stays the compatibility line. */
+    APP_RELEASE?: string
     APP_HASH: string
     DEFAULT_EMAIL_SUBJECT: {[langCode: string]: string}
     DEFAULT_EMAIL_HTML_BODY: {[langCode: string]: string}
@@ -24,8 +27,12 @@ export interface GlobalSettings {
     KIOSK_VOTING_PORTAL_URL?: string
     RESULTS_PORTAL_URL: string
     IVR_EMULATOR_BASE_URL: string
+    /** Opt-in extensionless JS/WASM converter asset URL, following IVR conventions. */
+    ELECTION_EVENT_IMPORT_CONVERTER_BASE_URL?: string
     ACTIVATE_MIRU_EXPORT: boolean
     CUSTOM_URLS_DOMAIN_NAME: string
+    /** Voters tab default columns profile, e.g. "comelec"; empty for none (meta#15530). */
+    VOTER_COLUMNS_PROFILE?: string
 }
 
 interface SettingsContextValues {
@@ -94,6 +101,13 @@ const defaultSettingsValues: SettingsContextValues = {
         CUSTOM_URLS_DOMAIN_NAME: "google.com",
     },
 }
+
+/** The version the header shows: the installed release when the deployment states one. */
+export const displayedAppVersion = (
+    settings: Pick<GlobalSettings, "APP_VERSION" | "APP_RELEASE">
+): string =>
+    (typeof settings.APP_RELEASE === "string" && settings.APP_RELEASE.trim()) ||
+    settings.APP_VERSION
 
 export const SettingsContext = createContext<SettingsContextValues>(defaultSettingsValues)
 

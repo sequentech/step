@@ -5,10 +5,9 @@
 use super::init_loadero::init_loadero_tests;
 use crate::{
     commands::{
-        complete_key_ceremony::complete_ceremony, configure::create_config,
-        confirm_tally_ceremoney_key::confirm_key, create_voter::create_voter,
-        import_election_event::import, publish_changes::publish_changes,
-        start_key_ceremony::start_ceremony as start_key_ceremony,
+        authorize_tally_custody::confirm_key, complete_key_ceremony::complete_ceremony,
+        configure::create_config, create_voter::create_voter, import_election_event::import,
+        publish_changes::publish_changes, start_key_ceremony::start_ceremony as start_key_ceremony,
         start_tally::start_ceremony as start_tally_ceremony,
         update_event_voting_status::update_event_voting_status,
         update_tally_status::update_status as update_tally_status, update_voter::edit_voter,
@@ -116,12 +115,12 @@ fn run_e2e() -> Result<(), Box<dyn Error>> {
         &tenant_id,
     )?;
 
-    // Step 3: Start Election - Update Status
+    // Step 3: Create Publication
+    publish_changes(&election_event_id, None)?;
+
+    // Step 3.5: Start Election - Update Status
     let status = VotingStatus::OPEN;
     update_event_voting_status(&election_event_id, &status, &None)?;
-
-    // Step 3.5 : Create Publication
-    publish_changes(&election_event_id, None)?;
 
     // Step 4: Create + Run Loadero Test
     let voting_portal_domain = std::env::var("VOTING_PORTAL_DOMAIN")?;

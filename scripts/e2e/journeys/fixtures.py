@@ -11,7 +11,9 @@ carries a real event realm; voters log in with username and password.
   external ID.
 - The grace election has area C, a 15 minute grace period, and no external
   ID, so its voters are authorized by election ID (as `step-cli step
-  generate-voters` writes them).
+  generate-voters` writes them). Journey 8 exports voters, which needs an
+  external ID for every election, so only while it exports does this election
+  take its own ID as external ID: authorization keys it by the same value.
 """
 
 import copy
@@ -24,7 +26,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 TEMPLATE = ROOT / "packages/voting-load/fixtures/election.json"
 
-VOTER_PASSWORD = "E2e-voter-2026!"
 # num_allowed_revotes counts every vote: a first vote and one revote.
 MAIN_ALLOWED_VOTES = 2
 GRACE_PERIOD_SECONDS = 900
@@ -77,6 +78,13 @@ def election_event(voting_portal_url, tag):
     )
 
     _name(event["election_event"], f"Backend E2E {tag}")
+    # These journeys close only the ONLINE channel of elections that also
+    # enable kiosk and telephone, and run a tally inside the grace election's
+    # 15 minute grace period. Under the Seal at close default (#4445) a seal
+    # waits for every enabled channel to close and for the grace period to
+    # end, and the tally refuses until each box's seal is on the board. These
+    # journeys test the tally, not the seal, so the event says it doesn't seal.
+    event["election_event"]["presentation"]["ballot_box_seal_policy"] = "do-not-seal"
     grace = copy.deepcopy(main)
     grace["id"] = str(uuid.uuid4())
     elections = {"main": main, "grace": grace}
@@ -177,7 +185,7 @@ def census(tag, counts):
     ]
 
 
-def write_census(path, voters, authorization):
+def write_census(path, voters, authorization, *, weights=None):
     """Write the voter CSV `step-cli step import-voters` takes.
 
     `authorization` maps an area key to its `authorized-election-ids` value.
@@ -193,6 +201,7 @@ def write_census(path, voters, authorization):
                 "password",
                 "authorized-election-ids",
             ]
+            + (["vote-weight"] if weights is not None else [])
         )
         for voter in voters:
             writer.writerow(
@@ -201,7 +210,8 @@ def write_census(path, voters, authorization):
                     AREA[voter.area].name,
                     f"{voter.username}@example.invalid",
                     "true",
-                    VOTER_PASSWORD,
+                    voter.username,
                     authorization[voter.area],
                 ]
+                + ([weights[voter.username]] if weights is not None else [])
             )

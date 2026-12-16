@@ -2,13 +2,24 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use serde::{Deserialize, Serialize};
-use strum_macros::{Display, EnumString};
+use std::fmt;
+use strum_macros::{Display, EnumIter, EnumString};
 
 #[allow(non_camel_case_types)]
 #[derive(
     Display, Serialize, Deserialize, Debug, PartialEq, Eq, Clone, EnumString,
 )]
 pub enum Permissions {
+    #[strum(serialize = "voter-pseudonym-resolve")]
+    VOTER_PSEUDONYM_RESOLVE,
+    #[strum(serialize = "forensic-read")]
+    FORENSIC_READ,
+    #[strum(serialize = "projects-read")]
+    PROJECTS_READ,
+    #[strum(serialize = "projects-write")]
+    PROJECTS_WRITE,
+    #[strum(serialize = "projects-manage")]
+    PROJECTS_MANAGE,
     #[strum(serialize = "admin-user")]
     ADMIN_USER,
     #[strum(serialize = "tenant-create")]
@@ -19,6 +30,10 @@ pub enum Permissions {
     TENANT_WRITE,
     #[strum(serialize = "tenant-delete")]
     TENANT_DELETE,
+    /// Return the tenant to what it was before its first configuration
+    /// package.
+    #[strum(serialize = "tenant-reset")]
+    TENANT_RESET,
     #[strum(serialize = "election-event-create")]
     ELECTION_EVENT_CREATE,
     #[strum(serialize = "election-event-read")]
@@ -43,6 +58,10 @@ pub enum Permissions {
     VOTER_SECRET_ATTRIBUTE_READ,
     #[strum(serialize = "voter-secret-attribute-write")]
     VOTER_SECRET_ATTRIBUTE_WRITE,
+    /// Export the Scanovate `liveness-secret` and download archives that
+    /// carry it.
+    #[strum(serialize = "integration-secret-read")]
+    INTEGRATION_SECRET_READ,
     #[strum(serialize = "user-create")]
     USER_CREATE,
     #[strum(serialize = "user-read")]
@@ -101,6 +120,9 @@ pub enum Permissions {
     TALLY_READ,
     #[strum(serialize = "trustee-ceremony")]
     TRUSTEE_CEREMONY,
+    // register a trustee runner for keys sealed to the HSM
+    #[strum(serialize = "trustee-keys-register")]
+    TRUSTEE_KEYS_REGISTER,
     #[strum(serialize = "tally-start")]
     TALLY_START,
     #[strum(serialize = "tally-write")]
@@ -111,12 +133,32 @@ pub enum Permissions {
     PUBLISH_READ,
     #[strum(serialize = "publish-write")]
     PUBLISH_WRITE,
+    /// Generate and publish one election's own publication, not the whole
+    /// election event's. `publish-write` covers both.
+    #[strum(serialize = "publish-election-write")]
+    PUBLISH_ELECTION_WRITE,
     #[strum(serialize = "publish-results-read")]
     PUBLISH_RESULTS_READ,
     #[strum(serialize = "publish-results-write")]
     PUBLISH_RESULTS_WRITE,
     #[strum(serialize = "logs-read")]
     LOGS_READ,
+    #[strum(serialize = "tenant-logs-read")]
+    TENANT_LOGS_READ,
+    #[strum(serialize = "electoral-log-audit")]
+    ELECTORAL_LOG_AUDIT,
+    #[strum(serialize = "electoral-log-console-read")]
+    ELECTORAL_LOG_CONSOLE_READ,
+    #[strum(serialize = "electoral-log-console-query")]
+    ELECTORAL_LOG_CONSOLE_QUERY,
+    #[strum(serialize = "electoral-log-personal-data-read")]
+    ELECTORAL_LOG_PERSONAL_DATA_READ,
+    #[strum(serialize = "task-queues-read")]
+    TASK_QUEUES_READ,
+    #[strum(serialize = "task-queues-write")]
+    TASK_QUEUES_WRITE,
+    #[strum(serialize = "task-queues-query")]
+    TASK_QUEUES_QUERY,
     #[strum(serialize = "tasks-read")]
     TASKS_READ,
     #[strum(serialize = "keys-read")]
@@ -137,6 +179,9 @@ pub enum Permissions {
     // edit their widgets, dashboards and themes, or reset them to a preset
     #[strum(serialize = "monitoring-configure")]
     MONITORING_CONFIGURE,
+    // record helpdesk issues in Step's issue log and change their status
+    #[strum(serialize = "monitoring-helpdesk-write")]
+    MONITORING_HELPDESK_WRITE,
     #[strum(serialize = "tally-sheet-view")]
     TALLY_SHEET_VIEW,
     #[strum(serialize = "tally-sheet-create")]
@@ -151,8 +196,6 @@ pub enum Permissions {
     TALLY_SHEET_IMPORT_REVIEW,
     #[strum(serialize = "tally-recount-execute")]
     TALLY_RECOUNT_EXECUTE,
-    #[strum(serialize = "cast-vote-read")]
-    CAST_VOTE_READ,
     #[strum(serialize = "document-read")]
     DOCUMENT_READ,
     #[strum(serialize = "document-write")]
@@ -201,6 +244,9 @@ pub enum Permissions {
     CLOUDFLARE_WRITE,
     #[strum(serialize = "gold")]
     GOLD,
+    // gold with an OTP: the step-up sign-in that opens sealed trustee keys
+    #[strum(serialize = "gold-mfa")]
+    GOLD_MFA,
     #[strum(serialize = "silver")]
     SILVER,
     #[strum(serialize = "election-create")]
@@ -272,6 +318,8 @@ pub enum Permissions {
     #[strum(serialize = "application-write")]
     APPLICATION_WRITE,
     // save a new version of the enrollment approval matrix
+    #[strum(serialize = "readiness-check")]
+    READINESS_CHECK,
     #[strum(serialize = "approval-matrix-write")]
     APPROVAL_MATRIX_WRITE,
     #[strum(serialize = "ee-voters-columns")]
@@ -324,6 +372,8 @@ pub enum Permissions {
     EE_TASKS_FILTERS,
     #[strum(serialize = "task-export")]
     TASKS_EXPORT,
+    #[strum(serialize = "tenant-logs-export")]
+    TENANT_LOGS_EXPORT,
     #[strum(serialize = "logs-export")]
     LOGS_EXPORT,
     #[strum(serialize = "election-event-logs-columns")]
@@ -420,6 +470,16 @@ pub enum Permissions {
     PHONE_BLACKLIST_UPDATE,
     #[strum(serialize = "phone-blacklist-delete")]
     PHONE_BLACKLIST_DELETE,
+    #[strum(serialize = "messaging-account-read")]
+    MESSAGING_ACCOUNT_READ,
+    #[strum(serialize = "messaging-account-write")]
+    MESSAGING_ACCOUNT_WRITE,
+    #[strum(serialize = "messaging-config-write")]
+    MESSAGING_CONFIG_WRITE,
+    /// Reads the event's messaging configuration, the safe account fields
+    /// and the delivery ledger: the event tab, Logs and the voter drawer.
+    #[strum(serialize = "messaging-config-read")]
+    MESSAGING_CONFIG_READ,
     #[strum(serialize = "election-event-voter-list-reconciliation")]
     ELECTION_EVENT_VOTER_LIST_SYNC,
     // show the Election Event > Signatures tab
@@ -466,12 +526,18 @@ pub enum Permissions {
     SIGN_GENERATE_ELECTION_RETURNS,
     #[strum(serialize = "sign-generate-reports")]
     SIGN_GENERATE_REPORTS,
+    #[strum(serialize = "sign-generate-vvpat")]
+    SIGN_GENERATE_VVPAT,
     #[strum(serialize = "sign-transmit-results")]
     SIGN_TRANSMIT_RESULTS,
     #[strum(serialize = "sign-approve-voter")]
     SIGN_APPROVE_VOTER,
+    #[strum(serialize = "sign-authorize-manual-verification")]
+    SIGN_AUTHORIZE_MANUAL_VERIFICATION,
     #[strum(serialize = "sign-approve-configuration")]
     SIGN_APPROVE_CONFIGURATION,
+    #[strum(serialize = "sign-change-signing-rules")]
+    SIGN_CHANGE_SIGNING_RULES,
     #[strum(serialize = "sign-key-ceremony")]
     SIGN_KEY_CEREMONY,
     #[strum(serialize = "sign-tally-key")]
@@ -488,6 +554,64 @@ pub enum VoterPermissions {
     #[strum(serialize = "ack-support-materials")]
     ACK_SUPPORT_MATERIALS,
 }
+
+/// Hasura roles the platform manages itself: Hasura's built-in `admin` and
+/// the roles held only by platform service accounts and super admins. Realm
+/// roles are never created, assigned or imported under these names.
+#[derive(Display, Debug, PartialEq, Eq, Clone, Copy, EnumString, EnumIter)]
+#[strum(ascii_case_insensitive)]
+pub enum ReservedHasuraRole {
+    #[strum(serialize = "admin")]
+    Admin,
+    #[strum(serialize = "service-account")]
+    ServiceAccount,
+    #[strum(serialize = "datafix-account")]
+    DatafixAccount,
+    #[strum(serialize = "super-admin-user")]
+    SuperAdminUser,
+    #[strum(serialize = "cli-account-admin")]
+    CliAccountAdmin,
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum RealmRolePolicy {
+    Ordinary,
+    Reserved(ReservedHasuraRole),
+}
+
+impl RealmRolePolicy {
+    /// Ignores ASCII case and surrounding whitespace in `role_name`.
+    pub fn classify(role_name: &str) -> Self {
+        match role_name.trim().parse::<ReservedHasuraRole>() {
+            Ok(role) => Self::Reserved(role),
+            Err(_) => Self::Ordinary,
+        }
+    }
+
+    pub fn require_ordinary(
+        role_name: &str,
+    ) -> Result<(), ReservedRealmRoleError> {
+        match Self::classify(role_name) {
+            Self::Ordinary => Ok(()),
+            Self::Reserved(role) => Err(ReservedRealmRoleError(role)),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub struct ReservedRealmRoleError(pub ReservedHasuraRole);
+
+impl fmt::Display for ReservedRealmRoleError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "Permission `{}` is reserved and cannot be created or assigned",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for ReservedRealmRoleError {}
 
 #[cfg(test)]
 #[path = "permissions_tests.rs"]

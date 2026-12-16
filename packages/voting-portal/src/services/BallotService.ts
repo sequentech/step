@@ -17,8 +17,21 @@ import {
     checkIsBlank,
     signHashableBallot,
     signHashableMultiBallot,
+    verifyReceivedBallot,
+    signBallotCast,
+    verifyCastReceipt,
+    forgetVoterSigningKey as forgetWasmVoterSigningKey,
+    ballotVoterSigningBytes,
+    multiBallotVoterSigningBytes,
+    castStatementBytes,
+    verifyVoterCredential,
+    IVoterCredential,
+    IVoterCredentialIssuer,
     IDecodedVoteContest,
+    IBallotBoxKey,
     IBallotStyle,
+    ICastReceipt,
+    IReceivedBallot,
     IAuditableBallot,
     IAuditableSingleBallot,
     IAuditableMultiBallot,
@@ -30,6 +43,7 @@ import {
     BallotSelection,
     ICountingAlgorithm,
 } from "@sequentech/ui-core"
+import {forgetBrowserVoterKey} from "./BrowserVoterKey"
 
 export interface IBallotService {
     toHashableBallot: (auditableBallot: IAuditableSingleBallot) => IHashableSingleBallot
@@ -74,6 +88,34 @@ export interface IBallotService {
         hashableBallot: IAuditableMultiBallot
     ) => ISignedContent | null
     isPreferential: (countingAlgorithm?: ICountingAlgorithm) => boolean
+    verifyReceivedBallot: (ballotBoxKey: IBallotBoxKey, receivedBallot: IReceivedBallot) => string
+    signBallotCast: (electionId: string, voterSigningPk: string, ballotId: string) => string
+    verifyCastReceipt: (ballotBoxKey: IBallotBoxKey, castReceipt: ICastReceipt) => boolean
+    forgetVoterSigningKey: (electionId: string) => void
+    ballotVoterSigningBytes: (
+        ballotId: string,
+        electionId: string,
+        auditableBallot: IAuditableSingleBallot
+    ) => string
+    multiBallotVoterSigningBytes: (
+        ballotId: string,
+        electionId: string,
+        auditableBallot: IAuditableMultiBallot
+    ) => string
+    castStatementBytes: (electionId: string, ballotId: string) => string
+    verifyVoterCredential: (
+        credential: IVoterCredential,
+        issuer: IVoterCredentialIssuer,
+        tenantId: string,
+        electionEventId: string,
+        voterSigningPk: string
+    ) => boolean
+}
+
+// Forgets the key that signed the election's ballot, whichever kept it.
+const forgetVoterSigningKey = (electionId: string): void => {
+    forgetWasmVoterSigningKey(electionId)
+    forgetBrowserVoterKey(electionId)
 }
 
 export const provideBallotService = (): IBallotService => ({
@@ -92,4 +134,12 @@ export const provideBallotService = (): IBallotService => ({
     signHashableBallot,
     signHashableMultiBallot,
     isPreferential,
+    verifyReceivedBallot,
+    signBallotCast,
+    verifyCastReceipt,
+    forgetVoterSigningKey,
+    ballotVoterSigningBytes,
+    multiBallotVoterSigningBytes,
+    castStatementBytes,
+    verifyVoterCredential,
 })

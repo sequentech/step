@@ -4,10 +4,18 @@ import {useMemo, useState} from "react"
 import Box from "@mui/material/Box"
 import Button from "@mui/material/Button"
 import {ArrowIcon, UserIcon} from "../icons"
-import {CredentialFieldPosition, RegistrationFormMode, type SequentRegistration} from "../KcContext"
+import {
+    CredentialFieldPosition,
+    MessageChannel,
+    RegistrationFormMode,
+    type SequentRegistration,
+} from "../KcContext"
+import ChannelChoice, {asksForChannel, useChannelChoice} from "../enrollment/ChannelChoice"
+import {approvedConsentNotice, consentNoticeFor} from "../enrollment/consentPlacement"
 import CredentialFields from "../enrollment/CredentialFields"
+import {releaseHiddenRequired} from "../enrollment/requiredVisibility"
 import type {EnrollmentPageProps} from "../enrollment/pageProps"
-import ProfileFields, {useProfileForm} from "../enrollment/ProfileFields"
+import ProfileFields, {useProfileForm, withRequired} from "../enrollment/ProfileFields"
 import {credentialPlacement, visibleAttributes} from "../enrollment/profile"
 import {EnrollmentStep, enrollmentFrame} from "../scanovate/text"
 
@@ -33,18 +41,63 @@ export default function Register(props: EnrollmentPageProps<"register.ftl">) {
             ),
         [profile.attributesByName, registration.hiddenAttributes]
     )
-    const form = useProfileForm({
+    const profileForm = useProfileForm({
         kcContext,
         i18n,
         attributes,
         locked: registration.lockedAttributes,
     })
+    const choice = useChannelChoice(profileForm)
+    // Codes by Email, or for the app, which confirms the address by Email, need the email.
+    const form =
+        choice.current?.channel === MessageChannel.Email
+            ? withRequired(profileForm, "email")
+            : profileForm
     const placement = credentialPlacement({
         attributes,
         emailAsUsername: realm.registrationEmailAsUsername,
         passwordRequired,
         position: registration.credentialFieldPosition,
     })
+    // The channel choice follows the Post and the email fields, as "How we contact you" does in
+    // the ticket's form; without either, it ends the form.
+    const channelAnchor = !asksForChannel(kcContext)
+        ? undefined
+        : ([...attributes]
+              .reverse()
+              .find((attribute) =>
+                  ["email", kcContext.messagingPostAttribute].includes(attribute.name)
+              )?.name ?? null)
+    // With an approved opt-in, Email's consent and its notice move to the end of the form, before
+    // the submit button. The slot stays mounted for the page's life, whatever the channel, so the
+    // consent only moves in and out of it and posts with this form either way.
+    const emailConsentLabel = i18n.msgStr(
+        "messaging.consent",
+        kcContext.messagingOrganization ?? realm.displayName ?? "",
+        i18n.msgStr("messageChannel.EMAIL")
+    )
+    const privacyNotice =
+        channelAnchor === undefined
+            ? undefined
+            : approvedConsentNotice(kcContext, i18n.currentLanguage.languageTag)
+    const consentNotice =
+        channelAnchor === undefined
+            ? undefined
+            : consentNoticeFor(
+                  kcContext,
+                  i18n.currentLanguage.languageTag,
+                  MessageChannel.Email,
+                  emailConsentLabel
+              )
+    const [consentSlot, setConsentSlot] = useState<HTMLDivElement | null>(null)
+    const channelChoice = channelAnchor !== undefined && (
+        <ChannelChoice
+            form={form}
+            choice={choice}
+            consentSlot={consentNotice === undefined ? null : consentSlot}
+            freshConsentAfterChannelChange={consentNotice !== undefined}
+        />
+    )
     // Keycloak's own registration form asks for the password once and is no step of an enrollment.
     const enrolling = registration.formMode === RegistrationFormMode.Registration
     const credentials = passwordRequired && (
@@ -88,10 +141,28 @@ export default function Register(props: EnrollmentPageProps<"register.ftl">) {
                 {placement.first && credentials}
                 <ProfileFields
                     form={form}
-                    afterField={(attribute) =>
-                        !placement.first && attribute.name === placement.anchor && credentials
-                    }
+                    afterField={(attribute) => (
+                        <>
+                            {attribute.name === channelAnchor && channelChoice}
+                            {!placement.first && attribute.name === placement.anchor && credentials}
+                        </>
+                    )}
                 />
+                {channelAnchor === null && channelChoice}
+                {privacyNotice !== undefined && (
+                    <div>
+                        <p
+                            id="message-consent-notice"
+                            className="auth-helper"
+                            lang={privacyNotice.lang}
+                        >
+                            {privacyNotice.text}
+                        </p>
+                        {consentNotice !== undefined && (
+                            <div id="messaging-consent-before-submit" ref={setConsentSlot} />
+                        )}
+                    </div>
+                )}
                 <div id="kc-form-buttons" className="auth-actions">
                     <Button
                         type="submit"
@@ -100,6 +171,9 @@ export default function Register(props: EnrollmentPageProps<"register.ftl">) {
                         className="auth-submit"
                         endIcon={<ArrowIcon />}
                         disabled={submitting}
+                        // Before the browser validates: it must never refuse the form over a
+                        // required field the voter can't see.
+                        onClick={(event) => releaseHiddenRequired(event.currentTarget.form)}
                     >
                         {i18n.msgStr("doRegister")}
                     </Button>

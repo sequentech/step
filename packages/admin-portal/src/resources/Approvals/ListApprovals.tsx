@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React, {useContext, useEffect, useMemo, useState} from "react"
+import React, {useContext, useEffect, useMemo, useRef, useState} from "react"
 import {
     List,
     FunctionField,
@@ -12,13 +12,14 @@ import {
     RecordContextProvider,
     SelectInput,
     TextInput,
-    useListContext,
     DatagridConfigurableProps,
     useNotify,
     useRefresh,
     useReference,
     useSidebarState,
     useGetOne,
+    useListContext,
+    useStoreContext,
 } from "react-admin"
 import {AdminDateField} from "@/components/AdminDateTime"
 import {AuthContext} from "@/providers/AuthContextProvider"
@@ -59,15 +60,13 @@ import {getPreferenceKey} from "@/lib/helpers"
 import CustomDateField from "../User/CustomDateField"
 import {IApplicationsStatus} from "@/types/applications"
 import {ApprovalStatusChip} from "./ApprovalChips"
+import {IQueueFilter, restorableListParams} from "./rememberedFilters"
 import {profileFieldLabel} from "./approvalMatrix"
-import {
-    applicantData,
-    applicantName,
-    decisionDetails,
-    enrollmentSummary,
-    waitingTime,
-} from "./approvalReview"
-import {Muted} from "./approvalStyles"
+import {applicantData, decisionDetails, enrollmentSummary, waitingTime} from "./approvalReview"
+import {CellTitle, Muted} from "./approvalStyles"
+import {useSupportReferenceSearch} from "./useSupportReferenceSearch"
+import {useSupportReference} from "./useSupportReference"
+import {MatchedVotersProvider, VoterNameCell} from "./VoterNameCell"
 
 const StyledChip = styled(Chip)`
     margin: 4px;
@@ -78,11 +77,6 @@ const StyledNull = styled("div")`
     padding-left: 18px;
 `
 
-const CellTitle = styled("div")({
-    fontWeight: 600,
-    lineHeight: "22px",
-})
-
 const QueueHeader = styled(Box)({
     padding: "8px 16px 0",
 })
@@ -92,20 +86,20 @@ export interface ListApprovalsProps {
     electionId?: string
     onViewApproval: (id: Identifier) => void
     onViewMatrix?: () => void
-    /** Opens the matrix on the rule that decided this application. */
-    onViewRule?: (id: Identifier) => void
+    /** Opens the matrix with the example of this application's recorded decision. */
+    onViewRule?: (application: Sequent_Backend_Applications) => void
     electionEventRecord?: Sequent_Backend_Election_Event
 }
 
 interface ApprovalsListProps extends Omit<DatagridConfigurableProps, "children"> {
+    electionEventId: string
     onViewApproval: (id: Identifier) => void
-    onViewRule?: (id: Identifier) => void
+    onViewRule?: (application: Sequent_Backend_Applications) => void
     userAttributes: GetUserProfileAttributesQuery | undefined
-    defaultFilters: string | null
+    /** The queue's own filter (event and Post), which a support reference is looked up in. */
+    scope: Record<string, unknown>
 }
 
-// Storage key for the status filter
-const STATUS_FILTER_KEY = "approvals_status_filter"
 const NO_RECORD = {}
 // The queue opens on the enrollments that wait for a person.
 const DEFAULT_STATUS = "pending"
@@ -129,15 +123,28 @@ const PostCell: React.FC<{record: Sequent_Backend_Applications}> = ({record}) =>
     )
 }
 
+/** The support reference the voter was given for this application. */
+const ReferenceLine: React.FC<{applicationId: Identifier}> = ({applicationId}) => {
+    const {t} = useTranslation()
+    const reference = useSupportReference(String(applicationId))
+    return reference ? (
+        <Muted sx={{display: "block", whiteSpace: "nowrap"}}>
+            {t("approvalsScreen.list.reference", {reference})}
+        </Muted>
+    ) : null
+}
+
 const ApprovalsList = ({
+    electionEventId,
     onViewApproval,
     onViewRule,
     userAttributes,
-    defaultFilters,
+    scope,
     ...props
 }: ApprovalsListProps) => {
-    const {filterValues, setFilters} = useListContext()
+    useSupportReferenceSearch(scope)
     const location = useLocation()
+    const {data: applications} = useListContext<Sequent_Backend_Applications>()
 
     const {t, i18n} = useTranslation()
     const [isOpenSidebar] = useSidebarState()
@@ -162,12 +169,6 @@ const ApprovalsList = ({
         })
         return {attributesFields: profileAttributes ?? [], omitFields}
     }, [profileAttributes])
-
-    useEffect(() => {
-        if (defaultFilters) {
-            setFilters({...filterValues, status: defaultFilters}, {})
-        }
-    }, [defaultFilters])
 
     const renderUserFields = (fields: UserProfileAttribute[]) =>
         fields.map((attr) => {
@@ -251,13 +252,6 @@ const ApprovalsList = ({
         return renderUserFields(listFields.attributesFields)
     }, [listFields.attributesFields, location.pathname])
 
-    // Monitor and save filter changes
-    useEffect(() => {
-        if (filterValues?.status) {
-            localStorage.setItem(STATUS_FILTER_KEY, filterValues.status)
-        }
-    }, [filterValues?.status])
-
     const isPending = (record: Sequent_Backend_Applications) =>
         String(record.status).toUpperCase() === IApplicationsStatus.PENDING
     const date = (value: string) =>
@@ -268,150 +262,153 @@ const ApprovalsList = ({
         })
 
     return (
-        <DatagridConfigurable
-            preferenceKey={getPreferenceKey(location.pathname, PREFERENCE_KEY)}
-            sx={sx}
-            {...props}
-            omit={listFields.omitFields}
-            bulkActionButtons={false}
-            rowClick={(id) => {
-                onViewApproval(id)
-                return false
-            }}
-            empty={
-                <Box sx={{padding: "48px 16px", textAlign: "center"}}>
-                    <Typography variant="h6">{t("approvalsScreen.list.empty.title")}</Typography>
-                    <Muted>{t("approvalsScreen.list.empty.text")}</Muted>
-                </Box>
-            }
-        >
-            <FunctionField
-                source="applicant_data"
-                label={String(t("approvalsScreen.column.voter"))}
-                sortable={false}
-                render={(record: Sequent_Backend_Applications) => (
-                    <>
-                        <CellTitle>
-                            {applicantName(record) || t("approvalsScreen.list.unnamed")}
-                        </CellTitle>
-                        <Muted>{applicantData(record).email}</Muted>
-                    </>
-                )}
-            />
-            <FunctionField
-                source="annotations"
-                label={String(t("approvalsScreen.column.what"))}
-                sortable={false}
-                render={(record: Sequent_Backend_Applications) => {
-                    const summary = enrollmentSummary(record, t, fieldLabel)
-                    return (
-                        <>
-                            <CellTitle>{summary.headline}</CellTitle>
-                            <Muted>{summary.detail}</Muted>
-                        </>
-                    )
+        <MatchedVotersProvider electionEventId={electionEventId} applications={applications ?? []}>
+            <DatagridConfigurable
+                preferenceKey={getPreferenceKey(location.pathname, PREFERENCE_KEY)}
+                sx={sx}
+                {...props}
+                omit={listFields.omitFields}
+                bulkActionButtons={false}
+                rowClick={(id) => {
+                    onViewApproval(id)
+                    return false
                 }}
-            />
-            <FunctionField
-                source="area_id"
-                label={String(t("approvalsScreen.column.post"))}
-                sortable={false}
-                render={(record: Sequent_Backend_Applications) => <PostCell record={record} />}
-            />
-            <FunctionField
-                source="updated_at"
-                sortBy="created_at"
-                label={String(t("approvalsScreen.column.when"))}
-                render={(record: Sequent_Backend_Applications) => (
-                    <>
-                        {isPending(record) && (
-                            <CellTitle>
-                                {t("approvalsScreen.list.waiting", {
-                                    time: waitingTime(record.created_at, now, t),
-                                })}
-                            </CellTitle>
-                        )}
-                        <Muted>
-                            {t("approvalsScreen.list.applied", {date: date(record.created_at)})}
-                        </Muted>
-                    </>
-                )}
-            />
-            <FunctionField
-                source="status"
-                label={String(t("approvalsScreen.column.status"))}
-                sortable={false}
-                render={(record: Sequent_Backend_Applications) => (
-                    <ApprovalStatusChip status={record.status} />
-                )}
-            />
-            <FunctionField
-                source="verification_type"
-                label={String(t("approvalsScreen.column.verificationType"))}
-                render={(record: Sequent_Backend_Applications) =>
-                    record.verification_type
-                        ? t(`approvalsScreen.verification.${record.verification_type}`, {
-                              defaultValue: record.verification_type,
-                          })
-                        : "-"
+                empty={
+                    <Box sx={{padding: "48px 16px", textAlign: "center"}}>
+                        <Typography variant="h6">
+                            {t("approvalsScreen.list.empty.title")}
+                        </Typography>
+                        <Muted>{t("approvalsScreen.list.empty.text")}</Muted>
+                    </Box>
                 }
-            />
-            <TextField
-                source="annotations.verified_by"
-                label={String(t("approvalsScreen.column.verified_by"))}
-                emptyText="-"
-                sortable={false}
-            />
-            <AdminDateField
-                source="created_at"
-                seconds
-                label={String(t("approvalsScreen.column.createdAt"))}
-            />
-            <TextField source="id" label={String(t("approvalsScreen.column.id"))} />
-            <FunctionField
-                source="applicant_id"
-                label={String(t("approvalsScreen.column.applicantId"))}
-                render={(record: Sequent_Backend_Applications) =>
-                    record.applicant_id && record.applicant_id !== "null"
-                        ? record.applicant_id
-                        : "-"
-                }
-            />
-            {restFields}
-            <FunctionField
-                source="actions"
-                label={String(t("common.label.actions"))}
-                sortable={false}
-                render={(record: Sequent_Backend_Applications) => (
-                    <span onClick={(event) => event.stopPropagation()}>
-                        <ListActionsMenu
-                            actions={[
-                                {
-                                    icon: isPending(record) ? <FactCheck /> : <Visibility />,
-                                    action: onViewApproval,
-                                    label: String(
-                                        t(
-                                            isPending(record)
-                                                ? "approvalsScreen.list.review"
-                                                : "approvalsScreen.list.openRecord"
-                                        )
-                                    ),
-                                },
-                                ...(onViewRule && decisionDetails(record)
-                                    ? [
-                                          {
-                                              icon: <RuleIcon />,
-                                              action: onViewRule,
-                                              label: String(t("approvalsScreen.list.seeRule")),
-                                          },
-                                      ]
-                                    : []),
-                            ]}
-                        />
-                    </span>
-                )}
-            />
-        </DatagridConfigurable>
+            >
+                <FunctionField
+                    source="applicant_data"
+                    label={String(t("approvalsScreen.column.voter"))}
+                    sortable={false}
+                    render={(record: Sequent_Backend_Applications) => (
+                        <>
+                            <VoterNameCell record={record} />
+                            <Muted>{applicantData(record).email}</Muted>
+                            <ReferenceLine applicationId={record.id} />
+                        </>
+                    )}
+                />
+                <FunctionField
+                    source="annotations"
+                    label={String(t("approvalsScreen.column.what"))}
+                    sortable={false}
+                    render={(record: Sequent_Backend_Applications) => {
+                        const summary = enrollmentSummary(record, t, fieldLabel)
+                        return (
+                            <>
+                                <CellTitle>{summary.headline}</CellTitle>
+                                <Muted>{summary.detail}</Muted>
+                            </>
+                        )
+                    }}
+                />
+                <FunctionField
+                    source="area_id"
+                    label={String(t("approvalsScreen.column.post"))}
+                    sortable={false}
+                    render={(record: Sequent_Backend_Applications) => <PostCell record={record} />}
+                />
+                <FunctionField
+                    source="updated_at"
+                    sortBy="created_at"
+                    label={String(t("approvalsScreen.column.when"))}
+                    render={(record: Sequent_Backend_Applications) => (
+                        <>
+                            {isPending(record) && (
+                                <CellTitle>
+                                    {t("approvalsScreen.list.waiting", {
+                                        time: waitingTime(record.created_at, now, t),
+                                    })}
+                                </CellTitle>
+                            )}
+                            <Muted>
+                                {t("approvalsScreen.list.applied", {date: date(record.created_at)})}
+                            </Muted>
+                        </>
+                    )}
+                />
+                <FunctionField
+                    source="status"
+                    label={String(t("approvalsScreen.column.status"))}
+                    sortable={false}
+                    render={(record: Sequent_Backend_Applications) => (
+                        <ApprovalStatusChip status={record.status} />
+                    )}
+                />
+                <FunctionField
+                    source="verification_type"
+                    label={String(t("approvalsScreen.column.verificationType"))}
+                    render={(record: Sequent_Backend_Applications) =>
+                        record.verification_type
+                            ? t(`approvalsScreen.verification.${record.verification_type}`, {
+                                  defaultValue: record.verification_type,
+                              })
+                            : "-"
+                    }
+                />
+                <TextField
+                    source="annotations.verified_by"
+                    label={String(t("approvalsScreen.column.verified_by"))}
+                    emptyText="-"
+                    sortable={false}
+                />
+                <AdminDateField
+                    source="created_at"
+                    seconds
+                    label={String(t("approvalsScreen.column.createdAt"))}
+                />
+                <TextField source="id" label={String(t("approvalsScreen.column.id"))} />
+                <FunctionField
+                    source="applicant_id"
+                    label={String(t("approvalsScreen.column.applicantId"))}
+                    render={(record: Sequent_Backend_Applications) =>
+                        record.applicant_id && record.applicant_id !== "null"
+                            ? record.applicant_id
+                            : "-"
+                    }
+                />
+                {restFields}
+                <FunctionField
+                    source="actions"
+                    label={String(t("common.label.actions"))}
+                    sortable={false}
+                    render={(record: Sequent_Backend_Applications) => (
+                        <span onClick={(event) => event.stopPropagation()}>
+                            <ListActionsMenu
+                                actions={[
+                                    {
+                                        icon: isPending(record) ? <FactCheck /> : <Visibility />,
+                                        action: onViewApproval,
+                                        label: String(
+                                            t(
+                                                isPending(record)
+                                                    ? "approvalsScreen.list.review"
+                                                    : "approvalsScreen.list.openRecord"
+                                            )
+                                        ),
+                                    },
+                                    ...(onViewRule && decisionDetails(record)
+                                        ? [
+                                              {
+                                                  icon: <RuleIcon />,
+                                                  action: () => onViewRule(record),
+                                                  label: String(t("approvalsScreen.list.seeRule")),
+                                              },
+                                          ]
+                                        : []),
+                                ]}
+                            />
+                        </span>
+                    )}
+                />
+            </DatagridConfigurable>
+        </MatchedVotersProvider>
     )
 }
 
@@ -432,12 +429,13 @@ const generateFilters = (
     })
 }
 
-const CustomFilters = (t: any, changeFilters: any, fields: UserProfileAttribute[]) => {
+const CustomFilters = (t: any, fields: UserProfileAttribute[]) => {
     return [
         <TextInput
             source="q"
             key="search_filter"
             label={String(t("approvalsScreen.list.search"))}
+            helperText={String(t("approvalsScreen.list.searchHelp"))}
             alwaysOn
             resettable
         />,
@@ -450,13 +448,6 @@ const CustomFilters = (t: any, changeFilters: any, fields: UserProfileAttribute[
                 {id: "accepted", name: String(t("approvalsScreen.status.ACCEPTED"))},
                 {id: "rejected", name: String(t("approvalsScreen.status.REJECTED"))},
             ]}
-            defaultValue={localStorage.getItem(STATUS_FILTER_KEY) || DEFAULT_STATUS}
-            onChange={(e) => {
-                if (e.target.value) {
-                    localStorage.setItem(STATUS_FILTER_KEY, e.target.value)
-                    changeFilters(e.target.value)
-                }
-            }}
         />,
         <SelectInput
             source="verification_type"
@@ -597,19 +588,16 @@ export const ListApprovals: React.FC<ListApprovalsProps> = ({
     }
 
     const [tenantId] = useTenantStore()
-    const {data: userAttributes, loading: userAttributesLoading} =
-        useQuery<GetUserProfileAttributesQuery>(USER_PROFILE_ATTRIBUTES, {
-            variables: {
-                tenantId: tenantId,
-                electionEventId: electionEventId,
-            },
-        })
-
-    // Get initial status from localStorage or use "pending" as default
-    // const defaultFilters = localStorage.getItem(STATUS_FILTER_KEY) // || "pending"
-    const [defaultFilters, setDefaultFilters] = useState<string | null>(
-        localStorage.getItem(STATUS_FILTER_KEY) || DEFAULT_STATUS
-    )
+    const {
+        data: userAttributes,
+        loading: userAttributesLoading,
+        error: userAttributesError,
+    } = useQuery<GetUserProfileAttributesQuery>(USER_PROFILE_ATTRIBUTES, {
+        variables: {
+            tenantId: tenantId,
+            electionEventId: electionEventId,
+        },
+    })
 
     const listFilter = useMemo(() => {
         const filter: Record<string, any> = {
@@ -621,9 +609,11 @@ export const ListApprovals: React.FC<ListApprovalsProps> = ({
         }
 
         return filter
-    }, [electionEventId, election?.permission_label, defaultFilters])
+    }, [electionEventId, election?.permission_label])
 
     const authContext = useContext(AuthContext)
+    const store = useStoreContext()
+    const restoredKey = useRef<string | undefined>(undefined)
     const canExport = authContext.isAuthorized(true, tenantId, IPermissions.APPLICATION_EXPORT)
     const canImport = authContext.isAuthorized(true, tenantId, IPermissions.APPLICATION_IMPORT)
 
@@ -634,6 +624,26 @@ export const ListApprovals: React.FC<ListApprovalsProps> = ({
 
     if (!electionEventRecord) {
         return <CircularProgress aria-label={String(t("approvalsScreen.list.title"))} />
+    }
+
+    const filters = CustomFilters(t, userAttributes?.get_user_profile_attributes || [])
+    // Each administrator's filters of this page, in this browser. Until the
+    // administrator is known, or while the voter attribute filters can't be
+    // checked, the queue filters without remembering.
+    const storeKey =
+        authContext.userId && !userAttributesError
+            ? `${getPreferenceKey(location.pathname, PREFERENCE_KEY)}.${authContext.userId}`
+            : false
+    if (storeKey && restoredKey.current !== storeKey) {
+        restoredKey.current = storeKey
+        const saved = store.getItem(storeKey)
+        if (saved !== undefined) {
+            const inputs: IQueueFilter[] = filters.map(({props}) => ({
+                source: props.source,
+                choices: props.choices?.map(({id}: {id: string}) => id),
+            }))
+            store.setItem(storeKey, restorableListParams(saved, inputs))
+        }
     }
 
     return (
@@ -669,22 +679,21 @@ export const ListApprovals: React.FC<ListApprovalsProps> = ({
                     }
                     empty={false}
                     resource="sequent_backend_applications"
-                    filters={CustomFilters(
-                        t,
-                        setDefaultFilters,
-                        userAttributes?.get_user_profile_attributes || []
-                    )}
+                    filters={filters}
                     filter={listFilter}
                     sort={{field: "created_at", order: "DESC"}}
                     perPage={10}
-                    filterDefaultValues={{status: defaultFilters}}
+                    filterDefaultValues={{status: DEFAULT_STATUS}}
                     disableSyncWithLocation
+                    storeKey={storeKey}
+                    key={String(storeKey)}
                 >
                     <ApprovalsList
+                        electionEventId={electionEventId}
                         onViewApproval={onViewApproval}
                         onViewRule={onViewRule}
                         userAttributes={userAttributes}
-                        defaultFilters={defaultFilters}
+                        scope={listFilter}
                     />
                 </List>
             </RecordContextProvider>

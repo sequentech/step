@@ -17,8 +17,9 @@ use crate::services::consolidation::acm_json::get_acm_key_pair;
 use crate::services::database::get_hasura_pool;
 use crate::services::election_dates::{apply_display_voting_close, get_election_dates};
 use crate::services::reports::ballot_images::BallotImagesTemplate;
+use crate::services::reports::electoral_results::insert_report_title;
 use crate::services::reports::report_variables::{
-    configuration_annotations, configuration_stamp, get_app_hash, get_app_version, get_report_hash,
+    configuration_annotations, configuration_stamp, get_report_hash, platform_annotations,
 };
 use crate::services::reports::template_renderer::{
     ReportOriginatedFrom, ReportOrigins, TemplateRenderer,
@@ -63,7 +64,6 @@ use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use strand::{backend::ristretto::RistrettoCtx, context::Ctx};
 use tempfile::{NamedTempFile, TempPath};
 use tokio::runtime::Handle;
 use tokio::task;
@@ -82,7 +82,7 @@ use velvet::pipes::pipe_name::PipeName;
 
 #[derive(Debug, Clone)]
 pub struct AreaContestDataType {
-    pub plaintexts: Vec<<RistrettoCtx as Ctx>::P>,
+    pub plaintexts: Vec<[u8; 30]>,
     pub contest: Contest,
     pub ballot_style: BallotStyle,
     pub eligible_voters: u64,
@@ -92,40 +92,31 @@ pub struct AreaContestDataType {
 }
 
 #[instrument(skip_all)]
-fn decode_plaintexts_to_biguints(
-    plaintexts: &Vec<<RistrettoCtx as Ctx>::P>,
-    contest: &Contest,
-) -> Vec<String> {
-    plaintexts
+fn decode_plaintexts_to_biguints(plaintexts: &[[u8; 30]], contest: &Contest) -> Vec<String> {
+    use velvet::pipes::pipe_inputs::MALFORMED_PLAINTEXT_LINE;
+
+    let mut malformed_count = 0usize;
+    let lines = plaintexts
         .iter()
-        .filter_map(|plaintext| {
-            let plaintext_format = plaintext
-                .iter()
-                .map(|b| format!("{:02X}", b))
-                .collect::<Vec<String>>()
-                .join(" ");
-            let biguint = contest.decode_plaintext_contest_to_biguint(plaintext);
-
-            match biguint {
-                Ok(v) => {
-                    let biguit_str = v.to_str_radix(10);
-                    event!(
-                        Level::INFO,
-                        "Decoding plaintext {plaintext_format} into string '{biguit_str}'"
-                    );
-
-                    Some(biguit_str)
+        .map(
+            |plaintext| match contest.decode_plaintext_contest_to_biguint(plaintext) {
+                Ok(biguint) => biguint.to_str_radix(10),
+                Err(_) => {
+                    malformed_count += 1;
+                    MALFORMED_PLAINTEXT_LINE.to_string()
                 }
-                Err(e) => {
-                    event!(
-                        Level::WARN,
-                        "Decoding plaintext {plaintext_format} has failed: {e}"
-                    );
-                    None
-                }
-            }
-        })
-        .collect::<Vec<_>>()
+            },
+        )
+        .collect();
+
+    if malformed_count > 0 {
+        warn!(
+            "{malformed_count} plaintexts of contest {} do not decode and are counted as invalid ballots",
+            contest.id
+        );
+    }
+
+    lines
 }
 
 #[instrument(skip_all, err)]
@@ -550,6 +541,24 @@ fn tally_report_type(tally_type: &TallyType) -> ReportType {
 }
 
 /// The stamp as Velvet's execution annotations carry it.
+/// The platform's version and hash, as every report names them (meta#15598).
+fn platform_execution_annotations() -> HashMap<String, String> {
+    platform_annotations()
+        .into_iter()
+        .map(|(name, value)| (name.to_string(), value))
+        .collect()
+}
+
+/// What the ballot images' reports say about their generation: the platform
+/// and, where the event has one, its configuration.
+fn ballot_images_annotations(stamp: Option<&ConfigurationStamp>) -> HashMap<String, String> {
+    let mut annotations = platform_execution_annotations();
+    if let Some(stamp) = stamp {
+        annotations.extend(stamp_annotations(stamp));
+    }
+    annotations
+}
+
 fn stamp_annotations(stamp: &ConfigurationStamp) -> HashMap<String, String> {
     configuration_annotations(stamp)
         .into_iter()
@@ -562,6 +571,18 @@ struct VelvetTemplateData {
     pub title: String,
     pub file_logo: String,
     pub file_qrcode_lib: String,
+    /// The public bucket's root, ending in `/`. A candidate photo's
+    /// `presentation.urls[].url` (`tenant-<t>/document-<d>/<file>`) is relative
+    /// to it, so a ballot images template draws it as
+    /// `{{extra_data.public_bucket_url}}{{url}}` (meta#15621).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub public_bucket_url: Option<String>,
+}
+
+/// The root candidate photo urls are relative to: the bucket url the
+/// renderer already loads the public assets from, with one trailing `/`.
+fn public_bucket_url(minio_endpoint_base: &str) -> String {
+    format!("{}/", minio_endpoint_base.trim_end_matches('/'))
 }
 
 #[instrument(skip_all, err)]
@@ -571,10 +592,46 @@ pub async fn build_ballot_images_pipe_config(
     minio_endpoint_base: String,
     public_asset_path: String,
 ) -> Result<PipeConfigBallotImages> {
+    build_images_pipe_config(
+        tally_session,
+        hasura_transaction,
+        minio_endpoint_base,
+        public_asset_path,
+        false,
+    )
+    .await
+}
+
+/// The ballot images' pipe config with the VVPAT template: the second type
+/// of ballot images (meta#15669).
+#[instrument(skip_all, err)]
+pub async fn build_vvpat_pipe_config(
+    tally_session: &TallySession,
+    hasura_transaction: &Transaction<'_>,
+    minio_endpoint_base: String,
+    public_asset_path: String,
+) -> Result<PipeConfigBallotImages> {
+    build_images_pipe_config(
+        tally_session,
+        hasura_transaction,
+        minio_endpoint_base,
+        public_asset_path,
+        true,
+    )
+    .await
+}
+
+async fn build_images_pipe_config(
+    tally_session: &TallySession,
+    hasura_transaction: &Transaction<'_>,
+    minio_endpoint_base: String,
+    public_asset_path: String,
+    vvpat: bool,
+) -> Result<PipeConfigBallotImages> {
     let tenant_id = &tally_session.tenant_id;
     let election_event_id = &tally_session.election_event_id;
 
-    let ballot_images_renderer = BallotImagesTemplate::new(ReportOrigins {
+    let origins = ReportOrigins {
         tenant_id: tenant_id.to_string(),
         election_event_id: election_event_id.to_string(),
         election_id: None,
@@ -583,17 +640,31 @@ pub async fn build_ballot_images_pipe_config(
         report_origin: ReportOriginatedFrom::ExportFunction,
         executer_username: None,
         tally_session_id: None,
-    });
+    };
+    let ballot_images_renderer = BallotImagesTemplate::new(origins.clone());
+    let report_type = if vvpat {
+        ReportType::VVPAT
+    } else {
+        ReportType::BALLOT_IMAGES
+    };
 
-    let (user_tpl_document, ext_cfg, _) = ballot_images_renderer
-        .user_tpl_and_extra_cfg_provider(hasura_transaction)
-        .await
-        .map_err(|e| anyhow!("Error providing the user template and extra config: {e:?}"))?;
+    let (user_tpl_document, ext_cfg, _) = if vvpat {
+        crate::services::reports::vvpat::VvpatTemplate::new(origins)
+            .user_tpl_and_extra_cfg_provider(hasura_transaction)
+            .await
+    } else {
+        ballot_images_renderer
+            .user_tpl_and_extra_cfg_provider(hasura_transaction)
+            .await
+    }
+    .map_err(|e| anyhow!("Error providing the user template and extra config: {e:?}"))?;
     let stamp = configuration_stamp(
         hasura_transaction,
         tenant_id,
         election_event_id,
-        &ReportType::BALLOT_IMAGES,
+        // The ballot images span the event.
+        None,
+        &report_type,
         &user_tpl_document,
     )
     .await?;
@@ -604,7 +675,11 @@ pub async fn build_ballot_images_pipe_config(
         .map_err(|e| anyhow!("Error getting the system template: {e:?}"))?;
 
     let ballot_images_extra_data = VelvetTemplateData {
-        title: VELVET_BALLOT_IMAGES_TEMPLATE_TITLE.to_string(),
+        title: if vvpat {
+            velvet::config::ballot_images_config::DEFAULT_VVPAT_TITLE.to_string()
+        } else {
+            VELVET_BALLOT_IMAGES_TEMPLATE_TITLE.to_string()
+        },
         file_logo: format!(
             "{}/{}/{}",
             minio_endpoint_base, public_asset_path, PUBLIC_ASSETS_LOGO_IMG
@@ -613,6 +688,7 @@ pub async fn build_ballot_images_pipe_config(
             "{}/{}/{}",
             minio_endpoint_base, public_asset_path, PUBLIC_ASSETS_QRCODE_LIB
         ),
+        public_bucket_url: Some(public_bucket_url(&minio_endpoint_base)),
     };
 
     let acm_key = get_acm_key_pair(hasura_transaction, &tenant_id, &election_event_id).await?;
@@ -639,7 +715,7 @@ pub async fn build_ballot_images_pipe_config(
         enable_pdfs: true,
         pdf_options: Some(ext_cfg.pdf_options),
         report_options: Some(ext_cfg.report_options),
-        execution_annotations: stamp.as_ref().map(stamp_annotations),
+        execution_annotations: Some(ballot_images_annotations(stamp.as_ref())),
         acm_key: Some(acm_key),
         configuration: stamp,
     };
@@ -691,6 +767,7 @@ async fn build_reports_pipe_config(
         serde_json::Map<String, serde_json::Value>,
         HashMap<String, String>,
     ),
+    report_title: Option<&str>,
 ) -> Result<PipeConfigGenerateReports> {
     let extra_data = VelvetTemplateData {
         title: String::new(),
@@ -702,6 +779,7 @@ async fn build_reports_pipe_config(
             "{}/{}/{}",
             minio_endpoint_base, public_asset_path, PUBLIC_ASSETS_QRCODE_LIB
         ),
+        public_bucket_url: None,
     };
 
     let tally_annotations_js = tally_session
@@ -719,16 +797,13 @@ async fn build_reports_pipe_config(
 
     let report_hash = get_report_hash(&tally_type.to_string()).await?;
 
-    let mut execution_annotations = HashMap::from([
-        ("date_printed".to_string(), get_date_and_time()),
-        ("app_hash".to_string(), get_app_hash()),
-        ("app_version".to_string(), get_app_version()),
-        ("report_hash".to_string(), report_hash),
-        ("executer_username".to_string(), tally_executer_username),
-    ]);
-    if let Some(stamp) = stamp {
-        execution_annotations.extend(stamp_annotations(stamp));
-    }
+    let execution_annotations = results_execution_annotations(
+        get_date_and_time(),
+        report_hash,
+        tally_executer_username,
+        stamp,
+        report_title,
+    );
 
     Ok(PipeConfigGenerateReports {
         enable_pdfs: false,
@@ -746,6 +821,30 @@ async fn build_reports_pipe_config(
     })
 }
 
+/// The annotations the tally's results report renders with. The report
+/// title (`report_options.report_title`, e.g. "Election Return") is added
+/// only when set: velvet hashes the report data, annotations included, so
+/// an unset title keeps the default output and its hashes unchanged.
+fn results_execution_annotations(
+    date_printed: String,
+    report_hash: String,
+    executer_username: String,
+    stamp: Option<&ConfigurationStamp>,
+    report_title: Option<&str>,
+) -> HashMap<String, String> {
+    let mut execution_annotations = HashMap::from([
+        ("date_printed".to_string(), date_printed),
+        ("report_hash".to_string(), report_hash),
+        ("executer_username".to_string(), executer_username),
+    ]);
+    execution_annotations.extend(platform_execution_annotations());
+    if let Some(stamp) = stamp {
+        execution_annotations.extend(stamp_annotations(stamp));
+    }
+    insert_report_title(&mut execution_annotations, report_title);
+    execution_annotations
+}
+
 #[instrument(skip_all, err)]
 pub async fn create_config_file(
     base_tally_path: PathBuf,
@@ -760,6 +859,7 @@ pub async fn create_config_file(
         serde_json::Map<String, serde_json::Value>,
         HashMap<String, String>,
     ),
+    report_title: Option<&str>,
 ) -> Result<()> {
     let contest_encryption_policy = tally_session
         .configuration
@@ -786,6 +886,7 @@ pub async fn create_config_file(
         stamp,
         copies,
         time_zones,
+        report_title,
     )
     .await?;
 
@@ -1014,14 +1115,21 @@ pub async fn run_velvet_tally(
     tally_session: &TallySession,
     tally_type: TallyType,
     tie_resolutions: HashMap<String, Vec<TallySessionResolutionData>>,
+    report_title: Option<&str>,
 ) -> Result<State> {
     // Before anything is tallied: an event imported from a signed
     // configuration reports its results only with the template that
     // configuration approved.
+    // A tally of one Post is that Post's report; any other spans the event.
+    let tallied_post = match tally_session.election_ids.as_deref() {
+        Some([post]) => Some(post.as_str()),
+        _ => None,
+    };
     let stamp = configuration_stamp(
         hasura_transaction,
         &election_event.tenant_id,
         &election_event.id,
+        tallied_post,
         &tally_report_type(&tally_type),
         report_content_template.as_deref().unwrap_or_default(),
     )
@@ -1080,7 +1188,84 @@ pub async fn run_velvet_tally(
         stamp.as_ref(),
         copies,
         report_time_zones(election_event, &elections, &*load_i18n_defaults().await),
+        report_title,
     )
     .await?;
     call_velvet(base_tally_path.clone(), "decode-ballots").await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sequent_core::ballot_codec::vec::encode_vec_to_array;
+    use velvet::pipes::pipe_inputs::MALFORMED_PLAINTEXT_LINE;
+
+    /// A plaintext that does not decode still takes its place in the ballots
+    /// file, so the file keeps one line per decrypted plaintext.
+    #[test]
+    fn decode_plaintexts_to_biguints_keeps_one_line_per_plaintext() {
+        let valid = encode_vec_to_array(&vec![5]).expect("plaintext should encode");
+        let oversized_length = [0xFF; 30];
+
+        let lines = decode_plaintexts_to_biguints(&[valid, oversized_length], &Contest::default());
+
+        assert_eq!(
+            lines,
+            vec!["5".to_string(), MALFORMED_PLAINTEXT_LINE.to_string()]
+        );
+    }
+
+    /// An unset (or blank) report title leaves the results annotations, and
+    /// so the hashed report data, exactly as before; a set one is added.
+    #[test]
+    fn unset_report_title_leaves_results_annotations_unchanged() {
+        let annotations = |title: Option<&str>| {
+            results_execution_annotations(
+                "2026-12-04".to_string(),
+                "hash".to_string(),
+                "admin".to_string(),
+                None,
+                title,
+            )
+        };
+        let mut expected = HashMap::from([
+            ("date_printed".to_string(), "2026-12-04".to_string()),
+            ("report_hash".to_string(), "hash".to_string()),
+            ("executer_username".to_string(), "admin".to_string()),
+        ]);
+        expected.extend(platform_execution_annotations());
+
+        assert_eq!(annotations(None), expected);
+        assert_eq!(annotations(Some("   ")), expected);
+
+        let titled = annotations(Some(" Election Return "));
+        assert_eq!(
+            titled.get("report_title").map(String::as_str),
+            Some("Election Return")
+        );
+        let mut untitled = titled.clone();
+        untitled.remove("report_title");
+        assert_eq!(untitled, expected);
+    }
+
+    /// Ballot images resolve candidate photo urls against the public bucket.
+    #[test]
+    fn candidate_photos_resolve_against_the_public_bucket_root() {
+        assert_eq!(
+            public_bucket_url("http://minio:9000/public"),
+            "http://minio:9000/public/"
+        );
+        assert_eq!(
+            public_bucket_url("http://minio:9000/public/"),
+            "http://minio:9000/public/"
+        );
+        let extra = serde_json::to_value(VelvetTemplateData {
+            title: String::new(),
+            file_logo: String::new(),
+            file_qrcode_lib: String::new(),
+            public_bucket_url: None,
+        })
+        .unwrap();
+        assert!(extra.get("public_bucket_url").is_none());
+    }
 }

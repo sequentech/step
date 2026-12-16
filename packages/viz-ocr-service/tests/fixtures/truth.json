@@ -1,0 +1,136 @@
+{
+ "ph_middle_720p": {
+  "surname": "DELA CRUZ",
+  "given_names": "JUAN",
+  "middle_name": "SANTOS",
+  "variant": "ph",
+  "issuing": "PHL",
+  "date_of_birth": "900115",
+  "document_number": "P1234567A",
+  "extra": {}
+ },
+ "ph_empty_middle_720p": {
+  "surname": "DELA CRUZ",
+  "given_names": "JUAN",
+  "middle_name": "",
+  "variant": "ph_empty_middle",
+  "issuing": "PHL",
+  "date_of_birth": "900115",
+  "document_number": "P1234567A",
+  "extra": {}
+ },
+ "esp_720p": {
+  "surname": "GARCIA LOPEZ",
+  "given_names": "MARIA",
+  "middle_name": "",
+  "variant": "esp",
+  "issuing": "ESP",
+  "date_of_birth": "900115",
+  "document_number": "PAA123456",
+  "extra": {}
+ },
+ "ph_enye_720p": {
+  "surname": "SANTOS",
+  "given_names": "JOSE",
+  "middle_name": "PEÑALOSA",
+  "variant": "ph",
+  "issuing": "PHL",
+  "date_of_birth": "900115",
+  "document_number": "P1234567A",
+  "extra": {}
+ },
+ "ph_glare_720p": {
+  "surname": "REYES",
+  "given_names": "PEDRO",
+  "middle_name": "MAGBANUA",
+  "variant": "ph",
+  "issuing": "PHL",
+  "date_of_birth": "900115",
+  "document_number": "P1234567A",
+  "extra": {}
+ },
+ "ph_middle_4k": {
+  "surname": "GARCIA",
+  "given_names": "ANA MARIE",
+  "middle_name": "DE LEON",
+  "variant": "ph",
+  "issuing": "PHL",
+  "date_of_birth": "900115",
+  "document_number": "P1234567A",
+  "extra": {}
+ },
+ "ph_nolabel_shift_720p": {
+  "surname": "DELA CRUZ",
+  "given_names": "JUAN",
+  "middle_name": "SANTOS",
+  "variant": "ph",
+  "issuing": "PHL",
+  "date_of_birth": "900115",
+  "document_number": "P1234567A",
+  "extra": {
+   "no_labels": true,
+   "dx_mm": 8.0
+  }
+ },
+ "ph_nolabel_sepK_720p": {
+  "surname": "DELA CRUZ",
+  "given_names": "JUAN",
+  "middle_name": "SANTOS",
+  "variant": "ph",
+  "issuing": "PHL",
+  "date_of_birth": "900115",
+  "document_number": "P1234567A",
+  "extra": {
+   "no_labels": true,
+   "mrz_sep": "K<"
+  }
+ },
+ "ph_nolabel_sepC_720p": {
+  "surname": "DELA CRUZ",
+  "given_names": "JUAN",
+  "middle_name": "SANTOS",
+  "variant": "ph",
+  "issuing": "PHL",
+  "date_of_birth": "900115",
+  "document_number": "P1234567A",
+  "extra": {
+   "no_labels": true,
+   "mrz_sep": "<C"
+  }
+ },
+ "ph_nolabel_empty_720p": {
+  "surname": "DELA CRUZ",
+  "given_names": "JUAN",
+  "middle_name": "",
+  "variant": "ph_empty_middle",
+  "issuing": "PHL",
+  "date_of_birth": "900115",
+  "document_number": "P1234567A",
+  "extra": {
+   "no_labels": true
+  }
+ },
+ "ph_nolabel_norow_shift_720p": {
+  "surname": "DELA CRUZ",
+  "given_names": "JUAN",
+  "middle_name": "",
+  "variant": "ph_no_middle_row",
+  "issuing": "PHL",
+  "date_of_birth": "900115",
+  "document_number": "P1234567A",
+  "extra": {
+   "no_labels": true,
+   "dx_mm": 8.0
+  }
+ },
+ "ph_no_middle_row_720p": {
+  "surname": "DELA CRUZ",
+  "given_names": "JUAN",
+  "middle_name": "",
+  "variant": "ph_no_middle_row",
+  "issuing": "PHL",
+  "date_of_birth": "900115",
+  "document_number": "P1234567A",
+  "extra": {}
+ }
+}

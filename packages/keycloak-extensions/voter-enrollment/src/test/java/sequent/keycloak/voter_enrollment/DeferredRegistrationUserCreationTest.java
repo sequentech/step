@@ -9,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.inOrder;
@@ -21,8 +23,11 @@ import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.MultivaluedHashMap;
 import jakarta.ws.rs.core.MultivaluedMap;
+import jakarta.ws.rs.core.PathSegment;
 import jakarta.ws.rs.core.Response;
+import java.io.InputStream;
 import java.lang.reflect.Method;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -38,8 +43,11 @@ import org.keycloak.credential.hash.PasswordHashProvider;
 import org.keycloak.events.EventBuilder;
 import org.keycloak.forms.login.LoginFormsProvider;
 import org.keycloak.http.HttpRequest;
+import org.keycloak.http.HttpResponse;
 import org.keycloak.models.AuthenticatorConfigModel;
+import org.keycloak.models.KeycloakContext;
 import org.keycloak.models.KeycloakSession;
+import org.keycloak.models.KeycloakUriInfo;
 import org.keycloak.models.PasswordPolicy;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.SubjectCredentialManager;
@@ -47,6 +55,7 @@ import org.keycloak.models.UserModel;
 import org.keycloak.models.UserProvider;
 import org.keycloak.protocol.oidc.endpoints.AuthorizationEndpoint;
 import org.keycloak.provider.ProviderConfigProperty;
+import org.keycloak.representations.idm.AuthenticatorConfigRepresentation;
 import org.keycloak.services.messages.Messages;
 import org.keycloak.sessions.AuthenticationSessionModel;
 import org.keycloak.sessions.RootAuthenticationSessionModel;
@@ -56,6 +65,7 @@ import org.keycloak.userprofile.UserProfile;
 import org.keycloak.userprofile.UserProfileContext;
 import org.keycloak.userprofile.UserProfileProvider;
 import org.keycloak.userprofile.ValidationException;
+import org.keycloak.util.JsonSerialization;
 import org.keycloak.validate.ValidationError;
 import org.mockito.ArgumentMatchers;
 import org.mockito.InOrder;
@@ -279,6 +289,84 @@ class DeferredRegistrationUserCreationTest {
     verify(provider, times(2)).encodedCredential("SlightlyLongerDummyPassword", -1);
   }
 
+  /** A validation context for a REGISTRATION form that searches the voter by email. */
+  private static ValidationContext registrationByEmail(
+      String typedEmail, String profileEmail, EventBuilder event) {
+    ValidationContext context = mock(ValidationContext.class);
+    AuthenticatorConfigModel config = mock(AuthenticatorConfigModel.class);
+    KeycloakSession session = mock(KeycloakSession.class);
+    RealmModel realm = mock(RealmModel.class);
+    HttpRequest request = mock(HttpRequest.class);
+    AuthenticationSessionModel authenticationSession = mock(AuthenticationSessionModel.class);
+    RootAuthenticationSessionModel root = mock(RootAuthenticationSessionModel.class);
+    UserProfile profile = mock(UserProfile.class);
+    Attributes attributes = mock(Attributes.class);
+    MultivaluedMap<String, String> formData = new MultivaluedHashMap<>();
+    formData.add(UserModel.EMAIL, typedEmail);
+    when(context.getAuthenticatorConfig()).thenReturn(config);
+    when(config.getConfig())
+        .thenReturn(
+            Map.of(
+                DeferredRegistrationUserCreation.SEARCH_ATTRIBUTES,
+                UserModel.EMAIL,
+                DeferredRegistrationUserCreation.FORM_MODE,
+                DeferredRegistrationUserCreation.FormMode.REGISTRATION.getValue()));
+    when(context.getSession()).thenReturn(session);
+    when(context.getRealm()).thenReturn(realm);
+    when(realm.getAttributes()).thenReturn(Map.of());
+    when(realm.isRegistrationEmailAsUsername()).thenReturn(true);
+    when(context.getHttpRequest()).thenReturn(request);
+    when(request.getDecodedFormParameters()).thenReturn(formData);
+    when(context.getEvent()).thenReturn(event);
+    when(context.getAuthenticationSession()).thenReturn(authenticationSession);
+    when(authenticationSession.getParentSession()).thenReturn(root);
+    when(root.getId()).thenReturn("synthetic-session");
+    when(session.getAttribute("UP_REGISTER")).thenReturn(profile);
+    when(profile.getAttributes()).thenReturn(attributes);
+    when(attributes.getFirst(UserModel.EMAIL)).thenReturn(profileEmail);
+    return context;
+  }
+
+  /**
+   * R7-13: with email as username, the typed email isn't put in the event; and when no voter
+   * matches, the typed search values aren't logged.
+   */
+  @Test
+  void theTypedIdentifiersReachNeitherTheEventNorTheLog() {
+    EventBuilder event = mock(EventBuilder.class, org.mockito.Mockito.RETURNS_SELF);
+    java.util.logging.Logger logger =
+        java.util.logging.Logger.getLogger(DeferredRegistrationUserCreation.class.getName());
+    StringBuilder logged = new StringBuilder();
+    java.util.logging.Handler handler =
+        new java.util.logging.Handler() {
+          @Override
+          public void publish(java.util.logging.LogRecord record) {
+            logged.append(new java.util.logging.SimpleFormatter().format(record));
+          }
+
+          @Override
+          public void flush() {}
+
+          @Override
+          public void close() {}
+        };
+    logger.addHandler(handler);
+    try (MockedStatic<Utils> utils = mockStatic(Utils.class)) {
+      new DeferredRegistrationUserCreation()
+          .validate(
+              registrationByEmail("maria.cruz@example.test", "maria.cruz@example.test", event));
+      new DeferredRegistrationUserCreation()
+          .validate(registrationByEmail("maria.cruz@example.test", null, event));
+    } finally {
+      logger.removeHandler(handler);
+    }
+    verify(event, never())
+        .detail(eq(org.keycloak.events.Details.USERNAME), ArgumentMatchers.<String>any());
+    verify(event, never()).detail(ArgumentMatchers.anyString(), eq("maria.cruz@example.test"));
+    assertFalse(logged.isEmpty());
+    assertFalse(logged.toString().contains("maria.cruz"), logged.toString());
+  }
+
   @Test
   void failedLoginCredentialRetainsAttemptedUsernameForBruteForceAccounting() {
     ValidationContext context = mock(ValidationContext.class);
@@ -336,6 +424,7 @@ class DeferredRegistrationUserCreationTest {
     verify(authenticationSession)
         .setAuthNote(AbstractUsernameFormAuthenticator.ATTEMPTED_USERNAME, "voter");
     verify(context, never()).success();
+    verify(authenticationSession, never()).setAuthNote(eq("PASSWORD_VALIDATED"), any());
   }
 
   @Test
@@ -391,7 +480,8 @@ class DeferredRegistrationUserCreationTest {
     when(authenticationSession.getParentSession()).thenReturn(rootSession);
     when(rootSession.getId()).thenReturn("session-id");
     when(session.users()).thenReturn(users);
-    when(users.searchForUserStream(realm, Map.of("phone", "123")))
+    when(users.searchForUserStream(
+            realm, Map.of("phone", "123", UserModel.EXACT, Boolean.TRUE.toString())))
         .thenReturn(Stream.of(user, duplicate));
 
     try (MockedStatic<Utils> utils = mockStatic(Utils.class)) {
@@ -419,6 +509,56 @@ class DeferredRegistrationUserCreationTest {
     notes
         .verify(authenticationSession)
         .removeAuthNote(AbstractUsernameFormAuthenticator.ATTEMPTED_USERNAME);
+    // Like Keycloak's password form: a later code step knows the password was checked (R7-10).
+    verify(authenticationSession).setAuthNote("PASSWORD_VALIDATED", "true");
+  }
+
+  @Test
+  void loginWithoutPasswordDoesNotAuthenticateWhenASearchAttributeIsMissing() {
+    ValidationContext context = mock(ValidationContext.class);
+    AuthenticatorConfigModel config = mock(AuthenticatorConfigModel.class);
+    KeycloakSession session = mock(KeycloakSession.class);
+    RealmModel realm = mock(RealmModel.class);
+    HttpRequest request = mock(HttpRequest.class);
+    EventBuilder event = mock(EventBuilder.class);
+    AuthenticationSessionModel authenticationSession = mock(AuthenticationSessionModel.class);
+    RootAuthenticationSessionModel rootSession = mock(RootAuthenticationSessionModel.class);
+    UserProfile profile = mock(UserProfile.class);
+    Attributes attributes = mock(Attributes.class);
+    UserProvider users = mock(UserProvider.class);
+    UserModel user = mock(UserModel.class);
+    MultivaluedMap<String, String> formData = new MultivaluedHashMap<>();
+    formData.add(UserModel.USERNAME, "123456");
+
+    when(context.getAuthenticatorConfig()).thenReturn(config);
+    when(config.getConfig())
+        .thenReturn(
+            Map.of(
+                DeferredRegistrationUserCreation.SEARCH_ATTRIBUTES,
+                UserModel.USERNAME + ",dateOfBirth",
+                DeferredRegistrationUserCreation.FORM_MODE,
+                DeferredRegistrationUserCreation.FormMode.LOGIN.getValue(),
+                DeferredRegistrationUserCreation.PASSWORD_REQUIRED,
+                "false"));
+    when(context.getSession()).thenReturn(session);
+    when(context.getRealm()).thenReturn(realm);
+    when(realm.getAttributes()).thenReturn(Map.of());
+    when(context.getHttpRequest()).thenReturn(request);
+    when(request.getDecodedFormParameters()).thenReturn(formData);
+    when(context.getEvent()).thenReturn(event);
+    when(context.getAuthenticationSession()).thenReturn(authenticationSession);
+    when(authenticationSession.getParentSession()).thenReturn(rootSession);
+    when(rootSession.getId()).thenReturn("session-id");
+    when(session.getAttribute("UP_REGISTER")).thenReturn(profile);
+    when(profile.getAttributes()).thenReturn(attributes);
+    when(session.users()).thenReturn(users);
+    when(users.searchForUserStream(any(RealmModel.class), anyMap())).thenReturn(Stream.of(user));
+
+    new DeferredRegistrationUserCreation().validate(context);
+
+    verify(authenticationSession, never()).setAuthenticatedUser(any());
+    verify(context, never()).success();
+    verify(context).validationError(eq(formData), anyList());
   }
 
   @Test
@@ -490,6 +630,40 @@ class DeferredRegistrationUserCreationTest {
     assertFalse(normalized.containsKey(UserModel.LOCALE));
     assertFalse(normalized.containsKey(CUSTOM_HIDDEN_ATTRIBUTE));
     assertTrue(normalized.containsKey(UserModel.EMAIL));
+  }
+
+  /**
+   * The event listener classifies events by these details, so they must come only from the
+   * authenticators that set them, while ordinary form fields stay in the registration event.
+   */
+  @Test
+  void eventDetailsKeepFormFieldsExceptListenerDetails() throws Exception {
+    ValidationContext context = mock(ValidationContext.class);
+    EventBuilder event = mock(EventBuilder.class);
+    when(context.getEvent()).thenReturn(event);
+    List<String> listenerDetails =
+        List.of("type", "msgBody", "voter_cert_subject_dn", "ca_cert_issuer_cn", "deny-type");
+    MultivaluedMap<String, String> formData = new MultivaluedHashMap<>();
+    formData.add(UserModel.FIRST_NAME, "Ana");
+    listenerDetails.forEach(detail -> formData.add(detail, "communications"));
+
+    Method method =
+        DeferredRegistrationUserCreation.class.getDeclaredMethod(
+            "buildEventDetails",
+            MultivaluedMap.class,
+            ValidationContext.class,
+            UserModel.class,
+            Set.class);
+    method.setAccessible(true);
+    method.invoke(
+        new DeferredRegistrationUserCreation(), formData, context, null, Set.of(UserModel.LOCALE));
+
+    verify(event).detail(UserModel.FIRST_NAME, List.of("Ana"));
+    listenerDetails.forEach(
+        detail -> {
+          verify(event, never()).detail(eq(detail), ArgumentMatchers.<Collection<String>>any());
+          verify(event, never()).detail(eq(detail), ArgumentMatchers.<String>any());
+        });
   }
 
   @Test
@@ -632,6 +806,97 @@ class DeferredRegistrationUserCreationTest {
   }
 
   @Test
+  void backFromALaterStepShowsWhatTheVoterEnteredButNotThePassword() {
+    DeferredRegistrationUserCreation action = new DeferredRegistrationUserCreation();
+    FormContext context = mock(FormContext.class);
+    LoginFormsProvider form = mock(LoginFormsProvider.class);
+    AuthenticatorConfigModel config = mock(AuthenticatorConfigModel.class);
+    HttpRequest request = mock(HttpRequest.class);
+    AuthenticationSessionModel authenticationSession = mock(AuthenticationSessionModel.class);
+
+    Map<String, String> configValues = new java.util.HashMap<>();
+    configValues.put(DeferredRegistrationUserCreation.FORM_MODE, "REGISTRATION");
+    when(context.getAuthenticatorConfig()).thenReturn(config);
+    when(config.getConfig()).thenReturn(configValues);
+    when(context.getHttpRequest()).thenReturn(request);
+    when(context.getAuthenticationSession()).thenReturn(authenticationSession);
+    Map<String, String> notes =
+        Map.of(
+            "keyUserdata", "email;firstName;password;password-confirm;termsAccepted",
+            "email", "voter@example.com",
+            "firstName", "Maria",
+            "password", "synthetic-secret",
+            "password-confirm", "synthetic-secret",
+            "termsAccepted", "on");
+    when(authenticationSession.getAuthNote(anyString()))
+        .thenAnswer(i -> notes.get(i.getArgument(0)));
+
+    when(request.getHttpMethod()).thenReturn("POST");
+    action.buildPage(context, form);
+    verify(form, never()).setFormData(any());
+
+    when(request.getHttpMethod()).thenReturn("GET");
+    action.buildPage(context, form);
+    MultivaluedMap<String, String> expectedFormData = new MultivaluedHashMap<>();
+    expectedFormData.putSingle("email", "voter@example.com");
+    expectedFormData.putSingle("firstName", "Maria");
+    expectedFormData.putSingle("termsAccepted", "on");
+    verify(form).setFormData(eq(expectedFormData));
+  }
+
+  @Test
+  void shippedComelecFormDisallowsDisplayCaptureOnItsFirstVisitWithoutAFormMode() throws Exception {
+    DeferredRegistrationUserCreation action = new DeferredRegistrationUserCreation();
+    FormContext context = mock(FormContext.class);
+    LoginFormsProvider form = mock(LoginFormsProvider.class);
+    AuthenticatorConfigModel config = new AuthenticatorConfigModel();
+    HttpRequest request = mock(HttpRequest.class);
+    AuthenticationSessionModel authenticationSession = mock(AuthenticationSessionModel.class);
+    // Exact drupc settings copied from the shipped COMELEC keycloak.hbs. The offline image's
+    // Maven stage copies provider sources, not the Windmill template directory.
+    try (InputStream input = getClass().getResourceAsStream("/comelec-registration-drupc.json")) {
+      assertTrue(input != null);
+      config.setConfig(
+          JsonSerialization.readValue(input, AuthenticatorConfigRepresentation.class).getConfig());
+    }
+    assertFalse(config.getConfig().containsKey(DeferredRegistrationUserCreation.FORM_MODE));
+    when(context.getAuthenticatorConfig()).thenReturn(config);
+    when(context.getHttpRequest()).thenReturn(request);
+    when(request.getHttpMethod()).thenReturn("GET");
+    when(context.getAuthenticationSession()).thenReturn(authenticationSession);
+    when(context.getRealm()).thenReturn(mock(RealmModel.class));
+    var uri = uriAt("auth", "realms", "test", "protocol", "openid-connect", "registrations", "");
+    when(context.getUriInfo()).thenReturn(uri);
+
+    HttpResponse response = responseFor(context);
+    action.buildPage(context, form);
+    verify(form, never()).setFormData(any());
+    verify(form).setAttribute("formMode", null);
+    verify(response).addHeader("Permissions-Policy", "display-capture=()");
+    verify(response, never()).setHeader(eq("Permissions-Policy"), anyString());
+  }
+
+  @Test
+  void theSameDeferredFormInLoginModeDoesNotChangePermissionsPolicy() {
+    DeferredRegistrationUserCreation action = new DeferredRegistrationUserCreation();
+    FormContext context = mock(FormContext.class);
+    LoginFormsProvider form = mock(LoginFormsProvider.class);
+    AuthenticatorConfigModel config = mock(AuthenticatorConfigModel.class);
+    when(context.getAuthenticatorConfig()).thenReturn(config);
+    when(config.getConfig())
+        .thenReturn(Map.of(DeferredRegistrationUserCreation.FORM_MODE, "LOGIN"));
+    when(context.getAuthenticationSession()).thenReturn(mock(AuthenticationSessionModel.class));
+
+    var uri = uriAt("realms", "test", "login-actions", "registration");
+    when(context.getUriInfo()).thenReturn(uri);
+    HttpResponse response = responseFor(context);
+    action.buildPage(context, form);
+
+    verify(response, never()).addHeader(eq("Permissions-Policy"), anyString());
+    verify(response, never()).setHeader(eq("Permissions-Policy"), anyString());
+  }
+
+  @Test
   void deferredAcceptRejectsInvalidStoredHintsWhileIgnoreLeavesThemUntouched() {
     DeferredRegistrationUserCreation action = new DeferredRegistrationUserCreation();
     FormContext context = mock(FormContext.class);
@@ -665,6 +930,34 @@ class DeferredRegistrationUserCreationTest {
         assertThrows(AuthenticationFlowException.class, () -> action.buildPage(context, form));
 
     assertEquals(response, failure.getResponse());
+  }
+
+  private static KeycloakUriInfo uriAt(String... paths) {
+    KeycloakUriInfo uri = mock(KeycloakUriInfo.class);
+    List<PathSegment> segments =
+        Stream.of(paths)
+            .map(
+                path -> {
+                  PathSegment segment = mock(PathSegment.class);
+                  when(segment.getPath()).thenReturn(path);
+                  return segment;
+                })
+            .toList();
+    when(uri.getPathSegments()).thenReturn(segments);
+    return uri;
+  }
+
+  private static HttpResponse responseFor(FormContext context) {
+    KeycloakSession session = context.getSession();
+    if (session == null) {
+      session = mock(KeycloakSession.class);
+      when(context.getSession()).thenReturn(session);
+    }
+    KeycloakContext requestContext = mock(KeycloakContext.class);
+    HttpResponse response = mock(HttpResponse.class);
+    when(session.getContext()).thenReturn(requestContext);
+    when(requestContext.getHttpResponse()).thenReturn(response);
+    return response;
   }
 
   private static String clientNote(String attributeName) {

@@ -111,6 +111,20 @@ it("shows drag feedback, handles a drop, and dismisses the overlay when the poin
     expect(container.querySelector(".drag-file-element")).toBeNull()
 })
 
+it("prevents browser navigation for files dropped outside the dropzone only while mounted", () => {
+    const handleFiles = jest.fn()
+    const {unmount} = renderDrop({handleFiles})
+
+    expect(fireEvent.dragOver(document.body, {dataTransfer: {types: ["Files"]}})).toBe(false)
+    expect(fireEvent.drop(document.body, {dataTransfer: {types: ["Files"]}})).toBe(false)
+    expect(fireEvent.dragOver(document.body, {dataTransfer: {types: ["text/plain"]}})).toBe(true)
+    expect(fireEvent.drop(document.body, {dataTransfer: {types: ["text/plain"]}})).toBe(true)
+    expect(handleFiles).not.toHaveBeenCalled()
+
+    unmount()
+    expect(fireEvent.drop(document.body, {dataTransfer: {types: ["Files"]}})).toBe(true)
+})
+
 it("ignores cancellation and empty drops without invoking the importer", () => {
     const handleFiles = jest.fn()
     const {ref, container} = renderDrop({handleFiles})
@@ -221,3 +235,13 @@ it.each([DropFile, DropJsonFile])(
         picker.mockRestore()
     }
 )
+
+it("offers multi-file browsing only when requested and forwards every source", async () => {
+    const handleFiles = jest.fn()
+    const {ref} = renderDrop({handleFiles, multiple: true})
+    expect(ref.current).toHaveAttribute("multiple")
+    const files = [new File(["sql"], "source.sql"), new File(["xlsx"], "source.xlsx")]
+    fireEvent.change(ref.current!, {target: {files}})
+    await waitFor(() => expect(handleFiles).toHaveBeenCalledWith(files))
+    expect(screen.getByText("source.sql, source.xlsx")).toBeVisible()
+})

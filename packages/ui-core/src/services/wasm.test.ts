@@ -40,6 +40,18 @@ jest.mock("sequent-core", () => {
         "check_is_blank_js",
         "verify_ballot_signature_js",
         "verify_multi_ballot_signature_js",
+        "verify_auditable_ballot_ciphertext_js",
+        "verify_auditable_multi_ballot_ciphertext_js",
+        "verify_received_ballot_js",
+        "sign_ballot_cast_js",
+        "forget_voter_signing_key_js",
+        "verify_cast_receipt_js",
+        "ballot_voter_signing_bytes_js",
+        "multi_ballot_voter_signing_bytes_js",
+        "cast_statement_bytes_js",
+        "verify_voter_credential_js",
+        "verify_ballot_log_proof_js",
+        "normalize_ballot_id_js",
         "check_voting_not_allowed_next",
         "check_voting_error_dialog",
         "get_layout_properties_from_contest_js",
@@ -76,6 +88,57 @@ afterEach(() => {
 
 const decoded = decodedContest({choices: [{id: "candidate-1", selected: 0}]})
 const multiBallot = {...auditableBallot, contests: "synthetic-multi-contest"}
+const ballotBoxKey = {key_id: "fd110d301d2f077d", public_key: "ballot-box-key"}
+const privacyTrust = {
+    tenant_id: "tenant-1",
+    election_event_id: "event-1",
+    election_id: "election-1",
+    system_public_key: "system-key",
+    ballot_box_key: ballotBoxKey,
+}
+const privacyProof = {
+    ballot_id: "FTBE-MHRX",
+    pseudonym: "7QKM-2HXD",
+    voting_channel: "ONLINE",
+    received_entry: "signed-received-entry",
+    cast_entry: null,
+}
+const receivedBallot = {
+    tenant_id: "tenant-1",
+    election_event_id: "event-1",
+    election_id: "election-1",
+    ballot_hash: "ballot-1",
+    voter_signing_pk: "voter-key",
+    voter_ballot_signature: "voter-signature",
+    received_at: "2028-05-08T03:00:00.000Z",
+    key_id: "fd110d301d2f077d",
+    received_signature: "ballot-box-signature",
+    ballot_id: "FTBE-MHRX",
+}
+const castReceipt = {
+    election_event_id: "event-1",
+    election_id: "election-1",
+    ballot_id: "FTBE-MHRX",
+    received_at: "2028-05-08T03:00:00.000Z",
+    cast_at: "2028-05-08T03:04:05.678Z",
+    key_id: "fd110d301d2f077d",
+    cast_signature: "cast-signature",
+    cast_receipt_signature: "ballot-box-cast-signature",
+}
+const issuer = {key_id: "voter-credential/issuer", key_version: 1, public_key: "issuer-key"}
+const voterCredential = {
+    statement: {
+        tenant_id: "tenant-1",
+        election_event_id: "event-1",
+        voter_subject: "subject",
+        voter_signing_pk: "voter-key",
+        issued_at: 1_800_000_000,
+        expires_at: 1_800_001_800,
+        issuer_key_id: "voter-credential/issuer",
+        issuer_key_version: 1,
+    },
+    signature: "issuer-signature",
+}
 const option = candidate("candidate-1")
 const question = contest({candidates: [option]})
 const slatesBallotStyle = {
@@ -116,6 +179,15 @@ interface AdapterCase {
 // failure policy. It makes no claim about mocked cryptography; real WASM runs
 // separately in the browser integration suite.
 const cases: AdapterCase[] = [
+    {
+        name: "ballot log proof verifies scoped evidence without replacing pending checks",
+        run: () => adapter.verifyBallotLogProof(privacyTrust, privacyProof),
+        backend: backend.verify_ballot_log_proof_js,
+        args: [privacyTrust, privacyProof],
+        result: {
+            checks: {binding: "passed", received: "passed", ballotId: "passed", cast: "pending"},
+        },
+    },
     {
         name: "election ordering",
         run: () => adapter.sortElectionList([election], ElectionsOrder.CUSTOM, false),
@@ -265,6 +337,84 @@ const cases: AdapterCase[] = [
         result: true,
     },
     {
+        name: "ballot ciphertext verification",
+        run: () => adapter.verifyAuditableBallotCiphertext(auditableBallot),
+        backend: backend.verify_auditable_ballot_ciphertext_js,
+        args: [auditableBallot],
+        result: true,
+    },
+    {
+        name: "multi-ballot ciphertext verification",
+        run: () => adapter.verifyAuditableMultiBallotCiphertext(multiBallot),
+        backend: backend.verify_auditable_multi_ballot_ciphertext_js,
+        args: [multiBallot],
+        result: false,
+    },
+    {
+        name: "received ballot verification",
+        run: () => adapter.verifyReceivedBallot(ballotBoxKey, receivedBallot),
+        backend: backend.verify_received_ballot_js,
+        args: [ballotBoxKey, receivedBallot],
+        result: "FTBE-MHRX",
+    },
+    {
+        name: "cast signature",
+        run: () => adapter.signBallotCast("election-1", "voter-key", "FTBE-MHRX"),
+        backend: backend.sign_ballot_cast_js,
+        args: ["election-1", "voter-key", "FTBE-MHRX"],
+        result: "cast-signature",
+    },
+    {
+        name: "cast receipt verification",
+        run: () => adapter.verifyCastReceipt(ballotBoxKey, castReceipt),
+        backend: backend.verify_cast_receipt_js,
+        args: [ballotBoxKey, castReceipt],
+        result: true,
+    },
+    {
+        name: "ballot signing bytes",
+        run: () => adapter.ballotVoterSigningBytes("ballot-1", "election-1", auditableBallot),
+        backend: backend.ballot_voter_signing_bytes_js,
+        args: ["ballot-1", "election-1", auditableBallot],
+        result: "c2lnbmluZy1ieXRlcw==",
+    },
+    {
+        name: "multi-ballot signing bytes",
+        run: () => adapter.multiBallotVoterSigningBytes("ballot-1", "election-1", multiBallot),
+        backend: backend.multi_ballot_voter_signing_bytes_js,
+        args: ["ballot-1", "election-1", multiBallot],
+        result: "bXVsdGktYnl0ZXM=",
+    },
+    {
+        name: "cast statement bytes",
+        run: () => adapter.castStatementBytes("election-1", "FTBE-MHRX"),
+        backend: backend.cast_statement_bytes_js,
+        args: ["election-1", "FTBE-MHRX"],
+        result: "Y2FzdA==",
+    },
+    {
+        name: "voter credential verification",
+        run: () =>
+            adapter.verifyVoterCredential(
+                voterCredential,
+                issuer,
+                "tenant-1",
+                "event-1",
+                "voter-key"
+            ),
+        backend: backend.verify_voter_credential_js,
+        args: [voterCredential, issuer, "tenant-1", "event-1", "voter-key"],
+        result: true,
+    },
+    {
+        name: "typed ballot id",
+        run: () => adapter.normalizeBallotId("ftbemhrx"),
+        backend: backend.normalize_ballot_id_js,
+        args: ["ftbemhrx"],
+        result: "FTBE-MHRX",
+        failure: "null",
+    },
+    {
         name: "continue permission",
         run: () => adapter.check_voting_not_allowed_next_bool([question], {"contest-1": decoded}),
         backend: backend.check_voting_not_allowed_next,
@@ -409,6 +559,16 @@ it.each(cases)("preserves the $name failure policy", ({run, backend: implementat
     else expect(run).toThrow(error)
 })
 
+it("forgets the voter's signing key of one election and survives a WASM failure", () => {
+    adapter.forgetVoterSigningKey("election-1")
+    expect(backend.forget_voter_signing_key_js).toHaveBeenCalledWith("election-1")
+
+    jest.mocked(backend.forget_voter_signing_key_js).mockImplementation(() => {
+        throw new Error("synthetic WASM error")
+    })
+    expect(() => adapter.forgetVoterSigningKey("election-1")).not.toThrow()
+})
+
 it("does not invoke WASM for empty collections or an absent counting algorithm", () => {
     expect(adapter.sortElectionList([])).toEqual([])
     expect(adapter.sortContestList([])).toEqual([])
@@ -492,4 +652,9 @@ it("preserves zero points while using null for an unavailable result", () => {
     expect(adapter.getPoints(question, decoded.choices[0])).toBeNull()
     jest.mocked(backend.get_layout_properties_from_contest_js).mockReturnValue(undefined)
     expect(adapter.getLayoutProperties(question)).toBeNull()
+})
+
+it("uses null for a typed text that cannot be a Ballot ID", () => {
+    jest.mocked(backend.normalize_ballot_id_js).mockReturnValue(undefined)
+    expect(adapter.normalizeBallotId("not-a-ballot-id")).toBeNull()
 })

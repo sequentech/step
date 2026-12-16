@@ -83,13 +83,18 @@ const SAVED_PRESENTATION_DEFAULTS = {
         language_detection_policy: "browser-detect",
     },
     elections_order: "alphabetical",
-    voting_portal_countdown_policy: {policy: "NO_COUNTDOWN"},
+    voting_portal_countdown_policy: {
+        policy: "NO_COUNTDOWN",
+        countdown_anticipation_secs: 60,
+        countdown_alert_anticipation_secs: 180,
+    },
     custom_urls: {},
     skip_election_list: false,
     show_user_profile: false,
     show_cast_vote_logs: "hide-logs-tab",
     automatic_recount_policy: "disabled",
     materials: {policy: "off"},
+    receipts: {policy: "disabled", checks_period_policy: "unlimited"},
     contest_encryption_policy: "single-contest",
     locked_down: "not-locked-down",
     decoded_ballot_inclusion_policy: "not-included",
@@ -101,6 +106,8 @@ const SAVED_PRESENTATION_DEFAULTS = {
     voter_certificate_policy: "disabled",
     voter_accessibility_settings_policy: "disabled",
     audio_instructions_policy: "disabled",
+    screen_capture_policy: "disabled",
+    batch_anonymity_policy: "warn",
 }
 
 async function save(page: Page, portal: AdminPortal) {
@@ -230,6 +237,7 @@ test("exports an encrypted archive, tracks its task and reveals the generated pa
             applications: false,
             tally: true,
             include_certificates: false,
+            include_integration_secrets: false,
         },
     })
     expect(call.headers["x-hasura-role"]).toBe("election-event-read")
@@ -415,6 +423,7 @@ test("exports chosen content unencrypted and marks a failed export task", async 
             applications: false,
             tally: false,
             include_certificates: true,
+            include_integration_secrets: false,
         },
     })
     await expect(page.getByText("Task: Export Election Event", {exact: true})).toBeVisible()
@@ -473,6 +482,30 @@ test("flags conflicting weighted voting and an invalid custom date format before
     const presentation = (update._set as {presentation: Row}).presentation
     expect(presentation.voting_portal_datetime_format).toEqual({custom: "dd.MM.yyyy HH:mm"})
     expect(presentation.weighted_voting_policy).toBe("disabled-weighted-voting")
+})
+
+test("saves a period for checking cast ballots and requires its date", async ({page, portal}) => {
+    editableEvent(portal)
+    await openEvent(page, portal)
+    await page.getByRole("button", {name: "Ballot Receipts", exact: true}).click()
+    await choose(page, /^Period for checking cast ballots/, "Until a date")
+    await page.getByRole("button", {name: "Save", exact: true}).click()
+    await expect(
+        page.getByText("Enter the date and time until which ballots can be checked.", {
+            exact: true,
+        })
+    ).toBeVisible()
+    expect(portal.graphql.callsTo("update_sequent_backend_election_event")).toHaveLength(0)
+
+    await page.getByLabel(/^Checks available until/).fill("2028-06-07T23:59")
+    const until = await page.evaluate(() => new Date("2028-06-07T23:59").toISOString())
+    const update = await save(page, portal)
+    const presentation = (update._set as {presentation: Row}).presentation
+    expect(presentation.receipts).toEqual({
+        policy: "disabled",
+        checks_period_policy: "until-date",
+        checks_available_until: until,
+    })
 })
 
 test("edits the name of each enabled language and changes the default language", async ({
@@ -811,8 +844,11 @@ test.describe("Keycloak realm attributes", () => {
 
         async function editFrontendUrl(page: Page) {
             await page.getByRole("button", {name: "Keycloak realm attributes", exact: true}).click()
-            await page.getByText("https://login.example").dblclick()
-            return page.getByRole("region").filter({hasText: "frontendUrl"})
+            const region = page.getByRole("region").filter({hasText: "frontendUrl"})
+            // Use the JSON editor's single-click edit shortcut, not two clicks while the accordion moves.
+            await region.getByText("https://login.example").click({modifiers: ["ControlOrMeta"]})
+            await expect(region.getByRole("textbox")).toHaveValue("https://login.example")
+            return region
         }
 
         test("edits a realm attribute and saves it to Keycloak", async ({page, portal}) => {

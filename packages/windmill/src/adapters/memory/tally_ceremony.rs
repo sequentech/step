@@ -4,13 +4,13 @@
 
 use crate::domain::tally_ceremony::TallyExecuter;
 use crate::ports::tally_ceremony::{
-    DecryptionSet, ElectionEventReader, ElectionsById, EnvironmentSlug, KeysCeremonyReader,
-    NewTallySession, TallyCeremonyAudit, TallyCreationReader, TallyEventSnapshot, TallySessions,
-    TrusteePrivateKeys,
+    BallotBoxSealState, DecryptionSet, ElectionEventReader, ElectionsById, EnvironmentSlug,
+    KeysCeremonyReader, NewTallySession, TallyCeremonyAudit, TallyCreationReader,
+    TallyEventSnapshot, TallySessions, TrusteeCustody,
 };
 use anyhow::{anyhow, Result};
-use b4::messages::newtypes::BatchNumber;
 use sequent_core::services::jwt::JwtClaims;
+use sequent_core::types::ceremonies::BatchNumber;
 use sequent_core::types::ceremonies::{TallyCeremonyStatus, TallyExecutionStatus, TallyRunReason};
 use sequent_core::types::hasura::core::{
     Area, AreaContest, BallotStyle, Contest, Election, ElectionEvent, KeysCeremony, TallySession,
@@ -37,13 +37,14 @@ pub enum TallyCall {
     EventSnapshot,
     PublishedBallotStyles,
     ApprovedTallySheets,
+    BallotBoxSeals,
     GetKeysCeremony,
-    GetPrivateKey,
+    VerifyCustodyProof,
     GetElections,
     GetElectionEvent,
     EnvSlug,
     TallyOpened,
-    KeyRestored,
+    CustodyAuthorizationd,
     KeyInsertionStarted,
     TallyClosed,
 }
@@ -59,7 +60,7 @@ pub enum TallyAuditEntry {
         user_id: String,
         username: String,
     },
-    KeyRestored {
+    CustodyAuthorizationd {
         board_name: String,
         tenant_id: String,
         election_event_id: String,
@@ -118,8 +119,10 @@ struct State {
     initialization_countries:
         HashMap<(String, String, uuid::Uuid), std::collections::BTreeSet<String>>,
     tally_sheets: Vec<TallySheet>,
+    /// (tenant, event, seal).
+    ballot_box_seals: Vec<(String, String, BallotBoxSealState)>,
     keys_ceremonies: Vec<KeysCeremony>,
-    private_keys: HashMap<(String, String), String>,
+    custody: HashMap<(String, String), String>,
     elections: Vec<Election>,
     election_events: Vec<ElectionEvent>,
     env_slug: String,
@@ -294,8 +297,8 @@ impl InMemoryTallyCeremony {
         self.state().keys_ceremonies.push(keys_ceremony);
     }
 
-    pub fn add_private_key(&self, keys_ceremony_id: &str, trustee_name: &str, key: &str) {
-        self.state().private_keys.insert(
+    pub fn add_custody_proof(&self, keys_ceremony_id: &str, trustee_name: &str, key: &str) {
+        self.state().custody.insert(
             (keys_ceremony_id.to_string(), trustee_name.to_string()),
             key.to_string(),
         );
@@ -307,6 +310,19 @@ impl InMemoryTallyCeremony {
 
     pub fn add_election_event(&self, election_event: ElectionEvent) {
         self.state().election_events.push(election_event);
+    }
+
+    pub fn add_ballot_box_seal(
+        &self,
+        tenant_id: &str,
+        election_event_id: &str,
+        seal: BallotBoxSealState,
+    ) {
+        self.state().ballot_box_seals.push((
+            tenant_id.to_string(),
+            election_event_id.to_string(),
+            seal,
+        ));
     }
 
     pub fn set_env_slug(&self, slug: &str) {
@@ -709,6 +725,26 @@ impl TallyCreationReader for InMemoryTallyCeremony {
             .cloned()
             .collect())
     }
+
+    async fn ballot_box_seals(
+        &self,
+        tenant_id: &str,
+        election_event_id: &str,
+        election_ids: &[String],
+    ) -> Result<Vec<BallotBoxSealState>> {
+        let state = self.state();
+        state.check(TallyCall::BallotBoxSeals)?;
+        Ok(state
+            .ballot_box_seals
+            .iter()
+            .filter(|(tenant, event, seal)| {
+                tenant == tenant_id
+                    && event == election_event_id
+                    && election_ids.contains(&seal.election_id)
+            })
+            .map(|(_, _, seal)| seal.clone())
+            .collect())
+    }
 }
 
 impl KeysCeremonyReader for InMemoryTallyCeremony {
@@ -733,21 +769,24 @@ impl KeysCeremonyReader for InMemoryTallyCeremony {
     }
 }
 
-impl TrusteePrivateKeys for InMemoryTallyCeremony {
-    async fn encrypted_private_key(
+impl TrusteeCustody for InMemoryTallyCeremony {
+    async fn verifies(
         &self,
         _tenant_id: &str,
         _election_event_id: &str,
         trustee_name: &str,
         keys_ceremony: &KeysCeremony,
-    ) -> Result<String> {
+        _tally_session_id: &str,
+        proof: &str,
+    ) -> Result<bool> {
         let state = self.state();
-        state.check(TallyCall::GetPrivateKey)?;
-        state
-            .private_keys
+        state.check(TallyCall::VerifyCustodyProof)?;
+        let expected = state
+            .custody
             .get(&(keys_ceremony.id.clone(), trustee_name.to_string()))
             .cloned()
-            .ok_or_else(|| anyhow!("can't get trustee public key"))
+            .ok_or_else(|| anyhow!("can't get trustee public key"))?;
+        Ok(expected == proof)
     }
 }
 
@@ -819,7 +858,7 @@ impl TallyCeremonyAudit for InMemoryTallyCeremony {
         )
     }
 
-    async fn key_restored(
+    async fn custody_authorized(
         &self,
         board_name: &str,
         tenant_id: &str,
@@ -829,8 +868,8 @@ impl TallyCeremonyAudit for InMemoryTallyCeremony {
         claims: &JwtClaims,
     ) -> Result<()> {
         self.record(
-            TallyCall::KeyRestored,
-            TallyAuditEntry::KeyRestored {
+            TallyCall::CustodyAuthorizationd,
+            TallyAuditEntry::CustodyAuthorizationd {
                 board_name: board_name.to_string(),
                 tenant_id: tenant_id.to_string(),
                 election_event_id: election_event_id.to_string(),

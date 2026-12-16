@@ -107,11 +107,12 @@ const meta = {
         )
         graphql = graphqlBoundary(
             {
-                GetWaitingSigningRequests:
+                SigningWaitingRequests:
                     args.requests === "waiting"
-                        ? signingHandlers(organization).GetWaitingSigningRequests
-                        : () => ({data: {sequent_backend_signing_request: []}}),
+                        ? signingHandlers(organization, {roles: args.roles}).SigningWaitingRequests
+                        : () => ({data: {signingWaitingRequests: {requests: []}}}),
                 SigningEventInfo: () => ({data: {signingEventInfo: {time_zone: null, titles: {}}}}),
+                GetHeldReportRequests: signingHandlers(organization).GetHeldReportRequests,
             },
             {schema: true}
         )
@@ -217,13 +218,8 @@ export const LogOut: Story = {
 
 export const SignedOut: Story = {
     args: {signedIn: false},
-    parameters: {
-        // The open menu hides the header, and with it the nested banners.
-        expectedFailure: {
-            reason: "The profile menu's grey email lacks contrast on the highlighted item.",
-            a11y: ["color-contrast"],
-        },
-    },
+    // The open menu hides the header and its nested banners.
+    parameters: {expectedFailure: null},
     play: async ({canvasElement}) => {
         await userEvent.click(profileButton(canvasElement))
         const menu = await within(document.body).findByRole("menu")
@@ -268,7 +264,7 @@ export const NoSignatureActionWithoutPermission: Story = {
                 name: i18n.t("signing.waiting.buttonCount", {count: 0}),
             })
         ).toBeNull()
-        expect(graphql.calls.some(({name}) => name === "GetWaitingSigningRequests")).toBe(false)
+        expect(graphql.calls.some(({name}) => name === "SigningWaitingRequests")).toBe(false)
     },
 }
 

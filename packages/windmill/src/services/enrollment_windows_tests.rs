@@ -204,6 +204,7 @@ impl Config {
                 name: format!("{} country", post.option),
                 description: post.area_description.to_string(),
                 election_id: post.election_id.to_string(),
+                permission_label: Some(post.option.to_string()),
             })
             .collect()
     }
@@ -243,6 +244,7 @@ impl Config {
                 post.option.to_string(),
                 json!({
                     "election_id": post.election_id,
+                    "election_ids": [post.election_id],
                     "opens_at": opens,
                     "closes_at": instant(self.event_end, self.primary),
                     "time_zone": self.zone_of(post),
@@ -308,12 +310,28 @@ fn a_post_without_its_own_start_uses_the_event_wide_one() {
     );
 }
 
+/// An area of an election whose permission label is the election id, so
+/// different elections are different Posts.
 fn area(name: &str, description: &str, election_id: &str) -> PostArea {
+    labelled_area(name, description, election_id, Some(election_id))
+}
+
+fn labelled_area(
+    name: &str,
+    description: &str,
+    election_id: &str,
+    permission_label: Option<&str>,
+) -> PostArea {
     PostArea {
         name: name.to_string(),
         description: description.to_string(),
         election_id: election_id.to_string(),
+        permission_label: permission_label.map(str::to_string),
     }
+}
+
+fn post(election_ids: &[&str]) -> PostMatch {
+    PostMatch::Post(election_ids.iter().map(|id| id.to_string()).collect())
 }
 
 fn options(values: &[&str]) -> Vec<String> {
@@ -325,10 +343,7 @@ fn options_match_area_descriptions_ignoring_case() {
     let areas = vec![area("UAE", "Philippine Consulate General in Dubai", "e1")];
     assert_eq!(
         post_elections(&options(&["consulate general in DUBAI"]), &areas),
-        BTreeMap::from([(
-            "consulate general in DUBAI".to_string(),
-            PostMatch::Election("e1".to_string())
-        )])
+        BTreeMap::from([("consulate general in DUBAI".to_string(), post(&["e1"]))])
     );
 }
 
@@ -340,11 +355,8 @@ fn an_exact_name_or_description_wins_over_substrings() {
         area("Canary office", "Las Palmas", "e3"),
     ];
     let mapped = post_elections(&options(&["Rome PE", "canary OFFICE"]), &areas);
-    assert_eq!(mapped["Rome PE"], PostMatch::Election("e1".to_string()));
-    assert_eq!(
-        mapped["canary OFFICE"],
-        PostMatch::Election("e3".to_string())
-    );
+    assert_eq!(mapped["Rome PE"], post(&["e1"]));
+    assert_eq!(mapped["canary OFFICE"], post(&["e3"]));
 }
 
 #[test]
@@ -460,7 +472,7 @@ fn several_areas_of_one_post_map_to_its_election() {
     ];
     assert_eq!(
         post_elections(&options(&["Dubai PCG"]), &areas)["Dubai PCG"],
-        PostMatch::Election("e1".to_string())
+        post(&["e1"])
     );
 }
 
@@ -720,4 +732,196 @@ fn cron_only_and_legacy_immediate_rows_do_not_create_fixed_enrollment_windows() 
     );
     assert!(computed.entries.is_empty());
     assert!(computed.problems.is_empty());
+}
+
+/// COMELEC: each Post's official election and its TEST election vote on the
+/// same areas, under the official label or `<LABEL>-TEST`.
+fn with_test_elections(test_label: impl Fn(&str) -> Option<String>) -> (Config, Vec<PostArea>) {
+    let config = comelec();
+    let mut areas = Vec::new();
+    for post in &config.posts {
+        let label = post.option.replace(' ', "-");
+        for (election_id, label) in [
+            (post.election_id.to_string(), Some(label.clone())),
+            (test_id(post.election_id), test_label(&label)),
+        ] {
+            areas.push(labelled_area(
+                &format!("{} country", post.option),
+                post.area_description,
+                &election_id,
+                label.as_deref(),
+            ));
+        }
+    }
+    (config, areas)
+}
+
+fn test_id(election_id: &str) -> String {
+    format!("{}-test", &election_id[..30])
+}
+
+#[test]
+fn an_official_and_a_test_election_are_one_post_whatever_the_test_label() {
+    for test_label in [
+        (|label: &str| Some(label.to_string())) as fn(&str) -> Option<String>,
+        |label| Some(format!("{label}-TEST")),
+        |_| None,
+    ] {
+        let (config, areas) = with_test_elections(test_label);
+        let mut elections = config.elections();
+        // The TEST elections have no zone of their own and no own opening,
+        // so they follow the event-wide opening: none here, unlimited.
+        elections.extend(config.posts.iter().map(|post| PostElection {
+            id: test_id(post.election_id),
+            presentation: None,
+        }));
+        let mapped = post_elections(&config.options(), &areas);
+        for post in &config.posts {
+            assert_eq!(
+                mapped[post.option],
+                PostMatch::Post(BTreeSet::from([
+                    post.election_id.to_string(),
+                    test_id(post.election_id)
+                ]))
+            );
+        }
+        let computed = compute_windows(
+            Some(&config.event()),
+            &elections,
+            &config.schedule(),
+            &config.options(),
+            &areas,
+        );
+        assert!(computed.problems.is_empty(), "{:?}", computed.problems);
+        let attribute = serde_json::to_value(&computed.entries).unwrap();
+        assert!(!attribute.to_string().contains("problem"), "{attribute}");
+        for post in &config.posts {
+            let WindowEntry::Window(window) = &computed.entries[post.option] else {
+                panic!("{}: no window", post.option);
+            };
+            // Unlimited TEST opening: the Post opens unlimited, in the
+            // TEST election's (the event's primary) zone.
+            assert_eq!(window.opens_at, None);
+            assert_eq!(window.election_id, test_id(post.election_id));
+            assert_eq!(window.time_zone, config.primary);
+            assert_eq!(window.closes_at.as_deref(), Some("2028-05-08T10:00:00Z"));
+            assert_eq!(window.close_time_zone, config.primary);
+            assert_eq!(window.election_ids.len(), 2);
+        }
+    }
+}
+
+#[test]
+fn a_post_opens_at_its_earliest_election_in_that_election_s_zone() {
+    let (config, areas) = with_test_elections(|label| Some(format!("{label}-TEST")));
+    let mut elections = config.elections();
+    let mut schedule = config.schedule();
+    for post in &config.posts {
+        let test = test_id(post.election_id);
+        elections.push(PostElection {
+            id: test.clone(),
+            presentation: Some(ElectionPresentation {
+                timezone: Some("Asia/Manila".to_string()),
+                ..Default::default()
+            }),
+        });
+        // The TEST election opens a day before the official one, in Manila.
+        schedule.push(row(
+            &test,
+            EventProcessors::START_ENROLLMENT_PERIOD,
+            Some(&test),
+            "2028-02-08T00:00",
+            "Asia/Manila",
+        ));
+    }
+    let computed = compute_windows(
+        Some(&config.event()),
+        &elections,
+        &schedule,
+        &config.options(),
+        &areas,
+    );
+    assert!(computed.problems.is_empty(), "{:?}", computed.problems);
+    let WindowEntry::Window(dubai) = &computed.entries["Dubai PCG"] else {
+        panic!("no window");
+    };
+    assert_eq!(dubai.opens_at.as_deref(), Some("2028-02-07T16:00:00Z"));
+    assert_eq!(dubai.time_zone, "Asia/Manila");
+    assert_eq!(
+        dubai.election_id,
+        test_id("11111111-1111-4111-8111-111111111111")
+    );
+
+    // When the official election opens first, its opening and zone are kept.
+    for row in schedule.iter_mut() {
+        if row.id.ends_with("-test") {
+            if let Some(cron) = row.cron_config.as_mut() {
+                cron.scheduled_date = Some("2028-03-01T00:00:00+08:00".to_string());
+            }
+        }
+    }
+    let computed = compute_windows(
+        Some(&config.event()),
+        &elections,
+        &schedule,
+        &config.options(),
+        &areas,
+    );
+    let WindowEntry::Window(dubai) = &computed.entries["Dubai PCG"] else {
+        panic!("no window");
+    };
+    assert_eq!(dubai.opens_at.as_deref(), Some("2028-02-08T20:00:00Z"));
+    assert_eq!(dubai.time_zone, "Asia/Dubai");
+}
+
+#[test]
+fn an_unreadable_opening_of_any_election_of_a_post_refuses_it() {
+    let (config, areas) = with_test_elections(|label| Some(label.to_string()));
+    let mut schedule = config.schedule();
+    let test = test_id("11111111-1111-4111-8111-111111111111");
+    let mut bad = row(
+        &test,
+        EventProcessors::START_ENROLLMENT_PERIOD,
+        Some(&test),
+        "2028-02-08T00:00",
+        "Asia/Manila",
+    );
+    if let Some(cron) = bad.cron_config.as_mut() {
+        cron.scheduled_date = Some("not a date".to_string());
+    }
+    schedule.push(bad);
+    let computed = compute_windows(
+        Some(&config.event()),
+        &config.elections(),
+        &schedule,
+        &config.options(),
+        &areas,
+    );
+    assert_eq!(
+        serde_json::to_value(&computed.entries["Dubai PCG"]).unwrap(),
+        json!({"problem": "invalid-schedule"})
+    );
+}
+
+#[test]
+fn elections_of_two_posts_are_still_ambiguous() {
+    // Same option, two Posts' labels: never merged, whatever the suffix.
+    for (first, second) in [
+        ("ROME", "PARIS"),
+        ("ROME", "ROME-PE"),
+        ("ROME", "PARIS-TEST"),
+    ] {
+        let areas = vec![
+            labelled_area("Italy", "Rome PE", "e1", Some(first)),
+            labelled_area("Italy", "Rome PE", "e2", Some(second)),
+        ];
+        assert_eq!(
+            post_elections(&options(&["Rome PE"]), &areas)["Rome PE"],
+            PostMatch::Problem(PostProblem {
+                option: "Rome PE".to_string(),
+                kind: PostProblemKind::AmbiguousPost,
+                election_ids: vec!["e1".to_string(), "e2".to_string()],
+            })
+        );
+    }
 }

@@ -6,9 +6,11 @@
 //!
 //! A realm is ~165 kB of interdependent Keycloak configuration — authentication
 //! flows, clients, a user profile carried as a stringified JSON blob — none of
-//! which can be authored from a spreadsheet, and whose client URLs belong to the
+//! which can be authored cell by cell, and whose client URLs belong to the
 //! environment it came from. So a realm someone exported from a working event is
-//! patched, or none is emitted and the platform loads its own provisioned default.
+//! patched — carried whole in the document's `keycloak_event_realm` parameter, or
+//! taken from a base export — or none is emitted and the platform loads its own
+//! provisioned default.
 //!
 //! Emitting an invented realm would be worse than emitting none: the importer
 //! takes `keycloak_event_realm` **wholesale**, so a present realm *replaces* the
@@ -23,7 +25,7 @@ use crate::election_config::paths::{deep_merge, set_path, split_path};
 use crate::election_config::presets::{
     self, AuthPreset, PresetInput, RealmPatch, RequirementKind, PARAM_AUTH_TYPE,
 };
-use crate::election_config::problem::Code;
+use crate::election_config::problem::{Code, Problem};
 use crate::election_config::sheet::SHEET_VOTERS;
 use crate::election_config::sheet::{
     Origin, SHEET_ADMIN_USERS, SHEET_ELECTIONS, SHEET_REPORTS,
@@ -33,6 +35,29 @@ use serde_json::{Map, Value};
 
 /// The parameter carrying the login page's stylesheet.
 pub const PARAM_LOGIN_CUSTOM_CSS: &str = "login_custom_css";
+
+/// The parameter carrying a whole event realm, the one the patch applies to in
+/// place of a base export's.
+pub const PARAM_EVENT_REALM: &str = "keycloak_event_realm";
+
+/// Original event identifier carried beside a realm through a workbook.
+pub const PARAM_EVENT_REALM_SOURCE_ID: &str =
+    "keycloak_event_realm_source_event_id";
+
+/// How many voters may share one phone number or email address.
+///
+/// A whole number, `0` for no limit: Keycloak's own `max-receiver-reuse`,
+/// which this sets wherever the realm reads it. Absent leaves the realm's own.
+pub const PARAM_MAX_RECEIVER_REUSE: &str = "max_receiver_reuse";
+
+/// The key Keycloak's message OTP extension reads the limit from.
+const MAX_RECEIVER_REUSE_KEY: &str = "max-receiver-reuse";
+
+/// Required actions that read the limit from their own settings rather than a
+/// code step's: changing a messaging-app contact, under its current id and the
+/// first release's, which is still served.
+const RECEIVER_REUSE_REQUIRED_ACTIONS: &[&str] =
+    &["message-channel-ra", "messaging-app-otp-ra"];
 
 impl Builder<'_> {
     /// The preset named by the caller, else by the document's `auth_type`.
@@ -206,25 +231,146 @@ impl Builder<'_> {
         }
     }
 
-    /// Patch the base export's realm, or emit none.
-    pub(super) fn build_realm(&mut self) -> Value {
-        let Some(Value::Object(realm)) =
-            self.base_export.get("keycloak_event_realm").cloned()
-        else {
-            if !self.realm_patch.patch.is_empty() {
-                let mut keys: Vec<&str> =
-                    self.realm_patch.patch.keys().map(String::as_str).collect();
-                keys.sort_unstable();
-                let message = format!(
-                    "no base export, so nothing here configures the login page: \
-                     {} are kept as a realm patch instead of being applied. Until \
-                     that patch reaches the realm, voters see the platform's \
-                     default login page.",
-                    keys.join(", ")
+    /// The realm the document carries itself, in its `keycloak_event_realm`
+    /// parameter: a whole realm as an export holds it, so a document needs no
+    /// base export to configure the login page. Refused unless it is an object.
+    fn document_realm(&mut self) -> Option<Map<String, Value>> {
+        match self.parameter(PARAM_EVENT_REALM).cloned()? {
+            Value::Object(realm) => Some(realm),
+            _ => {
+                self.problem(
+                    Origin::sheet("Parameters"),
+                    Code::InvalidValue,
+                    format!(
+                        "the '{PARAM_EVENT_REALM}' parameter must be a whole \
+                         realm as JSON, as an export's keycloak_event_realm holds it"
+                    ),
                 );
-                self.warn("keycloak_event_realm", message);
+                None
             }
-            return Value::Null;
+        }
+    }
+
+    /// The `max_receiver_reuse` parameter, refused unless it is a whole number.
+    fn receiver_reuse_limit(&mut self) -> Option<u32> {
+        let value = self.parameter(PARAM_MAX_RECEIVER_REUSE)?.clone();
+        if value_as_text(&value).trim().is_empty() {
+            return None;
+        }
+        let limit = whole_number(&value);
+        if limit.is_none() {
+            self.problem(
+                Origin::column("Parameters", "value"),
+                Code::InvalidValue,
+                format!(
+                    "the '{PARAM_MAX_RECEIVER_REUSE}' parameter is how many \
+                     voters may share one phone number or email address: a \
+                     whole number, or 0 for no limit, not '{}'",
+                    value_as_text(&value).trim()
+                ),
+            );
+        }
+        limit
+    }
+
+    /// Patch the document's realm or the base export's, or emit none.
+    pub(super) fn build_realm(
+        &mut self,
+        event: &Value,
+        areas: &Value,
+    ) -> Value {
+        let receiver_reuse = self.receiver_reuse_limit();
+        let base_realm = match self.base_export.get("keycloak_event_realm") {
+            Some(Value::Object(realm)) => Some(realm.clone()),
+            _ => None,
+        };
+        let document_realm = self.document_realm();
+        if document_realm.is_some()
+            && base_realm.is_some()
+            && document_realm != base_realm
+        {
+            self.warn(
+                "keycloak_event_realm",
+                format!(
+                    "the '{PARAM_EVENT_REALM}' parameter is used as the realm, \
+                     not the base export's"
+                ),
+            );
+        }
+        // The event id the realm's URLs embed: the one it was exported with.
+        let (realm, source_event_id) = match (
+            document_realm,
+            base_realm.clone(),
+        ) {
+            (Some(realm), _) => {
+                // A workbook carries the source event id separately. A matching
+                // base export also knows it; the realm name is a legacy fallback.
+                let matching_base_id = if base_realm.as_ref() == Some(&realm) {
+                    self.base_export
+                        .get("election_event")
+                        .and_then(|event| event.get("id"))
+                        .and_then(Value::as_str)
+                } else {
+                    None
+                };
+                let id = self
+                    .parameter(PARAM_EVENT_REALM_SOURCE_ID)
+                    .and_then(Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .or(matching_base_id)
+                    .or_else(|| {
+                        realm
+                            .get("realm")
+                            .and_then(Value::as_str)
+                            .and_then(|name| name.rsplit_once("-event-"))
+                            .map(|(_, event)| event)
+                    })
+                    .map(str::to_string);
+                (realm, id)
+            }
+            (None, Some(realm)) => {
+                let id = self
+                    .base_export
+                    .get("election_event")
+                    .and_then(|event| event.get("id"))
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                (realm, id)
+            }
+            (None, None) => {
+                if receiver_reuse.is_some() {
+                    self.warn(
+                        "keycloak_event_realm",
+                        format!(
+                            "no base export, so there is no realm to apply the \
+                             '{PARAM_MAX_RECEIVER_REUSE}' parameter to: voters \
+                             keep the environment's limit on sharing a phone \
+                             number or email address. A whole realm under the \
+                             Parameters key '{PARAM_EVENT_REALM}' applies it \
+                             instead."
+                        ),
+                    );
+                }
+                if !self.realm_patch.patch.is_empty() {
+                    let mut keys: Vec<&str> = self
+                        .realm_patch
+                        .patch
+                        .keys()
+                        .map(String::as_str)
+                        .collect();
+                    keys.sort_unstable();
+                    let message = format!(
+                        "no base export, so nothing here configures the login page: \
+                         {} are kept as a realm patch instead of being applied. Until \
+                         that patch reaches the realm, voters see the platform's \
+                         default login page. A whole realm under the Parameters \
+                         key '{PARAM_EVENT_REALM}' applies it instead.",
+                        keys.join(", ")
+                    );
+                    self.warn("keycloak_event_realm", message);
+                }
+                return Value::Null;
+            }
         };
 
         let mut realm = realm;
@@ -240,20 +386,21 @@ impl Builder<'_> {
         );
         realm.insert("id".to_string(), Value::String(self.event_id.clone()));
 
-        let realm = self.apply_realm_patch(realm);
+        let mut realm = self.apply_realm_patch(realm);
+        if let Err(problem) = crate::election_config::historical_locations::sync(
+            &mut realm, event, areas,
+        ) {
+            self.report.push(problem);
+        }
+        if let Some(limit) = receiver_reuse {
+            self.apply_receiver_reuse(&mut realm, limit);
+        }
 
         // Hosts in rootUrl/redirectUris belong to the environment and stay, but a
-        // base export also embeds its OWN event id in those URLs. Import remaps
-        // every UUID it finds, so a stale id would be remapped to something
-        // unrelated; swapping it first makes the remap land right.
-        let base_event_id = self
-            .base_export
-            .get("election_event")
-            .and_then(|event| event.get("id"))
-            .and_then(Value::as_str)
-            .map(str::to_string);
-
-        match base_event_id {
+        // realm also embeds the event id it was exported with in those URLs.
+        // Import remaps every UUID it finds, so a stale id would be remapped to
+        // something unrelated; swapping it first makes the remap land right.
+        match source_event_id {
             Some(base_event_id) if base_event_id != self.event_id => {
                 let encoded = Value::Object(realm.clone()).to_string();
                 let swapped = encoded.replace(&base_event_id, &self.event_id);
@@ -262,12 +409,18 @@ impl Builder<'_> {
                 // an object, and it takes it wholesale. Keeping the base event's ids
                 // is the lesser fault, and it is said out loud.
                 match serde_json::from_str(&swapped) {
-                    Ok(reparsed) => reparsed,
+                    Ok(mut reparsed) => {
+                        super::super::scanovate::restore_settings(
+                            &Value::Object(realm.clone()),
+                            &mut reparsed,
+                        );
+                        reparsed
+                    }
                     Err(error) => {
                         self.warn(
                             "keycloak_event_realm",
                             format!(
-                                "the base export's realm could not be re-read after \
+                                "the realm could not be re-read after \
                                  swapping the event id ({error}), so it is carried \
                                  over unchanged"
                             ),
@@ -297,7 +450,11 @@ impl Builder<'_> {
             self.check_realm_requirements(&realm);
         }
 
-        for key in ["identityProviders", "authenticatorConfig"] {
+        for key in [
+            "identityProviders",
+            "authenticatorConfig",
+            "authenticationFlows",
+        ] {
             if let Some(Value::Array(additions)) = patch.remove(key) {
                 if additions.is_empty() {
                     continue;
@@ -328,7 +485,143 @@ impl Builder<'_> {
             self.patch_user_profile(&mut realm, &profile);
         }
         self.declare_census_attributes(&mut realm);
+        self.warn_missing_secrets(&realm);
         realm
+    }
+
+    /// Set the limit on voters per contact wherever the realm reads it.
+    ///
+    /// Every code step's settings, not only the first: Keycloak's email and
+    /// mobile resets read whichever code step it finds first, so a limit on one
+    /// step and not another holds or not depending on the order of the flows.
+    /// And the messaging-app reset, which reads only its own.
+    ///
+    /// A code step with no settings is reported rather than given some: Keycloak
+    /// takes a step's settings whole, without its defaults underneath, so
+    /// settings holding only the limit would reset everything else the step does.
+    fn apply_receiver_reuse(
+        &mut self,
+        realm: &mut Map<String, Value>,
+        limit: u32,
+    ) {
+        let limit = Value::String(limit.to_string());
+
+        let mut aliases = Vec::new();
+        let mut unconfigured = Vec::new();
+        for flow in realm
+            .get("authenticationFlows")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            for execution in flow
+                .get("authenticationExecutions")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if execution.get("authenticator").and_then(Value::as_str)
+                    != Some(presets::OTP_AUTHENTICATOR)
+                {
+                    continue;
+                }
+                match execution
+                    .get("authenticatorConfig")
+                    .and_then(Value::as_str)
+                {
+                    Some(alias) => aliases.push(alias.to_string()),
+                    None => unconfigured.push(
+                        flow.get("alias")
+                            .and_then(Value::as_str)
+                            .unwrap_or("?")
+                            .to_string(),
+                    ),
+                }
+            }
+        }
+
+        for config in realm
+            .get_mut("authenticatorConfig")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            let bound = config
+                .get("alias")
+                .and_then(Value::as_str)
+                .is_some_and(|alias| aliases.iter().any(|each| each == alias));
+            if bound {
+                set_setting(config, "config", limit.clone());
+            }
+        }
+
+        for action in realm
+            .get_mut("requiredActions")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            let reads_its_own =
+                action.get("alias").and_then(Value::as_str).is_some_and(
+                    |alias| RECEIVER_REUSE_REQUIRED_ACTIONS.contains(&alias),
+                );
+            if reads_its_own {
+                set_setting(action, "config", limit.clone());
+            }
+        }
+
+        unconfigured.sort_unstable();
+        unconfigured.dedup();
+        for flow in unconfigured {
+            self.warn(
+                "keycloak_event_realm",
+                format!(
+                    "the code step in the '{flow}' flow has no settings of its \
+                     own, so the '{PARAM_MAX_RECEIVER_REUSE}' parameter does not \
+                     reach it and it keeps Keycloak's default of one voter per \
+                     phone number or email address. Give the step settings in \
+                     the realm to apply the limit there."
+                ),
+            );
+        }
+    }
+
+    /// Report each secret or deployment setting the preset needs and the realm
+    /// does not hold.
+    ///
+    /// A preset has no secret default. A supplied realm may carry the credential;
+    /// otherwise an administrator must configure it in the destination realm.
+    fn warn_missing_secrets(&mut self, realm: &Map<String, Value>) {
+        let Some(preset) = self.auth_preset else {
+            return;
+        };
+        let mut warnings = Vec::new();
+        for secret in preset.secrets {
+            if !holds_config_value(realm, secret.config_alias, secret.key) {
+                warnings.push(format!(
+                    "the '{}' preset needs '{}' on the realm's '{}' authenticator \
+                     config. Supply a whole realm with the real credential in the \
+                     Parameters sheet, or set it in Keycloak after import.",
+                    preset.name, secret.key, secret.config_alias
+                ));
+            }
+        }
+        for setting in preset.deployment_settings {
+            if !holds_config_value(realm, setting.config_alias, setting.key) {
+                warnings.push(format!(
+                    "the '{}' preset needs '{}' on the realm's '{}' authenticator \
+                     config. Give the '{}' parameter, or set it in Keycloak after \
+                     the import.",
+                    preset.name,
+                    setting.key,
+                    setting.config_alias,
+                    setting.parameter
+                ));
+            }
+        }
+        for warning in warnings {
+            self.warn("keycloak_event_realm", warning);
+        }
     }
 
     /// Report anything the preset needs that the target realm lacks.
@@ -759,24 +1052,22 @@ impl Builder<'_> {
             };
             warnings.push(format!(
                 "permission label '{label}' is used by {}{more}{nobody}. \
-                 Anything carrying a label is hidden from every administrator \
-                 without it — the event imports cleanly and then lists nothing.",
+                 These labelled entities are hidden from administrators \
+                 without a matching permission_labels value. Existing target \
+                 accounts may already carry the label; verify them before import.",
                 listed.join(", ")
             ));
         }
 
-        let mut all: Vec<&str> =
-            used.iter().map(|(label, _)| label.as_str()).collect();
-        all.sort_unstable();
-        warnings.push(format!(
-            "permission labels in use: {}. Whoever imports this event needs one \
-             of them on their own 'permission_labels' attribute, or the Admin \
-             Portal will show them an empty list.",
-            all.join(", ")
-        ));
-
+        // The schema validator supplies the target-account reminder. This pass
+        // knows the workbook roster, so report only actual coverage gaps rather
+        // than duplicating the reminder even when every label is accounted for.
         for warning in warnings {
-            self.warn("permission_label", warning);
+            self.report.push(Problem::warning(
+                Code::PermissionLabel,
+                "permission_label",
+                warning,
+            ));
         }
     }
 
@@ -908,6 +1199,43 @@ fn merge_by_alias(existing: Vec<Value>, additions: Vec<Value>) -> Vec<Value> {
 }
 
 /// Point every execution of an authenticator at a config alias.
+/// Set `max-receiver-reuse` in the `container` map of `entry`, creating it.
+fn set_setting(entry: &mut Value, container: &str, limit: Value) {
+    let Some(entry) = entry.as_object_mut() else {
+        return;
+    };
+    let settings = entry
+        .entry(container.to_string())
+        .or_insert_with(|| Value::Object(Map::new()));
+    if !settings.is_object() {
+        *settings = Value::Object(Map::new());
+    }
+    if let Some(settings) = settings.as_object_mut() {
+        settings.insert(MAX_RECEIVER_REUSE_KEY.to_string(), limit);
+    }
+}
+
+/// A whole, non-negative number, whether a cell held it as text or a number.
+fn whole_number(value: &Value) -> Option<u32> {
+    let number = match value {
+        Value::Number(number) => number.as_f64()?,
+        Value::String(text) => {
+            let text = text.trim();
+            match text.parse::<u32>() {
+                Ok(whole) => return Some(whole),
+                Err(_) => text.parse::<f64>().ok()?,
+            }
+        }
+        _ => return None,
+    };
+    if number.fract() != 0.0 || number < 0.0 || number > f64::from(u32::MAX) {
+        return None;
+    }
+    // In range and whole, checked just above.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Some(number as u32)
+}
+
 fn bind_authenticator_config(
     realm: &mut Map<String, Value>,
     authenticator: &str,
@@ -940,6 +1268,25 @@ fn bind_authenticator_config(
             }
         }
     }
+}
+
+/// Whether the realm's `config_alias` authenticator config sets `key`.
+fn holds_config_value(
+    realm: &Map<String, Value>,
+    config_alias: &str,
+    key: &str,
+) -> bool {
+    realm
+        .get("authenticatorConfig")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|config| {
+            config.get("alias").and_then(Value::as_str) == Some(config_alias)
+        })
+        .filter_map(|config| config.get("config")?.get(key))
+        .filter_map(Value::as_str)
+        .any(|value| !value.trim().is_empty())
 }
 
 /// The values of `key` across a list of objects.

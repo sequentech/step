@@ -13,7 +13,6 @@ import React, {useContext, useEffect, useState} from "react"
 import {ElectionEventBaseTabs} from "./resources/ElectionEvent/ElectionEventBaseTabs"
 
 import {CreateAreaContest} from "./resources/AreaContest/CreateAreaContest"
-import {CreateBallotStyle} from "./resources/BallotStyle/CreateBallotStyle"
 import {CreateCandidate} from "./resources/Candidate/CreateCandidate"
 import {CreateContest} from "./resources/Contest/CreateContest"
 import {CreateDocument} from "./resources/Document/CreateDocument"
@@ -30,13 +29,16 @@ import {Messages} from "./screens/Messages"
 import {Navigate, Route} from "react-router-dom"
 import {ShowDocument} from "./resources/Document/ShowDocument"
 import {UserAndRoles} from "./screens/UserAndRoles"
+import {IntrospectionSchema} from "graphql"
 import buildHasuraProvider from "ra-data-hasura"
 import {customBuildQuery} from "./queries/customBuildQuery"
 import {fullAdminTheme} from "./services/AdminTheme"
 import {SettingsScreen} from "./screens/SettingsScreen"
+import {ElectoralLogConsole} from "./screens/ElectoralLogConsole"
+import {TaskQueues} from "./screens/TaskQueues"
 import {ListUsers} from "./resources/User/ListUsers"
 import {CustomLayout} from "./components/CustomLayout"
-import {EditBallotStyle} from "./resources/BallotStyle/EditBallotStyle"
+import {PluginRoute} from "./plugins/PluginRoutes"
 import {EditAreaContest} from "./resources/AreaContest/EditAreaContest"
 import {EditTenant} from "./resources/Tenant/EditTenant"
 import {CreateTenant} from "./resources/Tenant/CreateTenant"
@@ -57,6 +59,8 @@ import {TemplateCreate} from "./resources/Template/TemplateCreate"
 import ListReports from "./resources/Reports/ListReports"
 import {SelectTenant} from "./screens/SelectTenant"
 import {AuthContext} from "./providers/AuthContextProvider"
+import {fetchHeldRolesSchema} from "./services/heldRolesSchema"
+import {getSchemaRoles} from "./services/Permissions"
 import {customSortData} from "./lib/helpers"
 import {UpsertArea} from "./resources/Area/UpsertArea"
 import {TrusteeDashboard} from "./screens/TrusteeDashboard"
@@ -65,10 +69,14 @@ import {rethrowTrustedWriteError} from "./services/trustedWriteError"
 interface AppProps {}
 
 // This function builds and wraps your Hasura data provider.
-export const buildWrappedHasuraProvider = async (apolloClient: any): Promise<DataProvider> => {
+export const buildWrappedHasuraProvider = async (
+    apolloClient: any,
+    schema?: IntrospectionSchema
+): Promise<DataProvider> => {
     const options = {
         client: apolloClient,
         buildQuery: customBuildQuery,
+        ...(schema && {introspection: {schema}}),
     }
     const buildGqlQueryOverrides = {}
     const dataProviderHasura: DataProvider = await buildHasuraProvider(
@@ -112,11 +120,14 @@ const App: React.FC<AppProps> = () => {
     const {i18n, t} = useTranslation()
     adminI18nProvider.changeLocale(i18n.language)
     i18n.on("languageChanged", (lng: string) => adminI18nProvider.changeLocale(lng))
-    const {isAuthenticated} = useContext(AuthContext)
+    const {isAuthenticated, hasRole} = useContext(AuthContext)
 
     useEffect(() => {
         const buildDataProvider = async (): Promise<void> => {
-            const wrappedProvider = await buildWrappedHasuraProvider(apolloClient)
+            const schema = apolloClient
+                ? await fetchHeldRolesSchema(apolloClient, getSchemaRoles(hasRole))
+                : undefined
+            const wrappedProvider = await buildWrappedHasuraProvider(apolloClient, schema)
             setDataProvider(wrappedProvider)
         }
         buildDataProvider()
@@ -131,6 +142,9 @@ const App: React.FC<AppProps> = () => {
                 layout={CustomLayout}
                 theme={fullAdminTheme as any}
                 i18nProvider={adminI18nProvider}
+                // No call home: the telemetry image is cross-origin, so the
+                // portal's COEP blocks it and logs an error (meta#15612).
+                disableTelemetry
             >
                 <CustomRoutes>
                     {/* Default route - redirect to election events */}
@@ -139,12 +153,14 @@ const App: React.FC<AppProps> = () => {
                         element={<Navigate to="/sequent_backend_election_event" replace />}
                         index
                     />
-                    {/* <Route path="/logs" element={<Logs />} /> */}
                     <Route path="/tenant" element={<SelectTenant />} />
                     <Route path="/user-roles" element={<UserAndRoles />} />
                     <Route path="/trustee" element={<TrusteeDashboard />} />
                     <Route path="/messages" element={<Messages />} />
+                    <Route path="/electoral-log-console" element={<ElectoralLogConsole />} />
+                    <Route path="/task-queues" element={<TaskQueues />} />
                     <Route path="/settings/*" element={<SettingsScreen />} />
+                    <Route path="/plugins/:id/*" element={<PluginRoute />} />
                 </CustomRoutes>
 
                 <Resource
@@ -202,9 +218,7 @@ const App: React.FC<AppProps> = () => {
                 />
                 <Resource
                     name="sequent_backend_ballot_style"
-                    edit={EditBallotStyle}
                     list={ListBallotStyle}
-                    create={CreateBallotStyle}
                     options={{label: "Ballot Styles"}}
                 />
                 <Resource name="sequent_backend_certificate_authority" />

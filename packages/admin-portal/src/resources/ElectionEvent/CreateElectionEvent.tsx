@@ -59,6 +59,7 @@ interface IElectionSubmit {
 
 interface IElectionEventSubmit {
     name: string
+    external_id?: string | null
     description: string
     elections: Array<IElectionSubmit>
     encryption_protocol: string
@@ -255,12 +256,16 @@ export const CreateElectionList: React.FC = () => {
                 </Box>
                 <Typography variant="body2">{t("createResource.electionEvent")}</Typography>
                 <TextInput source="name" />
+                <TextInput
+                    source="external_id"
+                    label={String(t("electionEventScreen.field.externalId"))}
+                />
                 <TextInput source="description" />
                 <Hidden>
                     <SelectInput
                         source="encryption_protocol"
-                        choices={[{id: "RSA256", name: "RSA256"}]}
-                        defaultValue={"RSA256"}
+                        choices={[{id: "WBRAID", name: "wbraid"}]}
+                        defaultValue={"WBRAID"}
                     />
                     <ReferenceInput source="tenant_id" reference="sequent_backend_tenant">
                         <SelectInput optionText="slug" defaultValue={tenantId} />

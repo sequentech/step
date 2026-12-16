@@ -66,6 +66,26 @@ pub fn cannot_decrypt() -> Problem {
     .id("file.cannot-decrypt")
 }
 
+/// A realm whose Scanovate authenticator configuration holds Keycloak's export
+/// placeholder, `**********`, instead of its `liveness-secret`: importing it
+/// would install the placeholder as the credential. Names the configuration
+/// and the setting, never a value.
+pub fn masked_integration_secret(config: &str, key: &str) -> Problem {
+    Problem::error(
+        Code::InvalidValue,
+        FILE,
+        format!(
+            "the Scanovate authenticator configuration '{config}' holds Keycloak's \
+             masked placeholder instead of its {key}; export the event again with \
+             integration secrets included (a configuration shared with another \
+             authenticator needs its own first)"
+        ),
+    )
+    .id("file.masked-integration-secret")
+    .detail("config", config)
+    .detail("key", key)
+}
+
 /// Exported by a version of the platform this one cannot import.
 pub fn incompatible_version(found: &str, current: &str) -> Problem {
     Problem::error(
@@ -79,6 +99,51 @@ pub fn incompatible_version(found: &str, current: &str) -> Problem {
     .id("file.version-incompatible")
     .detail("found", found)
     .detail("current", current)
+}
+
+/// Written by a different major version of the platform than the one
+/// importing it. A warning, not a refusal (meta#14760): the difference does not
+/// block the import (the file's other checks still do), and the operator is
+/// told that settings this version does not know may not be imported, rather
+/// than that the file is compatible. Said the same on a dry run and an import.
+pub fn version_major_mismatch(found: &str, current: &str) -> Problem {
+    Problem::warning(
+        Code::IncompatibleVersion,
+        "version",
+        format!(
+            "the file was exported by version {found}, a different major \
+             version from this platform's {current}. The major-version \
+             difference does not block the import, and the file's other \
+             checks still apply; settings this version does not support may \
+             not be imported"
+        ),
+    )
+    .id("file.version-major-mismatch")
+    .detail("found", found)
+    .detail("current", current)
+}
+
+/// A Scanovate authenticator configuration whose settings, other than the
+/// secret, arrived as Keycloak's export placeholder: the exporting server's
+/// authenticator did not declare them, so Keycloak hid them. They are left
+/// out and the import goes on. Names the configuration and the settings,
+/// never a value.
+pub fn masked_scanovate_settings(config: &str, keys: &[String]) -> Problem {
+    let settings = keys.join(", ");
+    Problem::warning(
+        Code::InvalidValue,
+        FILE,
+        format!(
+            "the Scanovate authenticator configuration '{config}' holds Keycloak's \
+             masked placeholder instead of these settings: {settings}. The server \
+             that exported the event does not use them, so their values did not \
+             travel; they are left out and this server's defaults apply. Check \
+             the configuration after the import"
+        ),
+    )
+    .id("file.masked-scanovate-settings")
+    .detail("config", config)
+    .detail("settings", &settings)
 }
 
 /// The file's checksum is not the one the operator gave.
@@ -194,6 +259,10 @@ mod tests {
             not_a_bundle("missing field `elections`"),
             unreadable_archive("no JSON file found"),
             cannot_decrypt(),
+            masked_integration_secret(
+                "scanovate-registration",
+                "liveness-secret",
+            ),
             incompatible_version("8.1.0", "9.2.0"),
             checksum_mismatch("aa", "bb"),
             vote_weight_not_a_number(4, "vote-weight", "x", 100),
@@ -224,5 +293,22 @@ mod tests {
         let version = incompatible_version("8.1.0", "9.2.0");
         assert_eq!(version.code, Code::IncompatibleVersion);
         assert_eq!(version.details["found"], "8.1.0");
+    }
+
+    /// Left-out Scanovate settings do not stop the import: the operator is
+    /// told which configuration and which settings, never a value.
+    #[test]
+    fn masked_scanovate_settings_are_a_warning_naming_them() {
+        let keys = ["ocr-url".to_string(), "page-languages".to_string()];
+        let problem =
+            masked_scanovate_settings("scanovate-registration", &keys);
+        assert_eq!(problem.severity, Severity::Warning);
+        assert_eq!(
+            problem.id.as_deref(),
+            Some("file.masked-scanovate-settings")
+        );
+        assert_eq!(problem.details["config"], "scanovate-registration");
+        assert_eq!(problem.details["settings"], "ocr-url, page-languages");
+        assert!(problem.to_string().contains("ocr-url, page-languages"));
     }
 }

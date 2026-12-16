@@ -2,6 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::services::jwt::*;
+use crate::services::jwt_verification::{
+    verify_bearer, verify_bearer_with_config,
+};
 use crate::services::keycloak::{
     get_third_party_client_access_token, KeycloakAdminClient,
     PubKeycloakAdminToken,
@@ -51,10 +54,70 @@ impl<'r> FromRequest<'r> for AuthHeaders {
                 value: headers.get_one("authorization").unwrap().to_string(),
             })
         } else {
-            warn!("AuthHeaders guard: headers: {headers:?}");
+            warn!("AuthHeaders guard: missing authentication");
             Outcome::Error((Status::Unauthorized, ()))
         }
     }
+}
+
+/// Issuers the bearer guards trust, and the server their signing keys come
+/// from. Applications that manage none use the Keycloak environment settings.
+pub struct BearerIssuers {
+    pub internal_base: String,
+    pub trusted_bases: Vec<String>,
+}
+
+async fn verified_claims(
+    request: &Request<'_>,
+    token: &str,
+) -> AnyhowResult<JwtClaims> {
+    let verified = match request.rocket().state::<BearerIssuers>() {
+        Some(issuers) => {
+            let trusted: Vec<&str> =
+                issuers.trusted_bases.iter().map(String::as_str).collect();
+            verify_bearer_with_config(token, &trusted, &issuers.internal_base)
+                .await?
+        }
+        None => verify_bearer(token).await?,
+    };
+    Ok(serde_json::from_value(verified)?)
+}
+
+/// Why a bearer guard refused a request. The guard logs it, never the
+/// header's value.
+enum BearerRefusal {
+    Missing,
+    UnsupportedScheme,
+    Invalid,
+}
+
+impl BearerRefusal {
+    fn reason(&self) -> &'static str {
+        match self {
+            BearerRefusal::Missing => "missing authentication",
+            BearerRefusal::UnsupportedScheme => {
+                "unsupported authorization scheme"
+            }
+            BearerRefusal::Invalid => "invalid bearer token",
+        }
+    }
+}
+
+/// The request's bearer token, as sent, and its verified claims.
+async fn verified_bearer<'r>(
+    request: &'r Request<'_>,
+) -> Result<(&'r str, JwtClaims), BearerRefusal> {
+    let authorization = request
+        .headers()
+        .get_one("authorization")
+        .ok_or(BearerRefusal::Missing)?;
+    let token = authorization
+        .strip_prefix("Bearer ")
+        .ok_or(BearerRefusal::UnsupportedScheme)?;
+    let claims = verified_claims(request, token)
+        .await
+        .map_err(|_| BearerRefusal::Invalid)?;
+    Ok((token, claims))
 }
 
 #[rocket::async_trait]
@@ -64,35 +127,66 @@ impl<'r> FromRequest<'r> for JwtClaims {
     async fn from_request(
         request: &'r Request<'_>,
     ) -> Outcome<Self, Self::Error> {
-        let headers = request.headers().clone();
-        match headers.get_one("authorization") {
-            Some(authorization) => {
-                match authorization.strip_prefix("Bearer ") {
-                    Some(token) => match decode_jwt(token) {
-                        Ok(jwt) => Outcome::Success(jwt),
-                        Err(err) => {
-                            warn!("JwtClaims guard: decode_jwt error {err:?}");
-                            Outcome::Error((Status::Unauthorized, ()))
-                        }
-                    },
-                    None => {
-                        warn!("JwtClaims guard: not a bearer token: {authorization:?}");
-                        Outcome::Error((Status::Unauthorized, ()))
-                    }
-                }
-            }
-            None => {
-                warn!("JwtClaims guard: headers: {headers:?}");
+        match verified_bearer(request).await {
+            Ok((_, claims)) => Outcome::Success(claims),
+            Err(refusal) => {
+                warn!("JwtClaims guard: {}", refusal.reason());
                 Outcome::Error((Status::Unauthorized, ()))
             }
         }
     }
 }
 
-#[derive(Debug)]
+/// A verified bearer token kept as it was sent, for a route that passes it on
+/// to a service that checks it itself. `Debug` shows neither the token nor
+/// its claims.
+pub struct BearerToken {
+    pub claims: JwtClaims,
+    token: String,
+}
+
+impl BearerToken {
+    /// The token as sent, without the `Bearer ` scheme.
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+}
+
+impl std::fmt::Debug for BearerToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "BearerToken({REDACTED})")
+    }
+}
+
+#[rocket::async_trait]
+impl<'r> FromRequest<'r> for BearerToken {
+    type Error = ();
+
+    async fn from_request(
+        request: &'r Request<'_>,
+    ) -> Outcome<Self, Self::Error> {
+        match verified_bearer(request).await {
+            Ok((token, claims)) => Outcome::Success(BearerToken {
+                claims,
+                token: token.to_string(),
+            }),
+            Err(refusal) => {
+                warn!("BearerToken guard: {}", refusal.reason());
+                Outcome::Error((Status::Unauthorized, ()))
+            }
+        }
+    }
+}
+
 pub struct UserLocation {
     pub ip: Option<IpAddr>,
     pub country_code: Option<String>,
+    pub user_agent: Option<String>,
+}
+impl std::fmt::Debug for UserLocation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("UserLocation(<redacted>)")
+    }
 }
 
 #[rocket::async_trait]
@@ -113,9 +207,20 @@ impl<'r> FromRequest<'r> for UserLocation {
             .get_one("CF-IPCountry")
             .map(|s| s.to_string());
 
-        Outcome::Success(UserLocation { ip, country_code })
+        let user_agent = request
+            .headers()
+            .get_one("User-Agent")
+            .map(|value| value.chars().take(1024).collect());
+        Outcome::Success(UserLocation {
+            ip,
+            country_code,
+            user_agent,
+        })
     }
 }
+
+/// Placeholder printed in place of secret values in `Debug` output.
+pub const REDACTED: &str = "<redacted>";
 
 #[derive(Debug)]
 pub struct DatafixClaims {
@@ -125,10 +230,18 @@ pub struct DatafixClaims {
     pub datafix_event_id: String,
 }
 
-#[derive(Debug)]
 struct DatafixCredentials {
     client_id: String,
     client_secret: String,
+}
+
+impl std::fmt::Debug for DatafixCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DatafixCredentials")
+            .field("client_id", &self.client_id)
+            .field("client_secret", &REDACTED)
+            .finish()
+    }
 }
 
 #[derive(Debug)]
@@ -146,7 +259,7 @@ fn parse_datafix_headers(headers: &HeaderMap) -> Option<DatafixHeaders> {
     let mut missing_headers = vec![];
     for header in required_headers {
         if !headers.contains(header) {
-            warn!("DatafixClaims guard: Missing {header} header");
+            warn!("DatafixClaims guard: missing required {header} header");
             missing_headers.push(header);
         }
     }
@@ -185,13 +298,25 @@ fn parse_datafix_headers(headers: &HeaderMap) -> Option<DatafixHeaders> {
 
 /// TokenResponse, timestamp before sending the request and the credentials to
 /// make sure the requester is the same.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct TokenResponseExtended {
     token_resp: PubKeycloakAdminToken,
     stamp: Instant,
     client_id: String,
     client_secret: String,
     tenant_id: String,
+}
+
+impl std::fmt::Debug for TokenResponseExtended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenResponseExtended")
+            .field("token_resp", &self.token_resp)
+            .field("stamp", &self.stamp)
+            .field("client_id", &self.client_id)
+            .field("client_secret", &REDACTED)
+            .field("tenant_id", &self.tenant_id)
+            .finish()
+    }
 }
 
 /// Last access token can be reused if it´s not expired, this is to avoid
@@ -213,7 +338,7 @@ impl LastDatafixAccessToken {
 
 /// Reads the access token if it has been requested successfully before and it
 /// is not expired.
-#[instrument(skip(lst_acc_tkn, client_secret))]
+#[instrument(skip_all)]
 async fn read_access_token(
     client_id: &str,
     client_secret: &str,
@@ -246,7 +371,7 @@ async fn read_access_token(
 }
 
 /// Request a new access token and writes it to the cache
-#[instrument(err, skip(lst_acc_tkn, client_secret))]
+#[instrument(err, skip_all)]
 async fn request_access_token(
     client_id: String,
     client_secret: String,
@@ -331,16 +456,65 @@ impl<'r> FromRequest<'r> for DatafixClaims {
             }
         };
 
-        match decode_jwt(&token_resp.access_token) {
+        match verified_claims(request, &token_resp.access_token).await {
             Ok(jwt_claims) => Outcome::Success(DatafixClaims {
                 jwt_claims,
                 tenant_id,
                 datafix_event_id,
             }),
-            Err(err) => {
-                warn!("DatafixClaims guard: decode_jwt error {err:?}");
+            Err(_) => {
+                warn!("DatafixClaims guard: invalid bearer token");
                 Outcome::Error((Status::Unauthorized, ()))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod redaction_tests {
+    use super::*;
+
+    const CLIENT_SECRET: &str = "ClientSecretValue9f3b";
+    const ACCESS_TOKEN: &str = "AccessTokenValue1c7e";
+
+    #[test]
+    fn datafix_credentials_debug_omits_client_secret() {
+        let credentials = DatafixCredentials {
+            client_id: "datafix-client".to_string(),
+            client_secret: CLIENT_SECRET.to_string(),
+        };
+
+        let debug = format!("{credentials:?}");
+
+        assert!(debug.contains("datafix-client"), "{debug}");
+        assert!(debug.contains(REDACTED), "{debug}");
+        assert!(!debug.contains(CLIENT_SECRET), "{debug}");
+    }
+
+    #[test]
+    fn extended_token_debug_omits_client_secret_and_access_token() {
+        let extended = TokenResponseExtended {
+            token_resp: PubKeycloakAdminToken {
+                access_token: ACCESS_TOKEN.to_string(),
+                expires_in: 60,
+                not_before_policy: None,
+                refresh_expires_in: None,
+                refresh_token: None,
+                scope: "profile".to_string(),
+                session_state: None,
+                token_type: "Bearer".to_string(),
+            },
+            stamp: Instant::now(),
+            client_id: "datafix-client".to_string(),
+            client_secret: CLIENT_SECRET.to_string(),
+            tenant_id: "tenant".to_string(),
+        };
+
+        let debug = format!("{extended:?}");
+
+        assert!(debug.contains("datafix-client"), "{debug}");
+        assert!(debug.contains("tenant"), "{debug}");
+        assert!(!debug.contains(CLIENT_SECRET), "{debug}");
+        assert!(!debug.contains(ACCESS_TOKEN), "{debug}");
     }
 }

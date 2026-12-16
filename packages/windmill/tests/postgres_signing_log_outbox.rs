@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The signing log outbox worker against the real outbox table, with an
-//! in-memory board that keeps delivery receipts as immudb does: entries are
-//! posted once each, in order, a failure stops the event until a later
-//! pass, and signing steps never wait for the board.
+//! in-memory board that holds each delivery once, as the electoral log
+//! does: entries are posted once each, in order, a failure stops the event
+//! until a later pass, and signing steps never wait for the board.
 
 #[path = "support/schema.rs"]
 mod schema;
@@ -18,10 +18,10 @@ use electoral_log::ElectoralLogMessage;
 use serde_json::json;
 use std::collections::HashMap;
 use std::time::Duration;
-use strand::serialization::StrandDeserialize;
-use strand::signature::StrandSignatureSk;
 use tokio::sync::{oneshot, Mutex};
 use uuid::Uuid;
+use voting_crypto::signing::SigningKey;
+use voting_crypto::RecordDeserialize;
 use windmill::postgres::signing::{
     list_signing_log_outbox_events, SigningLogOutboxRow, SigningLogOutboxUser,
 };
@@ -88,14 +88,16 @@ async fn step(tx: &Transaction<'_>, s: Scope, kind: SigningStatementKind, n: u32
 struct TestKeys {
     sd: SigningData,
     prepared: Vec<String>,
+    unavailable_user: Option<&'static str>,
 }
 
 impl TestKeys {
     fn new() -> Self {
-        let sk = StrandSignatureSk::generate().unwrap();
+        let sk = SigningKey::generate().unwrap();
         TestKeys {
             sd: SigningData::new(sk.clone(), "", sk),
             prepared: vec![],
+            unavailable_user: None,
         }
     }
 }
@@ -113,7 +115,10 @@ impl SigningLogKeys for TestKeys {
         Ok("board".to_string())
     }
 
-    fn signing_data(&self, _: &SigningLogOutboxRow) -> Result<&SigningData> {
+    fn signing_data(&self, row: &SigningLogOutboxRow) -> Result<&SigningData> {
+        if self.unavailable_user.is_some() && self.unavailable_user == row.user_id.as_deref() {
+            return Err(anyhow!("the actor's key could not be prepared"));
+        }
         Ok(&self.sd)
     }
 }
@@ -121,8 +126,9 @@ impl SigningLogKeys for TestKeys {
 /// What the board shows, in the order it was posted.
 type Posted = Vec<(Uuid, StatementEventType)>;
 
-/// A board in memory with immudb's receipts: a delivery whose id it holds
-/// with the same payload is not written again. A call is all or nothing.
+/// A board in memory that holds each delivery once: a delivery whose id it
+/// holds with the same payload is not written again. A call is all or
+/// nothing.
 /// It fails on request: before writing, or after (the write lands but its
 /// answer is lost).
 #[derive(Default)]
@@ -134,6 +140,10 @@ struct MemoryBoard {
     lose_answer: Option<String>,
     /// Holds the first call: says it started, then waits to be let go.
     gate: Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>,
+    /// The electoral log has entries waiting: admission is refused.
+    refuse_admission: bool,
+    /// The scopes admission was asked for.
+    admitted: Vec<String>,
 }
 
 fn of(step: Uuid, event_type: StatementEventType) -> Option<String> {
@@ -145,7 +155,7 @@ impl MemoryBoard {
         self.entries
             .iter()
             .map(|entry| {
-                let message = Message::strand_deserialize(&entry.message).unwrap();
+                let message = Message::record_deserialize(&entry.message).unwrap();
                 match message.statement.body {
                     StatementBody::Signing(entry) => {
                         (Uuid::parse_str(&entry.step_id).unwrap(), entry.event_type)
@@ -164,6 +174,23 @@ impl MemoryBoard {
 }
 
 impl SigningLogBoard for MemoryBoard {
+    // These tests exercise the outbox itself; the electoral log's order gate
+    // (always admitting here) is tested where it is implemented.
+    async fn admit(&mut self, scope: &str) -> anyhow::Result<()> {
+        self.admitted.push(scope.to_string());
+        if self.refuse_admission {
+            return Err(anyhow::Error::new(
+                windmill::services::electoral_log_deferral::ScopeWaiting {
+                    scope: scope.to_string(),
+                    waiting: 1,
+                },
+            ));
+        }
+        Ok(())
+    }
+
+    async fn end_admission(&mut self) {}
+
     async fn deliver(&mut self, _: &str, deliveries: &[SigningLogDelivery]) -> Result<Vec<bool>> {
         if let Some((started, release)) = self.gate.take() {
             let _ = started.send(());
@@ -198,8 +225,8 @@ impl SigningLogBoard for MemoryBoard {
 const USER: StatementEventType = StatementEventType::USER;
 const SYSTEM: StatementEventType = StatementEventType::SYSTEM;
 
-/// A pass inside the test's transaction: the snapshot, then the entries up
-/// to it, one step (two entries) per board transaction.
+/// A pass inside the test's transaction: the snapshot, then at most `rows`
+/// entries up to it, in one board transaction.
 async fn pass_in(
     tx: &Transaction<'_>,
     s: Scope,
@@ -208,11 +235,7 @@ async fn pass_in(
 ) -> Result<Option<OutboxPass>> {
     match outbox_snapshot(tx, s.tenant, s.event, Duration::from_secs(2)).await? {
         OutboxSnapshot::Ready(up_to_id) => {
-            let batch = OutboxBatch {
-                up_to_id,
-                rows,
-                per_transaction: 2,
-            };
+            let batch = OutboxBatch { up_to_id, rows };
             post_outbox_snapshot(
                 tx,
                 s.tenant,
@@ -290,6 +313,7 @@ async fn a_pass_posts_every_entry_once_in_order() {
             posted: 4,
             already_on_board: 0,
             failed: None,
+            gated: false,
         })
     );
     assert_eq!(
@@ -357,7 +381,6 @@ async fn a_pass_posts_up_to_its_snapshot() {
     let batch = OutboxBatch {
         up_to_id,
         rows: 200,
-        per_transaction: 16,
     };
     let keys = TestKeys::new();
     let pass = post_outbox_snapshot(&tx, s.tenant, s.event, &keys, &mut board, "b", batch)
@@ -378,9 +401,10 @@ async fn a_pass_posts_up_to_its_snapshot() {
     );
 }
 
-/// A failed board transaction stops the event: the entries after it wait,
-/// so the board keeps the order. Its first entry is marked failed, and the
-/// event waits out a backoff before the next pass goes on from there.
+/// A failed board transaction stops the event: none of its entries is
+/// posted and the entries after it wait, so the board keeps the order. Its
+/// first entry is marked failed, and the event waits out a backoff before
+/// the next pass goes on from there.
 #[tokio::test]
 async fn a_failure_stops_the_event_until_the_next_pass() {
     let pool = schema::pool().await;
@@ -394,8 +418,10 @@ async fn a_failure_stops_the_event_until_the_next_pass() {
         refuse: of(second, SYSTEM),
         ..Default::default()
     };
-    let pass = pass_in(&tx, s, &mut board, 200).await.unwrap().unwrap();
+    let pass = pass_in(&tx, s, &mut board, 2).await.unwrap().unwrap();
     assert_eq!(pass.posted, 2);
+    let pass = pass_in(&tx, s, &mut board, 200).await.unwrap().unwrap();
+    assert_eq!(pass.posted, 0);
     assert!(pass.failed.is_some());
     assert_eq!(board.posted(), vec![(first, USER), (first, SYSTEM)]);
     let rows = outbox(&tx, s).await;
@@ -459,7 +485,7 @@ async fn a_retry_after_a_lost_answer_posts_no_duplicate() {
         lose_answer: of(first, SYSTEM),
         ..Default::default()
     };
-    let pass = pass_in(&tx, s, &mut board, 200).await.unwrap().unwrap();
+    let pass = pass_in(&tx, s, &mut board, 2).await.unwrap().unwrap();
     assert_eq!(pass.posted, 0);
     assert!(pass.failed.is_some());
     assert_eq!(board.posted(), vec![(first, USER), (first, SYSTEM)]);
@@ -473,6 +499,7 @@ async fn a_retry_after_a_lost_answer_posts_no_duplicate() {
             posted: 4,
             already_on_board: 2,
             failed: None,
+            gated: false,
         }
     );
     assert_eq!(
@@ -592,7 +619,6 @@ async fn one_worker_per_event_and_every_event_per_pass() {
     let batch = OutboxBatch {
         up_to_id: i64::MAX,
         rows: 200,
-        per_transaction: 16,
     };
     let keys = TestKeys::new();
     let mut first = MemoryBoard::default();
@@ -765,4 +791,135 @@ async fn the_snapshot_waits_for_a_step_being_written() {
     writing.commit().await.unwrap();
     assert_eq!(snapshot.await.unwrap(), OutboxSnapshot::Ready(last));
     remove(&pool, &scopes).await;
+}
+
+/// While the event's electoral log has entries waiting (or a batch is
+/// processing it), a pass is refused for the log's order: nothing is signed or
+/// posted, no row is marked failed or counted as an attempt, and every row is
+/// still there for the next pass, which posts them once admitted.
+#[tokio::test]
+async fn a_pass_refused_for_the_logs_order_signs_and_fails_nothing() {
+    let pool = schema::pool().await;
+    let mut client = pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let s = scope(&tx).await;
+    step(&tx, s, SigningStatementKind::SigningRequestCreated, 1).await;
+    step(&tx, s, SigningStatementKind::SigningRequestSigned, 2).await;
+
+    let mut board = MemoryBoard {
+        refuse_admission: true,
+        ..Default::default()
+    };
+    let pass = pass_in(&tx, s, &mut board, 200).await.unwrap();
+    assert_eq!(
+        pass,
+        Some(OutboxPass {
+            gated: true,
+            ..OutboxPass::default()
+        })
+    );
+    assert_eq!(board.admitted, vec![format!("{}/{}", s.tenant, s.event)]);
+    assert_eq!(board.inserts, 0, "nothing posted");
+    let rows = outbox(&tx, s).await;
+    assert_eq!(rows.len(), 4);
+    assert!(
+        rows.iter().all(|row| !row.2 && row.3 == 0 && !row.4),
+        "unposted, no attempt counted, no error: {rows:?}"
+    );
+
+    // Admitted: the same rows are posted, in order, once.
+    board.refuse_admission = false;
+    let pass = pass_in(&tx, s, &mut board, 200).await.unwrap();
+    assert_eq!(
+        pass,
+        Some(OutboxPass {
+            posted: 4,
+            ..OutboxPass::default()
+        })
+    );
+    assert!(outbox(&tx, s).await.iter().all(|row| row.2 && row.3 == 0));
+}
+
+/// Prepare for the whole batch, append only the valid prefix, back off the
+/// exact USER row, then continue in order without duplicating its prefix.
+#[tokio::test]
+async fn an_unavailable_actor_key_only_holds_the_ordered_suffix() {
+    let _turn = COMMITTED.lock().await;
+    let pool = schema::pool().await;
+    let mut worker = pool.get().await.unwrap();
+    let tx = worker.transaction().await.unwrap();
+    let s = scope(&tx).await;
+    let first = step(&tx, s, SigningStatementKind::SigningRequestCreated, 1).await;
+    let second = step(&tx, s, SigningStatementKind::SigningRequestSigned, 2).await;
+    let third = step(&tx, s, SigningStatementKind::SigningRequestCancelled, 3).await;
+    let failed_id: i64 = tx
+        .query_one(
+            "SELECT id FROM sequent_backend.signing_log_outbox
+             WHERE tenant_id = $1 AND election_event_id = $2 AND step_id = $3
+               AND event_type = 'USER'",
+            &[&s.tenant, &s.event, &second],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    tx.commit().await.unwrap();
+
+    let mut keys = TestKeys::new();
+    keys.unavailable_user = Some("user-2");
+    let mut board = MemoryBoard::default();
+    let PassOutcome::Posted(pass) =
+        post_event_outbox(&mut worker, s.tenant, s.event, &mut keys, &mut board)
+            .await
+            .unwrap()
+    else {
+        panic!("healthy prefix was not posted");
+    };
+    assert_eq!(pass.posted, 2);
+    assert_eq!(pass.failed, Some(failed_id));
+    assert_eq!(board.posted(), vec![(first, USER), (first, SYSTEM)]);
+    let rows = committed_outbox(&pool, s).await;
+    assert_eq!(
+        rows.iter().map(|r| (r.2, r.3, r.4)).collect::<Vec<_>>(),
+        vec![
+            (true, 0, false),
+            (true, 0, false),
+            (false, 1, true),
+            (false, 0, false),
+            (false, 0, false),
+            (false, 0, false),
+        ]
+    );
+    let outcome = post_event_outbox(&mut worker, s.tenant, s.event, &mut keys, &mut board)
+        .await
+        .unwrap();
+    assert!(matches!(outcome, PassOutcome::Backoff(_)), "{outcome:?}");
+    assert_eq!(board.inserts, 2);
+
+    let tx = worker.transaction().await.unwrap();
+    end_backoff(&tx, s).await;
+    tx.commit().await.unwrap();
+    keys.unavailable_user = None;
+    let PassOutcome::Posted(pass) =
+        post_event_outbox(&mut worker, s.tenant, s.event, &mut keys, &mut board)
+            .await
+            .unwrap()
+    else {
+        panic!("retry did not recover");
+    };
+    assert_eq!(pass.posted, 4);
+    assert_eq!(pass.failed, None);
+    assert_eq!(board.inserts, 6);
+    assert_eq!(
+        board.posted(),
+        vec![
+            (first, USER),
+            (first, SYSTEM),
+            (second, USER),
+            (second, SYSTEM),
+            (third, USER),
+            (third, SYSTEM),
+        ]
+    );
+    assert!(committed_outbox(&pool, s).await.iter().all(|r| r.2 && !r.4));
+    remove(&pool, &[s]).await;
 }

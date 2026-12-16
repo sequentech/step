@@ -3,10 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The Certificates settings of signing (trusted issuers, checks, registered
-//! staff certificates) and the signing dialog's certificate dry run. Every
-//! route answers 403 without its permission and a typed JSON error (design
-//! §5, the signing API contract).
+//! staff certificates, members' server-held keys) and the signing dialog's
+//! certificate dry run. Every route answers 403 without its permission and a
+//! typed JSON error (design §5, the signing API contract).
 
+use crate::services::audit;
 use crate::services::authorization::authorize;
 use crate::services::dependencies::HarvestServices;
 use crate::services::signing_http::{
@@ -40,14 +41,32 @@ use windmill::services::signing::issuers::{
     import_staff_issuers, remove_staff_issuer, update_signing_checks,
 };
 use windmill::services::signing::log::Actor;
+use windmill::services::signing::member_keys::{
+    disable_member_key, DisableOutcome, MAX_DISABLE_REASON_CHARS,
+};
+use windmill::services::signing::operational_policy::{
+    direct_hsm_approval_build, require_legacy_request, require_legacy_signing,
+};
+
 use windmill::services::signing::staff_certificates::{
     check_certificate, register_staff_certificate, revoke_registration,
     RegistrationRefusalReason, RegistrationRefused, RevokeOutcome,
     StaffCertificateRegistrationInput, MAX_REVOKE_REASON_CHARS,
 };
 use windmill::services::signing::Allowance;
+use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
+use windmill::tasks::signing_log_outbox::kick_signing_log_outbox;
 
 type RouteResult<T> = SigningResult<Json<T>>;
+
+fn allow_approval_certificate_settings() -> SigningResult<()> {
+    if direct_hsm_approval_build() {
+        return Err(SigningError::forbidden(
+            "Certificate-based approval settings are unavailable on this installation.",
+        ));
+    }
+    Ok(())
+}
 
 fn parse_id(id: &str, what: &str) -> SigningResult<Uuid> {
     Uuid::parse_str(id)
@@ -120,6 +139,7 @@ pub async fn import_signing_issuers(
         own_tenant(&claims),
         vec![Permissions::SIGNING_ISSUERS_WRITE],
     )?;
+    allow_approval_certificate_settings()?;
     let input = input.into_inner();
     let tenant_id = tenant_of(&claims)?;
     let certificates =
@@ -128,6 +148,7 @@ pub async fn import_signing_issuers(
     let mut client = hasura(services).await?;
     let transaction =
         client.transaction().await.map_err(SigningError::internal)?;
+    audit::act_for(&transaction, &claims).await?;
     let import = import_staff_issuers(
         &transaction,
         tenant_id,
@@ -140,6 +161,7 @@ pub async fn import_signing_issuers(
     .await
     .map_err(SigningError::internal)?;
     transaction.commit().await.map_err(SigningError::internal)?;
+    kick_audit_log_outbox();
     Ok(Json(ImportSigningIssuersOutput {
         imported: import.imported.len(),
         skipped: import.skipped.len(),
@@ -170,11 +192,13 @@ pub async fn remove_signing_issuer(
         own_tenant(&claims),
         vec![Permissions::SIGNING_ISSUERS_WRITE],
     )?;
+    allow_approval_certificate_settings()?;
     let tenant_id = tenant_of(&claims)?;
     let id = parse_id(id, "issuer id")?;
     let mut client = hasura(services).await?;
     let transaction =
         client.transaction().await.map_err(SigningError::internal)?;
+    audit::act_for(&transaction, &claims).await?;
     let removed = remove_staff_issuer(
         &transaction,
         tenant_id,
@@ -186,6 +210,7 @@ pub async fn remove_signing_issuer(
     .map_err(SigningError::internal)?
     .ok_or_else(|| SigningError::not_found("No such trusted issuer"))?;
     transaction.commit().await.map_err(SigningError::internal)?;
+    kick_audit_log_outbox();
     Ok(Json(RemoveSigningIssuerOutput {
         issuer_id: removed.id,
     }))
@@ -221,6 +246,7 @@ pub async fn put_signing_checks(
         own_tenant(&claims),
         vec![Permissions::SIGNING_CHECKS_WRITE],
     )?;
+    allow_approval_certificate_settings()?;
     let input = input.into_inner();
     let tenant_id = tenant_of(&claims)?;
     let checks = SigningChecks {
@@ -236,6 +262,7 @@ pub async fn put_signing_checks(
     let mut client = hasura(services).await?;
     let transaction =
         client.transaction().await.map_err(SigningError::internal)?;
+    audit::act_for(&transaction, &claims).await?;
     let row = update_signing_checks(
         &transaction,
         tenant_id,
@@ -253,6 +280,7 @@ pub async fn put_signing_checks(
         )
     })?;
     transaction.commit().await.map_err(SigningError::internal)?;
+    kick_audit_log_outbox();
     Ok(Json(PutSigningChecksOutput {
         revision: row.checks.revision,
     }))
@@ -326,6 +354,12 @@ pub async fn register_staff_certificate_route(
     )?;
     let input = input.into_inner();
     let tenant_id = tenant_of(&claims)?;
+    let mut client = hasura(services).await?;
+    let transaction =
+        client.transaction().await.map_err(SigningError::internal)?;
+    require_legacy_signing(&transaction, tenant_id)
+        .await
+        .map_err(|error| SigningError::forbidden(error.to_string()))?;
     let directory = directory(services).await;
     let holder = directory
         .people(tenant_id, std::slice::from_ref(&input.user_id))
@@ -335,9 +369,7 @@ pub async fn register_staff_certificate_route(
         .ok_or_else(|| SigningError::not_found("No such user"))?;
     let officer_name =
         caller_display_name(&claims, tenant_id, &directory).await?;
-    let mut client = hasura(services).await?;
-    let transaction =
-        client.transaction().await.map_err(SigningError::internal)?;
+    audit::act_for(&transaction, &claims).await?;
     let outcome = register_staff_certificate(
         &transaction,
         &StaffCertificateRegistrationInput {
@@ -360,6 +392,7 @@ pub async fn register_staff_certificate_route(
     .map_err(SigningError::internal)?;
     let row = outcome.map_err(registration_error)?;
     transaction.commit().await.map_err(SigningError::internal)?;
+    kick_audit_log_outbox();
     Ok(Json(StaffCertificateIdOutput {
         certificate_id: row.id,
     }))
@@ -399,6 +432,7 @@ pub async fn revoke_staff_certificate_route(
     let mut client = hasura(services).await?;
     let transaction =
         client.transaction().await.map_err(SigningError::internal)?;
+    audit::act_for(&transaction, &claims).await?;
     let outcome = revoke_registration(
         &transaction,
         tenant_id,
@@ -415,6 +449,7 @@ pub async fn revoke_staff_certificate_route(
             certificate: row, ..
         } => {
             transaction.commit().await.map_err(SigningError::internal)?;
+            kick_audit_log_outbox();
             Ok(Json(StaffCertificateIdOutput {
                 certificate_id: row.id,
             }))
@@ -425,6 +460,96 @@ pub async fn revoke_staff_certificate_route(
         RevokeOutcome::AlreadyRevoked(_) => {
             Err(SigningError::conflict("The certificate is already revoked"))
         }
+    }
+}
+
+// Members' server-held keys
+
+#[derive(Deserialize, Debug)]
+pub struct DisableMemberKeyInput {
+    user_id: String,
+    reason: String,
+}
+
+#[derive(Serialize, Deserialize, Debug)]
+pub struct DisableMemberKeyOutput {
+    member_key_id: Uuid,
+    /// The waiting requests that counted the key's signatures, cancelled.
+    cancelled_request_ids: Vec<Uuid>,
+}
+
+/// Disables a member's server-held key, as revoking a certificate does:
+/// it signs nothing more, and the waiting requests it signed are cancelled.
+#[instrument(skip(claims, input, services))]
+#[post("/signing-member-keys/disable", format = "json", data = "<input>")]
+pub async fn disable_member_key_route(
+    claims: JwtClaims,
+    input: Json<DisableMemberKeyInput>,
+    services: &State<HarvestServices>,
+) -> RouteResult<DisableMemberKeyOutput> {
+    authorize_403(
+        &claims,
+        own_tenant(&claims),
+        vec![Permissions::SIGNING_CERTIFICATES_REVOKE],
+    )?;
+    let input = input.into_inner();
+    let tenant_id = tenant_of(&claims)?;
+    let reason = input.reason.trim();
+    if reason.is_empty() || reason.chars().count() > MAX_DISABLE_REASON_CHARS {
+        return Err(SigningError::invalid(format!(
+            "Disabling a key needs a reason of at most {MAX_DISABLE_REASON_CHARS} characters"
+        )));
+    }
+    let directory = directory(services).await;
+    // A removed account's key is still disabled, by its id.
+    let username = directory
+        .people(tenant_id, std::slice::from_ref(&input.user_id))
+        .await
+        .map_err(SigningError::internal)?
+        .remove(&input.user_id)
+        .map(|person| person.username)
+        .unwrap_or_else(|| input.user_id.clone());
+    let officer_name =
+        caller_display_name(&claims, tenant_id, &directory).await?;
+    let mut client = hasura(services).await?;
+    let mut transaction =
+        client.transaction().await.map_err(SigningError::internal)?;
+    audit::act_for(&transaction, &claims).await?;
+    let outcome = disable_member_key(
+        &mut transaction,
+        tenant_id,
+        &Actor {
+            user_id: input.user_id,
+            username,
+        },
+        reason,
+        &actor(&claims),
+        Some(&officer_name),
+    )
+    .await
+    .map_err(SigningError::internal)?;
+    match outcome {
+        DisableOutcome::Disabled {
+            key,
+            cancelled_requests,
+        } => {
+            transaction.commit().await.map_err(SigningError::internal)?;
+            kick_audit_log_outbox();
+            kick_signing_log_outbox();
+            Ok(Json(DisableMemberKeyOutput {
+                member_key_id: key.id,
+                cancelled_request_ids: cancelled_requests
+                    .iter()
+                    .map(|request| request.id)
+                    .collect(),
+            }))
+        }
+        DisableOutcome::NotFound => {
+            Err(SigningError::not_found("The member has no server-held key"))
+        }
+        DisableOutcome::AlreadyDisabled(_) => Err(SigningError::conflict(
+            "The member's server-held key is already disabled",
+        )),
     }
 }
 
@@ -533,29 +658,44 @@ pub async fn check_signing_certificate(
         return Err(SigningError::not_found("No such signing request"));
     }
     let tenant_id = tenant_of(&claims)?;
+
     let id = parse_id(id, "request id")?;
     let mut client = hasura(services).await?;
     let request = {
         let transaction =
             client.transaction().await.map_err(SigningError::internal)?;
-        get_signing_request_in_tenant(&transaction, tenant_id, id)
+        // Retain the pre-existing uniform refusal for already-HSM tenants.
+        require_legacy_signing(&transaction, tenant_id)
             .await
-            .map_err(SigningError::internal)?
-            .ok_or_else(|| SigningError::not_found("No such signing request"))?
+            .map_err(|error| SigningError::forbidden(error.to_string()))?;
+        let request =
+            get_signing_request_in_tenant(&transaction, tenant_id, id)
+                .await
+                .map_err(SigningError::internal)?
+                .ok_or_else(|| {
+                    SigningError::not_found("No such signing request")
+                })?;
+        authorize_403(
+            &claims,
+            own_tenant(&claims),
+            vec![request.action.sign_permission()],
+        )?;
+        if !sees_post(
+            &decode_permission_labels(&claims),
+            request.permission_label.as_deref(),
+        ) {
+            return Err(SigningError::forbidden(
+                "The request is outside your Posts",
+            ));
+        }
+        // Refuse the legacy dry run before parsing certificates or fetching a CRL.
+        // This preflight does not authorize approval; the signing transaction
+        // separately holds the current request-specific policy through commit.
+        require_legacy_request(&transaction, &request)
+            .await
+            .map_err(|error| SigningError::forbidden(error.to_string()))?;
+        request
     };
-    authorize_403(
-        &claims,
-        own_tenant(&claims),
-        vec![request.action.sign_permission()],
-    )?;
-    if !sees_post(
-        &decode_permission_labels(&claims),
-        request.permission_label.as_deref(),
-    ) {
-        return Err(SigningError::forbidden(
-            "The request is outside your Posts",
-        ));
-    }
     let now = Utc::now();
     if request.status != SigningRequestStatus::Waiting {
         return Err(SigningError::request_closed(request.status));

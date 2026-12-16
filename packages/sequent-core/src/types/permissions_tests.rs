@@ -6,6 +6,7 @@ use super::*;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::str::FromStr;
+use strum::IntoEnumIterator;
 
 /// The realms administrators log in to: the template every new tenant
 /// realm is made from, and the one the janitor writes for a deployment.
@@ -84,6 +85,34 @@ fn every_realm_grants_monitoring_to_its_administrators_only() {
     }
 }
 
+/// Administrators record helpdesk issues; no other group does.
+#[test]
+fn every_realm_grants_the_helpdesk_issue_log_to_its_administrators_only() {
+    let write = Permissions::MONITORING_HELPDESK_WRITE.to_string();
+    assert_eq!(write, "monitoring-helpdesk-write");
+    assert_eq!(
+        Permissions::from_str(&write),
+        Ok(Permissions::MONITORING_HELPDESK_WRITE)
+    );
+    for (name, text) in REALMS {
+        let realm: Value = serde_json::from_str(text)
+            .unwrap_or_else(|why| panic!("{name}: {why}"));
+        assert!(
+            realm["roles"]["realm"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|role| role["name"] == write.as_str()),
+            "{name}: no {write} role"
+        );
+        assert_eq!(
+            groups_granting(&realm, &write),
+            BTreeSet::from(["admin".to_string()]),
+            "{name}: {write}"
+        );
+    }
+}
+
 /// Only administrators save new versions of the enrollment approval matrix.
 #[test]
 fn every_realm_grants_the_approval_matrix_to_its_administrators_only() {
@@ -114,7 +143,7 @@ fn every_realm_grants_the_approval_matrix_to_its_administrators_only() {
 
 /// The permissions of Election Event > Signatures and of signing each
 /// protected action, with their realm role names.
-const SIGNING_PERMISSIONS: [(&str, Permissions); 21] = [
+const SIGNING_PERMISSIONS: [(&str, Permissions); 24] = [
     (
         "election-event-signatures-tab",
         Permissions::ELECTION_EVENT_SIGNATURES_TAB,
@@ -155,11 +184,20 @@ const SIGNING_PERMISSIONS: [(&str, Permissions); 21] = [
         Permissions::SIGN_GENERATE_ELECTION_RETURNS,
     ),
     ("sign-generate-reports", Permissions::SIGN_GENERATE_REPORTS),
+    ("sign-generate-vvpat", Permissions::SIGN_GENERATE_VVPAT),
     ("sign-transmit-results", Permissions::SIGN_TRANSMIT_RESULTS),
     ("sign-approve-voter", Permissions::SIGN_APPROVE_VOTER),
     (
+        "sign-authorize-manual-verification",
+        Permissions::SIGN_AUTHORIZE_MANUAL_VERIFICATION,
+    ),
+    (
         "sign-approve-configuration",
         Permissions::SIGN_APPROVE_CONFIGURATION,
+    ),
+    (
+        "sign-change-signing-rules",
+        Permissions::SIGN_CHANGE_SIGNING_RULES,
     ),
     ("sign-key-ceremony", Permissions::SIGN_KEY_CEREMONY),
     ("sign-tally-key", Permissions::SIGN_TALLY_KEY),
@@ -213,8 +251,12 @@ fn signing_presets(
         "sign-close-voting",
         "sign-generate-election-returns",
         "sign-generate-reports",
+        // VVPAT: one inspector signs (meta#15669).
+        "sign-generate-vvpat",
         "sign-transmit-results",
         "sign-approve-voter",
+        // A configuration version is co-signed by an election's own members.
+        "sign-approve-configuration",
     ];
     [
         ("tenant realm template", vec![("admin", ALL_SIGNING)]),
@@ -543,4 +585,318 @@ fn realm_templates_declare_the_optional_signer_title() {
             assert!(named(kept).is_some(), "{name}: lost {kept}");
         }
     }
+}
+
+/// Registering a trustee runner for sealed keys, and the step-up sign-in
+/// level that opens them, have their realm names.
+#[test]
+fn trustee_keys_permissions_have_their_realm_names() {
+    for (name, permission) in [
+        ("trustee-keys-register", Permissions::TRUSTEE_KEYS_REGISTER),
+        ("gold-mfa", Permissions::GOLD_MFA),
+    ] {
+        assert_eq!(Permissions::from_str(name), Ok(permission.clone()));
+        assert_eq!(permission.to_string(), name);
+    }
+}
+
+#[test]
+fn messaging_permissions_have_stable_names() {
+    for (name, permission) in [
+        (
+            "messaging-account-read",
+            Permissions::MESSAGING_ACCOUNT_READ,
+        ),
+        (
+            "messaging-account-write",
+            Permissions::MESSAGING_ACCOUNT_WRITE,
+        ),
+        (
+            "messaging-config-write",
+            Permissions::MESSAGING_CONFIG_WRITE,
+        ),
+        ("messaging-config-read", Permissions::MESSAGING_CONFIG_READ),
+    ] {
+        assert_eq!(Permissions::from_str(name), Ok(permission.clone()));
+        assert_eq!(permission.to_string(), name);
+    }
+}
+
+/// Administrators manage sending accounts and event messaging; a light
+/// administrator may only see the accounts and the event's messaging.
+#[test]
+fn every_realm_grants_messaging_to_its_administrators_only() {
+    let names = |groups: &[&str]| -> BTreeSet<String> {
+        groups.iter().map(|group| group.to_string()).collect()
+    };
+    for (name, text) in REALMS {
+        let realm: Value = serde_json::from_str(text)
+            .unwrap_or_else(|why| panic!("{name}: {why}"));
+        let roles: Vec<&str> = realm["roles"]["realm"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|role| role["name"].as_str())
+            .collect();
+        for (permission, groups) in [
+            (
+                Permissions::MESSAGING_ACCOUNT_READ,
+                names(&["admin", "admin-light"]),
+            ),
+            (Permissions::MESSAGING_ACCOUNT_WRITE, names(&["admin"])),
+            (Permissions::MESSAGING_CONFIG_WRITE, names(&["admin"])),
+            (
+                Permissions::MESSAGING_CONFIG_READ,
+                names(&["admin", "admin-light"]),
+            ),
+        ] {
+            let permission = permission.to_string();
+            assert!(
+                roles.contains(&permission.as_str()),
+                "{name}: no {permission} role"
+            );
+            assert_eq!(
+                groups_granting(&realm, &permission),
+                groups,
+                "{name}: {permission}"
+            );
+        }
+    }
+}
+
+const RESERVED_NAMES: [&str; 5] = [
+    "admin",
+    "service-account",
+    "datafix-account",
+    "super-admin-user",
+    "cli-account-admin",
+];
+
+/// Every realm role the realm defines or grants to one of its groups.
+fn realm_role_names(realm: &Value) -> Vec<&str> {
+    let mut names: Vec<&str> = realm["roles"]["realm"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|role| role["name"].as_str())
+        .collect();
+    let mut groups: Vec<&Value> =
+        realm["groups"].as_array().into_iter().flatten().collect();
+    while let Some(group) = groups.pop() {
+        names.extend(
+            group["realmRoles"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str),
+        );
+        groups.extend(group["subGroups"].as_array().into_iter().flatten());
+    }
+    names
+}
+
+#[test]
+fn reserved_roles_are_the_platform_managed_names() {
+    let names: Vec<String> = ReservedHasuraRole::iter()
+        .map(|role| role.to_string())
+        .collect();
+
+    assert_eq!(names, RESERVED_NAMES);
+}
+
+#[test]
+fn reserved_names_are_rejected_in_any_case_with_surrounding_whitespace() {
+    for name in RESERVED_NAMES {
+        for spelling in
+            [name.to_string(), name.to_uppercase(), format!(" {name}\n")]
+        {
+            assert!(
+                matches!(
+                    RealmRolePolicy::classify(&spelling),
+                    RealmRolePolicy::Reserved(_)
+                ),
+                "{spelling:?}"
+            );
+            let error =
+                RealmRolePolicy::require_ordinary(&spelling).unwrap_err();
+            assert!(error.to_string().contains(name), "{error}");
+        }
+    }
+}
+
+#[test]
+fn platform_account_permissions_are_reserved() {
+    for permission in
+        [Permissions::SERVICE_ACCOUNT, Permissions::DATAFIX_ACCOUNT]
+    {
+        assert!(
+            RealmRolePolicy::require_ordinary(&permission.to_string()).is_err()
+        );
+    }
+}
+
+#[test]
+fn other_names_are_ordinary() {
+    for name in [
+        "admin-user",
+        "admin-light",
+        "service-account-reader",
+        "super-admin",
+        "cli-account",
+        "election-event-read",
+        "user",
+        "",
+        "  ",
+    ] {
+        assert_eq!(
+            RealmRolePolicy::classify(name),
+            RealmRolePolicy::Ordinary,
+            "{name:?}"
+        );
+        assert!(RealmRolePolicy::require_ordinary(name).is_ok());
+    }
+    assert!(RealmRolePolicy::require_ordinary(
+        &Permissions::ADMIN_USER.to_string()
+    )
+    .is_ok());
+}
+
+#[test]
+fn every_realm_template_only_holds_ordinary_roles() {
+    for (name, text) in REALMS {
+        let realm: Value = serde_json::from_str(text)
+            .unwrap_or_else(|why| panic!("{name}: {why}"));
+        let names = realm_role_names(&realm);
+
+        assert!(names.len() > 100, "{name}");
+        for role in names {
+            assert_eq!(
+                RealmRolePolicy::classify(role),
+                RealmRolePolicy::Ordinary,
+                "{name}: {role}"
+            );
+        }
+    }
+}
+
+/// The tenant's log has its own permissions, apart from an election event's
+/// logs: only administrators read and export it. Every realm sends its
+/// events, admin events included, to the listener that feeds that log;
+/// without it, sign-ins to the Admin Portal are not recorded.
+#[test]
+fn every_realm_grants_the_tenant_log_to_its_administrators_and_feeds_it() {
+    assert_ne!(
+        Permissions::TENANT_LOGS_READ.to_string(),
+        Permissions::LOGS_READ.to_string()
+    );
+    for (permission, role) in [
+        (Permissions::TENANT_LOGS_READ, "tenant-logs-read"),
+        (Permissions::TENANT_LOGS_EXPORT, "tenant-logs-export"),
+    ] {
+        assert_eq!(permission.to_string(), role);
+        assert_eq!(Permissions::from_str(role), Ok(permission));
+        for (name, text) in REALMS {
+            let realm: Value = serde_json::from_str(text)
+                .unwrap_or_else(|why| panic!("{name}: {why}"));
+            let defined = realm["roles"]["realm"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|defined| defined["name"] == role)
+                .count();
+            assert_eq!(defined, 1, "{name}: {role} role");
+            assert_eq!(
+                groups_granting(&realm, role),
+                BTreeSet::from(["admin".to_string()]),
+                "{name}: {role}"
+            );
+        }
+    }
+    for (name, text) in REALMS {
+        let realm: Value = serde_json::from_str(text)
+            .unwrap_or_else(|why| panic!("{name}: {why}"));
+        let listeners: Vec<&str> = realm["eventsListeners"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        assert!(
+            listeners.contains(&"custom-event-listener"),
+            "{name}: {listeners:?}"
+        );
+        assert_eq!(realm["adminEventsEnabled"], true, "{name}");
+        assert_eq!(realm["adminEventsDetailsEnabled"], false, "{name}");
+    }
+}
+
+const PROJECTS_PERMISSIONS: [(&str, Permissions); 3] = [
+    ("projects-read", Permissions::PROJECTS_READ),
+    ("projects-write", Permissions::PROJECTS_WRITE),
+    ("projects-manage", Permissions::PROJECTS_MANAGE),
+];
+
+#[test]
+fn projects_permissions_have_their_plugin_names() {
+    for (name, permission) in PROJECTS_PERMISSIONS {
+        assert_eq!(Permissions::from_str(name), Ok(permission.clone()));
+        assert_eq!(permission.to_string(), name);
+    }
+}
+
+/// New tenants' administrators get Projects; other tenants receive the roles
+/// when they turn the plugin on, so other realm templates need not define them.
+#[test]
+fn the_tenant_template_grants_projects_to_its_administrators_only() {
+    let (name, text) = REALMS[0];
+    let realm: Value = serde_json::from_str(text)
+        .unwrap_or_else(|why| panic!("{name}: {why}"));
+    for (permission, _) in PROJECTS_PERMISSIONS {
+        assert!(
+            realm["roles"]["realm"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|role| role["name"] == permission),
+            "{name}: no {permission} role"
+        );
+        assert_eq!(
+            groups_granting(&realm, permission),
+            BTreeSet::from(["admin".to_string()]),
+            "{name}: {permission}"
+        );
+    }
+}
+
+/// Both realms define `publish-election-write`. The COMELEC template's groups
+/// publish one election's own publication at a time; only `admin` also holds
+/// `publish-write`, which publishes the whole election event too
+/// (sequentech/meta#15827).
+#[test]
+fn comelec_groups_publish_one_election_at_a_time() {
+    let whole = Permissions::PUBLISH_WRITE.to_string();
+    let one = Permissions::PUBLISH_ELECTION_WRITE.to_string();
+    assert_eq!(one, "publish-election-write");
+    for (name, text) in REALMS {
+        let realm: Value = serde_json::from_str(text)
+            .unwrap_or_else(|why| panic!("{name}: {why}"));
+        let defined = realm["roles"]["realm"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|role| role["name"] == one.as_str());
+        assert!(defined, "{name} does not define {one}");
+    }
+    let comelec: Value = serde_json::from_str(REALMS[1].1).unwrap();
+    assert_eq!(
+        groups_granting(&comelec, &whole),
+        BTreeSet::from(["admin".to_string()])
+    );
+    assert_eq!(
+        groups_granting(&comelec, &one),
+        ["admin", "admin-light", "admin-lockdown", "sbei"]
+            .into_iter()
+            .map(str::to_string)
+            .collect()
+    );
 }

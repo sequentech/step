@@ -80,10 +80,12 @@ export const Populated: Story = {
     parameters: {widgets: ["SequentSidebar"]},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(canvas.getByRole("heading", {name: "Election events"})).toBeVisible()
+        // The layout shows once the tenant's look applies (TenantStyleGate).
+        await expect(await canvas.findByRole("heading", {name: "Election events"})).toBeVisible()
         await expect(await canvas.findByText("example-council")).toBeVisible()
         await expect(await canvas.findByRole("link", {name: "Council"})).toBeVisible()
-        expect(canvas.getByRole("img", {name: "Logo Image"})).toBeVisible()
+        // The logo fades in once loaded.
+        await waitFor(() => expect(canvas.getByRole("img", {name: "Logo Image"})).toBeVisible())
         // The app bar, the tenant selector and the tenant's look and feel each read the tenant.
         expect(tenantReads()).not.toEqual([])
         expect(tenantReads()).toContainEqual({
@@ -118,10 +120,7 @@ export const CreateAnEvent: Story = {
 export const ImportAnEvent: Story = {
     parameters: {
         widgets: ["SequentSidebar"],
-        expectedFailure: {
-            reason: "The import drawer is a modal dialog without an accessible name.",
-            a11y: ["aria-dialog-name"],
-        },
+        expectedFailure: null,
     },
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
@@ -129,10 +128,12 @@ export const ImportAnEvent: Story = {
         await userEvent.click(canvas.getByRole("button", {name: "Create an Election Event"}))
         const menu = await within(document.body).findByRole("menu")
         await userEvent.click(within(menu).getByRole("menuitem", {name: "Import Election Event"}))
-        const hint = await within(document.body).findByText(
-            "Import Election Events using a JSON file."
-        )
-        await waitFor(() => expect(hint).toBeVisible())
+        const drawer = await within(document.body).findByRole("dialog", {
+            name: "Import Election Event",
+        })
+        await waitFor(() => expect(drawer).toBeVisible())
+        expect(within(drawer).getAllByTestId("drop-input-file")).toHaveLength(1)
+        expect(within(drawer).getByTestId("drop-input-file")).not.toHaveAttribute("multiple")
         expect(services.graphql.calls.map(({name}) => name)).not.toContain("ImportElectionEvent")
     },
 }
@@ -148,7 +149,8 @@ export const CollapsedSidebar: Story = {
     },
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(canvas.getByRole("heading", {name: "Election events"})).toBeVisible()
+        // The layout shows once the tenant's look applies (TenantStyleGate).
+        await expect(await canvas.findByRole("heading", {name: "Election events"})).toBeVisible()
         await waitFor(() => expect(tenantReads()).not.toEqual([]))
         expect(canvas.queryByText("example-council")).toBeNull()
         expect(canvas.queryByRole("link", {name: "Council"})).toBeNull()

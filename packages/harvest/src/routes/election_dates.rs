@@ -2,7 +2,10 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::services::authorization::authorize;
+use crate::services::audit;
+use crate::services::authorization::{
+    authorize, authorize_election_permission_labels,
+};
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use anyhow::{anyhow, Result};
 use chrono::Utc;
@@ -17,12 +20,14 @@ use sequent_core::types::scheduled_event::{
 };
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
+use windmill::postgres::scheduled_event::is_lockdown_processor;
 use windmill::services::database::get_hasura_pool;
 use windmill::services::election_dates::{
     self, InvalidSchedule, ScheduleInput, ScheduleWarning,
 };
 use windmill::services::schedule_recompute;
 use windmill::services::signing::log::Actor;
+use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
 
 #[derive(Deserialize, Debug)]
 pub struct ManageElectionDatesBody {
@@ -100,6 +105,50 @@ pub async fn manage_election_dates(
                 ErrorCode::InternalServerError,
             )
         })?;
+    audit::act_for(&hasura_transaction, &claims)
+        .await
+        .map_err(audit::json_error)?;
+
+    // START and END change the entire event. Hold its Post membership and
+    // labels through authorization and save.
+    if is_lockdown_processor(&input.event_processor) {
+        if input.election_id.is_some() {
+            return Err(ErrorResponse::new(
+                Status::BadRequest,
+                "A lockdown schedule must apply to the whole election event.",
+                ErrorCode::InvalidEventProcessor,
+            ));
+        }
+        windmill::postgres::scheduled_event::lock_elections(
+            &hasura_transaction,
+            &claims.hasura_claims.tenant_id,
+            &input.election_event_id,
+            None,
+        )
+        .await
+        .map_err(|err| {
+            ErrorResponse::new(
+                Status::InternalServerError,
+                &err.to_string(),
+                ErrorCode::InternalServerError,
+            )
+        })?;
+    }
+    authorize_election_permission_labels(
+        &hasura_transaction,
+        &claims,
+        &input.election_event_id,
+        input.election_id.as_ref().map(std::slice::from_ref),
+    )
+    .await
+    .map_err(|(status, message)| {
+        let code = if status == Status::Forbidden {
+            ErrorCode::Unauthorized
+        } else {
+            ErrorCode::InternalServerError
+        };
+        ErrorResponse::new(status, &message, code)
+    })?;
 
     let actor = actor(&claims);
     let schedule = ScheduleInput {
@@ -154,6 +203,7 @@ pub async fn manage_election_dates(
             ErrorCode::InternalServerError,
         )
     })?;
+    kick_audit_log_outbox();
 
     if refresh_enrollment {
         windmill::services::enrollment_windows::complete_synchronization(
@@ -216,6 +266,9 @@ pub async fn apply_schedule_recompute(
         .transaction()
         .await
         .map_err(|e| internal(&e))?;
+    audit::act_for(&hasura_transaction, &claims)
+        .await
+        .map_err(audit::json_error)?;
     let now = Utc::now();
     let refresh_enrollment = schedule_recompute::enrollment_changes_pending(
         &hasura_transaction,
@@ -233,7 +286,14 @@ pub async fn apply_schedule_recompute(
         now,
     )
     .await
-    .map_err(|e| internal(&e))?;
+    .map_err(|err| match err.downcast_ref::<InvalidSchedule>() {
+        Some(refusal) => ErrorResponse::new(
+            Status::BadRequest,
+            &refusal.to_string(),
+            ErrorCode::InvalidSchedule,
+        ),
+        None => internal(&err),
+    })?;
     if refresh_enrollment && updated > 0 {
         windmill::services::enrollment_windows::begin_synchronization(
             &hasura_transaction,
@@ -247,6 +307,7 @@ pub async fn apply_schedule_recompute(
         .commit()
         .await
         .map_err(|e| internal(&e))?;
+    kick_audit_log_outbox();
     if refresh_enrollment && updated > 0 {
         windmill::services::enrollment_windows::complete_synchronization(
             &claims.hasura_claims.tenant_id,

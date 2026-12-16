@@ -8,6 +8,8 @@
 
 #[path = "support/http.rs"]
 mod http;
+#[path = "support/signing.rs"]
+mod signing;
 
 use http::{Exchange, HttpServer};
 use keycloak::types::{GroupRepresentation, RealmRepresentation};
@@ -253,6 +255,128 @@ async fn realm_upsert_configures_client_redirects_and_replaces_copied_tenant_ids
                 find("results-portal")["protocolMappers"][0]["id"].is_null()
             );
         }
+    }
+}
+
+const DEVELOPMENT_TENANT_REALM: &str = include_str!(
+    "../../../.devcontainer/keycloak/import/tenant-90505c8a-23a9-4cdf-a26b-4e19f6a097d5.json"
+);
+const DEVELOPMENT_EVENT_REALM: &str = include_str!(
+    "../../../.devcontainer/keycloak/import/tenant-90505c8a-23a9-4cdf-a26b-4e19f6a097d5-event-33f18502-a67c-4853-8333-a58630663559.json"
+);
+/// Where the development container serves its portals and Keycloak, which
+/// no browser of a site reaches.
+const DEVELOPMENT_ADDRESSES: [&str; 9] = [
+    "127.0.0.1",
+    "localhost",
+    ":3000",
+    ":3001",
+    ":3002",
+    ":3003",
+    ":3004",
+    ":8090",
+    ":8443",
+];
+
+/// Every URL a client of a realm sent to Keycloak holds, as
+/// "client setting URL".
+fn client_urls(realm: &Value) -> Vec<String> {
+    let mut urls = vec![];
+    for client in realm["clients"].as_array().unwrap() {
+        let id = client["clientId"].as_str().unwrap_or_default();
+        for setting in ["rootUrl", "baseUrl", "adminUrl"] {
+            if let Some(url) = client[setting].as_str() {
+                urls.push(format!("{id} {setting} {url}"));
+            }
+        }
+        for setting in ["redirectUris", "webOrigins"] {
+            for url in client[setting].as_array().into_iter().flatten() {
+                urls.push(format!("{id} {setting} {}", url.as_str().unwrap()));
+            }
+        }
+        for (name, value) in
+            client["attributes"].as_object().into_iter().flatten()
+        {
+            urls.push(format!("{id} {name} {}", value.as_str().unwrap()));
+        }
+    }
+    urls
+}
+
+#[rocket::async_test]
+async fn realms_imported_from_the_development_container_point_at_the_site() {
+    for (source, realm, event, portal) in [
+        (
+            DEVELOPMENT_EVENT_REALM,
+            "tenant-north-event-mayor",
+            Some("mayor"),
+            "https://voting.example.invalid",
+        ),
+        (
+            DEVELOPMENT_TENANT_REALM,
+            "tenant-north",
+            None,
+            "https://admin.example.invalid",
+        ),
+    ] {
+        let peer = HttpServer::start(vec![
+            Exchange::json(
+                "GET",
+                &format!("/admin/realms/{realm}"),
+                404,
+                json!({}),
+            ),
+            Exchange::json("POST", "/admin/realms", 204, Value::Null),
+        ]);
+        let _environment = Environment::set(&[
+            ("VOTING_PORTAL_URL", Some("https://voting.example.invalid")),
+            ("KIOSK_VOTING_PORTAL_URL", None),
+            (
+                "BALLOT_VERIFIER_URL",
+                Some("https://verifier.example.invalid/"),
+            ),
+            (
+                "RESULTS_PORTAL_URL",
+                Some("https://results.example.invalid"),
+            ),
+            ("ADMIN_PORTAL_URL", Some("https://admin.example.invalid")),
+            (
+                "KEYCLOAK_PUBLIC_URL",
+                Some("https://voting.example.invalid"),
+            ),
+        ]);
+        peer.client()
+            .upsert_realm(
+                realm,
+                source,
+                "north",
+                true,
+                None,
+                event.map(str::to_string),
+            )
+            .await
+            .unwrap();
+        let body = peer.finish()[1].json();
+        let urls = client_urls(&body);
+        assert!(urls.iter().any(|url| url.contains(portal)), "{realm}");
+        let left: Vec<_> = urls
+            .iter()
+            .filter(|url| {
+                DEVELOPMENT_ADDRESSES
+                    .iter()
+                    .any(|address| url.contains(address))
+            })
+            .collect();
+        assert!(left.is_empty(), "{realm} keeps {left:#?}");
+        // "Back to application" on the account pages opens the client's
+        // base URL.
+        let console = body["clients"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|client| client["clientId"] == "account-console")
+            .unwrap();
+        assert_eq!(console["baseUrl"], format!("{portal}/"), "{realm}");
     }
 }
 
@@ -807,8 +931,6 @@ async fn group_updates_report_rejection_and_require_an_identifier() {
         Exchange::json("PUT", group_path, 403, json!({"error": "forbidden"})),
         Exchange::json("POST", token_endpoint, 200, http::token_json()),
         Exchange::json("PUT", group_path, 204, Value::Null),
-        // The current implementation authenticates before validating the id.
-        Exchange::json("POST", token_endpoint, 200, http::token_json()),
     ]);
     let _environment = admin_environment(&peer.url);
     let mut group: GroupRepresentation =
@@ -824,8 +946,22 @@ async fn group_updates_report_rejection_and_require_an_identifier() {
     group.id = None;
     assert!(peer.client().update_group("north", &group).await.is_err());
     let requests = peer.finish();
-    assert_eq!(requests.len(), 5);
+    assert_eq!(requests.len(), 4);
     assert_eq!(requests[1].json(), requests[3].json());
+}
+
+#[rocket::async_test]
+async fn group_updates_reject_identifiers_that_leave_their_path_segment() {
+    let peer = HttpServer::start(vec![]);
+    let bad = "../../other-realm";
+    let group: GroupRepresentation =
+        serde_json::from_value(json!({"id": "group-1", "name": "Clerks"}))
+            .unwrap();
+    let outside: GroupRepresentation =
+        serde_json::from_value(json!({"id": bad, "name": "Clerks"})).unwrap();
+    assert!(peer.client().update_group(bad, &group).await.is_err());
+    assert!(peer.client().update_group("north", &outside).await.is_err());
+    assert!(peer.finish().is_empty());
 }
 
 #[rocket::async_test]
@@ -1035,7 +1171,7 @@ async fn a_token_shaped_error_response_is_still_an_authentication_failure() {
 }
 
 /// Return the identities that the guard would pass to an application handler.
-/// The local issuer supplies a synthetic JWT; this does not test JWT signatures.
+/// The local issuer supplies a JWT signed with the public test key.
 #[rocket::get("/datafix")]
 fn guarded_datafix(
     claims: sequent_core::services::connection::DatafixClaims,
@@ -1046,15 +1182,31 @@ fn guarded_datafix(
     )
 }
 
-fn datafix_token(subject: &str, expires_in: u64) -> Value {
-    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-    let claims = json!({"exp": 2000000000, "iat": 0, "jti": "test", "iss": "local-test-issuer",
+#[rocket::get("/claims")]
+fn guarded_claims(claims: sequent_core::services::jwt::JwtClaims) -> String {
+    claims.sub
+}
+
+fn datafix_claims(subject: &str) -> Value {
+    json!({"exp": signing::EXPIRY, "iat": 0, "jti": "test", "iss": signing::issuer_of("north"),
         "sub": subject, "typ": "Bearer", "azp": "datafix", "acr": "1", "allowed-origins": [],
         "scope": "openid", "email_verified": false, "https://hasura.io/jwt/claims": {
             "x-hasura-default-role": "user", "x-hasura-tenant-id": "north",
-            "x-hasura-user-id": subject, "x-hasura-allowed-roles": ["user"]}});
-    json!({"access_token": format!("fixture.{}.unsigned", URL_SAFE_NO_PAD.encode(serde_json::to_vec(&claims).unwrap())),
+            "x-hasura-user-id": subject, "x-hasura-allowed-roles": ["user"]}})
+}
+
+fn datafix_token(subject: &str, expires_in: u64) -> Value {
+    json!({"access_token": signing::token(&datafix_claims(subject)),
         "expires_in": expires_in, "token_type": "Bearer", "scope": "openid"})
+}
+
+/// A well-formed token whose signature no trusted key can have produced.
+fn unsigned_datafix_token(subject: &str) -> Value {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    let payload = URL_SAFE_NO_PAD
+        .encode(serde_json::to_vec(&datafix_claims(subject)).unwrap());
+    json!({"access_token": format!("fixture.{payload}.unsigned"),
+        "expires_in": 300, "token_type": "Bearer", "scope": "openid"})
 }
 
 #[rocket::async_test]
@@ -1075,11 +1227,13 @@ async fn datafix_cache_is_bound_to_credentials_and_tenant_and_renews_before_expi
         Exchange::json("POST", south, 200, datafix_token("renewed", 300)),
         Exchange::json("POST", north, 401, json!({"error": "invalid_client"})),
         Exchange::json("POST", north, 200, http::token_json()),
+        Exchange::json("POST", north, 200, unsigned_datafix_token("unsigned")),
     ]);
     let _environment = Environment::set(&[("KEYCLOAK_URL", Some(&peer.url))]);
     let client = Client::tracked(
         rocket::build()
             .manage(LastDatafixAccessToken::init())
+            .manage(signing::issuers())
             .mount("/", rocket::routes![guarded_datafix]),
     )
     .await
@@ -1110,10 +1264,14 @@ async fn datafix_cache_is_bound_to_credentials_and_tenant_and_renews_before_expi
         );
     }
 
-    // Neither a rejected credential nor a token with malformed claims reaches
-    // the handler, even after a previous request has populated the cache.
-    for credentials in ["rejected:synthetic-three", "malformed:synthetic-four"]
-    {
+    // Neither a rejected credential, a token that is not a JWT nor one nobody
+    // trusted signed reaches the handler, even after a previous request has
+    // populated the cache.
+    for credentials in [
+        "rejected:synthetic-three",
+        "malformed:synthetic-four",
+        "unsigned:synthetic-five",
+    ] {
         assert_eq!(
             client
                 .get("/datafix")
@@ -1129,7 +1287,7 @@ async fn datafix_cache_is_bound_to_credentials_and_tenant_and_renews_before_expi
     let requests = peer.finish();
     assert_eq!(
         requests.len(),
-        7,
+        8,
         "exactly one request should use the cached token"
     );
     for (request, expected_secret) in requests.iter().zip([
@@ -1140,6 +1298,7 @@ async fn datafix_cache_is_bound_to_credentials_and_tenant_and_renews_before_expi
         "synthetic-two",
         "synthetic-three",
         "synthetic-four",
+        "synthetic-five",
     ]) {
         let form: std::collections::HashMap<String, String> =
             serde_urlencoded::from_str(&request.body).unwrap();
@@ -1156,11 +1315,15 @@ async fn request_guard_diagnostics_never_log_authorization_headers_or_client_sec
     };
     use sequent_core::services::connection::LastDatafixAccessToken;
     use tracing::instrument::WithSubscriber;
+    let issued = datafix_token("voter", 300);
+    let access_token = issued["access_token"].as_str().unwrap().to_owned();
+    let signed_parts: Vec<_> = access_token.split('.').collect();
+    let forged = format!("{}.{}.forged", signed_parts[0], signed_parts[1]);
     let peer = HttpServer::start(vec![Exchange::json(
         "POST",
         TENANT_TOKEN_PATH,
         200,
-        datafix_token("voter", 300),
+        issued,
     )]);
     let _environment = Environment::set(&[("KEYCLOAK_URL", Some(&peer.url))]);
     let log = LogWriter(Default::default());
@@ -1176,7 +1339,8 @@ async fn request_guard_diagnostics_never_log_authorization_headers_or_client_sec
         let client = Client::tracked(
             rocket::build()
                 .manage(LastDatafixAccessToken::init())
-                .mount("/", rocket::routes![guarded_datafix]),
+                .manage(signing::issuers())
+                .mount("/", rocket::routes![guarded_datafix, guarded_claims]),
         )
         .await
         .unwrap();
@@ -1210,19 +1374,154 @@ async fn request_guard_diagnostics_never_log_authorization_headers_or_client_sec
                 .status(),
             Status::BadRequest
         );
+        assert_eq!(
+            client
+                .get("/claims")
+                .header(Header::new(
+                    "authorization",
+                    format!("Bearer {forged}")
+                ))
+                .dispatch()
+                .await
+                .status(),
+            Status::Unauthorized
+        );
     }
     .with_subscriber(subscriber)
     .await;
     peer.finish();
     let log = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    assert!(
-        log.contains("DatafixClaims"),
-        "capture application diagnostics, not an empty log"
-    );
-    for secret in ["synthetic-private-secret", "synthetic-incomplete-secret"] {
+    for guard in ["DatafixClaims", "JwtClaims"] {
+        assert!(
+            log.contains(guard),
+            "capture {guard} diagnostics, not an empty log"
+        );
+    }
+    for secret in [
+        "synthetic-private-secret",
+        "synthetic-incomplete-secret",
+        &access_token,
+        &forged,
+    ] {
         assert!(
             !log.contains(secret),
             "request diagnostics disclosed credentials"
         );
     }
+}
+
+#[cfg(feature = "election_config_signing")]
+#[rocket::async_test]
+async fn workbook_verifier_only_creates_the_named_role_without_a_password_reset(
+) {
+    use sequent_core::election_config::demo_credentials::{
+        DemoLoginVerifier, DEMO_LOGIN_ITERATIONS,
+    };
+    const RETURN_CANARY: &str = "sensitive-field-from-a-synthetic-error";
+    let users = "/admin/realms/tenant-north/users";
+    let peer = HttpServer::start(vec![
+        Exchange::json("POST", ADMIN_TOKEN_PATH, 200, http::token_json()),
+        Exchange::json("POST", users, 201, Value::Null),
+        Exchange::json("POST", ADMIN_TOKEN_PATH, 200, http::token_json()),
+        Exchange::json("POST", users, 409, json!({"error": RETURN_CANARY})),
+        Exchange::json(
+            "POST",
+            ADMIN_TOKEN_PATH,
+            401,
+            json!({"error": RETURN_CANARY}),
+        ),
+    ]);
+    let _environment = admin_environment(&peer.url);
+    let user = serde_json::from_value(json!({
+        "username": "sbei-north-1", "id": "incoming-id-must-not-travel"
+    }))
+    .unwrap();
+    let mut proof = DemoLoginVerifier {
+        username: "sbei-north-1".into(),
+        email: None,
+        group_name: "sbei".into(),
+        trustee: None,
+        iterations: DEMO_LOGIN_ITERATIONS,
+        salt: "c3ludGhldGljLXNhbHQ=".into(),
+        verifier: "c3ludGhldGljLXZlcmlmaWVy".into(),
+    };
+    let client = peer.client();
+    assert!(client
+        .create_user_with_demo_password_verifier(
+            "tenant-north",
+            &user,
+            "other-role",
+            &proof
+        )
+        .await
+        .is_err());
+    proof.username = "different-user".into();
+    assert!(client
+        .create_user_with_demo_password_verifier(
+            "tenant-north",
+            &user,
+            "sbei",
+            &proof
+        )
+        .await
+        .is_err());
+    proof.username = "sbei-north-1".into();
+    client
+        .create_user_with_demo_password_verifier(
+            "tenant-north",
+            &user,
+            "sbei",
+            &proof,
+        )
+        .await
+        .unwrap();
+    let exists = client
+        .create_user_with_demo_password_verifier(
+            "tenant-north",
+            &user,
+            "sbei",
+            &proof,
+        )
+        .await
+        .unwrap_err();
+    assert!(exists.to_string().contains("did not create"));
+    assert!(!format!("{exists:#}").contains(RETURN_CANARY));
+    let denied = client
+        .create_user_with_demo_password_verifier(
+            "tenant-north",
+            &user,
+            "sbei",
+            &proof,
+        )
+        .await
+        .unwrap_err();
+    assert!(denied
+        .to_string()
+        .contains("could not open target identity store"));
+    assert!(!format!("{denied:#}").contains(RETURN_CANARY));
+    let requests = peer.finish();
+    assert_eq!(requests.len(), 5);
+    assert!(requests.iter().all(|request| request.method == "POST"));
+    let wire = requests[1].json();
+    assert!(wire["id"].is_null());
+    assert_eq!(wire["groups"], json!(["/sbei"]));
+    assert_eq!(wire["username"], "sbei-north-1");
+    let credentials = wire["credentials"].as_array().unwrap();
+    assert_eq!(credentials.len(), 1);
+    let password = &credentials[0];
+    assert_eq!(password["type"], "password");
+    assert!(
+        password["value"].is_null(),
+        "never POST a plaintext password"
+    );
+    let data: Value =
+        serde_json::from_str(password["credentialData"].as_str().unwrap())
+            .unwrap();
+    assert_eq!(data["algorithm"], "pbkdf2-sha256");
+    assert_eq!(data["hashIterations"], DEMO_LOGIN_ITERATIONS);
+    let verifier: Value =
+        serde_json::from_str(password["secretData"].as_str().unwrap()).unwrap();
+    assert_eq!(verifier["salt"], proof.salt);
+    assert_eq!(verifier["value"], proof.verifier);
+    assert_eq!(requests[3].json(), wire);
 }

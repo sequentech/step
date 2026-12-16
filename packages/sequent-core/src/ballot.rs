@@ -17,11 +17,14 @@ use crate::types::ceremonies::{
 };
 use crate::types::hasura::core as hasura_core;
 use crate::types::hasura::core::{Area, ElectionEvent};
+use crate::voter_credential::{VoterCredential, VoterCredentialIssuer};
 use ::core::convert::TryInto;
 use anyhow::anyhow;
 use borsh::{BorshDeserialize, BorshSerialize};
 use chrono::DateTime;
 use chrono::Utc;
+use cryptography::utils::serialization::{Deserializable, Serializable};
+use cryptography::Canonical;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_path_to_error::Error;
@@ -31,26 +34,53 @@ use std::{
     collections::{BTreeMap, HashMap},
     default::Default,
 };
-use strand::elgamal::Ciphertext;
-use strand::serialization::StrandSerialize;
-use strand::signature::StrandSignature;
-use strand::signature::StrandSignaturePk;
-use strand::signature::StrandSignatureSk;
-use strand::zkp::Schnorr;
-use strand::{backend::ristretto::RistrettoCtx, context::Ctx};
-use strum_macros::{AsRefStr, Display, EnumIter, EnumString, IntoStaticStr};
+use strum_macros::{
+    AsRefStr, Display, EnumIter, EnumString, IntoStaticStr, VariantNames,
+};
+use voting_crypto::ballot::BallotCiphertext;
+use voting_crypto::signing::{SigningKey, VerificationKey};
+use voting_crypto::voter_key::{VoterSignature, VoterVerificationKey};
+use voting_crypto::RecordSerialize;
 
-pub const TYPES_VERSION: u32 = 2;
+/// Version of the ballots encrypted by this crate. Their tracker covers the
+/// ballot format and the ballot style besides the contests.
+pub const TYPES_VERSION: u32 = 3;
+
+/// Version of the ballots whose tracker covers only the issue date and the
+/// contests. They are still read, and hashed as they were cast.
+pub const LEGACY_TYPES_VERSION: u32 = 2;
+
+pub(crate) fn check_types_version(version: u32) -> Result<u32, BallotError> {
+    match version {
+        TYPES_VERSION | LEGACY_TYPES_VERSION => Ok(version),
+        _ => Err(BallotError::Serialization(format!(
+            "Unexpected version {version}, expected {TYPES_VERSION} or \
+             {LEGACY_TYPES_VERSION}"
+        ))),
+    }
+}
 
 pub type I18nContent<T = Option<String>> = HashMap<String, T>;
 
 pub type Annotations = HashMap<String, String>;
 
-#[derive(BorshSerialize, BorshDeserialize, PartialEq, Eq, Debug, Clone)]
-pub struct ReplicationChoice<C: Ctx> {
-    pub ciphertext: Ciphertext<C>,
-    pub plaintext: C::P,
-    pub randomness: C::X,
+#[derive(PartialEq, Clone, Canonical)]
+pub struct ReplicationChoice {
+    pub ciphertext: cryptography::cryptosystem::naoryung::Ciphertext<cryptography::context::RistrettoCtx, 1>,
+    pub plaintext: [u8; 30],
+    pub randomness: <cryptography::context::RistrettoCtx as cryptography::context::Context>::Scalar,
+}
+
+/// Shows the ciphertext only: the plaintext and the randomness reveal the
+/// vote.
+impl std::fmt::Debug for ReplicationChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ReplicationChoice")
+            .field("ciphertext", &self.ciphertext)
+            .field("plaintext", &"<redacted>")
+            .field("randomness", &"<redacted>")
+            .finish()
+    }
 }
 
 #[derive(
@@ -67,39 +97,39 @@ pub struct ReplicationChoice<C: Ctx> {
 pub struct PublicKeyConfig {
     pub public_key: String,
     pub is_demo: bool,
+    /// Keys ceremony UUID, used by the trustees' ballot encryption context.
+    #[serde(default)]
+    #[borsh(skip)]
+    pub keys_ceremony_id: Option<String>,
+    /// Immutable wbraid Configuration.id as a decimal u128, preserved on import.
+    #[serde(default)]
+    #[borsh(skip)]
+    pub configuration_id: Option<String>,
 }
 
-#[derive(BorshSerialize, BorshDeserialize, PartialEq, Eq, Debug, Clone)]
-pub struct AuditableBallotContest<C: Ctx> {
+#[derive(PartialEq, Debug, Clone, Canonical)]
+pub struct AuditableBallotContest {
     pub contest_id: String,
-    pub choice: ReplicationChoice<C>,
-    pub proof: Schnorr<C>,
+    pub choice: ReplicationChoice,
 }
-/*
-FIXME: why does this exist
-#[derive(BorshSerialize, BorshDeserialize, PartialEq, Eq, Debug, Clone)]
-pub struct RawAuditableBallot<C: Ctx> {
-    pub election_url: String,
-    pub issue_date: String,
-    pub contests: Vec<AuditableBallotContest<C>>,
-    pub ballot_hash: String,
-}*/
 
 #[derive(Serialize, Deserialize, PartialEq, Eq, Debug, Clone)]
 pub struct AuditableBallot {
     pub version: u32,
     pub issue_date: String,
     pub config: BallotStyle,
-    pub contests: Vec<String>, // Vec<AuditableBallotContest<C>>,
+    pub contests: Vec<String>, // Vec<AuditableBallotContest>,
     pub ballot_hash: String,
     pub voter_signing_pk: Option<String>,
     pub voter_ballot_signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voter_credential: Option<VoterCredential>,
 }
 
 impl AuditableBallot {
-    pub fn deserialize_contests<C: Ctx>(
+    pub fn deserialize_contests(
         &self,
-    ) -> Result<Vec<AuditableBallotContest<C>>, BallotError> {
+    ) -> Result<Vec<AuditableBallotContest>, BallotError> {
         self.contests
             .clone()
             .into_iter()
@@ -112,8 +142,8 @@ impl AuditableBallot {
             .collect()
     }
 
-    pub fn serialize_contests<C: Ctx>(
-        contests: &Vec<AuditableBallotContest<C>>,
+    pub fn serialize_contests(
+        contests: &Vec<AuditableBallotContest>,
     ) -> Result<Vec<String>, BallotError> {
         contests
             .clone()
@@ -127,12 +157,7 @@ impl AuditableBallot {
     }
 }
 
-#[derive(BorshSerialize, BorshDeserialize, PartialEq, Eq, Debug, Clone)]
-pub struct HashableBallotContest<C: Ctx> {
-    pub contest_id: String,
-    pub ciphertext: Ciphertext<C>,
-    pub proof: Schnorr<C>,
-}
+pub type HashableBallotContest = BallotCiphertext;
 
 #[derive(
     BorshSerialize, Serialize, Deserialize, PartialEq, Eq, Debug, Clone,
@@ -140,7 +165,7 @@ pub struct HashableBallotContest<C: Ctx> {
 pub struct HashableBallot {
     pub version: u32,
     pub issue_date: String,
-    pub contests: Vec<String>, // Vec<HashableBallotContest<C>>,
+    pub contests: Vec<String>, // Vec<HashableBallotContest>,
     pub config: String,
     pub ballot_style_hash: String,
 }
@@ -154,19 +179,35 @@ pub struct SignedHashableBallot {
     pub ballot_style_hash: String,
     pub voter_signing_pk: Option<String>,
     pub voter_ballot_signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voter_credential: Option<VoterCredential>,
 }
 
-#[derive(BorshSerialize, BorshDeserialize, PartialEq, Eq, Debug, Clone)]
-pub struct RawHashableBallot<C: Ctx> {
+#[derive(PartialEq, Debug, Clone, Canonical)]
+pub struct RawHashableBallot {
     pub version: u32,
     pub issue_date: String,
-    pub contests: Vec<HashableBallotContest<C>>,
+    pub contests: Vec<HashableBallotContest>,
+}
+
+/// What the tracker of a ballot of [`TYPES_VERSION`] is the hash of. Besides
+/// what [`RawHashableBallot`] covers, it names the ballot format and the
+/// ballot style (its id and hash), so the same contests under another format,
+/// election, public key or candidate list get another tracker.
+#[derive(BorshSerialize, PartialEq, Eq, Debug, Clone)]
+pub struct StyleBoundHashableBallot<T> {
+    pub version: u32,
+    pub format: ContestEncryptionPolicy,
+    pub issue_date: String,
+    pub config: String,
+    pub ballot_style_hash: String,
+    pub contests: T,
 }
 
 impl HashableBallot {
-    pub fn deserialize_contests<C: Ctx>(
+    pub fn deserialize_contests(
         &self,
-    ) -> Result<Vec<HashableBallotContest<C>>, BallotError> {
+    ) -> Result<Vec<HashableBallotContest>, BallotError> {
         self.contests
             .clone()
             .into_iter()
@@ -179,8 +220,8 @@ impl HashableBallot {
             .collect()
     }
 
-    pub fn serialize_contests<C: Ctx>(
-        contests: &Vec<HashableBallotContest<C>>,
+    pub fn serialize_contests(
+        contests: &Vec<HashableBallotContest>,
     ) -> Result<Vec<String>, BallotError> {
         contests
             .clone()
@@ -195,26 +236,26 @@ impl HashableBallot {
 }
 
 impl SignedHashableBallot {
-    pub fn deserialize_contests<C: Ctx>(
+    pub fn deserialize_contests(
         &self,
-    ) -> Result<Vec<HashableBallotContest<C>>, BallotError> {
+    ) -> Result<Vec<HashableBallotContest>, BallotError> {
         let hashable_ballot = HashableBallot::try_from(self)?;
 
         hashable_ballot.deserialize_contests()
     }
 
-    pub fn serialize_contests<C: Ctx>(
-        contests: &Vec<HashableBallotContest<C>>,
+    pub fn serialize_contests(
+        contests: &Vec<HashableBallotContest>,
     ) -> Result<Vec<String>, BallotError> {
         HashableBallot::serialize_contests(contests)
     }
 }
 
-impl<C: Ctx> TryFrom<&HashableBallot> for RawHashableBallot<C> {
+impl TryFrom<&HashableBallot> for RawHashableBallot {
     type Error = BallotError;
 
     fn try_from(value: &HashableBallot) -> Result<Self, Self::Error> {
-        let contests = value.deserialize_contests::<C>()?;
+        let contests = value.deserialize_contests()?;
         Ok(RawHashableBallot {
             version: value.version,
             issue_date: value.issue_date.clone(),
@@ -223,12 +264,11 @@ impl<C: Ctx> TryFrom<&HashableBallot> for RawHashableBallot<C> {
     }
 }
 
-impl<C: Ctx> From<&AuditableBallotContest<C>> for HashableBallotContest<C> {
-    fn from(value: &AuditableBallotContest<C>) -> HashableBallotContest<C> {
+impl From<&AuditableBallotContest> for HashableBallotContest {
+    fn from(value: &AuditableBallotContest) -> HashableBallotContest {
         HashableBallotContest {
-            contest_id: value.contest_id.clone(),
+            contest_ids: vec![value.contest_id.clone()],
             ciphertext: value.choice.ciphertext.clone(),
-            proof: value.proof.clone(),
         }
     }
 }
@@ -237,26 +277,17 @@ impl TryFrom<&AuditableBallot> for SignedHashableBallot {
     type Error = BallotError;
 
     fn try_from(value: &AuditableBallot) -> Result<Self, Self::Error> {
-        if TYPES_VERSION != value.version {
-            return Err(BallotError::Serialization(format!(
-                "Unexpected version {}, expected {}",
-                value.version.to_string(),
-                TYPES_VERSION
-            )));
-        }
+        let version = check_types_version(value.version)?;
 
-        let contests = value.deserialize_contests::<RistrettoCtx>()?;
-        let hashable_ballot_contest: Vec<HashableBallotContest<RistrettoCtx>> =
-            contests
-                .iter()
-                .map(|auditable_ballot_contest| {
-                    let hashable_ballot_contest =
-                        HashableBallotContest::<RistrettoCtx>::from(
-                            auditable_ballot_contest,
-                        );
-                    hashable_ballot_contest
-                })
-                .collect();
+        let contests = value.deserialize_contests()?;
+        let hashable_ballot_contest: Vec<HashableBallotContest> = contests
+            .iter()
+            .map(|auditable_ballot_contest| {
+                let hashable_ballot_contest =
+                    HashableBallotContest::from(auditable_ballot_contest);
+                hashable_ballot_contest
+            })
+            .collect();
         let ballot_style_hash =
             hash_ballot_style(&value.config).map_err(|error| {
                 BallotError::Serialization(format!(
@@ -265,15 +296,16 @@ impl TryFrom<&AuditableBallot> for SignedHashableBallot {
                 ))
             })?;
         Ok(SignedHashableBallot {
-            version: TYPES_VERSION,
+            version,
             issue_date: value.issue_date.clone(),
-            contests: HashableBallot::serialize_contests::<RistrettoCtx>(
+            contests: HashableBallot::serialize_contests(
                 &hashable_ballot_contest,
             )?,
             config: value.config.id.clone(),
             ballot_style_hash: ballot_style_hash,
             voter_signing_pk: value.voter_signing_pk.clone(),
             voter_ballot_signature: value.voter_ballot_signature.clone(),
+            voter_credential: value.voter_credential.clone(),
         })
     }
 }
@@ -281,16 +313,8 @@ impl TryFrom<&AuditableBallot> for SignedHashableBallot {
 impl TryFrom<&SignedHashableBallot> for HashableBallot {
     type Error = BallotError;
     fn try_from(value: &SignedHashableBallot) -> Result<Self, Self::Error> {
-        if TYPES_VERSION != value.version {
-            return Err(BallotError::Serialization(format!(
-                "Unexpected version {}, expected {}",
-                value.version.to_string(),
-                TYPES_VERSION
-            )));
-        }
-
         Ok(HashableBallot {
-            version: TYPES_VERSION,
+            version: check_types_version(value.version)?,
             issue_date: value.issue_date.clone(),
             contests: value.contests.clone(),
             config: value.config.clone(),
@@ -310,17 +334,26 @@ pub fn sign_hashable_ballot_with_ephemeral_voter_signing_key(
     election_id: &str,
     hashable_ballot: &HashableBallot,
 ) -> Result<SignedContent, String> {
-    // Get ballot_bytes_for_signing
-    let content_bytes = hashable_ballot
-        .strand_serialize()
-        .map_err(|err| format!("Error getting signature bytes: {err}"))?;
-    let ballot_bytes =
-        get_ballot_bytes_for_signing(ballot_id, election_id, &content_bytes);
-
-    // Generate voter ephemeral key for signing
-    let secret_key = StrandSignatureSk::generate()
+    let secret_key = SigningKey::generate()
         .map_err(|err| format!("Error generating secret key: {err}"))?;
-    let public_key = StrandSignaturePk::from_sk(&secret_key)
+    sign_hashable_ballot_with_voter_signing_key(
+        &secret_key,
+        ballot_id,
+        election_id,
+        hashable_ballot,
+    )
+}
+
+pub fn sign_hashable_ballot_with_voter_signing_key(
+    secret_key: &SigningKey,
+    ballot_id: &str,
+    election_id: &str,
+    hashable_ballot: &HashableBallot,
+) -> Result<SignedContent, String> {
+    let ballot_bytes =
+        ballot_voter_signing_bytes(ballot_id, election_id, hashable_ballot)?;
+
+    let public_key = VerificationKey::from_sk(secret_key)
         .map_err(|err| format!("Error generating public key: {err}"))?;
 
     let ballot_signature = secret_key
@@ -328,7 +361,7 @@ pub fn sign_hashable_ballot_with_ephemeral_voter_signing_key(
         .map_err(|err| format!("Failed to sign the ballot: {err}"))?;
 
     let public_key = public_key
-        .to_der_b64_string()
+        .to_b64_string()
         .map_err(|err| format!("Failed to serialize the public key: {err}"))?;
 
     let signature = ballot_signature
@@ -341,18 +374,34 @@ pub fn sign_hashable_ballot_with_ephemeral_voter_signing_key(
     })
 }
 
+/// What the voter signs for a ballot.
+pub fn ballot_voter_signing_bytes(
+    ballot_id: &str,
+    election_id: &str,
+    hashable_ballot: &HashableBallot,
+) -> Result<Vec<u8>, String> {
+    let content_bytes = hashable_ballot
+        .record_serialize()
+        .map_err(|err| format!("Error getting signature bytes: {err}"))?;
+    Ok(get_ballot_bytes_for_signing(
+        ballot_id,
+        election_id,
+        &content_bytes,
+    ))
+}
+
 /// Error for a ballot that carries only one of the voter signature and its
 /// public key.
 pub const INCOMPLETE_BALLOT_SIGNATURE_ERROR: &str =
     "Incomplete ballot signature: public key and signature must both be present";
 
-// Returns Some(StrandSignature) if the signature was verified or None if both
+// Returns Some(Signature) if the signature was verified or None if both
 // signature fields were absent. A partial pair is malformed, not unsigned.
 pub fn verify_ballot_signature(
     ballot_id: &str,
     election_id: &str,
     signed_hashable_ballot: &SignedHashableBallot,
-) -> Result<Option<(StrandSignaturePk, StrandSignature)>, String> {
+) -> Result<Option<(VoterVerificationKey, VoterSignature)>, String> {
     let (voter_ballot_signature, voter_signing_pk) =
         if let (Some(voter_ballot_signature), Some(voter_signing_pk)) = (
             signed_hashable_ballot.voter_ballot_signature.clone(),
@@ -367,46 +416,39 @@ pub fn verify_ballot_signature(
             return Err(INCOMPLETE_BALLOT_SIGNATURE_ERROR.into());
         };
 
-    let voter_signing_pk = StrandSignaturePk::from_der_b64_string(
-        &voter_signing_pk,
-    )
-    .map_err(|err| {
-        format!(
-            "Failed to deserialize signature from hashable ballot: {}",
-            err
-        )
-    })?;
-
     let hashable_ballot: HashableBallot =
         signed_hashable_ballot.try_into().map_err(|err| {
             format!("Failed to convert to hashable ballot: {}", err)
         })?;
-
-    let content = hashable_ballot.strand_serialize().map_err(|err| {
-        format!(
-            "Failed to get bytes for signing from hashable ballot: {}",
-            err
-        )
-    })?;
-
     let ballot_bytes =
-        get_ballot_bytes_for_signing(ballot_id, election_id, &content);
-
-    let ballot_signature = StrandSignature::from_b64_string(
+        ballot_voter_signing_bytes(ballot_id, election_id, &hashable_ballot)?;
+    verify_voter_signature(
+        &voter_signing_pk,
         &voter_ballot_signature,
+        &ballot_bytes,
     )
-    .map_err(|err| {
-        format!(
-            "Failed to deserialize signature from hashable ballot: {}",
-            err
-        )
-    })?;
+    .map(Some)
+}
 
-    voter_signing_pk
-        .verify(&ballot_signature, &ballot_bytes)
+/// Checks a voter's signature, both in base64 as ballots carry them, over
+/// `message`.
+pub fn verify_voter_signature(
+    voter_signing_pk: &str,
+    voter_ballot_signature: &str,
+    message: &[u8],
+) -> Result<(VoterVerificationKey, VoterSignature), String> {
+    let public_key = VoterVerificationKey::from_b64_string(voter_signing_pk)
+        .map_err(|err| {
+            format!("Failed to deserialize the voter's public key: {err}")
+        })?;
+    let signature = VoterSignature::from_b64_string(voter_ballot_signature)
+        .map_err(|err| {
+            format!("Failed to deserialize the voter's signature: {err}")
+        })?;
+    public_key
+        .verify_b64(voter_ballot_signature, message)
         .map_err(|err| format!("Failed to verify signature: {err}"))?;
-
-    Ok(Some((voter_signing_pk, ballot_signature)))
+    Ok((public_key, signature))
 }
 
 pub fn get_ballot_bytes_for_signing(
@@ -964,6 +1006,35 @@ pub enum CandidatesIconCheckboxPolicy {
     ROUND_CHECKBOX, // RadioButton icon
 }
 
+/// How a contest's candidates are laid out on the ballot screen.
+#[derive(
+    Debug,
+    BorshSerialize,
+    BorshDeserialize,
+    Serialize,
+    Deserialize,
+    PartialEq,
+    Eq,
+    JsonSchema,
+    Clone,
+    Copy,
+    EnumString,
+    Display,
+    Default,
+)]
+pub enum CandidatesLayout {
+    /// One card per candidate, in `columns` columns.
+    #[strum(serialize = "list")]
+    #[serde(rename = "list")]
+    #[default]
+    List,
+    /// A dense grid of numbered cells with a fill-in circle, filled column
+    /// by column, like a printed paper ballot.
+    #[strum(serialize = "paper-grid")]
+    #[serde(rename = "paper-grid")]
+    PaperGrid,
+}
+
 #[allow(non_camel_case_types)]
 #[derive(
     Debug,
@@ -1156,6 +1227,103 @@ where
     }
 }
 
+#[allow(non_camel_case_types)]
+#[derive(
+    Debug,
+    Serialize,
+    Deserialize,
+    PartialEq,
+    Eq,
+    JsonSchema,
+    Clone,
+    EnumString,
+    Display,
+    Default,
+)]
+pub enum EChecksPeriodPolicy {
+    #[strum(serialize = "unlimited")]
+    #[serde(rename = "unlimited")]
+    #[default]
+    UNLIMITED,
+    #[strum(serialize = "until-date")]
+    #[serde(rename = "until-date")]
+    UNTIL_DATE,
+}
+
+/// Whether a voter can still view a cast ballot at a given instant.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum ChecksPeriod {
+    Unlimited,
+    OpenUntil(DateTime<Utc>),
+    Ended(DateTime<Utc>),
+}
+
+pub const RECEIPTS_PRESENTATION_KEY: &str = "receipts";
+
+#[derive(
+    Serialize, Deserialize, JsonSchema, PartialEq, Eq, Debug, Clone, Default,
+)]
+pub struct ReceiptsPresentation {
+    pub policy: Option<ReceiptsPolicy>,
+    pub checks_period_policy: Option<EChecksPeriodPolicy>,
+    /// RFC 3339 date and time with its offset. Required with `until-date`.
+    pub checks_available_until: Option<String>,
+}
+
+impl ReceiptsPresentation {
+    pub fn checks_period(
+        &self,
+        now: DateTime<Utc>,
+    ) -> anyhow::Result<ChecksPeriod> {
+        match self.checks_period_policy.clone().unwrap_or_default() {
+            EChecksPeriodPolicy::UNLIMITED => Ok(ChecksPeriod::Unlimited),
+            EChecksPeriodPolicy::UNTIL_DATE => {
+                let until = self
+                    .checks_available_until
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "checks_available_until is required with the {} checks period policy",
+                            EChecksPeriodPolicy::UNTIL_DATE
+                        )
+                    })?;
+                let until = DateTime::parse_from_rfc3339(until)
+                    .map_err(|error| {
+                        anyhow!(
+                            "checks_available_until is not a date and time with an offset: {error}"
+                        )
+                    })?
+                    .with_timezone(&Utc);
+                Ok(if now > until {
+                    ChecksPeriod::Ended(until)
+                } else {
+                    ChecksPeriod::OpenUntil(until)
+                })
+            }
+        }
+    }
+}
+
+/// Reads only the receipts settings of a stored event presentation, so that
+/// an unrelated field that fails to parse does not decide whether voters can
+/// view their ballots.
+pub fn checks_period_from_presentation(
+    presentation: Option<&serde_json::Value>,
+    now: DateTime<Utc>,
+) -> anyhow::Result<ChecksPeriod> {
+    let receipts = presentation
+        .and_then(|value| value.get(RECEIPTS_PRESENTATION_KEY))
+        .filter(|value| !value.is_null());
+    let Some(receipts) = receipts else {
+        return Ok(ChecksPeriod::Unlimited);
+    };
+    serde_json::from_value::<ReceiptsPresentation>(receipts.clone())
+        .map_err(|error| anyhow!("invalid receipts settings: {error}"))?
+        .checks_period(now)
+}
+
 #[derive(
     BorshSerialize,
     BorshDeserialize,
@@ -1169,6 +1337,15 @@ where
     Default,
 )]
 pub struct ElectionEventPresentation {
+    /// Internal immutable identity mode. Missing values retain historical behavior.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ballot_identity: Option<crate::types::vote_privacy::BallotIdentity>,
+    /// Network data is never part of a privacy ballot or its signed log entry.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub network_data_policy:
+        Option<crate::types::vote_privacy::NetworkDataPolicy>,
     pub i18n: Option<I18nContent<I18nContent<Option<String>>>>,
     pub materials: Option<ElectionEventMaterials>,
     pub language_conf: Option<ElectionEventLanguageConf>,
@@ -1190,6 +1367,14 @@ pub struct ElectionEventPresentation {
     pub enrollment: Option<Enrollment>,
     pub otp: Option<Otp>,
     pub voter_signing_policy: Option<VoterSigningPolicy>,
+    /// Who signs the event's electoral log entries; missing means
+    /// [`ElectoralLogSignerPolicy::SOFTWARE`], as before this field existed.
+    /// Skipped by Borsh, as `ballot_tracker_policy` is: a positional field
+    /// would change `ballot_style_hash` for every election. Not written when
+    /// unset, so re-serialized events don't gain the key.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub electoral_log_signer_policy: Option<ElectoralLogSignerPolicy>,
     pub voter_certificate_policy: Option<VoterCertificatePolicy>,
     pub weighted_voting_policy: Option<WeightedVotingPolicy>,
     pub ceremonies_policy: Option<CeremoniesPolicy>,
@@ -1198,6 +1383,13 @@ pub struct ElectionEventPresentation {
     #[serde(default, deserialize_with = "deserialize_optional_json_string")]
     pub results_website: Option<String>,
     pub voting_portal_datetime_format: Option<VotingPortalDateTimeFormat>,
+    #[borsh(skip)]
+    pub batch_anonymity_policy: Option<BatchAnonymityPolicy>,
+    /// Skipped by Borsh for the reason `Contest::is_acclaimed` is: one more
+    /// positional field would change `ballot_style_hash` for every election.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipts: Option<ReceiptsPresentation>,
     /// Skipped in Borsh so that published ballot styles keep their hashes.
     #[borsh(skip)]
     pub voter_accessibility_settings_policy:
@@ -1205,6 +1397,13 @@ pub struct ElectionEventPresentation {
     /// Skipped in Borsh so that published ballot styles keep their hashes.
     #[borsh(skip)]
     pub audio_instructions_policy: Option<AudioInstructionsPolicy>,
+    /// Screen-capture deterrents on the ballot and review screens; read it
+    /// through [`ElectionEventPresentation::screen_capture_policy`]. Skipped
+    /// in Borsh so that published ballot styles keep their hashes, and not
+    /// written when unset, so re-serialized events don't gain the key.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_capture_policy: Option<ScreenCapturePolicy>,
     /// The event's configured timezones and its primary one (VOTE-LIFECYCLE).
     /// Display and configuration data only: skipped in Borsh so ballot-style
     /// hashes (and the auditable ballots that carry them) don't change.
@@ -1215,6 +1414,59 @@ pub struct ElectionEventPresentation {
     /// (JSON), not through Borsh.
     #[borsh(skip)]
     pub lifecycle_policies: Option<LifecyclePolicies>,
+    /// Whether each ballot box is sealed at close (VOTE-FREEZE). Read it
+    /// through [`ElectionEventPresentation::ballot_box_seal_policy`]. Skipped
+    /// in Borsh so ballot-style hashes don't change.
+    #[borsh(skip)]
+    #[serde(default)]
+    pub ballot_box_seal_policy: Option<BallotBoxSealPolicy>,
+    /// Who can download a sealed box's seal record (VOTE-FREEZE). Read it
+    /// through [`ElectionEventPresentation::ballot_box_seal_record_policy`].
+    /// Skipped in Borsh so ballot-style hashes don't change.
+    #[borsh(skip)]
+    #[serde(default)]
+    pub ballot_box_seal_record_policy: Option<BallotBoxSealRecordPolicy>,
+    #[borsh(skip)]
+    #[serde(default)]
+    pub ballot_tracker_policy: Option<BallotTrackerPolicy>,
+    /// File-byte verification is enforced by the import worker. Skipped by
+    /// Borsh to preserve existing published ballot-style hashes.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_integrity_policy:
+        Option<crate::types::voter_import::FileIntegrityPolicy>,
+}
+
+impl ElectionEventPresentation {
+    pub fn file_integrity_policy(
+        &self,
+    ) -> crate::types::voter_import::FileIntegrityPolicy {
+        self.file_integrity_policy.unwrap_or_default()
+    }
+
+    /// `DO_NOT_SEAL` only when set; unset means `SEAL_AT_CLOSE`.
+    pub fn ballot_box_seal_policy(&self) -> BallotBoxSealPolicy {
+        self.ballot_box_seal_policy.unwrap_or_default()
+    }
+
+    /// `PUBLIC` only when set; unset means `RESTRICTED`.
+    pub fn ballot_box_seal_record_policy(&self) -> BallotBoxSealRecordPolicy {
+        self.ballot_box_seal_record_policy.unwrap_or_default()
+    }
+
+    /// `DISABLED` when unset, as for events made before the policy existed.
+    pub fn screen_capture_policy(&self) -> ScreenCapturePolicy {
+        self.screen_capture_policy.unwrap_or_default()
+    }
+}
+
+impl ElectionEventPresentation {
+    pub fn receipts_policy(&self) -> ReceiptsPolicy {
+        self.receipts
+            .as_ref()
+            .and_then(|receipts| receipts.policy.clone())
+            .unwrap_or_default()
+    }
 }
 
 /// Which timezone the Logs tab and log exports show.
@@ -1674,6 +1926,24 @@ pub struct ElectionPresentation {
     /// Every area under the election uses it (VOTE-LIFECYCLE).
     #[borsh(skip)]
     pub timezone: Option<String>,
+    /// A planned closing date shown to voters when no close is scheduled
+    /// (meta#15607). Display only: nothing is scheduled from it, so the
+    /// voting period still ends only when an operator closes it or an
+    /// END_VOTING_PERIOD event is scheduled.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub planned_voting_close: Option<PlannedVotingClose>,
+}
+
+/// A display-only planned close: an RFC 3339 instant and, optionally, the
+/// zone it is read in (one of the event's configured timezones).
+#[derive(
+    Serialize, Deserialize, JsonSchema, PartialEq, Eq, Debug, Clone, Default,
+)]
+pub struct PlannedVotingClose {
+    pub scheduled_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<String>,
 }
 
 impl hasura_core::Election {
@@ -1717,6 +1987,7 @@ impl Default for ElectionPresentation {
             css: None,
             blank_ballots_policy: Some(BlankBallotsPolicy::default()),
             timezone: None,
+            planned_voting_close: None,
         }
     }
 }
@@ -1817,6 +2088,10 @@ pub struct ContestPresentation {
     pub types_presentation: Option<HashMap<String, Option<TypePresentation>>>,
     pub sort_order: Option<i64>,
     pub columns: Option<u64>,
+    /// Skipped in Borsh so that published ballot styles keep their hashes.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub candidates_layout: Option<CandidatesLayout>,
 }
 
 impl ContestPresentation {
@@ -1845,6 +2120,7 @@ impl ContestPresentation {
             duplicated_rank_policy: Some(EDuplicatedRankPolicy::default()),
             preference_gaps_policy: Some(EPreferenceGapsPolicy::default()),
             columns: None,
+            candidates_layout: None,
         }
     }
 }
@@ -2045,6 +2321,35 @@ impl Contest {
     }
 }
 
+/// Which ballots a cast vote is accepted with. A ballot of [`TYPES_VERSION`]
+/// must always name the ballot style published for the voter's area and
+/// election. A ballot of [`LEGACY_TYPES_VERSION`], whose tracker does not
+/// cover the ballot style, is only accepted with `ALLOW_LEGACY`.
+#[allow(non_camel_case_types)]
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Default,
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    EnumString,
+    JsonSchema,
+)]
+pub enum BallotTrackerPolicy {
+    #[default]
+    #[strum(serialize = "style-bound")]
+    #[serde(rename = "style-bound")]
+    STYLE_BOUND,
+    #[strum(serialize = "allow-legacy")]
+    #[serde(rename = "allow-legacy")]
+    ALLOW_LEGACY,
+}
+
 #[allow(non_camel_case_types)]
 #[derive(
     BorshSerialize,
@@ -2145,6 +2450,36 @@ pub enum ContestEncryptionPolicy {
     SINGLE_CONTEST,
 }
 
+/// Who holds the keys that sign an election event's electoral log.
+#[allow(non_camel_case_types)]
+#[derive(
+    Default,
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    Copy,
+    EnumString,
+    JsonSchema,
+)]
+pub enum ElectoralLogSignerPolicy {
+    /// The platform's own keys, kept in its vault (the behaviour of every
+    /// event created before this setting existed).
+    #[default]
+    #[strum(serialize = "software")]
+    #[serde(rename = "software")]
+    SOFTWARE,
+    /// A signer the installation provides, whose keys are held outside the
+    /// platform. An event that asks for it is refused, never signed with
+    /// software keys, where none is installed.
+    #[strum(serialize = "external")]
+    #[serde(rename = "external")]
+    EXTERNAL,
+}
+
 #[allow(non_camel_case_types)]
 #[derive(
     BorshSerialize,
@@ -2168,6 +2503,65 @@ pub enum VoterSigningPolicy {
     #[strum(serialize = "with-signature")]
     #[serde(rename = "with-signature")]
     WITH_SIGNATURE,
+    /// Each ballot is signed with a key the browser keeps, and carries the
+    /// platform's credential binding that key to the voter in the event
+    /// (`crate::voter_credential`). The ballot box refuses ballots without
+    /// both.
+    #[strum(serialize = "with-credential")]
+    #[serde(rename = "with-credential")]
+    WITH_CREDENTIAL,
+}
+
+impl VoterSigningPolicy {
+    /// Whether voters sign their ballots.
+    pub fn signs_ballots(&self) -> bool {
+        match self {
+            Self::NO_SIGNATURE => false,
+            Self::WITH_SIGNATURE | Self::WITH_CREDENTIAL => true,
+        }
+    }
+
+    /// Whether ballots must carry a voter credential.
+    pub fn requires_credential(&self) -> bool {
+        match self {
+            Self::NO_SIGNATURE | Self::WITH_SIGNATURE => false,
+            Self::WITH_CREDENTIAL => true,
+        }
+    }
+}
+
+/// Whether the ballot box receives and signs a ballot at review, so that its
+/// Ballot ID is proof of storage.
+#[allow(non_camel_case_types)]
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Default,
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    EnumString,
+    JsonSchema,
+)]
+pub enum ReceiptsPolicy {
+    #[default]
+    #[strum(serialize = "disabled")]
+    #[serde(rename = "disabled")]
+    DISABLED,
+    #[strum(serialize = "signed-by-ballot-box")]
+    #[serde(rename = "signed-by-ballot-box")]
+    SIGNED_BY_BALLOT_BOX,
+}
+/// The ballot box's public key, as published to voters' devices.
+#[derive(Serialize, Deserialize, JsonSchema, PartialEq, Eq, Debug, Clone)]
+pub struct BallotBoxKey {
+    pub key_id: String,
+    /// Base64 of the DER SubjectPublicKeyInfo.
+    pub public_key: String,
 }
 
 #[allow(non_camel_case_types)]
@@ -2247,6 +2641,41 @@ pub enum AudioInstructionsPolicy {
     RecordedOrSynthesized,
 }
 
+/// The key of [`ScreenCapturePolicy`] in an event's presentation.
+pub const SCREEN_CAPTURE_POLICY_KEY: &str = "screen_capture_policy";
+
+/// The screen-capture deterrents the Voting Portal shows on the ballot and
+/// review screens. A web page cannot stop the operating system or another
+/// device from capturing the screen; these make capture visible and harder.
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Serialize,
+    Deserialize,
+    JsonSchema,
+    PartialEq,
+    Eq,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    EnumString,
+    Display,
+    VariantNames,
+)]
+#[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case")]
+pub enum ScreenCapturePolicy {
+    /// None of the deterrents.
+    #[default]
+    Disabled,
+    /// A notice, reminders and a watermark saying the ballot is secret.
+    Warn,
+    /// As `Warn`, and the ballot is covered while the page is hidden or
+    /// unfocused, and does not print.
+    WarnAndMask,
+}
+
 #[allow(non_camel_case_types)]
 #[derive(
     BorshSerialize,
@@ -2270,6 +2699,69 @@ pub enum LockedDown {
     #[strum(serialize = "not-locked-down")]
     #[serde(rename = "not-locked-down")]
     NOT_LOCKED_DOWN,
+}
+
+/// Whether each ballot box (an election's area) is sealed when voting
+/// closes: a signed hash of its ballots goes to the electoral log, its
+/// ballots can no longer change and voting cannot open again (VOTE-FREEZE).
+/// Sealing is the default; only an explicit `DO_NOT_SEAL` turns it off.
+/// Locked once voting has opened.
+#[allow(non_camel_case_types)]
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Default,
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    Copy,
+    EnumString,
+    JsonSchema,
+)]
+pub enum BallotBoxSealPolicy {
+    #[strum(serialize = "do-not-seal")]
+    #[serde(rename = "do-not-seal")]
+    DO_NOT_SEAL,
+    #[default]
+    #[strum(serialize = "seal-at-close")]
+    #[serde(rename = "seal-at-close")]
+    SEAL_AT_CLOSE,
+}
+
+/// Who can download the seal record of a sealed ballot box: the record lists
+/// each ballot's hash, Ballot ID, disposition, weight and channel
+/// (VOTE-FREEZE). Restricted keeps it a private event document that
+/// administrators download and share; Public puts it in the public bucket,
+/// readable without signing in. Locked once voting has opened on an event
+/// that seals at close.
+#[allow(non_camel_case_types)]
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Default,
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    Copy,
+    EnumString,
+    JsonSchema,
+)]
+pub enum BallotBoxSealRecordPolicy {
+    #[default]
+    #[strum(serialize = "restricted")]
+    #[serde(rename = "restricted")]
+    RESTRICTED,
+    #[strum(serialize = "public")]
+    #[serde(rename = "public")]
+    PUBLIC,
 }
 
 #[allow(non_camel_case_types)]
@@ -3021,6 +3513,17 @@ pub struct BallotStyle {
     pub area_annotations: Option<AreaAnnotations>,
     /// Absent means `MultiContestEncodingMode::LEGACY`.
     pub multi_contest_encoding_mode: Option<MultiContestEncodingMode>,
+    /// Absent when the event's receipts are not signed by the ballot box.
+    /// Skipped by Borsh so that publishing the key leaves
+    /// `ballot_style_hash` as it was.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ballot_box_key: Option<BallotBoxKey>,
+    /// Absent unless the event's voter signing policy is `with-credential`.
+    /// Skipped by Borsh, as `ballot_box_key` is.
+    #[borsh(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voter_credential_issuer: Option<VoterCredentialIssuer>,
 }
 
 #[derive(
@@ -3150,6 +3653,38 @@ pub enum DelegatedVotingPolicy {
     DISABLED,
     #[serde(rename = "enabled")]
     ENABLED,
+}
+
+/// What extracting the ballots for a tally does with a contest area batch
+/// whose decrypted votes would not stay hidden among others: one holding the
+/// ballots of fewer than `MIN_WEIGHT_BATCH_ANONYMITY` voters, or one that
+/// differs from the ballots another tally session already posted for the same
+/// election, area and contest.
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    EnumString,
+    Default,
+    JsonSchema,
+)]
+pub enum BatchAnonymityPolicy {
+    /// Log a warning and post the batch.
+    #[default]
+    #[strum(serialize = "warn")]
+    #[serde(rename = "warn")]
+    WARN,
+    /// Refuse the tally without posting the contest area's ballots to the
+    /// bulletin board.
+    #[strum(serialize = "refuse")]
+    #[serde(rename = "refuse")]
+    REFUSE,
 }
 
 #[derive(
@@ -3498,14 +4033,80 @@ mod presentation_borsh_compat_tests {
     }
 
     #[test]
+    fn screen_capture_policy_is_optional_and_strict() {
+        let parse = |presentation: serde_json::Value| {
+            serde_json::from_value::<ElectionEventPresentation>(presentation)
+        };
+        let legacy = parse(serde_json::json!({})).unwrap();
+        assert_eq!(legacy.screen_capture_policy, None);
+        assert_eq!(
+            legacy.screen_capture_policy(),
+            ScreenCapturePolicy::Disabled
+        );
+        assert!(serde_json::to_value(&legacy)
+            .unwrap()
+            .get("screen_capture_policy")
+            .is_none());
+
+        for (text, policy) in [
+            ("disabled", ScreenCapturePolicy::Disabled),
+            ("warn", ScreenCapturePolicy::Warn),
+            ("warn-and-mask", ScreenCapturePolicy::WarnAndMask),
+        ] {
+            let configured =
+                parse(serde_json::json!({ "screen_capture_policy": text }))
+                    .unwrap();
+            assert_eq!(configured.screen_capture_policy(), policy);
+            assert_eq!(
+                serde_json::to_value(&configured).unwrap()
+                    ["screen_capture_policy"],
+                text
+            );
+            assert_eq!(policy.to_string(), text);
+            assert_eq!(text.parse::<ScreenCapturePolicy>().unwrap(), policy);
+        }
+
+        for text in ["mask", "WARN", "", "true"] {
+            assert!(
+                parse(serde_json::json!({ "screen_capture_policy": text }))
+                    .is_err(),
+                "{text}"
+            );
+        }
+        assert!(parse(serde_json::json!({ "screen_capture_policy": true }))
+            .is_err());
+    }
+
+    #[test]
+    fn batch_anonymity_policy_round_trips_through_borsh() {
+        for policy in [BatchAnonymityPolicy::WARN, BatchAnonymityPolicy::REFUSE]
+        {
+            let bytes = borsh::to_vec(&policy).unwrap();
+            assert_eq!(
+                borsh::from_slice::<BatchAnonymityPolicy>(&bytes).unwrap(),
+                policy
+            );
+        }
+        assert!(borsh::from_slice::<BatchAnonymityPolicy>(&[2]).is_err());
+    }
+
+    #[test]
     fn json_only_results_fields_do_not_change_borsh_bytes() {
         let event_presentation = ElectionEventPresentation::default();
         let event_bytes = borsh::to_vec(&event_presentation).unwrap();
         let event_with_results = ElectionEventPresentation {
             results_website: Some("enabled".to_string()),
-            ..event_presentation
+            ..event_presentation.clone()
         };
         assert_eq!(borsh::to_vec(&event_with_results).unwrap(), event_bytes);
+        let event_with_batch_policy = ElectionEventPresentation {
+            batch_anonymity_policy: Some(BatchAnonymityPolicy::REFUSE),
+            ..event_presentation
+        };
+        assert_eq!(
+            borsh::to_vec(&event_with_batch_policy).unwrap(),
+            event_bytes
+        );
 
         let event_with_accessibility = ElectionEventPresentation {
             voter_accessibility_settings_policy: Some(
@@ -3526,6 +4127,15 @@ mod presentation_borsh_compat_tests {
         };
         assert_eq!(borsh::to_vec(&event_with_audio).unwrap(), event_bytes);
 
+        let event_with_screen_capture = ElectionEventPresentation {
+            screen_capture_policy: Some(ScreenCapturePolicy::WarnAndMask),
+            ..ElectionEventPresentation::default()
+        };
+        assert_eq!(
+            borsh::to_vec(&event_with_screen_capture).unwrap(),
+            event_bytes
+        );
+
         let election_presentation = ElectionPresentation::default();
         let election_bytes = borsh::to_vec(&election_presentation).unwrap();
         let election_with_css = ElectionPresentation {
@@ -3533,6 +4143,17 @@ mod presentation_borsh_compat_tests {
             ..election_presentation
         };
         assert_eq!(borsh::to_vec(&election_with_css).unwrap(), election_bytes);
+    }
+
+    #[test]
+    fn ballot_tracker_policy_does_not_change_borsh_bytes() {
+        let event_bytes =
+            borsh::to_vec(&ElectionEventPresentation::default()).unwrap();
+        let event_with_policy = ElectionEventPresentation {
+            ballot_tracker_policy: Some(BallotTrackerPolicy::ALLOW_LEGACY),
+            ..ElectionEventPresentation::default()
+        };
+        assert_eq!(borsh::to_vec(&event_with_policy).unwrap(), event_bytes);
     }
 }
 
@@ -3584,5 +4205,356 @@ mod support_materials_policy_tests {
             materials.effective_policy(),
             SupportMaterialsPolicy::MandatoryForVoting
         );
+    }
+}
+
+#[cfg(test)]
+mod ballot_box_seal_record_policy_tests {
+    use super::*;
+
+    #[test]
+    fn the_default_is_restricted() {
+        assert_eq!(
+            BallotBoxSealRecordPolicy::default(),
+            BallotBoxSealRecordPolicy::RESTRICTED
+        );
+    }
+
+    #[test]
+    fn the_policy_round_trips_through_its_names() {
+        for (policy, name) in [
+            (BallotBoxSealRecordPolicy::RESTRICTED, "restricted"),
+            (BallotBoxSealRecordPolicy::PUBLIC, "public"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(policy).unwrap(),
+                serde_json::json!(name)
+            );
+            assert_eq!(
+                serde_json::from_value::<BallotBoxSealRecordPolicy>(
+                    serde_json::json!(name)
+                )
+                .unwrap(),
+                policy
+            );
+            assert_eq!(policy.to_string(), name);
+            assert_eq!(
+                name.parse::<BallotBoxSealRecordPolicy>().unwrap(),
+                policy
+            );
+        }
+        assert!(serde_json::from_value::<BallotBoxSealRecordPolicy>(
+            serde_json::json!("PUBLIC")
+        )
+        .is_err());
+    }
+
+    fn presentation(json: serde_json::Value) -> ElectionEventPresentation {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn the_accessor_is_public_only_when_set_to_public() {
+        let missing = presentation(serde_json::json!({}));
+        assert_eq!(missing.ballot_box_seal_record_policy, None);
+        assert_eq!(
+            missing.ballot_box_seal_record_policy(),
+            BallotBoxSealRecordPolicy::RESTRICTED
+        );
+        let null = presentation(
+            serde_json::json!({"ballot_box_seal_record_policy": null}),
+        );
+        assert_eq!(
+            null.ballot_box_seal_record_policy(),
+            BallotBoxSealRecordPolicy::RESTRICTED
+        );
+        let restricted = presentation(
+            serde_json::json!({"ballot_box_seal_record_policy": "restricted"}),
+        );
+        assert_eq!(
+            restricted.ballot_box_seal_record_policy(),
+            BallotBoxSealRecordPolicy::RESTRICTED
+        );
+        let public = presentation(
+            serde_json::json!({"ballot_box_seal_record_policy": "public"}),
+        );
+        assert_eq!(
+            public.ballot_box_seal_record_policy(),
+            BallotBoxSealRecordPolicy::PUBLIC
+        );
+    }
+
+    #[test]
+    fn a_presentation_without_the_field_still_deserializes() {
+        let legacy = presentation(serde_json::json!({
+            "ballot_box_seal_policy": "seal-at-close",
+            "skip_election_list": true
+        }));
+        assert_eq!(legacy.ballot_box_seal_record_policy, None);
+        // Borsh skips the field, so ballot-style hashes don't change.
+        let public = ElectionEventPresentation {
+            ballot_box_seal_record_policy: Some(
+                BallotBoxSealRecordPolicy::PUBLIC,
+            ),
+            ..legacy.clone()
+        };
+        assert_eq!(
+            borsh::to_vec(&public).unwrap(),
+            borsh::to_vec(&legacy).unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
+mod ballot_box_seal_policy_tests {
+    use super::*;
+
+    #[test]
+    fn the_default_is_seal_at_close() {
+        assert_eq!(
+            BallotBoxSealPolicy::default(),
+            BallotBoxSealPolicy::SEAL_AT_CLOSE
+        );
+    }
+
+    #[test]
+    fn the_policy_round_trips_through_its_names() {
+        for (policy, name) in [
+            (BallotBoxSealPolicy::DO_NOT_SEAL, "do-not-seal"),
+            (BallotBoxSealPolicy::SEAL_AT_CLOSE, "seal-at-close"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(policy).unwrap(),
+                serde_json::json!(name)
+            );
+            assert_eq!(
+                serde_json::from_value::<BallotBoxSealPolicy>(
+                    serde_json::json!(name)
+                )
+                .unwrap(),
+                policy
+            );
+            assert_eq!(policy.to_string(), name);
+            assert_eq!(name.parse::<BallotBoxSealPolicy>().unwrap(), policy);
+        }
+        assert!(serde_json::from_value::<BallotBoxSealPolicy>(
+            serde_json::json!("SEAL_AT_CLOSE")
+        )
+        .is_err());
+    }
+
+    fn presentation(json: serde_json::Value) -> ElectionEventPresentation {
+        serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn the_accessor_seals_unless_set_to_do_not_seal() {
+        let missing = presentation(serde_json::json!({}));
+        assert_eq!(missing.ballot_box_seal_policy, None);
+        assert_eq!(
+            missing.ballot_box_seal_policy(),
+            BallotBoxSealPolicy::SEAL_AT_CLOSE
+        );
+        let null =
+            presentation(serde_json::json!({"ballot_box_seal_policy": null}));
+        assert_eq!(
+            null.ballot_box_seal_policy(),
+            BallotBoxSealPolicy::SEAL_AT_CLOSE
+        );
+        let off = presentation(
+            serde_json::json!({"ballot_box_seal_policy": "do-not-seal"}),
+        );
+        assert_eq!(
+            off.ballot_box_seal_policy(),
+            BallotBoxSealPolicy::DO_NOT_SEAL
+        );
+        let on = presentation(
+            serde_json::json!({"ballot_box_seal_policy": "seal-at-close"}),
+        );
+        assert_eq!(
+            on.ballot_box_seal_policy(),
+            BallotBoxSealPolicy::SEAL_AT_CLOSE
+        );
+    }
+
+    #[test]
+    fn a_presentation_without_the_field_still_deserializes() {
+        let legacy = presentation(serde_json::json!({
+            "locked_down": "not-locked-down",
+            "skip_election_list": true
+        }));
+        assert_eq!(legacy.ballot_box_seal_policy, None);
+        assert_eq!(legacy.locked_down, Some(LockedDown::NOT_LOCKED_DOWN));
+        // Borsh skips the field, so ballot-style hashes don't change.
+        let sealed = ElectionEventPresentation {
+            ballot_box_seal_policy: Some(BallotBoxSealPolicy::SEAL_AT_CLOSE),
+            ..legacy.clone()
+        };
+        assert_eq!(
+            borsh::to_vec(&sealed).unwrap(),
+            borsh::to_vec(&legacy).unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
+mod candidates_layout_tests {
+    use super::*;
+
+    #[test]
+    fn the_default_is_the_list() {
+        assert_eq!(CandidatesLayout::default(), CandidatesLayout::List);
+    }
+
+    #[test]
+    fn the_layout_round_trips_through_its_names() {
+        for (layout, name) in [
+            (CandidatesLayout::List, "list"),
+            (CandidatesLayout::PaperGrid, "paper-grid"),
+        ] {
+            assert_eq!(
+                serde_json::to_value(layout).unwrap(),
+                serde_json::json!(name)
+            );
+            assert_eq!(
+                serde_json::from_value::<CandidatesLayout>(serde_json::json!(
+                    name
+                ))
+                .unwrap(),
+                layout
+            );
+            assert_eq!(layout.to_string(), name);
+            assert_eq!(name.parse::<CandidatesLayout>().unwrap(), layout);
+        }
+    }
+
+    #[test]
+    fn an_unknown_layout_is_rejected() {
+        assert!(
+            serde_json::from_value::<CandidatesLayout>(serde_json::json!(
+                "grid"
+            ))
+            .is_err()
+        );
+        assert!("grid".parse::<CandidatesLayout>().is_err());
+    }
+
+    #[test]
+    fn a_presentation_without_the_field_has_no_layout() {
+        let presentation: ContestPresentation =
+            serde_json::from_value(serde_json::json!({"columns": 2})).unwrap();
+        assert_eq!(presentation.candidates_layout, None);
+        assert_eq!(ContestPresentation::new().candidates_layout, None);
+    }
+
+    #[test]
+    fn an_absent_layout_is_not_written() {
+        let value =
+            serde_json::to_value(ContestPresentation::default()).unwrap();
+        assert!(value.get("candidates_layout").is_none());
+    }
+
+    #[test]
+    fn a_presentation_reads_and_writes_the_paper_grid() {
+        let presentation: ContestPresentation =
+            serde_json::from_value(serde_json::json!({
+                "candidates_layout": "paper-grid"
+            }))
+            .unwrap();
+        assert_eq!(
+            presentation.candidates_layout,
+            Some(CandidatesLayout::PaperGrid)
+        );
+        assert_eq!(
+            serde_json::to_value(&presentation).unwrap()["candidates_layout"],
+            serde_json::json!("paper-grid")
+        );
+    }
+
+    #[test]
+    fn the_layout_does_not_change_the_ballot_style_bytes() {
+        let legacy = ContestPresentation::default();
+        let paper = ContestPresentation {
+            candidates_layout: Some(CandidatesLayout::PaperGrid),
+            ..ContestPresentation::default()
+        };
+        assert_eq!(
+            borsh::to_vec(&paper).unwrap(),
+            borsh::to_vec(&legacy).unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
+mod electoral_log_signer_policy_tests {
+    use super::*;
+
+    #[test]
+    fn events_without_the_setting_keep_software_keys() {
+        let presentation: ElectionEventPresentation =
+            serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(presentation.electoral_log_signer_policy, None);
+        assert_eq!(
+            presentation.electoral_log_signer_policy.unwrap_or_default(),
+            ElectoralLogSignerPolicy::SOFTWARE
+        );
+    }
+
+    #[test]
+    fn the_setting_does_not_change_borsh_bytes_or_unset_json() {
+        let without =
+            borsh::to_vec(&ElectionEventPresentation::default()).unwrap();
+        let with = ElectionEventPresentation {
+            electoral_log_signer_policy: Some(
+                ElectoralLogSignerPolicy::EXTERNAL,
+            ),
+            ..ElectionEventPresentation::default()
+        };
+        assert_eq!(
+            borsh::to_vec(&with).unwrap(),
+            without,
+            "ballot_style_hash must not change"
+        );
+        let json =
+            serde_json::to_value(ElectionEventPresentation::default()).unwrap();
+        assert!(json.get("electoral_log_signer_policy").is_none());
+    }
+
+    #[test]
+    fn a_borsh_round_trip_drops_the_setting_so_it_is_read_from_json_only() {
+        // The consequence of the Borsh skip: a presentation decoded from a
+        // ballot style always reads as unset (software). Windmill reads the
+        // setting from the event's stored JSON only.
+        let with = ElectionEventPresentation {
+            electoral_log_signer_policy: Some(
+                ElectoralLogSignerPolicy::EXTERNAL,
+            ),
+            ..ElectionEventPresentation::default()
+        };
+        let decoded: ElectionEventPresentation =
+            borsh::from_slice(&borsh::to_vec(&with).unwrap()).unwrap();
+        assert_eq!(decoded.electoral_log_signer_policy, None);
+    }
+
+    #[test]
+    fn the_setting_reads_and_writes_its_names_and_refuses_others() {
+        let presentation: ElectionEventPresentation = serde_json::from_value(
+            serde_json::json!({"electoral_log_signer_policy": "external"}),
+        )
+        .unwrap();
+        assert_eq!(
+            presentation.electoral_log_signer_policy,
+            Some(ElectoralLogSignerPolicy::EXTERNAL)
+        );
+        let written = serde_json::to_value(&presentation).unwrap();
+        assert_eq!(written["electoral_log_signer_policy"], "external");
+        assert_eq!(
+            "software".parse::<ElectoralLogSignerPolicy>().unwrap(),
+            ElectoralLogSignerPolicy::SOFTWARE
+        );
+        assert!(serde_json::from_value::<ElectionEventPresentation>(
+            serde_json::json!({"electoral_log_signer_policy": "other"})
+        )
+        .is_err());
     }
 }

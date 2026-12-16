@@ -45,7 +45,7 @@ in
 {
   # https://devenv.sh/basics/
   env = {
-    FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+    FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts pkgs.liberation_ttf ]; };
     REGISTRY = "localhost:5000";
     OPENWHISK_BASIC_AUTH = "23bc46b1-71f6-4ed5-8c54-816aa4f8c502:123zO3xZCLrMN6v2BKK1dXYFpXlPkccOFqm12CdAsMgRU4VrNZ9lyGVCGuMDGIwP";
     # NOTE(ereslibre): You will find this Base Image duplicated in
@@ -77,9 +77,6 @@ in
     postgresql_18
     openssh
 
-    # immudb
-    go
-
     # To be able to use vim in the terminal
     vim
 
@@ -108,14 +105,14 @@ in
     firefox
     k6 # HTTP cast load generator, pinned by devenv.lock.
 
-    # to build the rug backend in strand/braid
+    # to build native cryptographic arithmetic
     gcc
     m4
 
     # count line numbers
     scc
 
-    # for development of immudb local store
+    # SQLite utilities
     sqlite
 
     # rust dependencies

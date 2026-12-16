@@ -42,7 +42,15 @@ let boundaries: ReturnType<typeof eventDataBoundaries>
 
 // The edit view provides the record and the save; like EditBase, the save applies the
 // button's transform before writing.
-function Fixture({transform, saved, saveError}: Scenario) {
+function Fixture({
+    transform,
+    saved,
+    saveError,
+    neverOpened,
+    sealAtClose,
+    presentation,
+    externalId,
+}: Scenario) {
     const {permissions, tenant} = useStoryGlobals()
     const save: SaveHandler<RaRecord> = async (values, options) => {
         const data = options?.transform ? await options.transform(values) : values
@@ -58,7 +66,15 @@ function Fixture({transform, saved, saveError}: Scenario) {
         >
             <WidgetsContextProvider>
                 <ResourceContextProvider value="sequent_backend_election_event">
-                    <RecordContextProvider value={eventDataEvent()}>
+                    <RecordContextProvider
+                        value={eventDataEvent(
+                            false,
+                            neverOpened,
+                            sealAtClose,
+                            presentation ?? {},
+                            externalId
+                        )}
+                    >
                         <SaveContextProvider
                             value={{save, saving: false, mutationMode: "pessimistic"}}
                         >
@@ -70,6 +86,9 @@ function Fixture({transform, saved, saveError}: Scenario) {
         </AdminStoryProvider>
     )
 }
+
+/** An event that says it doesn't seal: without a policy, an event seals at close (#4445). */
+const DO_NOT_SEAL = {presentation: {ballot_box_seal_policy: "do-not-seal"}}
 
 const JSON_CONTRAST = "The JSON editors' item counts are light grey below the contrast minimum."
 
@@ -141,6 +160,17 @@ async function notified(message: string) {
 const saveButton = (canvasElement: HTMLElement) =>
     within(canvasElement).getByRole("button", {name: "Save"})
 
+export const PrivacyFollowsBallotDesign: Story = {
+    play: async ({canvasElement}) => {
+        await loaded(canvasElement)
+        const design = section(canvasElement, "ballotDesign").closest(".MuiAccordion-root")
+        const privacy = section(canvasElement, "ballotPrivacy.settings.title").closest(
+            ".MuiAccordion-root"
+        )
+        expect(design?.nextElementSibling).toBe(privacy)
+    },
+}
+
 async function editDescription(canvasElement: HTMLElement) {
     const canvas = await loaded(canvasElement)
     const description = canvas.getByRole("textbox", {name: field("description")})
@@ -160,6 +190,16 @@ export const Populated: Story = {
         await expect(
             canvas.getByRole("button", {name: i18n.t("googleMeet.generateButton")})
         ).toBeVisible()
+        const actions = canvas
+            .getByRole("button", {name: edit("importCandidates")})
+            .closest(".list-actions")
+        expect(actions).not.toBeNull()
+        const readiness = within(actions as HTMLElement).getByRole("button", {
+            name: i18n.t("readiness.action"),
+        })
+        await expect(readiness).toBeVisible()
+        expect(readiness.getBoundingClientRect().left).toBeGreaterThanOrEqual(0)
+        expect(readiness.getBoundingClientRect().right).toBeLessThanOrEqual(window.innerWidth)
         expect(saveButton(canvasElement)).toBeDisabled()
         await waitFor(() =>
             expect(operations()).toEqual(
@@ -263,6 +303,7 @@ export const WithoutRealmAttributes: Story = {
     play: async ({canvasElement}) => {
         const canvas = await loaded(canvasElement)
         expect(canvas.queryByRole("button", {name: edit("realm_attributes")})).toBeNull()
+        expect(canvas.queryByRole("button", {name: i18n.t("readiness.action")})).toBeNull()
         expect(canvas.queryByRole("button", {name: i18n.t("googleMeet.generateButton")})).toBeNull()
         expect(canvas.getByRole("textbox", {name: field("name")})).toBeEnabled()
         await waitFor(() => expect(operations()).toContain("GetRealmPasswordPolicy"))
@@ -277,6 +318,7 @@ export const LockedDownAdministrator: Story = {
         const canvas = await loaded(canvasElement)
         // Without the event write permission there is nothing to save.
         expect(canvas.getByRole("textbox", {name: field("name")})).toBeDisabled()
+        expect(canvas.getByRole("textbox", {name: field("externalId")})).toBeDisabled()
         expect(canvas.queryByRole("button", {name: "Save"})).toBeNull()
         await openSection(canvasElement, "advancedConfigurations")
         await expect(canvas.getByRole("combobox", {name: results("policyAccess")})).toBeVisible()
@@ -313,6 +355,15 @@ export const SaveTheEvent: Story = {
                 }),
             },
         })
+        // An event without a seal policy is saved without one (VOTE-FREEZE), nor a
+        // seal record policy.
+        expect(
+            (values as {presentation: Record<string, unknown>}).presentation.ballot_box_seal_policy
+        ).toBeUndefined()
+        expect(
+            (values as {presentation: Record<string, unknown>}).presentation
+                .ballot_box_seal_record_policy
+        ).toBeUndefined()
         const custom = boundaries.graphql.calls.filter(({name}) => name === "SetCustomUrls")
         expect(custom.map(({variables}) => variables.key)).toEqual(["login", "enrollment", "saml"])
         expect(custom[0].variables).toMatchObject({election_id: EVENT_ID, dns_prefix: ""})
@@ -331,6 +382,65 @@ export const SaveTheEvent: Story = {
         // The unchanged password policy and realm attributes are not written.
         expect(operations()).not.toContain("UpdateRealmPasswordPolicy")
         expect(operations()).not.toContain("UpdateRealmAttributes")
+    },
+}
+
+export const ExternalIdIsReadOnlyOnceSet: Story = {
+    args: {externalId: "legacy-seat-v1:11"},
+    play: async ({canvasElement}) => {
+        const canvas = await loaded(canvasElement)
+        const externalId = canvas.getByRole("textbox", {name: field("externalId")})
+        await expect(externalId).toBeVisible()
+        expect(externalId).toHaveValue("legacy-seat-v1:11")
+        expect(externalId).toHaveAttribute("readonly")
+        // It sits above the language tabs: one ID for the event, not one per language.
+        expect(externalId.compareDocumentPosition(canvas.getByRole("tab", {name: "English"}))).toBe(
+            Node.DOCUMENT_POSITION_FOLLOWING
+        )
+    },
+}
+
+export const SetTheExternalIdWhileEmpty: Story = {
+    parameters: {widgets: ["EventSaveButton", "ResultsWebsitePolicyFields"]},
+    play: async ({canvasElement, args}) => {
+        const canvas = await loaded(canvasElement)
+        const externalId = canvas.getByRole("textbox", {name: field("externalId")})
+        expect(externalId).toHaveValue("")
+        expect(externalId).not.toHaveAttribute("readonly")
+        await userEvent.type(externalId, "  council-2026 ")
+        await userEvent.click(saveButton(canvasElement))
+        await waitFor(() => expect(args.saved).toHaveBeenCalledTimes(1))
+        // The ID is stored without the blanks around it.
+        expect(args.transform.mock.calls[0][0]).toMatchObject({external_id: "council-2026"})
+    },
+}
+
+export const SaveKeepsTheStoredExternalId: Story = {
+    args: {externalId: " legacy-seat-v1:11 "},
+    parameters: {widgets: ["EventSaveButton", "ResultsWebsitePolicyFields"]},
+    play: async ({canvasElement, args}) => {
+        await editDescription(canvasElement)
+        await userEvent.click(saveButton(canvasElement))
+        await waitFor(() => expect(args.saved).toHaveBeenCalledTimes(1))
+        // It is read-only once set: an unrelated save keeps it exactly as stored.
+        expect(args.transform.mock.calls[0][0]).toMatchObject({
+            external_id: " legacy-seat-v1:11 ",
+        })
+    },
+}
+
+export const SaveWithoutAnExternalId: Story = {
+    parameters: {widgets: ["EventSaveButton", "ResultsWebsitePolicyFields"]},
+    play: async ({canvasElement, args}) => {
+        await editDescription(canvasElement)
+        const externalId = within(canvasElement).getByRole("textbox", {
+            name: field("externalId"),
+        })
+        await userEvent.type(externalId, "   ")
+        await userEvent.click(saveButton(canvasElement))
+        await waitFor(() => expect(args.saved).toHaveBeenCalledTimes(1))
+        // A blank ID stays empty, so it can still be set later.
+        expect(args.transform.mock.calls[0][0]).toMatchObject({external_id: null})
     },
 }
 
@@ -381,6 +491,8 @@ export const AuthenticatedAreaResults: Story = {
 }
 
 export const WeightedVotingConflicts: Story = {
+    // With Seal at close the weighted voting policy is locked once voting opened.
+    args: DO_NOT_SEAL,
     parameters: openedSection,
     play: async ({canvasElement, args}) => {
         await loaded(canvasElement)
@@ -479,5 +591,149 @@ export const LifecycleRadioAlignment: Story = {
                 Math.abs(text.getBoundingClientRect().top - icon.getBoundingClientRect().top)
             ).toBeLessThan(5)
         }
+    },
+}
+
+const sealPolicy = () => field("ballotBoxSealPolicy.policyLabel")
+
+/** VOTE-FREEZE: before voting opens, the ballot box seal policy can be chosen. */
+export const BallotBoxSealPolicyBeforeVoting: Story = {
+    args: {neverOpened: true},
+    parameters: openedSection,
+    play: async ({canvasElement}) => {
+        await loaded(canvasElement)
+        await openSection(canvasElement, "advancedConfigurations")
+        const select = within(canvasElement).getByRole("combobox", {name: sealPolicy()})
+        await choose(canvasElement, sealPolicy(), "Seal at close")
+        await expect(
+            within(canvasElement).getByText(
+                /When voting closes, the ballot box of each area is sealed.*It cannot be changed after voting has opened\./
+            )
+        ).toBeVisible()
+    },
+}
+
+/** VOTE-FREEZE: once voting has opened, the policy is read-only, as the database requires. */
+export const BallotBoxSealPolicyLockedAfterVoting: Story = {
+    args: DO_NOT_SEAL,
+    parameters: openedSection,
+    play: async ({canvasElement}) => {
+        await loaded(canvasElement)
+        await openSection(canvasElement, "advancedConfigurations")
+        const select = within(canvasElement).getByRole("combobox", {name: sealPolicy()})
+        await expect(select).toHaveTextContent("Do not seal")
+        // The helper says it is locked now, and where voting opened.
+        await expect(
+            await within(canvasElement).findByText(/Locked: voting has opened in /)
+        ).toBeVisible()
+        // Read-only: it doesn't open its options.
+        await userEvent.click(select)
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        expect(within(document.body).queryByRole("listbox")).toBeNull()
+    },
+}
+
+/**
+ * VOTE-FREEZE (R7 S4): on a seal-at-close event where voting has opened, the
+ * settings the seal relies on are locked and say why; an ordinary save
+ * doesn't write values the event doesn't have, so the database doesn't
+ * refuse it.
+ */
+export const SealSettingsLockedAfterVoting: Story = {
+    args: {sealAtClose: true},
+    parameters: openedSection,
+    play: async ({canvasElement, args}) => {
+        // An ordinary edit first, while the general section is open.
+        await editDescription(canvasElement)
+        await openSection(canvasElement, "advancedConfigurations")
+        const canvas = within(canvasElement)
+        await waitFor(() =>
+            expect(
+                canvas.getAllByText(/With Seal at close, the seal relies on this setting\./)
+            ).toHaveLength(3)
+        )
+        for (const label of [
+            field("contestEncryptionPolicy.policyLabel"),
+            field("weightedVotingPolicy.policyLabel"),
+            field("delegatedVotingPolicy.policyLabel"),
+        ]) {
+            await userEvent.click(canvas.getByRole("combobox", {name: label}))
+            await new Promise((resolve) => setTimeout(resolve, 200))
+            expect(within(document.body).queryByRole("listbox")).toBeNull()
+        }
+        await userEvent.click(saveButton(canvasElement))
+        await waitFor(() => expect(args.saved).toHaveBeenCalledTimes(1))
+        const [values] = args.transform.mock.calls[0]
+        const presentation = (values as {presentation: Record<string, unknown>}).presentation
+        // The fixture event has no contest encryption or weighted voting policy: none is added.
+        // (undefined is left out when the presentation is written as JSON)
+        expect(presentation.contest_encryption_policy).toBeUndefined()
+        expect(presentation.weighted_voting_policy).toBeUndefined()
+        expect(presentation.delegated_voting_policy).toBe("disabled")
+    },
+}
+
+const sealRecordPolicy = () => field("ballotBoxSealRecordPolicy.policyLabel")
+const RESTRICTED_HELP = /Only administrators can download it; share it with observers\./
+const PUBLIC_HELP =
+    /Anyone with the event's ids can download it, without signing in; it shows how each ballot counted\./
+
+/**
+ * VOTE-FREEZE: the Seal Record Publication policy shows only with Seal at
+ * close; each option says who can download the record, and the choice is
+ * saved.
+ */
+export const SealRecordPolicyBeforeVoting: Story = {
+    args: {neverOpened: true, ...DO_NOT_SEAL},
+    parameters: openedSection,
+    play: async ({canvasElement, args}) => {
+        await loaded(canvasElement)
+        await openSection(canvasElement, "advancedConfigurations")
+        const canvas = within(canvasElement)
+        expect(canvas.queryByRole("combobox", {name: sealRecordPolicy()})).toBeNull()
+        await choose(canvasElement, sealPolicy(), "Seal at close")
+        const select = await canvas.findByRole("combobox", {name: sealRecordPolicy()})
+        // Unset reads as its default, Restricted.
+        await expect(select).toHaveTextContent("Restricted")
+        await expect(canvas.getByText(RESTRICTED_HELP)).toBeVisible()
+        await choose(canvasElement, sealRecordPolicy(), "Public")
+        await expect(canvas.getByText(PUBLIC_HELP)).toBeVisible()
+        await userEvent.click(saveButton(canvasElement))
+        await waitFor(() => expect(args.saved).toHaveBeenCalledTimes(1))
+        const [values] = args.transform.mock.calls[0]
+        expect((values as {presentation: Record<string, unknown>}).presentation).toMatchObject({
+            ballot_box_seal_policy: "seal-at-close",
+            ballot_box_seal_record_policy: "public",
+        })
+    },
+}
+
+/**
+ * VOTE-FREEZE: once voting has opened on a seal-at-close event, the Seal
+ * Record Publication policy is read-only like the seal policy, and an
+ * ordinary save doesn't add it.
+ */
+export const SealRecordPolicyLockedAfterVoting: Story = {
+    args: {sealAtClose: true},
+    parameters: openedSection,
+    play: async ({canvasElement, args}) => {
+        await editDescription(canvasElement)
+        await openSection(canvasElement, "advancedConfigurations")
+        const canvas = within(canvasElement)
+        const select = await canvas.findByRole("combobox", {name: sealRecordPolicy()})
+        await expect(select).toHaveTextContent("Restricted")
+        await expect(canvas.getByText(RESTRICTED_HELP)).toHaveTextContent(
+            /Locked: voting has opened in /
+        )
+        await userEvent.click(select)
+        await new Promise((resolve) => setTimeout(resolve, 300))
+        expect(within(document.body).queryByRole("listbox")).toBeNull()
+        await userEvent.click(saveButton(canvasElement))
+        await waitFor(() => expect(args.saved).toHaveBeenCalledTimes(1))
+        const [values] = args.transform.mock.calls[0]
+        expect(
+            (values as {presentation: Record<string, unknown>}).presentation
+                .ballot_box_seal_record_policy
+        ).toBeUndefined()
     },
 }

@@ -45,7 +45,13 @@ CRUD endpoints for:
 - tally-results-read
 - tally-resolution-submit
 - publish-read|write
+- publish-election-write (an election's own publication, not the whole election event's)
 - logs-read
+- tenant-logs-read|export (the tenant log in Settings > Logs)
+- electoral-log-audit
+- electoral-log-console-read|query
+- electoral-log-personal-data-read
+- task-queues-read|write|query (super-admin tenant only)
 - keys-read
 - contest-create|read|write|delete
 - candidate-create|read|write|delete
@@ -55,9 +61,10 @@ CRUD endpoints for:
 - election-event-voter-list-reconciliation
 - monitoring-view|configure
 - approval-matrix-write
+- readiness-check (compare tested and official events and sign successful readiness evidence)
 - signing-rules-read|write
 - signing-certificates-read|register|revoke
 - signing-issuers-write
 - signing-checks-write
 - signing-requests-read|cancel|export
-- sign-initialize-voting|open-voting|close-voting|generate-election-returns|generate-reports|transmit-results|approve-voter|approve-configuration|key-ceremony|tally-key (one per protected action: `sign-<action id>`)
+- sign-initialize-voting|open-voting|close-voting|generate-election-returns|generate-reports|generate-vvpat|transmit-results|approve-voter|authorize-manual-verification|approve-configuration|key-ceremony|tally-key (one per protected action: `sign-<action id>`)

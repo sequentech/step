@@ -7,6 +7,7 @@ import DefaultPage from "keycloakify/login/DefaultPage"
 import DefaultTemplate from "keycloakify/login/Template"
 import type {KcContext} from "./KcContext"
 import {useI18n} from "./i18n"
+import {useStableMessages} from "./stableMessages"
 import Template from "./Template"
 
 const Login = lazy(() => import("./pages/Login"))
@@ -17,13 +18,15 @@ const ScanovateError = lazy(() => import("./pages/ScanovateError"))
 const ScanovateConfirmation = lazy(() => import("./pages/ScanovateConfirmation"))
 const Register = lazy(() => import("./pages/Register"))
 const EnrollmentFinish = lazy(() => import("./pages/EnrollmentFinish"))
+const EnrollmentAuthenticatorApp = lazy(() => import("./pages/EnrollmentAuthenticatorApp"))
+const LoginOtp = lazy(() => import("./pages/LoginOtp"))
 const UserProfileFormFields = lazy(() => import("keycloakify/login/UserProfileFormFields"))
 
 const classes = {} satisfies {[key in ClassKey]?: string}
 
 export default function KcPage(props: {kcContext: KcContext}) {
     const {kcContext} = props
-    const {i18n} = useI18n({kcContext})
+    const i18n = useStableMessages(useI18n({kcContext}).i18n)
 
     return (
         <Suspense>
@@ -99,6 +102,26 @@ export default function KcPage(props: {kcContext: KcContext}) {
                                 classes={classes}
                             />
                         )
+                    case "enrollment-authenticator-app.ftl":
+                        return (
+                            <EnrollmentAuthenticatorApp
+                                kcContext={kcContext}
+                                i18n={i18n}
+                                Template={Template}
+                                doUseDefaultCss={false}
+                                classes={classes}
+                            />
+                        )
+                    case "login-otp.ftl":
+                        return (
+                            <LoginOtp
+                                kcContext={kcContext}
+                                i18n={i18n}
+                                Template={Template}
+                                doUseDefaultCss={false}
+                                classes={classes}
+                            />
+                        )
                     case "registration-finish.ftl":
                     case "registration-manual-finish.ftl":
                     case "registration-rejected-finish.ftl":
@@ -113,6 +136,9 @@ export default function KcPage(props: {kcContext: KcContext}) {
                             />
                         )
                     // Synthetic fallback; mounted themes inherit unported FreeMarker pages.
+                    // Intended for the contact change (message-otp.enter-app-contact.ftl and
+                    // message-otp.enter-otp.ftl): the voter sees the FreeMarker pages, and their
+                    // resetAppOtp.* texts come from the server bundles through context.ftl.
                     default:
                         return (
                             <DefaultPage

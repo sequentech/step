@@ -3,12 +3,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::ballot::*;
 use crate::ballot::{
-    sign_hashable_ballot_with_ephemeral_voter_signing_key,
-    verify_ballot_signature,
+    sign_hashable_ballot_with_voter_signing_key, verify_ballot_signature,
 };
 use crate::ballot_codec::bigint::BigUIntCodec;
 use crate::ballot_codec::multi_ballot::*;
 use crate::ballot_codec::raw_ballot::RawBallotCodec;
+use crate::ballot_receipt::{
+    cast_statement_bytes, forget_voter_signing_key, keep_voter_signing_key,
+    normalize_ballot_id, sign_cast_statement_with_kept_key,
+    verify_cast_receipt, verify_received_ballot, CastReceipt, ReceivedBallot,
+};
 use crate::election_config::slates::coverage::slates_coverage;
 use crate::election_config::slates::selection::apply_slate;
 use crate::election_config::slates::{
@@ -31,7 +35,14 @@ use crate::util::locale::{
     iso_639_2t_to_bcp47, locale_to_internal_language_code,
 };
 use crate::util::normalize_vote::*;
-use strand::backend::ristretto::RistrettoCtx;
+use crate::voter_credential::{
+    verify_voter_credential, VoterCredential, VoterCredentialCheck,
+    VoterCredentialIssuer,
+};
+use base64::engine::general_purpose;
+use base64::Engine as _;
+use voting_crypto::signing::SigningKey;
+use voting_crypto::RistrettoCtx;
 use wasm_bindgen::prelude::*;
 extern crate console_error_panic_hook;
 use crate::util::voting_screen::{
@@ -125,9 +136,8 @@ pub fn to_hashable_ballot_js(
             .into_json()?;
 
     // Test deserializing auditable ballot contests
-    let _auditable_ballot_contests = auditable_ballot
-        .deserialize_contests::<RistrettoCtx>()
-        .map_err(|err| {
+    let _auditable_ballot_contests =
+        auditable_ballot.deserialize_contests().map_err(|err| {
             JsValue::from(ErrorStatus {
                 error_type: BallotError::DESERIALIZE_AUDITABLE_ERROR,
                 error_msg: format!(
@@ -150,9 +160,8 @@ pub fn to_hashable_ballot_js(
         })?;
 
     // Test deserializing hashable ballot contests
-    let _hashable_ballot_contests = deserialized_ballot
-        .deserialize_contests::<RistrettoCtx>()
-        .map_err(|err| {
+    let _hashable_ballot_contests =
+        deserialized_ballot.deserialize_contests().map_err(|err| {
             JsValue::from(ErrorStatus {
                 error_type: BallotError::DESERIALIZE_HASHABLE_ERROR,
                 error_msg: format!(
@@ -193,7 +202,7 @@ pub fn to_hashable_multi_ballot_js(
 
     // Test deserializing auditable ballot contests
     let _auditable_ballot_contests = auditable_multi_ballot
-        .deserialize_contests::<RistrettoCtx>()
+        .deserialize_contests()
         .map_err(|err| {
             JsValue::from(ErrorStatus {
                 error_type: BallotError::DESERIALIZE_AUDITABLE_ERROR,
@@ -219,9 +228,8 @@ pub fn to_hashable_multi_ballot_js(
         )?;
 
     // Test deserializing hashable ballot contests
-    let _hashable_ballot_contests = deserialized_ballot
-        .deserialize_contests::<RistrettoCtx>()
-        .map_err(|err| {
+    let _hashable_ballot_contests =
+        deserialized_ballot.deserialize_contests().map_err(|err| {
             JsValue::from(ErrorStatus {
                 error_type: BallotError::DESERIALIZE_HASHABLE_ERROR,
                 error_msg: format!(
@@ -344,13 +352,12 @@ pub fn encrypt_decoded_contest_js(
     let ctx = RistrettoCtx;
 
     // encrypt ballot
-    let auditable_ballot = encrypt_decoded_contest::<RistrettoCtx>(
-        &ctx,
-        &decoded_contests,
-        &election,
-    )
-    .map_err(|err| format!("Error encrypting decoded contests {:?}", err))
-    .into_json()?;
+    let auditable_ballot =
+        encrypt_decoded_contest(&ctx, &decoded_contests, &election)
+            .map_err(|err| {
+                format!("Error encrypting decoded contests {:?}", err)
+            })
+            .into_json()?;
 
     // convert to json output
     let serializer = Serializer::json_compatible();
@@ -387,13 +394,12 @@ pub fn encrypt_decoded_multi_contest_js(
     let ctx = RistrettoCtx;
 
     // encrypt ballot
-    let auditable_multi_ballot = encrypt_decoded_multi_contest::<RistrettoCtx>(
-        &ctx,
-        &decoded_multi_contests,
-        &election,
-    )
-    .map_err(|err| format!("Error encrypting decoded contests {:?}", err))
-    .into_json()?;
+    let auditable_multi_ballot =
+        encrypt_decoded_multi_contest(&ctx, &decoded_multi_contests, &election)
+            .map_err(|err| {
+                format!("Error encrypting decoded contests {:?}", err)
+            })
+            .into_json()?;
 
     // convert to json output
     let serializer = Serializer::json_compatible();
@@ -429,8 +435,7 @@ pub fn decode_auditable_ballot_js(
                 )
             })
             .into_json()?;
-    let plaintext = map_to_decoded_contest::<RistrettoCtx>(&auditable_ballot)
-        .into_json()?;
+    let plaintext = map_to_decoded_contest(&auditable_ballot).into_json()?;
     // https://crates.io/crates/serde-wasm-bindgen
     let serializer = Serializer::json_compatible();
     plaintext
@@ -467,8 +472,7 @@ pub fn decode_auditable_multi_ballot_js(
             .into_json()?;
 
     let plaintext =
-        map_to_decoded_multi_contest::<RistrettoCtx>(&auditable_multi_ballot)
-            .into_json()?;
+        map_to_decoded_multi_contest(&auditable_multi_ballot).into_json()?;
     // https://crates.io/crates/serde-wasm-bindgen
     let serializer = Serializer::json_compatible();
     plaintext
@@ -923,7 +927,7 @@ pub fn generate_sample_auditable_ballot_js() -> Result<JsValue, JsValue> {
     let ctx = RistrettoCtx;
     let ballot_style = get_writein_ballot_style();
     let decoded_contest = get_writein_plaintext();
-    let auditable_ballot = encrypt::encrypt_decoded_contest::<RistrettoCtx>(
+    let auditable_ballot = encrypt::encrypt_decoded_contest(
         &ctx,
         &vec![decoded_contest.clone()],
         &ballot_style,
@@ -1079,12 +1083,16 @@ pub fn sign_hashable_ballot_with_ephemeral_voter_signing_key_js(
         })?;
 
     // Generates ephemeral voter signing key and signs the ballot
-    let signed_content = sign_hashable_ballot_with_ephemeral_voter_signing_key(
+    let voter_sk = SigningKey::generate()
+        .map_err(|err| format!("Error generating secret key: {err}"))?;
+    let signed_content = sign_hashable_ballot_with_voter_signing_key(
+        &voter_sk,
         &ballot_id,
         &election_id,
         &hashable_ballot,
     )
     .map_err(|err| format!("Error signing the ballot signature: {err}"))?;
+    keep_voter_signing_key(&election_id, voter_sk);
     serde_wasm_bindgen::to_value(&signed_content)
         .map_err(|err| format!("Error writing javascript string: {err}",))
         .into_json()
@@ -1128,14 +1136,18 @@ pub fn sign_hashable_multi_ballot_with_ephemeral_voter_signing_key_js(
         .into_json()?;
 
     // Generates ephemeral voter signing key and signs the ballot
-    let signed_content =
-        sign_hashable_multi_ballot_with_ephemeral_voter_signing_key(
-            &ballot_id,
-            &election_id,
-            &hashable_multi_ballot,
-        )
-        .map_err(|err| format!("Error signing the ballot: {err}"))
+    let voter_sk = SigningKey::generate()
+        .map_err(|err| format!("Error generating secret key: {err}"))
         .into_json()?;
+    let signed_content = sign_hashable_multi_ballot_with_voter_signing_key(
+        &voter_sk,
+        &ballot_id,
+        &election_id,
+        &hashable_multi_ballot,
+    )
+    .map_err(|err| format!("Error signing the ballot: {err}"))
+    .into_json()?;
+    keep_voter_signing_key(&election_id, voter_sk);
     serde_wasm_bindgen::to_value(&signed_content)
         .map_err(|err| format!("Error writing javascript string: {err}",))
         .into_json()
@@ -1208,6 +1220,83 @@ pub fn verify_ballot_signature_js(
         .into_json()
 }
 
+/// Returns `true` when every ciphertext in the auditable ballot is the
+/// encryption of the plaintext and randomness the ballot carries. Returns
+/// `false` on a mismatch and fails on any ballot that cannot be checked, so
+/// callers fail closed either way.
+#[wasm_bindgen]
+pub fn verify_auditable_ballot_ciphertext_js(
+    auditable_ballot_json: JsValue,
+) -> Result<JsValue, JsValue> {
+    let auditable_ballot_js: Value =
+        serde_wasm_bindgen::from_value(auditable_ballot_json)
+            .map_err(|err| {
+                format!(
+                    "Error parsing auditable ballot javascript string: {}",
+                    err
+                )
+            })
+            .into_json()?;
+    let auditable_ballot: AuditableBallot =
+        deserialize_value(auditable_ballot_js)
+            .map_err(|err| {
+                format!("Error deserializing auditable ballot: {err}")
+            })
+            .into_json()?;
+
+    let is_consistent = ciphertext_check_result(
+        verify_auditable_ballot_ciphertexts(&RistrettoCtx, &auditable_ballot),
+    )?;
+
+    serde_wasm_bindgen::to_value(&is_consistent)
+        .map_err(|err| format!("Error writing javascript string: {err}"))
+        .into_json()
+}
+
+/// Multi-contest counterpart of [`verify_auditable_ballot_ciphertext_js`].
+#[wasm_bindgen]
+pub fn verify_auditable_multi_ballot_ciphertext_js(
+    auditable_multi_ballot_json: JsValue,
+) -> Result<JsValue, JsValue> {
+    let auditable_multi_ballot_js: Value =
+        serde_wasm_bindgen::from_value(auditable_multi_ballot_json)
+            .map_err(|err| {
+                format!("Error parsing auditable multi ballot: {}", err)
+            })
+            .into_json()?;
+    let auditable_multi_ballot: AuditableMultiBallot =
+        deserialize_value(auditable_multi_ballot_js)
+            .map_err(|err| {
+                format!("Error deserializing auditable multi ballot: {err}")
+            })
+            .into_json()?;
+
+    let is_consistent =
+        ciphertext_check_result(verify_auditable_multi_ballot_ciphertext(
+            &RistrettoCtx,
+            &auditable_multi_ballot,
+        ))?;
+
+    serde_wasm_bindgen::to_value(&is_consistent)
+        .map_err(|err| format!("Error writing javascript string: {err}"))
+        .into_json()
+}
+
+/// A ciphertext mismatch is a verification verdict (`false`); anything else
+/// means the ballot could not be checked at all and is reported as an error.
+fn ciphertext_check_result(
+    result: Result<(), crate::error::BallotError>,
+) -> Result<bool, JsValue> {
+    match result {
+        Ok(()) => Ok(true),
+        Err(crate::error::BallotError::CryptographicCheck(_)) => Ok(false),
+        Err(err) => {
+            Err::<bool, String>(format!("Error checking the ballot: {err}"))
+                .into_json()
+        }
+    }
+}
+
 #[wasm_bindgen]
 pub fn verify_multi_ballot_signature_js(
     ballot_id: JsValue,
@@ -1255,6 +1344,241 @@ pub fn verify_multi_ballot_signature_js(
     .into_json()?;
 
     serde_wasm_bindgen::to_value(&result.is_some())
+        .map_err(|err| format!("Error writing javascript string: {err}",))
+        .into_json()
+}
+
+// returns the Ballot ID if the published ballot box key signed the receipt,
+// error otherwise
+#[wasm_bindgen]
+pub fn verify_received_ballot_js(
+    ballot_box_key: JsValue,
+    received_ballot: JsValue,
+) -> Result<JsValue, JsValue> {
+    let ballot_box_key: BallotBoxKey =
+        serde_wasm_bindgen::from_value(ballot_box_key)
+            .map_err(|err| format!("Error deserializing ballot box key: {err}"))
+            .into_json()?;
+    let received_ballot: ReceivedBallot =
+        serde_wasm_bindgen::from_value(received_ballot)
+            .map_err(|err| {
+                format!("Error deserializing received ballot: {err}")
+            })
+            .into_json()?;
+
+    let ballot_id = verify_received_ballot(&ballot_box_key, &received_ballot)
+        .map_err(|err| format!("Error verifying the received ballot: {err}"))
+        .into_json()?;
+
+    serde_wasm_bindgen::to_value(&ballot_id)
+        .map_err(|err| format!("Error writing javascript string: {err}",))
+        .into_json()
+}
+
+// returns the voter's signature over "cast this Ballot ID", made with the key
+// that signed the election's ballot at review; error when that key is gone
+#[wasm_bindgen]
+pub fn sign_ballot_cast_js(
+    election_id: JsValue,
+    voter_signing_pk: JsValue,
+    ballot_id: JsValue,
+) -> Result<JsValue, JsValue> {
+    let election_id: String = serde_wasm_bindgen::from_value(election_id)
+        .map_err(|err| format!("Error deserializing election_id: {err}"))
+        .into_json()?;
+    let voter_signing_pk: String =
+        serde_wasm_bindgen::from_value(voter_signing_pk)
+            .map_err(|err| format!("Error deserializing voter key: {err}"))
+            .into_json()?;
+    let ballot_id: String = serde_wasm_bindgen::from_value(ballot_id)
+        .map_err(|err| format!("Error deserializing ballot_id: {err}"))
+        .into_json()?;
+
+    let cast_signature = sign_cast_statement_with_kept_key(
+        &election_id,
+        &voter_signing_pk,
+        &ballot_id,
+    )
+    .map_err(|err| format!("Error signing the cast: {err}"))
+    .into_json()?;
+
+    serde_wasm_bindgen::to_value(&cast_signature)
+        .map_err(|err| format!("Error writing javascript string: {err}",))
+        .into_json()
+}
+
+// drops the key that signed the election's ballot, once it is cast
+#[wasm_bindgen]
+pub fn forget_voter_signing_key_js(
+    election_id: JsValue,
+) -> Result<(), JsValue> {
+    let election_id: String = serde_wasm_bindgen::from_value(election_id)
+        .map_err(|err| format!("Error deserializing election_id: {err}"))
+        .into_json()?;
+    forget_voter_signing_key(&election_id);
+    Ok(())
+}
+
+fn js_string(value: JsValue, name: &str) -> Result<String, JsValue> {
+    serde_wasm_bindgen::from_value(value)
+        .map_err(|err| format!("Error deserializing {name}: {err}"))
+        .into_json()
+}
+
+fn js_base64(bytes: &[u8]) -> Result<JsValue, JsValue> {
+    serde_wasm_bindgen::to_value(&general_purpose::STANDARD.encode(bytes))
+        .map_err(|err| format!("Error writing javascript string: {err}",))
+        .into_json()
+}
+
+// returns, in base64, what the voter's key signs for the ballot: the portal
+// signs it with a key the browser keeps
+#[wasm_bindgen]
+pub fn ballot_voter_signing_bytes_js(
+    ballot_id: JsValue,
+    election_id: JsValue,
+    content: JsValue,
+) -> Result<JsValue, JsValue> {
+    let ballot_id = js_string(ballot_id, "ballot_id")?;
+    let election_id = js_string(election_id, "election_id")?;
+    let auditable_ballot_js: Value = serde_wasm_bindgen::from_value(content)
+        .map_err(|err| format!("Failed to parse auditable ballot: {err}"))
+        .into_json()?;
+    let auditable_ballot: AuditableBallot =
+        deserialize_value(auditable_ballot_js)
+            .map_err(|err| {
+                format!("Error deserializing auditable ballot: {err}")
+            })
+            .into_json()?;
+    let hashable_ballot = SignedHashableBallot::try_from(&auditable_ballot)
+        .and_then(|signed| HashableBallot::try_from(&signed))
+        .map_err(|err| format!("Error converting auditable ballot: {err}"))
+        .into_json()?;
+    let bytes =
+        ballot_voter_signing_bytes(&ballot_id, &election_id, &hashable_ballot)
+            .into_json()?;
+    js_base64(&bytes)
+}
+
+// as ballot_voter_signing_bytes_js, for a multi-contest ballot
+#[wasm_bindgen]
+pub fn multi_ballot_voter_signing_bytes_js(
+    ballot_id: JsValue,
+    election_id: JsValue,
+    auditable_multi_ballot_json: JsValue,
+) -> Result<JsValue, JsValue> {
+    let ballot_id = js_string(ballot_id, "ballot_id")?;
+    let election_id = js_string(election_id, "election_id")?;
+    let auditable_multi_ballot_js: Value =
+        serde_wasm_bindgen::from_value(auditable_multi_ballot_json)
+            .map_err(|err| {
+                format!("Failed to parse auditable multi ballot: {err}")
+            })
+            .into_json()?;
+    let auditable_multi_ballot: AuditableMultiBallot =
+        deserialize_value(auditable_multi_ballot_js)
+            .map_err(|err| {
+                format!("Error deserializing auditable multi ballot: {err}")
+            })
+            .into_json()?;
+    let hashable_multi_ballot =
+        HashableMultiBallot::try_from(&auditable_multi_ballot)
+            .map_err(|err| {
+                format!("Error converting auditable multi ballot: {err}")
+            })
+            .into_json()?;
+    let bytes = multi_ballot_voter_signing_bytes(
+        &ballot_id,
+        &election_id,
+        &hashable_multi_ballot,
+    )
+    .into_json()?;
+    js_base64(&bytes)
+}
+
+// returns, in base64, what the voter's key signs to cast a received ballot
+#[wasm_bindgen]
+pub fn cast_statement_bytes_js(
+    election_id: JsValue,
+    ballot_id: JsValue,
+) -> Result<JsValue, JsValue> {
+    let election_id = js_string(election_id, "election_id")?;
+    let ballot_id = js_string(ballot_id, "ballot_id")?;
+    js_base64(&cast_statement_bytes(&election_id, &ballot_id))
+}
+
+// returns true when the published issuer signed the voter credential for the
+// event and the key that signed the ballot; error otherwise
+#[wasm_bindgen]
+pub fn verify_voter_credential_js(
+    credential: JsValue,
+    issuer: JsValue,
+    tenant_id: JsValue,
+    election_event_id: JsValue,
+    voter_signing_pk: JsValue,
+) -> Result<JsValue, JsValue> {
+    let credential: VoterCredential =
+        serde_wasm_bindgen::from_value(credential)
+            .map_err(|err| format!("Error deserializing credential: {err}"))
+            .into_json()?;
+    let issuer: VoterCredentialIssuer = serde_wasm_bindgen::from_value(issuer)
+        .map_err(|err| format!("Error deserializing issuer: {err}"))
+        .into_json()?;
+    let tenant_id = js_string(tenant_id, "tenant_id")?;
+    let election_event_id = js_string(election_event_id, "election_event_id")?;
+    let voter_signing_pk = js_string(voter_signing_pk, "voter_signing_pk")?;
+    verify_voter_credential(
+        &credential,
+        &issuer,
+        &VoterCredentialCheck {
+            tenant_id: &tenant_id,
+            election_event_id: &election_event_id,
+            voter_subject: None,
+            voter_signing_pk: &voter_signing_pk,
+            at: None,
+        },
+    )
+    .map_err(|err| err.to_string())
+    .into_json()?;
+    serde_wasm_bindgen::to_value(&true)
+        .map_err(|err| format!("Error writing javascript string: {err}",))
+        .into_json()
+}
+
+// returns true if the published ballot box key signed the cast receipt, error
+// otherwise
+#[wasm_bindgen]
+pub fn verify_cast_receipt_js(
+    ballot_box_key: JsValue,
+    cast_receipt: JsValue,
+) -> Result<JsValue, JsValue> {
+    let ballot_box_key: BallotBoxKey =
+        serde_wasm_bindgen::from_value(ballot_box_key)
+            .map_err(|err| format!("Error deserializing ballot box key: {err}"))
+            .into_json()?;
+    let cast_receipt: CastReceipt =
+        serde_wasm_bindgen::from_value(cast_receipt)
+            .map_err(|err| format!("Error deserializing cast receipt: {err}"))
+            .into_json()?;
+
+    verify_cast_receipt(&ballot_box_key, &cast_receipt)
+        .map_err(|err| format!("Error verifying the cast receipt: {err}"))
+        .into_json()?;
+
+    serde_wasm_bindgen::to_value(&true)
+        .map_err(|err| format!("Error writing javascript string: {err}",))
+        .into_json()
+}
+
+// returns the Ballot ID as the ballot box writes it, or null when the typed
+// text cannot be a Ballot ID
+#[wasm_bindgen]
+pub fn normalize_ballot_id_js(typed: JsValue) -> Result<JsValue, JsValue> {
+    let typed: String = serde_wasm_bindgen::from_value(typed)
+        .map_err(|err| format!("Error deserializing ballot id: {err}"))
+        .into_json()?;
+
+    serde_wasm_bindgen::to_value(&normalize_ballot_id(&typed))
         .map_err(|err| format!("Error writing javascript string: {err}",))
         .into_json()
 }
@@ -1485,4 +1809,25 @@ pub fn canonicalize_slates_js(annotation: &str) -> Result<String, JsValue> {
                 ))
             })
     })
+}
+
+/// Run the canonical four-step check with independently published trusted keys.
+#[wasm_bindgen]
+pub fn verify_ballot_log_proof_js(
+    trusted: JsValue,
+    proof: JsValue,
+) -> Result<JsValue, JsValue> {
+    let trusted: crate::ballot_privacy::BallotPrivacyTrust =
+        serde_wasm_bindgen::from_value(trusted)
+            .map_err(|_| "Invalid trusted ballot-log context".to_string())
+            .into_json()?;
+    let proof: crate::ballot_privacy::BallotPrivacyProof =
+        serde_wasm_bindgen::from_value(proof)
+            .map_err(|_| "Invalid ballot-log proof".to_string())
+            .into_json()?;
+    serde_wasm_bindgen::to_value(
+        &crate::ballot_privacy::verify_ballot_log_proof(&trusted, &proof),
+    )
+    .map_err(|_| "Cannot serialize ballot-log verification".to_string())
+    .into_json()
 }

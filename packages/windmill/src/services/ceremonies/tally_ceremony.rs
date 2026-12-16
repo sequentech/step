@@ -1,17 +1,21 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use super::tally_validation::{validate_tally_elections, TallyValidationError};
+use super::sealed_box_ballots::event_ballot_box_seal_policy;
+use super::tally_validation::{
+    validate_ballot_boxes_sealed, validate_sealed_boxes_tallied, validate_tally_elections,
+    ExpectedBallotBox, TallyValidationError,
+};
 use crate::adapters::system::RandomIds;
 use crate::adapters::tally_ceremony::{
-    BoardTrusteePrivateKeys, ElectoralLogTallyAudit, EnvSlug, PgElectionEvents, PgElectionsById,
-    PgKeysCeremonies, PgTallyCreationReader, PgTallySessions,
+    ElectoralLogTallyAudit, EnvSlug, NativeTrusteeCustody, PgElectionEvents, PgKeysCeremonies,
+    PgTallyCreationReader, PgTallySessions,
 };
 use crate::domain::tally_ceremony::{
-    check_key_restore_status, check_status_change, check_trustee_quorum, is_recount_eligible,
-    reaches_key_threshold, recount_elections_status, restore_trustee_key, restored_trustee_count,
-    restoring_trustee, tally_executer, tally_execution_status, EXECUTER_USERNAME_ANNOTATION,
-    EXECUTER_USER_ID_ANNOTATION,
+    authorize_trustee_custody, authorized_trustee_count, authorizing_trustee,
+    check_custody_authorization_status, check_status_change, check_trustee_quorum,
+    is_recount_eligible, reaches_key_threshold, recount_elections_status, tally_executer,
+    tally_execution_status, EXECUTER_USERNAME_ANNOTATION, EXECUTER_USER_ID_ANNOTATION,
 };
 use crate::domain::tally_creation::{
     check_weighted_voting_ballot_styles, check_weighted_voting_policies,
@@ -20,44 +24,48 @@ use crate::domain::tally_creation::{
 use crate::domain::trustee_signatures::TrusteeSignatures;
 use crate::ports::clock::IdGenerator;
 use crate::ports::tally_ceremony::{
-    DecryptionSet, ElectionEventReader, ElectionsById, EnvironmentSlug, KeysCeremonyReader,
-    NewTallySession, TallyCeremonyAudit, TallyCreationReader, TallyEventSnapshot, TallySessions,
-    TrusteePrivateKeys,
+    BallotBoxSealState, DecryptionSet, ElectionEventReader, ElectionsById, EnvironmentSlug,
+    KeysCeremonyReader, NewTallySession, TallyCeremonyAudit, TallyCreationReader,
+    TallyEventSnapshot, TallySessions, TrusteeCustody,
 };
 use crate::postgres::ballot_style::get_ballot_styles_by_elections;
 use crate::postgres::tally_session::get_tally_session_by_id;
 use crate::postgres::tally_session_contest::get_tally_session_contests;
 use crate::postgres::tally_session_execution::get_last_tally_session_execution;
+use crate::services::ballot_box_seal::expected_ballot_boxes as shared_expected_ballot_boxes;
 use crate::services::ceremonies::serialize_logs::{
     append_tally_recount_log, append_tally_trustee_log, generate_tally_initial_log,
 };
+use crate::services::ceremonies::tally_boards::{election_areas, ELECTION_AREAS_ANNOTATION};
+use crate::services::election::ElectionHead;
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_status::get_election_status;
+use crate::services::electoral_log_board::get_event_board;
 use crate::services::initialization_record::INITIALIZATION_AREA_IDS_ANNOTATION;
 use crate::services::initialization_scope::check_initialization_area_filter;
-use crate::services::protocol_manager::get_event_board;
 use anyhow::{anyhow, Context, Result};
-use b4::messages::newtypes::BatchNumber;
 use deadpool_postgres::Transaction;
 use sequent_core::ballot::{
-    BallotStyle as SequentBallotStyle, ContestEncryptionPolicy, WeightedVotingPolicy,
+    BallotBoxSealPolicy, BallotStyle as SequentBallotStyle, ContestEncryptionPolicy,
+    WeightedVotingPolicy,
 };
 use sequent_core::ballot_codec::multi_ballot::votable_contests;
 use sequent_core::serialization::deserialize_with_path::*;
 use sequent_core::services::area_tree::ContestsData;
 use sequent_core::services::area_tree::TreeNode;
 use sequent_core::services::jwt::JwtClaims;
+use sequent_core::types::ceremonies::BatchNumber;
 use sequent_core::types::ceremonies::*;
 use sequent_core::types::hasura::core::KeysCeremony;
+use sequent_core::types::hasura::core::{Area, Contest, ElectionEvent};
 use sequent_core::types::hasura::core::{AreaContest, TallySessionConfiguration};
 use sequent_core::types::hasura::core::{
     BallotStyle, Election, TallySession, TallySessionContest, TallySessionExecution,
 };
-use sequent_core::types::hasura::core::{Contest, ElectionEvent};
 use sequent_core::types::keycloak::VOTE_WEIGHT_BATCHES;
 use serde_json::{json, Value};
-use std::collections::HashMap;
 use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap};
 use std::str::FromStr;
 use tracing::{event, instrument, Level};
 
@@ -202,6 +210,9 @@ fn generate_initial_tally_status(
     keys_ceremony_status: &KeysCeremonyStatus,
 ) -> TallyCeremonyStatus {
     TallyCeremonyStatus {
+        quorum: None,
+        boards: None,
+        failure: None,
         stop_date: None,
         logs: generate_tally_initial_log(election_ids),
         trustees: keys_ceremony_status
@@ -323,6 +334,142 @@ fn get_area_contests_for_election_ids(
     area_contests_tree.get_contest_matches(&contest_ids)
 }
 
+fn parse_published_ballot_styles(rows: &[BallotStyle]) -> Result<Vec<SequentBallotStyle>> {
+    rows.iter()
+        .map(|published| {
+            let ballot_eml = published.ballot_eml.as_deref().ok_or_else(|| {
+                anyhow!("Published ballot style {} has no ballot EML", published.id)
+            })?;
+            deserialize_str(ballot_eml).map_err(|error| {
+                anyhow!(
+                    "Could not read published ballot style {}: {error:?}",
+                    published.id
+                )
+            })
+        })
+        .collect()
+}
+
+/// The ballot boxes that must be sealed before a tally, with their names:
+/// the boxes the close hook seals ([`shared_expected_ballot_boxes`]), plus
+/// every box that already has a seal row.
+fn expected_ballot_boxes(
+    published_ballot_styles: &[SequentBallotStyle],
+    seals: &[BallotBoxSealState],
+    elections: &[Election],
+    areas: &[Area],
+) -> Result<Vec<ExpectedBallotBox>> {
+    let styled = shared_expected_ballot_boxes(published_ballot_styles);
+    let styled = styled
+        .iter()
+        .map(|(election_id, area_id)| (election_id.as_str(), area_id.as_str()));
+    let sealed = seals
+        .iter()
+        .map(|seal| (seal.election_id.as_str(), seal.area_id.as_str()));
+    let mut seen = HashSet::new();
+    let mut boxes = Vec::new();
+    for (election_id, area_id) in styled.chain(sealed) {
+        if !seen.insert((election_id, area_id)) {
+            continue;
+        }
+        let election_name = match elections.iter().find(|election| election.id == election_id) {
+            Some(election) => ElectionHead::try_from(election.clone())?.name,
+            None => election_id.to_string(),
+        };
+        let area_name = areas
+            .iter()
+            .find(|area| area.id == area_id)
+            .and_then(|area| area.name.clone())
+            .unwrap_or_else(|| area_id.to_string());
+        boxes.push(ExpectedBallotBox {
+            election_id: election_id.to_string(),
+            election_name,
+            area_id: area_id.to_string(),
+            area_name,
+        });
+    }
+    Ok(boxes)
+}
+
+/// Refuses electoral results of an event that seals its ballot boxes at
+/// close until every ballot box they count has its seal on the bulletin
+/// board.
+async fn check_ballot_boxes_sealed(
+    reader: &impl TallyCreationReader,
+    tenant_id: &str,
+    election_event: &ElectionEvent,
+    tally_type: &TallyType,
+    election_ids: &[String],
+    published_ballot_styles: &[SequentBallotStyle],
+    elections: &[Election],
+    areas: &[Area],
+) -> Result<()> {
+    let policy = event_ballot_box_seal_policy(election_event);
+    if policy == BallotBoxSealPolicy::DO_NOT_SEAL || *tally_type == TallyType::INITIALIZATION_REPORT
+    {
+        return Ok(());
+    }
+    let seals = reader
+        .ballot_box_seals(tenant_id, &election_event.id, election_ids)
+        .await?;
+    let expected = expected_ballot_boxes(published_ballot_styles, &seals, elections, areas)?;
+    validate_ballot_boxes_sealed(policy, tally_type, &expected, &seals)?;
+    // The boxes the session's contests will cover: the same decryption sets
+    // the session is created with, so an area whose contests are all
+    // acclaimed is refused here rather than during the execution.
+    let tallied: BTreeSet<(String, String)> = required_decryption_sets(
+        published_ballot_styles,
+        election_event.get_contest_encryption_policy(),
+    )
+    .into_iter()
+    .map(|(election_id, area_id, _)| (election_id, area_id))
+    .collect();
+    validate_sealed_boxes_tallied(&expected, &seals, &tallied)?;
+    Ok(())
+}
+
+/// The seal check when a tally session starts. Only the election event is
+/// read unless it seals its ballot boxes at close.
+async fn check_ballot_boxes_sealed_at_start(
+    reader: &(impl ElectionEventReader + TallyCreationReader),
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session: &TallySession,
+) -> Result<()> {
+    let tally_type = tally_session
+        .tally_type
+        .as_deref()
+        .map(TallyType::try_from)
+        .transpose()
+        .map_err(|_| TallyValidationError::new("Invalid tally type"))?
+        .unwrap_or_default();
+    if tally_type == TallyType::INITIALIZATION_REPORT {
+        return Ok(());
+    }
+    let election_event = ElectionEventReader::get(reader, tenant_id, election_event_id).await?;
+    if event_ballot_box_seal_policy(&election_event) == BallotBoxSealPolicy::DO_NOT_SEAL {
+        return Ok(());
+    }
+    let election_ids = tally_session.election_ids.clone().unwrap_or_default();
+    let snapshot = reader.event_snapshot(tenant_id, election_event_id).await?;
+    let published_ballot_styles = parse_published_ballot_styles(
+        &reader
+            .published_ballot_styles(tenant_id, election_event_id, &election_ids)
+            .await?,
+    )?;
+    check_ballot_boxes_sealed(
+        reader,
+        tenant_id,
+        &election_event,
+        &tally_type,
+        &election_ids,
+        &published_ballot_styles,
+        &snapshot.elections,
+        &snapshot.areas,
+    )
+    .await
+}
+
 /// A request to create a tally session for some elections of an event.
 pub struct TallyCreation<'a> {
     pub tenant_id: String,
@@ -411,23 +558,22 @@ pub async fn create_tally_ceremony_with(
     let decoded_ballots_inclusion_policy = election_event.get_decoded_ballots_inclusion_policy();
     let delegated_voting_policy = election_event.get_delegated_voting_policy();
     let weighted_voting_policy = election_event.get_weighted_voting_policy();
+    let batch_anonymity_policy = election_event.get_batch_anonymity_policy();
     let published_ballot_style_rows = reader
         .published_ballot_styles(&tenant_id, &election_event_id, &election_ids)
         .await?;
-    let published_ballot_styles = published_ballot_style_rows
-        .iter()
-        .map(|published| {
-            let ballot_eml = published.ballot_eml.as_deref().ok_or_else(|| {
-                anyhow!("Published ballot style {} has no ballot EML", published.id)
-            })?;
-            deserialize_str(ballot_eml).map_err(|error| {
-                anyhow!(
-                    "Could not read published ballot style {}: {error:?}",
-                    published.id
-                )
-            })
-        })
-        .collect::<Result<Vec<SequentBallotStyle>>>()?;
+    let published_ballot_styles = parse_published_ballot_styles(&published_ballot_style_rows)?;
+    check_ballot_boxes_sealed(
+        reader,
+        &tenant_id,
+        &election_event,
+        &parsed_tally_type,
+        &election_ids,
+        &published_ballot_styles,
+        &all_elections,
+        &areas,
+    )
+    .await?;
     if weighted_voting_policy == WeightedVotingPolicy::VOTERS_WEIGHTED_VOTING {
         let stage = WeightedVotingStage::Creation;
         check_weighted_voting_policies(
@@ -447,6 +593,7 @@ pub async fn create_tally_ceremony_with(
     final_configuration.decoded_ballots_inclusion_policy = Some(decoded_ballots_inclusion_policy);
     final_configuration.delegated_voting_policy = Some(delegated_voting_policy);
     final_configuration.weighted_voting_policy = Some(weighted_voting_policy);
+    final_configuration.batch_anonymity_policy = Some(batch_anonymity_policy);
     let contests: Vec<Contest> = all_contests
         .into_iter()
         .filter(|contest| election_ids.contains(&contest.election_id))
@@ -629,6 +776,12 @@ pub async fn create_tally_ceremony_with(
     if let Some(filter) = &area_filter {
         annotations[INITIALIZATION_AREA_IDS_ANNOTATION] = json!(filter);
     }
+    annotations[ELECTION_AREAS_ANNOTATION] =
+        Value::String(serde_json::to_string(&election_areas(
+            published_ballot_styles
+                .iter()
+                .map(|style| (style.election_id.as_str(), style.area_id.as_str())),
+        ))?);
 
     let keys_ceremony_policy = keys_ceremony.policy();
 
@@ -721,7 +874,7 @@ pub async fn update_tally_ceremony(
 ) -> Result<()> {
     update_tally_ceremony_with(
         &PgTallySessions::new(hasura_transaction),
-        &PgElectionsById::new(hasura_transaction),
+        &PgTallyCreationReader::new(hasura_transaction),
         &EnvSlug,
         &ElectoralLogTallyAudit::new(hasura_transaction),
         TallyStatusChange {
@@ -736,9 +889,11 @@ pub async fn update_tally_ceremony(
     .await
 }
 
+/// `elections` also reads the election event and, when it seals its ballot
+/// boxes at close, what the seal check needs before the tally starts.
 pub async fn update_tally_ceremony_with(
     sessions: &impl TallySessions,
-    elections: &impl ElectionsById,
+    elections: &(impl ElectionsById + ElectionEventReader + TallyCreationReader),
     environment: &impl EnvironmentSlug,
     audit: &impl TallyCeremonyAudit,
     change: TallyStatusChange,
@@ -756,9 +911,9 @@ pub async fn update_tally_ceremony_with(
 
     if new_execution_status == TallyExecutionStatus::IN_PROGRESS {
         let election_ids = tally_session.election_ids.clone().unwrap_or_default();
-        let elections = elections
-            .get(&tenant_id, &election_event_id, &election_ids)
-            .await?;
+        let reader = elections;
+        let elections =
+            ElectionsById::get(reader, &tenant_id, &election_event_id, &election_ids).await?;
         let tally_type = tally_session
             .tally_type
             .as_deref()
@@ -782,10 +937,20 @@ pub async fn update_tally_ceremony_with(
         return Ok(());
     };
 
+    if new_execution_status == TallyExecutionStatus::IN_PROGRESS {
+        check_ballot_boxes_sealed_at_start(
+            elections,
+            &tenant_id,
+            &election_event_id,
+            &tally_session,
+        )
+        .await?;
+    }
+
     let status = get_tally_ceremony_status(tally_session_execution.status)?;
     check_trustee_quorum(
         tally_session.threshold,
-        restored_trustee_count(&status),
+        authorized_trustee_count(&status),
         &new_execution_status,
     )?;
 
@@ -826,68 +991,69 @@ pub async fn update_tally_ceremony_with(
     Ok(())
 }
 
-/// A trustee's request to restore their private key for a tally session.
-pub struct TrusteeKeyRestore<'a> {
+/// A trustee's request to authorize their custody for a tally session.
+pub struct TrusteeCustodyAuthorization<'a> {
     pub claims: &'a JwtClaims,
     pub tenant_id: &'a str,
     pub election_event_id: &'a str,
     pub tally_session_id: &'a str,
-    pub private_key_base64: &'a str,
+    pub custody_proof_json: &'a str,
     /// Which restores count, when the rule makes trustees sign.
     pub signatures: &'a TrusteeSignatures,
 }
 
-#[instrument(err, skip(transaction, claims, private_key_base64, signatures))]
-pub async fn set_private_key(
+#[instrument(err, skip(transaction, claims, custody_proof_json, signatures))]
+pub async fn authorize_tally_custody(
     transaction: &Transaction<'_>,
     claims: &JwtClaims,
     tenant_id: &str,
     election_event_id: &str,
     tally_session_id: &str,
-    private_key_base64: &str,
+    custody_proof_json: &str,
     signatures: &TrusteeSignatures,
 ) -> Result<bool> {
-    set_private_key_with(
+    authorize_tally_custody_with(
         &PgTallySessions::new(transaction),
         &PgKeysCeremonies::new(transaction),
-        &BoardTrusteePrivateKeys::new(transaction),
+        &NativeTrusteeCustody::new(transaction),
         &PgElectionEvents::new(transaction),
         &ElectoralLogTallyAudit::new(transaction),
-        TrusteeKeyRestore {
+        TrusteeCustodyAuthorization {
             claims,
             tenant_id,
             election_event_id,
             tally_session_id,
-            private_key_base64,
+            custody_proof_json,
             signatures,
         },
     )
     .await
 }
 
-/// What restoring a trustee's key reads before it writes anything.
-struct KeyRestore {
+/// What authorizing a trustee's custody reads before it writes anything.
+struct CustodyAuthorization {
     trustee_name: String,
     tally_session: TallySession,
     tally_session_execution: TallySessionExecution,
     tally_ceremony_status: TallyCeremonyStatus,
     keys_ceremony: KeysCeremony,
     found_trustee: TallyTrustee,
-    encrypted_private_key: String,
+    custody_valid: bool,
 }
 
-/// Reads the session, its last execution and the trustee's stored key,
-/// failing when the trustee can't restore their key now.
-async fn read_key_restore(
+/// Reads the session, its last execution and the trustee's registered custody,
+/// failing when the trustee can't confirm custody now.
+async fn read_custody_authorization(
     sessions: &impl TallySessions,
     keys_ceremonies: &impl KeysCeremonyReader,
-    private_keys: &impl TrusteePrivateKeys,
+    custody: &impl TrusteeCustody,
     claims: &JwtClaims,
     tenant_id: &str,
     election_event_id: &str,
     tally_session_id: &str,
     signatures: &TrusteeSignatures,
-) -> Result<KeyRestore> {
+    proof: &str,
+) -> Result<CustodyAuthorization> {
     let tally_session = sessions
         .get(tenant_id, election_event_id, tally_session_id)
         .await?;
@@ -912,7 +1078,7 @@ async fn read_key_restore(
         ));
     };
 
-    check_key_restore_status(&tally_execution_status(
+    check_custody_authorization_status(&tally_execution_status(
         tally_session.execution_status.as_deref(),
     ))?;
 
@@ -927,116 +1093,126 @@ async fn read_key_restore(
 
     let tally_ceremony_status = get_tally_ceremony_status(tally_session_execution.status.clone())?;
     let found_trustee =
-        restoring_trustee(&tally_ceremony_status, &trustee_name, signatures)?.clone();
+        authorizing_trustee(&tally_ceremony_status, &trustee_name, signatures)?.clone();
 
-    // get the encrypted private key
-    let encrypted_private_key = private_keys
-        .encrypted_private_key(tenant_id, election_event_id, &trustee_name, &keys_ceremony)
+    // verify the public custody proof
+    let custody_valid = custody
+        .verifies(
+            tenant_id,
+            election_event_id,
+            &trustee_name,
+            &keys_ceremony,
+            tally_session_id,
+            proof,
+        )
         .await?;
 
-    Ok(KeyRestore {
+    Ok(CustodyAuthorization {
         trustee_name,
         tally_session,
         tally_session_execution,
         tally_ceremony_status,
         keys_ceremony,
         found_trustee,
-        encrypted_private_key,
+        custody_valid,
     })
 }
 
-/// Whether the key share is the one the trustee would restore, compared as
-/// [`set_private_key_with`] compares it, recording nothing. Fails as the
-/// restore fails when the trustee can't restore their key now.
-pub async fn trustee_key_share_matches_with(
+/// Whether the custody proof is the one the trustee would restore, compared as
+/// [`authorize_tally_custody_with`] compares it, recording nothing. Fails as the
+/// restore fails when the trustee can't confirm custody now.
+pub async fn trustee_custody_proof_matches_with(
     sessions: &impl TallySessions,
     keys_ceremonies: &impl KeysCeremonyReader,
-    private_keys: &impl TrusteePrivateKeys,
-    request: TrusteeKeyRestore<'_>,
+    custody: &impl TrusteeCustody,
+    request: TrusteeCustodyAuthorization<'_>,
 ) -> Result<bool> {
-    let restore = read_key_restore(
+    let restore = read_custody_authorization(
         sessions,
         keys_ceremonies,
-        private_keys,
+        custody,
         request.claims,
         request.tenant_id,
         request.election_event_id,
         request.tally_session_id,
         request.signatures,
+        request.custody_proof_json,
     )
     .await?;
-    Ok(restore.encrypted_private_key == request.private_key_base64)
+    Ok(restore.custody_valid)
 }
 
-/// [`trustee_key_share_matches_with`] on the database and the board.
-#[instrument(err, skip(transaction, claims, private_key_base64, signatures))]
-pub async fn key_share_matches(
+/// [`trustee_custody_proof_matches_with`] on the database and the board.
+#[instrument(err, skip(transaction, claims, custody_proof_json, signatures))]
+pub async fn custody_proof_matches(
     transaction: &Transaction<'_>,
     claims: &JwtClaims,
     tenant_id: &str,
     election_event_id: &str,
     tally_session_id: &str,
-    private_key_base64: &str,
+    custody_proof_json: &str,
     signatures: &TrusteeSignatures,
 ) -> Result<bool> {
-    trustee_key_share_matches_with(
+    trustee_custody_proof_matches_with(
         &PgTallySessions::new(transaction),
         &PgKeysCeremonies::new(transaction),
-        &BoardTrusteePrivateKeys::new(transaction),
-        TrusteeKeyRestore {
+        &NativeTrusteeCustody::new(transaction),
+        TrusteeCustodyAuthorization {
             claims,
             tenant_id,
             election_event_id,
             tally_session_id,
-            private_key_base64,
+            custody_proof_json,
             signatures,
         },
     )
     .await
 }
 
-/// Returns `false`, writing nothing, if the key is not the one the trustee
-/// stored on the board in the keys ceremony.
-pub async fn set_private_key_with(
+/// Returns `false`, writing nothing, if the proof does not verify against the
+/// trustee's registered identity and ceremony.
+pub async fn authorize_tally_custody_with(
     sessions: &impl TallySessions,
     keys_ceremonies: &impl KeysCeremonyReader,
-    private_keys: &impl TrusteePrivateKeys,
+    custody: &impl TrusteeCustody,
     election_events: &impl ElectionEventReader,
     audit: &impl TallyCeremonyAudit,
-    request: TrusteeKeyRestore<'_>,
+    request: TrusteeCustodyAuthorization<'_>,
 ) -> Result<bool> {
-    let TrusteeKeyRestore {
+    let TrusteeCustodyAuthorization {
         claims,
         tenant_id,
         election_event_id,
         tally_session_id,
-        private_key_base64,
+        custody_proof_json,
         signatures,
     } = request;
-    let KeyRestore {
+    let CustodyAuthorization {
         trustee_name,
         tally_session,
         tally_session_execution,
         tally_ceremony_status,
         keys_ceremony,
         found_trustee,
-        encrypted_private_key,
-    } = read_key_restore(
+        custody_valid,
+    } = read_custody_authorization(
         sessions,
         keys_ceremonies,
-        private_keys,
+        custody,
         claims,
         tenant_id,
         election_event_id,
         tally_session_id,
         signatures,
+        custody_proof_json,
     )
     .await?;
 
-    if encrypted_private_key != private_key_base64 {
+    if !custody_valid {
         return Ok(false);
     }
-    let mut new_status = restore_trustee_key(tally_ceremony_status.clone(), &found_trustee.name);
+    let mut new_status =
+        authorize_trustee_custody(tally_ceremony_status.clone(), &found_trustee.name);
     new_status.logs = append_tally_trustee_log(&tally_ceremony_status.logs, &trustee_name);
     sessions
         .append_execution(
@@ -1069,7 +1245,7 @@ pub async fn set_private_key_with(
         .with_context(|| "missing bulletin board")?;
 
     audit
-        .key_restored(
+        .custody_authorized(
             &board_name,
             tenant_id,
             election_event_id,
@@ -1252,6 +1428,10 @@ mod creation_tests;
 mod state_tests;
 
 #[cfg(test)]
+#[path = "tally_ceremony_seal_tests.rs"]
+mod seal_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use sequent_core::ballot::Contest as SequentContest;
@@ -1284,6 +1464,8 @@ mod tests {
             election_annotations: None,
             area_annotations: None,
             multi_contest_encoding_mode: None,
+            ballot_box_key: None,
+            voter_credential_issuer: None,
         }
     }
 

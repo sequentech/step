@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
+use crate::routes::ballot_checks::ensure_checks_open;
 use crate::services::authorization::authorize_voter_election;
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use anyhow::Result;
@@ -17,7 +18,8 @@ use tracing::instrument;
 use windmill::postgres::election_event::get_election_event_by_id;
 use windmill::services::electoral_log;
 use windmill::services::electoral_log::{
-    CastVoteMessagesOutput, GetElectoralLogBody, OrderField,
+    check_cast_vote_order_by, CastVoteMessagesOutput, GetElectoralLogBody,
+    OrderField,
 };
 use windmill::services::providers::transactions_provider::provide_hasura_transaction;
 use windmill::types::resources::OrderDirection;
@@ -31,6 +33,19 @@ pub struct CastVoteMessagesInput {
     pub limit: Option<i64>,
     pub offset: Option<i64>,
     pub order_by: Option<HashMap<OrderField, OrderDirection>>,
+}
+
+/// Answers a malformed ballot-id filter with a client error, not a server one.
+fn check_ballot_id_filter(ballot_id: &str) -> Result<(), JsonError> {
+    electoral_log::normalize_ballot_id_filter(ballot_id)
+        .map(|_| ())
+        .map_err(|e| {
+            ErrorResponse::new(
+                Status::BadRequest,
+                &format!("{e}"),
+                ErrorCode::InvalidBallotId,
+            )
+        })
 }
 
 #[instrument]
@@ -72,6 +87,29 @@ pub async fn list_cast_vote_messages(
         ));
     }
 
+    if claims.hasura_claims.election_event_id.as_deref()
+        != Some(input.election_event_id.as_str())
+    {
+        return Err(ErrorResponse::new(
+            Status::Forbidden,
+            "Voter not authorized",
+            ErrorCode::Unauthorized,
+        ));
+    }
+    ensure_checks_open(
+        &claims.hasura_claims.tenant_id,
+        &input.election_event_id,
+    )
+    .await
+    .map_err(|(status, message)| {
+        let code = if status == Status::Forbidden {
+            ErrorCode::BallotChecksEnded
+        } else {
+            ErrorCode::InternalServerError
+        };
+        ErrorResponse::new(status, &message, code)
+    })?;
+
     // Check that the policy is enabled
     provide_hasura_transaction(|hasura_transaction| {
         let tenant_id = claims.hasura_claims.tenant_id.clone();
@@ -106,9 +144,25 @@ pub async fn list_cast_vote_messages(
         )
     })?;
 
+    if input.tenant_id != claims.hasura_claims.tenant_id {
+        return Err(ErrorResponse::new(
+            Status::Unauthorized,
+            "The tenant does not match the voter's tenant",
+            ErrorCode::Unauthorized,
+        ));
+    }
+    check_cast_vote_order_by(input.order_by.as_ref()).map_err(|error| {
+        ErrorResponse::new(
+            Status::BadRequest,
+            &error.to_string(),
+            ErrorCode::InvalidCastVoteOrder,
+        )
+    })?;
+
+    check_ballot_id_filter(&input.ballot_id)?;
     let ballot_id = input.ballot_id.as_str();
     let elog_input = GetElectoralLogBody {
-        tenant_id: input.tenant_id,
+        tenant_id: claims.hasura_claims.tenant_id.clone(),
         election_event_id: input.election_event_id,
         limit: input.limit,
         offset: input.offset,
@@ -130,4 +184,30 @@ pub async fn list_cast_vote_messages(
     })?;
 
     Ok(Json(ret_val))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windmill::services::electoral_log::BALLOT_ID_LENGTH_CHARS;
+
+    #[test]
+    fn test_check_ballot_id_filter() {
+        for valid in ["", "ab12", "AB12", &"a".repeat(BALLOT_ID_LENGTH_CHARS)] {
+            assert!(check_ballot_id_filter(valid).is_ok(), "{valid}");
+        }
+        for invalid in [
+            "abc",
+            "zz",
+            "test-ballot",
+            &"a".repeat(BALLOT_ID_LENGTH_CHARS + 2),
+        ] {
+            match check_ballot_id_filter(invalid) {
+                Err(error) => {
+                    assert_eq!(error.0, Status::BadRequest, "{invalid}")
+                }
+                Ok(()) => panic!("accepted {invalid}"),
+            }
+        }
+    }
 }

@@ -4,28 +4,37 @@
 
 import React from "react"
 import {renderToStaticMarkup} from "react-dom/server"
+import type {ApexOptions} from "apexcharts"
+
+const mockChartOptions: ApexOptions[] = []
 
 jest.mock("./ChartPanel", () => {
     const react = jest.requireActual<typeof import("react")>("react")
+    const {pieChartOptions} = jest.requireActual<typeof import("./ChartPanel")>("./ChartPanel")
+    const {TALLY_RESULTS_PIE_COLORS, TALLY_RESULTS_PIE_HEIGHT} =
+        jest.requireActual<typeof import("./constants")>("./constants")
 
     return {
-        Chart: ({
+        PieChart: ({
             className,
-            height,
-            options,
+            labels,
             series,
+            colors = TALLY_RESULTS_PIE_COLORS,
         }: {
             className?: string
-            height?: number | string
-            options?: {labels?: string[]}
-            series?: number[]
-        }) =>
-            react.createElement("div", {
+            labels: string[]
+            series: number[]
+            colors?: string[]
+        }) => {
+            const options = pieChartOptions(labels, colors)
+            mockChartOptions.push(options)
+            return react.createElement("div", {
                 className,
-                "data-height": height,
-                "data-labels": JSON.stringify(options?.labels ?? []),
-                "data-series": JSON.stringify(series ?? []),
-            }),
+                "data-height": TALLY_RESULTS_PIE_HEIGHT,
+                "data-labels": JSON.stringify(options.labels ?? []),
+                "data-series": JSON.stringify(series),
+            })
+        },
         ChartPanel: ({
             children,
             title,
@@ -49,6 +58,9 @@ jest.mock(
 
         return {
             ...votingChannels,
+            escapeHtml: jest.requireActual<typeof import("@sequentech/ui-core")>(
+                "../../../../ui-core/src/services/stringToHtml"
+            ).escapeHtml,
             formatPercentOne: (value: number) => `${(value * 100).toFixed(1)}%`,
         }
     },
@@ -63,6 +75,20 @@ import {
 import {ParticipationByChannel} from "./ParticipationByChannel"
 import {ParticipationSummaryChart} from "./ParticipationSummary"
 import type {ResultsParticipationSummary} from "./types"
+
+const MARKUP_LABEL = "<b>Label</b> & more"
+const ESCAPED_LABEL = "&lt;b&gt;Label&lt;/b&gt; &amp; more"
+
+const expectEscapedChartText = (options: ApexOptions) => {
+    const tooltipY = Array.isArray(options.tooltip?.y) ? undefined : options.tooltip?.y
+
+    expect(options.legend?.formatter?.(MARKUP_LABEL, {})).toBe(ESCAPED_LABEL)
+    expect(tooltipY?.title?.formatter?.(MARKUP_LABEL)).toBe(ESCAPED_LABEL)
+}
+
+beforeEach(() => {
+    mockChartOptions.length = 0
+})
 
 describe("ParticipationSummaryChart", () => {
     it("keeps the chart panel visible when every tally value is zero", () => {
@@ -94,11 +120,25 @@ describe("ParticipationSummaryChart", () => {
 
         expect(markup).toContain("seq-tally-results-participation-chart")
         expect(markup).toContain("seq-tally-results-participation-chart__chart")
-        expect(markup).toContain('data-height="170"')
+        expect(markup).toContain('data-height="200"')
         expect(markup).toContain("Non voters")
         expect(markup).toContain('data-series="[100]"')
         expect(markup).not.toContain("No results")
         expect(markup).not.toContain('role="img"')
+    })
+
+    it("escapes label overrides in the legend and tooltip and keeps the labels raw", () => {
+        renderToStaticMarkup(
+            <ParticipationSummaryChart
+                result={{eligibleCensus: 0}}
+                chartName="Election - Contest"
+                labels={{nonVoters: MARKUP_LABEL}}
+            />
+        )
+
+        expect(mockChartOptions).toHaveLength(1)
+        expect(mockChartOptions[0].labels).toEqual([MARKUP_LABEL])
+        expectEscapedChartText(mockChartOptions[0])
     })
 })
 
@@ -133,7 +173,7 @@ describe("ParticipationByChannel", () => {
         expect(markup).not.toContain("Postal")
         expect(markup).toContain("seq-tally-results-participation-by-channel-chart")
         expect(markup).toContain('aria-label="Election - Contest"')
-        expect(markup).toContain('data-height="170"')
+        expect(markup).toContain('data-height="200"')
         expect(markup).toContain('data-series="[5,3,2]"')
     })
 
@@ -184,5 +224,21 @@ describe("ParticipationByChannel", () => {
         expect(markup).toContain("75.0%")
         expect(markup).toContain("25.0%")
         expect(zeroCensus).toContain("100.0%")
+    })
+
+    it("escapes channel name overrides in the legend and tooltip and keeps the labels raw", () => {
+        renderToStaticMarkup(
+            <ParticipationByChannel
+                result={{
+                    eligibleCensus: 10,
+                    votesByChannel: {[VotingStatusChannel.Online]: 2},
+                }}
+                labels={{channelNames: {[VotingStatusChannel.Online]: MARKUP_LABEL}}}
+            />
+        )
+
+        expect(mockChartOptions).toHaveLength(1)
+        expect(mockChartOptions[0].labels).toEqual([MARKUP_LABEL])
+        expectEscapedChartText(mockChartOptions[0])
     })
 })

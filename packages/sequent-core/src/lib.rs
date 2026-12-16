@@ -8,7 +8,13 @@ extern crate cfg_if;
 #[cfg(feature = "default_features")]
 pub mod ballot;
 #[cfg(feature = "default_features")]
+pub mod ballot_privacy;
+#[cfg(feature = "default_features")]
+pub mod ballot_receipt;
+#[cfg(feature = "default_features")]
 pub mod ballot_style;
+#[cfg(feature = "default_features")]
+pub mod voter_credential;
 
 // Gated like types::hasura, whose entities the bundle schema is built from. The
 // WASM build enables default_features (see build_wasm.yml), so this module is

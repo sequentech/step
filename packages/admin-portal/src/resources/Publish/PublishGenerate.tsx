@@ -2,9 +2,10 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import React from "react"
+import React, {useState} from "react"
+import {useMutation} from "@apollo/client"
 import {styled} from "@mui/material/styles"
-import {Alert, AlertTitle, Box, CircularProgress} from "@mui/material"
+import {Box, CircularProgress} from "@mui/material"
 import {Button, Identifier, useNotify} from "react-admin"
 import {useTranslation} from "react-i18next"
 import {ArrowBackIosNew, Publish} from "@mui/icons-material"
@@ -16,6 +17,19 @@ import {EPublishActionsType, EPublishType} from "./EPublishType"
 import {PublishStatus} from "./EPublishStatus"
 import {usePublishPermissions} from "./usePublishPermissions"
 import PublishExport from "./PublishExport"
+import {DesignReview} from "./DesignReview"
+import {
+    ESkippedElectionsVariant,
+    type ISkippedElection,
+    SkippedElectionsAlert,
+} from "./SkippedElectionsAlert"
+import {designPublishOffered} from "@/lib/signing/operationalApprovalPolicy"
+import {
+    CHECK_BALLOT_PUBLICATION_DESIGN,
+    DESIGN_PUBLISH_BALLOT,
+    type IDesignPublishResult,
+    type IDesignReview,
+} from "@/queries/CheckBallotPublicationDesign"
 import {IChannelButtonInfo} from "@sequentech/ui-core"
 
 const PublishGenerateStyled = {
@@ -63,8 +77,6 @@ const PublishGenerateStyled = {
 export type TPublishGenerate = {
     ballotPublicationId?: string | Identifier | null
     data: any
-    publishError?: string | null
-    onDismissPublishError?: () => void
     publishType: EPublishType.Election | EPublishType.Event
     readOnly: boolean
     status: PublishStatus
@@ -80,14 +92,14 @@ export type TPublishGenerate = {
     onlineModeEnabled: IChannelButtonInfo
     earlyVotingEnabled: IChannelButtonInfo
     telephoneVotingEnabled: IChannelButtonInfo
+    /** The elections this event publication leaves out, with why. */
+    skippedElections?: ISkippedElection[]
 }
 
 export const PublishGenerate: React.FC<TPublishGenerate> = ({
     ballotPublicationId,
     publishType,
     data,
-    publishError,
-    onDismissPublishError,
     status,
     changingStatus,
     readOnly,
@@ -96,13 +108,16 @@ export const PublishGenerate: React.FC<TPublishGenerate> = ({
     onGenerate = () => null,
     fetchAllPublishChanges,
     onPreview = () => null,
+    electionEventId,
     kioskModeEnabled,
     onlineModeEnabled,
     earlyVotingEnabled,
     telephoneVotingEnabled,
+    skippedElections = [],
 }): React.JSX.Element => {
     const {t} = useTranslation()
     const notify = useNotify()
+    const [skippedDismissedFor, setSkippedDismissedFor] = useState<string | Identifier | null>(null)
 
     const {
         canReadPublish,
@@ -119,7 +134,75 @@ export const PublishGenerate: React.FC<TPublishGenerate> = ({
         showPublishButtonBack,
         showPublishColumns,
         showPublishFilters,
-    } = usePublishPermissions()
+    } = usePublishPermissions(publishType)
+
+    // Read only: reviewing the draft's design publishes nothing.
+    const [checkDesign] = useMutation<{check_ballot_publication_design: IDesignReview | null}>(
+        CHECK_BALLOT_PUBLICATION_DESIGN
+    )
+    const [designReview, setDesignReview] = useState<IDesignReview | null>(null)
+    const [designChecking, setDesignChecking] = useState(false)
+    const [designFailed, setDesignFailed] = useState(false)
+    // Design Publish: records the signed design, never for voting.
+    const [designPublishBallot] = useMutation<{
+        design_publish_ballot: IDesignPublishResult | null
+    }>(DESIGN_PUBLISH_BALLOT)
+    const [designPublishing, setDesignPublishing] = useState(false)
+    const [designPublishResult, setDesignPublishResult] = useState<IDesignPublishResult | null>(
+        null
+    )
+    const [designPublishFailed, setDesignPublishFailed] = useState<string | null>(null)
+    const onDesignPublish = async () => {
+        if (!ballotPublicationId) return
+        setDesignPublishing(true)
+        setDesignPublishFailed(null)
+        try {
+            const {data: result} = await designPublishBallot({
+                variables: {
+                    ballotPublicationId: String(ballotPublicationId),
+                    electionEventId,
+                },
+            })
+            const published = result?.design_publish_ballot
+            if (!published) throw new Error(t("publish.designReview.designPublishFailed"))
+            setDesignPublishResult(published)
+        } catch (error) {
+            setDesignPublishFailed(
+                error instanceof Error && error.message
+                    ? error.message
+                    : t("publish.designReview.designPublishFailed")
+            )
+        } finally {
+            setDesignPublishing(false)
+        }
+    }
+    const reviewedDesign =
+        designReview && designReview.ballot_publication_id === String(ballotPublicationId)
+            ? designReview
+            : null
+    const onCheckDesign = async () => {
+        if (!ballotPublicationId) return
+        setDesignChecking(true)
+        setDesignFailed(false)
+        setDesignPublishResult(null)
+        setDesignPublishFailed(null)
+        try {
+            const {data: result} = await checkDesign({
+                variables: {
+                    ballotPublicationId: String(ballotPublicationId),
+                    electionEventId,
+                },
+            })
+            const review = result?.check_ballot_publication_design
+            if (!review) throw new Error("no design review")
+            setDesignReview(review)
+        } catch {
+            setDesignReview(null)
+            setDesignFailed(true)
+        } finally {
+            setDesignChecking(false)
+        }
+    }
 
     const onPreviewClick = () => {
         if (ballotPublicationId) {
@@ -133,6 +216,13 @@ export const PublishGenerate: React.FC<TPublishGenerate> = ({
 
     return (
         <Box sx={{flexGrow: 2, flexShrink: 0}}>
+            {ballotPublicationId && skippedDismissedFor !== ballotPublicationId ? (
+                <SkippedElectionsAlert
+                    variant={ESkippedElectionsVariant.PUBLICATION}
+                    skipped={skippedElections}
+                    onClose={() => setSkippedDismissedFor(ballotPublicationId)}
+                />
+            ) : null}
             {!readOnly && (
                 <PublishActions
                     ballotPublicationId={ballotPublicationId}
@@ -160,24 +250,38 @@ export const PublishGenerate: React.FC<TPublishGenerate> = ({
                     {readOnly && <PublishExport ballotPublicationId={ballotPublicationId} />}
                 </PublishGenerateStyled.TitleWrapper>
 
-                <DiffView
-                    currentTitle={
-                        readOnly ? t("publish.label.previous") : t("publish.label.current")
-                    }
-                    diffTitle={readOnly ? t("publish.label.publication") : t("publish.label.diff")}
-                    current={data?.previous || null}
-                    modify={data?.current || null}
-                    fetchAllPublishChanges={fetchAllPublishChanges}
-                />
+                {!readOnly && canReadPublish && ballotPublicationId && data && (
+                    <DesignReview
+                        review={reviewedDesign}
+                        loading={designChecking}
+                        failed={designFailed}
+                        onCheck={() => void onCheckDesign()}
+                        onDesignPublish={
+                            designPublishOffered(canWritePublish)
+                                ? () => void onDesignPublish()
+                                : undefined
+                        }
+                        designPublishing={designPublishing}
+                        designPublishResult={designPublishResult}
+                        designPublishFailed={designPublishFailed}
+                    />
+                )}
+
+                {(data || status === PublishStatus.GeneratedLoading) && (
+                    <DiffView
+                        currentTitle={
+                            readOnly ? t("publish.label.previous") : t("publish.label.current")
+                        }
+                        diffTitle={
+                            readOnly ? t("publish.label.publication") : t("publish.label.diff")
+                        }
+                        current={data?.previous || null}
+                        modify={data?.current || null}
+                        fetchAllPublishChanges={fetchAllPublishChanges}
+                    />
+                )}
 
                 <PublishGenerateStyled.Bottom>
-                    {publishError ? (
-                        <Alert severity="error" onClose={onDismissPublishError}>
-                            <AlertTitle>{t("publish.dialog.error_publish")}</AlertTitle>
-                            <Box sx={{whiteSpace: "pre-line"}}>{publishError}</Box>
-                        </Alert>
-                    ) : null}
-
                     <PublishGenerateStyled.Actions>
                         {/* Left container for the back button */}
                         <div>
@@ -201,6 +305,7 @@ export const PublishGenerate: React.FC<TPublishGenerate> = ({
                             {showPublishPreview && showPublishView ? (
                                 <Button
                                     onClick={onPreviewClick}
+                                    disabled={status !== PublishStatus.Generated || !data}
                                     label={String(t("publish.preview.action"))}
                                     className="publish-preview-button"
                                 >
@@ -211,7 +316,7 @@ export const PublishGenerate: React.FC<TPublishGenerate> = ({
                             {!readOnly && canWritePublish && (
                                 <Button
                                     onClick={onPublish}
-                                    disabled={status === PublishStatus.PublishedLoading}
+                                    disabled={status !== PublishStatus.Generated || !data}
                                     label={String(t("publish.action.publish"))}
                                     className="publish-publish-button"
                                     style={{

@@ -300,18 +300,29 @@ fn an_import_is_logged_for_its_importer_or_the_system() {
 
 // -- presets and fixtures ---------------------------------------------------------
 
-/// Every action once, every rule valid.
+/// Every action a preset configures once, every rule valid. The settings
+/// gate is not one of them: its rule and its signer (the realm's `admin`
+/// group) belong to the receiving tenant (sequentech/meta#15516, see
+/// `kept_on_import`), and an event without a saved gate rule gets its
+/// default: required, one signature.
 fn assert_complete(name: &str, rules: &[SigningRule]) {
     let actions: Vec<SigningAction> = rules.iter().map(|rule| rule.action).collect();
     let unique: BTreeSet<String> = actions.iter().map(ToString::to_string).collect();
     assert_eq!(unique.len(), actions.len(), "{name}: an action twice");
     assert_eq!(
         unique,
+        // Design Publish uses Publish's rule; the tenant owns the settings gate.
         SigningAction::iter()
+            .filter(|action| {
+                action.rule_action() == *action && *action != SigningAction::ChangeSigningRules
+            })
             .map(|action| action.to_string())
             .collect(),
-        "{name}: every action has a rule"
+        "{name}: every preset-owned action with a rule of its own has one"
     );
+    let gate = SigningRule::default_for(SigningAction::ChangeSigningRules);
+    assert!(gate.is_required(), "{name}: the settings gate is on");
+    assert_eq!(gate.required(), 1, "{name}: one gate signature");
     for rule in rules {
         assert_eq!(rule.validate(), Ok(()), "{name}: {}", rule.action);
     }
@@ -339,8 +350,8 @@ fn the_janitor_template_carries_the_sample_preset() {
     assert_eq!(needs(SigningAction::TransmitResults), 2);
     assert_eq!(needs(SigningAction::ApproveVoter), 1);
     assert_eq!(needs(SigningAction::ApproveConfiguration), 2);
-    assert_eq!(needs(SigningAction::ConfirmKeyShare), 1);
-    assert_eq!(needs(SigningAction::ContributeKeyShare), 1);
+    assert_eq!(needs(SigningAction::ConfirmCustodyProof), 1);
+    assert_eq!(needs(SigningAction::ContributeCustodyProof), 1);
     // Three SBEIs per Post sign the election returns, so whoever starts it
     // must be able to sign too.
     assert_eq!(

@@ -283,6 +283,33 @@ pub async fn count_recent_prepared_revisions(
         .try_get(0)?)
 }
 
+/// A server-held PDF revision is private signing storage, not a release
+/// artifact. Browser URLs for this document would expose signatures before
+/// quorum and could bypass the released report's configured protection.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn is_server_held_pdf_revision(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    document_id: Uuid,
+) -> Result<bool> {
+    Ok(hasura_transaction
+        .query_one(
+            "SELECT EXISTS (
+                 SELECT FROM sequent_backend.signing_document_revision AS revision
+                 JOIN sequent_backend.signing_approval AS approval
+                   ON (approval.tenant_id, approval.election_event_id, approval.request_id, approval.user_id)
+                    = (revision.tenant_id, revision.election_event_id, revision.request_id, revision.prepared_for_user)
+                 WHERE revision.tenant_id = $1 AND revision.election_event_id = $2
+                   AND revision.document_id = $3 AND revision.state = 'signed'
+                   AND approval.member_key_id IS NOT NULL
+             )",
+            &[&tenant_id, &election_event_id, &document_id],
+        )
+        .await?
+        .try_get(0)?)
+}
+
 /// Whether reading the document needs more than reading the request: a
 /// password-protected document or a voter-secret export
 /// (`document.annotations.access`). Such a document is never a signing

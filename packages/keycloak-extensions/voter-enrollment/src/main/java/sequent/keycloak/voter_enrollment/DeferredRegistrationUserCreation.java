@@ -10,7 +10,6 @@ import com.google.auto.service.AutoService;
 import jakarta.ws.rs.core.MultivaluedHashMap;
 import jakarta.ws.rs.core.MultivaluedMap;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -46,6 +45,7 @@ import org.keycloak.policy.PasswordPolicyManagerProvider;
 import org.keycloak.policy.PolicyError;
 import org.keycloak.provider.ProviderConfigProperty;
 import org.keycloak.representations.idm.CredentialRepresentation;
+import org.keycloak.services.managers.AuthenticationManager;
 import org.keycloak.services.messages.Messages;
 import org.keycloak.services.validation.Validation;
 import org.keycloak.userprofile.AttributeMetadata;
@@ -54,6 +54,12 @@ import org.keycloak.userprofile.UserProfile;
 import org.keycloak.userprofile.UserProfileContext;
 import org.keycloak.userprofile.UserProfileProvider;
 import org.keycloak.userprofile.ValidationException;
+import sequent.keycloak.authenticator.EnrollmentDocumentPolicy;
+import sequent.keycloak.authenticator.messaging.ContactDetails;
+import sequent.keycloak.authenticator.messaging.MessageChannel;
+import sequent.keycloak.authenticator.messaging.MessagingAttributes;
+import sequent.keycloak.authenticator.messaging.PublicMessagingChannels;
+import sequent.keycloak.authenticator.messaging.VoterChannels;
 
 @JBossLog
 @AutoService(FormActionFactory.class)
@@ -109,6 +115,21 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
   public static final String MISSING_FIELDS_ERROR = "error_user_attribute_required";
   public static final String HIDDEN_PROFILE_ATTRIBUTES = "hidden-profile-attributes";
   public static final String HIDDEN_PROFILE_ATTRIBUTES_DEFAULT = UserModel.LOCALE;
+  public static final String CHANNEL_CHOICE_POLICY = "channel-choice-policy";
+  public static final String POST_ELECTION_ATTRIBUTE = "post-election-attribute";
+  public static final String MESSAGING_CONSENT_PLACEMENT = "messaging-consent-placement";
+
+  /**
+   * Event details that the event listener reads to classify an event. They are set by
+   * authenticators, so a form field with one of these names is not copied into the event details.
+   */
+  private static final Set<String> RESERVED_EVENT_DETAILS =
+      Set.of(
+          sequent.keycloak.authenticator.Utils.EVENT_DETAIL_TYPE,
+          sequent.keycloak.authenticator.Utils.EVENT_DETAIL_MSG_BODY,
+          sequent.keycloak.authenticator.Utils.VOTER_CERT_SUBJECT_DN,
+          sequent.keycloak.authenticator.Utils.CA_CERT_ISSUER_CN,
+          sequent.keycloak.authenticator.Utils.AUTH_NOTE_DENY_TYPE);
 
   @Override
   public String getHelpText() {
@@ -135,6 +156,36 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
             ProviderConfigProperty.LIST_TYPE,
             PrefillPolicy.IGNORE.name());
     prefillPolicy.setOptions(asList(PrefillPolicy.IGNORE.name(), PrefillPolicy.ACCEPT.name()));
+
+    ProviderConfigProperty channelChoicePolicy =
+        new ProviderConfigProperty(
+            CHANNEL_CHOICE_POLICY,
+            "Channel Choice Policy",
+            "OTP_CHANNELS asks the voter how to get the verification code, among the channels"
+                + " the voter's Post offers for codes (realm attribute sequent.messaging)."
+                + " OTP_CHANNELS_AND_AUTHENTICATOR_APP also offers an authenticator app, where the"
+                + " Post offers Email: the code confirms the email address, and the app is set up"
+                + " before the lookup-and-update-user step sends the application.",
+            ProviderConfigProperty.LIST_TYPE,
+            EnrollmentChannels.ChannelChoicePolicy.NONE.name());
+    channelChoicePolicy.setOptions(
+        Stream.of(EnrollmentChannels.ChannelChoicePolicy.values()).map(Enum::name).toList());
+
+    ProviderConfigProperty consentPlacement =
+        new ProviderConfigProperty(
+            MESSAGING_CONSENT_PLACEMENT,
+            "Messaging Consent Placement",
+            "BEFORE_SUBMIT shows the Email channel's consent just before the submit button, with"
+                + " the approved notice of the realm attribute "
+                + ConsentPlacement.REALM_ATTRIBUTE
+                + ". Only with OTP_CHANNELS in REGISTRATION mode, without terms of service on the"
+                + " form, and when that attribute is valid for the current consent version;"
+                + " the configured label must also exactly match the active wording. Otherwise"
+                + " the consent stays with the channel choice.",
+            ProviderConfigProperty.LIST_TYPE,
+            ConsentPlacement.Placement.INLINE.name());
+    consentPlacement.setOptions(
+        Stream.of(ConsentPlacement.Placement.values()).map(Enum::name).toList());
 
     // Define configuration properties
     return List.of(
@@ -180,6 +231,15 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
             "Comma-separated list of profile attributes to hide from the form and ignore if Keycloak marks them as required.",
             ProviderConfigProperty.STRING_TYPE,
             HIDDEN_PROFILE_ATTRIBUTES_DEFAULT),
+        new ProviderConfigProperty(
+            POST_ELECTION_ATTRIBUTE,
+            "Post Election Attribute",
+            "Form field with the voter's Post: the ID or any label (name, alias, external ID) of its election, which restricts the channels"
+                + " offered for codes. When empty or matching no election, only channels every Post offers are shown.",
+            ProviderConfigProperty.STRING_TYPE,
+            ""),
+        channelChoicePolicy,
+        consentPlacement,
         prefillPolicy,
         formMode);
   }
@@ -220,6 +280,17 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     MultivaluedMap<String, String> formData = context.getHttpRequest().getDecodedFormParameters();
     context.getEvent().detail(Details.REGISTER_METHOD, "form");
 
+    // Before any success path, including the existing already-verified roster shortcut.
+    if (ConsentPlacement.missingRequiredNotice(context, configMap)) {
+      context.error(Errors.INVALID_REGISTRATION);
+      reportValidationError(
+          context,
+          formData,
+          List.of(new FormMessage(FormMessage.GLOBAL, Messages.UNEXPECTED_ERROR_HANDLING_REQUEST)),
+          structuredCredentialLogin);
+      return;
+    }
+
     if (rejectModifiedLoginHints(context, configMap, formData)) {
       return;
     }
@@ -235,9 +306,8 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     Attributes attributes = profile.getAttributes();
     String email = attributes.getFirst(UserModel.EMAIL);
 
-    if (context.getRealm().isRegistrationEmailAsUsername()) {
-      context.getEvent().detail(Details.USERNAME, email);
-    }
+    // The typed email (the username on email-as-username realms) never goes to the event: events
+    // carry no contact (R3-06, R7-13).
 
     try {
       profile.validate();
@@ -279,9 +349,6 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
               .collect(Collectors.toList());
       List<FormMessage> errors = Validation.getFormErrorsFromValidation(filteredErrors);
 
-      if (pve.hasError(Messages.INVALID_EMAIL)) {
-        context.getEvent().detail(Details.EMAIL, attributes.getFirst(UserModel.EMAIL));
-      }
       // if error is empty but we are here, then the exception was related
       // to error to be ignored (username/email exists), so we ignore them
       // and continue
@@ -310,12 +377,10 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     if (!searchAttributesList.isEmpty()) {
       if (user == null) {
         String sessionId = context.getAuthenticationSession().getParentSession().getId();
-        log.errorv("validate(): User could not be found. Error code: {0}", sessionId);
-        // Display what the user set in formData for the search attributes
-        for (String attribute : searchAttributesList) {
-          log.errorv(
-              "validate(): Register form data {0}: {1}", attribute, formData.getFirst(attribute));
-        }
+        // The fields searched are logged, never what was typed in them (R7-13).
+        log.warnv(
+            "validate(): no voter matches the form's {0}. Error code: {1}",
+            searchAttributesList, sessionId);
         if (loginMode && passwordRequired) {
           performDummyHash(context);
         }
@@ -430,6 +495,16 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
       }
     }
 
+    if (!loginMode && asksForChannel(configMap)) {
+      errors.addAll(
+          EnrollmentChannels.validate(
+              offeredChannels(context, configMap, formData),
+              formChannelChoice(configMap).secondFactors(),
+              formData,
+              PHONE_NUMBER,
+              EnrollmentChannels.consentVersion(context.getRealm())));
+    }
+
     // Check for other confirmation fields (e.g., 'email-confirm').
     for (Entry<String, List<String>> entry : formData.entrySet()) {
       String formKey = entry.getKey();
@@ -477,7 +552,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
         formMode, FormMode.LOGIN.getValue());
     if (FormMode.LOGIN.getValue().equals(formMode)) {
       if (user != null) {
-        log.info("validate: setting authenticated user " + user.getUsername());
+        log.infov("validate: setting authenticated user {0}", user.getId());
         context.getAuthenticationSession().setAuthenticatedUser(user);
         context.setUser(user);
       }
@@ -610,7 +685,9 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
         Stream<UserModel> currentStream =
             session
                 .users()
-                .searchForUserStream(realm, Collections.singletonMap(attribute, value.trim()));
+                .searchForUserStream(
+                    realm,
+                    Map.of(attribute, value.trim(), UserModel.EXACT, Boolean.TRUE.toString()));
 
         // Invalid if there's more than one user with specified attributes.
         if (currentStream.count() > 1) {
@@ -635,20 +712,45 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     AuthenticatorConfigModel config = context.getAuthenticatorConfig();
     Map<String, String> configMap = config.getConfig();
     final String formMode = configMap.get(FORM_MODE);
+    if (!FormMode.LOGIN.getValue().equals(formMode)
+        && EnrollmentDocumentPolicy.isRegistrationRoute(context.getUriInfo())) {
+      // Keycloak renders the page after FormActions and exposes no final Response here.
+      // The stock offline ingress and Keycloak do not set Permissions-Policy. Append without
+      // replacing unrelated transport fields; rendered authenticator pages are merged separately.
+      context
+          .getSession()
+          .getContext()
+          .getHttpResponse()
+          .addHeader(EnrollmentDocumentPolicy.HEADER, EnrollmentDocumentPolicy.NO_DISPLAY_CAPTURE);
+    }
     final boolean passwordRequired =
         Boolean.parseBoolean(Optional.ofNullable(configMap.get(PASSWORD_REQUIRED)).orElse("true"));
 
     Set<String> hiddenProfileAttributes = getHiddenProfileAttributes(configMap);
-    prefillFromLoginHints(context, form, configMap, hiddenProfileAttributes);
+    MultivaluedMap<String, String> hints =
+        prefillFromLoginHints(context, form, configMap, hiddenProfileAttributes);
+
+    // Only the initial render prefills, so a redisplayed form keeps what the voter typed. Coming
+    // back from a later step, it shows what the voter entered then.
+    MultivaluedMap<String, String> formData = new MultivaluedHashMap<>(hints);
+    formData.putAll(Utils.enteredFormData(context.getAuthenticationSession()));
+    if (!formData.isEmpty() && "GET".equals(context.getHttpRequest().getHttpMethod())) {
+      form.setFormData(formData);
+    }
 
     form.setAttribute("passwordRequired", passwordRequired);
     form.setAttribute("formMode", formMode);
     form.setAttribute("hiddenProfileAttributes", hiddenProfileAttributes);
+    if (asksForChannel(configMap) && !FormMode.LOGIN.getValue().equals(formMode)) {
+      setChannelChoiceAttributes(
+          context, form, configMap, context.getHttpRequest().getDecodedFormParameters());
+    }
     log.infov("buildPage(): formMode = {0}", formMode);
     checkNotOtherUserAuthenticating(context);
   }
 
-  private void prefillFromLoginHints(
+  /** Marks the locked login hints, and returns the hints the form starts with. */
+  private MultivaluedMap<String, String> prefillFromLoginHints(
       FormContext context,
       LoginFormsProvider form,
       Map<String, String> configMap,
@@ -658,7 +760,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
             resolveLoginHintPrefill(context, configMap, hiddenProfileAttributes), () -> form);
 
     if (prefill.isEmpty()) {
-      return;
+      return new MultivaluedHashMap<>();
     }
 
     // The marker is set on every render so locked fields stay locked when the
@@ -668,11 +770,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
           LoginHintRegistrationPrefill.READ_ONLY_ATTRIBUTES,
           List.copyOf(prefill.lockedAttributes()));
     }
-
-    // Only the initial render prefills, so a redisplayed form keeps what the voter typed.
-    if ("GET".equals(context.getHttpRequest().getHttpMethod())) {
-      form.setFormData(prefill.writableHints());
-    }
+    return prefill.writableHints();
   }
 
   private LoginHintPrefill.HintResolution resolveLoginHintPrefill(
@@ -771,7 +869,105 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     // information in the authentication session notes. This stored
     // information is then retrieved at a later time to create the user
     // account.
-    Utils.storeUserDataInAuthSessionNotes(context, searchAttributesList);
+    EnrollmentChannels.ChannelChoicePolicy channelChoice = formChannelChoice(configMap);
+    Utils.storeUserDataInAuthSessionNotes(context, searchAttributesList, channelChoice);
+
+    if (channelChoice.asksForChannel()) {
+      EnrollmentChannels.recordConsent(
+          context.getAuthenticationSession(),
+          context.getHttpRequest().getDecodedFormParameters(),
+          EnrollmentChannels.consentVersion(context.getRealm()));
+      context
+          .getAuthenticationSession()
+          .setAuthNote(
+              MessagingAttributes.NOTE_OFFERED_CHANNELS,
+              String.join(
+                  ",",
+                  VoterChannels.names(
+                      offeredChannels(
+                          context,
+                          configMap,
+                          context.getHttpRequest().getDecodedFormParameters()))));
+    }
+  }
+
+  /**
+   * The channel choice the submitted form asks for: the configured one, except in LOGIN mode (which
+   * never shows the choice). Without one, the form's channel fields are ignored (R7-09).
+   */
+  static EnrollmentChannels.ChannelChoicePolicy formChannelChoice(Map<String, String> configMap) {
+    return FormMode.LOGIN.getValue().equals(configMap.get(FORM_MODE))
+        ? EnrollmentChannels.ChannelChoicePolicy.NONE
+        : EnrollmentChannels.ChannelChoicePolicy.fromConfig(configMap.get(CHANNEL_CHOICE_POLICY));
+  }
+
+  static boolean asksForChannel(Map<String, String> configMap) {
+    return EnrollmentChannels.ChannelChoicePolicy.fromConfig(configMap.get(CHANNEL_CHOICE_POLICY))
+        .asksForChannel();
+  }
+
+  /** The channels the voter's Post offers, once the form names the Post's election. */
+  private static List<MessageChannel> offeredChannels(
+      FormContext context, Map<String, String> configMap, MultivaluedMap<String, String> formData) {
+    String attribute = configMap.get(POST_ELECTION_ATTRIBUTE);
+    String election =
+        attribute == null || attribute.isBlank() || formData == null
+            ? null
+            : formData.getFirst(attribute);
+    Set<String> elections =
+        election == null || election.isBlank() ? Set.of() : Set.of(election.trim());
+    return EnrollmentChannels.offered(context.getSession(), context.getRealm(), elections);
+  }
+
+  private static void setChannelChoiceAttributes(
+      FormContext context,
+      LoginFormsProvider form,
+      Map<String, String> configMap,
+      MultivaluedMap<String, String> formData) {
+    RealmModel realm = context.getRealm();
+    List<MessageChannel> offered = offeredChannels(context, configMap, formData);
+    form.setAttribute("messagingChannels", VoterChannels.names(offered));
+    form.setAttribute(
+        "messagingSecondFactors",
+        formChannelChoice(configMap).secondFactors().stream().map(Enum::name).toList());
+    // Each Post's channels, so the page shows the selected Post's and refreshes them when the Post
+    // changes; the server checks the submitted Post again.
+    String postAttribute = configMap.get(POST_ELECTION_ATTRIBUTE);
+    Map<String, List<String>> byPost =
+        EnrollmentChannels.channelsByPost(context.getSession(), realm, postAttribute);
+    form.setAttribute("messagingChannelsByPost", byPost);
+    form.setAttribute("messagingChannelsByPostJson", toJson(byPost));
+    if (postAttribute != null && !postAttribute.isBlank()) {
+      form.setAttribute("messagingPostAttribute", postAttribute);
+    }
+    // Every channel some Post offers, so the page can say when a Post offers fewer.
+    Set<String> anyPost = new java.util.HashSet<>(VoterChannels.names(offered));
+    byPost.values().forEach(anyPost::addAll);
+    form.setAttribute(
+        "messagingAllChannels",
+        sequent.keycloak.authenticator.messaging.VoterChannel.CHANNEL_ORDER.stream()
+            .map(Enum::name)
+            .filter(anyPost::contains)
+            .toList());
+    form.setAttribute(
+        "messagingOrganization", sequent.keycloak.authenticator.Utils.getRealmName(realm));
+    form.setAttribute("messagingConsentVersion", EnrollmentChannels.consentVersion(realm));
+    // Only where the approved opt-in holds; the consent's field, value and checks stay the same.
+    ConsentPlacement.forPage(context, configMap)
+        .ifPresent(json -> form.setAttribute(ConsentPlacement.FORM_ATTRIBUTE, json));
+    if (offered.contains(MessageChannel.MESSENGER)) {
+      PublicMessagingChannels.fromRealm(realm)
+          .flatMap(PublicMessagingChannels::messengerPage)
+          .ifPresent(page -> form.setAttribute("messagingPage", page.displayName()));
+    }
+  }
+
+  private static String toJson(Object value) {
+    try {
+      return org.keycloak.util.JsonSerialization.writeValueAsString(value);
+    } catch (java.io.IOException e) {
+      return "{}";
+    }
   }
 
   private void checkNotOtherUserAuthenticating(FormContext context) {
@@ -960,6 +1156,10 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     return true;
   }
 
+  /**
+   * Adds the submitted form fields, except credentials, hidden profile attributes and {@link
+   * #RESERVED_EVENT_DETAILS}, to the registration event, and links the event to the matched user.
+   */
   private void buildEventDetails(
       MultivaluedMap<String, String> formData,
       ValidationContext context,
@@ -968,7 +1168,10 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
     formData = normalizeFormParameters(formData, hiddenProfileAttributes);
     formData.forEach(
         (key, value) -> {
-          if (value != null) {
+          // Events reach the electoral log: never a voter's number or email address.
+          if (value != null
+              && !RESERVED_EVENT_DETAILS.contains(key)
+              && value.stream().noneMatch(entry -> ContactDetails.isContact(key, entry))) {
             context.getEvent().detail(key, value);
           }
         });
@@ -1029,8 +1232,15 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
 
     // Validate password using Keycloak's credential manager
     // This uses constant-time comparison internally for security
+    // Only this attempt's password counts (R7-10).
+    context.getAuthenticationSession().removeAuthNote(AuthenticationManager.PASSWORD_VALIDATED);
     if (user.credentialManager().isValid(UserCredentialModel.password(password))) {
       log.info("validatePasswordForLogin: password valid");
+      // As Keycloak's own password form does: later steps (a Messenger reconnect after a Page
+      // change, R7-10) know the password was checked in this session.
+      context
+          .getAuthenticationSession()
+          .setAuthNote(AuthenticationManager.PASSWORD_VALIDATED, "true");
       return true;
     } else {
       log.info("validatePasswordForLogin: password invalid");

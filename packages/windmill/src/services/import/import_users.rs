@@ -31,8 +31,11 @@ use sequent_core::services::keycloak::{
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::keycloak::{
     AREA_ID_ATTR_NAME, DEFAULT_VOTE_WEIGHT, MAX_TOTAL_VOTE_WEIGHT, MAX_VOTE_WEIGHT,
-    MIN_VOTE_WEIGHT, TENANT_ID_ATTR_NAME, VOTE_WEIGHT_ATTR_NAME,
+    MIN_VOTE_WEIGHT, PERMISSION_LABELS, TENANT_ID_ATTR_NAME, VOTE_WEIGHT_ATTR_NAME,
 };
+use sequent_core::types::permissions::Permissions;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 use std::num::NonZeroU32;
 use std::sync::LazyLock;
 use tempfile::NamedTempFile;
@@ -46,6 +49,15 @@ pub static HEADER_RE: LazyLock<Regex> =
 static PBKDF2_ITERATIONS: LazyLock<NonZeroU32> =
     LazyLock::new(|| NonZeroU32::new(27_500).expect("PBKDF2_ITERATIONS must be non-zero"));
 const NUMBER_OF_ITERATIONS_COL_NAME: &str = "num_of_iterations";
+/// The required action that has an account choose its second factor among
+/// those its realm enables (the MFA method selector Keycloak extension).
+/// Every tenant realm account signs in with a password and a second factor,
+/// so a tenant account this import writes gets it (meta#15413, meta#15418).
+const MFA_METHOD_SELECTOR_ACTION: &str = "mfa-method-selector";
+/// Keycloak's required action that has an account set up an authenticator
+/// app: what a tenant account gets instead where its realm has the selector
+/// turned off.
+const CONFIGURE_TOTP_ACTION: &str = "CONFIGURE_TOTP";
 const SALT_COL_NAME: &str = "password_salt";
 const HASHED_PASSWORD_COL_NAME: &str = "hashed_password";
 const PASSWORD_COL_NAME: &str = "password";
@@ -54,9 +66,15 @@ const EMAIL_COL_NAME: &str = "email";
 const EMAIL_VERIFIED_COL_NAME: &str = "email_verified";
 const GROUP_COL_NAME: &str = "group_name";
 const AREA_NAME_COL_NAME: &str = "area_name";
+
+/// A username as the import stores it, and as every census comparison that
+/// predicts the import must read it: lowercased, not trimmed.
+pub fn normalize_username(raw: &str) -> String {
+    raw.to_lowercase()
+}
 const ELECTION_COL_PREFIX: &str = "election__";
 const INTERNAL_USER_ID_COL_NAME: &str = "sequent_internal_user_id";
-const RESERVED_COL_NAMES: [&str; 7] = [
+const RESERVED_COL_NAMES: [&str; 8] = [
     HASHED_PASSWORD_COL_NAME,
     SALT_COL_NAME,
     PASSWORD_COL_NAME,
@@ -64,7 +82,10 @@ const RESERVED_COL_NAMES: [&str; 7] = [
     NUMBER_OF_ITERATIONS_COL_NAME,
     EMAIL_VERIFIED_COL_NAME,
     INTERNAL_USER_ID_COL_NAME,
+    // Always set from the importing tenant, never from the file.
+    TENANT_ID_ATTR_NAME,
 ];
+const DEFAULT_GROUP_NAME: &str = "voter";
 static PBKDF2_ALGORITHM: pbkdf2::Algorithm = pbkdf2::PBKDF2_HMAC_SHA256;
 const CREDENTIAL_LEN: usize = digest::SHA256_OUTPUT_LEN;
 pub type Credential = [u8; CREDENTIAL_LEN];
@@ -101,6 +122,156 @@ fn validate_vote_weight(value: &str, row: usize) -> Result<u64> {
         .into());
     }
     Ok(weight)
+}
+
+/// Which realm groups an import may put its users in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GroupAssignmentPolicy {
+    /// `group_name` cells must be empty or name the default voter group.
+    #[default]
+    DefaultGroupOnly,
+    /// `group_name` cells may name any group of the realm.
+    AnyGroup,
+}
+
+/// Whether an import may set the `permission_labels` attribute.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PermissionLabelPolicy {
+    /// `permission_labels` cells must be empty.
+    #[default]
+    Forbidden,
+    /// `permission_labels` cells may hold any labels.
+    Allowed,
+}
+
+/// What the user who started an import is allowed to grant through it. The
+/// task caller derives it from that user's permissions; a body without it gets
+/// the restrictive defaults.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImportUsersPrivileges {
+    pub group_assignment: GroupAssignmentPolicy,
+    pub permission_labels: PermissionLabelPolicy,
+}
+
+/// Refuses a cell that sets something the importing user may not set.
+///
+/// Every imported user gets the id of the tenant being imported into, so a
+/// `tenant-id` cell may only be empty or repeat that id. The `group_name` and
+/// `permission_labels` columns are checked against the caller's privileges.
+fn ensure_cell_allowed(
+    column_name: &str,
+    value: &str,
+    tenant_id: &str,
+    privileges: &ImportUsersPrivileges,
+    row: usize,
+) -> Result<()> {
+    if value.is_empty() {
+        return Ok(());
+    }
+    match column_name {
+        TENANT_ID_ATTR_NAME => {
+            let value = value.trim();
+            if value.is_empty() || value.eq_ignore_ascii_case(tenant_id) {
+                return Ok(());
+            }
+            Err(anyhow!(
+                "Invalid `{TENANT_ID_ATTR_NAME}` value {value:?} on row {row}: \
+                 users are imported into the selected tenant, so the column must \
+                 be empty or hold that tenant's id"
+            )
+            .into())
+        }
+        GROUP_COL_NAME if value != DEFAULT_GROUP_NAME => match privileges.group_assignment {
+            GroupAssignmentPolicy::AnyGroup => Ok(()),
+            GroupAssignmentPolicy::DefaultGroupOnly => Err(anyhow!(
+                "Invalid `{GROUP_COL_NAME}` value {value:?} on row {row}: assigning a \
+                 group other than `{DEFAULT_GROUP_NAME}` requires the `{}` and `{}` \
+                 permissions",
+                Permissions::USER_WRITE,
+                Permissions::ROLE_WRITE
+            )
+            .into()),
+        },
+        PERMISSION_LABELS => match privileges.permission_labels {
+            PermissionLabelPolicy::Allowed => Ok(()),
+            PermissionLabelPolicy::Forbidden => Err(anyhow!(
+                "Invalid `{PERMISSION_LABELS}` value on row {row}: setting permission \
+                 labels requires the `{}` permission",
+                Permissions::PERMISSION_LABEL_WRITE
+            )
+            .into()),
+        },
+        _ => Ok(()),
+    }
+}
+
+/// A participation column (`election__…`) only reports who voted, so import
+/// never stores it. Its name can also be longer than the 63 bytes PostgreSQL
+/// keeps of an identifier.
+fn is_participation_column(column_name: &str) -> bool {
+    column_name.starts_with(ELECTION_COL_PREFIX)
+}
+
+/// Where the staging loop in `import_users_file()` puts a cell of an input
+/// column. Only `Staged` cells are written to the temp table, in input order,
+/// matching the columns `get_copy_from_query()` creates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InputCell {
+    Staged,
+    Password,
+    Iterations,
+    Salt,
+    HashedPassword,
+    Participation,
+}
+
+fn input_cell(column_name: &str) -> InputCell {
+    match column_name {
+        name if is_participation_column(name) => InputCell::Participation,
+        PASSWORD_COL_NAME => InputCell::Password,
+        NUMBER_OF_ITERATIONS_COL_NAME => InputCell::Iterations,
+        SALT_COL_NAME => InputCell::Salt,
+        HASHED_PASSWORD_COL_NAME => InputCell::HashedPassword,
+        _ => InputCell::Staged,
+    }
+}
+
+/// The `user_entity` columns the import fills. Every other temp table column,
+/// but the reserved ones and the participation ones, is a user attribute.
+const USER_ENTITY_COLUMNS: [&str; 8] = [
+    "id",
+    "email",
+    "email_constraint",
+    "enabled",
+    "first_name",
+    "last_name",
+    "username",
+    "not_before",
+];
+
+/// Whether `get_insert_user_query()` writes a column to `user_attribute`.
+fn is_user_attribute_column(column_name: &str) -> bool {
+    !USER_ENTITY_COLUMNS.contains(&column_name)
+        && !RESERVED_COL_NAMES.contains(&column_name)
+        && !is_participation_column(column_name)
+}
+
+/// A cell as the temp table stores it, once its column's own processing is
+/// done. A user attribute cell holds a `|`-separated list: each value is
+/// trimmed and the blank ones dropped, so a blank cell, or one of only spaces
+/// and separators, stores no attribute at all rather than one holding "",
+/// which the token mapper and the census would take for a value.
+fn stage_cell(column_name: &str, processed: String) -> String {
+    if !is_user_attribute_column(column_name) {
+        return processed;
+    }
+    processed
+        .split(MULTIVALUE_USER_ATTRIBUTE_SEPARATOR)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>()
+        .join(MULTIVALUE_USER_ATTRIBUTE_SEPARATOR)
 }
 
 fn sanitize_db_key(key: &String) -> String {
@@ -247,6 +418,14 @@ fn get_copy_from_query(
         seen.push(sanitized);
     }
 
+    // Participation columns are checked with every other header above, so a
+    // repeated one is still refused, and are then left out of the temp table.
+    // `import_users_file()` skips their cells to match.
+    let processed_column_names = processed_column_names
+        .into_iter()
+        .filter(|column_name| !is_participation_column(column_name))
+        .collect::<Vec<String>>();
+
     // Create the table creation query
     let quoted_table_name = escape_sql_identifier(&temp_table_name);
     let create_table_query = format!(
@@ -277,12 +456,28 @@ fn get_copy_from_query(
     ))
 }
 
+/// Whose realm an import writes accounts into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ImportRealm {
+    /// The tenant's realm: its administrators, SBEI members and trustees,
+    /// who sign in with a password and a second factor.
+    Tenant,
+    /// An election event's realm, which its voters sign in to.
+    ElectionEvent,
+}
+
 /*
  * Insert the voters from the temporal voters table into the user_element
  * and user_attribute tables. For each user, we enter in a single query
  * (using WITH statements or similar if need be) the user in the
  * "user_entity" table and multiple user attributesin "user_attribute"
  * table.
+ *
+ * Accounts are written straight into Keycloak's database, so they get none
+ * of the realm's default required actions. A tenant realm account gets
+ * Configure OTP, when the realm has it enabled, so that it sets up an
+ * authenticator at its first sign-in; the realm's sign-in asks for it from
+ * then on. Election event (voter) accounts get no required action.
  */
 #[instrument(err)]
 fn get_insert_user_query(
@@ -290,6 +485,7 @@ fn get_insert_user_query(
     realm_id: String,
     voters_table: String,
     voters_table_columns: &Vec<String>,
+    realm: ImportRealm,
 ) -> anyhow::Result<String> {
     parse_uuid_v4(&tenant_id)
         .with_context(|| format!("invalid v4 UUID for tenant_id: {}", tenant_id))?;
@@ -300,17 +496,7 @@ fn get_insert_user_query(
     let voters_table = escape_sql_identifier(&voters_table);
 
     // Build the INSERT query for user_entity
-    let user_entity_columns = vec![
-        "id",
-        "email",
-        "email_constraint",
-        "enabled",
-        "first_name",
-        "last_name",
-        "username",
-        "not_before",
-    ];
-    let select_columns: Vec<String> = user_entity_columns
+    let select_columns: Vec<String> = USER_ENTITY_COLUMNS
         .iter()
         .map(|&column| {
             let col_name = column.to_string();
@@ -375,7 +561,7 @@ fn get_insert_user_query(
                 FROM
                     {}
                 RETURNING *"#,
-        user_entity_columns.join(", "),
+        USER_ENTITY_COLUMNS.join(", "),
         select_columns.join(", "),
         voters_table,
     );
@@ -384,43 +570,31 @@ fn get_insert_user_query(
     let user_attributes = voters_table_columns
         .clone()
         .into_iter()
-        .filter(|col| {
-            !user_entity_columns.contains(&col.as_str())
-                && !RESERVED_COL_NAMES.iter().any(|&s| s == col)
-                && !col.starts_with(ELECTION_COL_PREFIX)
-        })
+        .filter(|col| is_user_attribute_column(col))
         .collect::<Vec<String>>();
 
     // Build a single INSERT query for all user_attribute elements
-    let user_attribute_query = if !user_attributes.is_empty() {
-        let values_subquery = user_attributes
-                .iter()
-                .map(|attr| {
-                    let sanitized_attr = sanitize_db_key(attr);
-                    format!(
-                        r#"
-                        SELECT
-                            gen_random_uuid(),
-                            nu.id,
-                            '{attr}',
-                            unnest(string_to_array(v.{sanitized_attr}, '{MULTIVALUE_USER_ATTRIBUTE_SEPARATOR}'))
-                        FROM
-                            {voters_table} v
-                        JOIN
-                            new_user nu ON
-                                nu.id = v.{INTERNAL_USER_ID_COL_NAME}
-                        "#
-                    )
-                })
-                .collect::<Vec<String>>()
-                .join(" UNION ALL ");
-
-        format!(
+    let values_subquery = user_attributes
+        .iter()
+        .map(|attr| {
+            let sanitized_attr = sanitize_db_key(attr);
+            format!(
+                r#"
+                SELECT
+                    gen_random_uuid(),
+                    nu.id,
+                    '{attr}',
+                    unnest(string_to_array(v.{sanitized_attr}, '{MULTIVALUE_USER_ATTRIBUTE_SEPARATOR}'))
+                FROM
+                    {voters_table} v
+                JOIN
+                    new_user nu ON
+                        nu.id = v.{INTERNAL_USER_ID_COL_NAME}
+                "#
+            )
+        })
+        .chain(std::iter::once(format!(
             r#"
-                INSERT
-                INTO user_attribute (id, user_id, name, value)
-                {values_subquery}
-                UNION ALL
                 SELECT
                     gen_random_uuid(),
                     nu.id,
@@ -428,16 +602,23 @@ fn get_insert_user_query(
                     '{tenant_id}'
                 FROM
                     new_user nu
-                "#,
-        )
-    } else {
-        String::new()
-    };
+                "#
+        )))
+        .collect::<Vec<String>>()
+        .join(" UNION ALL ");
+
+    let user_attribute_query = format!(
+        r#"
+            INSERT
+            INTO user_attribute (id, user_id, name, value)
+            {values_subquery}
+            "#,
+    );
 
     let group_name = if voters_table_columns.iter().any(|s| s == GROUP_COL_NAME) {
         format!("v.{GROUP_COL_NAME}")
     } else {
-        "'voter'".to_string()
+        format!("'{DEFAULT_GROUP_NAME}'")
     };
 
     let group_query = format!(
@@ -538,6 +719,42 @@ fn get_insert_user_query(
         String::new()
     };
 
+    // The CSV creates people, never client-linked service accounts. A trustee
+    // attribute or service-account-looking username is not proof of machine
+    // identity; interactive users with either still enroll.
+    let second_factor_query = match realm {
+        ImportRealm::Tenant => format!(
+            r#",
+                second_factor AS (
+                INSERT
+                INTO user_required_action (user_id, required_action)
+                SELECT
+                    nu.id,
+                    rap.alias
+                FROM new_user nu
+                JOIN required_action_provider rap ON
+                    rap.realm_id = '{realm_id}'
+                    AND rap.enabled
+                    AND (
+                        rap.alias = '{MFA_METHOD_SELECTOR_ACTION}'
+                        OR (
+                            rap.alias = '{CONFIGURE_TOTP_ACTION}'
+                            AND NOT EXISTS (
+                                SELECT 1
+                                FROM required_action_provider selector
+                                WHERE
+                                    selector.realm_id = '{realm_id}'
+                                    AND selector.alias = '{MFA_METHOD_SELECTOR_ACTION}'
+                                    AND selector.enabled
+                            )
+                        )
+                    )
+                )
+                "#
+        ),
+        ImportRealm::ElectionEvent => String::new(),
+    };
+
     let ret = format!(
         r#"
             WITH 
@@ -546,11 +763,31 @@ fn get_insert_user_query(
                 )
                 {credentials_query}
                 {group_query}
+                {second_factor_query}
             {user_attribute_query};
             "#
     );
     info!("ret = {ret}");
     Ok(ret)
+}
+
+/// Counts accepted records, rather than source lines or SQL attribute rows.
+/// The insert is all-or-nothing: duplicate usernames fail its transaction.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportedUsersSummary {
+    pub accepted_count: u64,
+    pub counts_by_area: BTreeMap<String, u64>,
+}
+
+impl ImportedUsersSummary {
+    fn accept(&mut self, area_id: Option<&str>, areas: &HashMap<String, String>) {
+        self.accepted_count += 1;
+        let key = area_id
+            .and_then(|id| areas.get(id))
+            .cloned()
+            .unwrap_or_default();
+        *self.counts_by_area.entry(key).or_default() += 1;
+    }
 }
 
 #[instrument(err, skip(hasura_transaction))]
@@ -563,7 +800,8 @@ pub async fn import_users_file(
     is_admin: bool,
     may_write_secret_attributes: bool,
     secret_write_initiator: Option<&ElectoralLogAdminContext>,
-) -> Result<()> {
+    privileges: ImportUsersPrivileges,
+) -> Result<ImportedUsersSummary> {
     let mut keycloak_db_client = match get_keycloak_pool().await.get().await {
         Ok(client) => client,
         Err(err) => {
@@ -609,6 +847,17 @@ pub async fn import_users_file(
     } else {
         None
     };
+
+    let area_names: HashMap<String, String> = areas_map
+        .as_ref()
+        .map(|areas| {
+            areas
+                .iter()
+                .map(|(name, id)| (id.clone(), name.trim().to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut summary = ImportedUsersSummary::default();
 
     let mut rdr = csv::ReaderBuilder::new()
         .delimiter(separator)
@@ -715,11 +964,16 @@ pub async fn import_users_file(
         }
     };
 
+    let import_realm = match election_event_id {
+        Some(_) => ImportRealm::ElectionEvent,
+        None => ImportRealm::Tenant,
+    };
     let insert_user_query = match get_insert_user_query(
         tenant_id.clone(),
         realm_id,
         voters_table,
         &voters_table_processed_columns_names,
+        import_realm,
     ) {
         Ok(query) => query,
         Err(err) => {
@@ -783,11 +1037,18 @@ pub async fn import_users_file(
         owned_data.clear();
         let user_id = Uuid::new_v4().to_string();
 
+        let mut accepted_area_id: Option<String> = None;
         let mut password_salt: Option<String> = None;
         let mut hashed_password: Option<String> = None;
         let mut num_of_iterations = *PBKDF2_ITERATIONS;
         let mut password: Option<String> = None;
         for (data, column_name) in record.iter().zip(voters_table_input_columns_names.iter()) {
+            ensure_cell_allowed(column_name, data, &tenant_id, &privileges, row_number)?;
+            let cell = input_cell(column_name);
+            // Not a temp table column: see `get_copy_from_query()`.
+            if cell == InputCell::Participation {
+                continue;
+            }
             let mut processed_data = match column_name.as_str() {
                     column_name if column_name == AREA_ID_ATTR_NAME && !is_admin => {
                         match areas_map
@@ -824,11 +1085,16 @@ pub async fn import_users_file(
                             validate_vote_weight(trimmed, row_number)?.to_string()
                         }
                     }
-                    column_name if column_name == USERNAME_COL_NAME => data.to_lowercase(),
+                    column_name if column_name == USERNAME_COL_NAME => normalize_username(&data),
                     column_name if column_name == EMAIL_COL_NAME => data.to_lowercase(),
                     column_name if column_name == EMAIL_VERIFIED_COL_NAME => data.to_lowercase(),
                     _ => data.to_string(),
                 };
+            processed_data = stage_cell(column_name, processed_data);
+
+            if column_name == AREA_ID_ATTR_NAME && !is_admin {
+                accepted_area_id = Some(processed_data.clone());
+            }
 
             if secret_names.contains(column_name) && !processed_data.is_empty() {
                 let event_id = election_event_id.as_deref().ok_or_else(|| {
@@ -844,19 +1110,18 @@ pub async fn import_users_file(
                         .join(MULTIVALUE_USER_ATTRIBUTE_SEPARATOR);
             }
 
-            if column_name == PASSWORD_COL_NAME {
-                password = Some(data.to_string());
-            } else if column_name == NUMBER_OF_ITERATIONS_COL_NAME {
-                num_of_iterations = match data.parse::<u32>() {
-                    Ok(value) => NonZeroU32::new(value).unwrap_or(*PBKDF2_ITERATIONS),
-                    Err(_) => *PBKDF2_ITERATIONS,
-                };
-            } else if column_name == SALT_COL_NAME {
-                password_salt = Some(data.to_string());
-            } else if column_name == HASHED_PASSWORD_COL_NAME {
-                hashed_password = Some(data.to_string());
-            } else {
-                owned_data.push(processed_data);
+            match cell {
+                InputCell::Password => password = Some(data.to_string()),
+                InputCell::Iterations => {
+                    num_of_iterations = match data.parse::<u32>() {
+                        Ok(value) => NonZeroU32::new(value).unwrap_or(*PBKDF2_ITERATIONS),
+                        Err(_) => *PBKDF2_ITERATIONS,
+                    };
+                }
+                InputCell::Salt => password_salt = Some(data.to_string()),
+                InputCell::HashedPassword => hashed_password = Some(data.to_string()),
+                InputCell::Staged => owned_data.push(processed_data),
+                InputCell::Participation => {}
             }
         }
 
@@ -890,10 +1155,22 @@ pub async fn import_users_file(
 
         owned_data.push(user_id);
 
+        // Values go in by position: a row of any other length would put them
+        // under the wrong columns.
+        if owned_data.len() != voters_table_processed_columns_names.len() {
+            return Err(Error::String(format!(
+                "Row {row_number}: {} values for {} voter table columns",
+                owned_data.len(),
+                voters_table_processed_columns_names.len()
+            )));
+        }
+
         let row: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = owned_data
             .iter()
             .map(|data| data as &(dyn tokio_postgres::types::ToSql + Sync))
             .collect();
+
+        summary.accept(accepted_area_id.as_deref(), &area_names);
 
         if let Err(err) = writer.as_mut().write(row.as_slice()).await {
             return Err(Error::String(format!(
@@ -932,13 +1209,41 @@ pub async fn import_users_file(
         )));
     }
 
-    Ok(())
+    Ok(summary)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use csv::StringRecord;
+    use sequent_core::types::keycloak::AUTHORIZED_ELECTION_IDS_NAME;
+
+    #[test]
+    fn accepted_voters_are_counted_once_under_the_stable_area_name() {
+        let areas = [
+            ("area-1".to_string(), "Area A".to_string()),
+            ("area-2".to_string(), "Area B".to_string()),
+        ]
+        .into();
+        let mut summary = ImportedUsersSummary::default();
+        summary.accept(Some("area-1"), &areas);
+        summary.accept(Some("area-1"), &areas);
+        summary.accept(Some("area-2"), &areas);
+        assert_eq!(summary.accepted_count, 3);
+        assert_eq!(
+            summary.counts_by_area,
+            [("Area A".to_string(), 2), ("Area B".to_string(), 1)].into()
+        );
+    }
+
+    #[test]
+    fn an_unassigned_voter_cannot_disappear_from_the_import_counts() {
+        let mut summary = ImportedUsersSummary::default();
+        summary.accept(None, &Default::default());
+        summary.accept(Some("missing-area"), &Default::default());
+        assert_eq!(summary.accepted_count, 2);
+        assert_eq!(summary.counts_by_area.get(""), Some(&2));
+    }
 
     /// The import writes `user_attribute.name` straight from these lists and the
     /// ballot dump reads the attribute by name, so the column has to survive
@@ -981,6 +1286,429 @@ mod tests {
             let problems = crate::services::import::rejection::problems_of(&error)
                 .expect("a duplicate column is a reason the admin can act on");
             assert_eq!(problems[0].id.as_deref(), Some("voters.duplicate-column"));
+        }
+    }
+
+    /// Participation columns pass the same header checks as any other, then
+    /// stay out of the temp table: a long external ID makes a name PostgreSQL
+    /// would cut to 63 bytes. `import_users_file()` stages the cells of every
+    /// other input column, then the generated ones, in this order.
+    #[test]
+    fn participation_columns_are_checked_then_left_out_of_the_temp_table() {
+        let long = format!("election__external_id__{}", "ab".repeat(60));
+        let headers = StringRecord::from(vec![
+            "username",
+            "password",
+            long.as_str(),
+            "election__General_Election",
+            "email",
+        ]);
+        let (_, create_table, _, input_columns, processed_columns, types) =
+            get_copy_from_query(&headers).expect("query builds");
+
+        assert_eq!(
+            input_columns,
+            [
+                "username",
+                "password",
+                long.as_str(),
+                "election__General_Election",
+                "email"
+            ]
+        );
+        assert_eq!(
+            processed_columns,
+            [
+                "username",
+                "email",
+                SALT_COL_NAME,
+                HASHED_PASSWORD_COL_NAME,
+                NUMBER_OF_ITERATIONS_COL_NAME,
+                INTERNAL_USER_ID_COL_NAME,
+            ]
+        );
+        assert_eq!(types.len(), processed_columns.len());
+        assert!(!create_table.contains("election__"), "{create_table}");
+    }
+
+    /// The staging loop writes `Staged` cells in input order, then the generated
+    /// columns. Each value must land under its own temp table column, with the
+    /// participation and password cells taken out of the row.
+    #[test]
+    fn staged_cells_line_up_with_the_temp_table_columns() {
+        let headers = StringRecord::from(vec![
+            "election__external_id__6e",
+            "username",
+            "password",
+            "election__General_Election",
+            "email",
+            "area_name",
+            "custom",
+        ]);
+        let values = ["true", "ada", "secret", "", "a@b.org", "North", "kept"];
+        let (_, _, _, input_columns, processed_columns, _) =
+            get_copy_from_query(&headers).expect("query builds");
+
+        let cells = input_columns
+            .iter()
+            .zip(values)
+            .map(|(column, value)| (input_cell(column), column.as_str(), value))
+            .collect::<Vec<_>>();
+        assert_eq!(cells[0].0, InputCell::Participation);
+        assert_eq!(cells[2].0, InputCell::Password);
+        assert_eq!(cells[3].0, InputCell::Participation);
+        let staged = cells
+            .iter()
+            .filter(|(cell, _, _)| *cell == InputCell::Staged)
+            .collect::<Vec<_>>();
+        for (at, (_, column, _)) in staged.iter().enumerate() {
+            assert_eq!(processed_columns[at], *column, "value {at}");
+        }
+        assert_eq!(
+            staged
+                .iter()
+                .map(|(_, _, value)| *value)
+                .collect::<Vec<_>>(),
+            ["ada", "a@b.org", "North", "kept"]
+        );
+        assert_eq!(
+            processed_columns[staged.len()..],
+            [
+                SALT_COL_NAME,
+                HASHED_PASSWORD_COL_NAME,
+                NUMBER_OF_ITERATIONS_COL_NAME,
+                INTERNAL_USER_ID_COL_NAME,
+            ]
+        );
+    }
+
+    #[test]
+    fn repeated_participation_columns_are_still_refused() {
+        for headers in [
+            vec![
+                "username",
+                "election__General_Election",
+                "election__General_Election",
+            ],
+            vec![
+                "username",
+                "election__General-Election",
+                "election__general_election",
+            ],
+        ] {
+            let error = get_copy_from_query(&StringRecord::from(headers.clone()))
+                .expect_err(&format!("{headers:?} must be rejected"));
+            assert!(
+                error.to_string().contains("Duplicate column"),
+                "unexpected error for {headers:?}: {error}"
+            );
+        }
+    }
+
+    /// The header row the voters export writes, through a CSV round trip.
+    #[test]
+    fn exported_participation_columns_are_accepted_and_never_imported() {
+        use crate::services::election::ElectionHead;
+        use crate::services::export::export_users::get_headers;
+        let elections = ["GE-2026", "ge-2026", "GE_2026", "x".repeat(80).as_str()]
+            .iter()
+            .enumerate()
+            .map(|(at, external_id)| ElectionHead {
+                id: at.to_string(),
+                name: "General Election".to_string(),
+                alias: None,
+                external_id: Some(external_id.to_string()),
+            })
+            .collect();
+        let exported = get_headers(&Some(elections), &vec![]).expect("export headers");
+        let mut writer = csv::Writer::from_writer(vec![]);
+        writer.write_record(&exported).unwrap();
+        let bytes = writer.into_inner().unwrap();
+        let headers = csv::Reader::from_reader(bytes.as_slice())
+            .headers()
+            .unwrap()
+            .clone();
+
+        assert!(headers.iter().all(|header| HEADER_RE.is_match(header)));
+        let (table, create_table, _, input_columns, processed_columns, _) =
+            get_copy_from_query(&headers).expect("the export's own headers import");
+        assert_eq!(input_columns.len(), exported.len());
+        assert!(!create_table.contains("election__"), "{create_table}");
+        let insert = get_insert_user_query(
+            TENANT_ID.to_string(),
+            TENANT_ID.to_string(),
+            table,
+            &processed_columns,
+            ImportRealm::ElectionEvent,
+        )
+        .unwrap();
+        assert!(!insert.contains("election__"), "{insert}");
+    }
+
+    const TENANT_ID: &str = "90505c8a-23a9-4cdf-a26b-4e19f6a097d5";
+    const OTHER_TENANT_ID: &str = "0c5bb0b5-4bb0-4d0f-a8fb-2c7a0f1d6c11";
+    const REALM_ID: &str = "33f18502-a67c-4853-8333-a58630663559";
+
+    fn insert_query_for(columns: &[&str]) -> String {
+        insert_query_in(columns, ImportRealm::ElectionEvent)
+    }
+
+    fn insert_query_in(columns: &[&str], realm: ImportRealm) -> String {
+        let columns = columns
+            .iter()
+            .map(|column| column.to_string())
+            .collect::<Vec<String>>();
+        get_insert_user_query(
+            TENANT_ID.to_string(),
+            REALM_ID.to_string(),
+            "temp_voters_1".to_string(),
+            &columns,
+            realm,
+        )
+        .expect("query builds")
+    }
+
+    /// A tenant realm account the import writes chooses its second factor at
+    /// its first sign-in: one MFA method selector row per new account where
+    /// the realm has the selector enabled, or else Configure OTP where that is
+    /// enabled. Voters get no required action.
+    #[test]
+    fn tenant_accounts_choose_a_second_factor_and_voters_do_not() {
+        let columns = [
+            USERNAME_COL_NAME,
+            EMAIL_COL_NAME,
+            SALT_COL_NAME,
+            HASHED_PASSWORD_COL_NAME,
+            INTERNAL_USER_ID_COL_NAME,
+        ];
+        let tenant = insert_query_in(&columns, ImportRealm::Tenant);
+        assert_eq!(
+            tenant.matches("INTO user_required_action").count(),
+            1,
+            "{tenant}"
+        );
+        assert!(
+            tenant.contains("INTO user_required_action (user_id, required_action)"),
+            "{tenant}"
+        );
+        assert!(
+            tenant.contains(&format!("rap.realm_id = '{REALM_ID}'")),
+            "{tenant}"
+        );
+        assert!(
+            tenant.contains("rap.alias = 'mfa-method-selector'"),
+            "{tenant}"
+        );
+        assert!(tenant.contains("rap.alias = 'CONFIGURE_TOTP'"), "{tenant}");
+        assert!(
+            tenant.contains("selector.alias = 'mfa-method-selector'"),
+            "{tenant}"
+        );
+        assert!(tenant.contains("AND rap.enabled"), "{tenant}");
+        assert!(tenant.contains("FROM new_user nu"), "{tenant}");
+        // The password credential is still written, and nothing else changes.
+        assert!(tenant.contains("INTO credential ("), "{tenant}");
+        let voters = insert_query_in(&columns, ImportRealm::ElectionEvent);
+        assert!(!voters.contains("user_required_action"), "{voters}");
+        assert!(!voters.contains("second_factor"), "{voters}");
+        assert!(voters.contains("INTO credential ("), "{voters}");
+    }
+
+    fn privileges(
+        group_assignment: GroupAssignmentPolicy,
+        permission_labels: PermissionLabelPolicy,
+    ) -> ImportUsersPrivileges {
+        ImportUsersPrivileges {
+            group_assignment,
+            permission_labels,
+        }
+    }
+
+    /// A `tenant-id` column in the file must not reach `user_attribute`: the
+    /// only `tenant-id` row a user gets is the one written for the importing
+    /// tenant, while the other columns are still imported.
+    #[test]
+    fn tenant_id_column_is_not_written_as_an_attribute() {
+        let query = insert_query_for(&[
+            USERNAME_COL_NAME,
+            EMAIL_COL_NAME,
+            TENANT_ID_ATTR_NAME,
+            "first_name",
+            "customerReference",
+            INTERNAL_USER_ID_COL_NAME,
+        ]);
+
+        let tenant_column = format!("v.{}", sanitize_db_key(&TENANT_ID_ATTR_NAME.to_string()));
+        assert!(
+            !query.contains(&tenant_column),
+            "the tenant-id column must not be read from the file:\n{query}"
+        );
+        assert_eq!(
+            query.matches(&format!("'{TENANT_ID_ATTR_NAME}'")).count(),
+            1,
+            "only the importing tenant's id may be written:\n{query}"
+        );
+        assert!(query.contains(&format!("'{TENANT_ID}'")));
+        assert!(query.contains("v.customerReference"));
+    }
+
+    /// The importing tenant's id is written for every user, also when the file
+    /// has no attribute columns at all or only a `tenant-id` one.
+    #[test]
+    fn tenant_id_is_written_when_no_other_attribute_is_imported() {
+        for columns in [
+            vec![USERNAME_COL_NAME, EMAIL_COL_NAME, INTERNAL_USER_ID_COL_NAME],
+            vec![
+                USERNAME_COL_NAME,
+                TENANT_ID_ATTR_NAME,
+                INTERNAL_USER_ID_COL_NAME,
+            ],
+        ] {
+            let query = insert_query_for(&columns);
+            assert!(
+                query.contains("INTO user_attribute"),
+                "{columns:?} must still insert user attributes:\n{query}"
+            );
+            assert!(
+                query.contains(&format!("'{TENANT_ID_ATTR_NAME}'"))
+                    && query.contains(&format!("'{TENANT_ID}'")),
+                "{columns:?} must write the importing tenant's id:\n{query}"
+            );
+        }
+    }
+
+    /// Without a `group_name` column the users join the default group, and
+    /// with one each user joins the group named in the row.
+    #[test]
+    fn group_membership_follows_the_group_column() {
+        let without_column = insert_query_for(&[USERNAME_COL_NAME, INTERNAL_USER_ID_COL_NAME]);
+        assert!(
+            without_column.contains(&format!("kg.name = '{DEFAULT_GROUP_NAME}'")),
+            "{without_column}"
+        );
+
+        let with_column =
+            insert_query_for(&[USERNAME_COL_NAME, GROUP_COL_NAME, INTERNAL_USER_ID_COL_NAME]);
+        assert!(
+            with_column.contains(&format!("kg.name = v.{GROUP_COL_NAME}")),
+            "{with_column}"
+        );
+    }
+
+    /// The column may be left empty or repeat the importing tenant's id, in any
+    /// letter case and with surrounding spaces; a file naming another tenant is
+    /// refused with the row and the column in the message.
+    #[test]
+    fn tenant_id_cell_must_be_empty_or_the_importing_tenant() {
+        let restricted = ImportUsersPrivileges::default();
+        for value in [
+            "",
+            " ",
+            TENANT_ID,
+            &TENANT_ID.to_uppercase(),
+            &format!(" {TENANT_ID} "),
+        ] {
+            assert!(
+                ensure_cell_allowed(TENANT_ID_ATTR_NAME, value, TENANT_ID, &restricted, 3).is_ok(),
+                "tenant-id {value:?} must be accepted"
+            );
+        }
+
+        for value in [
+            OTHER_TENANT_ID,
+            &format!("{TENANT_ID}|{OTHER_TENANT_ID}"),
+            "not-a-tenant",
+        ] {
+            let error = ensure_cell_allowed(TENANT_ID_ATTR_NAME, value, TENANT_ID, &restricted, 3)
+                .expect_err(&format!("tenant-id {value:?} must be rejected"));
+            let message = error.to_string();
+            assert!(message.contains("row 3"), "{message}");
+            assert!(message.contains(TENANT_ID_ATTR_NAME), "{message}");
+        }
+
+        let all_privileges = privileges(
+            GroupAssignmentPolicy::AnyGroup,
+            PermissionLabelPolicy::Allowed,
+        );
+        assert!(ensure_cell_allowed(
+            TENANT_ID_ATTR_NAME,
+            OTHER_TENANT_ID,
+            TENANT_ID,
+            &all_privileges,
+            3
+        )
+        .is_err());
+    }
+
+    /// A task body without privileges, such as one queued before the field
+    /// existed, gets the most restrictive policies.
+    #[test]
+    fn restrictive_privileges_are_the_default() {
+        let parsed: ImportUsersPrivileges =
+            serde_json::from_value(serde_json::json!({})).expect("defaults apply");
+        assert_eq!(
+            parsed,
+            privileges(
+                GroupAssignmentPolicy::DefaultGroupOnly,
+                PermissionLabelPolicy::Forbidden
+            )
+        );
+    }
+
+    /// Only the default group, or no group, can be assigned without the
+    /// any-group policy; the error names the row and the column.
+    #[test]
+    fn group_other_than_default_requires_any_group_policy() {
+        let restricted = ImportUsersPrivileges::default();
+        let error = ensure_cell_allowed(GROUP_COL_NAME, "admin", TENANT_ID, &restricted, 4)
+            .expect_err("a non-default group must be rejected");
+        let message = error.to_string();
+        assert!(message.contains("row 4"), "{message}");
+        assert!(message.contains(GROUP_COL_NAME), "{message}");
+
+        for value in ["", DEFAULT_GROUP_NAME] {
+            assert!(
+                ensure_cell_allowed(GROUP_COL_NAME, value, TENANT_ID, &restricted, 4).is_ok(),
+                "group {value:?} must be accepted"
+            );
+        }
+
+        let any_group = privileges(
+            GroupAssignmentPolicy::AnyGroup,
+            PermissionLabelPolicy::Forbidden,
+        );
+        assert!(ensure_cell_allowed(GROUP_COL_NAME, "admin", TENANT_ID, &any_group, 4).is_ok());
+    }
+
+    /// Any non-empty `permission_labels` cell needs the allowed policy, while
+    /// an empty cell, such as one in a file exported from the same realm, does
+    /// not.
+    #[test]
+    fn permission_labels_require_allowed_policy() {
+        let restricted = ImportUsersPrivileges::default();
+        for value in ["label-a", "label-a|label-b", " "] {
+            let error = ensure_cell_allowed(PERMISSION_LABELS, value, TENANT_ID, &restricted, 9)
+                .expect_err(&format!("labels {value:?} must be rejected"));
+            let message = error.to_string();
+            assert!(message.contains("row 9"), "{message}");
+            assert!(message.contains(PERMISSION_LABELS), "{message}");
+        }
+        assert!(ensure_cell_allowed(PERMISSION_LABELS, "", TENANT_ID, &restricted, 9).is_ok());
+
+        let allowed = privileges(
+            GroupAssignmentPolicy::DefaultGroupOnly,
+            PermissionLabelPolicy::Allowed,
+        );
+        assert!(ensure_cell_allowed(PERMISSION_LABELS, "label-a", TENANT_ID, &allowed, 9).is_ok());
+    }
+
+    /// Columns other than the restricted ones accept any value whatever the
+    /// privileges, so ordinary imports are unchanged.
+    #[test]
+    fn ordinary_columns_are_not_restricted() {
+        let restricted = ImportUsersPrivileges::default();
+        for column in [USERNAME_COL_NAME, EMAIL_COL_NAME, "customerReference"] {
+            assert!(ensure_cell_allowed(column, "admin", TENANT_ID, &restricted, 2).is_ok());
         }
     }
 
@@ -1032,5 +1760,165 @@ mod tests {
             Some("voters.vote-weight-misspelled")
         );
         assert_eq!(problems[0].details["column"], "vote_weight");
+    }
+
+    /// meta#15784: an attribute cell stores the values it names, trimmed. A
+    /// blank one stores nothing, so no reader finds an attribute holding "".
+    #[test]
+    fn attribute_cells_store_only_the_values_they_name() {
+        for blank in ["", " ", "\t", "|", "||", " | | "] {
+            assert_eq!(
+                stage_cell(AUTHORIZED_ELECTION_IDS_NAME, blank.to_string()),
+                "",
+                "cell {blank:?}"
+            );
+        }
+        assert_eq!(
+            stage_cell(
+                AUTHORIZED_ELECTION_IDS_NAME,
+                " BANGKOK:e1 || BANGKOK:e1:test |".to_string()
+            ),
+            "BANGKOK:e1|BANGKOK:e1:test"
+        );
+        // Not attributes: they stay as their own processing left them.
+        assert_eq!(
+            stage_cell(USERNAME_COL_NAME, " ert-01 ".to_string()),
+            " ert-01 "
+        );
+        assert_eq!(stage_cell("first_name", "Ana | ".to_string()), "Ana | ");
+    }
+
+    /// meta#15784, the ERT event's shape: four Post areas and two voters in
+    /// each, who carry their area and leave `authorized-election-ids` blank.
+    /// Each is stored with its area and no election attribute at all, so the
+    /// token mapper and the census let the area decide: the Post's election
+    /// and its TEST twin.
+    #[tokio::test]
+    #[ignore = "requires PostgreSQL configured through KEYCLOAK_DB__*"]
+    async fn ert_voters_with_a_blank_election_cell_are_stored_with_their_area_only(
+    ) -> anyhow::Result<()> {
+        const POST_AREAS: [&str; 4] = [
+            "40000000-0000-4000-8000-00000000000a",
+            "40000000-0000-4000-8000-00000000000b",
+            "40000000-0000-4000-8000-00000000000c",
+            "40000000-0000-4000-8000-00000000000d",
+        ];
+        // The ways a workbook or a CSV editor leaves the cell blank.
+        const BLANK_CELLS: [&str; 4] = ["", " ", "|", " || "];
+        let columns = [
+            USERNAME_COL_NAME,
+            AREA_ID_ATTR_NAME,
+            AUTHORIZED_ELECTION_IDS_NAME,
+            INTERNAL_USER_ID_COL_NAME,
+        ];
+        let voters = POST_AREAS
+            .iter()
+            .flat_map(|area| [area, area])
+            .enumerate()
+            .map(|(index, area)| {
+                [
+                    format!("ert-{index}"),
+                    area.to_string(),
+                    BLANK_CELLS[index % BLANK_CELLS.len()].to_string(),
+                    Uuid::new_v4().to_string(),
+                ]
+                .into_iter()
+                .zip(columns)
+                .map(|(cell, column)| stage_cell(column, cell))
+                .collect::<Vec<String>>()
+            })
+            .collect::<Vec<_>>();
+
+        let pool = crate::services::database::generate_keycloak_pool().await?;
+        let mut client = pool.get().await?;
+        let transaction = client.transaction().await?;
+        transaction
+            .batch_execute(
+                r#"
+                CREATE TEMP TABLE user_entity (
+                    id VARCHAR(36) PRIMARY KEY,
+                    realm_id VARCHAR(255),
+                    email_verified BOOLEAN,
+                    created_timestamp BIGINT,
+                    email VARCHAR(255),
+                    email_constraint VARCHAR(255),
+                    enabled BOOLEAN,
+                    first_name VARCHAR(255),
+                    last_name VARCHAR(255),
+                    username VARCHAR(255),
+                    not_before INTEGER,
+                    UNIQUE (realm_id, username)
+                ) ON COMMIT DROP;
+                CREATE TEMP TABLE user_attribute (
+                    id VARCHAR(36) PRIMARY KEY,
+                    user_id VARCHAR(36),
+                    name VARCHAR(255),
+                    value VARCHAR(255)
+                ) ON COMMIT DROP;
+                CREATE TEMP TABLE keycloak_group (
+                    id VARCHAR(36),
+                    name VARCHAR(255),
+                    realm_id VARCHAR(36)
+                ) ON COMMIT DROP;
+                CREATE TEMP TABLE user_group_membership (
+                    group_id VARCHAR(36),
+                    user_id VARCHAR(36),
+                    membership_type VARCHAR(255)
+                ) ON COMMIT DROP;
+                CREATE TEMP TABLE temp_voters_ert (
+                    username VARCHAR,
+                    area_id VARCHAR,
+                    authorized_election_ids VARCHAR,
+                    sequent_internal_user_id VARCHAR
+                ) ON COMMIT DROP;
+                "#,
+            )
+            .await?;
+        for voter in &voters {
+            transaction
+                .execute(
+                    "INSERT INTO temp_voters_ert VALUES ($1, $2, $3, $4)",
+                    &[&voter[0], &voter[1], &voter[2], &voter[3]],
+                )
+                .await?;
+        }
+        let columns = columns.map(str::to_string).to_vec();
+        transaction
+            .batch_execute(&get_insert_user_query(
+                TENANT_ID.to_string(),
+                REALM_ID.to_string(),
+                "temp_voters_ert".to_string(),
+                &columns,
+                ImportRealm::ElectionEvent,
+            )?)
+            .await?;
+
+        let rows = transaction
+            .query(
+                "SELECT ue.username, ua.name, ua.value \
+                 FROM user_attribute ua JOIN user_entity ue ON ue.id = ua.user_id",
+                &[],
+            )
+            .await?;
+        transaction.rollback().await?;
+
+        let mut stored: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
+        for row in rows {
+            stored
+                .entry(row.get(0))
+                .or_default()
+                .entry(row.get(1))
+                .or_default()
+                .push(row.get(2));
+        }
+        assert_eq!(stored.len(), 8, "{stored:?}");
+        for voter in &voters {
+            let expected = BTreeMap::from([
+                (AREA_ID_ATTR_NAME.to_string(), vec![voter[1].clone()]),
+                (TENANT_ID_ATTR_NAME.to_string(), vec![TENANT_ID.to_string()]),
+            ]);
+            assert_eq!(stored.get(&voter[0]), Some(&expected), "{}", voter[0]);
+        }
+        Ok(())
     }
 }

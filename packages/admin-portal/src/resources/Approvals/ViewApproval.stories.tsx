@@ -9,9 +9,10 @@ import {GraphQLError} from "graphql"
 import {EVENT_ID, TENANT_ID} from "@/__stories__/AdminStoryProvider"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
 import {STORY_IDS, eventRecord} from "@/__stories__/fixtures"
-import type {Sequent_Backend_Election_Event} from "@/gql/graphql"
+import type {Sequent_Backend_Applications, Sequent_Backend_Election_Event} from "@/gql/graphql"
+import {EStoryLocale} from "../../../../ui-essentials/.storybook/globals"
 import {ViewApproval} from "./ViewApproval"
-import {CAROL_VOTER_ID} from "./__stories__/ApprovalsFixture"
+import {BOB_VOTER_ID, CAROL_VOTER_ID} from "./__stories__/ApprovalsFixture"
 import {
     APPLICATION_ID,
     ApprovalsScreen,
@@ -31,7 +32,9 @@ interface Scenario extends ApprovalServices {
     /** What approving or rejecting answers. */
     decides: "done" | "already-enrolled" | "error"
     goBack: Mock<() => void>
-    onViewRule: Mock<(decided: {version: number; rule: number | null}) => void>
+    onViewRule: Mock<(application: Sequent_Backend_Applications) => void>
+    /** The signed-in administrator's Post labels; none for an unrestricted one. */
+    userLabels?: string[]
 }
 
 const meta = {
@@ -66,8 +69,8 @@ const meta = {
                           },
                       },
         }),
-    render: ({applicationId, goBack, onViewRule}) => (
-        <ApprovalsScreen>
+    render: ({applicationId, goBack, onViewRule, userLabels}) => (
+        <ApprovalsScreen permissionLabels={userLabels}>
             <ViewApproval
                 electionEventId={EVENT_ID}
                 currApprovalId={applicationId}
@@ -82,6 +85,18 @@ export default meta
 type Story = StoryObj<Scenario>
 
 const SEARCH = "Not in the list? Search the registry by name or email"
+
+/**
+ * What the rules decided shows in the decision row, and again in the
+ * enrollment's record (a table cell, folded away until opened).
+ */
+const expectDecided = async (canvas: ReturnType<typeof within>, decided: string) => {
+    const [row, record, ...more] = canvas.getAllByText(decided)
+    expect(more).toHaveLength(0)
+    expect(row.closest("td")).toBeNull()
+    await expect(row).toBeVisible()
+    expect(record.tagName).toBe("TD")
+}
 
 /** The enrollment once it has loaded. */
 const opened = (canvasElement: HTMLElement, name: string) =>
@@ -119,7 +134,9 @@ export const OneDetailDiffers: Story = {
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
         await expect(await opened(canvasElement, "Alice Example")).toBeVisible()
-        await expect(canvas.getByText(/^alice@example\.test · Applied Jan 15, 2026/)).toBeVisible()
+        await expect(
+            canvas.getByText(/^alice@example\.test · Reference FHYM-ZSN0 · Applied Jan 15, 2026/)
+        ).toBeVisible()
         await expect(canvas.getByText(/ · Waiting \d+ (day|days)$/)).toBeVisible()
         await expect(canvas.getByText("Needs review")).toBeVisible()
         expect(reads("getOne", "sequent_backend_applications")[0].args[1]).toMatchObject({
@@ -135,7 +152,7 @@ export const OneDetailDiffers: Story = {
                     "to check this enrollment."
             )
         ).toBeVisible()
-        await expect(canvas.getByText("Rule 5 of matrix version 1")).toBeVisible()
+        await expectDecided(canvas, "Rule 5 of matrix version 1 · Send to a person")
         await expect(canvas.getByText("Exactly 1 detail differs")).toBeVisible()
         await expect(canvas.getByText("Embassy matches")).toBeVisible()
 
@@ -174,7 +191,7 @@ export const OneDetailDiffers: Story = {
         expect(listFilters("user")[0]).toEqual({
             tenant_id: TENANT_ID,
             election_event_id: EVENT_ID,
-            election_id: undefined,
+            enabled: true,
             first_name: {IsLike: "Alice"},
             last_name: {IsLike: "Example"},
             attributes: {dateOfBirth: "1990-05-17", embassy: "Madrid"},
@@ -214,11 +231,138 @@ export const OneDetailDiffers: Story = {
     },
 }
 
+/** Where the review's steps are drawn, relative to the list of steps and the width it has. */
+const stepLayout = (list: HTMLElement) => {
+    const box = list.getBoundingClientRect()
+    const items = within(list).getAllByRole("listitem")
+    const steps = items.map((step) => {
+        const range = document.createRange()
+        range.selectNodeContents(step)
+        const rects = Array.from(range.getClientRects()).filter((rect) => rect.width > 0)
+        return {
+            left: Math.min(...rects.map((rect) => rect.left)),
+            right: Math.max(...rects.map((rect) => rect.right)),
+        }
+    })
+    const container = list.parentElement as HTMLElement
+    const style = getComputedStyle(container)
+    const width =
+        container.getBoundingClientRect().width -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight) -
+        parseFloat(style.borderLeftWidth) -
+        parseFloat(style.borderRightWidth)
+    return {box, width, items, steps}
+}
+
+/** The steps use the whole width, in order: the first at the left, the second centered, the last at the right. */
+const spansTheWidth = (list: HTMLElement) => {
+    const {box, width, items, steps} = stepLayout(list)
+    expect(steps).toHaveLength(3)
+    expect(box.width).toBeGreaterThanOrEqual(width - 1)
+    expect(Math.abs(steps[0].left - box.left)).toBeLessThanOrEqual(1)
+    expect(
+        Math.abs((steps[1].left + steps[1].right) / 2 - (box.left + box.right) / 2)
+    ).toBeLessThanOrEqual(2)
+    expect(Math.abs(steps[2].right - box.right)).toBeLessThanOrEqual(1)
+    // The steps don't overlap, and no label is cut or spills out of its step.
+    expect(steps[0].right).toBeLessThan(steps[1].left)
+    expect(steps[1].right).toBeLessThan(steps[2].left)
+    for (const item of items) {
+        expect(item.scrollWidth).toBeLessThanOrEqual(item.clientWidth + 1)
+    }
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth)
+}
+
+const steps = (canvasElement: HTMLElement) =>
+    within(canvasElement).getByRole("list", {name: "Review steps"})
+
+const atWidth = (width: number) => ({
+    globals: {viewport: {value: `width-${width}`, isRotated: false}},
+    parameters: {
+        viewport: {
+            options: {
+                [`width-${width}`]: {
+                    name: `${width}px`,
+                    styles: {width: `${width}px`, height: "900px"},
+                },
+            },
+        },
+    },
+})
+
+export const TheStepsSpanTheWidth: Story = {
+    ...atWidth(1280),
+    play: async ({canvasElement}) => {
+        await opened(canvasElement, "Alice Example")
+        expect(window.innerWidth).toBe(1280)
+        spansTheWidth(steps(canvasElement))
+        expect(currentStep(canvasElement)).toBe("1Check the identity")
+    },
+}
+
+export const TheStepsOnANarrowScreen: Story = {
+    ...atWidth(360),
+    play: async ({canvasElement}) => {
+        await opened(canvasElement, "Alice Example")
+        expect(window.innerWidth).toBe(360)
+        spansTheWidth(steps(canvasElement))
+        await continueOn(canvasElement)
+        expect(currentStep(canvasElement)).toBe("2Find the voter")
+    },
+}
+
+/** Tagalog has the longest labels of the steps. */
+const inTagalog = (width: number): Story => ({
+    ...atWidth(width),
+    globals: {...atWidth(width).globals, locale: EStoryLocale.TAGALOG},
+    play: async ({canvasElement}) => {
+        let list: HTMLElement | undefined
+        await waitFor(() => {
+            list = within(canvasElement)
+                .getAllByRole("list")
+                .find((element) => element.textContent?.includes("Suriin ang pagkakakilanlan"))
+            expect(list).toBeDefined()
+        })
+        expect(window.innerWidth).toBe(width)
+        spansTheWidth(list as HTMLElement)
+    },
+})
+
+export const TheStepsInTagalogAtATabletWidth = inTagalog(820)
+export const TheStepsInTagalogOnANarrowScreen = inTagalog(360)
+
+/**
+ * In the portal the review sits beside the side menu, so its card can be much narrower than the
+ * window: 404 px at a 820 px window, about 215 px on a phone.
+ */
+const inACard = (width: number, card: number, locale = EStoryLocale.TAGALOG): Story => ({
+    ...inTagalog(width),
+    globals: {...atWidth(width).globals, locale},
+    decorators: [
+        (Story) => (
+            <div style={{maxWidth: `${card}px`}}>
+                <Story />
+            </div>
+        ),
+    ],
+})
+
+export const TheStepsInTagalogInATabletCard = inACard(1280, 404)
+export const TheStepsInTagalogInAPhoneCard = inACard(1280, 220)
+
 export const SeeTheRule: Story = {
     play: async ({canvasElement, args}) => {
         await opened(canvasElement, "Alice Example")
         await userEvent.click(within(canvasElement).getByRole("button", {name: "See the rule"}))
-        expect(args.onViewRule).toHaveBeenCalledWith({version: 1, rule: 5})
+        expect(args.onViewRule).toHaveBeenCalledWith(
+            expect.objectContaining({
+                id: APPLICATION_ID,
+                annotations: expect.objectContaining({
+                    decision: expect.objectContaining({matrix_version: 1, rule: 5}),
+                }),
+            })
+        )
     },
 }
 
@@ -326,7 +470,7 @@ export const TypedByHand: Story = {
         await expect(
             canvas.getByText(/^The voter typed their details by hand instead of scanning an ID\./)
         ).toBeVisible()
-        await expect(canvas.getByText("Rule 2 of matrix version 1")).toBeVisible()
+        await expectDecided(canvas, "Rule 2 of matrix version 1 · Send to a person")
         await expect(canvas.getByText("Identity typed by hand")).toBeVisible()
         await expect(canvas.getByText("Check them face to face before approving")).toBeVisible()
         const checked = canvas.getByRole("checkbox", {
@@ -409,7 +553,7 @@ export const SearchTheRegistry: Story = {
         ).toEqual([
             expect.stringMatching(/^AEAlice Example.*3 of 4 details match$/),
             expect.stringMatching(/^AEAlicia Example/),
-            expect.stringMatching(/^RERobert Example.*Already enrolled$/),
+            expect.stringMatching(/^RERobert Example.*Already enrolled · .+$/),
             expect.stringMatching(/^None of these is the voter/),
         ])
         // A voter who is already enrolled can't be chosen.
@@ -418,7 +562,7 @@ export const SearchTheRegistry: Story = {
             ["first_name", "last_name", "email"].map((column) => ({
                 tenant_id: TENANT_ID,
                 election_event_id: EVENT_ID,
-                election_id: undefined,
+                enabled: true,
                 [column]: {IsLike: "example"},
             }))
         )
@@ -443,6 +587,34 @@ export const SearchTheRegistry: Story = {
                 /^Link this enrollment to Alicia Example in the registry\./
             )
         ).toBeVisible()
+    },
+}
+
+/**
+ * A Post-limited reviewer finds the voter in the elections of the enrollment's
+ * Post their labels reach, the only lookup harvest answers them
+ * (sequentech/meta#15728).
+ */
+export const PostLimitedFindsTheVoter: Story = {
+    args: {userLabels: ["post-1"]},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await opened(canvasElement, "Alice Example")
+        await continueOn(canvasElement)
+        const registry = await voters(canvasElement)
+        await registry.findByRole("radio", {name: /^Alice Example.*Best match/})
+        await userEvent.type(canvas.getByRole("textbox", {name: SEARCH}), "alicia")
+        await registry.findByRole("radio", {name: /^Alicia Example/})
+        expect(listFilters("user")).toContainEqual(
+            expect.objectContaining({first_name: {IsLike: "alicia"}})
+        )
+        for (const filter of listFilters("user")) {
+            expect(filter).toMatchObject({
+                enabled: true,
+                election_id: STORY_IDS.election,
+                authorized_to_election_alias: STORY_IDS.election,
+            })
+        }
     },
 }
 
@@ -553,14 +725,37 @@ export const ApprovedEnrollment: Story = {
         await expect(
             canvas.getByText("admin approved this enrollment on Jan 13, 2026.")
         ).toBeVisible()
-        await expect(canvas.getByText("Rule 5 of matrix version 1")).toBeVisible()
+        // The decision row and the record at enrollment both show what the rules decided.
+        const decided = canvas.getAllByText("Rule 5 of matrix version 1 · Send to a person")
+        expect(decided).toHaveLength(2)
+        for (const line of decided) await expect(line).toBeVisible()
+        await expect(
+            within(canvas.getByRole("region", {name: /^At enrollment/})).getByRole("row", {
+                name: "Rules decided Rule 5 of matrix version 1 · Send to a person",
+            })
+        ).toBeVisible()
         // A decided enrollment shows what the applicant wrote, without the steps.
         await expect(canvas.getByRole("row", {name: /Embassy Lisbon/})).toBeVisible()
         expect(canvas.queryByRole("list", {name: "Review steps"})).toBeNull()
         expect(canvas.queryByRole("button", {name: "Continue"})).toBeNull()
         expect(canvas.queryByRole("button", {name: "Approve enrollment"})).toBeNull()
         expect(canvas.queryByText(/Waiting/)).toBeNull()
-        expect(listFilters("user")).toEqual([])
+        // The code the voter was given to quote to support.
+        await expect(
+            canvas.getByText(
+                "bob@example.test · Reference 9WBC-1CCH · Applied Jan 12, 2026, 9:30 AM"
+            )
+        ).toBeVisible()
+        await expect(canvas.getByRole("row", {name: "Support reference 9WBC-1CCH"})).toBeVisible()
+        // The enrolled voter opens the Voters tab filtered to them.
+        const voter = await canvas.findByRole("link", {name: "Robert Example (bob.example)"})
+        expect(voter).toHaveAttribute(
+            "href",
+            `/sequent_backend_election_event/${EVENT_ID}?tabId=voters&voter=bob.example`
+        )
+        expect(listFilters("user")).toEqual([
+            {tenant_id: TENANT_ID, election_event_id: EVENT_ID, user_ids: [BOB_VOTER_ID]},
+        ])
         await userEvent.click(canvas.getByRole("button", {name: "Back to Approvals"}))
         expect(args.goBack).toHaveBeenCalledTimes(1)
     },
@@ -578,9 +773,16 @@ export const RejectedEnrollment: Story = {
                 "The approval rules rejected this enrollment automatically: no matching voter."
             )
         ).toBeVisible()
-        await expect(canvas.getByText("Last rule of matrix version 1")).toBeVisible()
+        await expectDecided(canvas, "Last rule of matrix version 1 · Reject")
         await userEvent.click(canvas.getByRole("button", {name: "See the rule"}))
-        expect(args.onViewRule).toHaveBeenCalledWith({version: 1, rule: null})
+        expect(args.onViewRule).toHaveBeenCalledWith(
+            expect.objectContaining({
+                id: REJECTED_APPLICATION_ID,
+                annotations: expect.objectContaining({
+                    decision: expect.objectContaining({matrix_version: 1, rule: null}),
+                }),
+            })
+        )
 
         // A rejected enrollment can still be approved, once its voter is found.
         await continueOn(canvasElement)

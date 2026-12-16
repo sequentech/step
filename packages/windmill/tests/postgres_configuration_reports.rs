@@ -32,7 +32,8 @@ use sequent_core::types::hasura::core::{
     DocumentAnnotations, ElectionEvent, ReportManifestFile, TallySession,
 };
 use sequent_core::types::templates::{
-    EmailConfig, PrintToPdfOptionsLocal, ReportOptions, SendTemplateBody, SmsConfig,
+    ChannelSelection, EmailConfig, PrintToPdfOptionsLocal, ReportOptions, SendTemplateBody,
+    SmsConfig,
 };
 use serde_json::json;
 use signing_pki::{ec_key, issued, Issued, Pki, Spec};
@@ -112,14 +113,17 @@ fn approval(
         algorithm,
         certificate_chain: chain(who),
         signature: STANDARD.encode(who.sign(payload.as_bytes())),
+        signer_id: None,
     }
 }
 
 fn signed_package(reports: Vec<ReportSetting>) -> Vec<u8> {
     let content = Content {
         files: file_entries(&members()).unwrap(),
+        ballot_design_digest_algorithm: Default::default(),
         ballot_designs: Vec::new(),
         reports,
+        companion_events: Vec::new(),
     };
     let mut manifest = Manifest {
         format: ManifestFormat::V1,
@@ -139,6 +143,7 @@ fn signed_package(reports: Vec<ReportSetting>) -> Vec<u8> {
             producer: BTreeMap::new(),
         },
         revocation_lists: Vec::new(),
+        signing: None,
     };
     let pki = Pki::get();
     manifest.approvals = vec![
@@ -175,6 +180,10 @@ fn file_of(bytes: &[u8]) -> NamedTempFile {
 
 async fn tenant(tx: &Transaction<'_>) -> String {
     let id = Uuid::new_v4();
+    // Only the setter's transaction may write configuration_signing.
+    windmill::postgres::tenant::allow_configuration_signing_change(tx, &id.to_string())
+        .await
+        .unwrap();
     let root = Pki::get().root.pem();
     tx.execute(
         "INSERT INTO sequent_backend.tenant (id, slug, settings) VALUES ($1, $2, $3)",
@@ -206,6 +215,22 @@ async fn event(tx: &Transaction<'_>, tenant: &str) -> String {
     id.to_string()
 }
 
+async fn election(tx: &Transaction<'_>, tenant: &str, event: &str) -> String {
+    let id = Uuid::new_v4();
+    tx.execute(
+        "INSERT INTO sequent_backend.election (id, tenant_id, election_event_id)
+         VALUES ($1, $2, $3)",
+        &[
+            &id,
+            &Uuid::parse_str(tenant).unwrap(),
+            &Uuid::parse_str(event).unwrap(),
+        ],
+    )
+    .await
+    .unwrap();
+    id.to_string()
+}
+
 /// A tenant's event imported from a package that sets `settings`.
 async fn imported_event(tx: &Transaction<'_>, settings: Vec<ReportSetting>) -> (String, String) {
     let tenant = tenant(tx).await;
@@ -231,6 +256,7 @@ fn setting(
         copies,
         template: Some("design".to_string()),
         template_sha256: Some(sha256_hex(template.as_bytes())),
+        election: None,
     }
 }
 
@@ -245,6 +271,11 @@ async fn template(tx: &Transaction<'_>, tenant: &str, alias: &str, document: &st
         schedule_date: None,
         email: Some(EmailConfig::default()),
         sms: Some(SmsConfig::default()),
+        whatsapp: None,
+        viber: None,
+        messenger: None,
+        channel_selection: ChannelSelection::default(),
+        send_id: None,
         document: Some(document.to_string()),
         name: None,
         alias: Some(alias.to_string()),
@@ -418,8 +449,8 @@ async fn the_tally_prints_the_copies_the_event_sets_for_its_reports() {
 
     assert_eq!(copies(ReportType::ELECTORAL_RESULTS).await, None);
 
-    let first_election = Uuid::new_v4().to_string();
-    let second_election = Uuid::new_v4().to_string();
+    let first_election = election(&tx, &tenant, &event).await;
+    let second_election = election(&tx, &tenant, &event).await;
     insert_reports(
         &tx,
         &tenant,
@@ -747,6 +778,7 @@ async fn the_tally_refuses_a_template_the_configuration_did_not_approve() {
             &tally_session,
             tally_type,
             HashMap::new(),
+            None,
         )
         .await
         .err()

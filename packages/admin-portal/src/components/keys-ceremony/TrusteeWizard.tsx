@@ -5,7 +5,8 @@
 import {BreadCrumbSteps, BreadCrumbStepsVariant} from "@sequentech/ui-essentials"
 import {AuthContext, AuthContextValues} from "@/providers/AuthContextProvider"
 import {
-    canTrusteeRecheckPrivateKey,
+    canTrusteeReconfirmCustody,
+    hasGeneratedCeremonyKeys,
     IKeysCeremonyExecutionStatus as EStatus,
     IKeysCeremonyTrusteeStatus as TStatus,
     IExecutionStatus,
@@ -22,6 +23,19 @@ import {WizardStyles} from "@/components/styles/WizardStyles"
 import {CheckStep} from "./CheckStep"
 import {EElectionEventCeremoniesPolicy} from "@sequentech/ui-core"
 import {canTrusteeProceedToDownload} from "./trusteeWizardState"
+import {
+    ETrusteeKeysUploadScreen,
+    savedTrusteeKeysUploadTarget,
+    trusteeKeysUploadStorage,
+} from "@/services/trusteeKeysStepUp"
+
+const hasSavedCheckUpload = (ceremony: Sequent_Backend_Keys_Ceremony): boolean =>
+    savedTrusteeKeysUploadTarget(
+        trusteeKeysUploadStorage(),
+        ETrusteeKeysUploadScreen.Check,
+        ceremony.election_event_id,
+        Date.now()
+    ) === ceremony.id
 
 export const isTrusteeParticipating = (
     ceremony: Sequent_Backend_Keys_Ceremony,
@@ -41,7 +55,8 @@ const hasTrusteeCheckedKeys = (
 ) => {
     const status: IExecutionStatus = ceremony.status
     return status.trustees.some(
-        (trustee) => trustee.name === authContext.trustee && trustee.status === TStatus.KEY_CHECKED
+        (trustee) =>
+            trustee.name === authContext.trustee && trustee.status === TStatus.CUSTODY_CONFIRMED
     )
 }
 
@@ -74,15 +89,12 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
 }) => {
     const {t} = useTranslation()
     const authContext = useContext(AuthContext)
-    const [recheckingPrivateKey, setRecheckingPrivateKey] = useState(false)
     const trusteeParticipating =
         currentCeremony && isTrusteeParticipating(currentCeremony, authContext)
     const trusteeCheckedKeys = hasTrusteeCheckedKeys(currentCeremony, authContext)
     const status: IExecutionStatus = currentCeremony.status
     const keysGenerated =
-        status.public_key !== undefined &&
-        currentCeremony.execution_status === EStatus.IN_PROGRESS &&
-        !status.trustees.find((trustee) => trustee.status === TStatus.WAITING)
+        currentCeremony.execution_status === EStatus.IN_PROGRESS && hasGeneratedCeremonyKeys(status)
     const ceremonyTerminal = isKeysCeremonyTerminal(currentCeremony.execution_status as EStatus)
     const isAutomaticCeremony =
         electionEvent?.presentation?.ceremonies_policy ===
@@ -91,13 +103,28 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
     const trusteeStatus = status.trustees.find(
         (trustee) => trustee.name === authContext.trustee
     )?.status
-    const canRecheckPrivateKey = canTrusteeRecheckPrivateKey({
+    const canReconfirmCustody = canTrusteeReconfirmCustody({
         executionStatus: currentCeremony.execution_status as EStatus,
         trusteeStatus,
         isAutomaticCeremony,
     })
+    // An upload saved before the member signed in again resumes on the Check
+    // step, while the trustee's status stays as it was when they left.
+    const [resumeFrom] = useState(() =>
+        hasSavedCheckUpload(currentCeremony) ? {trusteeStatus} : null
+    )
+    const resumesUpload =
+        !!resumeFrom &&
+        resumeFrom.trusteeStatus === trusteeStatus &&
+        (canReconfirmCustody || (!!trusteeParticipating && keysGenerated && !trusteeCheckedKeys))
+    const [reconfirmingCustody, setReconfirmingCustody] = useState(
+        resumesUpload && canReconfirmCustody
+    )
 
     const calculateCurrentStep: () => WizardStep = () => {
+        if (resumesUpload) {
+            return WizardStep.Check
+        }
         if (ceremonyTerminal) {
             return WizardStep.Status
         }
@@ -120,7 +147,10 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
     const [currentStep, setCurrentStep] = useState<WizardStep>(calculateCurrentStep())
 
     useEffect(() => {
-        if (ceremonyTerminal || canRecheckPrivateKey) {
+        if (resumesUpload) {
+            setReconfirmingCustody(canReconfirmCustody)
+            setCurrentStep(WizardStep.Check)
+        } else if (ceremonyTerminal || canReconfirmCustody) {
             setCurrentStep(WizardStep.Status)
         } else if (!trusteeCheckedKeys && trusteeParticipating && keysGenerated) {
             setCurrentStep(WizardStep.Start)
@@ -130,8 +160,9 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
             setCurrentStep(WizardStep.Status)
         }
     }, [
+        resumesUpload,
         ceremonyTerminal,
-        canRecheckPrivateKey,
+        canReconfirmCustody,
         trusteeCheckedKeys,
         trusteeParticipating,
         keysGenerated,
@@ -145,13 +176,13 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
         return <CircularProgress />
     }
 
-    const startPrivateKeyRecheck = () => {
-        setRecheckingPrivateKey(true)
+    const startCustodyReconfirmation = () => {
+        setReconfirmingCustody(true)
         setCurrentStep(WizardStep.Check)
     }
 
-    const finishPrivateKeyRecheck = () => {
-        setRecheckingPrivateKey(false)
+    const finishCustodyReconfirmation = () => {
+        setReconfirmingCustody(false)
         setCurrentStep(WizardStep.Status)
     }
 
@@ -160,7 +191,7 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
         <WizardStyles.WizardWrapper>
             <BreadCrumbSteps
                 labels={
-                    trusteeParticipating || recheckingPrivateKey
+                    trusteeParticipating || reconfirmingCustody
                         ? [
                               "electionEventScreen.keys.breadCrumbs.start",
                               "electionEventScreen.keys.breadCrumbs.download",
@@ -175,7 +206,11 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
             />
 
             {currentStep === WizardStep.Start && (
-                <StartStep goNext={() => setCurrentStep(WizardStep.Download)} goBack={goBack} />
+                <StartStep
+                    currentCeremony={currentCeremony}
+                    goNext={() => setCurrentStep(WizardStep.Download)}
+                    goBack={goBack}
+                />
             )}
             {currentStep === WizardStep.Download && (
                 <DownloadStep
@@ -190,13 +225,13 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
                     currentCeremony={currentCeremony}
                     electionEvent={electionEvent}
                     goBack={
-                        recheckingPrivateKey
-                            ? finishPrivateKeyRecheck
+                        reconfirmingCustody
+                            ? finishCustodyReconfirmation
                             : () => setCurrentStep(WizardStep.Download)
                     }
                     goNext={
-                        recheckingPrivateKey
-                            ? finishPrivateKeyRecheck
+                        reconfirmingCustody
+                            ? finishCustodyReconfirmation
                             : () => setCurrentStep(WizardStep.Success)
                     }
                 />
@@ -204,9 +239,10 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
             {currentStep === WizardStep.Success && (
                 <CeremonyStep
                     currentCeremonyId={currentCeremony?.id}
+                    setCurrentCeremony={setCurrentCeremony}
                     electionEvent={electionEvent}
                     goBack={goBack}
-                    verifyPrivateKey={canRecheckPrivateKey ? startPrivateKeyRecheck : undefined}
+                    reconfirmCustody={canReconfirmCustody ? startCustodyReconfirmation : undefined}
                 />
             )}
             {(currentStep === WizardStep.Status || currentStep === WizardStep.Not_Generated) && (
@@ -221,7 +257,7 @@ export const TrusteeWizard: React.FC<TrusteeWizardProps> = ({
                             : undefined
                     }
                     isNextDisabled={!canProceedToDownload || isAutomaticCeremony}
-                    verifyPrivateKey={canRecheckPrivateKey ? startPrivateKeyRecheck : undefined}
+                    reconfirmCustody={canReconfirmCustody ? startCustodyReconfirmation : undefined}
                     message={
                         checkKeysGenerated() ? (
                             <>

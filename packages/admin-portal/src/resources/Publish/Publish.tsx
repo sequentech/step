@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import React, {ComponentType, useCallback, useContext, useEffect, useRef, useState} from "react"
-import {Box} from "@mui/material"
+import {Alert, AlertTitle, Box} from "@mui/material"
 import {useMutation, useQuery} from "@apollo/client"
 import {useTranslation} from "react-i18next"
 import {useGetOne, useNotify, useRecordContext, Identifier, useRefresh} from "react-admin"
@@ -24,7 +24,7 @@ import {IKeysCeremonyLog as ITaskLog} from "@/services/KeyCeremony"
 import {
     PublishBallotMutation,
     Sequent_Backend_Election,
-    UpdateEventVotingStatusOutput,
+    UpdateEventVotingStatusMutation,
     Sequent_Backend_Election_Event,
     UpdateElectionVotingStatusOutput,
     GenerateBallotPublicationMutation,
@@ -37,7 +37,11 @@ import {
 
 import {PublishList} from "./PublishList"
 import {PublishGenerate} from "./PublishGenerate"
+import {canWritePublication} from "./publicationWrite"
 import {UPDATE_EVENT_VOTING_STATUS} from "@/queries/UpdateEventVotingStatus"
+import {type ISkippedElection, SkippedElectionsAlert} from "./SkippedElectionsAlert"
+import {parseSkippedElections, skippedElectionsFromAnnotations} from "./publicationSkippedElections"
+import {sealErrorText} from "@/services/ballotBoxSealErrors"
 import {UPDATE_ELECTION_VOTING_STATUS} from "@/queries/UpdateElectionVotingStatus"
 import {IPermissions} from "@/types/keycloak"
 import {AuthContext} from "@/providers/AuthContextProvider"
@@ -57,6 +61,8 @@ import {EditPreview} from "./EditPreview"
 import FormDialog from "@/components/FormDialog"
 import {EPublishActions} from "@/types/publishActions"
 import {FiredTransitions} from "./FiredTransitions"
+import {PostPausedChips} from "./PostPausedChips"
+import {WaitingForThisPost} from "@/resources/ElectionEvent/Signatures/WaitingForThisPost"
 import {getGraphQLActionErrorMessage} from "@/services/graphqlActionError"
 import {CREATE_TALLY_CEREMONY} from "@/queries/CreateTallyCeremony"
 import {CreateTallyCeremonyMutation} from "@/gql/graphql"
@@ -78,18 +84,34 @@ type TPublish = {
     electionEventId: string
     type: EPublishType.Election | EPublishType.Event
     showList?: string
+    /** The event's own controls on its Publish toolbar; event level only (meta#15804). */
+    eventActions?: React.ReactNode
 }
 
 const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.memo(
-    ({electionEventId, electionId, type, showList}: TPublish): React.JSX.Element => {
+    ({electionEventId, electionId, type, showList, eventActions}: TPublish): React.JSX.Element => {
         const MAX_DIFF_LINES = convertToNumber(process.env.MAX_DIFF_LINES) ?? 500
         const notify = useNotify()
         const {t} = useTranslation()
         const [tenantId] = useTenantStore()
         const [viewMode, setViewMode] = useState<ViewMode>(ViewMode.List)
         const [changingStatus, setChangingStatus] = useState<boolean>(false)
+        // Elections the last event-wide change left as they were, with why.
+        const [skippedElections, setSkippedElections] = useState<ISkippedElection[]>([])
+        // Elections the last event-level Generate left out of its publication.
+        const [generatedSkippedElections, setGeneratedSkippedElections] = useState<{
+            ballotPublicationId: Identifier
+            skipped: ISkippedElection[]
+        } | null>(null)
         const [publishStatus, setPublishStatus] = useState<PublishStatus>(PublishStatus.Void)
+        const [publicationStatus, setPublicationStatus] = useState<PublishStatus>(
+            PublishStatus.Void
+        )
         const [open, setOpen] = React.useState(false)
+        const [previewPublicationId, setPreviewPublicationId] = useState<
+            string | Identifier | null
+        >(null)
+        const requestEpoch = useRef(0)
         const [ballotPublicationId, setBallotPublicationId] = useState<string | Identifier | null>(
             null
         )
@@ -98,10 +120,22 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         const {globalSettings} = useContext(SettingsContext)
         const authContext = useContext(AuthContext)
         const {isGoldUser} = authContext
-        const canWrite = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_WRITE)
+        const canWrite = canWritePublication(
+            (permission) => authContext.isAuthorized(true, tenantId, permission),
+            type
+        )
         const canRead = authContext.isAuthorized(true, tenantId, IPermissions.PUBLISH_READ)
 
         const record = useRecordContext<Sequent_Backend_Election_Event | Sequent_Backend_Election>()
+        // The election's page does not poll its record, and its status changes on schedule.
+        useGetOne<Sequent_Backend_Election>(
+            "sequent_backend_election",
+            {id: electionId},
+            {
+                enabled: type === EPublishType.Election && !!electionId,
+                refetchInterval: globalSettings.QUERY_POLL_INTERVAL_MS,
+            }
+        )
 
         // Used to show the election status
         const [electionStatus, setElectionStatus] = useState<IElectionStatus | null>(null)
@@ -122,7 +156,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
             GENERATE_BALLOT_PUBLICATION
         )
         const [updateStatusEvent, {error: updateStatusEventError}] =
-            useMutation<UpdateEventVotingStatusOutput>(UPDATE_EVENT_VOTING_STATUS)
+            useMutation<UpdateEventVotingStatusMutation>(UPDATE_EVENT_VOTING_STATUS)
         const [updateStatusElection] = useMutation<{
             update_election_voting_status?: UpdateElectionVotingStatusOutput | null
         }>(UPDATE_ELECTION_VOTING_STATUS)
@@ -141,7 +175,8 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         } = useGetOne<Sequent_Backend_Election_Event>(
             "sequent_backend_election_event",
             {id: electionEventId},
-            {enabled: !!electionId}
+            // Polled for the event's own pause, which the Post's status chips show.
+            {enabled: !!electionId, refetchInterval: globalSettings.QUERY_POLL_INTERVAL_MS}
         )
         const {
             data: initializationSnapshots,
@@ -183,10 +218,11 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         const {data: generationTaskData} = useQuery<GetTaskByIdQuery>(GET_TASK_BY_ID, {
             variables: {task_id: taskId},
             skip: !taskId,
-            pollInterval: taskId ? globalSettings.QUERY_POLL_INTERVAL_MS : 0,
+            pollInterval: taskId ? globalSettings.QUERY_FAST_POLL_INTERVAL_MS : 0,
         })
 
         const onPublish = async () => {
+            const epoch = requestEpoch.current
             try {
                 if (!ballotPublicationId) {
                     await onGenerate()
@@ -194,7 +230,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                 }
 
                 setPublishError(null)
-                handleSetPublishStatus(PublishStatus.PublishedLoading)
+                setPublicationStatus(PublishStatus.PublishedLoading)
 
                 const {data} = await publishBallot({
                     variables: {
@@ -203,8 +239,9 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                     },
                 })
 
+                if (epoch !== requestEpoch.current) return
                 if (openSigning(data?.publish_ballot, {onChange: () => refetch()})) {
-                    handleSetPublishStatus(PublishStatus.Generated)
+                    setPublicationStatus(PublishStatus.Generated)
                     return
                 }
 
@@ -220,8 +257,9 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                 })
 
                 setPublishError(null)
-                handleSetPublishStatus(PublishStatus.Void)
+                setPublicationStatus(PublishStatus.Void)
             } catch (e) {
+                if (epoch !== requestEpoch.current) return
                 setPublishError(
                     getGraphQLActionErrorMessage(e) ?? t("publish.dialog.error_publish")
                 )
@@ -229,7 +267,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                     type: "error",
                 })
                 refresh()
-                handleSetPublishStatus(PublishStatus.Void)
+                setPublicationStatus(generateData ? PublishStatus.Generated : PublishStatus.Void)
             }
         }
 
@@ -280,11 +318,28 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
             } as IChannelButtonInfo
         }
 
+        /** The elections the event publication on screen leaves out, with why. */
+        const publicationSkippedElections = (): ISkippedElection[] => {
+            if (type !== EPublishType.Event || !ballotPublicationId) return []
+            const generated =
+                generatedSkippedElections?.ballotPublicationId === ballotPublicationId
+                    ? generatedSkippedElections.skipped
+                    : []
+            if (generated.length) return generated
+            return ballotPublication?.id === ballotPublicationId
+                ? skippedElectionsFromAnnotations(ballotPublication.annotations)
+                : []
+        }
+
         const onGenerate = async () => {
+            const epoch = ++requestEpoch.current
             try {
+                setBallotPublicationId(null)
                 setPublishError(null)
+                setGenerateData(null)
+                setTaskId(null)
                 setViewMode(ViewMode.Edit)
-                handleSetPublishStatus(PublishStatus.GeneratedLoading)
+                setPublicationStatus(PublishStatus.GeneratedLoading)
 
                 const {data} = await generateBallotPublication({
                     variables: {
@@ -292,20 +347,30 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                         electionEventId,
                     },
                 })
-                handleSetPublishStatus(PublishStatus.GeneratedLoading)
+                if (epoch !== requestEpoch.current) return
+                setPublicationStatus(PublishStatus.GeneratedLoading)
 
                 if (data?.generate_ballot_publication?.ballot_publication_id) {
                     setBallotPublicationId(data?.generate_ballot_publication?.ballot_publication_id)
+                    setGeneratedSkippedElections({
+                        ballotPublicationId: data.generate_ballot_publication.ballot_publication_id,
+                        skipped: parseSkippedElections(
+                            data.generate_ballot_publication.skipped_elections
+                        ),
+                    })
                     setTaskId(data?.generate_ballot_publication?.task_execution?.id ?? null)
                 } else {
                     throw "Publication Generation Error"
                 }
             } catch (e) {
+                if (epoch !== requestEpoch.current) return
+                setPublishError(getGraphQLActionErrorMessage(e) ?? t("publish.dialog.error"))
+                setBallotPublicationId(null)
                 notify(t("publish.dialog.error"), {
                     type: "error",
                 })
-                handleSetPublishStatus(PublishStatus.Void)
-                setViewMode(ViewMode.List)
+                setPublicationStatus(PublishStatus.Void)
+                setViewMode(ViewMode.Edit)
             }
         }
 
@@ -362,9 +427,13 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                 })
             } catch (e) {
                 setChangingStatus(false)
-                notify(getGraphQLActionErrorMessage(e) ?? t("publish.dialog.error_status"), {
-                    type: "error",
-                })
+                // A known refusal (e.g. Seal at close: voting can't start again) in the admin's language.
+                notify(
+                    sealErrorText(t, e) ??
+                        getGraphQLActionErrorMessage(e) ??
+                        t("publish.dialog.error_status"),
+                    {type: "error"}
+                )
             }
         }
 
@@ -374,13 +443,35 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         ) => {
             try {
                 setChangingStatus(true)
-                await updateStatusEvent({
+                setSkippedElections([])
+                const {data} = await updateStatusEvent({
                     variables: {
                         electionEventId,
                         votingStatus: electionEventStatus,
                         votingChannel,
                     },
                 })
+                if (
+                    openSigning(data?.update_event_voting_status, {
+                        onChange: () => refresh(),
+                    })
+                ) {
+                    // One request for the event and its Posts: nothing changes until it is signed.
+                    const current = (record?.status as IElectionEventStatus | undefined)
+                        ?.voting_status
+                    handleSetPublishStatus(
+                        current ? MAP_ELECTION_EVENT_STATUS_PUBLISH[current] : PublishStatus.Void
+                    )
+                    setChangingStatus(false)
+                    return
+                }
+                setSkippedElections(
+                    (data?.update_event_voting_status?.skipped_elections ?? []).map((election) => ({
+                        election_id: String(election.election_id),
+                        election_name: election.election_name,
+                        reason: election.reason,
+                    }))
+                )
                 handleSetPublishStatus(MAP_ELECTION_EVENT_STATUS_PUBLISH[electionEventStatus])
                 setChangingStatus(false)
                 refresh()
@@ -390,9 +481,13 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                 })
             } catch (e) {
                 setChangingStatus(false)
-                notify(getGraphQLActionErrorMessage(e) ?? t("publish.dialog.error_status"), {
-                    type: "error",
-                })
+                // A known refusal (e.g. Seal at close: voting can't start again) in the admin's language.
+                notify(
+                    sealErrorText(t, e) ??
+                        getGraphQLActionErrorMessage(e) ??
+                        t("publish.dialog.error_status"),
+                    {type: "error"}
+                )
             }
         }
 
@@ -472,6 +567,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         }
 
         const fetchAllPublishChanges = useCallback(async () => {
+            const epoch = requestEpoch.current
             try {
                 const {
                     data: {get_ballot_publication_changes: data},
@@ -481,11 +577,13 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                         ballotPublicationId,
                     },
                 })) as any
+                if (epoch !== requestEpoch.current) return
                 setGenerateData(data)
             } catch (error) {
+                if (epoch !== requestEpoch.current) return
                 setViewMode(ViewMode.List)
                 setGenerateData(null)
-                handleSetPublishStatus(PublishStatus.Void)
+                setPublicationStatus(PublishStatus.Void)
                 notify(t("publish.dialog.error"), {
                     type: "error",
                 })
@@ -493,6 +591,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         }, [ballotPublicationId, electionEventId, getBallotPublicationChanges])
 
         const getPublishChanges = useCallback(async () => {
+            const epoch = requestEpoch.current
             try {
                 const {
                     data: {get_ballot_publication_changes: data},
@@ -503,11 +602,13 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                         limit: MAX_DIFF_LINES / 10,
                     },
                 })) as any
+                if (epoch !== requestEpoch.current) return
                 setGenerateData(data)
             } catch (error) {
+                if (epoch !== requestEpoch.current) return
                 setViewMode(ViewMode.List)
                 setGenerateData(null)
-                handleSetPublishStatus(PublishStatus.Void)
+                setPublicationStatus(PublishStatus.Void)
                 notify(t("publish.dialog.error"), {
                     type: "error",
                 })
@@ -524,7 +625,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         )
 
         const onPreview = (id: string | Identifier) => {
-            setBallotPublicationId(id)
+            setPreviewPublicationId(id)
             setOpen(true)
         }
 
@@ -532,47 +633,39 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
             setOpen(false)
         }
 
-        /**
-         * Checks for any pending actions after the component mounts.
-         * If a pending action is found, it executes the action and removes the flag.
-         */
         useEffect(() => {
-            const executePendingActions = async () => {
-                let isGold = isGoldUser()
-
-                if (isGold) {
-                    const pendingPublish = sessionStorage.getItem(
-                        EPublishActions.PENDING_PUBLISH_ACTION
-                    )
-                    if (pendingPublish) {
-                        onGenerate()
-                    }
-                }
+            // Polling can re-render the tab while Keycloak prepares the redirect.
+            if (!electionEventId || !isGoldUser()) return
+            const pendingPath = sessionStorage.getItem(EPublishActions.PENDING_PUBLISH_ACTION)
+            if (pendingPath === null) return
+            sessionStorage.removeItem(EPublishActions.PENDING_PUBLISH_ACTION)
+            if (pendingPath === window.location.pathname) {
+                void onGenerate()
             }
-            const cleanup = () => {
-                sessionStorage.removeItem(EPublishActions.PENDING_PUBLISH_ACTION)
-            }
-
-            if (electionEventId || electionId) {
-                executePendingActions()
-                cleanup()
-            }
-        }, [onChangeStatus, onGenerate])
+        }, [electionEventId, isGoldUser, onGenerate])
 
         useEffect(() => {
             if (showList) {
+                requestEpoch.current++
+                setTaskId(null)
                 setViewMode(ViewMode.List)
                 setBallotPublicationId(null)
             }
         }, [showList])
 
         useEffect(() => {
-            if (electionEventId && ballotPublicationId && ballotPublication?.is_generated) {
+            if (
+                electionEventId &&
+                ballotPublicationId &&
+                ballotPublication?.id === ballotPublicationId &&
+                ballotPublication?.is_generated
+            ) {
                 getPublishChanges()
             }
         }, [
             ballotPublicationId,
             ballotPublication?.is_generated,
+            ballotPublication?.id,
             electionEventId,
             getPublishChanges,
         ])
@@ -581,11 +674,10 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
         // sequent_backend.tasks_execution) instead of polling
         // ballot_publication.is_generated forever - on SUCCESS it refetches
         // the publication once (which then flows into the effect above), on
-        // FAILED it surfaces the task's last log line (e.g. exceeding the
-        // ballot size limit) and resets back to the list.
+        // FAILED it keeps the task's error visible on the publication details.
         const generationTask = generationTaskData?.sequent_backend_tasks_execution?.[0]
         useEffect(() => {
-            if (!taskId || !generationTask) {
+            if (!taskId || !generationTask || generationTask.id !== taskId) {
                 return
             }
 
@@ -597,14 +689,17 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                 const message = logs[logs.length - 1]?.log_text
 
                 setTaskId(null)
+                setPublishError(
+                    getGraphQLActionErrorMessage({message}) ?? t("publish.dialog.error")
+                )
+                setGenerateData(null)
                 notify(t("publish.dialog.error_capacity", {message}), {
                     type: "error",
                 })
-                handleSetPublishStatus(PublishStatus.Void)
-                setViewMode(ViewMode.List)
-                setBallotPublicationId(null)
+                setPublicationStatus(PublishStatus.Void)
+                setViewMode(ViewMode.Edit)
             }
-        }, [taskId, generationTask, notify, t, handleSetPublishStatus, refetch])
+        }, [taskId, generationTask, notify, t, refetch])
 
         useEffect(() => {
             if (ballotPublicationId) {
@@ -614,7 +709,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
 
         useEffect(() => {
             if (generateData) {
-                handleSetPublishStatus(PublishStatus.Generated)
+                setPublicationStatus(PublishStatus.Generated)
 
                 if (!viewMode) {
                     notify(t("publish.notifications.generated"), {
@@ -622,7 +717,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                     })
                 }
             }
-        }, [t, notify, viewMode, handleSetPublishStatus, generateData])
+        }, [t, notify, viewMode, generateData])
 
         useEffect(() => {
             const status = record?.status as IElectionEventStatus | undefined
@@ -656,8 +751,36 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                         onGenerate={generateInitialization}
                     />
                 ) : null}
+                {viewMode === ViewMode.List && type === EPublishType.Event ? (
+                    <SkippedElectionsAlert
+                        skipped={skippedElections}
+                        onClose={() => setSkippedElections([])}
+                    />
+                ) : null}
                 {viewMode === ViewMode.List && type === EPublishType.Election && electionId ? (
-                    <FiredTransitions electionEventId={electionEventId} electionId={electionId} />
+                    <>
+                        <PostPausedChips
+                            electionStatus={electionStatus}
+                            eventStatus={
+                                initializationEvent?.status as IElectionEventStatus | undefined
+                            }
+                            sx={{mb: 2}}
+                        />
+                        <WaitingForThisPost
+                            electionEventId={electionEventId}
+                            electionId={electionId}
+                        />
+                        <FiredTransitions
+                            electionEventId={electionEventId}
+                            electionId={electionId}
+                        />
+                    </>
+                ) : null}
+                {viewMode !== ViewMode.List && publishError ? (
+                    <Alert severity="error" onClose={() => setPublishError(null)} sx={{mb: 2}}>
+                        <AlertTitle>{t("publish.dialog.error_publish")}</AlertTitle>
+                        <Box sx={{whiteSpace: "pre-line"}}>{publishError}</Box>
+                    </Alert>
                 ) : null}
                 {viewMode === ViewMode.List && (
                     <PublishList
@@ -685,30 +808,36 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                         initializationReportPolicy={initializationReportPolicy}
                         electionEventId={electionEventId}
                         setBallotPublicationId={(id: Identifier) => {
+                            requestEpoch.current++
+                            setTaskId(null)
                             setViewMode(ViewMode.View)
+                            setPublicationStatus(PublishStatus.GeneratedLoading)
+                            setGenerateData(null)
+                            setPublishError(null)
                             setBallotPublicationId(id)
                         }}
                         onPreview={onPreview}
+                        eventActions={type === EPublishType.Event ? eventActions : undefined}
                     />
                 )}
                 {(viewMode === ViewMode.Edit || viewMode === ViewMode.View) && (
                     <PublishGenerate
                         ballotPublicationId={ballotPublicationId}
-                        status={publishStatus}
+                        status={publicationStatus}
                         changingStatus={changingStatus}
                         readOnly={viewMode === ViewMode.View}
                         data={generateData}
-                        publishError={publishError}
-                        onDismissPublishError={() => setPublishError(null)}
                         publishType={type}
                         onPublish={onPublish}
                         electionId={electionId}
                         onGenerate={onGenerate}
                         onBack={() => {
+                            requestEpoch.current++
+                            setTaskId(null)
                             setPublishError(null)
                             refetch()
                             setViewMode(ViewMode.List)
-                            handleSetPublishStatus(PublishStatus.Generated)
+                            setPublicationStatus(PublishStatus.Generated)
                             setGenerateData(null)
                             setBallotPublicationId(null)
                         }}
@@ -719,6 +848,7 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                         onlineModeEnabled={onlineModeEnabled()}
                         earlyVotingEnabled={earlyVotingEnabled()}
                         telephoneVotingEnabled={telephoneVotingEnabled()}
+                        skippedElections={publicationSkippedElections()}
                     />
                 )}
                 <FormDialog
@@ -726,12 +856,14 @@ const PublishMemo: React.MemoExoticComponent<ComponentType<TPublish>> = React.me
                     onClose={handleCloseEditDrawer}
                     title={String(t("publish.dialog.title"))}
                 >
-                    <EditPreview
-                        publicationId={ballotPublicationId}
-                        electionEventId={electionEventId}
-                        close={handleCloseEditDrawer}
-                        ballotData={generateData}
-                    />
+                    {open && (
+                        <EditPreview
+                            key={`${tenantId}/${electionEventId}/${previewPublicationId}`}
+                            publicationId={previewPublicationId}
+                            electionEventId={electionEventId}
+                            close={handleCloseEditDrawer}
+                        />
+                    )}
                 </FormDialog>
             </Box>
         )

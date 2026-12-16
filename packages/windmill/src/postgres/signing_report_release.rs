@@ -5,6 +5,7 @@
 //! How a report held for its signatures is released once its request runs,
 //! and the e-mail it holds back.
 
+use crate::postgres::tally_provenance::record_post_document_provenance;
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
@@ -360,7 +361,10 @@ pub async fn area_votes_in_post(
         .is_some())
 }
 
-/// Sets the PDF of a tally's results row (a Post, or a Post and country).
+/// Sets the PDF of a tally's results row (a Post, or a Post and country),
+/// and records it in `tally_document_provenance` as that Post's file of
+/// `results_event_id` (nothing for a results event with no provenance), so
+/// its Post does not depend on the results row keeping it.
 #[instrument(skip(hasura_transaction), err)]
 pub async fn set_result_pdf(
     hasura_transaction: &Transaction<'_>,
@@ -371,6 +375,7 @@ pub async fn set_result_pdf(
     area_id: Option<Uuid>,
     document_id: Uuid,
 ) -> Result<()> {
+    let document = document_id;
     let document_id = document_id.to_string();
     let updated = match area_id {
         Some(area_id) => {
@@ -413,6 +418,16 @@ pub async fn set_result_pdf(
     if updated == 0 {
         return Err(anyhow!("The results row of the released report is gone"));
     }
+    record_post_document_provenance(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        results_event_id,
+        election_id,
+        document,
+        "pdf",
+    )
+    .await?;
     Ok(())
 }
 

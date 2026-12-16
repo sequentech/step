@@ -38,6 +38,12 @@ describe("a signed value in the organization's words", () => {
         ).toBe("Online: Paused, Telephone: Not started")
     })
 
+    it("names an event-wide opening's Posts as signed", () => {
+        expect(worded(t, "posts", ["Post A", "Dr. B: C"], "Post A, Dr. B: C")).toBe(
+            "Post A, Dr. B: C"
+        )
+    })
+
     it("keeps a code it has no words for as signed", () => {
         expect(worded(t, "from", ["SMOKE=SIGNAL"], "SMOKE=SIGNAL")).toBe("SMOKE: SIGNAL")
         expect(worded(t, "channels", ["SMOKE"], "SMOKE")).toBe("SMOKE")
@@ -100,13 +106,31 @@ describe("the rows that explain an action beside what it signs", () => {
         ])
     })
 
-    it("says a trustee's key share was checked and where it is recorded", () => {
-        expect(subjectNotes(t, SigningAction.ConfirmKeyShare)).toEqual([
-            {label: "Your key share", value: "Checked: it is your key share for this ceremony"},
+    it("says what happens after a voter's rejection, the same protected action", () => {
+        expect(subjectNotes(t, SigningAction.ApproveVoter, {decision: "reject"})).toEqual([
+            {
+                label: "After rejection",
+                value: "The application is rejected and the applicant is told",
+            },
+        ])
+        expect(subjectNotes(t, SigningAction.ApproveVoter, {decision: "approve"})).toEqual(
+            subjectNotes(t, SigningAction.ApproveVoter)
+        )
+    })
+
+    it("says a trustee's custody proof was checked and where it is recorded", () => {
+        expect(subjectNotes(t, SigningAction.ConfirmCustodyProof)).toEqual([
+            {
+                label: "Your custody proof",
+                value: "Checked: it is your custody proof for this ceremony",
+            },
             {label: "Recorded in", value: "The keys ceremony and the bulletin board"},
         ])
-        expect(subjectNotes(t, SigningAction.ContributeKeyShare)).toEqual([
-            {label: "Your key share", value: "Checked: it is your key share for this ceremony"},
+        expect(subjectNotes(t, SigningAction.ContributeCustodyProof)).toEqual([
+            {
+                label: "Your custody proof",
+                value: "Checked: it is your custody proof for this ceremony",
+            },
             {label: "Recorded in", value: "The tally session"},
         ])
     })

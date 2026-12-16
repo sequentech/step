@@ -42,7 +42,7 @@ const statusCeremony = (execution: EStatus, automated: boolean) =>
     ceremony(
         execution,
         trusteeRecords.map(() =>
-            execution === EStatus.SUCCESS ? TStatus.KEY_CHECKED : TStatus.KEY_GENERATED
+            execution === EStatus.SUCCESS ? TStatus.CUSTODY_CONFIRMED : TStatus.KEY_GENERATED
         ),
         {settings: {policy: policyOf(automated)}}
     )
@@ -86,12 +86,6 @@ const meta = {
         current: {control: "select", options: ["none", ...Object.values(EStatus)]},
         stored: {control: "select", options: Object.values(EStatus)},
     },
-    parameters: {
-        expectedFailure: {
-            reason: "The ceremony status chip puts white text on its light status colour, and the progress and logs accordions are two unnamed regions.",
-            a11y: ["color-contrast", "landmark-unique"],
-        },
-    },
     beforeEach: async ({args}) => {
         data = resourceBoundary({
             [KEYS_CEREMONY_RESOURCE]: [statusCeremony(args.stored, args.automated)],
@@ -128,12 +122,17 @@ export const CeremonyInProgress: Story = {
 
 export const Configure: Story = {
     args: {current: "none"},
-    parameters: {expectedFailure: null},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(
-            await canvas.findByRole("heading", {name: "Create Election Event Key Ceremony"})
-        ).toBeVisible()
+        // The loading view has its own heading, replaced once the form mounts:
+        // wait for the loaded summary, then query the heading afresh.
+        await expect(await canvas.findByText(/^Trustees selected: \d+ of \d+$/)).toBeVisible()
+        await waitFor(() =>
+            expect(
+                canvas.getByRole("heading", {name: "Create Election Event Key Ceremony"})
+            ).toBeVisible()
+        )
+        await expect(canvas.getByRole("button", {name: "Create Key Ceremony"})).toBeVisible()
         expect(currentStep(canvasElement)).toHaveTextContent("Configure")
         await waitFor(() =>
             expect(data.calls.map(({args: [resource]}) => resource)).toContain(

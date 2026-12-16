@@ -23,6 +23,11 @@ interface Scenario {
     isArchivedTab: boolean
     roles?: string[]
     writeFailure: boolean
+    writeError?: string
+    sealedElectionIds?: string[]
+    sealedEventIds?: string[]
+    deleteRefusal?: string
+    sealAtClose?: boolean
     deleteTask: ETaskExecutionStatus
     reloadTree: () => void
 }
@@ -113,7 +118,15 @@ const meta = {
         },
     },
     beforeEach: async ({args}) => {
-        services = treeServices({writeFailure: args.writeFailure, deleteTask: args.deleteTask})
+        services = treeServices({
+            writeFailure: args.writeFailure,
+            writeError: args.writeError,
+            sealedElectionIds: args.sealedElectionIds,
+            sealedEventIds: args.sealedEventIds,
+            deleteRefusal: args.deleteRefusal,
+            sealAtClose: args.sealAtClose,
+            deleteTask: args.deleteTask,
+        })
         await services.graphql.ready
     },
     render: (args) => <Fixture {...args} />,
@@ -142,7 +155,11 @@ const actionNames = (menu: HTMLElement) =>
         .getAllByRole("menuitem")
         .map((item) => item.textContent)
 
-async function confirm(action: string, prompt: RegExp) {
+/** The question the confirmation asks, naming the item the tree shows. */
+const asked = (action: "archive" | "unarchive" | "delete", name: string) =>
+    `Are you sure you want to ${action} "${name}"?`
+
+async function confirm(action: string, prompt: string | RegExp) {
     const dialog = await body().findByRole("dialog")
     await waitFor(() => expect(within(dialog).getByText(prompt)).toBeVisible())
     await userEvent.click(within(dialog).getByRole("button", {name: action}))
@@ -191,7 +208,7 @@ export const ArchiveTheEvent: Story = {
         await userEvent.click(
             within(menu).getByRole("menuitem", {name: "Archive this Election Event"})
         )
-        await confirm("Archive", /Are you sure to archive this item/)
+        await confirm("Archive", asked("archive", "Council"))
         await notified("The item has been archived")
         expect(services.data.writes).toEqual([
             expect.objectContaining({
@@ -216,7 +233,7 @@ export const ArchiveFails: Story = {
         await userEvent.click(
             within(menu).getByRole("menuitem", {name: "Archive this Election Event"})
         )
-        await confirm("Archive", /Are you sure to archive this item/)
+        await confirm("Archive", asked("archive", "Council"))
         await notified("Error while trying to archive this item")
         expect(services.data.writes).toEqual([
             expect.objectContaining({method: "update", resource: "sequent_backend_election_event"}),
@@ -235,7 +252,7 @@ export const ArchivedEvent: Story = {
         await userEvent.click(
             within(menu).getByRole("menuitem", {name: "Unarchive this Election Event"})
         )
-        await confirm("Unarchive", /Are you sure to unarchive this item/)
+        await confirm("Unarchive", asked("unarchive", "Council"))
         await notified("The item has been unarchived")
         expect(services.data.writes).toEqual([
             expect.objectContaining({
@@ -258,7 +275,7 @@ export const DeleteTheEvent: Story = {
         await userEvent.click(
             within(menu).getByRole("menuitem", {name: "Remove this Election Event"})
         )
-        await confirm("Delete", /Are you sure to delete this item/)
+        await confirm("Delete", asked("delete", "Council"))
         // The deletion runs as a task, which the widget stack follows.
         await waitFor(() => expect(args.reloadTree).toHaveBeenCalledTimes(1))
         expect(services.graphql.calls.find(({name}) => name === "DeleteElectionEvent")).toEqual(
@@ -280,7 +297,7 @@ export const DeletionTaskFails: Story = {
         await userEvent.click(
             within(menu).getByRole("menuitem", {name: "Remove this Election Event"})
         )
-        await confirm("Delete", /Are you sure to delete this item/)
+        await confirm("Delete", asked("delete", "Council"))
         await waitFor(() => expect(operations()).toContain("GetTaskById"))
         await notified(/Delete election event/i)
         expect(args.reloadTree).not.toHaveBeenCalled()
@@ -294,7 +311,8 @@ export const DeletionServiceFails: Story = {
         await userEvent.click(
             within(menu).getByRole("menuitem", {name: "Remove this Election Event"})
         )
-        await confirm("Delete", /Are you sure to delete this item/)
+        await confirm("Delete", asked("delete", "Council"))
+        // A policy-off event: no seal pre-check, as before.
         await waitFor(() => expect(operations()).toEqual(["DeleteElectionEvent"]))
         await notified(/Delete election event/i)
         expect(args.reloadTree).not.toHaveBeenCalled()
@@ -307,8 +325,9 @@ export const CancelTheDeletion: Story = {
         await userEvent.click(
             within(menu).getByRole("menuitem", {name: "Remove this Election Event"})
         )
-        await confirm("Cancel", /Are you sure to delete this item/)
+        await confirm("Cancel", asked("delete", "Council"))
         await waitFor(() => expect(body().queryByRole("dialog")).toBeNull())
+        // A policy-off event: nothing ran, not even a seal pre-check.
         expect(operations()).toEqual([])
         expect(args.reloadTree).not.toHaveBeenCalled()
     },
@@ -335,7 +354,7 @@ export const RemoveAContest: Story = {
         const menu = await openActions(canvasElement)
         expect(actionNames(menu)).toEqual(["Create a Contest", "Remove this Contest"])
         await userEvent.click(within(menu).getByRole("menuitem", {name: "Remove this Contest"}))
-        await confirm("Delete", /Are you sure to delete this item/)
+        await confirm("Delete", asked("delete", "Members"))
         await notified("The item has been deleted")
         expect(services.data.writes).toEqual([
             expect.objectContaining({
@@ -359,13 +378,117 @@ export const RemoveFails: Story = {
     play: async ({canvasElement, args}) => {
         const menu = await openActions(canvasElement)
         await userEvent.click(within(menu).getByRole("menuitem", {name: "Remove this Candidate"}))
-        await confirm("Delete", /Are you sure to delete this item/)
+        await confirm("Delete", asked("delete", "Alice"))
         await notified("Error while trying to delete this item")
         expect(services.data.writes).toEqual([
             expect.objectContaining({method: "delete", resource: "sequent_backend_candidate"}),
         ])
         expect(args.reloadTree).not.toHaveBeenCalled()
         await waitFor(() => expect(currentLocation(canvasElement)).toHaveTextContent(/^\/$/))
+    },
+}
+
+const ELECTION_SEALED =
+    "This election has sealed ballot boxes and cannot be deleted. Archive its election event instead."
+const EVENT_SEALED =
+    "This election event has sealed ballot boxes and cannot be deleted. Archive it instead."
+
+/** VOTE-FREEZE: an election with ballot box seals can't be deleted; the dialog says why and offers no Delete. */
+export const RemoveASealedElection: Story = {
+    args: {
+        sealAtClose: true,
+        resourceType: "sequent_backend_election",
+        sealedElectionIds: [STORY_IDS.election],
+    },
+    play: async ({canvasElement, args}) => {
+        const menu = await openActions(canvasElement)
+        await userEvent.click(within(menu).getByRole("menuitem", {name: "Remove this Election"}))
+        const dialog = await body().findByRole("dialog")
+        await waitFor(() => expect(within(dialog).getByText(ELECTION_SEALED)).toBeVisible())
+        expect(within(dialog).queryByRole("button", {name: "Delete"})).toBeNull()
+        expect(
+            services.graphql.calls.find(({name}) => name === "GetBallotBoxSeals")?.variables
+        ).toEqual({electionEventId: EVENT_ID, electionIds: [STORY_IDS.election]})
+        await userEvent.click(within(dialog).getByRole("button", {name: "Cancel"}))
+        expect(services.data.writes).toEqual([])
+        expect(args.reloadTree).not.toHaveBeenCalled()
+    },
+}
+
+/** VOTE-FREEZE fallback: if the database still refuses, the error says why. */
+export const RemoveAnElectionTheDatabaseRefuses: Story = {
+    args: {
+        resourceType: "sequent_backend_election",
+        writeFailure: true,
+        writeError: "ballot_box_sealed",
+    },
+    play: async ({canvasElement, args}) => {
+        const menu = await openActions(canvasElement)
+        await userEvent.click(within(menu).getByRole("menuitem", {name: "Remove this Election"}))
+        await confirm("Delete", asked("delete", "Seats"))
+        await notified(ELECTION_SEALED)
+        expect(body().queryByText("Error while trying to delete this item")).toBeNull()
+        expect(args.reloadTree).not.toHaveBeenCalled()
+    },
+}
+
+/** VOTE-FREEZE: an election event with ballot box seals can't be deleted either. */
+export const RemoveASealedEvent: Story = {
+    args: {
+        sealAtClose: true,
+        sealedEventIds: [EVENT_ID],
+    },
+    play: async ({canvasElement}) => {
+        const menu = await openActions(canvasElement)
+        await userEvent.click(
+            within(menu).getByRole("menuitem", {name: "Remove this Election Event"})
+        )
+        const dialog = await body().findByRole("dialog")
+        await waitFor(() => expect(within(dialog).getByText(EVENT_SEALED)).toBeVisible())
+        expect(within(dialog).queryByRole("button", {name: "Delete"})).toBeNull()
+        await userEvent.click(within(dialog).getByRole("button", {name: "Cancel"}))
+        expect(operations()).not.toContain("DeleteElectionEvent")
+    },
+}
+
+/** VOTE-FREEZE: when the server still refuses an event delete, the admin reads why. */
+export const EventDeleteRefusedWithItsReason: Story = {
+    args: {
+        sealAtClose: true,
+        deleteTask: ETaskExecutionStatus.FAILED,
+        deleteRefusal:
+            "This election event has sealed ballot boxes and cannot be deleted. Archive it instead.",
+    },
+    play: async ({canvasElement}) => {
+        const menu = await openActions(canvasElement)
+        await userEvent.click(
+            within(menu).getByRole("menuitem", {name: "Remove this Election Event"})
+        )
+        await confirm("Delete", asked("delete", "Council"))
+        await notified(EVENT_SEALED)
+    },
+}
+
+/** VOTE-FREEZE: without a role that reads seals, the dialog says they couldn't be checked. */
+export const RemoveWithoutReadingTheSeals: Story = {
+    args: {
+        sealAtClose: true,
+        resourceType: "sequent_backend_election",
+        roles: ["election-event-delete", "election-delete", "election-create"],
+    },
+    play: async ({canvasElement}) => {
+        const menu = await openActions(canvasElement)
+        await userEvent.click(within(menu).getByRole("menuitem", {name: "Remove this Election"}))
+        const dialog = await body().findByRole("dialog")
+        await waitFor(() =>
+            expect(
+                within(dialog).getByText(
+                    /^Are you sure you want to delete "Seats"\? The ballot box seals could not be checked/
+                )
+            ).toBeVisible()
+        )
+        await expect(within(dialog).getByRole("button", {name: "Delete"})).toBeVisible()
+        expect(operations()).not.toContain("GetBallotBoxSeals")
     },
 }
 
@@ -387,5 +510,16 @@ export const WithoutCandidatePermissions: Story = {
         await expect(within(canvasElement).getByText("Alice")).toBeVisible()
         expect(within(canvasElement).queryByRole("button", {name: /^Actions/})).toBeNull()
         expect(operations()).toEqual([])
+    },
+}
+
+/** A policy-off event is deleted as before: no seal is read. */
+export const RemoveAnElectionOfANonSealingEvent: Story = {
+    args: {resourceType: "sequent_backend_election"},
+    play: async ({canvasElement}) => {
+        const menu = await openActions(canvasElement)
+        await userEvent.click(within(menu).getByRole("menuitem", {name: "Remove this Election"}))
+        await confirm("Cancel", asked("delete", "Seats"))
+        expect(operations()).not.toContain("GetBallotBoxSeals")
     },
 }

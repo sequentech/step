@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import {eventRecord} from "@/__stories__/fixtures"
+import {STORY_IDS, eventRecord} from "@/__stories__/fixtures"
 import React, {useContext} from "react"
 import type {StoryObj} from "@storybook/react"
 import type {WidgetMeta} from "@/__stories__/widgetStory"
@@ -73,6 +73,7 @@ const electionRecord = (votingStatus: Scenario["votingStatus"]) => ({
     ...record(votingStatus),
     id: ELECTION_ID,
     election_event_id: EVENT_ID,
+    keys_ceremony_id: STORY_IDS.keysCeremony,
     // The Post's policy asks for its initialization report, which Publish starts.
     presentation: {initialization_report_policy: "required"},
 })
@@ -128,7 +129,10 @@ function Fixture({election, voting, votingStatus}: Scenario) {
                 <SettingsContext.Provider
                     value={{
                         ...settings,
-                        globalSettings: {...settings.globalSettings, QUERY_POLL_INTERVAL_MS: 50},
+                        globalSettings: {
+                            ...settings.globalSettings,
+                            QUERY_FAST_POLL_INTERVAL_MS: 50,
+                        },
                     }}
                 >
                     <RecordContextProvider
@@ -289,6 +293,22 @@ const meta = {
                         data: {publish_ballot: {ballot_publication_id: PUBLICATION_ID, ...answer}},
                     }
                 },
+                // VOTE-FREEZE: with Seal at close, an event-wide Start leaves a
+                // closed Post closed and says so.
+                UpdateEventVotingStatus: () => ({
+                    data: {
+                        update_event_voting_status: {
+                            election_event_id: EVENT_ID,
+                            skipped_elections: [
+                                {
+                                    election_id: ELECTION_ID,
+                                    election_name: "Madrid Post",
+                                    reason: "ballot-box-seal-policy",
+                                },
+                            ],
+                        },
+                    },
+                }),
                 UpdateElectionVotingStatus: () => ({
                     data: {
                         update_election_voting_status: {
@@ -347,6 +367,7 @@ const meta = {
                 return {data: publication() as unknown as RecordType}
             },
         })
+        await boundary.ready
         return () => {
             expect(boundary.unexpected).toEqual([])
             expect(data.unexpected).toEqual([])
@@ -400,7 +421,20 @@ export const EventGenerationAndPublication: Story = {
     },
 }
 
-export const GenerationRequestFailureRestoresList: Story = {
+/** The details keep a failure's reason until the user goes back to the list. */
+async function failureShown(canvasElement: HTMLElement, reason: string) {
+    const canvas = within(canvasElement)
+    // The error notification is an alert too.
+    const title = await canvas.findByText("Error publishing ballot publication")
+    const alert = title.closest("[role=alert]") as HTMLElement
+    await expect(alert).toHaveTextContent(reason)
+    await expect(canvas.getByRole("button", {name: "Publish Changes"})).toBeDisabled()
+    await userEvent.click(canvas.getByRole("button", {name: "Back"}))
+    await expect(await canvas.findByRole("button", {name: "Generate Publication"})).toBeEnabled()
+    expect(canvas.queryByText("Error publishing ballot publication")).toBeNull()
+}
+
+export const GenerationRequestFailureKeepsItsReason: Story = {
     args: {generationFails: true},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
@@ -410,9 +444,7 @@ export const GenerationRequestFailureRestoresList: Story = {
                 within(document.body).getByText("Error loading ballot publication")
             ).toBeVisible()
         )
-        await expect(
-            await canvas.findByRole("button", {name: "Generate Publication"})
-        ).toBeEnabled()
+        await failureShown(canvasElement, "Synthetic publication generation unavailable")
         expect(
             boundary.calls.filter(({name}) => name === "GetTaskById" || name === "PublishBallot")
         ).toEqual([])
@@ -455,9 +487,7 @@ export const FailedGenerationTaskShowsItsReasonWithoutPublishing: Story = {
                 )
             ).toBeVisible()
         )
-        await expect(
-            await canvas.findByRole("button", {name: "Generate Publication"})
-        ).toBeEnabled()
+        await failureShown(canvasElement, "Synthetic ballot exceeded maximum size")
         expect(
             boundary.calls.filter(({name}) =>
                 ["GetBallotPublicationChange", "PublishBallot"].includes(name)
@@ -700,5 +730,35 @@ export const EventLevelHasNoInitialization: Story = {
         const canvas = within(canvasElement)
         await expect(await canvas.findByRole("button", {name: "Stop Voting"})).toBeVisible()
         expect(canvas.queryByRole("button", {name: "Generate Initialization Report"})).toBeNull()
+    },
+}
+
+/** VOTE-FREEZE: an event-wide Start lists the Posts it left closed, with why. */
+export const EventStartExplainsClosedPosts: Story = {
+    args: {voting: true},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        await userEvent.click(await canvas.findByRole("button", {name: "Start Voting"}))
+        await userEvent.click(
+            await within(document.body).findByRole("menuitem", {name: "Start Online Voting"})
+        )
+        await confirm()
+        await waitFor(() =>
+            expect(
+                boundary.calls.filter(({name}) => name === "UpdateEventVotingStatus")
+            ).toHaveLength(1)
+        )
+        // The confirmation dialog hides the page from assistive technology until it closes.
+        await waitFor(() => expect(within(document.body).queryByRole("dialog")).toBeNull())
+        const title = await canvas.findByText("Some elections stay closed")
+        const alert = title.closest("[role=alert]") as HTMLElement
+        await expect(title).toBeVisible()
+        await expect(
+            within(alert).getByText(
+                "Madrid Post stays closed: its voting has closed and Seal at close makes closing final."
+            )
+        ).toBeVisible()
+        await userEvent.click(within(alert).getByRole("button", {name: "Dismiss"}))
+        await waitFor(() => expect(canvas.queryByText("Some elections stay closed")).toBeNull())
     },
 }

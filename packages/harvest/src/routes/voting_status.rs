@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use crate::services::authorization::authorize;
+use crate::services::audit;
+use crate::services::authorization::{
+    authorize, authorize_election_permission_labels,
+};
 use crate::services::dependencies::HarvestServices;
 use crate::services::signing_gate::{
     caller, signing_required, waiting, Guarded,
@@ -14,17 +17,20 @@ use rocket::serde::json::Json;
 use rocket::State;
 use sequent_core::ballot::{VotingStatus, VotingStatusChannel};
 use sequent_core::services::jwt::{has_gold_permission, JwtClaims};
+use sequent_core::signing::SigningAction;
 use sequent_core::types::permissions::Permissions;
 use sequent_core::types::tally_sheets::VotingChannel;
 use serde::{Deserialize, Serialize};
 use tracing::instrument;
 use windmill::services::signing::action_title;
 use windmill::services::signing::actions::voting::{
-    action_of, gate_election_status,
+    action_of, gate_election_status, gate_event_status,
 };
 use windmill::services::signing::actions::{event_ids, is_required};
 use windmill::services::signing::guard::SigningRequestSummary;
 use windmill::services::{election_event_status, voting_status};
+use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
+use windmill::tasks::seal_ballot_boxes::kick_ballot_box_sealer;
 use windmill::tasks::signing_log_outbox::kick_signing_log_outbox;
 
 fn voting_response_error((status, message): (Status, String)) -> JsonError {
@@ -67,6 +73,14 @@ pub struct UpdateEventVotingStatusInput {
 #[derive(Serialize, Deserialize, Debug)]
 pub struct UpdateEventVotingStatusOutput {
     pub election_event_id: String,
+    /// The Posts the change left as they were, and why (e.g. with Seal at
+    /// close, a Start leaves closed Posts closed). Left out when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_elections: Vec<election_event_status::SkippedElection>,
+    /// The request to sign when opening voting needs signatures: one for
+    /// the event and the Posts it opens.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signing_request: Option<SigningRequestSummary>,
 }
 
 #[instrument(skip(claims, services))]
@@ -102,8 +116,8 @@ async fn update_event_status_response(
 
     let input = body.into_inner();
     let tenant_id = &claims.hasura_claims.tenant_id;
-    let user_id = claims.hasura_claims.user_id;
-    let username = claims.preferred_username;
+    let user_id = claims.hasura_claims.user_id.clone();
+    let username = claims.preferred_username.clone();
 
     let mut hasura_db_client: DbClient =
         services.databases.hasura().await.get().await.map_err(|e| {
@@ -116,42 +130,112 @@ async fn update_event_status_response(
         .transaction()
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    audit::act_for(&hasura_transaction, &claims).await?;
 
-    // While opening or closing a Post needs signatures, the whole event
-    // doesn't open or close at once. Pausing is not a signing action.
-    if let (Some(action), Some((tenant, event))) = (
+    authorize_election_permission_labels(
+        &hasura_transaction,
+        &claims,
+        &input.election_event_id,
+        None,
+    )
+    .await?;
+
+    // While opening needs signatures, opening the whole event answers one
+    // request for the event and the Posts it opens.
+    if input.voting_status == VotingStatus::OPEN {
+        let outcome = gate_event_status(
+            &hasura_transaction,
+            &caller(&claims),
+            tenant_id,
+            &input.election_event_id,
+            &input.voting_channels,
+        )
+        .await?;
+        if let Some(signing_request) = waiting(outcome) {
+            hasura_transaction.commit().await.map_err(|e| {
+                (Status::InternalServerError, format!("{:?}", e))
+            })?;
+            kick_signing_log_outbox();
+            kick_audit_log_outbox();
+            return Ok(Json(UpdateEventVotingStatusOutput {
+                election_event_id: input.election_event_id.clone(),
+                skipped_elections: vec![],
+                signing_request: Some(signing_request),
+            }));
+        }
+    }
+
+    // While closing a Post needs signatures, the whole event doesn't close
+    // at once. Pausing is not a signing action.
+    if let (Some(SigningAction::CloseVoting), Some((tenant, event))) = (
         action_of(&input.voting_status),
         event_ids(tenant_id, &input.election_event_id),
     ) {
-        if is_required(&hasura_transaction, tenant, event, action)
-            .await
-            .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?
+        if is_required(
+            &hasura_transaction,
+            tenant,
+            event,
+            SigningAction::CloseVoting,
+        )
+        .await
+        .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?
         {
+            // A Stop that closes no Post isn't one: it closes the event's
+            // own status once none of its Posts has voting open or paused.
+            if election_event_status::close_event_status_without_open_posts(
+                &hasura_transaction,
+                tenant_id,
+                Some(&user_id),
+                username.as_deref(),
+                &input.election_event_id,
+                &input.voting_channels,
+            )
+            .await
+            .map_err(voting_service_error)?
+            {
+                hasura_transaction.commit().await.map_err(|e| {
+                    (Status::InternalServerError, format!("{:?}", e))
+                })?;
+                kick_audit_log_outbox();
+                return Ok(Json(UpdateEventVotingStatusOutput {
+                    election_event_id: input.election_event_id.clone(),
+                    skipped_elections: vec![],
+                    signing_request: None,
+                }));
+            }
             return Err(Guarded::Signing(signing_required(action_title(
-                action,
+                SigningAction::CloseVoting,
             ))));
         }
     }
 
-    election_event_status::update_event_voting_status(
-        &hasura_transaction,
-        tenant_id,
-        Some(&user_id),
-        username.as_deref(),
-        &input.election_event_id,
-        &input.voting_status,
-        &input.voting_channels,
-    )
-    .await
-    .map_err(voting_service_error)?;
+    let (_, skipped_elections) =
+        election_event_status::update_event_voting_status(
+            &hasura_transaction,
+            tenant_id,
+            Some(&user_id),
+            username.as_deref(),
+            &input.election_event_id,
+            &input.voting_status,
+            &input.voting_channels,
+        )
+        .await
+        .map_err(voting_service_error)?;
 
     let _commit = hasura_transaction
         .commit()
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    kick_audit_log_outbox();
+    // The close may have created ballot box seals to make (VOTE-FREEZE).
+    if input.voting_status == VotingStatus::CLOSED {
+        kick_ballot_box_sealer();
+    }
 
     Ok(Json(UpdateEventVotingStatusOutput {
         election_event_id: input.election_event_id.clone(),
+        skipped_elections,
+        signing_request: None,
     }))
 }
 
@@ -211,6 +295,15 @@ async fn update_election_status_response(
         .transaction()
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    audit::act_for(&hasura_transaction, &claims).await?;
+
+    authorize_election_permission_labels(
+        &hasura_transaction,
+        &claims,
+        &input.election_event_id,
+        Some(std::slice::from_ref(&input.election_id)),
+    )
+    .await?;
 
     // Opening and closing a Post may need signatures first.
     let outcome = gate_election_status(
@@ -229,6 +322,7 @@ async fn update_election_status_response(
             .await
             .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
         kick_signing_log_outbox();
+        kick_audit_log_outbox();
         return Ok(Json(UpdateElectionVotingStatusOutput {
             election_id: input.election_id,
             signing_request: Some(signing_request),
@@ -252,9 +346,18 @@ async fn update_election_status_response(
         .commit()
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    kick_audit_log_outbox();
+    // The close may have created ballot box seals to make (VOTE-FREEZE).
+    if input.voting_status == VotingStatus::CLOSED {
+        kick_ballot_box_sealer();
+    }
 
     Ok(Json(UpdateElectionVotingStatusOutput {
         election_id: input.election_id.clone(),
         signing_request: None,
     }))
 }
+
+#[cfg(test)]
+#[path = "../../tests/support/voting_status_routes.rs"]
+mod route_tests;

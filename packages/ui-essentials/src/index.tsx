@@ -4,13 +4,23 @@
 
 import React from "react"
 export {default as useTemplate} from "./useTemplate"
-export {default as theme, adminTheme} from "./services/theme"
+export {default as theme, adminTheme, disabledButtonStyle} from "./services/theme"
 export {default as Header, HeaderErrorVariant} from "./components/Header/Header"
 export {default as Dialog} from "./components/Dialog/Dialog"
 export {default as CustomDropFile} from "./components/CustomDropFile/CustomDropFile"
 export {default as DropFile} from "./components/DropFile/DropFile"
 export {default as Footer} from "./components/Footer/Footer"
 export {default as Icon} from "./components/Icon/Icon"
+export {
+    default as ChannelIcon,
+    ChannelLabel,
+    CHANNEL_ICON_NAMES,
+} from "./components/ChannelIcon/ChannelIcon"
+export type {
+    ChannelIconName,
+    ChannelIconProps,
+    ChannelLabelProps,
+} from "./components/ChannelIcon/ChannelIcon"
 export {default as DecorativeIconBox} from "./components/Icon/DecorativeIconBox"
 export {default as IconButton} from "./components/IconButton/IconButton"
 export {default as VisuallyHidden} from "./components/VisuallyHidden/VisuallyHidden"
@@ -25,7 +35,7 @@ export {default as LinkBehavior} from "./components/LinkBehavior/LinkBehavior"
 export {default as LogoutButton} from "./components/LogoutButton/LogoutButton"
 export {default as PageBanner} from "./components/PageBanner/PageBanner"
 export {default as PageLimit} from "./components/PageLimit/PageLimit"
-export {default as Version} from "./components/Version/Version"
+export {default as Version, BUILD_HASH_PREFIX_LENGTH} from "./components/Version/Version"
 export {default as VerticalBox} from "./components/VerticalBox/VerticalBox"
 export {
     default as WarnBox,
@@ -76,7 +86,9 @@ export {
     sortCandidateResults,
     TALLY_RESULTS_PIE_HEIGHT,
     TALLY_RESULTS_PIE_PANEL_WIDTH,
+    TallyResultsPieChart,
 } from "./components/TallyResults/TallyResults"
+export {withEscapedChartText} from "./services/chartOptions"
 export {
     default as ResultsSelectorTabs,
     ResultsSelectorTabs as ResultsSelectorTabsComponent,
@@ -120,8 +132,8 @@ export {ConfirmationLayout} from "./ballot/ConfirmationLayout"
 export type {IConfirmationLayoutProps} from "./ballot/ConfirmationLayout"
 export {StartLayout} from "./ballot/StartLayout"
 export type {IStartLayoutProps} from "./ballot/StartLayout"
-export {ReviewLayout} from "./ballot/ReviewLayout"
-export type {IReviewLayoutProps} from "./ballot/ReviewLayout"
+export {ReviewLayout, ReviewContests} from "./ballot/ReviewLayout"
+export type {IReviewLayoutProps, IReviewContestsProps} from "./ballot/ReviewLayout"
 // The voter's breadcrumb. The portal's `Stepper` is a shim over this that answers
 // `withElectionList` from its store; the wizard's Ballot Preview draws it directly.
 export {BallotSteps} from "./ballot/BallotSteps"
@@ -185,3 +197,5 @@ export {IInvalidPlaintextErrorType} from "./ballot/errors"
 // What an import or a validation found, and how to say it. Shared with the
 // Election Architect as the workbench build's `dist/problem-list/`, with its sentences.
 export * from "./components/ProblemList"
+export * from "./components/BallotLogProof/BallotLogProof"
+export * from "./components/PseudonymChip"

@@ -3,58 +3,176 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::postgres::election_event::get_election_event_by_id;
-use crate::services::celery_app::get_celery_app;
+use crate::postgres::messaging::{latest_attempt_ids, ChannelFilter};
+use crate::services::celery_app::try_get_celery_app;
 use crate::services::database::{get_hasura_pool, PgConfig};
 use crate::services::election_event_board::get_election_event_board;
+use crate::services::electoral_log_board::get_board_client;
+use crate::services::electoral_log_board::get_board_signer;
+use crate::services::electoral_log_board::get_event_board;
+use crate::services::electoral_log_board::get_tenant_board;
+use crate::services::electoral_log_board::TenantLog;
+use crate::services::electoral_log_checkpoint_copies::{
+    store_checkpoint_copy, CheckpointCopyConfig,
+};
+use crate::services::electoral_log_pending::{PendingStatement, PendingStatementBody};
 use crate::services::insert_cast_vote::hash_voter_id;
-use crate::services::protocol_manager::get_event_board;
-use crate::services::protocol_manager::get_protocol_manager;
-use crate::services::protocol_manager::{create_named_param, get_board_client, get_immudb_client};
 use crate::services::vault;
 use crate::tasks::electoral_log::{
     enqueue_electoral_log_event, LogEventBody, LogEventInput, LogMessageType,
 };
 use crate::types::resources::{Aggregate, DataList, OrderDirection, TotalAggregate};
 use anyhow::{anyhow, ensure, Context, Result};
-use b4::messages::message::Signer;
 use base64::engine::general_purpose;
 use base64::Engine;
 use deadpool_postgres::Transaction;
-use electoral_log::assign_value;
+use electoral_log::domain::{
+    Filter, LogEntry, LogQuery, LogVisibility, NumberColumn, NumberComparison,
+};
 use electoral_log::messages::message::{Message, SigningData};
 use electoral_log::messages::newtypes::{CertificateAuthEventAction, *};
 use electoral_log::messages::statement::{StatementBody, StatementType};
+use electoral_log::signer::{is_signer_unavailable, software, SharedSigner};
 use electoral_log::{
     ElectoralLogMessage, ElectoralLogVarCharColumn, SqlCompOperators, WhereClauseBTreeMap,
 };
-use immudb_rs::{sql_value::Value, Client, NamedParam, Row, TxMode};
 use rust_decimal::prelude::ToPrimitive;
+use sequent_core::election_config::manifest::sha256_hex;
 use sequent_core::serialization::deserialize_with_path::{deserialize_str, deserialize_value};
 use sequent_core::services::date::ISO8601;
 use sequent_core::services::jwt::JwtClaims;
+use sequent_core::types::hasura::core::TasksExecution;
+use sequent_core::types::messaging::{MessageChannel, UNRESOLVED_AFTER_HOURS};
 use sequent_core::util::retry::retry_with_exponential_backoff;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::time::Duration;
-use strand::backend::ristretto::RistrettoCtx;
-use strand::hash::HashWrapper;
-use strand::hash::STRAND_HASH_LENGTH_BYTES;
-use strand::serialization::StrandDeserialize;
-use strand::signature::{StrandSignaturePk, StrandSignatureSk};
 use strum_macros::{Display, EnumString};
 use tempfile::NamedTempFile;
-use tokio_stream::StreamExt;
 use tracing::{event, info, instrument, warn, Level};
+use uuid::Uuid;
 use velvet::pipes::report_manifest::csv_report_reader;
+use voting_crypto::hash::HashWrapper;
+use voting_crypto::hash::HASH_LENGTH_BYTES;
+use voting_crypto::signing::{SigningKey, VerificationKey};
+use voting_crypto::RecordDeserialize;
+use voting_crypto::RistrettoCtx;
 
-pub const IMMUDB_ROWS_LIMIT: usize = 2500;
+pub const ELECTORAL_LOG_ROWS_LIMIT: usize = 2500;
 pub const MAX_ROWS_PER_PAGE: usize = 50;
 
 /// Ballot_id input is the first half of the original hash which is stored in the electoral log.
-pub const BALLOT_ID_LENGTH_BYTES: usize = STRAND_HASH_LENGTH_BYTES / 2;
+pub const BALLOT_ID_LENGTH_BYTES: usize = HASH_LENGTH_BYTES / 2;
 /// Ballot_id input is in HEX, each byte is represented in 2 chars.
 pub const BALLOT_ID_LENGTH_CHARS: usize = BALLOT_ID_LENGTH_BYTES * 2;
+
+/// The certificate-authority event of an action, signed now by its
+/// administrator (`admin_key`, their vault key, the same key a direct post
+/// signs with) over the exact statement, at this time: the administrator's
+/// proof is made at the time of the action and carried unchanged. Only the
+/// board's attestation is left for the batch task, which checks this signature
+/// against the key the tenant log announces for `user_id` before adding it.
+pub fn admin_signed_certificate_event(
+    admin_key: &SigningKey,
+    tenant_id: &str,
+    election_event_id: &str,
+    action: CertificateAuthEventAction,
+    subject_dns: Vec<String>,
+    user_id: &str,
+    username: Option<String>,
+) -> Result<PendingStatement> {
+    use voting_crypto::RecordSerialize;
+    let occurred_at = electoral_log::timestamp();
+    let statement = electoral_log::with_timestamp(occurred_at, || {
+        Message::certificate_auth_event_statement(
+            EventIdString(election_event_id.to_string()),
+            action.clone(),
+            subject_dns.clone(),
+        )
+    });
+    let admin_signature = electoral_log::signature::sign(
+        admin_key,
+        electoral_log::signature::Domain::Statement,
+        &statement.record_serialize()?,
+    )?;
+    let mut pending = PendingStatement::new(
+        tenant_id,
+        election_event_id,
+        PendingStatementBody::AdminCertificateEvent {
+            action,
+            subject_dns,
+            user_id: user_id.to_string(),
+            username,
+            admin_public_key: VerificationKey::from_sk(admin_key)?.to_b64_string()?,
+            admin_signature: admin_signature.to_b64_string()?,
+        },
+    );
+    pending.occurred_at = occurred_at;
+    Ok(pending)
+}
+
+/// Record failures after the publication transaction has ended, so rollback
+/// cannot erase the diagnostic and the external write holds no DB connection.
+#[instrument(skip_all, err)]
+pub async fn log_ballot_publication_failure(
+    task: &TasksExecution,
+    publication_id: &str,
+    stage: BallotPublicationStage,
+    error_message: &str,
+) -> Result<()> {
+    let event_id = task
+        .election_event_id
+        .as_deref()
+        .context("Publication task has no election event")?;
+    let statement = PendingStatementBody::BallotPublicationFailure {
+        failure: BallotPublicationFailure {
+            publication_id: BallotPublicationIdString(publication_id.to_owned()),
+            task_id: task.id.clone(),
+            stage,
+            error: ErrorMessageString(error_message.to_owned()),
+        },
+        username: Some(task.executed_by_user.clone()),
+    };
+    // A best-effort diagnostic (its callers only log a failure): while the
+    // board's signer is unavailable it is queued unsigned instead of lost.
+    let log = match publication_failure_log(task, event_id).await {
+        Ok(log) => log,
+        Err(error) if is_signer_unavailable(&error) => {
+            return PendingStatement::new(&task.tenant_id, event_id, statement)
+                .queue()
+                .await
+                .map(|_| ());
+        }
+        Err(error) => return Err(error),
+    };
+    // Signed only once admitted for its log's order (a refused round signs nothing).
+    match log.post_built(|sd| statement.message(event_id, sd)).await {
+        // Its signer is unavailable, or its log has entries waiting or is busy:
+        // queued behind them (never lost).
+        Err(error)
+            if is_signer_unavailable(&error)
+                || crate::services::electoral_log_deferral::is_scope_gated(&error) =>
+        {
+            PendingStatement::new(&task.tenant_id, event_id, statement)
+                .queue()
+                .await
+                .map(|_| ())
+        }
+        result => result,
+    }
+}
+
+async fn publication_failure_log(task: &TasksExecution, event_id: &str) -> Result<ElectoralLog> {
+    let mut db = get_hasura_pool().await.get().await?;
+    let tx = db.transaction().await?;
+    let event = get_election_event_by_id(&tx, &task.tenant_id, event_id).await?;
+    let board = get_election_event_board(event.bulletin_board_reference)
+        .context("Election event is missing its electoral-log board")?;
+    let log = ElectoralLog::new(&tx, &task.tenant_id, Some(event_id), &board).await?;
+    tx.commit().await?;
+    Ok(log)
+}
 
 /// Identifies the admin user whose request caused a voter password change.
 /// The password itself must never be added to this context or to the
@@ -74,6 +192,15 @@ impl ElectoralLogAdminContext {
             username: claims.preferred_username.clone(),
             authorized_election_ids: claims.hasura_claims.authorized_election_ids.clone(),
             area_id: claims.hasura_claims.area_id.clone(),
+        }
+    }
+
+    /// The admin as the actor of the audit entries their request writes.
+    pub fn audit_actor(&self) -> crate::services::audit_log::AuditActor {
+        crate::services::audit_log::AuditActor {
+            user_id: Some(self.user_id.clone()),
+            username: self.username.clone(),
+            role: None,
         }
     }
 }
@@ -137,81 +264,219 @@ fn voter_password_change_body(
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PreparedVoterPasswordChangeLog {
     board: String,
+    delivery_id: String,
     message: ElectoralLogMessage,
+    /// The log's scope, for its post to be refused while the scope has entries
+    /// waiting for the signer. Absent from entries prepared by an earlier release.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scope: Option<String>,
 }
 
 impl PreparedVoterPasswordChangeLog {
+    /// An entry prepared by an earlier release carries no scope: its task (which
+    /// knows the tenant and the election event it was prepared for) gives it its
+    /// log's scope before posting it, so it is admitted in order instead of refused.
+    pub fn with_scope_if_missing(&mut self, tenant_id: &str, election_event_id: &str) {
+        if self.scope.is_none() {
+            self.scope = Some(crate::services::electoral_log_deferral::scope_key(
+                tenant_id,
+                election_event_id,
+            ));
+        }
+    }
+
     #[instrument(skip(self), err)]
     pub async fn post(&self) -> Result<()> {
-        retry_with_exponential_backoff(
-            || async {
-                let mut client = get_board_client().await?;
-                let mut columns_matcher = WhereClauseBTreeMap::new();
-                columns_matcher.insert(
-                    ElectoralLogVarCharColumn::StatementKind,
-                    (SqlCompOperators::Equal, self.message.statement_kind.clone()),
-                );
-                columns_matcher.insert(
-                    ElectoralLogVarCharColumn::SenderPk,
-                    (SqlCompOperators::Equal, self.message.sender_pk.clone()),
-                );
-                columns_matcher.insert(
-                    ElectoralLogVarCharColumn::Version,
-                    (SqlCompOperators::Equal, self.message.version.clone()),
-                );
-                if let Some(user_id) = &self.message.user_id {
-                    columns_matcher.insert(
-                        ElectoralLogVarCharColumn::UserId,
-                        (SqlCompOperators::Equal, user_id.clone()),
-                    );
-                }
-
-                let existing = client
-                    .get_electoral_log_messages_filtered::<String, String>(
-                        &self.board,
-                        Some(columns_matcher),
-                        Some(self.message.created),
-                        Some(self.message.created),
-                        Some(100),
-                        None,
-                        None,
-                    )
-                    .await?;
-                if existing
-                    .iter()
-                    .any(|candidate| same_electoral_log_message(candidate, &self.message))
-                {
-                    return Ok(());
-                }
-
-                client
-                    .insert_electoral_log_messages(&self.board, &vec![self.message.clone()])
-                    .await
-            },
-            5,
-            Duration::from_millis(100),
-        )
-        .await
+        let entries = [LogEntry {
+            delivery_id: self.delivery_id.clone(),
+            message: self.message.clone(),
+        }];
+        append_gated(self.scope.as_deref(), &self.board, &entries).await
     }
 }
 
-fn same_electoral_log_message(left: &ElectoralLogMessage, right: &ElectoralLogMessage) -> bool {
-    left.created == right.created
-        && left.sender_pk == right.sender_pk
-        && left.statement_timestamp == right.statement_timestamp
-        && left.statement_kind == right.statement_kind
-        && left.message == right.message
-        && left.version == right.version
-        && left.user_id == right.user_id
-        && left.username == right.username
-        && left.election_id == right.election_id
-        && left.area_id == right.area_id
-        && left.ballot_id == right.ballot_id
+/// Appends a direct post's entries to `board`. While `scope` has entries
+/// waiting for the signer, the post is refused and nothing is stored (the log
+/// keeps its order: `direct_post_gate`); the scope's lock is held, in a
+/// task-queue database transaction, until the append is done, so no entry can
+/// start waiting in between. A post without a scope is refused.
+async fn append_gated(scope: Option<&str>, board: &str, entries: &[LogEntry]) -> Result<()> {
+    // A post that names no scope is refused (fail closed): it could not be kept in
+    // its log's order. (Entries prepared by an earlier release carry none.)
+    let scope = scope.ok_or_else(|| {
+        anyhow!(
+            "An electoral-log post without its log's scope is refused (it could not keep \
+             the log's order); an entry prepared by an earlier release is given its scope by \
+             its task, any other must be prepared again"
+        )
+    })?;
+    let admission = ScopeAdmission::admit(scope).await?;
+    let appended = append_admitted(board, entries).await;
+    admission.end().await;
+    appended
+}
+
+/// The append of an admitted post (retried a few times; idempotent by delivery ID).
+async fn append_admitted(board: &str, entries: &[LogEntry]) -> Result<()> {
+    retry_with_exponential_backoff(
+        || async {
+            get_board_client().await?.append(board, entries).await?;
+            Ok(())
+        },
+        5,
+        Duration::from_millis(100),
+    )
+    .await
+}
+
+/// An append to a scope's log admitted for its order: held from [`Self::admit`]
+/// until [`Self::end`] (or drop), around the signing and appending of one round.
+///
+/// Admission takes, in this order (the one lock order of every gated path):
+/// H(S) shared in the action database (refused while S has an outbox entry not
+/// yet relayed: `outbox_gate`), then S's processing lease shared and S's lock
+/// shared in the task-queue database (refused while a batch is processing S or
+/// while S has waiting entries: `direct_post_gate`). While it is held no entry
+/// of S can start waiting and no batch can process S. Under it a path may ONLY
+/// sign and append (no other blocking lock, e.g. a tenant log's creation or the
+/// vault), so no cycle can form. A refusal ([`is_scope_gated`]) signs nothing;
+/// a durable path keeps its item and tries again, without counting a failure.
+///
+/// Each half is a transaction on its own pooled connection; nothing is written
+/// in them. On drop without [`Self::end`] (an early return or a panic) they are
+/// rolled back by a task that owns the connections, so a connection is never
+/// returned to its pool inside an open transaction.
+pub struct ScopeAdmission {
+    scope: String,
+    hasura: Option<deadpool_postgres::Object>,
+    queue: Option<deadpool_postgres::Object>,
+}
+
+impl ScopeAdmission {
+    /// Admits an append to `scope`'s log, or refuses it (see the type).
+    pub async fn admit(scope: &str) -> Result<ScopeAdmission> {
+        let mut admission = ScopeAdmission {
+            scope: scope.to_string(),
+            hasura: None,
+            queue: None,
+        };
+        // First the action database's half: H(S) shared.
+        let hasura =
+            get_hasura_pool().await.get().await.context(
+                "The electoral-log entry is refused: the action database is unavailable",
+            )?;
+        // Held by the admission before BEGIN: cancelled at any await, its drop
+        // rolls back (never a pooled connection inside a transaction).
+        admission.hasura = Some(hasura);
+        admission
+            .hasura
+            .as_ref()
+            .expect("set above")
+            .batch_execute("BEGIN")
+            .await
+            .context("Error starting the electoral-log scope transaction")?;
+        crate::services::electoral_log_outbox::outbox_gate(
+            &***admission.hasura.as_ref().expect("set above"),
+            scope,
+        )
+        .await?;
+        // Then the task-queue database's half: the lease, then the scope lock.
+        // Without that database the gate can't be checked: refused (never
+        // appended out of order), not a panic.
+        let queue = crate::services::database::try_get_queue_pool()
+            .await
+            .context("The electoral-log entry is refused: the task-queue database is unavailable")?
+            .get()
+            .await
+            .context(
+                "The electoral-log entry is refused: the task-queue database is unavailable",
+            )?;
+        admission.queue = Some(queue);
+        admission
+            .queue
+            .as_ref()
+            .expect("set above")
+            .batch_execute("BEGIN")
+            .await
+            .context("Error starting the electoral-log scope transaction")?;
+        crate::services::electoral_log_deferral::direct_post_gate(
+            &***admission.queue.as_ref().expect("set above"),
+            scope,
+        )
+        .await?;
+        Ok(admission)
+    }
+
+    /// The scope admitted.
+    pub fn scope(&self) -> &str {
+        &self.scope
+    }
+
+    /// Ends the admission: releases its locks (nothing was written).
+    pub async fn end(mut self) {
+        // Each client is taken out only once its ROLLBACK is done: if this is
+        // cancelled meanwhile, the admission's drop rolls back what it still holds
+        // (never a pooled connection inside a transaction).
+        for queue_half in [true, false] {
+            let slot = if queue_half {
+                &self.queue
+            } else {
+                &self.hasura
+            };
+            let Some(client) = slot.as_ref() else {
+                continue;
+            };
+            let ended = client.batch_execute("ROLLBACK").await;
+            let client = if queue_half {
+                self.queue.take()
+            } else {
+                self.hasura.take()
+            };
+            if let (Err(error), Some(client)) = (ended, client) {
+                warn!("Error ending the electoral-log scope transaction: {error}");
+                // Not returned to the pool inside a transaction: closed instead.
+                let _ = deadpool_postgres::Object::take(client);
+            }
+        }
+    }
+}
+
+impl Drop for ScopeAdmission {
+    fn drop(&mut self) {
+        let clients: Vec<deadpool_postgres::Object> = [self.queue.take(), self.hasura.take()]
+            .into_iter()
+            .flatten()
+            .collect();
+        if clients.is_empty() {
+            return;
+        }
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime) => {
+                runtime.spawn(async move {
+                    for client in clients {
+                        if let Err(error) = client.batch_execute("ROLLBACK").await {
+                            warn!(
+                                "Error ending a dropped electoral-log scope transaction: {error}"
+                            );
+                            // Not returned to the pool inside a transaction.
+                            let _ = deadpool_postgres::Object::take(client);
+                        }
+                    }
+                });
+            }
+            Err(_) => {
+                // No runtime to roll back on: the connections are closed, never pooled.
+                for client in clients {
+                    let _ = deadpool_postgres::Object::take(client);
+                }
+            }
+        }
+    }
 }
 
 /// Prepares a signed password-change audit entry using the caller's Hasura
 /// transaction. The caller can therefore commit its document and durable task
-/// state before performing the external Immudb write.
+/// state before performing the external electoral-log write.
 #[instrument(skip_all, err)]
 pub async fn prepare_voter_password_change(
     hasura_transaction: &Transaction<'_>,
@@ -251,7 +516,12 @@ pub async fn prepare_voter_password_change(
         )
         .context("Failed to build the voter password-change electoral-log entry")?;
 
-    Ok(PreparedVoterPasswordChangeLog { board, message })
+    Ok(PreparedVoterPasswordChangeLog {
+        board,
+        delivery_id: Uuid::new_v4().to_string(),
+        message,
+        scope: electoral_log.scope.clone(),
+    })
 }
 
 /// Posts a signed electoral-log entry after an admin-triggered voter password
@@ -476,7 +746,88 @@ async fn prepare_voter_secret_attribute_audit(
             None,
         )
         .context("Failed to build the secret-attribute electoral-log entry")?;
-    Ok(PreparedVoterPasswordChangeLog { board, message })
+    Ok(PreparedVoterPasswordChangeLog {
+        board,
+        delivery_id: Uuid::new_v4().to_string(),
+        message,
+        scope: electoral_log.scope.clone(),
+    })
+}
+
+/// Prefix of the delivery IDs of checkpoint statements, which are unique per log size.
+pub const CHECKPOINT_DELIVERY_PREFIX: &str = "electoral-log-checkpoint:";
+/// Prefix of the delivery IDs of continuation statements, unique per continued log.
+const CONTINUATION_DELIVERY_PREFIX: &str = "electoral-log-continuation:";
+/// Prefix of the delivery IDs of approval matrix versions: `<version>:<sha256>`.
+const APPROVAL_MATRIX_DELIVERY_PREFIX: &str = "approval-matrix:";
+/// Prefix of the delivery IDs of monitoring configuration changes:
+/// `<generation>:<sha256 of the change>`.
+const MONITORING_CONFIG_DELIVERY_PREFIX: &str = "monitoring-config:";
+/// Prefix of the delivery IDs of configuration package imports:
+/// `<external ID>:<revision>:<manifest sha256>`.
+const CONFIGURATION_PACKAGE_DELIVERY_PREFIX: &str = "configuration-package:";
+/// Prefix of the delivery IDs of report manifests: `<report manifest sha256>`.
+const REPORT_GENERATED_DELIVERY_PREFIX: &str = "report-generated:";
+/// Prefix of the delivery IDs of admin public keys: `<user ID>:<sha256 of the
+/// public key>`.
+const ADMIN_PK_DELIVERY_PREFIX: &str = "admin-public-key:";
+
+/// The delivery id of an admin's public key on the tenant's log: one per
+/// account and key.
+pub fn admin_pk_delivery_id(user_id: &str, pk_der_b64: &str) -> String {
+    format!(
+        "{ADMIN_PK_DELIVERY_PREFIX}{user_id}:{}",
+        sha256_hex(pk_der_b64.as_bytes())
+    )
+}
+
+fn approval_matrix_delivery_id(version: u32, sha256: &str) -> String {
+    format!("{APPROVAL_MATRIX_DELIVERY_PREFIX}{version}:{sha256}")
+}
+
+fn monitoring_config_delivery_id(details: &MonitoringConfigChangeDetails) -> Result<String> {
+    let change = serde_json::to_vec(details).context("Error serializing the monitoring change")?;
+    Ok(format!(
+        "{MONITORING_CONFIG_DELIVERY_PREFIX}{}:{}",
+        details.generation,
+        sha256_hex(&change)
+    ))
+}
+
+fn configuration_package_delivery_id(details: &ConfigurationPackageDetails) -> String {
+    format!(
+        "{CONFIGURATION_PACKAGE_DELIVERY_PREFIX}{}:{}:{}",
+        details.external_id, details.revision, details.manifest_sha256
+    )
+}
+
+fn report_generated_delivery_id(details: &ReportGeneratedDetails) -> String {
+    format!(
+        "{REPORT_GENERATED_DELIVERY_PREFIX}{}",
+        details.report_manifest_sha256
+    )
+}
+
+/// Sign a checkpoint publication with the system key of `sd`.
+pub fn sign_checkpoint(
+    sd: &SigningData,
+    checkpoint: &electoral_log::proofs::Checkpoint,
+    reason: ElectoralLogCheckpointReason,
+) -> Result<crate::postgres::electoral_log_checkpoint::PublishedCheckpoint> {
+    let bytes = electoral_log::proofs::checkpoint_signing_bytes(checkpoint, reason)?;
+    Ok(
+        crate::postgres::electoral_log_checkpoint::PublishedCheckpoint {
+            board_name: checkpoint.log_name.clone(),
+            log_uid: checkpoint.log_uid,
+            tree_size: i64::try_from(checkpoint.tree_size)?,
+            root: hex::encode(&checkpoint.root),
+            reason: reason.to_string(),
+            signer_pk: sd.system_public_key()?.to_b64_string()?,
+            signature: sd
+                .system_sign(electoral_log::signature::Domain::Checkpoint, &bytes)?
+                .to_b64_string()?,
+        },
+    )
 }
 
 /// A reader of the log's CSV export: the backup an event export holds, or
@@ -488,9 +839,48 @@ pub fn exported_log_reader<R: std::io::Read>(
     csv_report_reader(file).context("Failed to read the CSV file")
 }
 
+/// The entry of a row of a CSV export of the log, under a new delivery ID.
+/// The row's `statement_kind` column must name the statement its message
+/// reads as: a file written by a release that numbers the statements
+/// differently (one exported before the electoral log moved to PostgreSQL,
+/// whose new statements come after the checkpoint statements now) would be
+/// read as other statements, so it is refused.
+fn csv_log_entry(row: ElectoralLogRow) -> Result<LogEntry> {
+    let bytes = general_purpose::STANDARD_NO_PAD.decode(&row.data)?;
+    let message = Message::record_deserialize(&bytes).map_err(|err| {
+        anyhow!(
+            "Row {} ({}) of the electoral-log CSV can't be read, which happens with a file \
+             written by a release that numbers the statements differently: {err:?}",
+            row.id,
+            row.statement_kind
+        )
+    })?;
+    let mut stored: ElectoralLogMessage = (&message).try_into()?;
+    ensure!(
+        stored.statement_kind == row.statement_kind,
+        "Row {} of the electoral-log CSV is a {} entry but its message reads as {}: the file \
+         was written by a release that numbers the statements differently and can't be imported",
+        row.id,
+        row.statement_kind,
+        stored.statement_kind
+    );
+    stored.created = row.created;
+    stored.message = bytes;
+    Ok(LogEntry {
+        delivery_id: Uuid::new_v4().to_string(),
+        message: stored,
+    })
+}
+
 pub struct ElectoralLog {
     pub(crate) sd: SigningData,
     pub(crate) elog_database: String,
+    /// The log's scope (tenant and election event) when its constructor knows it
+    /// ([`ElectoralLog::new`], `new_from_sk`, `for_voter`, `for_admin_user`): its
+    /// direct posts are refused while the scope has entries waiting for the
+    /// signer, so the log keeps its order
+    /// ([`crate::services::electoral_log_deferral::direct_post_gate`]).
+    pub(crate) scope: Option<String>,
 }
 
 pub fn flatten_election_ids(election_ids: Option<Vec<String>>) -> Option<String> {
@@ -506,6 +896,73 @@ pub fn flatten_election_ids(election_ids: Option<Vec<String>>) -> Option<String>
 }
 
 impl ElectoralLog {
+    /// Sign the complete successful snapshot and wait for its append. This is
+    /// deliberately not a queued success: the operator needs retained evidence.
+    pub async fn post_readiness_verified(
+        &self,
+        event_id: &str,
+        report: &crate::domain::readiness::ReadinessReport,
+        actor: &crate::services::audit_log::AuditActor,
+    ) -> Result<()> {
+        let entry_id = report
+            .log_entry_id
+            .as_ref()
+            .context("Readiness entry has no delivery identity")?;
+        // Signed (with this log's signing data) only once admitted.
+        self.post_built_with_delivery_id(
+            |_| self.readiness_verified_message(event_id, report, actor),
+            format!("readiness:{entry_id}"),
+        )
+        .await
+    }
+
+    /// The signed ReadinessVerified entry. It is the person's USER entry when
+    /// one ran the check, and the system's otherwise, like a generated report.
+    fn readiness_verified_message(
+        &self,
+        event_id: &str,
+        report: &crate::domain::readiness::ReadinessReport,
+        actor: &crate::services::audit_log::AuditActor,
+    ) -> Result<Message> {
+        use electoral_log::messages::statement::StatementEventType;
+        ensure!(
+            report.passed && report.checks.iter().all(|check| check.passed),
+            "Only successful readiness checks may be recorded"
+        );
+        let entry_id = report
+            .log_entry_id
+            .as_ref()
+            .context("Readiness entry has no delivery identity")?;
+        let event_type = match actor.user_id {
+            Some(_) => StatementEventType::USER,
+            None => StatementEventType::SYSTEM,
+        };
+        let entry = AuditLogEntry {
+            kind: AuditStatementKind::ReadinessVerified,
+            event_type,
+            log_type: electoral_log::messages::statement::StatementLogType::INFO,
+            description: format!(
+                "Readiness verified against event {}",
+                report.evidence.tested.event_id
+            ),
+            details_json: serde_json::to_string(
+                &serde_json::json!({"actor": actor, "report": report}),
+            )?,
+            entry_id: entry_id.clone(),
+        };
+        let timestamp = chrono::DateTime::parse_from_rfc3339(&report.checked_at)?.timestamp();
+        Message::audit_message(
+            EventIdString(event_id.into()),
+            entry,
+            u64::try_from(timestamp)?,
+            &self.sd,
+            actor.user_id.clone(),
+            actor.username.clone(),
+            None,
+            None,
+        )
+    }
+
     #[instrument(err, name = "ElectoralLog::new")]
     pub async fn new(
         hasura_transaction: &Transaction<'_>,
@@ -516,7 +973,7 @@ impl ElectoralLog {
         let election_event_id =
             election_event_id_opt.ok_or(anyhow!("Election event id is required"))?;
 
-        let protocol_manager = get_protocol_manager::<RistrettoCtx>(
+        let system = get_board_signer(
             hasura_transaction,
             tenant_id,
             Some(election_event_id),
@@ -525,12 +982,12 @@ impl ElectoralLog {
         .await?;
 
         Ok(ElectoralLog {
-            sd: SigningData::new(
-                protocol_manager.get_signing_key().clone(),
-                "",
-                protocol_manager.get_signing_key().clone(),
-            ),
+            sd: SigningData::with_signers(system.clone(), "", system),
             elog_database: elog_database.to_string(),
+            scope: Some(crate::services::electoral_log_deferral::scope_key(
+                tenant_id,
+                election_event_id,
+            )),
         })
     }
 
@@ -540,30 +997,54 @@ impl ElectoralLog {
         tenant_id: &str,
         election_event_id: &str,
         elog_database: &str,
-        sender_sk: &StrandSignatureSk,
+        sender_sk: &SigningKey,
     ) -> Result<Self> {
-        let protocol_manager = get_protocol_manager::<RistrettoCtx>(
+        let system = get_board_signer(
             hasura_transaction,
             tenant_id,
             Some(election_event_id),
             elog_database,
         )
         .await?;
-        let system_sk = protocol_manager.get_signing_key().clone();
 
         Ok(ElectoralLog {
-            sd: SigningData::new(sender_sk.clone(), "", system_sk),
+            sd: SigningData::with_signers(software(sender_sk.clone()), "", system),
             elog_database: elog_database.to_string(),
+            scope: Some(crate::services::electoral_log_deferral::scope_key(
+                tenant_id,
+                election_event_id,
+            )),
         })
     }
 
     /// Construct a system-authored audit message using an already loaded key.
     /// The empty sender name preserves the system identity used by `new` and
     /// `new_from_sk`; voter attribution belongs in the message's actor fields.
-    pub fn for_system_with_signing_key(elog_database: &str, system_sk: &StrandSignatureSk) -> Self {
+    pub fn for_system_with_signing_key(elog_database: &str, system_sk: &SigningKey) -> Self {
         Self {
             sd: SigningData::new(system_sk.clone(), "", system_sk.clone()),
             elog_database: elog_database.to_string(),
+            scope: None,
+        }
+    }
+
+    /// As [`ElectoralLog::for_system_with_signing_key`], with a board signer
+    /// from [`get_board_signer`] (a software key or an external signer).
+    pub fn for_system_with_signer(elog_database: &str, system: SharedSigner) -> Self {
+        Self {
+            sd: SigningData::with_signers(system.clone(), "", system),
+            elog_database: elog_database.to_string(),
+            scope: None,
+        }
+    }
+
+    /// As [`ElectoralLog::for_voter_with_signing_key`], with a board signer
+    /// from [`get_board_signer`].
+    pub fn for_voter_with_signer(elog_database: &str, user_id: &str, system: SharedSigner) -> Self {
+        Self {
+            sd: SigningData::with_signers(system.clone(), user_id, system),
+            elog_database: elog_database.to_string(),
+            scope: None,
         }
     }
 
@@ -572,11 +1053,12 @@ impl ElectoralLog {
     pub fn for_voter_with_signing_key(
         elog_database: &str,
         user_id: &str,
-        system_sk: &StrandSignatureSk,
+        system_sk: &SigningKey,
     ) -> Self {
         Self {
             sd: SigningData::new(system_sk.clone(), user_id, system_sk.clone()),
             elog_database: elog_database.to_string(),
+            scope: None,
         }
     }
 
@@ -595,20 +1077,17 @@ impl ElectoralLog {
         tenant_id: &str,
         event_id: &str,
         user_id: &str,
-        voter_signing_key: &Option<StrandSignaturePk>,
+        voter_signing_key: &Option<VerificationKey>,
     ) -> Result<Self> {
-        let protocol_manager = get_protocol_manager::<RistrettoCtx>(
-            hasura_transaction,
-            tenant_id,
-            Some(event_id),
-            elog_database,
-        )
-        .await?;
-        let system_sk = protocol_manager.get_signing_key().clone();
+        let system =
+            get_board_signer(hasura_transaction, tenant_id, Some(event_id), elog_database).await?;
 
         Ok(ElectoralLog {
-            sd: SigningData::new(system_sk.clone(), user_id, system_sk),
+            sd: SigningData::with_signers(system.clone(), user_id, system),
             elog_database: elog_database.to_string(),
+            scope: Some(crate::services::electoral_log_deferral::scope_key(
+                tenant_id, event_id,
+            )),
         })
     }
 
@@ -632,18 +1111,16 @@ impl ElectoralLog {
         user_area_id: Option<String>,
     ) -> Result<Self> {
         let election_ids = flatten_election_ids(election_ids_vec);
-        let protocol_manager = get_protocol_manager::<RistrettoCtx>(
+        let system = get_board_signer(
             hasura_transaction,
             tenant_id,
             Some(election_event_id),
             elog_database,
         )
         .await?;
-        let system_sk = protocol_manager.get_signing_key().clone();
 
         let sk = vault::get_admin_user_signing_key(
             hasura_transaction,
-            elog_database,
             tenant_id,
             user_id,
             username,
@@ -653,8 +1130,12 @@ impl ElectoralLog {
         .await?;
 
         Ok(ElectoralLog {
-            sd: SigningData::new(sk, "", system_sk),
+            sd: SigningData::with_signers(software(sk), "", system),
             elog_database: elog_database.to_string(),
+            scope: Some(crate::services::electoral_log_deferral::scope_key(
+                tenant_id,
+                election_event_id,
+            )),
         })
     }
 
@@ -669,15 +1150,9 @@ impl ElectoralLog {
         pk_der_b64: &str,
         area_id: &str,
     ) -> Result<()> {
-        let protocol_manager = get_protocol_manager::<RistrettoCtx>(
-            hasura_transaction,
-            tenant_id,
-            Some(event_id),
-            elog_database,
-        )
-        .await?;
-        let system_sk = protocol_manager.get_signing_key().clone();
-        let sd = SigningData::new(system_sk.clone(), "", system_sk.clone());
+        let system =
+            get_board_signer(hasura_transaction, tenant_id, Some(event_id), elog_database).await?;
+        let sd = SigningData::with_signers(system.clone(), "", system);
 
         let pseudonym = hash_voter_id(&user_id)?;
         let message = Message::voter_public_key_message(
@@ -694,6 +1169,7 @@ impl ElectoralLog {
             "Error converting Message::cast_vote_message into ElectoralLogMessage"
         })?;
         let input = LogEventInput {
+            delivery_id: Some(Uuid::new_v4().to_string()),
             election_event_id: event_id.to_string(),
             message_type: LogMessageType::Internal,
             user_id: Some(user_id.to_string()),
@@ -704,29 +1180,28 @@ impl ElectoralLog {
                     .with_context(|| "Error serializing ElectoralLogMessage")?,
             ),
             event_time_ms: None,
+            details: None,
+            admin_event: None,
+            deferral: None,
         };
 
-        let celery_app = get_celery_app().await;
+        let celery_app = try_get_celery_app().await?;
         celery_app
             .send_task(enqueue_electoral_log_event::new(input))
             .await?;
         Ok(())
     }
 
-    /// Posts an admin user's public key
+    /// Posts an admin user's public key to the tenant's log, signed with the
+    /// log's system key: the key is one per tenant and signs the admin's
+    /// entries in every election event and in the tenant's log. The entry's
+    /// delivery id is made from the account and the key, so posting the same
+    /// key again stores nothing.
     ///
-    /// Because admin users are cross election event entities, a
-    /// dummy election event id will be used instead, with value
-    /// electoral_log::messages::Message:GENERIC_EVENT.
-    ///
-    /// FIXME: it may be necessary to implement a tenant-wide electoral
-    /// log to save this type of message. An admin user could be created
-    /// in the context of one event and the notification will only
-    /// be present in its log, even if the corresponding signing private key
-    /// would be used in other events.
+    /// Callers post once the admin's key is committed (`vault`), with a
+    /// `tenant_log` whose system key is committed too.
     pub async fn post_admin_pk(
-        hasura_transaction: &Transaction<'_>,
-        elog_database: &str,
+        tenant_log: &TenantLog,
         tenant_id: &str,
         user_id: &str,
         username: Option<String>,
@@ -734,15 +1209,16 @@ impl ElectoralLog {
         elections_ids: Option<String>,
         user_area_id: Option<String>,
     ) -> Result<()> {
-        let protocol_manager = get_protocol_manager::<RistrettoCtx>(
-            hasura_transaction,
-            tenant_id,
-            None,
-            elog_database,
-        )
-        .await?;
-        let system_sk = protocol_manager.get_signing_key().clone();
-        let sd = SigningData::new(system_sk.clone(), "", system_sk.clone());
+        let elog_database = tenant_log.board.as_str();
+        // Admitted for the tenant log's order before it is signed: not while
+        // the tenant's own scope has entries waiting (e.g. one that arrived
+        // before the tenant existed) or a batch is processing it. Refused:
+        // nothing signed; the key is kept and announced by the backfill (as
+        // after any failed announcement).
+        let scope = crate::services::electoral_log_deferral::scope_key(tenant_id, "");
+        let admission = ScopeAdmission::admit(&scope).await?;
+        let system = tenant_log.system.clone();
+        let sd = SigningData::with_signers(system.clone(), "", system);
 
         let message = Message::admin_public_key_message(
             TenantIdString(tenant_id.to_string()),
@@ -757,9 +1233,19 @@ impl ElectoralLog {
         let elog = ElectoralLog {
             sd,
             elog_database: elog_database.to_string(),
+            scope: None,
         };
 
-        let ret = elog.post(&message).await;
+        // Appended under the admission held above (not admitted again).
+        let ret = append_admitted(
+            &elog.elog_database,
+            &[LogEntry {
+                delivery_id: admin_pk_delivery_id(user_id, pk_der_b64),
+                message: (&message).try_into()?,
+            }],
+        )
+        .await;
+        admission.end().await;
 
         if ret.is_err() {
             tracing::error!(
@@ -772,61 +1258,7 @@ impl ElectoralLog {
         ret
     }
 
-    #[instrument(skip(self, pseudonym_h, vote_h))]
-    pub async fn post_cast_vote(
-        &self,
-        tenant_id: String,
-        event_id: String,
-        election_id: Option<String>,
-        pseudonym_h: PseudonymHash,
-        vote_h: CastVoteHash,
-        voter_ip: String,
-        voter_country: String,
-        voter_id: String,
-        voter_username: Option<String>,
-        area_id: String,
-        voting_channel: String,
-    ) -> Result<()> {
-        let event = EventIdString(event_id.clone());
-        let election = ElectionIdString(election_id);
-        let ip = VoterIpString(voter_ip);
-        let country = VoterCountryString(voter_country);
-        let message = Message::cast_vote_with_channel_message(
-            event,
-            election,
-            pseudonym_h,
-            vote_h,
-            &self.sd,
-            ip,
-            country,
-            VotingChannelString(voting_channel),
-            Some(voter_id.clone()),
-            voter_username.clone(),
-            area_id,
-        )?;
-        let board_message: ElectoralLogMessage = (&message)
-            .try_into()
-            .with_context(|| "Error converting cast-vote Message into ElectoralLogMessage")?;
-        let input = LogEventInput {
-            election_event_id: event_id,
-            message_type: LogMessageType::Internal,
-            user_id: Some(voter_id),
-            username: voter_username,
-            tenant_id,
-            body: LogEventBody::Plain(
-                serde_json::to_string(&board_message)
-                    .with_context(|| "Error serializing ElectoralLogMessage")?,
-            ),
-            event_time_ms: None,
-        };
-        let celery_app = get_celery_app().await;
-        celery_app
-            .send_task(enqueue_electoral_log_event::new(input))
-            .await?;
-        Ok(())
-    }
-
-    #[instrument(skip(self, pseudonym_h))]
+    #[instrument(skip_all)]
     pub async fn post_cast_vote_error(
         &self,
         tenant_id: String,
@@ -840,27 +1272,43 @@ impl ElectoralLog {
         voter_username: Option<String>,
         area_id: String,
     ) -> Result<()> {
-        let event = EventIdString(event_id.clone());
-        let election = ElectionIdString(election_id);
-        let error = CastVoteErrorString(error);
-        let ip = VoterIpString(voter_ip);
-        let country = VoterCountryString(voter_country);
-
         let message = Message::cast_vote_error_message(
-            event,
-            election,
-            pseudonym_h,
-            error,
+            EventIdString(event_id.clone()),
+            ElectionIdString(election_id.clone()),
+            pseudonym_h.clone(),
+            CastVoteErrorString(error.clone()),
             &self.sd,
-            ip,
-            country,
+            VoterIpString(voter_ip),
+            VoterCountryString(voter_country),
             Some(voter_id.clone()),
-            area_id,
-        )?;
+            area_id.clone(),
+        );
+        // Already queued and best-effort (the refusal stands whatever happens to
+        // its audit, and its caller only logs a failure): while the board's
+        // signer is unavailable it is queued unsigned, for the batch task to
+        // sign, instead of lost. The unsigned statement keeps no IP or country.
+        let message = match message {
+            Ok(message) => message,
+            Err(failure) if is_signer_unavailable(&failure) => {
+                let statement = PendingStatementBody::CastVoteError {
+                    election_id,
+                    pseudonym: pseudonym_h,
+                    error,
+                    voter_id: voter_id.clone(),
+                    area_id,
+                };
+                return PendingStatement::new(&tenant_id, &event_id, statement)
+                    .queue()
+                    .await
+                    .map(|_| ());
+            }
+            Err(failure) => return Err(failure),
+        };
         let board_message: ElectoralLogMessage = (&message).try_into().with_context(|| {
             "Error converting Message::cast_vote_error_message into ElectoralLogMessage"
         })?;
         let input = LogEventInput {
+            delivery_id: Some(Uuid::new_v4().to_string()),
             election_event_id: event_id,
             message_type: LogMessageType::Internal,
             user_id: Some(voter_id),
@@ -871,52 +1319,15 @@ impl ElectoralLog {
                     .with_context(|| "Error serializing post cast vote")?,
             ),
             event_time_ms: None,
+            details: None,
+            admin_event: None,
+            deferral: None,
         };
-        let celery_app = get_celery_app().await;
+        let celery_app = try_get_celery_app().await?;
         celery_app
             .send_task(enqueue_electoral_log_event::new(input))
             .await?;
         Ok(())
-    }
-
-    #[instrument(skip(self))]
-    pub async fn post_phone_blacklist_entry_created(
-        &self,
-        event_id: String,
-        number_e164: String,
-        user_id: Option<String>,
-        username: Option<String>,
-    ) -> Result<()> {
-        let event = EventIdString(event_id);
-        let message = Message::phone_blacklist_entry_created_message(
-            event,
-            PhoneE164String(number_e164),
-            &self.sd,
-            user_id,
-            username,
-        )?;
-
-        self.post(&message).await
-    }
-
-    #[instrument(skip(self))]
-    pub async fn post_phone_blacklist_entry_deleted(
-        &self,
-        event_id: String,
-        number_e164: String,
-        user_id: Option<String>,
-        username: Option<String>,
-    ) -> Result<()> {
-        let event = EventIdString(event_id);
-        let message = Message::phone_blacklist_entry_deleted_message(
-            event,
-            PhoneE164String(number_e164),
-            &self.sd,
-            user_id,
-            username,
-        )?;
-
-        self.post(&message).await
     }
 
     #[instrument(skip_all, fields(direction = %direction, api_name = %api_name), err)]
@@ -949,6 +1360,7 @@ impl ElectoralLog {
             "Error converting Message::external_api_request_message into ElectoralLogMessage"
         })?;
         let input = LogEventInput {
+            delivery_id: Some(Uuid::new_v4().to_string()),
             election_event_id: event_id,
             message_type: LogMessageType::Internal,
             user_id: voter_id,
@@ -959,8 +1371,11 @@ impl ElectoralLog {
                     .with_context(|| "Error serializing ElectoralLogMessage")?,
             ),
             event_time_ms: None,
+            details: None,
+            admin_event: None,
+            deferral: None,
         };
-        let celery_app = get_celery_app().await;
+        let celery_app = try_get_celery_app().await?;
         celery_app
             .send_task(enqueue_electoral_log_event::new(input))
             .await?;
@@ -989,20 +1404,21 @@ impl ElectoralLog {
     ) -> Result<()> {
         let event = EventIdString(event_id);
 
-        let message = Message::external_reconciliation_message(
-            event,
-            kind,
-            ExternalReconciliationSequenceString(sequence.to_string()),
-            ExternalReconciliationGeneratedAtString(generated_at.to_string()),
-            ExternalReconciliationInputHashString(input_sha256),
-            ExternalReconciliationOutputHashString(output_sha256),
-            artifact,
-            &self.sd,
-            user_id,
-            username,
-        )?;
-
-        self.post(&message).await
+        self.post_built(|sd| {
+            Message::external_reconciliation_message(
+                event,
+                kind,
+                ExternalReconciliationSequenceString(sequence.to_string()),
+                ExternalReconciliationGeneratedAtString(generated_at.to_string()),
+                ExternalReconciliationInputHashString(input_sha256),
+                ExternalReconciliationOutputHashString(output_sha256),
+                artifact,
+                sd,
+                user_id,
+                username,
+            )
+        })
+        .await
     }
 
     #[instrument(skip(self))]
@@ -1013,18 +1429,20 @@ impl ElectoralLog {
         user_id: Option<String>,
         username: Option<String>,
     ) -> Result<()> {
-        let message = Message::results_publication_action_message(
-            EventIdString(event_id),
-            details,
-            &self.sd,
-            user_id,
-            username,
-        )?;
-
-        self.post(&message).await
+        self.post_built(|sd| {
+            Message::results_publication_action_message(
+                EventIdString(event_id),
+                details,
+                sd,
+                user_id,
+                username,
+            )
+        })
+        .await
     }
 
-    /// Posts a new version of the election event's approval matrix.
+    /// Posts a new version of the election event's approval matrix, once per
+    /// version and digest.
     #[instrument(skip(self))]
     pub async fn post_approval_matrix_updated(
         &self,
@@ -1034,19 +1452,25 @@ impl ElectoralLog {
         user_id: Option<String>,
         username: Option<String>,
     ) -> Result<()> {
-        let message = Message::approval_matrix_updated_message(
-            EventIdString(event_id),
-            ApprovalMatrixVersion(version),
-            ApprovalMatrixDigestString(sha256),
-            &self.sd,
-            user_id,
-            username,
-        )?;
-
-        self.post(&message).await
+        let delivery_id = approval_matrix_delivery_id(version, &sha256);
+        self.post_built_with_delivery_id(
+            |sd| {
+                Message::approval_matrix_updated_message(
+                    EventIdString(event_id),
+                    ApprovalMatrixVersion(version),
+                    ApprovalMatrixDigestString(sha256),
+                    sd,
+                    user_id,
+                    username,
+                )
+            },
+            delivery_id,
+        )
+        .await
     }
 
-    /// Posts a change to the election event's monitoring dashboards.
+    /// Posts a change to the election event's monitoring dashboards, once per
+    /// generation and change.
     #[instrument(skip(self))]
     pub async fn post_monitoring_config_changed(
         &self,
@@ -1055,38 +1479,49 @@ impl ElectoralLog {
         user_id: Option<String>,
         username: Option<String>,
     ) -> Result<()> {
-        let message = Message::monitoring_config_changed_message(
-            EventIdString(event_id),
-            details,
-            &self.sd,
-            user_id,
-            username,
-        )?;
-
-        self.post(&message).await
+        let delivery_id = monitoring_config_delivery_id(&details)?;
+        self.post_built_with_delivery_id(
+            |sd| {
+                Message::monitoring_config_changed_message(
+                    EventIdString(event_id),
+                    details,
+                    sd,
+                    user_id,
+                    username,
+                )
+            },
+            delivery_id,
+        )
+        .await
     }
 
-    /// Posts a signed configuration package's import.
+    /// Posts a signed configuration package's import, once per package
+    /// revision and manifest.
     #[instrument(skip(self))]
     pub async fn post_configuration_package(
         &self,
         event_id: String,
-        details: ConfigurationPackageDetails,
+        details: ConfigurationPackageImportDetails,
         user_id: Option<String>,
         username: Option<String>,
     ) -> Result<()> {
-        let message = Message::configuration_package_message(
-            EventIdString(event_id),
-            details,
-            &self.sd,
-            user_id,
-            username,
-        )?;
-
-        self.post(&message).await
+        let delivery_id = configuration_package_delivery_id(&details.package);
+        self.post_built_with_delivery_id(
+            |sd| {
+                Message::configuration_package_with_content_hash_message(
+                    EventIdString(event_id),
+                    details,
+                    sd,
+                    user_id,
+                    username,
+                )
+            },
+            delivery_id,
+        )
+        .await
     }
 
-    /// Posts the hash manifest of a generated report.
+    /// Posts the hash manifest of a generated report, once per manifest.
     #[instrument(skip(self))]
     pub async fn post_report_generated(
         &self,
@@ -1095,15 +1530,20 @@ impl ElectoralLog {
         user_id: Option<String>,
         username: Option<String>,
     ) -> Result<()> {
-        let message = Message::report_generated_message(
-            EventIdString(event_id),
-            details,
-            &self.sd,
-            user_id,
-            username,
-        )?;
-
-        self.post(&message).await
+        let delivery_id = report_generated_delivery_id(&details);
+        self.post_built_with_delivery_id(
+            |sd| {
+                Message::report_generated_message(
+                    EventIdString(event_id),
+                    details,
+                    sd,
+                    user_id,
+                    username,
+                )
+            },
+            delivery_id,
+        )
+        .await
     }
 
     /// Posts a publication. For an event imported from a signed
@@ -1119,15 +1559,18 @@ impl ElectoralLog {
         user_id: Option<String>,
         username: Option<String>,
     ) -> Result<()> {
-        let message = self.election_published_message(
-            event_id,
-            election_ids_vec,
-            ballot_pub_id,
-            configuration,
-            user_id,
-            username,
-        )?;
-        self.post(&message).await
+        // Signed (with this log's signing data) only once admitted.
+        self.post_built(|_| {
+            self.election_published_message(
+                event_id,
+                election_ids_vec,
+                ballot_pub_id,
+                configuration,
+                user_id,
+                username,
+            )
+        })
+        .await
     }
 
     fn election_published_message(
@@ -1162,17 +1605,18 @@ impl ElectoralLog {
     ) -> Result<()> {
         let event = EventIdString(event_id);
         let election = election_id.map(|id| ElectionIdString(Some(id)));
-        let message = Message::election_open_message(
-            event,
-            election,
-            elections_ids,
-            voting_channel,
-            &self.sd,
-            user_id,
-            username,
-        )?;
-
-        self.post(&message).await
+        self.post_built(|sd| {
+            Message::election_open_message(
+                event,
+                election,
+                elections_ids,
+                voting_channel,
+                sd,
+                user_id,
+                username,
+            )
+        })
+        .await
     }
 
     #[instrument(skip(self))]
@@ -1187,16 +1631,10 @@ impl ElectoralLog {
         let event = EventIdString(event_id);
         let election = election_id.map(|id| ElectionIdString(Some(id)));
 
-        let message = Message::election_pause_message(
-            event,
-            election,
-            voting_channel,
-            &self.sd,
-            user_id,
-            username,
-        )?;
-
-        self.post(&message).await
+        self.post_built(|sd| {
+            Message::election_pause_message(event, election, voting_channel, sd, user_id, username)
+        })
+        .await
     }
 
     #[instrument(skip(self))]
@@ -1212,20 +1650,21 @@ impl ElectoralLog {
         let event = EventIdString(event_id);
         let election = election_id.map(|id| ElectionIdString(Some(id)));
 
-        let message = Message::election_close_message(
-            event,
-            election,
-            elections_ids,
-            voting_channel,
-            &self.sd,
-            user_id,
-            username,
-        )?;
-
-        self.post(&message).await
+        self.post_built(|sd| {
+            Message::election_close_message(
+                event,
+                election,
+                elections_ids,
+                voting_channel,
+                sd,
+                user_id,
+                username,
+            )
+        })
+        .await
     }
 
-    #[instrument(skip(self))]
+    #[instrument(skip_all)]
     pub async fn post_keycloak_event(
         &self,
         event_id: String,
@@ -1235,18 +1674,22 @@ impl ElectoralLog {
         username: Option<String>,
     ) -> Result<()> {
         let event = EventIdString(event_id);
-        let error_message = ErrorMessageString(error_message);
+        let error_message = ErrorMessageString(crate::services::privacy_signin::safe_error_text(
+            &error_message,
+        ));
         let event_type = KeycloakEventTypeString(event_type);
-        let message = Message::keycloak_user_event(
-            event,
-            event_type,
-            error_message,
-            user_id,
-            username,
-            &self.sd,
-            None,
-        )?;
-        self.post(&message).await
+        self.post_built(|sd| {
+            Message::keycloak_user_event(
+                event,
+                event_type,
+                error_message,
+                user_id,
+                username,
+                sd,
+                None,
+            )
+        })
+        .await
     }
 
     #[instrument(skip(self))]
@@ -1259,9 +1702,8 @@ impl ElectoralLog {
     ) -> Result<()> {
         let event = EventIdString(event_id);
 
-        let message = Message::keygen_message(event, &self.sd, user_id, username, election_id)?;
-
-        self.post(&message).await
+        self.post_built(|sd| Message::keygen_message(event, sd, user_id, username, election_id))
+            .await
     }
 
     #[instrument(skip(self))]
@@ -1275,10 +1717,10 @@ impl ElectoralLog {
         let event = EventIdString(event_id);
         let election_ids = flatten_election_ids(election_ids_vec);
 
-        let message =
-            Message::key_insertion_start(event, &self.sd, user_id, username, election_ids)?;
-
-        self.post(&message).await
+        self.post_built(|sd| {
+            Message::key_insertion_start(event, sd, user_id, username, election_ids)
+        })
+        .await
     }
 
     #[instrument(skip(self))]
@@ -1294,16 +1736,10 @@ impl ElectoralLog {
         let trustee_name = TrusteeNameString(trustee_name);
         let election_ids = flatten_election_ids(election_ids_vec);
 
-        let message = Message::key_insertion_message(
-            event,
-            trustee_name,
-            &self.sd,
-            user_id,
-            username,
-            election_ids,
-        )?;
-
-        self.post(&message).await
+        self.post_built(|sd| {
+            Message::key_insertion_message(event, trustee_name, sd, user_id, username, election_ids)
+        })
+        .await
     }
 
     #[instrument(skip(self))]
@@ -1318,9 +1754,8 @@ impl ElectoralLog {
         let election_ids = flatten_election_ids(election_ids_vec);
         let election = ElectionIdString(election_ids);
 
-        let message = Message::tally_open_message(event, election, &self.sd, user_id, username)?;
-
-        self.post(&message).await
+        self.post_built(|sd| Message::tally_open_message(event, election, sd, user_id, username))
+            .await
     }
 
     #[instrument(skip(self))]
@@ -1335,9 +1770,8 @@ impl ElectoralLog {
         let election_ids = flatten_election_ids(election_ids_vec);
         let election = ElectionIdString(election_ids);
 
-        let message = Message::tally_close_message(event, election, &self.sd, user_id, username)?;
-
-        self.post(&message).await
+        self.post_built(|sd| Message::tally_close_message(event, election, sd, user_id, username))
+            .await
     }
 
     #[instrument(skip(self))]
@@ -1353,12 +1787,11 @@ impl ElectoralLog {
         let event = EventIdString(event_id);
         let election = ElectionIdString(election_id);
 
-        let message = Message::send_template(
-            event, election, &self.sd, user_id, username, message, area_id,
-        )
-        .map_err(|e| anyhow!("Error sending template: {e:?}"))?;
-
-        self.post(&message).await
+        self.post_built(|sd| {
+            Message::send_template(event, election, sd, user_id, username, message, area_id)
+                .context("Error sending template")
+        })
+        .await
     }
 
     #[instrument(skip(self))]
@@ -1372,11 +1805,11 @@ impl ElectoralLog {
         let election_ids = flatten_election_ids(election_ids_vec);
         let election = ElectionIdString(election_ids);
 
-        let message =
-            Message::tally_resumed_with_resolution(event, election, resolution_ids, &self.sd)
-                .map_err(|e| anyhow!("Error posting tally resumed with resolution: {e:?}"))?;
-
-        self.post(&message).await
+        self.post_built(|sd| {
+            Message::tally_resumed_with_resolution(event, election, resolution_ids, sd)
+                .context("Error posting tally resumed with resolution")
+        })
+        .await
     }
 
     #[instrument(skip(self))]
@@ -1390,11 +1823,11 @@ impl ElectoralLog {
         let election_ids = flatten_election_ids(election_ids_vec);
         let election = ElectionIdString(election_ids);
 
-        let message =
-            Message::tally_paused_pending_resolutions(event, election, resolution_ids, &self.sd)
-                .map_err(|e| anyhow!("Error posting tally paused pending resolution: {e:?}"))?;
-
-        self.post(&message).await
+        self.post_built(|sd| {
+            Message::tally_paused_pending_resolutions(event, election, resolution_ids, sd)
+                .context("Error posting tally paused pending resolution")
+        })
+        .await
     }
 
     #[instrument(skip(self))]
@@ -1412,18 +1845,19 @@ impl ElectoralLog {
         let election = ElectionIdString(election_ids);
         let contest = ContestIdString(contest_id);
 
-        let message = Message::tally_tie_resolved(
-            event,
-            election,
-            contest,
-            resolution_id,
-            &self.sd,
-            user_id,
-            username,
-        )
-        .map_err(|e| anyhow!("Error posting tally tie resolved: {e:?}"))?;
-
-        self.post(&message).await
+        self.post_built(|sd| {
+            Message::tally_tie_resolved(
+                event,
+                election,
+                contest,
+                resolution_id,
+                sd,
+                user_id,
+                username,
+            )
+            .context("Error posting tally tie resolved")
+        })
+        .await
     }
 
     #[instrument(skip(self))]
@@ -1441,18 +1875,19 @@ impl ElectoralLog {
         let election = ElectionIdString(election_ids);
         let contest = ContestIdString(contest_id);
 
-        let message = Message::tally_tie_resolution_updated(
-            event,
-            election,
-            contest,
-            resolution_id,
-            &self.sd,
-            user_id,
-            username,
-        )
-        .map_err(|e| anyhow!("Error posting tally tie resolution updated: {e:?}"))?;
-
-        self.post(&message).await
+        self.post_built(|sd| {
+            Message::tally_tie_resolution_updated(
+                event,
+                election,
+                contest,
+                resolution_id,
+                sd,
+                user_id,
+                username,
+            )
+            .context("Error posting tally tie resolution updated")
+        })
+        .await
     }
 
     #[instrument(skip(self))]
@@ -1465,36 +1900,187 @@ impl ElectoralLog {
         username: Option<String>,
     ) -> Result<()> {
         let event = EventIdString(event_id);
-        let message = Message::certificate_auth_event_message(
-            event,
-            action,
-            subject_dns,
-            &self.sd,
-            user_id,
-            username,
-        )?;
-        self.post(&message).await
+        self.post_built(|sd| {
+            Message::certificate_auth_event_message(
+                event,
+                action,
+                subject_dns,
+                sd,
+                user_id,
+                username,
+            )
+        })
+        .await
+    }
+
+    /// Publish a signed checkpoint of this event's electoral log.
+    ///
+    /// The checkpoint is stored in the Hasura database, outside the electoral-log
+    /// database, on its own connection so a caller's transaction is never aborted by
+    /// it, and a statement recording it is appended to the log once per log size.
+    #[instrument(skip(self), err)]
+    pub async fn publish_checkpoint(
+        &self,
+        tenant_id: &str,
+        election_event_id: &str,
+        reason: ElectoralLogCheckpointReason,
+    ) -> Result<electoral_log::proofs::Checkpoint> {
+        let checkpoint = crate::services::electoral_log_board::get_event_store(election_event_id)
+            .await?
+            .journal()
+            .checkpoint(&self.elog_database)
+            .await?;
+        let published = sign_checkpoint(&self.sd, &checkpoint, reason)?;
+        // Copy first, so that with the `required` policy nothing is published without
+        // its write-once copy.
+        store_checkpoint_copy(
+            &CheckpointCopyConfig::from_env()?,
+            tenant_id,
+            election_event_id,
+            &published,
+        )
+        .await?;
+        let mut hasura_db_client = get_hasura_pool()
+            .await
+            .get()
+            .await
+            .context("Error acquiring hasura connection")?;
+        let hasura_transaction = hasura_db_client.transaction().await?;
+        let stored = crate::postgres::electoral_log_checkpoint::insert_electoral_log_checkpoint(
+            &hasura_transaction,
+            tenant_id,
+            election_event_id,
+            &published,
+        )
+        .await?;
+        ensure!(
+            stored.root == published.root,
+            "A different checkpoint was already published at size {}: the log may have been \
+             rolled back or forked",
+            checkpoint.tree_size
+        );
+        hasura_transaction.commit().await?;
+        // Record the stored publication in the log. The delivery ID is fixed per log size,
+        // so publishing the same size again, or retrying, records it once. Refused for
+        // the log's order (or failed), the record is not lost: the checkpoint is stored,
+        // and `record_missing_checkpoints` records it later (signed only when admitted).
+        let reason = stored
+            .reason
+            .parse()
+            .with_context(|| format!("Unknown checkpoint reason {}", stored.reason))?;
+        self.post_checkpoint_record(
+            election_event_id,
+            &checkpoint.log_uid.hyphenated().to_string(),
+            checkpoint.tree_size,
+            &published.root,
+            reason,
+        )
+        .await
+        .context("The checkpoint was stored but could not be recorded in the log yet")?;
+        Ok(checkpoint)
+    }
+
+    /// Records a stored checkpoint in the log, once per log size (fixed delivery
+    /// ID), signed only once the record is admitted for the log's order.
+    pub async fn post_checkpoint_record(
+        &self,
+        election_event_id: &str,
+        log_uid: &str,
+        tree_size: u64,
+        root: &str,
+        reason: ElectoralLogCheckpointReason,
+    ) -> Result<()> {
+        self.post_built_with_delivery_id(
+            |sd| {
+                Message::electoral_log_checkpoint_message(
+                    EventIdString(election_event_id.to_string()),
+                    ElectoralLogCheckpointV2 {
+                        log_uid: log_uid.to_string(),
+                        tree_size,
+                        root: root.to_string(),
+                        reason,
+                    },
+                    sd,
+                )
+            },
+            format!("{CHECKPOINT_DELIVERY_PREFIX}{log_uid}:{tree_size}"),
+        )
+        .await
+    }
+
+    /// Record that this board continues a log, whose last checkpoint is `previous`,
+    /// as an imported event's board continues the board of the event it was exported
+    /// from. Recorded once per previous log.
+    #[instrument(skip(self), err)]
+    pub async fn post_continuation(
+        &self,
+        election_event_id: &str,
+        previous: &electoral_log::proofs::Checkpoint,
+    ) -> Result<()> {
+        self.post_built_with_delivery_id(
+            |sd| {
+                Message::electoral_log_continuation_message(
+                    EventIdString(election_event_id.to_string()),
+                    ElectoralLogContinuation {
+                        previous_log_name: previous.log_name.clone(),
+                        previous_log_uid: previous.log_uid.hyphenated().to_string(),
+                        tree_size: previous.tree_size,
+                        root: hex::encode(&previous.root),
+                    },
+                    sd,
+                )
+            },
+            format!("{CONTINUATION_DELIVERY_PREFIX}{}", previous.log_uid),
+        )
+        .await
     }
 
     #[instrument(skip(self), err)]
     async fn post(&self, message: &Message) -> Result<()> {
-        let board_message: ElectoralLogMessage = message.try_into()?;
-        let ms = vec![board_message];
+        self.post_with_delivery_id(message, Uuid::new_v4().to_string())
+            .await
+    }
 
-        retry_with_exponential_backoff(
-            // The closure we want to call repeatedly
-            || async {
-                let mut client = get_board_client().await?;
-                client
-                    .insert_electoral_log_messages(self.elog_database.as_str(), &ms)
-                    .await
-            },
-            // Maximum number of retries:
-            5,
-            // Initial backoff:
-            Duration::from_millis(100),
-        )
-        .await
+    /// Posts the message `build` makes, signed only once the post is admitted
+    /// for its log's order (`ScopeAdmission`): a refused post signs nothing.
+    async fn post_built<F>(&self, build: F) -> Result<()>
+    where
+        F: FnOnce(&SigningData) -> Result<Message>,
+    {
+        self.post_built_with_delivery_id(build, Uuid::new_v4().to_string())
+            .await
+    }
+
+    /// [`Self::post_built`] under a delivery ID; a repeated delivery ID appends nothing.
+    async fn post_built_with_delivery_id<F>(&self, build: F, delivery_id: String) -> Result<()>
+    where
+        F: FnOnce(&SigningData) -> Result<Message>,
+    {
+        // Without its scope a post can't be kept in order: refused before signing.
+        let scope = self.scope.as_deref().ok_or_else(|| {
+            anyhow!("An electoral-log post without its log's scope is refused (it could not keep the log's order)")
+        })?;
+        let admission = ScopeAdmission::admit(scope).await?;
+        let message = build(&self.sd)?;
+        let ms = vec![LogEntry {
+            delivery_id,
+            message: (&message).try_into()?,
+        }];
+        let appended = append_admitted(&self.elog_database, &ms).await;
+        admission.end().await;
+        appended
+    }
+
+    /// Append a message under a delivery ID; a repeated delivery ID appends nothing.
+    #[instrument(skip(self, message), err)]
+    async fn post_with_delivery_id(&self, message: &Message, delivery_id: String) -> Result<()> {
+        let board_message: ElectoralLogMessage = message.try_into()?;
+        let ms = vec![LogEntry {
+            delivery_id,
+            message: board_message,
+        }];
+
+        append_gated(self.scope.as_deref(), &self.elog_database, &ms).await
     }
 
     /// Builds a keycloak event message and returns the resulting ElectoralLogMessage.
@@ -1508,7 +2094,9 @@ impl ElectoralLog {
         area_id: Option<String>,
     ) -> Result<ElectoralLogMessage> {
         let event = EventIdString(event_id);
-        let error_message = ErrorMessageString(error_message);
+        let error_message = ErrorMessageString(crate::services::privacy_signin::safe_error_text(
+            &error_message,
+        ));
         let event_type = KeycloakEventTypeString(event_type);
         let message = &Message::keycloak_user_event(
             event,
@@ -1544,55 +2132,36 @@ impl ElectoralLog {
             message_body,
             area_id,
         )
-        .map_err(|e| anyhow!("Error creating send template message: {:?}", e))?;
+        .context("Error creating send template message")?;
         let board_message: ElectoralLogMessage = message.try_into()?;
         Ok(board_message)
     }
 
     #[instrument(skip(self))]
     pub async fn import_from_csv(&self, logs_file: &NamedTempFile) -> Result<()> {
-        let batch_size: usize = PgConfig::from_env()?.default_sql_batch_size.try_into()?;
-        let mut rdr = exported_log_reader(logs_file)?;
-
-        let mut client = get_board_client().await?;
-        client.open_session(self.elog_database.as_str()).await?;
-        let tx = client.new_tx(TxMode::ReadWrite).await?;
-
-        // Allocate a vector with capacity equal to the batch size.
-        let mut messages: Vec<ElectoralLogMessage> = Vec::with_capacity(batch_size);
-
-        for result in rdr.deserialize() {
-            let row: ElectoralLogRow =
-                result.map_err(|err| anyhow::Error::new(err).context("Failed to read CSV row"))?;
-            let message: &Message =
-                &Message::strand_deserialize(&general_purpose::STANDARD_NO_PAD.decode(&row.data)?)
-                    .map_err(|err| anyhow!("Failed to deserialize message: {:?}", err))?;
-            let electoral_log_message: ElectoralLogMessage = message.try_into()?;
-            messages.push(electoral_log_message);
-
-            // Once we reach the batch size, flush the batch.
-            if messages.len() >= batch_size {
-                client
-                    .insert_electoral_log_messages_batch(&tx, &messages)
-                    .await?;
-                messages.clear();
-            }
-        }
-
-        // Flush any remaining messages that didn't complete a full batch.
-        if !messages.is_empty() {
-            client
-                .insert_electoral_log_messages_batch(&tx, &messages)
-                .await?;
-        }
-
-        client.commit(&tx).await?;
-        client.close_session().await?;
+        let mut reader = exported_log_reader(logs_file)?;
+        let mut entries = reader
+            .deserialize::<ElectoralLogRow>()
+            .map(|row| csv_log_entry(row.context("Failed to read electoral-log CSV row")?));
+        // A restore of records already signed (nothing is signed here), still
+        // admitted for the log's order and held until it is done, like any
+        // other append: never while the log has entries waiting or a batch is
+        // processing it. Refused: the import fails visibly and can be run again.
+        let scope = self.scope.as_deref().ok_or_else(|| {
+            anyhow!("An electoral-log import without its log's scope is refused (it could not keep the log's order)")
+        })?;
+        let admission = ScopeAdmission::admit(scope).await?;
+        let imported = get_board_client()
+            .await?
+            .append_iter(&self.elog_database, &mut entries)
+            .await;
+        admission.end().await;
+        imported?;
         Ok(())
     }
 }
 
-// Enumeration for the valid fields in the immudb table
+// Fields accepted by the electoral-log API
 #[derive(Debug, Deserialize, Hash, PartialEq, Eq, EnumString, Display, Clone)]
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
@@ -1619,6 +2188,13 @@ pub enum OrderField {
     StatementTimestampFrom,
     /// Filter only: the last minute of a range of `statement_timestamp`.
     StatementTimestampTo,
+    /// Filter only: messages sent to voters on this channel (any case).
+    Channel,
+    /// Filter only: messages sent to voters with this attempt outcome.
+    Outcome,
+    /// Filter only: entries whose message holds this reference code, such
+    /// as the Scanovate attempt id a voter's error page shows.
+    Reference,
 }
 
 impl OrderField {
@@ -1630,8 +2206,31 @@ impl OrderField {
                 | OrderField::CreatedTo
                 | OrderField::StatementTimestampFrom
                 | OrderField::StatementTimestampTo
+                | OrderField::Channel
+                | OrderField::Outcome
+                | OrderField::Reference
         )
     }
+}
+
+/// The longest reference code the Logs tab searches for.
+pub const MAX_REFERENCE_LENGTH: usize = 64;
+
+/// A reference code to search the messages for, trimmed: letters, digits
+/// and `-`, at most `MAX_REFERENCE_LENGTH` long. `None` when empty.
+pub fn normalize_reference_filter(value: &str) -> Result<Option<String>> {
+    let reference = value.trim();
+    if reference.is_empty() {
+        return Ok(None);
+    }
+    ensure!(
+        reference.len() <= MAX_REFERENCE_LENGTH
+            && reference
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-'),
+        "Incorrect reference code: it must be letters, digits and '-', at most {MAX_REFERENCE_LENGTH}"
+    );
+    Ok(Some(reference.to_string()))
 }
 
 /// The start of the minute of a Unix time in seconds. Every zone's offset is
@@ -1686,11 +2285,38 @@ impl MinuteRange {
     pub fn is_unbounded(&self) -> bool {
         self.start.is_none() && self.end.is_none()
     }
+
+    /// The range as filters of `column`.
+    pub fn filters(&self, column: NumberColumn) -> impl Iterator<Item = Filter> {
+        let start = self
+            .start
+            .map(|start| Filter::Number(column, NumberComparison::GreaterThanOrEqual, start));
+        let end = self
+            .end
+            .map(|end| Filter::Number(column, NumberComparison::LessThan, end));
+        start.into_iter().chain(end)
+    }
+}
+
+/// The log a request reads: one election event's, or the tenant's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogOf<'a> {
+    Event(&'a str),
+    Tenant,
+}
+
+/// An absent or `null` text as the empty one.
+fn text_or_empty<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 #[derive(Deserialize, Debug, Default, Clone)]
 pub struct GetElectoralLogBody {
     pub tenant_id: String,
+    /// Empty, absent or `null` for the tenant's log.
+    #[serde(default, deserialize_with = "text_or_empty")]
     pub election_event_id: String,
     pub limit: Option<i64>,
     pub offset: Option<i64>,
@@ -1700,185 +2326,186 @@ pub struct GetElectoralLogBody {
     pub area_ids: Option<Vec<String>>,
     pub only_with_user: Option<bool>,
     pub statement_kind: Option<StatementType>,
+    /// Elections whose rows may be listed, besides rows of no election. The
+    /// server sets it from the caller's permission labels; `None` lists the
+    /// rows of every election.
+    #[serde(skip)]
+    pub permitted_election_ids: Option<Vec<String>>,
+    /// Only messages sent to voters, of this channel and outcome, such as
+    /// the failed WhatsApp messages the event tab links to. Also given as
+    /// the `channel` and `outcome` keys of `filter`.
+    #[serde(default)]
+    pub communications: Option<CommunicationsFilter>,
 }
 
 impl GetElectoralLogBody {
-    /// `ORDER BY` over the requested columns; the filter-only range keys
-    /// never sort.
-    fn order_by_clause(&self) -> Option<String> {
-        let order_by_clauses: Vec<String> = self
-            .order_by
-            .as_ref()?
-            .iter()
-            .filter(|(field, _)| field.is_column())
-            .map(|(field, direction)| format!("{field} {direction}"))
-            .collect();
-        (!order_by_clauses.is_empty()).then(|| format!("ORDER BY {}", order_by_clauses.join(", ")))
+    /// The log the request reads.
+    pub fn log(&self) -> LogOf<'_> {
+        match self.election_event_id.trim() {
+            "" => LogOf::Tenant,
+            event => LogOf::Event(event),
+        }
     }
 
-    // Returns the SQL clauses related to the request along with the parameters
-    #[instrument(ret)]
-    fn as_sql(&self, to_count: bool) -> Result<(String, Vec<NamedParam>)> {
-        let mut clauses = Vec::new();
-        let mut params = Vec::new();
+    /// The board of the log the request reads.
+    pub fn board(&self) -> Result<String> {
+        let slug = std::env::var("ENV_SLUG").context("missing env var ENV_SLUG")?;
+        Ok(match self.log() {
+            LogOf::Event(event) => get_event_board(&self.tenant_id, event, &slug),
+            LogOf::Tenant => get_tenant_board(&self.tenant_id, &slug),
+        })
+    }
 
-        // Handle filters
-        if let Some(filters_map) = &self.filter {
-            let mut where_clauses = Vec::new();
-
-            for (field, value) in filters_map {
-                info!("field = ?: {field}, value = ?: {value}");
-                let param_name = format!("param_{field}");
-                match field {
-                    OrderField::Id => { // sql INTEGER type
-                        let int_value: i64 = value.parse()?;
-                        where_clauses.push(format!("id = @{}", param_name));
-                        params.push(create_named_param(param_name, Value::N(int_value)));
-                    }
-                    OrderField::SenderPk | OrderField::UserId | OrderField::Username | OrderField::BallotId | OrderField::StatementKind | OrderField::Version => { // sql VARCHAR type
-                        where_clauses.push(format!("{field} LIKE @{}", param_name));
-                        params.push(create_named_param(param_name, Value::S(value.to_string())));
-                    }
-                    OrderField::StatementTimestamp | OrderField::Created => { // sql TIMESTAMP type
-                        // These have their own column (and are inside the message too).
-                        // A single value means its minute.
-                        if let MinuteRange { start: Some(start), end: Some(end) } = MinuteRange::minute_of(value)? {
-                            let param_name_end = format!("{param_name}_end");
-                            where_clauses.push(format!("{field} >= @{} AND {field} < @{}", param_name, param_name_end));
-                            params.push(create_named_param(param_name, Value::Ts(start)));
-                            params.push(create_named_param(param_name_end, Value::Ts(end)));
-                        }
-                    }
-                    OrderField::CreatedFrom | OrderField::StatementTimestampFrom => {
-                        let column = if *field == OrderField::CreatedFrom { OrderField::Created } else { OrderField::StatementTimestamp };
-                        if let Some(start) = MinuteRange::parse(Some(value), None)?.start {
-                            where_clauses.push(format!("{column} >= @{}", param_name));
-                            params.push(create_named_param(param_name, Value::Ts(start)));
-                        }
-                    }
-                    OrderField::CreatedTo | OrderField::StatementTimestampTo => {
-                        let column = if *field == OrderField::CreatedTo { OrderField::Created } else { OrderField::StatementTimestamp };
-                        if let Some(end) = MinuteRange::parse(None, Some(value))?.end {
-                            where_clauses.push(format!("{column} < @{}", param_name));
-                            params.push(create_named_param(param_name, Value::Ts(end)));
-                        }
-                    }
-                    OrderField::EventType | OrderField::LogType | OrderField::Description // these have no column but are inside of Message
-                    | OrderField::Message => {} // Message column is sql BLOB type and it´s encrypted so we can't search it without expensive operations
-                }
-            }
-
-            if !where_clauses.is_empty() {
-                clauses.push(format!("WHERE {}", where_clauses.join(" AND ")));
-            }
+    /// The communications filter, from `communications` or from the
+    /// `channel` and `outcome` keys of `filter`.
+    pub fn communications_filter(&self) -> Option<CommunicationsFilter> {
+        let from_filter = |field: OrderField| {
+            self.filter
+                .as_ref()
+                .and_then(|filter| filter.get(&field))
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty())
         };
-
-        // Build a single extra clause.
-        // This clause returns rows if:
-        // - @election_filter is non-empty and matches election_id, OR
-        // - @area_filter is non-empty and matches area_id, OR
-        // - Both election_id and area_id are either '' or NULL. (General to all elections log)
-        let mut extra_where_clauses = Vec::new();
-        if self.election_id.is_some() || self.area_ids.is_some() {
-            let mut conds = Vec::new();
-
-            if let Some(election) = &self.election_id {
-                if !election.is_empty() {
-                    params.push(create_named_param(
-                        "param_election".to_string(),
-                        Value::S(election.clone()),
-                    ));
-                    conds.push("election_id LIKE @param_election".to_string());
-                }
+        let channel = from_filter(OrderField::Channel);
+        let outcome = from_filter(OrderField::Outcome);
+        match (&self.communications, channel, outcome) {
+            (Some(filter), None, None) => Some(filter.clone()),
+            (given, channel, outcome) if channel.is_some() || outcome.is_some() => {
+                let given = given.clone().unwrap_or_default();
+                Some(CommunicationsFilter {
+                    channel: channel.or(given.channel),
+                    outcome: outcome.or(given.outcome),
+                })
             }
+            _ => None,
+        }
+    }
+}
 
-            if let Some(area_ids) = &self.area_ids {
-                if !area_ids.is_empty() {
-                    let placeholders: Vec<String> = area_ids
-                        .iter()
-                        .enumerate()
-                        .map(|(i, _)| format!("@param_area{}", i))
-                        .collect();
-                    for (i, area) in area_ids.into_iter().enumerate() {
-                        let param_name = format!("param_area{}", i);
-                        params.push(create_named_param(
-                            param_name.clone(),
-                            Value::S(area.clone()),
+/// Selects `SendCommunications` entries by the ledger's current state of
+/// the message they logged (see `list_communications`).
+#[derive(Deserialize, Debug, Default, Clone, PartialEq, Eq)]
+pub struct CommunicationsFilter {
+    /// A channel, in any case (`WHATSAPP` or `whatsapp`), or `none` for
+    /// messages recorded without a channel ("No contact channel").
+    pub channel: Option<String>,
+    /// The message's current outcome: `QUEUED`, `ACCEPTED`, `DELIVERED`,
+    /// `FAILED`, `UNKNOWN` (not yet Unresolved) or `UNRESOLVED`.
+    pub outcome: Option<String>,
+}
+
+impl GetElectoralLogBody {
+    fn as_query(&self) -> Result<LogQuery> {
+        self.as_query_within(&PgConfig::from_env()?)
+    }
+
+    fn as_query_within(&self, limits: &PgConfig) -> Result<LogQuery> {
+        let mut query = LogQuery {
+            limit: self
+                .limit
+                .unwrap_or(limits.default_sql_limit.into())
+                .min(limits.low_sql_limit.into()),
+            offset: self.offset.unwrap_or(0).max(0),
+            only_with_user: self.only_with_user.unwrap_or(false),
+            ..LogQuery::default()
+        };
+        if let Some(filters) = &self.filter {
+            for (field, value) in filters {
+                match field {
+                    OrderField::Id => query.filters.push(Filter::Number(
+                        NumberColumn::Id,
+                        NumberComparison::Equal,
+                        value.parse()?,
+                    )),
+                    OrderField::SenderPk
+                    | OrderField::UserId
+                    | OrderField::Username
+                    | OrderField::BallotId
+                    | OrderField::StatementKind
+                    | OrderField::Version => {
+                        query.filters.push(Filter::Text(
+                            field.to_string().parse()?,
+                            SqlCompOperators::Like,
+                            value.clone(),
                         ));
                     }
-                    conds.push(format!(
-                        "(@param_area0 <> '' AND area_id IN ({}))",
-                        placeholders.join(", ")
-                    ));
+                    // A single value means its minute.
+                    OrderField::Created => query
+                        .filters
+                        .extend(MinuteRange::minute_of(value)?.filters(NumberColumn::Created)),
+                    OrderField::StatementTimestamp => query.filters.extend(
+                        MinuteRange::minute_of(value)?.filters(NumberColumn::StatementTimestamp),
+                    ),
+                    OrderField::CreatedFrom => query.filters.extend(
+                        MinuteRange::parse(Some(value), None)?.filters(NumberColumn::Created),
+                    ),
+                    OrderField::CreatedTo => query.filters.extend(
+                        MinuteRange::parse(None, Some(value))?.filters(NumberColumn::Created),
+                    ),
+                    OrderField::StatementTimestampFrom => query.filters.extend(
+                        MinuteRange::parse(Some(value), None)?
+                            .filters(NumberColumn::StatementTimestamp),
+                    ),
+                    OrderField::StatementTimestampTo => query.filters.extend(
+                        MinuteRange::parse(None, Some(value))?
+                            .filters(NumberColumn::StatementTimestamp),
+                    ),
+                    // Matched on the decoded message (`CommunicationsFilter`).
+                    OrderField::Channel | OrderField::Outcome => {}
+                    // The statement's own types, matched whole in any case.
+                    OrderField::EventType | OrderField::LogType => {
+                        let wanted = value.trim().to_uppercase();
+                        if !wanted.is_empty() {
+                            query.filters.push(Filter::Text(
+                                field.to_string().parse()?,
+                                SqlCompOperators::Equal,
+                                wanted,
+                            ));
+                        }
+                    }
+                    OrderField::Reference => {
+                        if let Some(reference) = normalize_reference_filter(value)? {
+                            query.filters.push(Filter::MessageContains(reference));
+                        }
+                    }
+                    OrderField::Description | OrderField::Message => {}
                 }
             }
-
-            // if neither filter matches, return logs where both fields are empty or NULL.
-            conds.push(
-                "((election_id = '' OR election_id IS NULL) AND (area_id = '' OR area_id IS NULL))"
-                    .to_string(),
-            );
-
-            extra_where_clauses.push(format!("({})", conds.join(" OR ")));
         }
-
-        // Handle only_with_user
-        if self.only_with_user.unwrap_or(false) {
-            extra_where_clauses.push("(user_id IS NOT NULL AND user_id <> '')".to_string());
+        if self.election_id.is_some() || self.area_ids.is_some() {
+            query.visibility = Some(LogVisibility {
+                election_id: self.election_id.clone(),
+                area_ids: self.area_ids.clone().unwrap_or_default(),
+            });
         }
-
-        // Handle
-        if let Some(statement_kind) = &self.statement_kind {
-            params.push(create_named_param(
-                "param_statement_kind".to_string(),
-                Value::S(statement_kind.to_string()),
+        if let Some(election_ids) = &self.permitted_election_ids {
+            query
+                .filters
+                .push(Filter::ElectionScope(election_ids.clone()));
+        }
+        if let Some(kind) = &self.statement_kind {
+            query.filters.push(Filter::Text(
+                ElectoralLogVarCharColumn::StatementKind,
+                SqlCompOperators::Equal,
+                kind.to_string(),
             ));
-            extra_where_clauses.push("(statement_kind = @param_statement_kind)".to_string());
         }
-
-        if !extra_where_clauses.is_empty() {
-            match clauses.len() {
-                0 => {
-                    clauses.push(format!("WHERE {}", extra_where_clauses.join(" AND ")));
-                }
-                _ => {
-                    let where_clause = clauses.pop().ok_or(anyhow!("Empty clause"))?;
-                    clauses.push(format!(
-                        "{} AND {}",
-                        where_clause,
-                        extra_where_clauses.join(" AND ")
-                    ));
-                }
-            }
+        let mut order: Vec<_> = self
+            .order_by
+            .iter()
+            .flatten()
+            .filter(|(field, _)| field.is_column())
+            .map(|(field, direction)| (field.to_string(), direction.to_string()))
+            .collect();
+        if !order.is_empty() {
+            order.sort();
+            query.order = order
+                .into_iter()
+                .map(|(field, direction)| Ok((field.parse()?, direction.parse()?)))
+                .collect::<Result<_>>()?;
         }
-
-        // Handle order_by
-        if !to_count {
-            if let Some(order_by) = self.order_by_clause() {
-                clauses.push(order_by);
-            }
-        }
-
-        // Handle limit
-        if !to_count {
-            let limit_param_name = String::from("limit");
-            let limit_value = self
-                .limit
-                .unwrap_or(PgConfig::from_env()?.default_sql_limit.into());
-            let limit = std::cmp::min(limit_value, PgConfig::from_env()?.low_sql_limit.into());
-            clauses.push(format!("LIMIT @{limit_param_name}"));
-            params.push(create_named_param(limit_param_name, Value::N(limit)));
-        }
-
-        // Handle offset
-        if !to_count && self.offset.is_some() {
-            let offset_param_name = String::from("offset");
-            let offset = std::cmp::max(self.offset.unwrap_or(0), 0);
-            clauses.push(format!("OFFSET @{}", offset_param_name));
-            params.push(create_named_param(offset_param_name, Value::N(offset)));
-        }
-
-        Ok((clauses.join(" "), params))
+        query.validate()?;
+        Ok(query)
     }
 }
 
@@ -1966,7 +2593,7 @@ impl TryFrom<ElectoralLogMessage> for ElectoralLogRow {
 
     fn try_from(elog_msg: ElectoralLogMessage) -> Result<Self, Self::Error> {
         let serialized = general_purpose::STANDARD_NO_PAD.encode(elog_msg.message.clone());
-        let deserialized_message = Message::strand_deserialize(&elog_msg.message)
+        let deserialized_message = Message::record_deserialize(&elog_msg.message)
             .map_err(|e| anyhow!("Error deserializing message: {e:?}"))?;
 
         Ok(ElectoralLogRow {
@@ -1983,79 +2610,13 @@ impl TryFrom<ElectoralLogMessage> for ElectoralLogRow {
     }
 }
 
-impl TryFrom<&Row> for ElectoralLogRow {
-    type Error = anyhow::Error;
-
-    fn try_from(row: &Row) -> Result<Self, Self::Error> {
-        let mut id = 0;
-        let mut created: i64 = 0;
-        let mut sender_pk = String::from("");
-        let mut statement_timestamp: i64 = 0;
-        let mut statement_kind = String::from("");
-        let mut message = vec![];
-        let mut user_id = None;
-        let mut username = None;
-
-        for (column, value) in row.columns.iter().zip(row.values.iter()) {
-            match column.as_str() {
-                c if c.ends_with(".id)") => {
-                    assign_value!(Value::N, value, id)
-                }
-                c if c.ends_with(".created)") => {
-                    assign_value!(Value::Ts, value, created)
-                }
-                c if c.ends_with(".sender_pk)") => {
-                    assign_value!(Value::S, value, sender_pk)
-                }
-                c if c.ends_with(".statement_timestamp)") => {
-                    assign_value!(Value::Ts, value, statement_timestamp)
-                }
-                c if c.ends_with(".statement_kind)") => {
-                    assign_value!(Value::S, value, statement_kind)
-                }
-                c if c.ends_with(".message)") => {
-                    assign_value!(Value::Bs, value, message)
-                }
-                c if c.ends_with(".user_id)") => match value.value.as_ref() {
-                    Some(Value::S(inner)) => user_id = Some(inner.clone()),
-                    Some(Value::Null(_)) => user_id = None,
-                    None => user_id = None,
-                    _ => return Err(anyhow!("invalid column value for 'user_id'")),
-                },
-                c if c.ends_with(".username)") => match value.value.as_ref() {
-                    Some(Value::S(inner)) => username = Some(inner.clone()),
-                    Some(Value::Null(_)) => username = None,
-                    None => username = None,
-                    _ => return Err(anyhow!("invalid column value for 'username'")),
-                },
-                _ => return Err(anyhow!("invalid column found '{}'", column.as_str())),
-            }
-        }
-
-        let deserialized_message =
-            Message::strand_deserialize(&message).with_context(|| "Error deserializing message")?;
-        let serialized = general_purpose::STANDARD_NO_PAD.encode(message);
-        Ok(ElectoralLogRow {
-            id,
-            created,
-            statement_timestamp,
-            statement_kind,
-            message: serde_json::to_string_pretty(&deserialized_message)
-                .with_context(|| "Error serializing message to json")?,
-            data: serialized,
-            user_id,
-            username,
-        })
-    }
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+/// A cast vote as voters see it in the ballot locator. It carries nothing that
+/// identifies the voter: no username, IP address, country or signed message.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
 pub struct CastVoteEntry {
     pub statement_timestamp: i64,
     pub statement_kind: String,
     pub ballot_id: String,
-    pub username: Option<String>,
-    pub message: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -2065,100 +2626,187 @@ pub struct CastVoteMessagesOutput {
 }
 
 impl CastVoteEntry {
-    pub fn from_elog_message(entry: &ElectoralLogMessage) -> Result<Option<Self>, anyhow::Error> {
-        let ballot_id = entry.ballot_id.clone().unwrap_or_default();
-        let username = entry.username.clone();
-        let message: &Message = &Message::strand_deserialize(&entry.message)
-            .map_err(|err| anyhow!("Failed to deserialize message: {:?}", err))?;
-        let message = Some(message.to_string());
-
-        Ok(Some(CastVoteEntry {
+    pub fn from_elog_message(entry: &ElectoralLogMessage) -> Self {
+        CastVoteEntry {
             statement_timestamp: entry.statement_timestamp,
             statement_kind: StatementType::CastVote.to_string(),
-            ballot_id,
-            username,
-            message,
-        }))
+            ballot_id: entry.ballot_id.clone().unwrap_or_default(),
+        }
     }
 }
 
-#[instrument(err)]
-pub async fn list_electoral_log(input: GetElectoralLogBody) -> Result<DataList<ElectoralLogRow>> {
-    let mut client: Client = get_immudb_client().await?;
-    let slug = std::env::var("ENV_SLUG").with_context(|| "missing env var ENV_SLUG")?;
-    let board_name = get_event_board(
-        input.tenant_id.as_str(),
-        input.election_event_id.as_str(),
-        &slug,
-    );
+/// Fields voters can sort the ballot locator by.
+pub const CAST_VOTE_ORDER_FIELDS: [OrderField; 4] = [
+    OrderField::Id,
+    OrderField::StatementTimestamp,
+    OrderField::StatementKind,
+    OrderField::BallotId,
+];
 
-    event!(Level::INFO, "database name = {board_name}");
-    client.open_session(&board_name).await?;
-    let (clauses, params) = input.as_sql(false)?;
-    let (clauses_to_count, count_params) = input.as_sql(true)?;
-    info!("clauses ?:= {clauses}");
-    let sql = format!(
-        r#"
-        SELECT
-            id,
-            created,
-            sender_pk,
-            statement_timestamp,
-            statement_kind,
-            message,
-            user_id,
-            username
-        FROM electoral_log_messages
-        {clauses}
-        "#,
+/// Refuses a ballot-locator sort by a field voters cannot see, such as the
+/// username.
+pub fn check_cast_vote_order_by(
+    order_by: Option<&HashMap<OrderField, OrderDirection>>,
+) -> Result<()> {
+    let mut refused: Vec<String> = order_by
+        .into_iter()
+        .flat_map(HashMap::keys)
+        .filter(|field| !CAST_VOTE_ORDER_FIELDS.contains(field))
+        .map(ToString::to_string)
+        .collect();
+    refused.sort();
+    ensure!(
+        refused.is_empty(),
+        "Cast votes cannot be sorted by {}",
+        refused.join(", ")
     );
-    info!("query: {sql}");
-    let sql_query_response = client.streaming_sql_query(&sql, params).await?;
+    Ok(())
+}
 
-    let limit: usize = input.limit.unwrap_or(IMMUDB_ROWS_LIMIT as i64).try_into()?;
-    info!("list_electoral_log: limit = {}", limit);
-    let mut rows: Vec<ElectoralLogRow> = Vec::with_capacity(limit);
-    let mut resp_stream = sql_query_response.into_inner();
-    while let Some(streaming_batch) = resp_stream.next().await {
-        let items = streaming_batch?
-            .rows
-            .iter()
-            .map(ElectoralLogRow::try_from)
-            .collect::<Result<Vec<ElectoralLogRow>>>()?;
-        rows.extend(items);
+/// At most this many `SendCommunications` entries are read for one page of
+/// a communications filter, so a page view costs a bounded amount whatever
+/// the event's size.
+pub const COMMUNICATIONS_SCAN_LIMIT: usize = 20_000;
+
+impl CommunicationsFilter {
+    /// The ledger channel this filter asks for: a channel in any case, or
+    /// `none` for messages recorded without a channel ("No contact
+    /// channel").
+    pub fn ledger_channel(&self) -> Result<ChannelFilter> {
+        match self.channel.as_deref().map(str::trim) {
+            None | Some("") => Ok(ChannelFilter::Any),
+            Some(channel) if channel.eq_ignore_ascii_case("none") => Ok(ChannelFilter::NoChannel),
+            Some(channel) => Ok(ChannelFilter::Channel(
+                channel
+                    .to_uppercase()
+                    .parse::<MessageChannel>()
+                    .map_err(|_| anyhow!("unknown channel {channel}"))?,
+            )),
+        }
     }
 
-    let sql = format!(
-        r#"
-        SELECT
-            COUNT(*)
-        FROM electoral_log_messages
-        {clauses_to_count}
-        "#,
-    );
-    let sql_query_response = client.sql_query(&sql, count_params).await?;
-    let mut rows_iter = sql_query_response
-        .get_ref()
-        .rows
-        .iter()
-        .map(Aggregate::try_from);
+    /// The ledger row a `SendCommunications` entry logged (`message_id`).
+    pub fn message_id_of(row: &ElectoralLogRow) -> Option<String> {
+        let message = serde_json::from_str::<serde_json::Value>(&row.message).ok()?;
+        let body = message["statement"]["body"]["SendCommunications"].as_str()?;
+        let body = serde_json::from_str::<serde_json::Value>(body).ok()?;
+        body["message_id"].as_str().map(str::to_string)
+    }
+}
 
-    let aggregate = rows_iter
-        // get the first item
-        .next()
-        // unwrap the Result and Option
-        .ok_or(anyhow!("No aggregate found"))??;
-
-    client.close_session().await?;
+/// The entries matching a communications filter, by the ledger's
+/// **current** state: the latest attempt of each message of the event on
+/// the channel and with the outcome asked for (as the event tab counts
+/// them), matched to its entry through `message_id`. The total is the
+/// number of such messages, the event tab's count. Entries are read a page
+/// at a time, at most [`COMMUNICATIONS_SCAN_LIMIT`], and only until the
+/// requested page is filled. Entries without a `message_id` (the first
+/// release's) don't match.
+async fn list_communications(
+    input: GetElectoralLogBody,
+    filter: CommunicationsFilter,
+) -> Result<DataList<ElectoralLogRow>> {
+    let tenant_id = uuid::Uuid::parse_str(&input.tenant_id)?;
+    let event_id = uuid::Uuid::parse_str(&input.election_event_id)?;
+    let channel = filter.ledger_channel()?;
+    let outcome = filter
+        .outcome
+        .as_deref()
+        .map(str::trim)
+        .filter(|outcome| !outcome.is_empty());
+    let wanted: std::collections::HashSet<String> = {
+        let mut client = get_hasura_pool().await.get().await?;
+        let tx = client.transaction().await?;
+        let ids = latest_attempt_ids(
+            &tx,
+            &tenant_id,
+            &event_id,
+            channel,
+            outcome,
+            chrono::Utc::now() - chrono::Duration::hours(UNRESOLVED_AFTER_HOURS),
+        )
+        .await?;
+        tx.commit().await?;
+        ids.into_iter().map(|id| id.to_string()).collect()
+    };
+    let total = i64::try_from(wanted.len())?;
+    let page = i64::from(PgConfig::from_env()?.low_sql_limit);
+    let wanted_offset = usize::try_from(input.offset.unwrap_or(0).max(0))?;
+    let wanted_limit = usize::try_from(
+        input
+            .limit
+            .unwrap_or(PgConfig::from_env()?.default_sql_limit.into())
+            .max(0),
+    )?;
+    let mut matches = vec![];
+    let mut offset = 0;
+    let mut scanned = 0;
+    while !wanted.is_empty()
+        && matches.len() < wanted_offset + wanted_limit
+        && scanned < COMMUNICATIONS_SCAN_LIMIT
+    {
+        let batch = Box::pin(list_electoral_log(GetElectoralLogBody {
+            statement_kind: Some(StatementType::SendCommunications),
+            communications: None,
+            filter: input.filter.clone().map(|mut filter| {
+                filter.remove(&OrderField::Channel);
+                filter.remove(&OrderField::Outcome);
+                filter
+            }),
+            limit: Some(page),
+            offset: Some(offset),
+            ..input.clone()
+        }))
+        .await?;
+        let read = batch.items.len();
+        scanned += read;
+        matches.extend(batch.items.into_iter().filter(|row| {
+            CommunicationsFilter::message_id_of(row).is_some_and(|id| wanted.contains(&id))
+        }));
+        if (read as i64) < page {
+            break;
+        }
+        offset += page;
+    }
+    if scanned >= COMMUNICATIONS_SCAN_LIMIT {
+        warn!(scanned, "communications filter stopped at its scan limit");
+    }
     Ok(DataList {
-        items: rows,
+        items: matches
+            .into_iter()
+            .skip(wanted_offset)
+            .take(wanted_limit)
+            .collect(),
         total: TotalAggregate {
-            aggregate: aggregate,
+            aggregate: Aggregate { count: total },
         },
     })
 }
 
-#[instrument]
+#[instrument(skip_all)]
+pub async fn list_electoral_log(input: GetElectoralLogBody) -> Result<DataList<ElectoralLogRow>> {
+    if let Some(filter) = input.communications_filter() {
+        return list_communications(input, filter).await;
+    }
+    let client = get_board_client().await?;
+    let board = input.board()?;
+    let query = input.as_query()?;
+    let items = client
+        .query(&board, &query)
+        .await?
+        .into_iter()
+        .map(ElectoralLogRow::try_from)
+        .collect::<Result<Vec<_>>>()?;
+    let count = client.count(&board, &query).await?;
+    Ok(DataList {
+        items,
+        total: TotalAggregate {
+            aggregate: Aggregate { count },
+        },
+    })
+}
+
+#[instrument(skip_all)]
 pub fn get_cols_match_count_and_select(
     election_id: &str,
     user_id: &str,
@@ -2181,32 +2829,54 @@ pub fn get_cols_match_count_and_select(
             ElectoralLogVarCharColumn::UserId,
             (SqlCompOperators::Equal, user_id.to_string()),
         );
+        // A hex filter holds no LIKE wildcards: this matches a prefix.
         cols_match_select.insert(
             ElectoralLogVarCharColumn::BallotId,
-            (SqlCompOperators::Like, ballot_id_filter.to_string()),
+            (SqlCompOperators::Like, format!("{ballot_id_filter}%")),
         );
     }
 
     (cols_match_count, cols_match_select)
 }
 
-/// Returns the entries for statement_kind = "CastVote" which ballot_id matches the input
-/// ballot_id_filter is restricted to be an even number of characters, so that can be converted
-/// to a byte array
-#[instrument(err)]
+/// Lowercases a Ballot ID prefix and checks that it is an even number of hex
+/// characters, no longer than a Ballot ID.
+pub fn normalize_ballot_id_filter(ballot_id_filter: &str) -> Result<String> {
+    let ballot_id_filter = ballot_id_filter.trim().to_ascii_lowercase();
+    ensure!(
+        ballot_id_filter.len() % 2 == 0
+            && ballot_id_filter.len() <= BALLOT_ID_LENGTH_CHARS
+            && ballot_id_filter.chars().all(|c| c.is_ascii_hexdigit()),
+        "Incorrect ballot_id, it must be an even number of hexadecimal characters, at most {BALLOT_ID_LENGTH_CHARS}"
+    );
+    Ok(ballot_id_filter)
+}
+
+/// Page size and offset of a voter's request, with the page size capped at
+/// MAX_ROWS_PER_PAGE.
+fn cast_vote_page(limit: Option<i64>, offset: Option<i64>) -> (i64, i64) {
+    let max_rows = MAX_ROWS_PER_PAGE as i64;
+    (
+        limit.unwrap_or(max_rows).clamp(0, max_rows),
+        offset.unwrap_or(0).max(0),
+    )
+}
+
+/// Returns the entries for statement_kind = "CastVote" or, with a ballot_id_filter, the
+/// voter's own entry which ballot_id starts with it. The filter is restricted to an even
+/// number of hex characters, so that can be converted to a byte array
+#[instrument(skip_all)]
 pub async fn list_cast_vote_messages(
     input: GetElectoralLogBody,
     ballot_id_filter: &str,
     user_id: &str,
     username: &str,
 ) -> Result<CastVoteMessagesOutput> {
-    ensure!(
-        ballot_id_filter.chars().count() % 2 == 0 && ballot_id_filter.is_ascii(),
-        "Incorrect ballot_id, the length must be an even number of characters"
-    );
+    let ballot_id_filter = normalize_ballot_id_filter(ballot_id_filter)?;
+    let ballot_id_filter = ballot_id_filter.as_str();
+    check_cast_vote_order_by(input.order_by.as_ref())?;
     // The limits are used to cut the output after filtering the ballot id.
-    // Because ballot_id cannot be filtered at SQL level the sql limit is constant
-    let output_limit: i64 = input.limit.unwrap_or(MAX_ROWS_PER_PAGE as i64);
+    let (output_limit, mut offset) = cast_vote_page(input.limit, input.offset);
     let slug = std::env::var("ENV_SLUG").with_context(|| "missing env var ENV_SLUG")?;
     let board_name = get_event_board(
         input.tenant_id.as_str(),
@@ -2218,10 +2888,9 @@ pub async fn list_cast_vote_messages(
     let election_id = input.election_id.clone().unwrap_or_default();
 
     let limit: i64 = match ballot_id_filter.is_empty() {
-        false => IMMUDB_ROWS_LIMIT as i64, // When there is a filter, need to fetch all entries by batches.
-        true => input.limit.unwrap_or(MAX_ROWS_PER_PAGE as i64),
+        false => ELECTORAL_LOG_ROWS_LIMIT as i64, // When there is a filter, need to fetch all entries by batches.
+        true => output_limit,
     };
-    let mut offset: i64 = input.offset.unwrap_or(0);
     let mut list: Vec<CastVoteEntry> = Vec::with_capacity(MAX_ROWS_PER_PAGE); // Filtered messages.
     let (cols_match_count, cols_match_select) =
         get_cols_match_count_and_select(&election_id, user_id, ballot_id_filter);
@@ -2249,21 +2918,17 @@ pub async fn list_cast_vote_messages(
         let t_entries = electoral_log_messages.len();
         info!("Got {t_entries} entries. Offset: {offset}, limit: {limit}, total: {total}");
         for message in electoral_log_messages.iter() {
-            match CastVoteEntry::from_elog_message(&message)? {
-                Some(entry) if !ballot_id_filter.is_empty() => {
-                    // If there is filter exit at the first match
-                    filter_matched = true;
-                    list.push(entry);
-                }
-                Some(entry) => {
-                    // Add all the entries till the limit, when there is no filter
-                    list.push(entry);
-                }
-                None => {}
-            }
+            list.push(CastVoteEntry::from_elog_message(message));
+            // If there is a filter, exit at the first match
+            filter_matched = !ballot_id_filter.is_empty();
             if (list.len() as i64) >= output_limit || filter_matched {
                 break;
             }
+        }
+        // A short batch is the last one, so a filter without a match costs
+        // one read, not one per batch of the election's cast votes.
+        if (t_entries as i64) < limit {
+            break;
         }
         offset += limit;
     }
@@ -2271,43 +2936,14 @@ pub async fn list_cast_vote_messages(
     Ok(CastVoteMessagesOutput { list, total })
 }
 
-#[instrument(err)]
+#[instrument(skip_all)]
 pub async fn count_electoral_log(input: GetElectoralLogBody) -> Result<i64> {
-    let mut client = get_immudb_client().await?;
-    let slug = std::env::var("ENV_SLUG").with_context(|| "missing env var ENV_SLUG")?;
-    let board_name = get_event_board(
-        input.tenant_id.as_str(),
-        input.election_event_id.as_str(),
-        &slug,
-    );
-
-    info!("board name: {board_name}");
-    client.open_session(&board_name).await?;
-
-    let (clauses_to_count, count_params) = input.as_sql(true)?;
-    let sql = format!(
-        r#"
-        SELECT COUNT(*)
-        FROM electoral_log_messages
-        {clauses_to_count}
-        "#,
-    );
-
-    info!("query: {sql}");
-
-    let sql_query_response = client.sql_query(&sql, count_params).await?;
-
-    let mut rows_iter = sql_query_response
-        .get_ref()
-        .rows
-        .iter()
-        .map(Aggregate::try_from);
-    let aggregate = rows_iter
-        .next()
-        .ok_or_else(|| anyhow!("No aggregate found"))??;
-
-    client.close_session().await?;
-    Ok(aggregate.count as i64)
+    let slug = std::env::var("ENV_SLUG").context("missing env var ENV_SLUG")?;
+    let board = get_event_board(&input.tenant_id, &input.election_event_id, &slug);
+    get_board_client()
+        .await?
+        .count(&board, &input.as_query()?)
+        .await
 }
 
 #[cfg(test)]
@@ -2386,25 +3022,15 @@ mod password_change_tests {
     fn prepared_password_change_log_round_trips_for_durable_task_annotations() {
         let prepared = PreparedVoterPasswordChangeLog {
             board: "event-board".to_string(),
+            delivery_id: "delivery-id".to_string(),
             message: prepared_message(),
+            scope: None,
         };
 
         let serialized = serde_json::to_value(&prepared).unwrap();
         let restored: PreparedVoterPasswordChangeLog = serde_json::from_value(serialized).unwrap();
 
         assert_eq!(restored, prepared);
-    }
-
-    #[test]
-    fn duplicate_detection_ignores_immudb_row_id_but_compares_signed_message() {
-        let prepared = prepared_message();
-        let mut inserted = prepared.clone();
-        inserted.id = 42;
-
-        assert!(same_electoral_log_message(&inserted, &prepared));
-
-        inserted.message.push(5);
-        assert!(!same_electoral_log_message(&inserted, &prepared));
     }
 }
 
@@ -2449,11 +3075,319 @@ mod voter_secret_attribute_audit_tests {
 }
 
 #[cfg(test)]
+mod postgres_wiring_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a disposable ELECTORAL_LOG_PG_* database and ENV_SLUG"]
+    fn prepared_append_list_count_and_delete_use_the_postgres_store() -> Result<()> {
+        crate::services::electoral_log_board::test_runtime()
+            .block_on(prepared_append_list_count_and_delete_use_the_postgres_store_on_runtime())
+    }
+
+    async fn prepared_append_list_count_and_delete_use_the_postgres_store_on_runtime() -> Result<()>
+    {
+        let tenant = Uuid::new_v4().to_string();
+        let event = Uuid::new_v4().to_string();
+        let slug = std::env::var("ENV_SLUG")?;
+        let board = get_event_board(&tenant, &event, &slug);
+        let databases = crate::services::electoral_log_board::get_event_databases().await?;
+        databases.create_event(&tenant, &event).await?;
+        let client = get_board_client().await?;
+        client.create_board(&board).await?;
+        let key = SigningKey::generate()?;
+        let log = ElectoralLog::for_system_with_signing_key(&board, &key);
+        let message = log.build_keycloak_event_message(
+            event.clone(),
+            "LOGIN".into(),
+            "ok".into(),
+            Some("user".into()),
+            Some("username".into()),
+            None,
+        )?;
+        // As prepared now (with its log's scope; one without is refused:
+        // ordering_gate_tests), posted twice: stored once.
+        let prepared = PreparedVoterPasswordChangeLog {
+            board: board.clone(),
+            delivery_id: Uuid::new_v4().to_string(),
+            message: message.clone(),
+            scope: Some(crate::services::electoral_log_deferral::scope_key(
+                &tenant, &event,
+            )),
+        };
+        prepared.post().await?;
+        prepared.post().await?;
+        let input = GetElectoralLogBody {
+            tenant_id: tenant.clone(),
+            election_event_id: event.clone(),
+            ..Default::default()
+        };
+        assert_eq!(count_electoral_log(input.clone()).await?, 1);
+        let page = list_electoral_log(input.clone()).await?;
+        assert_eq!(page.total.aggregate.count, 1);
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(
+            general_purpose::STANDARD_NO_PAD.decode(&page.items[0].data)?,
+            message.message
+        );
+        let mut other = input.clone();
+        other.tenant_id = Uuid::new_v4().to_string();
+        assert_eq!(count_electoral_log(other).await?, 0);
+        let store = databases.store(&event).await?;
+        let checkpoint = store.journal().checkpoint(&board).await?;
+        assert_eq!(checkpoint.tree_size, 1);
+        let report = store.audit(&board, &[checkpoint]).await?;
+        assert!(report.is_clean(), "{:?}", report.findings());
+        client.delete_board(&board).await?;
+        assert_eq!(count_electoral_log(input).await?, 0);
+        databases.drop_event(&tenant, &event).await?;
+        assert!(!databases.has_event(&event).await?);
+        Ok(())
+    }
+
+    fn cast_vote(index: u8, user_id: &str) -> LogEntry {
+        LogEntry {
+            delivery_id: format!("cast-vote-{index}"),
+            message: ElectoralLogMessage {
+                id: 0,
+                created: 1_785_700_000 + i64::from(index),
+                sender_pk: "sender-public-key".to_string(),
+                statement_timestamp: 1_785_700_000 + i64::from(index),
+                statement_kind: StatementType::CastVote.to_string(),
+                message: vec![index],
+                version: "1".to_string(),
+                user_id: Some(user_id.to_string()),
+                username: Some(format!("{user_id}-name")),
+                election_id: Some("election-id".to_string()),
+                area_id: Some("area-id".to_string()),
+                ballot_id: Some(format!("{index:02x}").repeat(BALLOT_ID_LENGTH_BYTES)),
+            },
+        }
+    }
+
+    async fn cast_votes(
+        tenant: &str,
+        event: &str,
+        (limit, offset): (Option<i64>, Option<i64>),
+        ballot_id_filter: &str,
+        user_id: &str,
+    ) -> Result<CastVoteMessagesOutput> {
+        let input = GetElectoralLogBody {
+            tenant_id: tenant.to_string(),
+            election_event_id: event.to_string(),
+            election_id: Some("election-id".to_string()),
+            limit,
+            offset,
+            ..Default::default()
+        };
+        list_cast_vote_messages(input, ballot_id_filter, user_id, "voter-name").await
+    }
+
+    #[test]
+    #[ignore = "requires a disposable ELECTORAL_LOG_PG_* database and ENV_SLUG"]
+    fn cast_vote_log_pages_are_capped_and_a_filter_finds_the_voters_own_prefix() {
+        crate::services::electoral_log_board::test_runtime().block_on(
+            cast_vote_log_pages_are_capped_and_a_filter_finds_the_voters_own_prefix_on_runtime(),
+        );
+    }
+
+    async fn cast_vote_log_pages_are_capped_and_a_filter_finds_the_voters_own_prefix_on_runtime() {
+        let tenant = Uuid::new_v4().to_string();
+        let event = Uuid::new_v4().to_string();
+        let slug = std::env::var("ENV_SLUG").expect("ENV_SLUG");
+        let board = get_event_board(&tenant, &event, &slug);
+        let databases = crate::services::electoral_log_board::get_event_databases()
+            .await
+            .expect("electoral-log databases");
+        databases
+            .create_event(&tenant, &event)
+            .await
+            .expect("event database");
+        let client = get_board_client().await.expect("board client");
+        client.create_board(&board).await.expect("board");
+        // 60 cast votes of another voter, then the voter's own ballot abab...ab.
+        let mut entries: Vec<LogEntry> = (0..60u8)
+            .map(|index| cast_vote(index, "voter-two-id"))
+            .collect();
+        entries.push(cast_vote(0xab, "voter-one-id"));
+        let stored = client.append(&board, &entries).await.expect("cast votes");
+        assert_eq!(stored.len(), 61);
+
+        let page = cast_votes(
+            &tenant,
+            &event,
+            (Some(1_000_000), Some(-5)),
+            "",
+            "voter-one-id",
+        )
+        .await
+        .expect("a capped page");
+        assert_eq!(page.list.len(), MAX_ROWS_PER_PAGE);
+        assert_eq!(page.total, 61);
+        let last = cast_votes(&tenant, &event, (None, Some(60)), "", "voter-one-id")
+            .await
+            .expect("the last page");
+        assert_eq!(last.list.len(), 1);
+
+        let own_ballot_id = "ab".repeat(BALLOT_ID_LENGTH_BYTES);
+        for filter in ["ABAB", own_ballot_id.as_str()] {
+            let found = cast_votes(&tenant, &event, (None, None), filter, "voter-one-id")
+                .await
+                .expect("the voter's ballot");
+            assert_eq!(
+                found
+                    .list
+                    .iter()
+                    .map(|entry| entry.ballot_id.as_str())
+                    .collect::<Vec<_>>(),
+                vec![own_ballot_id.as_str()],
+                "filter {filter:?}"
+            );
+        }
+        // Another voter's ballot, a ballot ID that is not the prefix of any
+        // ballot, and LIKE wildcards find nothing.
+        for (filter, user_id) in [
+            ("abab", "voter-two-id"),
+            ("baba", "voter-one-id"),
+            ("cdcd", "voter-one-id"),
+        ] {
+            let found = cast_votes(&tenant, &event, (None, None), filter, user_id)
+                .await
+                .expect("no ballot");
+            assert!(found.list.is_empty(), "filter {filter:?} of {user_id}");
+        }
+        assert!(
+            cast_votes(&tenant, &event, (None, None), "%%", "voter-one-id")
+                .await
+                .is_err()
+        );
+
+        client.delete_board(&board).await.expect("delete board");
+        databases
+            .drop_event(&tenant, &event)
+            .await
+            .expect("drop event database");
+    }
+}
+
+#[cfg(test)]
+mod cast_vote_entry_tests {
+    use super::*;
+
+    fn cast_vote_record() -> ElectoralLogMessage {
+        ElectoralLogMessage {
+            id: 7,
+            created: 1_785_700_000,
+            sender_pk: "sender-public-key".to_string(),
+            statement_timestamp: 1_785_700_001,
+            statement_kind: StatementType::CastVote.to_string(),
+            message: vec![1, 2, 3, 4],
+            version: "1".to_string(),
+            user_id: Some("voter-id".to_string()),
+            username: Some("voter-user".to_string()),
+            election_id: Some("election-id".to_string()),
+            area_id: Some("area-id".to_string()),
+            ballot_id: Some("abcd".to_string()),
+        }
+    }
+
+    #[test]
+    fn voters_receive_only_the_ballot_id_timestamp_and_kind() {
+        let entry = CastVoteEntry::from_elog_message(&cast_vote_record());
+
+        assert_eq!(
+            serde_json::to_value(&entry).unwrap(),
+            serde_json::json!({
+                "statement_timestamp": 1_785_700_001,
+                "statement_kind": "CastVote",
+                "ballot_id": "abcd",
+            })
+        );
+    }
+
+    #[test]
+    fn voters_can_sort_only_by_fields_they_see() {
+        assert!(check_cast_vote_order_by(None).is_ok());
+        for field in CAST_VOTE_ORDER_FIELDS {
+            let order_by = HashMap::from([(field, OrderDirection::Desc)]);
+            assert!(check_cast_vote_order_by(Some(&order_by)).is_ok());
+        }
+
+        for field in [
+            OrderField::Username,
+            OrderField::UserId,
+            OrderField::Message,
+        ] {
+            let order_by = HashMap::from([
+                (OrderField::Id, OrderDirection::Desc),
+                (field.clone(), OrderDirection::Asc),
+            ]);
+            let error = check_cast_vote_order_by(Some(&order_by))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(&field.to_string()), "{error}");
+        }
+    }
+
+    #[test]
+    fn ballot_id_filter_accepts_an_even_length_hex_prefix() {
+        assert_eq!(normalize_ballot_id_filter("").expect("no filter"), "");
+        assert_eq!(
+            normalize_ballot_id_filter(" AB12 ").expect("a prefix"),
+            "ab12"
+        );
+        let full_ballot_id = "0a".repeat(BALLOT_ID_LENGTH_BYTES);
+        assert_eq!(
+            normalize_ballot_id_filter(&full_ballot_id).expect("a whole Ballot ID"),
+            full_ballot_id
+        );
+    }
+
+    #[test]
+    fn ballot_id_filter_rejects_wildcards_odd_or_overlong_input() {
+        let overlong = "0a".repeat(BALLOT_ID_LENGTH_BYTES + 1);
+        for filter in ["%%", "__", "a%", "zz", "abc", "ab 1", overlong.as_str()] {
+            assert!(
+                normalize_ballot_id_filter(filter).is_err(),
+                "accepted {filter:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn filtered_select_matches_the_voters_ballot_id_from_its_start() {
+        let (count, select) = get_cols_match_count_and_select("election-id", "voter-id", "ab12");
+        assert!(!count.contains_key(&ElectoralLogVarCharColumn::BallotId));
+        assert!(!count.contains_key(&ElectoralLogVarCharColumn::UserId));
+        assert_eq!(
+            select
+                .get(&ElectoralLogVarCharColumn::UserId)
+                .map(|(_, value)| value.as_str()),
+            Some("voter-id")
+        );
+        let (operator, pattern) = select
+            .get(&ElectoralLogVarCharColumn::BallotId)
+            .expect("a Ballot ID clause");
+        assert!(matches!(operator, SqlCompOperators::Like));
+        assert_eq!(pattern, "ab12%");
+    }
+
+    #[test]
+    fn cast_vote_page_is_capped_at_the_page_size() {
+        let max = MAX_ROWS_PER_PAGE as i64;
+        assert_eq!(cast_vote_page(None, None), (max, 0));
+        assert_eq!(cast_vote_page(Some(10), Some(20)), (10, 20));
+        assert_eq!(cast_vote_page(Some(1_000_000), Some(-5)), (max, 0));
+        assert_eq!(cast_vote_page(Some(-1), None), (0, 0));
+    }
+}
+
+#[cfg(test)]
 mod election_published_tests {
     use super::*;
 
     fn log() -> ElectoralLog {
-        let key = StrandSignatureSk::generate().unwrap();
+        let key = SigningKey::generate().unwrap();
         ElectoralLog::for_system_with_signing_key("board", &key)
     }
 
@@ -2501,7 +3435,7 @@ mod election_published_tests {
 
         let stored = ElectoralLogMessage::try_from(&message).unwrap();
         assert_eq!(stored.statement_kind, "ElectionPublish");
-        let read = Message::strand_deserialize(&stored.message).unwrap();
+        let read = Message::record_deserialize(&stored.message).unwrap();
         assert!(matches!(
             read.statement.body,
             StatementBody::ElectionPublishWithConfiguration(_, _, logged) if logged == configuration
@@ -2525,6 +3459,7 @@ mod election_published_tests {
 #[cfg(test)]
 mod range_filter_tests {
     use super::*;
+    use electoral_log::domain::{OrderColumn, SortDirection};
 
     fn ts(rfc3339: &str) -> i64 {
         ISO8601::to_date_utc(rfc3339).unwrap().timestamp()
@@ -2544,15 +3479,29 @@ mod range_filter_tests {
         }
     }
 
-    fn param(params: &[NamedParam], name: &str) -> i64 {
-        let found = params
-            .iter()
-            .find(|param| param.name == name)
-            .unwrap_or_else(|| panic!("no parameter {name}"));
-        match found.value.as_ref().and_then(|value| value.value.as_ref()) {
-            Some(Value::Ts(ts)) => *ts,
-            other => panic!("{name} isn't a timestamp: {other:?}"),
-        }
+    /// The time filters of the body's query, as (column, comparison, value).
+    fn time_filters(body: &GetElectoralLogBody) -> Vec<(String, String, i64)> {
+        let mut filters: Vec<_> = body
+            .as_query_within(&PgConfig::default())
+            .unwrap()
+            .filters
+            .into_iter()
+            .filter_map(|filter| match filter {
+                Filter::Number(column, comparison, value) => {
+                    Some((column.to_string(), comparison.to_string(), value))
+                }
+                Filter::Text(..)
+                | Filter::TextIn(..)
+                | Filter::ElectionScope(..)
+                | Filter::MessageContains(..) => None,
+            })
+            .collect();
+        filters.sort();
+        filters
+    }
+
+    fn filter(column: &str, comparison: &str, value: i64) -> (String, String, i64) {
+        (column.to_string(), comparison.to_string(), value)
     }
 
     /// Two configurations: the wall times are entered in the chosen zone
@@ -2590,32 +3539,34 @@ mod range_filter_tests {
         assert!(range.contains(i64::MAX));
         assert!(!range.contains(ts("2028-04-08T10:14:59Z")));
         assert!(MinuteRange::parse(None, Some(" ")).unwrap().is_unbounded());
+        assert_eq!(
+            MinuteRange::parse(None, Some(" "))
+                .unwrap()
+                .filters(NumberColumn::Created)
+                .count(),
+            0
+        );
     }
 
     #[test]
     fn the_list_filters_created_from_and_to_inclusive_to_the_minute() {
-        let (sql, params) = body(&[
+        let filters = time_filters(&body(&[
             (OrderField::CreatedFrom, "2028-04-08T00:00:00+08:00"),
             (OrderField::CreatedTo, "2028-04-09T23:59:00+08:00"),
-        ])
-        .as_sql(true)
-        .unwrap();
+        ]));
 
-        assert!(sql.contains("created >= @param_created_from"), "{sql}");
-        assert!(sql.contains("created < @param_created_to"), "{sql}");
         assert_eq!(
-            param(&params, "param_created_from"),
-            ts("2028-04-07T16:00:00Z")
-        );
-        assert_eq!(
-            param(&params, "param_created_to"),
-            ts("2028-04-09T16:00:00Z")
+            filters,
+            vec![
+                filter("created", "<", ts("2028-04-09T16:00:00Z")),
+                filter("created", ">=", ts("2028-04-07T16:00:00Z")),
+            ]
         );
     }
 
     #[test]
     fn the_list_filters_the_statement_timestamp_range() {
-        let (sql, params) = body(&[
+        let filters = time_filters(&body(&[
             (
                 OrderField::StatementTimestampFrom,
                 "2028-04-08T09:30:00-04:00",
@@ -2624,39 +3575,34 @@ mod range_filter_tests {
                 OrderField::StatementTimestampTo,
                 "2028-04-08T09:30:00-04:00",
             ),
-        ])
-        .as_sql(true)
-        .unwrap();
+        ]));
 
-        assert!(
-            sql.contains("statement_timestamp >= @param_statement_timestamp_from"),
-            "{sql}"
-        );
-        assert!(
-            sql.contains("statement_timestamp < @param_statement_timestamp_to"),
-            "{sql}"
-        );
+        let start = ts("2028-04-08T13:30:00Z");
         assert_eq!(
-            param(&params, "param_statement_timestamp_to")
-                - param(&params, "param_statement_timestamp_from"),
-            60
+            filters,
+            vec![
+                filter("statement_timestamp", "<", start + 60),
+                filter("statement_timestamp", ">=", start),
+            ]
         );
     }
 
     #[test]
     fn a_single_value_still_means_its_minute() {
-        let (sql, params) = body(&[(OrderField::Created, "2028-04-08T10:15:42Z")])
-            .as_sql(true)
-            .unwrap();
-        assert!(
-            sql.contains("created >= @param_created AND created < @param_created_end"),
-            "{sql}"
-        );
-        assert_eq!(param(&params, "param_created"), ts("2028-04-08T10:15:00Z"));
+        let filters = time_filters(&body(&[(OrderField::Created, "2028-04-08T10:15:42Z")]));
         assert_eq!(
-            param(&params, "param_created_end"),
-            ts("2028-04-08T10:16:00Z")
+            filters,
+            vec![
+                filter("created", "<", ts("2028-04-08T10:16:00Z")),
+                filter("created", ">=", ts("2028-04-08T10:15:00Z")),
+            ]
         );
+    }
+
+    #[test]
+    fn an_unreadable_bound_is_refused() {
+        let body = body(&[(OrderField::CreatedFrom, "yesterday")]);
+        assert!(body.as_query_within(&PgConfig::default()).is_err());
     }
 
     #[test]
@@ -2665,11 +3611,572 @@ mod range_filter_tests {
             "tenant_id": "tenant",
             "election_event_id": "event",
             "filter": {"created_from": "2028-04-08T00:00:00+08:00"},
-            "order_by": {"created_from": "desc"},
+            "order_by": {"created_from": "desc", "statement_timestamp_to": "asc"},
         }))
         .unwrap();
-        let (sql, _) = body.as_sql(true).unwrap();
-        assert!(sql.contains("created >= @param_created_from"), "{sql}");
-        assert_eq!(body.order_by_clause(), None);
+        assert_eq!(
+            time_filters(&body),
+            vec![filter("created", ">=", ts("2028-04-07T16:00:00Z"))]
+        );
+        let query = body.as_query_within(&PgConfig::default()).unwrap();
+        assert_eq!(
+            format!("{:?}", query.order),
+            format!("{:?}", LogQuery::default().order)
+        );
+    }
+
+    #[test]
+    fn a_range_key_in_the_sort_is_left_out() {
+        let body: GetElectoralLogBody = serde_json::from_value(serde_json::json!({
+            "tenant_id": "tenant",
+            "election_event_id": "event",
+            "order_by": {"created_to": "desc", "created": "asc"},
+        }))
+        .unwrap();
+        let query = body.as_query_within(&PgConfig::default()).unwrap();
+        assert_eq!(
+            format!("{:?}", query.order),
+            format!("{:?}", vec![(OrderColumn::Created, SortDirection::Asc)])
+        );
+    }
+}
+
+#[cfg(test)]
+mod csv_import_tests {
+    use super::*;
+    use voting_crypto::RecordSerialize;
+
+    fn row(message: &Message, statement_kind: &str) -> ElectoralLogRow {
+        ElectoralLogRow {
+            id: 12,
+            created: 1_841_000_123,
+            statement_timestamp: message.statement.head.timestamp as i64,
+            statement_kind: statement_kind.to_string(),
+            message: String::new(),
+            data: general_purpose::STANDARD_NO_PAD.encode(message.record_serialize().unwrap()),
+            user_id: None,
+            username: None,
+        }
+    }
+
+    fn checkpoint_message() -> Message {
+        let key = SigningKey::generate().unwrap();
+        let log = ElectoralLog::for_system_with_signing_key("board", &key);
+        Message::electoral_log_checkpoint_message(
+            EventIdString("event".to_string()),
+            ElectoralLogCheckpointV2 {
+                log_uid: Uuid::new_v4().hyphenated().to_string(),
+                tree_size: 4,
+                root: "ab".repeat(32),
+                reason: ElectoralLogCheckpointReason::Periodic,
+            },
+            &log.sd,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_row_keeps_its_signed_bytes_and_creation_time() {
+        let message = checkpoint_message();
+        let entry = csv_log_entry(row(&message, "ElectoralLogCheckpoint")).unwrap();
+        assert_eq!(entry.message.statement_kind, "ElectoralLogCheckpoint");
+        assert_eq!(entry.message.created, 1_841_000_123);
+        assert_eq!(entry.message.message, message.record_serialize().unwrap());
+        assert!(!entry.delivery_id.is_empty());
+    }
+
+    /// An export written when the monitoring, signing and later statements
+    /// came straight after `ExternalReconciliation`: its rows name the
+    /// statement they held, which their messages no longer read as.
+    #[test]
+    fn a_row_numbered_by_another_release_is_refused() {
+        let message = checkpoint_message();
+        let error = csv_log_entry(row(&message, "SigningRequestCreated"))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("SigningRequestCreated"), "{error}");
+        assert!(error.contains("ElectoralLogCheckpoint"), "{error}");
+    }
+
+    #[test]
+    fn a_row_whose_message_does_not_read_is_refused() {
+        let mut row = row(&checkpoint_message(), "ElectoralLogCheckpoint");
+        row.data = general_purpose::STANDARD_NO_PAD.encode([30u8, 1, 2, 3]);
+        assert!(csv_log_entry(row).is_err());
+    }
+}
+
+#[cfg(test)]
+mod delivery_id_tests {
+    use super::*;
+
+    fn monitoring_change(
+        generation: u64,
+        mode: MonitoringDashboardMode,
+    ) -> MonitoringConfigChangeDetails {
+        MonitoringConfigChangeDetails {
+            origin: MonitoringConfigOrigin::Editor,
+            preset: None,
+            mode,
+            generation,
+            revisions: vec![],
+        }
+    }
+
+    #[test]
+    fn each_writer_names_what_it_records() {
+        assert_eq!(
+            approval_matrix_delivery_id(3, &"ab".repeat(32)),
+            format!("approval-matrix:3:{}", "ab".repeat(32))
+        );
+        let package = ConfigurationPackageDetails {
+            action: ConfigurationPackageAction::Imported,
+            external_id: "ov-2028".to_string(),
+            revision: 4,
+            manifest_sha256: "cd".repeat(32),
+            design_digests: vec![],
+        };
+        assert_eq!(
+            configuration_package_delivery_id(&package),
+            format!("configuration-package:ov-2028:4:{}", "cd".repeat(32))
+        );
+        let report = ReportGeneratedDetails {
+            report_type: "ACTIVITY_LOGS".to_string(),
+            document_id: None,
+            report_manifest_sha256: "ef".repeat(32),
+            external_id: "ov-2028".to_string(),
+            revision: 4,
+            manifest_sha256: "cd".repeat(32),
+        };
+        assert_eq!(
+            report_generated_delivery_id(&report),
+            format!("report-generated:{}", "ef".repeat(32))
+        );
+    }
+
+    #[test]
+    fn a_monitoring_change_is_named_by_its_generation_and_content() {
+        let saved = monitoring_delivery(7, MonitoringDashboardMode::Configured);
+        assert!(saved.starts_with("monitoring-config:7:"), "{saved}");
+        assert_eq!(
+            saved,
+            monitoring_delivery(7, MonitoringDashboardMode::Configured)
+        );
+        assert_ne!(
+            saved,
+            monitoring_delivery(7, MonitoringDashboardMode::Legacy)
+        );
+        assert_ne!(
+            saved,
+            monitoring_delivery(8, MonitoringDashboardMode::Configured)
+        );
+    }
+
+    fn monitoring_delivery(generation: u64, mode: MonitoringDashboardMode) -> String {
+        monitoring_config_delivery_id(&monitoring_change(generation, mode)).unwrap()
+    }
+}
+
+#[cfg(test)]
+mod communications_filter_tests {
+    use super::CommunicationsFilter;
+
+    #[test]
+    fn communications_select_a_ledger_channel_or_no_channel() {
+        use crate::postgres::messaging::ChannelFilter;
+        use sequent_core::types::messaging::MessageChannel;
+        let filter = |channel: Option<&str>| CommunicationsFilter {
+            channel: channel.map(str::to_string),
+            outcome: Some("FAILED".to_string()),
+        };
+        assert_eq!(
+            filter(Some("whatsapp")).ledger_channel().unwrap(),
+            ChannelFilter::Channel(MessageChannel::WHATSAPP)
+        );
+        assert_eq!(
+            filter(Some("NONE")).ledger_channel().unwrap(),
+            ChannelFilter::NoChannel
+        );
+        assert_eq!(filter(None).ledger_channel().unwrap(), ChannelFilter::Any);
+        assert!(filter(Some("fax")).ledger_channel().is_err());
+    }
+
+    #[test]
+    fn an_entry_is_matched_to_its_ledger_row() {
+        let body = r#"{"channel":"whatsapp","message_id":"m-1","outcome":"ACCEPTED"}"#;
+        let row = super::ElectoralLogRow {
+            id: 1,
+            created: 0,
+            statement_timestamp: 0,
+            statement_kind: "SendCommunications".to_string(),
+            message: serde_json::json!({"statement": {"body": {"SendCommunications": body}}})
+                .to_string(),
+            data: String::new(),
+            user_id: None,
+            username: None,
+        };
+        assert_eq!(
+            CommunicationsFilter::message_id_of(&row).as_deref(),
+            Some("m-1")
+        );
+        let first_release = super::ElectoralLogRow {
+            message: serde_json::json!({"statement": {"body": {"SendCommunications":
+                r#"{"channel":"sms","state":"ACCEPTED"}"#}}})
+            .to_string(),
+            ..row
+        };
+        assert_eq!(CommunicationsFilter::message_id_of(&first_release), None);
+    }
+}
+
+#[cfg(test)]
+mod permitted_election_tests {
+    use super::*;
+
+    fn body(permitted_election_ids: Option<Vec<String>>) -> GetElectoralLogBody {
+        GetElectoralLogBody {
+            tenant_id: "tenant".to_string(),
+            election_event_id: "event".to_string(),
+            permitted_election_ids,
+            ..Default::default()
+        }
+    }
+
+    /// The election scopes of the body's query.
+    fn election_scopes(body: &GetElectoralLogBody) -> Vec<Vec<String>> {
+        body.as_query_within(&PgConfig::default())
+            .unwrap()
+            .filters
+            .into_iter()
+            .filter_map(|filter| match filter {
+                Filter::ElectionScope(elections) => Some(elections),
+                Filter::Text(..)
+                | Filter::TextIn(..)
+                | Filter::Number(..)
+                | Filter::MessageContains(..) => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn log_query_keeps_rows_of_no_election_and_of_permitted_elections() {
+        let elections = vec!["north-1".to_string(), "north-2".to_string()];
+        assert_eq!(election_scopes(&body(Some(elections.clone()))), [elections]);
+    }
+
+    #[test]
+    fn log_query_keeps_rows_of_no_election_when_no_election_is_permitted() {
+        assert_eq!(election_scopes(&body(Some(vec![]))), [Vec::<String>::new()]);
+    }
+
+    #[test]
+    fn log_query_scope_is_combined_with_the_request_filters() {
+        let mut input = body(Some(vec!["north-1".to_string()]));
+        input.election_id = Some("north-1".to_string());
+        let query = input.as_query_within(&PgConfig::default()).unwrap();
+        assert_eq!(election_scopes(&input), [vec!["north-1".to_string()]]);
+        assert_eq!(
+            query
+                .visibility
+                .and_then(|visibility| visibility.election_id),
+            Some("north-1".to_string())
+        );
+    }
+
+    #[test]
+    fn log_query_is_unchanged_when_every_election_is_permitted() {
+        let query = body(None).as_query_within(&PgConfig::default()).unwrap();
+        assert!(query.filters.is_empty());
+        assert!(query.visibility.is_none());
+    }
+
+    #[test]
+    fn request_body_cannot_set_the_permitted_elections() {
+        let input: GetElectoralLogBody = serde_json::from_value(serde_json::json!({
+            "tenant_id": "tenant",
+            "election_event_id": "event",
+            "permitted_election_ids": ["south-1"]
+        }))
+        .unwrap();
+        assert_eq!(input.permitted_election_ids, None);
+    }
+}
+
+#[cfg(test)]
+mod readiness_verified_tests {
+    use super::*;
+    use crate::domain::readiness::{evaluate, ReadinessReport};
+    use crate::services::audit_log::AuditActor;
+    use electoral_log::messages::statement::StatementEventType;
+    use voting_crypto::signing::VerificationKey;
+
+    fn passed() -> ReadinessReport {
+        let mut report = evaluate(
+            serde_json::from_value(crate::domain::readiness::tests::evidence()).unwrap(),
+            "2026-10-14T10:00:00Z".into(),
+        );
+        report.log_entry_id = Some(Uuid::new_v4().to_string());
+        report
+    }
+
+    fn operator() -> AuditActor {
+        AuditActor {
+            user_id: Some("admin-id".into()),
+            username: Some("admin".into()),
+            role: Some("admin-user".into()),
+        }
+    }
+
+    fn audit(message: &Message) -> AuditLogEntry {
+        match &message.statement.body {
+            StatementBody::Audit(entry) => entry.clone(),
+            other => panic!("Expected an audit entry, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_check_a_person_runs_is_their_signed_user_entry() {
+        let key = SigningKey::generate().unwrap();
+        let log = ElectoralLog::for_system_with_signing_key("board", &key);
+        let report = passed();
+        let message = log
+            .readiness_verified_message("official", &report, &operator())
+            .unwrap();
+        message
+            .verify(&VerificationKey::from_sk(&key).unwrap())
+            .unwrap();
+        assert_eq!(message.statement.head.event_type, StatementEventType::USER);
+        assert_eq!(message.user_id.as_deref(), Some("admin-id"));
+        assert_eq!(message.username.as_deref(), Some("admin"));
+        let entry = audit(&message);
+        assert_eq!(entry.kind, AuditStatementKind::ReadinessVerified);
+        assert_eq!(entry.event_type, StatementEventType::USER);
+        assert_eq!(&entry.entry_id, report.log_entry_id.as_ref().unwrap());
+        let details: serde_json::Value = serde_json::from_str(&entry.details_json).unwrap();
+        assert_eq!(details["report"], serde_json::to_value(&report).unwrap());
+        assert_eq!(details["actor"], serde_json::to_value(operator()).unwrap());
+    }
+
+    #[test]
+    fn a_check_without_a_person_stays_a_system_entry() {
+        let key = SigningKey::generate().unwrap();
+        let log = ElectoralLog::for_system_with_signing_key("board", &key);
+        let message = log
+            .readiness_verified_message("official", &passed(), &AuditActor::default())
+            .unwrap();
+        assert_eq!(
+            message.statement.head.event_type,
+            StatementEventType::SYSTEM
+        );
+        assert_eq!(audit(&message).event_type, StatementEventType::SYSTEM);
+        assert!(message.user_id.is_none());
+    }
+
+    #[test]
+    fn failed_or_unidentified_reports_are_never_signed() {
+        let key = SigningKey::generate().unwrap();
+        let log = ElectoralLog::for_system_with_signing_key("board", &key);
+        let mut failed = passed();
+        failed.evidence.official.ballot_count = 1;
+        let failed = ReadinessReport {
+            log_entry_id: Some(Uuid::new_v4().to_string()),
+            ..evaluate(failed.evidence, failed.checked_at)
+        };
+        assert!(!failed.passed);
+        assert!(log
+            .readiness_verified_message("official", &failed, &operator())
+            .is_err());
+        let mut forged = failed.clone();
+        forged.passed = true;
+        assert!(log
+            .readiness_verified_message("official", &forged, &operator())
+            .is_err());
+        let unidentified = ReadinessReport {
+            log_entry_id: None,
+            ..passed()
+        };
+        assert!(log
+            .readiness_verified_message("official", &unidentified, &operator())
+            .is_err());
+    }
+}
+
+#[cfg(test)]
+mod ordering_gate_tests {
+    use super::*;
+
+    /// A post that names no scope (e.g. a password-change entry serialized by an
+    /// earlier release, or a log made from a signer alone) is refused before it is
+    /// signed: it could not be kept in its log's order.
+    #[tokio::test]
+    async fn a_post_without_its_logs_scope_is_refused_before_signing() {
+        let key = voting_crypto::signing::SigningKey::generate().unwrap();
+        let log = ElectoralLog::for_system_with_signing_key("board", &key);
+        assert!(log.scope.is_none());
+        let error = log
+            .post_built(|_| panic!("nothing is signed for a refused post"))
+            .await
+            .unwrap_err();
+        assert!(
+            format!("{error:#}").contains("without its log's scope is refused"),
+            "{error:#}"
+        );
+        // The lower-level gated append refuses it too (nothing is appended).
+        let error = append_gated(None, "board", &[]).await.unwrap_err();
+        assert!(
+            format!("{error:#}").contains("without its log's scope is refused"),
+            "{error:#}"
+        );
+        // An entry prepared by an earlier release (no scope in its JSON) is refused.
+        let prepared = PreparedVoterPasswordChangeLog {
+            board: "board".into(),
+            delivery_id: "old-release".into(),
+            message: log
+                .build_keycloak_event_message(
+                    "event".into(),
+                    "UPDATE_PASSWORD".into(),
+                    String::new(),
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap(),
+            scope: None,
+        };
+        let json = serde_json::to_value(&prepared).unwrap();
+        assert!(
+            json.get("scope").is_none(),
+            "an earlier release's shape: {json}"
+        );
+        let from_old_release: PreparedVoterPasswordChangeLog =
+            serde_json::from_value(json).unwrap();
+        let error = from_old_release.post().await.unwrap_err();
+        assert!(
+            format!("{error:#}").contains("must be prepared again"),
+            "{error:#}"
+        );
+    }
+
+    /// An entry prepared by an earlier release (no scope) is given its log's scope
+    /// by its task; an entry that has one keeps it.
+    #[test]
+    fn an_old_release_entry_is_given_its_tasks_scope_and_a_scoped_one_keeps_its_own() {
+        let key = voting_crypto::signing::SigningKey::generate().unwrap();
+        let log = ElectoralLog::for_system_with_signing_key("board", &key);
+        let message = log
+            .build_keycloak_event_message(
+                "event".into(),
+                "UPDATE_PASSWORD".into(),
+                String::new(),
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        let old = serde_json::json!({ "board": "board", "delivery_id": "d", "message": message });
+        let mut entry: PreparedVoterPasswordChangeLog = serde_json::from_value(old).unwrap();
+        assert!(entry.scope.is_none());
+        entry.with_scope_if_missing("tenant-1", "event-1");
+        assert_eq!(
+            entry.scope.as_deref(),
+            Some(
+                crate::services::electoral_log_deferral::scope_key("tenant-1", "event-1").as_str()
+            )
+        );
+        entry.with_scope_if_missing("tenant-2", "event-2");
+        assert_eq!(
+            entry.scope.as_deref(),
+            Some("tenant-1/event-1"),
+            "an existing scope is kept"
+        );
+    }
+}
+
+#[cfg(test)]
+mod reference_filter_tests {
+    use super::*;
+
+    const REFERENCE: &str = "f49664d6-28b0-47ef-a9b4-88f9899bb469";
+
+    fn body(reference: &str) -> GetElectoralLogBody {
+        GetElectoralLogBody {
+            tenant_id: "tenant".to_string(),
+            election_event_id: "event".to_string(),
+            filter: Some(HashMap::from([(
+                OrderField::Reference,
+                reference.to_string(),
+            )])),
+            ..Default::default()
+        }
+    }
+
+    fn message_filters(body: &GetElectoralLogBody) -> Vec<String> {
+        body.as_query_within(&PgConfig::default())
+            .unwrap()
+            .filters
+            .into_iter()
+            .filter_map(|filter| match filter {
+                Filter::MessageContains(text) => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_reference_becomes_a_message_filter() {
+        let parsed: GetElectoralLogBody = serde_json::from_value(serde_json::json!({
+            "tenant_id": "tenant",
+            "election_event_id": "event",
+            "filter": {"reference": format!("  {REFERENCE} ")},
+        }))
+        .unwrap();
+        assert_eq!(message_filters(&parsed), [REFERENCE]);
+        assert!(!OrderField::Reference.is_column());
+    }
+
+    #[test]
+    fn an_empty_reference_filters_nothing() {
+        assert!(message_filters(&body("  ")).is_empty());
+    }
+
+    #[test]
+    fn a_reference_with_other_characters_or_too_long_is_refused() {
+        for bad in ["a%b", "a_b", "x' OR 1=1 --", "ref code", &"a".repeat(65)] {
+            assert!(
+                body(bad).as_query_within(&PgConfig::default()).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(body(&"a".repeat(64))
+            .as_query_within(&PgConfig::default())
+            .is_ok());
+    }
+
+    /// The Scanovate failure is logged as a KeycloakUserEvent whose stored
+    /// message holds the attempt id, which the filter searches for.
+    #[test]
+    fn a_keycloak_user_event_stores_the_reference_in_its_message() {
+        let key = SigningKey::generate().unwrap();
+        let log = ElectoralLog::for_system_with_signing_key("board", &key);
+        let error = serde_json::json!({
+            "error": "scanovate_verification_failed",
+            "scanovate_attempt_id": REFERENCE,
+        })
+        .to_string();
+        let stored = log
+            .build_keycloak_event_message(
+                "event".into(),
+                "REGISTER_ERROR".into(),
+                error,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+        let needle = REFERENCE.as_bytes();
+        assert!(stored
+            .message
+            .windows(needle.len())
+            .any(|window| window == needle));
     }
 }

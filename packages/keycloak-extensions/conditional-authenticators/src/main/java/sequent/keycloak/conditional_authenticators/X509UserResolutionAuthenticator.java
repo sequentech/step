@@ -8,6 +8,7 @@ import static sequent.keycloak.authenticator.Utils.ACCESS_DENIED;
 import static sequent.keycloak.authenticator.Utils.AUTH_NOTE_DENY_TYPE;
 import static sequent.keycloak.authenticator.Utils.USER_NOT_FOUND;
 
+import java.security.cert.X509Certificate;
 import lombok.extern.jbosslog.JBossLog;
 import org.keycloak.authentication.AuthenticationFlowContext;
 import org.keycloak.authentication.authenticators.x509.UserIdentityToModelMapper;
@@ -20,6 +21,9 @@ import org.keycloak.sessions.AuthenticationSessionModel;
  * Extends the built-in {@code auth-x509-client-username-form} authenticator to set the {@code
  * deny-type} auth note when user lookup fails. This allows the {@code Deny Subflow} to route to a
  * specific error (e.g. "User not found") rather than the generic access-denied fallback.
+ *
+ * <p>The forwarded certificate is read only when the request satisfies the {@code
+ * cert-header-trust-policy} config (see {@link X509CertHeaderTrust}).
  */
 @JBossLog
 public class X509UserResolutionAuthenticator extends X509ClientCertificateAuthenticator {
@@ -28,6 +32,15 @@ public class X509UserResolutionAuthenticator extends X509ClientCertificateAuthen
   // USER_NOT_FOUND event error can't be read back: since Keycloak 26.8 EventBuilder.error() sends
   // a clone and leaves the builder's own event untouched.
   static final String AUTH_NOTE_USER_LOOKUP_FAILED = "x509-user-lookup-failed";
+
+  /**
+   * Keycloak 26.8 made the Key Usage / Extended Key Usage strictness a constructor argument; the
+   * factory passes its {@code legacyCriticalBehavior} SPI setting (default {@code false}: any
+   * mismatch rejects the certificate), as the built-in factory does.
+   */
+  public X509UserResolutionAuthenticator(boolean legacyCriticalBehavior) {
+    super(legacyCriticalBehavior);
+  }
 
   @Override
   public void authenticate(AuthenticationFlowContext context) {
@@ -70,5 +83,13 @@ public class X509UserResolutionAuthenticator extends X509ClientCertificateAuthen
         return user;
       }
     };
+  }
+
+  @Override
+  protected X509Certificate[] getCertificateChain(AuthenticationFlowContext context) {
+    if (!X509CertHeaderTrust.isTrusted(context)) {
+      return null;
+    }
+    return super.getCertificateChain(context);
   }
 }

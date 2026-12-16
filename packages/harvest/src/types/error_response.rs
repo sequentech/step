@@ -35,6 +35,7 @@ pub enum ErrorCode {
     UuidParseFailed,
     UnknownError,
     InvalidEventProcessor,
+    InvalidSchedule,
     InvalidPasswordPolicy,
     PasswordPolicyNotConfigured,
     PasswordPolicyMinimumLengthMissing,
@@ -43,9 +44,12 @@ pub enum ErrorCode {
     UserProfileValidation,
     DocumentPasswordUnavailable,
     VoterInformationLetterUnavailable,
-    PrivateKeyDownloadUnavailable,
+    CustodyRequestDownloadUnavailable,
     ConfirmPolicyShowCastVoteLogsFailed,
+    BallotChecksEnded,
     BallotIdMismatch,
+    /// The ballot was made with a demo publication's key: never stored.
+    DemoPublication,
     BallotPublicationValidation,
     TallyValidation,
     VotingStatusValidation,
@@ -57,6 +61,48 @@ pub enum ErrorCode {
     LockedDown,
     /// A sort key that isn't a column (the log list's range filter keys).
     InvalidOrderBy,
+    /// A ballot-id filter that isn't an even number of hex characters, at most a Ballot ID long.
+    InvalidBallotId,
+    /// The document's row, or its stored file, is gone (fetchDocument).
+    DocumentNotFound,
+    InvalidCastVoteOrder,
+    InvalidElectoralLogConsoleRequest,
+    ElectoralLogRecordNotFound,
+    InvalidTaskQueuesRequest,
+    InvalidReadinessCheck,
+    /// Refused before any lock or write: the caller's permission labels
+    /// don't reach every election of both events.
+    #[strum(serialize = "readiness-outside-permission-labels")]
+    ReadinessOutsidePermissionLabels,
+    InvalidTrusteeAction,
+    #[strum(serialize = "trustee-keys-step-up-required")]
+    TrusteeKeysStepUpRequired,
+    #[strum(serialize = "trustee-keys-wrong-file")]
+    TrusteeKeysWrongFile,
+    #[strum(serialize = "trustee-keys-custody-mismatch")]
+    TrusteeKeysCustodyMismatch,
+    #[strum(serialize = "sealed-keys-pending")]
+    SealedKeysPending,
+    TaskQueuesUnavailable,
+    /// An enrollment's application that can't be rejected as its email
+    /// being in use: the server's own checks didn't confirm it.
+    ApplicationNotRejectable,
+    #[strum(serialize = "manual-verification-delivery-failed")]
+    ManualVerificationDeliveryFailed,
+    #[strum(serialize = "manual-verification-unavailable")]
+    ManualVerificationUnavailable,
+    #[strum(serialize = "architect-roster-fresh-auth-required")]
+    ArchitectRosterFreshAuthRequired,
+    #[strum(serialize = "architect-roster-management-forbidden")]
+    ArchitectRosterManagementForbidden,
+    #[strum(serialize = "architect-roster-stale-generation")]
+    ArchitectRosterStaleGeneration,
+    #[strum(serialize = "architect-roster-package-busy")]
+    ArchitectRosterPackageBusy,
+    #[strum(serialize = "architect-roster-invalid")]
+    ArchitectRosterInvalid,
+    #[strum(serialize = "architect-roster-unavailable")]
+    ArchitectRosterUnavailable,
     // Add any other needed error codes
 }
 

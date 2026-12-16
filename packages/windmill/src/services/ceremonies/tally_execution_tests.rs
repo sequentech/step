@@ -19,7 +19,7 @@ fn status() -> TallyCeremonyStatus {
         trustees: vec![
             TallyTrustee {
                 name: "a".into(),
-                status: TallyTrusteeStatus::KEY_RESTORED,
+                status: TallyTrusteeStatus::CUSTODY_CONFIRMED,
             },
             TallyTrustee {
                 name: "b".into(),
@@ -27,7 +27,7 @@ fn status() -> TallyCeremonyStatus {
             },
             TallyTrustee {
                 name: "c".into(),
-                status: TallyTrusteeStatus::KEY_RESTORED,
+                status: TallyTrusteeStatus::CUSTODY_CONFIRMED,
             },
         ],
         ..Default::default()
@@ -420,6 +420,34 @@ async fn completed_initialization_marks_each_requested_election() {
         &store,
         ExecutionConclusion::Completed,
         TallyType::INITIALIZATION_REPORT,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        store.0.lock().unwrap().initialized,
+        vec![
+            (scope(), "election-a".into()),
+            (scope(), "election-b".into())
+        ]
+    );
+}
+/// The Posts are locked as voting status changes lock them, by id, and a
+/// Post named twice is recorded once.
+#[tokio::test]
+async fn completed_initialization_marks_each_post_once_in_id_order() {
+    let store = MemoryTallyExecution::default();
+    persist_execution_with(
+        &store,
+        &FixedExecutionLogs,
+        &scope(),
+        record(),
+        ExecutionConclusion::Completed,
+        TallyType::INITIALIZATION_REPORT,
+        vec![
+            "election-b".into(),
+            "election-a".into(),
+            "election-b".into(),
+        ],
     )
     .await
     .unwrap();

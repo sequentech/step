@@ -335,7 +335,16 @@ async fn approve(
     prefix: &str,
 ) -> (Uuid, String) {
     let publication = publication(w, election).await;
-    let who = caller("configuration-manager", &[Permissions::PUBLISH_WRITE], &[]);
+    // A Post's configuration version is started by someone who reaches the Post.
+    let labels: &[&str] = match election {
+        Some(_) => &[w.label.as_str()],
+        None => &[],
+    };
+    let who = caller(
+        "configuration-manager",
+        &[Permissions::PUBLISH_WRITE],
+        labels,
+    );
     let mut client = w.pool.get().await.unwrap();
     let tx = client.transaction().await.unwrap();
     let outcome = gate_publication(
@@ -1060,9 +1069,16 @@ async fn an_admin_alone_cannot_loosen_the_published_copy() {
         )
         .await
         .unwrap_err();
-    assert_eq!(
+    // PostgreSQL 18 reports RESTRICT separately from a foreign-key violation.
+    // Both reject this delete through the protected styles' same constraint.
+    assert!(matches!(
         error.code(),
         Some(&tokio_postgres::error::SqlState::FOREIGN_KEY_VIOLATION)
+            | Some(&tokio_postgres::error::SqlState::RESTRICT_VIOLATION)
+    ));
+    assert_eq!(
+        error.as_db_error().unwrap().constraint(),
+        Some("ballot_style_election_event_id_tenant_id_ballot_publication_")
     );
     tx.rollback().await.unwrap();
     assert_eq!(
@@ -1186,6 +1202,7 @@ async fn an_event_wide_close_is_decided_at_each_post_it_applies_to() {
 #[tokio::test]
 async fn a_scheduled_close_cancels_only_what_it_makes_moot() {
     let w = world("moot-requests").await;
+    w.do_not_seal().await;
     set_policy(&w, RUN_AS_SYSTEM).await;
     require(&w, SigningAction::OpenVoting, 1).await;
     require(&w, SigningAction::CloseVoting, 2).await;
@@ -1764,6 +1781,7 @@ async fn non_canonical_own_rows_dont_take_posts_out_of_an_event_wide_check() {
 #[tokio::test]
 async fn a_signed_transition_with_nothing_to_change_still_runs_only_once() {
     let w = world("nothing-then-replay").await;
+    w.do_not_seal().await;
     require(&w, SigningAction::CloseVoting, 2).await;
     require(&w, SigningAction::ApproveConfiguration, 2).await;
     let closes = add_row(&w, CLOSES, Some(w.post), "2028-05-08T19:00").await;
@@ -1785,6 +1803,7 @@ async fn a_signed_transition_with_nothing_to_change_still_runs_only_once() {
 async fn a_signed_close_closes_at_its_time_whatever_happens_to_the_row() {
     for change in ["edit", "stop", "archive", "delete"] {
         let w = world(change).await;
+        w.do_not_seal().await;
         require(&w, SigningAction::CloseVoting, 2).await;
         require(&w, SigningAction::ApproveConfiguration, 2).await;
         set_post_status(&w, json!({"voting_status": "OPEN"})).await;
@@ -1901,6 +1920,54 @@ async fn an_approval_of_a_publication_published_meanwhile_fails() {
             .unwrap()
             .code,
         "payload-changed"
+    );
+}
+
+/// meta#15657: an approval that signed report templates publishes only
+/// while the stored templates are still the ones it signed.
+#[tokio::test]
+async fn an_approval_whose_report_templates_changed_fails() {
+    let w = world("templates-changed").await;
+    require(&w, SigningAction::ApproveConfiguration, 2).await;
+    let id = publication(&w, None).await;
+    let who = caller("configuration-manager", &[Permissions::PUBLISH_WRITE], &[]);
+    let mut client = w.pool.get().await.unwrap();
+    let tx = client.transaction().await.unwrap();
+    let outcome = gate_publication(
+        &tx,
+        &who,
+        &w.tenant.to_string(),
+        &w.event.to_string(),
+        &id.to_string(),
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let request_id = match outcome {
+        GuardOutcome::SigningRequired(summary) => summary.id,
+        GuardOutcome::Proceed => panic!("expected a request"),
+    };
+    // An event from no package signs no templates.
+    let request = w.request(request_id).await;
+    assert!(request.subject.get("report_templates").is_none());
+    // As if the request had signed a template that is no longer stored so.
+    let mut request = request;
+    request.subject["report_templates"] = json!({"init": "00".repeat(32)});
+    let tx = client.transaction().await.unwrap();
+    let error = windmill::services::signing::actions::configuration::publish(
+        &tx,
+        &request,
+        &EffectProgress::default(),
+    )
+    .await
+    .unwrap_err();
+    tx.rollback().await.unwrap();
+    assert_eq!(
+        error
+            .downcast_ref::<windmill::services::signing::actions::EffectRefused>()
+            .unwrap()
+            .code,
+        "report-templates-changed"
     );
 }
 
@@ -2851,4 +2918,67 @@ async fn completed_policy_subject_is_authoritative_and_invalid_signed_references
         "a missing approval cannot use the kept policy fallback"
     );
     tx.rollback().await.unwrap();
+}
+
+/// VOTE-FREEZE (R8 B1): with Seal at close, a signed close touches only the
+/// channels the Post enables. Its default channels name KIOSK, which an
+/// ONLINE-only Post doesn't enable: KIOSK stays as it is; and a
+/// non-enabled ONLINE isn't closed on an early-voting Post (closing it
+/// would close the running early voting).
+#[tokio::test]
+async fn under_seal_at_close_a_signed_close_touches_only_enabled_channels() {
+    for (label, channels, status, untouched) in [
+        (
+            "seal-online-only",
+            json!({"online": true, "kiosk": false}),
+            json!({
+                "voting_status": "OPEN",
+                "voting_period_dates": {"first_started_at": "2026-01-01T00:00:00Z",
+                                        "last_started_at": "2026-01-01T00:00:00Z"}
+            }),
+            "kiosk_voting_status",
+        ),
+        (
+            "seal-early-only",
+            json!({"online": false, "kiosk": false, "early_voting": true}),
+            json!({
+                "early_voting_status": "OPEN",
+                "early_voting_period_dates": {"first_started_at": "2026-01-01T00:00:00Z",
+                                              "last_started_at": "2026-01-01T00:00:00Z"}
+            }),
+            "voting_status",
+        ),
+    ] {
+        let w = world(label).await;
+        require(&w, SigningAction::CloseVoting, 2).await;
+        require(&w, SigningAction::ApproveConfiguration, 2).await;
+        // The policy, before voting opens; the Post's channels.
+        w.execute(
+            "UPDATE sequent_backend.election_event
+             SET presentation = jsonb_set(COALESCE(presentation, '{}'::jsonb),
+                 '{ballot_box_seal_policy}', '\"seal-at-close\"'::jsonb, true)
+             WHERE id = $1",
+            &[&w.event],
+        )
+        .await;
+        w.execute(
+            "UPDATE sequent_backend.election SET voting_channels = $2 WHERE id = $1",
+            &[&w.post, &channels],
+        )
+        .await;
+        set_post_status(&w, status).await;
+        close_due(&w, -5).await;
+        approve(&w, None, 2, "officer").await;
+        let closed = enforce(&w).await;
+        let after = post_status(&w).await.unwrap();
+        assert!(
+            after.get(untouched).is_none() || after[untouched] == json!("NOT_STARTED"),
+            "{label}: {after}"
+        );
+        if label == "seal-online-only" {
+            // The enabled channel did close.
+            assert_eq!(closed, [w.post.to_string()]);
+            assert_eq!(after["voting_status"], json!("CLOSED"), "{after}");
+        }
+    }
 }

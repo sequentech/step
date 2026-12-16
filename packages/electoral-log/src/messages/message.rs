@@ -7,17 +7,25 @@ use anyhow::Result;
 use borsh::{BorshDeserialize, BorshSerialize};
 use serde::{Deserialize, Serialize};
 
-use strand::hash::STRAND_HASH_LENGTH_BYTES;
-use strand::serialization::StrandSerialize;
-use strand::signature::StrandSignature;
-use strand::signature::StrandSignaturePk;
-use strand::signature::StrandSignatureSk;
+use crate::signer::{software, MessageSigner, SharedSigner};
 use tracing::instrument;
+use voting_crypto::hash::HASH_LENGTH_BYTES;
+use voting_crypto::signing::Signature;
+use voting_crypto::signing::SigningKey;
+use voting_crypto::signing::VerificationKey;
+use voting_crypto::RecordSerialize;
 
+use crate::database_seal::BallotDatabaseSealManifest;
 use crate::messages::statement::Statement;
 use crate::messages::statement::StatementBody;
 use crate::messages::statement::StatementEventType;
 use crate::messages::statement::StatementHead;
+use crate::messages::statement::{
+    ballot_box_seal_failed_description, ballot_box_sealed_description,
+    tally_ballot_box_rejected_description, tally_ballot_box_verified_description,
+};
+use crate::seal::BallotBoxSealManifest;
+use voting_crypto::hash::Hash;
 
 use super::newtypes::*;
 use crate::messages::newtypes::{
@@ -32,9 +40,13 @@ pub const GENERIC_EVENT: &'static str = "Generic Event";
 
 #[derive(BorshSerialize, BorshDeserialize, Serialize, Deserialize, std::fmt::Debug)]
 pub struct Message {
+    /// The signature scheme of its signatures
+    /// ([`crate::signature::SIGNATURE_VERSION`]); first, so a stored
+    /// message's bytes start with it.
+    pub signature_version: u8,
     pub sender: Sender,
-    pub sender_signature: StrandSignature,
-    pub system_signature: StrandSignature,
+    pub sender_signature: Signature,
+    pub system_signature: Signature,
     pub statement: Statement,
     pub artifact: Option<Vec<u8>>,
     pub user_id: Option<String>,
@@ -54,6 +66,182 @@ impl fmt::Display for Message {
 }
 
 impl Message {
+    /// Authority-signed receipt binding; the row carries no private identity.
+    pub fn ballot_received_message(
+        pseudonym: &str,
+        evidence: super::privacy::BallotReceivedEvidence,
+        system_key: &dyn MessageSigner,
+    ) -> Result<Self> {
+        let receipt: serde_json::Value = serde_json::from_str(&evidence.received_ballot_json)?;
+        let ballot_id = receipt
+            .get("ballot_id")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| anyhow::anyhow!("Received evidence has no Ballot ID"))?
+            .to_owned();
+        let event = evidence.election_event_id.clone();
+        let election = evidence.election_id.clone();
+        Self::private_ballot_message(
+            &event,
+            &election,
+            pseudonym,
+            Some(ballot_id),
+            StatementBody::BallotReceived(evidence),
+            None,
+            system_key,
+        )
+    }
+
+    pub fn privacy_cast_vote_message(
+        pseudonym: &str,
+        evidence: super::privacy::BallotCastEvidence,
+        system_key: &dyn MessageSigner,
+    ) -> Result<Self> {
+        let event = evidence.election_event_id.clone();
+        let election = evidence.election_id.clone();
+        let ballot_id = evidence.ballot_id.clone();
+        Self::private_ballot_message(
+            &event,
+            &election,
+            pseudonym,
+            Some(ballot_id),
+            StatementBody::PrivacyCastVote(evidence),
+            None,
+            system_key,
+        )
+    }
+
+    pub fn private_ballot_event_message(
+        event: &str,
+        pseudonym: &str,
+        evidence: super::privacy::PrivateBallotEvent,
+        system_key: &dyn MessageSigner,
+    ) -> Result<Self> {
+        let election = evidence.election_id.clone();
+        let ballot_id = evidence.ballot_id.clone();
+        Self::private_ballot_message(
+            event,
+            &election,
+            pseudonym,
+            ballot_id,
+            StatementBody::PrivateBallotEvent(evidence),
+            None,
+            system_key,
+        )
+    }
+
+    /// Uses the persisted occurrence time so delayed/retried audit evidence
+    /// always signs identical bytes and reports when auditing actually happened.
+    pub fn private_ballot_event_message_at(
+        event: &str,
+        pseudonym: &str,
+        evidence: super::privacy::PrivateBallotEvent,
+        occurred_at: u64,
+        system_key: &dyn MessageSigner,
+    ) -> Result<Self> {
+        let election = evidence.election_id.clone();
+        let ballot_id = evidence.ballot_id.clone();
+        Self::private_ballot_message(
+            event,
+            &election,
+            pseudonym,
+            ballot_id,
+            StatementBody::PrivateBallotEvent(evidence),
+            Some(occurred_at),
+            system_key,
+        )
+    }
+
+    fn private_ballot_message(
+        event: &str,
+        election: &str,
+        pseudonym: &str,
+        ballot_id: Option<String>,
+        body: StatementBody,
+        occurred_at: Option<u64>,
+        system_key: &dyn MessageSigner,
+    ) -> Result<Self> {
+        let hash = super::privacy::pseudonym_hash(pseudonym)
+            .ok_or_else(|| anyhow::anyhow!("Invalid canonical pseudonym"))?;
+        let expected = match &body {
+            StatementBody::BallotReceived(e) => &e.pseudonym_hash,
+            StatementBody::PrivacyCastVote(e) => &e.pseudonym_hash,
+            StatementBody::PrivateBallotEvent(e) => &e.pseudonym_hash,
+            _ => anyhow::bail!("Not a private ballot statement"),
+        };
+        anyhow::ensure!(
+            &hash == expected,
+            "Pseudonym does not match signed evidence"
+        );
+        let mut head = StatementHead::from_body(EventIdString(event.into()), &body);
+        if let Some(occurred_at) = occurred_at {
+            head.timestamp = occurred_at;
+        }
+        let receipt_time = match &body {
+            StatementBody::BallotReceived(e) => Some((&e.received_ballot_json, "received_at")),
+            StatementBody::PrivacyCastVote(e) => Some((&e.cast_receipt_json, "cast_at")),
+            _ => None,
+        };
+        if let Some((receipt, field)) = receipt_time {
+            let receipt: serde_json::Value = serde_json::from_str(receipt)?;
+            let timestamp = receipt
+                .get(field)
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| anyhow::anyhow!("Private ballot receipt has no timestamp"))?;
+            head.timestamp = chrono::DateTime::parse_from_rfc3339(timestamp)?
+                .timestamp()
+                .try_into()
+                .map_err(|_| anyhow::anyhow!("Private ballot receipt timestamp precedes epoch"))?;
+        }
+        Self::sign(
+            Statement::new(head, body),
+            None,
+            system_key,
+            pseudonym,
+            system_key,
+            None,
+            Some(pseudonym.into()),
+            Some(election.into()),
+            None,
+            ballot_id,
+        )
+    }
+
+    pub fn pseudonym_resolved_message(
+        event: &str,
+        resolution: super::privacy::PseudonymResolution,
+        signing: &SigningData,
+    ) -> Result<Self> {
+        let actor = resolution.actor_id.clone();
+        Self::from_body(
+            EventIdString(event.into()),
+            StatementBody::PseudonymResolved(resolution),
+            signing,
+            Some(actor),
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
+    pub fn forensic_read_message(
+        event: &str,
+        read: super::privacy::ForensicRead,
+        signing: &SigningData,
+    ) -> Result<Self> {
+        let actor = read.actor_id.clone();
+        Self::from_body(
+            EventIdString(event.into()),
+            StatementBody::ForensicRead(read),
+            signing,
+            Some(actor),
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
     #[instrument(skip_all, err)]
     pub fn external_api_request_message(
         event_id: EventIdString,
@@ -123,9 +311,9 @@ impl Message {
         Message::sign(
             statement,
             artifact,
-            &sd.sender_sk,
+            sd.sender.as_ref(),
             &sd.sender_name,
-            &sd.system_sk,
+            sd.system.as_ref(),
             user_id,
             username,
             None, /* election_id: a reconciliation run is event-wide, not tied to one election */
@@ -207,7 +395,7 @@ impl Message {
             .0
             .into_inner()
             .iter()
-            .take(STRAND_HASH_LENGTH_BYTES / 2)
+            .take(HASH_LENGTH_BYTES / 2)
             .map(|b| format!("{:02x}", b))
             .collect();
 
@@ -357,6 +545,38 @@ impl Message {
         Self::from_body(event, body, sd, user_id, username, None, area_id, None)
     }
 
+    /// A Keycloak event stamped with when Keycloak saw it, not with when the
+    /// entry is posted.
+    #[allow(clippy::too_many_arguments)]
+    pub fn keycloak_user_event_at(
+        event: EventIdString,
+        event_type: KeycloakEventTypeString,
+        error: ErrorMessageString,
+        timestamp: Timestamp,
+        user_id: Option<String>,
+        username: Option<String>,
+        sd: &SigningData,
+        area_id: Option<String>,
+    ) -> Result<Self> {
+        let body = StatementBody::KeycloakUserEvent(error, event_type);
+        let head = StatementHead {
+            timestamp,
+            ..StatementHead::from_body(event, &body)
+        };
+        Message::sign(
+            Statement::new(head, body),
+            None,
+            sd.sender.as_ref(),
+            &sd.sender_name,
+            sd.system.as_ref(),
+            user_id,
+            username,
+            None,
+            area_id,
+            None,
+        )
+    }
+
     pub fn keygen_message(
         event: EventIdString,
         sd: &SigningData,
@@ -475,6 +695,17 @@ impl Message {
         Self::from_body(event, body, sd, user_id, username, None, None, None)
     }
 
+    pub fn configuration_package_with_content_hash_message(
+        event: EventIdString,
+        details: ConfigurationPackageImportDetails,
+        sd: &SigningData,
+        user_id: Option<String>,
+        username: Option<String>,
+    ) -> Result<Self> {
+        let body = StatementBody::ConfigurationPackageWithContentHash(event.clone(), details);
+        Self::from_body(event, body, sd, user_id, username, None, None, None)
+    }
+
     /// The hash manifest of a generated report. The entry is the user's
     /// when one asked for the report, and the system's otherwise.
     pub fn report_generated_message(
@@ -496,9 +727,9 @@ impl Message {
         Message::sign(
             Statement::new(head, body),
             None,
-            &sd.sender_sk,
+            sd.sender.as_ref(),
             &sd.sender_name,
-            &sd.system_sk,
+            sd.system.as_ref(),
             user_id,
             username,
             None,
@@ -519,9 +750,43 @@ impl Message {
         Self::from_body(event, body, sd, user_id, username, None, None, None)
     }
 
+    /// One audit entry, in the log of `event` (a tenant or an election
+    /// event). `timestamp` is when the action happened (the outbox row's
+    /// `occurred_at`), not when the entry is posted.
+    #[allow(clippy::too_many_arguments)]
+    pub fn audit_message(
+        event: EventIdString,
+        entry: AuditLogEntry,
+        timestamp: Timestamp,
+        sd: &SigningData,
+        user_id: Option<String>,
+        username: Option<String>,
+        election_id: Option<String>,
+        area_id: Option<String>,
+    ) -> Result<Self> {
+        let body = StatementBody::Audit(entry);
+        let head = StatementHead {
+            timestamp,
+            ..StatementHead::from_body(event, &body)
+        };
+        Message::sign(
+            Statement::new(head, body),
+            None,
+            sd.sender.as_ref(),
+            &sd.sender_name,
+            sd.system.as_ref(),
+            user_id,
+            username,
+            election_id,
+            area_id,
+            None,
+        )
+    }
+
     /// One entry of a signing step. The worker that posts the outbox calls
     /// it twice per step: for the USER entry with the person's user id and
-    /// username, and for the SYSTEM entry without them. `timestamp` is when
+    /// username, and for the SYSTEM entry with those of the person the step
+    /// is about, if it names one. `timestamp` is when
     /// the step happened (the outbox row's `occurred_at`), not when the
     /// entry is posted.
     #[allow(clippy::too_many_arguments)]
@@ -543,9 +808,9 @@ impl Message {
         Message::sign(
             Statement::new(head, body),
             None,
-            &sd.sender_sk,
+            sd.sender.as_ref(),
             &sd.sender_name,
-            &sd.system_sk,
+            sd.system.as_ref(),
             user_id,
             username,
             election_id,
@@ -564,6 +829,58 @@ impl Message {
         let election_id = details.route_election_id.0.clone();
         let body = StatementBody::ResultsPublicationAction(details);
         Self::from_body(event, body, sd, user_id, username, election_id, None, None)
+    }
+
+    pub fn ballot_publication_failure_message(
+        event: EventIdString,
+        details: BallotPublicationFailure,
+        sd: &SigningData,
+        username: Option<String>,
+    ) -> Result<Self> {
+        Self::from_body(
+            event,
+            StatementBody::BallotPublicationFailure(details),
+            sd,
+            None,
+            username,
+            None,
+            None,
+            None,
+        )
+    }
+
+    pub fn electoral_log_checkpoint_message(
+        event: EventIdString,
+        details: ElectoralLogCheckpointV2,
+        sd: &SigningData,
+    ) -> Result<Self> {
+        Self::from_body(
+            event,
+            StatementBody::ElectoralLogCheckpointV2(details),
+            sd,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
+    pub fn electoral_log_continuation_message(
+        event: EventIdString,
+        details: ElectoralLogContinuation,
+        sd: &SigningData,
+    ) -> Result<Self> {
+        Self::from_body(
+            event,
+            StatementBody::ElectoralLogContinuation(details),
+            sd,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
     }
 
     pub fn send_template(
@@ -653,6 +970,55 @@ impl Message {
         Self::from_body(event, body, sd, user_id, username, election.0, None, None)
     }
 
+    /// The statement of a certificate-authority event, unsigned: what its
+    /// sender (the administrator) signs. Its time is [`crate::timestamp`].
+    pub fn certificate_auth_event_statement(
+        event: EventIdString,
+        action: CertificateAuthEventAction,
+        subject_dns: Vec<String>,
+    ) -> Statement {
+        let body =
+            StatementBody::CertificateAuthEvent(action, CertificateSubjectDnsString(subject_dns));
+        Statement::new(StatementHead::from_body(event, &body), body)
+    }
+
+    /// A message whose sender already signed `statement` (the sender's own,
+    /// unchanged signature); only the system signature is made now. The
+    /// sender's signature is checked first: a message is never attested for
+    /// a signature that doesn't verify.
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_sender_signature(
+        statement: Statement,
+        sender_name: &str,
+        sender_pk: VerificationKey,
+        sender_signature: Signature,
+        system: &dyn MessageSigner,
+        user_id: Option<String>,
+        username: Option<String>,
+        election_id: Option<String>,
+        area_id: Option<String>,
+        ballot_id: Option<String>,
+    ) -> Result<Message> {
+        use crate::signature::{sign, verify, Domain};
+        let bytes = statement.record_serialize()?;
+        verify(&sender_pk, &sender_signature, Domain::Statement, &bytes)
+            .map_err(|error| anyhow::anyhow!("the sender's signature doesn't verify: {error}"))?;
+        let system_signature = sign(system, Domain::Statement, &bytes)?;
+        Ok(Message {
+            signature_version: crate::signature::SIGNATURE_VERSION,
+            sender: Sender::new(sender_name.to_string(), sender_pk),
+            sender_signature,
+            system_signature,
+            statement,
+            artifact: None,
+            user_id,
+            username,
+            election_id,
+            area_id,
+            ballot_id,
+        })
+    }
+
     pub fn certificate_auth_event_message(
         event: EventIdString,
         action: CertificateAuthEventAction,
@@ -690,6 +1056,209 @@ impl Message {
         )
     }
 
+    /// The `BallotBoxSealed` entry of a sealed ballot box (VOTE-FREEZE). Every
+    /// field comes from the built manifest, and the head's timestamp is its
+    /// seal time, so the statement and the manifest cannot disagree. The
+    /// row's election_id and area_id are set.
+    pub fn ballot_box_sealed_message(
+        manifest: &BallotBoxSealManifest,
+        seal_hash: Hash,
+        election_name: &str,
+        area_name: &str,
+        sd: &SigningData,
+    ) -> Result<Self> {
+        let body = StatementBody::BallotBoxSealed(
+            ElectionIdString(Some(manifest.election_id.clone())),
+            AreaIdString(manifest.area_id.clone()),
+            SealHash::new(seal_hash),
+            manifest.ballots_in_box(),
+            manifest.ballots_counted(),
+            manifest.close_request_id.clone(),
+        );
+        let mut head =
+            StatementHead::from_body(EventIdString(manifest.election_event_id.clone()), &body);
+        head.timestamp = manifest.sealed_at;
+        head.description = ballot_box_sealed_description(
+            election_name,
+            area_name,
+            manifest.ballots_counted(),
+            manifest.ballots_in_box(),
+        );
+        Self::sign_ballot_box(head, body, sd, &manifest.election_id, &manifest.area_id)
+    }
+
+    /// The `BallotDatabaseSealed` entry of an election event whose ballot
+    /// boxes are all sealed (VOTE-FREEZE). Every field comes from the built
+    /// manifest, and the head's timestamp is its seal time. The row has no
+    /// election and no area.
+    pub fn ballot_database_sealed_message(
+        manifest: &BallotDatabaseSealManifest,
+        database_hash: Hash,
+        sd: &SigningData,
+    ) -> Result<Self> {
+        let body = StatementBody::BallotDatabaseSealed(
+            SealHash::new(database_hash),
+            manifest.boxes.len() as u64,
+            manifest.ballots_in_database,
+            manifest.ballots_counted(),
+        );
+        let mut head =
+            StatementHead::from_body(EventIdString(manifest.election_event_id.clone()), &body);
+        head.timestamp = manifest.sealed_at;
+        Message::sign(
+            Statement::new(head, body),
+            None,
+            sd.sender.as_ref(),
+            &sd.sender_name,
+            sd.system.as_ref(),
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
+    /// The ERROR entry of a ballot box that could not be sealed; the box
+    /// stays locked (VOTE-FREEZE).
+    pub fn ballot_box_seal_failed_message(
+        event: EventIdString,
+        election_id: &str,
+        area_id: &str,
+        election_name: &str,
+        area_name: &str,
+        reason: String,
+        sd: &SigningData,
+    ) -> Result<Self> {
+        let description = ballot_box_seal_failed_description(election_name, area_name, &reason);
+        let body = StatementBody::BallotBoxSealFailed(
+            ElectionIdString(Some(election_id.to_string())),
+            AreaIdString(area_id.to_string()),
+            reason,
+        );
+        let mut head = StatementHead::from_body(event, &body);
+        head.description = description;
+        Self::sign_ballot_box(head, body, sd, election_id, area_id)
+    }
+
+    /// The tally checked a ballot box against its seal (VOTE-FREEZE).
+    pub fn tally_ballot_box_verified_message(
+        event: EventIdString,
+        election_id: &str,
+        area_id: &str,
+        election_name: &str,
+        area_name: &str,
+        seal_hash: Hash,
+        counted: u64,
+        tally_session_id: String,
+        sd: &SigningData,
+    ) -> Result<Self> {
+        let body = StatementBody::TallyBallotBoxVerified(
+            ElectionIdString(Some(election_id.to_string())),
+            AreaIdString(area_id.to_string()),
+            SealHash::new(seal_hash),
+            counted,
+            tally_session_id,
+        );
+        let mut head = StatementHead::from_body(event, &body);
+        head.description = tally_ballot_box_verified_description(election_name, area_name, counted);
+        Self::sign_ballot_box(head, body, sd, election_id, area_id)
+    }
+
+    /// The ERROR entry of a ballot box that does not match its seal
+    /// (VOTE-FREEZE); `what_differs` says how, e.g. `SealDiff::describe`.
+    pub fn tally_ballot_box_rejected_message(
+        event: EventIdString,
+        election_id: &str,
+        area_id: &str,
+        election_name: &str,
+        area_name: &str,
+        what_differs: String,
+        tally_session_id: String,
+        sd: &SigningData,
+    ) -> Result<Self> {
+        let description =
+            tally_ballot_box_rejected_description(election_name, area_name, &what_differs);
+        let body = StatementBody::TallyBallotBoxRejected(
+            ElectionIdString(Some(election_id.to_string())),
+            AreaIdString(area_id.to_string()),
+            what_differs,
+            tally_session_id,
+        );
+        let mut head = StatementHead::from_body(event, &body);
+        head.description = description;
+        Self::sign_ballot_box(head, body, sd, election_id, area_id)
+    }
+
+    /// The key the election event's cast votes are sealed to, signed by the
+    /// event's system key.
+    pub fn cast_vote_seal_key_published_message(
+        pin: crate::cast_vote_seal::CastVoteSealKeyPin,
+        sd: &SigningData,
+    ) -> Result<Self> {
+        let event = EventIdString(pin.election_event_id.clone());
+        Self::from_body(
+            event,
+            StatementBody::CastVoteSealKeyPublished(pin),
+            sd,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+    }
+
+    fn sign_ballot_box(
+        head: StatementHead,
+        body: StatementBody,
+        sd: &SigningData,
+        election_id: &str,
+        area_id: &str,
+    ) -> Result<Self> {
+        Message::sign(
+            Statement::new(head, body),
+            None,
+            sd.sender.as_ref(),
+            &sd.sender_name,
+            sd.system.as_ref(),
+            None,
+            None,
+            Some(election_id.to_string()),
+            Some(area_id.to_string()),
+            None,
+        )
+    }
+
+    /// One entry of a tenant's log. It belongs to no election event, so its
+    /// head names `GENERIC_EVENT`. `timestamp` is when the activity happened,
+    /// not when the entry is posted.
+    pub fn tenant_activity_message(
+        entry: TenantActivityEntry,
+        timestamp: Timestamp,
+        sd: &SigningData,
+        user_id: Option<String>,
+        username: Option<String>,
+    ) -> Result<Self> {
+        let body = StatementBody::TenantActivity(entry);
+        let head = StatementHead {
+            timestamp,
+            ..StatementHead::from_body(EventIdString(GENERIC_EVENT.to_string()), &body)
+        };
+        Message::sign(
+            Statement::new(head, body),
+            None,
+            sd.sender.as_ref(),
+            &sd.sender_name,
+            sd.system.as_ref(),
+            user_id,
+            username,
+            None,
+            None,
+            None,
+        )
+    }
+
     fn from_body(
         event: EventIdString,
         body: StatementBody,
@@ -706,9 +1275,9 @@ impl Message {
         Message::sign(
             statement,
             None,
-            &sd.sender_sk,
+            sd.sender.as_ref(),
             &sd.sender_name,
-            &sd.system_sk,
+            sd.system.as_ref(),
             user_id,
             username,
             election_id,
@@ -720,22 +1289,35 @@ impl Message {
     pub fn sign(
         statement: Statement,
         artifact: Option<Vec<u8>>,
-        sender_sk: &StrandSignatureSk,
+        sender: &dyn MessageSigner,
         sender_name: &str,
-        system_sk: &StrandSignatureSk,
+        system: &dyn MessageSigner,
         user_id: Option<String>,
         username: Option<String>,
         election_id: Option<String>,
         area_id: Option<String>,
         ballot_id: Option<String>,
     ) -> Result<Message> {
-        let bytes = statement.strand_serialize()?;
-        let sender_signature: StrandSignature = sender_sk.sign(&bytes)?;
-        let system_signature: StrandSignature = system_sk.sign(&bytes)?;
-        let sender_pk = StrandSignaturePk::from_sk(&sender_sk)?;
+        let bytes = statement.record_serialize()?;
+        let sender_signature: Signature =
+            crate::signature::sign(sender, crate::signature::Domain::Statement, &bytes)?;
+        // The same signer object in both roles (a system-authored message)
+        // signs once: one key signing the same bytes gives a valid signature
+        // for both, and a remote signer would make a second round trip.
+        // `ptr::eq` compares the vtable too, so two different signer types
+        // that happen to share an address are never taken as one.
+        #[allow(ambiguous_wide_pointer_comparisons)]
+        let same_signer = std::ptr::eq(sender, system);
+        let system_signature: Signature = if same_signer {
+            sender_signature.clone()
+        } else {
+            crate::signature::sign(system, crate::signature::Domain::Statement, &bytes)?
+        };
+        let sender_pk = sender.public_key()?;
         let sender = Sender::new(sender_name.to_string(), sender_pk);
 
         Ok(Message {
+            signature_version: crate::signature::SIGNATURE_VERSION,
             sender,
             sender_signature,
             system_signature,
@@ -749,10 +1331,30 @@ impl Message {
         })
     }
 
-    pub fn verify(&self, system_pk: &StrandSignaturePk) -> Result<()> {
-        let bytes = self.statement.strand_serialize()?;
-        self.sender.pk.verify(&self.sender_signature, &bytes)?;
-        system_pk.verify(&self.system_signature, &bytes)?;
+    /// Refuses a message whose signatures are of another scheme than this
+    /// build's.
+    pub fn check_signature_version(&self) -> Result<()> {
+        if self.signature_version != crate::signature::SIGNATURE_VERSION {
+            return Err(anyhow::anyhow!(
+                "the message's signatures are of scheme v{}, not v{} (refused)",
+                self.signature_version,
+                crate::signature::SIGNATURE_VERSION
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn verify(&self, system_pk: &VerificationKey) -> Result<()> {
+        use crate::signature::{verify, Domain};
+        self.check_signature_version()?;
+        let bytes = self.statement.record_serialize()?;
+        verify(
+            &self.sender.pk,
+            &self.sender_signature,
+            Domain::Statement,
+            &bytes,
+        )?;
+        verify(system_pk, &self.system_signature, Domain::Statement, &bytes)?;
 
         Ok(())
     }
@@ -763,6 +1365,11 @@ impl TryFrom<&Message> for ElectoralLogMessage {
 
     fn try_from(message: &Message) -> Result<ElectoralLogMessage> {
         let version = match &message.statement.body {
+            StatementBody::BallotReceived(_)
+            | StatementBody::PrivacyCastVote(_)
+            | StatementBody::PseudonymResolved(_)
+            | StatementBody::ForensicRead(_)
+            | StatementBody::PrivateBallotEvent(_) => "3".into(),
             StatementBody::CastVoteWithChannel(_, _, _, _, _, _) => {
                 crate::get_cast_vote_channel_schema_version()
             }
@@ -774,8 +1381,8 @@ impl TryFrom<&Message> for ElectoralLogMessage {
             created: crate::timestamp() as i64,
             statement_timestamp: message.statement.head.timestamp as i64,
             statement_kind: message.statement.head.kind.to_string(),
-            message: message.strand_serialize()?,
-            sender_pk: message.sender.pk.to_der_b64_string()?,
+            message: message.record_serialize()?,
+            sender_pk: message.sender.pk.to_b64_string()?,
             version,
             user_id: message.user_id.clone(),
             username: message.username.clone(),
@@ -789,29 +1396,70 @@ impl TryFrom<&Message> for ElectoralLogMessage {
 #[derive(BorshSerialize, BorshDeserialize, Deserialize, Serialize, Clone, std::fmt::Debug)]
 pub struct Sender {
     pub name: String,
-    pub pk: StrandSignaturePk,
+    pub pk: VerificationKey,
 }
 impl Sender {
-    pub fn new(name: String, pk: StrandSignaturePk) -> Sender {
+    pub fn new(name: String, pk: VerificationKey) -> Sender {
         Sender { name, pk }
     }
 }
 
 pub struct SigningData {
-    sender_sk: StrandSignatureSk,
+    sender: SharedSigner,
     sender_name: String,
-    system_sk: StrandSignatureSk,
+    system: SharedSigner,
 }
 impl SigningData {
-    pub fn new(
-        sender_sk: StrandSignatureSk,
+    /// A message whose sender already signed `statement`, attested now with
+    /// this system signer ([`Message::with_sender_signature`]).
+    #[allow(clippy::too_many_arguments)]
+    pub fn attest(
+        &self,
+        statement: Statement,
         sender_name: &str,
-        system_sk: StrandSignatureSk,
+        sender_pk: VerificationKey,
+        sender_signature: Signature,
+        user_id: Option<String>,
+        username: Option<String>,
+    ) -> Result<Message> {
+        Message::with_sender_signature(
+            statement,
+            sender_name,
+            sender_pk,
+            sender_signature,
+            self.system.as_ref(),
+            user_id,
+            username,
+            None,
+            None,
+            None,
+        )
+    }
+    pub fn system_public_key(&self) -> Result<VerificationKey> {
+        self.system.public_key()
+    }
+    /// Signs `canonical` with the event system key under `domain`
+    /// ([`crate::signature`]): never raw bytes.
+    pub fn system_sign(
+        &self,
+        domain: crate::signature::Domain,
+        canonical: &[u8],
+    ) -> Result<Signature> {
+        crate::signature::sign(self.system.as_ref(), domain, canonical)
+    }
+    pub fn new(sender_sk: SigningKey, sender_name: &str, system_sk: SigningKey) -> SigningData {
+        Self::with_signers(software(sender_sk), sender_name, software(system_sk))
+    }
+    /// With signers whose keys may be held elsewhere (see [`MessageSigner`]).
+    pub fn with_signers(
+        sender: SharedSigner,
+        sender_name: &str,
+        system: SharedSigner,
     ) -> SigningData {
         SigningData {
-            sender_sk,
+            sender,
             sender_name: sender_name.to_string(),
-            system_sk,
+            system,
         }
     }
 }
@@ -819,3 +1467,108 @@ impl SigningData {
 #[cfg(test)]
 #[path = "../../tests/support/message_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod attest_tests {
+    use super::*;
+
+    fn certificate(sd: &SigningData) -> (Statement, Message) {
+        let statement = crate::with_timestamp(1_800_000_000, || {
+            Message::certificate_auth_event_statement(
+                EventIdString("event".into()),
+                CertificateAuthEventAction::Import,
+                vec!["CN=one".into()],
+            )
+        });
+        let direct = crate::with_timestamp(1_800_000_000, || {
+            Message::certificate_auth_event_message(
+                EventIdString("event".into()),
+                CertificateAuthEventAction::Import,
+                vec!["CN=one".into()],
+                sd,
+                Some("admin-id".into()),
+                Some("admin".into()),
+            )
+        })
+        .unwrap();
+        (statement, direct)
+    }
+
+    #[test]
+    fn an_admin_signature_made_earlier_is_attested_into_the_same_message() {
+        let admin = SigningKey::generate().unwrap();
+        let system = SigningKey::generate().unwrap();
+        let sd = SigningData::new(admin.clone(), "", system.clone());
+        let (statement, direct) = certificate(&sd);
+        let admin_signature = crate::signature::sign(
+            &admin,
+            crate::signature::Domain::Statement,
+            &statement.record_serialize().unwrap(),
+        )
+        .unwrap();
+        let attested = sd
+            .attest(
+                statement,
+                "",
+                VerificationKey::from_sk(&admin).unwrap(),
+                admin_signature,
+                Some("admin-id".into()),
+                Some("admin".into()),
+            )
+            .unwrap();
+        attested
+            .verify(&VerificationKey::from_sk(&system).unwrap())
+            .unwrap();
+        assert_eq!(attested.sender_signature, direct.sender_signature);
+        assert_eq!(attested.sender.pk, direct.sender.pk);
+        assert_eq!(
+            attested.statement.record_serialize().unwrap(),
+            direct.statement.record_serialize().unwrap()
+        );
+    }
+
+    #[test]
+    fn a_signature_that_does_not_verify_is_never_attested() {
+        let admin = SigningKey::generate().unwrap();
+        let other = SigningKey::generate().unwrap();
+        let system = SigningKey::generate().unwrap();
+        let sd = SigningData::new(admin.clone(), "", system.clone());
+        let (statement, _) = certificate(&sd);
+        let signature = crate::signature::sign(
+            &admin,
+            crate::signature::Domain::Statement,
+            &statement.record_serialize().unwrap(),
+        )
+        .unwrap();
+        let (statement, _) = certificate(&sd);
+        // Another key named as the sender.
+        assert!(sd
+            .attest(
+                statement,
+                "",
+                VerificationKey::from_sk(&other).unwrap(),
+                signature.clone(),
+                None,
+                None,
+            )
+            .is_err());
+        // A tampered statement (another subject).
+        let tampered = crate::with_timestamp(1_800_000_000, || {
+            Message::certificate_auth_event_statement(
+                EventIdString("event".into()),
+                CertificateAuthEventAction::Import,
+                vec!["CN=two".into()],
+            )
+        });
+        assert!(sd
+            .attest(
+                tampered,
+                "",
+                VerificationKey::from_sk(&admin).unwrap(),
+                signature,
+                None,
+                None,
+            )
+            .is_err());
+    }
+}

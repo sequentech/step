@@ -1,5 +1,121 @@
 type Query {
+    tenant_plugins: PluginsRouteOutput!
+    trustee_event_updates: jsonb!
+}
+
+type Mutation {
+    set_tenant_plugin_state(
+        plugin_id: String!
+        state: String!
+        expected_version: Int!
+    ): PluginsRouteOutput!
+    execute_plugin_operation(
+        plugin_id: String!
+        operation: String!
+        data: jsonb!
+    ): PluginsRouteOutput!
+    preview_project_schedule_import(
+        document_id: String
+        applied_task_id: String
+        name: String!
+        timezone: String
+    ): PluginsRouteOutput!
+    import_project_schedule(
+        document_id: String
+        applied_task_id: String
+        name: String!
+        timezone: String
+    ): PluginsRouteOutput!
+    request_server_custody(object: jsonb!): jsonb!
+    submit_trustee_action_result(result: jsonb!): TrusteeReportOutput!
+    register_trustee_keys(registration: jsonb!): TrusteeKeysRegistrationOutput!
+}
+
+type Query {
+    list_trustee_boards: TrusteeBoardsOutput!
+}
+
+type Mutation {
+    report_trustee_board(report: jsonb!): TrusteeReportOutput!
+}
+
+type TrusteeBoard {
+    name: String!
+    kind: String!
+    parent: String
+}
+
+type TrusteeBoardsOutput {
+    boards: [TrusteeBoard!]!
+}
+
+type Query {
+    get_tally_public_verification_boards(
+        election_event_id: String!
+        tally_session_id: String!
+    ): TallyVerificationBoardsOutput!
+}
+
+type TallyVerificationBoard {
+    dkg_board: String!
+    tally_board: String!
+    batch: Int!
+    election_presentation: jsonb
+    contest_presentation: jsonb
+    area_name: String
+    configuration_message: String!
+    ballots_message: String!
+}
+
+type TallyVerificationBoardsOutput {
+    boards: [TallyVerificationBoard!]!
+}
+
+type Query {
+    get_tally_public_verification_transcript(
+        election_event_id: String!
+        tally_session_id: String!
+        tally_board: String!
+    ): TallyVerificationTranscript!
+}
+
+type TallyVerificationTranscript {
+    dkg_messages: [String!]!
+    tally_messages: [String!]!
+}
+
+type Query {
+    get_tally_ballot_inclusion(
+        election_event_id: String!
+        tally_session_id: String!
+        ballot_id: String!
+    ): TallyBallotInclusion!
+}
+
+type TallyBallotInclusion {
+    status: String!
+    reason: String
+}
+
+type TrusteeReportOutput {
+    accepted: Boolean!
+}
+
+type TrusteeKeysRegistrationOutput {
+    status: String!
+}
+
+type Query {
     get_ballot_files_urls(election_event_id: String!): jsonb!
+}
+
+type Query {
+    get_voter_cast_votes(
+        election_event_id: String!
+        election_id: String
+        ballot_id: String
+        ballot_id_prefix: String
+    ): [VoterCastVote!]!
 }
 
 type Mutation {
@@ -13,11 +129,91 @@ type Mutation {
 }
 
 type Mutation {
+    audit_electoral_log(election_event_id: String!): taskOutput!
+}
+
+type Mutation {
+    readiness_check(
+        official_event_id: String!
+        tested_event_id: String!
+        comparison: ReadinessComparison
+        preflight: Boolean
+    ): jsonb!
+}
+
+type Query {
+    electoral_log_console_page(
+        tenant_id: String
+        election_event_id: String!
+        table: String!
+        filters: jsonb
+        order: String
+        after: String
+        limit: Int
+    ): jsonb!
+}
+
+type Query {
+    electoral_log_console_record(
+        tenant_id: String
+        election_event_id: String!
+        election_id: String
+        position: Int!
+    ): jsonb!
+}
+
+type Query {
+    electoral_log_console_query(
+        tenant_id: String!
+        election_event_id: String!
+        sql: String!
+    ): jsonb!
+}
+
+type Query {
+    electoral_log_console_tenants: jsonb!
+}
+
+type Query {
+    task_queues_overview: jsonb!
+}
+
+type Query {
+    task_queues_throughput(
+        queue: String!
+        hours: Int
+        bucket_minutes: Int
+    ): jsonb!
+}
+
+type Query {
+    task_queues_messages(
+        queue: String!
+        state: String!
+        before: String
+        limit: Int
+    ): jsonb!
+}
+
+type Query {
+    task_queues_query(sql: String!): jsonb!
+}
+
+type Mutation {
+    task_queues_dead_letters(
+        operation: String!
+        message_ids: [String!]!
+    ): jsonb!
+}
+
+type Mutation {
     call_plugin_route(path: String!, data: jsonb!): PluginsRouteOutput!
 }
 
 type Mutation {
-    check_private_key(object: CheckPrivateKeyInput!): CheckPrivateKeyOutput
+    confirm_key_custody(
+        object: ConfirmKeyCustodyInput!
+    ): ConfirmKeyCustodyOutput
 }
 
 type Query {
@@ -25,9 +221,9 @@ type Query {
 }
 
 type Query {
-    key_share_signature_status(
-        object: KeyShareSignatureStatusInput!
-    ): KeyShareSignatureStatusOutput
+    custody_proof_signature_status(
+        object: CustodyProofSignatureStatusInput!
+    ): CustodyProofSignatureStatusOutput
 }
 
 type Query {
@@ -141,6 +337,16 @@ type Mutation {
 }
 
 type Mutation {
+    record_transmission_download(
+        election_event_id: uuid!
+        election_id: uuid!
+        area_id: uuid!
+        tally_session_id: uuid!
+        document_id: uuid!
+    ): RecordTransmissionDownloadOutput
+}
+
+type Mutation {
     create_user(
         tenant_id: String!
         election_event_id: String
@@ -156,6 +362,20 @@ type Mutation {
 
 type Mutation {
     delete_tenant(tenant_id: String!): DeleteTenant
+}
+
+type Query {
+    tenant_reset_preview(tenant_id: String!): jsonb!
+}
+
+type Mutation {
+    reset_tenant(
+        tenant_id: String!
+        confirmation: String!
+        erase_ballots_confirmation: String
+        delete_tenants_confirmation: [String!]
+        delete_tenant_ids: [String!]
+    ): jsonb!
 }
 
 type Mutation {
@@ -315,6 +535,24 @@ type Mutation {
         created_from: String
         created_to: String
         time_zone: String
+        scope: String
+        election_id: String
+        area_id: String
+        username: String
+        area_ids: [String!]
+        account_kind: String
+        tally_authorization: Boolean
+    ): ExportLogsOutput
+}
+
+type Mutation {
+    export_tenant_logs(
+        format: String!
+        scope: String!
+        username: String
+        created_from: String
+        created_to: String
+        time_zone: String
     ): ExportLogsOutput
 }
 
@@ -471,6 +709,18 @@ type Query {
 }
 
 type Query {
+    getElectionEventDashboardScope(
+        election_event_id: uuid!
+    ): ElectionEventDashboardScopeOutput
+}
+
+type Query {
+    getElectionEventVoterListScope(
+        election_event_id: uuid!
+    ): ElectionEventVoterListScopeOutput
+}
+
+type Query {
     getElectionStats(object: ElectionStatsInput!): ElectionStatsOutput
 }
 
@@ -480,6 +730,13 @@ type Mutation {
         ballot_publication_id: uuid!
         limit: Int
     ): GetBallotPublicationChangesOutput
+}
+
+type Mutation {
+    check_ballot_publication_design(
+        election_event_id: uuid!
+        ballot_publication_id: uuid!
+    ): CheckBallotPublicationDesignOutput
 }
 
 type Mutation {
@@ -493,7 +750,9 @@ type Query {
 }
 
 type Mutation {
-    get_private_key(object: GetPrivateKeyInput!): GetPrivateKeyOutput
+    get_custody_request(
+        object: GetCustodyRequestInput!
+    ): GetCustodyRequestOutput
 }
 
 type Query {
@@ -514,6 +773,8 @@ type Mutation {
         is_public: Boolean!
         is_local: Boolean
         election_event_id: String
+        configuration_package: Boolean
+        configuration_package_v2: Boolean
     ): GetUploadUrlOutput
 }
 
@@ -592,6 +853,35 @@ type Mutation {
 }
 
 type Mutation {
+    set_configuration_signing(
+        tenant_id: String!
+        configuration_signing: jsonb!
+    ): SetConfigurationSigningOutput
+}
+
+type Mutation {
+    apply_configuration_package(
+        encrypted_payload_sha256: String
+        keep_messaging_providers: [String!]
+        preview_task_id: uuid
+        tenant_id: String!
+        document_id: String!
+        mode: String!
+        requirements: jsonb
+        projects: String
+        projects_timezone: String
+        import_sections: [String!]
+    ): ApplyConfigurationPackageOutput
+}
+
+type Mutation {
+    unwrap_configuration_package(
+        document_id: String!
+        sealed_transfer: String!
+    ): UnwrapConfigurationPackageOutput!
+}
+
+type Mutation {
     import_tenant_config(
         tenant_id: String!
         document_id: String!
@@ -628,6 +918,29 @@ type Mutation {
 }
 
 type Mutation {
+    receive_ballot(
+        election_id: uuid!
+        ballot_id: String!
+        content: String!
+    ): ReceiveBallotOutput
+}
+
+type Mutation {
+    issue_voter_credential(
+        election_id: uuid!
+        voter_signing_pk: String!
+    ): IssueVoterCredentialOutput
+}
+
+type Mutation {
+    cast_ballot(
+        election_id: uuid!
+        ballot_id: String!
+        cast_signature: String!
+    ): CastBallotOutput
+}
+
+type Mutation {
     limit_access_by_countries(
         voting_countries: [String!]!
         enroll_countries: [String!]!
@@ -641,17 +954,9 @@ type Query {
         election_event_id: String
         filter: ElectoralLogFilter
         order_by: ElectoralLogOrderBy
+        election_id: String
+        area_ids: [String!]
     ): DataListElectoralLog
-}
-
-type Query {
-    listPgaudit(
-        limit: Int
-        offset: Int
-        filter: PgAuditFilter
-        order_by: PgAuditOrderBy
-        audit_table: PgAuditTable
-    ): DataListPgAudit
 }
 
 type Query {
@@ -679,12 +984,11 @@ type Query {
 }
 
 type Query {
-    logEvent(
+    locate_ballot(
         election_event_id: uuid!
-        message_type: String!
-        user_id: String
-        body: String!
-    ): LogEventOutput
+        election_id: uuid!
+        ballot_id: String!
+    ): LocateBallotOutput
 }
 
 type Mutation {
@@ -714,6 +1018,13 @@ type Mutation {
 }
 
 type Mutation {
+    design_publish_ballot(
+        election_event_id: uuid!
+        ballot_publication_id: uuid!
+    ): DesignPublishBallotOutput
+}
+
+type Mutation {
     render_document_pdf(
         document_id: uuid!
         election_event_id: uuid
@@ -722,9 +1033,9 @@ type Mutation {
 }
 
 type Mutation {
-    restore_private_key(
-        object: RestorePrivateKeyInput!
-    ): RestorePrivateKeyOutput
+    authorize_tally_custody(
+        object: AuthorizeTallyCustodyInput!
+    ): AuthorizeTallyCustodyOutput
 }
 
 type Mutation {
@@ -743,6 +1054,12 @@ type Mutation {
         election_id: String!
         key: String!
     ): SetCustomUrlsOutput
+}
+
+type Mutation {
+    set_google_service_account_key(
+        service_account_key: jsonb!
+    ): SetGoogleServiceAccountKeyOutput
 }
 
 type Mutation {
@@ -900,14 +1217,20 @@ enum ReportEncryptionPolicy {
     configured_password
 }
 
+"""
+Absent or production is the strict check that alone can sign ReadinessVerified.
+The rehearsal modes are read-only comparisons and never write.
+"""
+enum ReadinessComparison {
+    production
+    rehearsal_ert_stl
+    rehearsal_official_ert
+    rehearsal_official_stl
+}
+
 enum OrderDirection {
     asc
     desc
-}
-
-enum PgAuditTable {
-    pgaudit_hasura
-    pgaudit_keycloak
 }
 
 enum VotingStatus {
@@ -924,32 +1247,15 @@ enum VotingStatusChannel {
     TELEPHONE
 }
 
+enum RestorePrivateKeyOutcome {
+    ALREADY_RESTORED
+    INVALID
+    RESTORED
+}
+
 input TemplateInput {
     template: String!
     format: String!
-}
-
-input PgAuditFilter {
-    id: String
-    audit_type: String
-    class: String
-    command: String
-    dbname: String
-    session_id: String
-    statement: String
-    user: String
-}
-
-input PgAuditOrderBy {
-    id: OrderDirection
-    audit_type: OrderDirection
-    class: OrderDirection
-    command: OrderDirection
-    dbname: OrderDirection
-    server_timestamp: OrderDirection
-    session_id: OrderDirection
-    statement: OrderDirection
-    user: OrderDirection
 }
 
 input ElectoralLogFilter {
@@ -963,6 +1269,11 @@ input ElectoralLogFilter {
     created_to: String
     statement_timestamp_from: String
     statement_timestamp_to: String
+    channel: String
+    outcome: String
+    event_type: String
+    log_type: String
+    reference: String
 }
 
 input ElectoralLogOrderBy {
@@ -988,6 +1299,7 @@ input CreateElectionEventInput {
     annotations: jsonb
     tenant_id: String!
     name: String!
+    external_id: String
     description: String
     presentation: jsonb
     bulletin_board_reference: jsonb
@@ -1051,16 +1363,17 @@ input ElectionStatsInput {
     bucket_count: Int
 }
 
-input GetPrivateKeyInput {
+input GetCustodyRequestInput {
     election_event_id: String!
     keys_ceremony_id: String!
+    tally_session_id: String
 }
 
-input CheckPrivateKeyInput {
+input ConfirmKeyCustodyInput {
     election_event_id: String!
     keys_ceremony_id: String!
-    private_key_base64: String!
-    key_share_sha256: String
+    custody_proof_json: String!
+    custody_proof_sha256: String
     signing_request_id: uuid
 }
 
@@ -1137,6 +1450,8 @@ input CreatePermissionInput {
 }
 
 input GetManualVerificationInput {
+    recover_request_id: String
+    initiation_id: String
     tenant_id: String!
     election_event_id: String!
     voter_id: String!
@@ -1151,17 +1466,17 @@ input KeycloakRole2 {
     client_roles: jsonb
 }
 
-input KeyShareSignatureStatusInput {
+input CustodyProofSignatureStatusInput {
     election_event_id: String!
     keys_ceremony_id: String
     tally_session_id: String
 }
 
-input RestorePrivateKeyInput {
+input AuthorizeTallyCustodyInput {
     election_event_id: String!
-    private_key_base64: String!
+    custody_proof_json: String!
     tally_session_id: String!
-    key_share_sha256: String
+    custody_proof_sha256: String
     signing_request_id: uuid
 }
 
@@ -1207,6 +1522,7 @@ input ExportOptions {
     applications: Boolean
     tally: Boolean
     include_certificates: Boolean
+    include_integration_secrets: Boolean
 }
 
 input ApplicationVerifyBody {
@@ -1256,6 +1572,7 @@ input CountUsersInput {
 }
 
 type GetManualVerificationOutput {
+    signing_request: jsonb
     document_id: String
     status: String
 }
@@ -1265,8 +1582,8 @@ type CreateKeysCeremonyOutput {
     error_message: String
 }
 
-type GetPrivateKeyOutput {
-    private_key_base64: String!
+type GetCustodyRequestOutput {
+    custody_request_json: String!
 }
 
 type CastVotesPerDay {
@@ -1279,6 +1596,24 @@ type CastVotesPerDay {
 type VotersByChannel {
     channel: String!
     count: Int!
+}
+
+enum ElectionEventDashboardScope {
+    EVENT
+    ELECTION
+}
+
+type ElectionEventDashboardScopeOutput {
+    scope: ElectionEventDashboardScope!
+}
+
+enum ElectionEventVoterListScope {
+    EVENT
+    ELECTION
+}
+
+type ElectionEventVoterListScopeOutput {
+    scope: ElectionEventVoterListScope!
 }
 
 type ElectionEventStatsOutput {
@@ -1297,7 +1632,7 @@ type ElectionStatsOutput {
     votes_per_day: [CastVotesPerDay]!
 }
 
-type CheckPrivateKeyOutput {
+type ConfirmKeyCustodyOutput {
     is_valid: Boolean!
     signing_request: SigningRequestSummary
 }
@@ -1329,25 +1664,8 @@ type ScheduledEventOutput {
     created_by: String
 }
 
-type PgAuditRow {
-    id: Int!
-    audit_type: String!
-    class: String!
-    command: String!
-    dbname: String!
-    server_timestamp: Int!
-    session_id: String!
-    statement: String!
-    user: String!
-}
-
 type Aggregate {
     count: Int!
-}
-
-type DataListPgAudit {
-    items: [PgAuditRow]!
-    total: TotalAggregate!
 }
 
 type TotalAggregate {
@@ -1361,19 +1679,38 @@ type ElectoralLogRow {
     statement_kind: String!
     message: String!
     user_id: String!
+    username: String
+}
+
+type VoterCastVote {
+    id: String!
+    tenant_id: String!
+    election_event_id: String!
+    election_id: String
+    area_id: String
+    ballot_id: String
+    status: String!
+    created_at: String
+    content: String
 }
 
 type CastVoteEntry {
     statement_timestamp: Int!
     statement_kind: String!
     ballot_id: String!
-    username: String
-    message: String
 }
 
 type ListCastVoteMessagesOutput {
     list: [CastVoteEntry]!
     total: Int!
+}
+
+type LocateBallotOutput {
+    status: String!
+    ballot_id: String
+    content: String
+    cast_at: String
+    checks_available_until: String
 }
 
 type DataListElectoralLog {
@@ -1415,7 +1752,7 @@ type KeycloakUserArea {
 type VotesInfo {
     election_id: String!
     num_votes: Int!
-    last_voted_at: String!
+    last_voted_at: String
 }
 
 type KeycloakUser {
@@ -1469,9 +1806,18 @@ type KeycloakRole {
     client_roles: jsonb
 }
 
+type ConfigurationPackageUnwrapRecipient {
+    kty: String!
+    crv: String!
+    kid: String!
+    x: String!
+    y: String!
+}
+
 type GetUploadUrlOutput {
     url: String!
     document_id: String!
+    unwrap_recipient: ConfigurationPackageUnwrapRecipient
 }
 
 type DeleteUserOutput {
@@ -1520,13 +1866,29 @@ type PublishBallotOutput {
     signing_request: SigningRequestSummary
 }
 
+type DesignPublishBallotOutput {
+    ballot_publication_id: uuid!
+    design_published: Boolean!
+    for_voting: Boolean!
+    signing_request: SigningRequestSummary
+}
+
 type GenerateBallotPublicationOutput {
     ballot_publication_id: uuid!
     task_execution: tasks_execution_type!
+    skipped_elections: [SkippedElection!]
 }
 
 type UpdateEventVotingStatusOutput {
     election_event_id: uuid
+    skipped_elections: [SkippedElection!]
+    signing_request: SigningRequestSummary
+}
+
+type SkippedElection {
+    election_id: uuid!
+    election_name: String
+    reason: String!
 }
 
 type UpdateElectionVotingStatusOutput {
@@ -1544,12 +1906,33 @@ type GetBallotPublicationChangesOutput {
     previous: BallotPublicationStyles
 }
 
-type KeyShareSignatureStatusOutput {
+type DesignReviewRuntime {
+    enrollment: String
+    locked_down: String
+}
+
+type SignedDesignReview {
+    external_id: String!
+    revision: Int!
+    manifest_sha256: String!
+    approved: Boolean!
+    mismatches: [String!]!
+    restored: DesignReviewRuntime
+}
+
+type CheckBallotPublicationDesignOutput {
+    ballot_publication_id: String!
+    published: Boolean!
+    signed: SignedDesignReview
+    official_keys: Boolean!
+}
+
+type CustodyProofSignatureStatusOutput {
     signature_needed: Boolean!
     signed: Boolean!
 }
 
-type RestorePrivateKeyOutput {
+type AuthorizeTallyCustodyOutput {
     is_valid: Boolean!
     signing_request: SigningRequestSummary
 }
@@ -1564,10 +1947,39 @@ type InsertCastVoteOutput {
     labels: jsonb
     annotations: jsonb
     content: String
-    cast_ballot_signature: bytea!
+    cast_ballot_signature: bytea
     voter_id_string: String
     election_event_id: uuid!
     ballot_id: String
+}
+
+type IssueVoterCredentialOutput {
+    voter_credential: jsonb!
+}
+
+type ReceiveBallotOutput {
+    tenant_id: uuid!
+    election_event_id: uuid!
+    election_id: uuid!
+    ballot_hash: String!
+    voter_signing_pk: String!
+    voter_ballot_signature: String!
+    received_at: String!
+    key_id: String!
+    received_signature: String!
+    ballot_id: String!
+}
+
+type CastBallotOutput {
+    election_event_id: uuid!
+    election_id: uuid!
+    ballot_id: String!
+    received_at: String!
+    cast_at: String!
+    key_id: String!
+    cast_signature: String!
+    cast_receipt_signature: String!
+    cast_vote_id: uuid!
 }
 
 type createBallotReceiptOutput {
@@ -1743,10 +2155,6 @@ type documentTaskOutput {
     document_id: String!
 }
 
-type LogEventOutput {
-    electionEventId: String
-}
-
 type SetCustomUrlOutput {
     url: String!
 }
@@ -1776,6 +2184,11 @@ type ExportTasksExecutionOutput {
 type createTransmissionPackageOutput {
     error_msg: String
     task_execution: tasks_execution_type
+}
+
+type RecordTransmissionDownloadOutput {
+    file_name: String!
+    sha256: String!
 }
 
 type GetEventListOutput {
@@ -1929,6 +2342,90 @@ type SetVoterAuthenticationOutput {
     message: String
 }
 
+type Query {
+    get_architect_approval_policy(
+        tenant_id: String!
+    ): ArchitectApprovalPolicyOutput
+}
+
+type Mutation {
+    set_architect_approval_policy(
+        tenant_id: String!
+        required_approvals: Int
+        generation: String!
+    ): ArchitectApprovalPolicyOutput
+}
+
+type ArchitectApprovalPolicyOutput {
+    required_approvals: Int
+    generation: String!
+}
+
+type Query {
+    get_architect_signer_roster_status(
+        tenant_id: uuid!
+    ): ArchitectSignerRosterStatus
+    preview_architect_signer_roster(
+        tenant_id: uuid!
+        roster_json: String!
+        expected_sha256: String!
+    ): ArchitectSignerRosterPreview
+}
+
+type Mutation {
+    activate_architect_signer_roster(
+        tenant_id: uuid!
+        roster_json: String!
+        expected_sha256: String!
+        generation: String!
+    ): ArchitectSignerRosterStatus
+}
+
+enum ArchitectSignerRosterMode {
+    not_enabled
+    site_pinned
+    portal_managed
+    unavailable
+}
+
+type ArchitectSignerRosterStatus {
+    mode: ArchitectSignerRosterMode!
+    generation: String!
+    active_sha256: String
+    required_approvals: Int!
+    can_manage: Boolean!
+}
+
+type ArchitectSignerRosterPreview {
+    generation: String!
+    candidate_sha256: String!
+    approver_count: Int!
+    final_signer_count: Int!
+    rp_id: String!
+    origins: [String!]!
+}
+
+type SetConfigurationSigningOutput {
+    saved: Boolean!
+    check: jsonb!
+}
+
+type ApplyConfigurationPackageOutput {
+    task_execution: tasks_execution_type!
+}
+
+enum ConfigurationPackageUnwrapFailure {
+    decrypt
+    mismatch
+    refused
+    unavailable
+}
+
+type UnwrapConfigurationPackageOutput {
+    sha256: String
+    failure: ConfigurationPackageUnwrapFailure
+}
+
 type ImportTenantOutput {
     message: String
     error: String
@@ -1944,6 +2441,7 @@ type ExportElectionEventOutput {
 type GenerateTemplateOutput {
     document_id: String!
     task_execution: tasks_execution_type
+    signing_request: SigningRequestSummary
 }
 
 type ApplicationChangeStatusOutput {
@@ -1977,6 +2475,10 @@ type ExportTallyResultsOutput {
 
 type GenerateGoogleMeetOutput {
     meet_link: String
+}
+
+type SetGoogleServiceAccountKeyOutput {
+    client_email: String!
 }
 
 type GeneratePreviewUrlOutput {
@@ -2247,6 +2749,31 @@ type Mutation {
     ): MonitoringExportOutput!
 }
 
+type Query {
+    monitoringListHelpdeskIssues(
+        election_event_id: uuid!
+        election_id: uuid
+        status: String
+        limit: Int
+        offset: Int
+    ): MonitoringListHelpdeskIssuesOutput!
+}
+
+type Mutation {
+    monitoringRecordHelpdeskIssues(
+        election_event_id: uuid!
+        issues: jsonb!
+    ): MonitoringRecordHelpdeskIssuesOutput!
+}
+
+type Mutation {
+    monitoringSetHelpdeskIssueStatus(
+        election_event_id: uuid!
+        issue_id: uuid!
+        status: String!
+    ): MonitoringSetHelpdeskIssueStatusOutput!
+}
+
 type MonitoringSnapshot {
     revision: Int!
     as_of: String!
@@ -2430,6 +2957,31 @@ type MonitoringExportOutput {
     task_execution: tasks_execution_type
 }
 
+type MonitoringHelpdeskIssue {
+    id: String!
+    post_id: String
+    post: String
+    region: String
+    category: String!
+    status: String!
+    reported_at: String!
+    resolved_at: String
+    external_id: String
+}
+
+type MonitoringListHelpdeskIssuesOutput {
+    issues: [MonitoringHelpdeskIssue!]!
+    total: Int!
+}
+
+type MonitoringRecordHelpdeskIssuesOutput {
+    issue_ids: [String!]!
+}
+
+type MonitoringSetHelpdeskIssueStatusOutput {
+    issue: MonitoringHelpdeskIssue!
+}
+
 type Mutation {
     signingCheckCertificate(
         request_id: uuid!
@@ -2481,6 +3033,18 @@ type Mutation {
     ): SigningCertificateIdOutput!
 }
 
+type Mutation {
+    signingDisableMemberKey(
+        user_id: String!
+        reason: String!
+    ): SigningDisableMemberKeyOutput!
+}
+
+type SigningDisableMemberKeyOutput {
+    member_key_id: uuid!
+    cancelled_request_ids: [uuid!]!
+}
+
 type SigningCheckCertificateOutput {
     checks: jsonb!
     certificate: jsonb
@@ -2523,6 +3087,14 @@ type Mutation {
 }
 
 type Mutation {
+    signingApproveServerHeld(request_id: uuid!): SigningApproveOutput!
+}
+
+type Query {
+    signingServerHeldSigning: SigningServerHeldSigningOutput!
+}
+
+type Mutation {
     signingOpenFailure(
         request_id: uuid!
         file_name: String!
@@ -2536,6 +3108,14 @@ type Mutation {
 
 type Mutation {
     signingCancel(request_id: uuid!, reason: String): SigningRequestIdOutput!
+}
+
+type Mutation {
+    signingArchive(
+        election_event_id: uuid!
+        request_id: uuid!
+        change: String!
+    ): SigningArchiveOutput!
 }
 
 type Mutation {
@@ -2561,6 +3141,7 @@ type Mutation {
         expires_minutes: Int
         expected_revision: Int!
         roles: SigningRoleChangesInput
+        signing_request_id: uuid
     ): SigningPutRuleOutput!
 }
 
@@ -2575,6 +3156,9 @@ type Query {
 
 type Query {
     signingEventInfo(election_event_id: uuid!): SigningEventInfoOutput!
+    signingWaitingRequests(
+        election_event_id: uuid!
+    ): SigningWaitingRequestsOutput!
     signingHeldReportRequests(
         election_event_id: uuid!
     ): SigningHeldReportRequestsOutput!
@@ -2594,6 +3178,10 @@ type SigningRequestIdOutput {
     request_id: uuid!
 }
 
+type SigningServerHeldSigningOutput {
+    availability: String!
+}
+
 type SigningExportOutput {
     document_id: String!
     sha256: String!
@@ -2602,18 +3190,29 @@ type SigningExportOutput {
 }
 
 type SigningPutRuleOutput {
-    revision: Int!
-    cancelled: [uuid!]!
-    rule: jsonb!
-    short_posts: jsonb!
-    warnings: [String!]!
+    revision: Int
+    cancelled: [uuid!]
+    rule: jsonb
+    short_posts: jsonb
+    warnings: [String!]
     applies: String
     outcome_changes: jsonb
+    signing_request: SigningRequestSummary
+    expected_revision: Int
+}
+
+type SigningArchiveOutput {
+    request_id: uuid!
+    outcome: String!
 }
 
 type SigningEventInfoOutput {
     time_zone: String
     titles: jsonb!
+}
+
+type SigningWaitingRequestsOutput {
+    requests: jsonb!
 }
 
 type SigningRuleCapacityOutput {
@@ -2788,4 +3387,358 @@ type Query {
 
 type GetLifecycleSnapshotsOutput {
     snapshots: jsonb!
+}
+
+type Mutation {
+    upsert_messaging_account(
+        id: uuid
+        channel: String
+        name: String!
+        sender: jsonb!
+        limits: jsonb
+        provider_approval: String
+        is_default: Boolean
+        credentials: jsonb
+        credentials_check: String
+    ): MessagingAccountOutput
+}
+
+type Mutation {
+    delete_messaging_account(id: uuid!): MessagingAccountOutput
+}
+
+type Mutation {
+    replace_messaging_account_credentials(
+        id: uuid!
+        credentials: jsonb!
+        generate_verify_token: Boolean
+        generate_report_credentials: Boolean
+    ): ReplaceMessagingAccountCredentialsOutput
+}
+
+type Query {
+    messaging_account_callback_url(
+        account_id: uuid!
+    ): MessagingAccountCallbackUrlOutput
+}
+
+type Query {
+    messaging_account_change_impact(
+        account_id: uuid!
+        page_id: String
+    ): MessagingAccountChangeImpactOutput
+}
+
+type Query {
+    messaging_event_stats(election_event_id: uuid!): MessagingEventStatsOutput
+}
+
+type Query {
+    messaging_voter_counts(election_event_id: uuid!): MessagingVoterCountsOutput
+}
+
+type Mutation {
+    messaging_recount_voters(
+        election_event_id: uuid!
+    ): MessagingRecountVotersOutput
+}
+
+type Query {
+    messaging_audience_preview(
+        election_event_id: uuid!
+        audience_selection: String
+        voter_ids: [String!]
+    ): MessagingAudiencePreviewOutput
+}
+
+type Query {
+    messaging_monthly_volumes(
+        month: String!
+        election_event_id: uuid
+    ): MessagingMonthlyVolumesOutput
+}
+
+type Query {
+    find_applications_by_support_reference(
+        election_event_id: uuid!
+        reference: String!
+        permission_label: String
+    ): FindApplicationsBySupportReferenceOutput
+}
+
+type Query {
+    messaging_callback_status: MessagingCallbackStatusOutput
+}
+
+type Query {
+    messaging_fake_provider_messages: MessagingFakeProviderMessagesOutput
+}
+
+type Query {
+    messaging_fake_provider_message(id: String!): MessagingFakeProviderMessage
+}
+
+type Mutation {
+    messaging_fake_provider_get_started(
+        link: String!
+    ): MessagingFakeProviderGetStartedOutput
+}
+
+type Mutation {
+    check_messaging_account(id: uuid!): CheckMessagingAccountOutput
+}
+
+type Mutation {
+    test_messaging_account(
+        id: uuid!
+        purpose: String!
+        destination: String!
+        language: String
+        template: String
+    ): TestMessagingAccountOutput
+}
+
+type Mutation {
+    update_event_messaging_config(
+        election_event_id: uuid!
+        config: jsonb!
+    ): UpdateEventMessagingConfigOutput
+}
+
+type MessagingAccountOutput {
+    id: uuid!
+    callback_url: String
+    callback_reason: String
+}
+
+type ReplaceMessagingAccountCredentialsOutput {
+    replaced: [String!]!
+    verify_token: String
+    report_username: String
+    report_password: String
+}
+
+type CheckMessagingAccountOutput {
+    status: jsonb!
+    callback_url: String
+    callback_reason: String
+}
+
+type MessagingAccountCallbackUrlOutput {
+    callback_url: String
+    reason: String
+}
+
+type MessagingAccountChangeImpactOutput {
+    affected_voters: Int!
+    events: Int!
+}
+
+type MessagingCallbackStatusOutput {
+    accounts: [MessagingAccountCallbackStatus!]!
+    fake_provider_available: Boolean!
+    provider_policy: String!
+    simulated_channels: [String!]
+}
+
+type MessagingFakeProviderMessagesOutput {
+    messages: [MessagingFakeProviderMessage!]!
+}
+
+type MessagingFakeProviderMessage {
+    id: String!
+    provider_message_id: String!
+    received_at: String!
+    channel: String!
+    provider: String!
+    sender: String!
+    recipient: String!
+    content: MessagingFakeProviderContent!
+    report: MessagingFakeProviderReport!
+}
+
+type MessagingFakeProviderContent {
+    text: String
+    subject: String
+    html: String
+    has_html: Boolean!
+    truncated: Boolean!
+    template_name: String
+    template_language: String
+    parameters: [MessagingFakeProviderParameter!]!
+    code: String
+}
+
+type MessagingFakeProviderParameter {
+    name: String
+    value: String!
+}
+
+type MessagingFakeProviderReport {
+    state: String!
+    status: Int
+    reason: String
+}
+
+type MessagingFakeProviderGetStartedOutput {
+    status: Int
+    reason: String
+}
+
+type MessagingAccountCallbackStatus {
+    account_id: uuid!
+    blockers: [String!]!
+    reasons: [String!]!
+}
+
+type MessagingEventStatsOutput {
+    channels: [MessagingChannelStats!]!
+}
+
+type MessagingChannelStats {
+    channel: String
+    sent_last_24h: Int!
+    queued: Int!
+    accepted: Int!
+    delivered: Int!
+    failed: Int!
+    unknown: Int!
+    unresolved: Int!
+}
+
+type MessagingAudiencePreviewOutput {
+    total: Int!
+    will_send: Int!
+    channels: [MessagingAudienceChannel!]!
+    status: MessagingVoterCountStatus!
+}
+
+type MessagingVoterCountStatus {
+    computed_at: String
+    pending: Boolean!
+    outcome: String
+}
+
+type MessagingVoterCountsOutput {
+    total: Int!
+    channels: [MessagingVoterChannel!]!
+    status: MessagingVoterCountStatus!
+}
+
+type MessagingVoterChannel {
+    channel: String
+    voters: Int!
+    not_offered: Int!
+}
+
+type MessagingRecountVotersOutput {
+    requested: Boolean!
+    status: MessagingVoterCountStatus!
+}
+
+type MessagingAudienceChannel {
+    channel: String
+    voters: Int!
+    not_offered: Int!
+    sends_from: String
+    account_id: uuid
+    account_name: String
+}
+
+type MessagingMonthlyVolumesOutput {
+    month: String!
+    rows: [MessagingMonthlyVolume!]!
+}
+
+type MessagingMonthlyVolume {
+    channel: String!
+    account_id: uuid
+    account_name: String
+    destination_country: String
+    billing_category: String
+    billable: Boolean
+    messages: Int!
+}
+
+type FindApplicationsBySupportReferenceOutput {
+    reference: String!
+    application_ids: [uuid!]!
+}
+
+type TestMessagingAccountOutput {
+    message_id: String
+    state: String!
+    reason: String
+}
+
+type UpdateEventMessagingConfigOutput {
+    errors: jsonb!
+}
+
+# Ballot views expose pseudonyms; private reads have separately granted permissions.
+type Query {
+    ballot_box_log(
+        election_event_id: uuid!
+        election_id: uuid
+        prefix: String
+        cursor: String
+        limit: Int
+    ): BallotPrivacyPayload!
+    ballot_box_own(
+        election_event_id: uuid!
+        election_id: uuid
+    ): BallotPrivacyPayload!
+    ballot_box_entry(
+        election_event_id: uuid!
+        election_id: uuid!
+        ballot_id: String!
+    ): BallotPrivacyPayload!
+    ballot_box_keys(
+        election_event_id: uuid!
+        election_id: uuid!
+        ballot_id: String
+    ): BallotPrivacyPayload!
+    ballot_privacy_settings(election_event_id: uuid!): BallotPrivacyPayload!
+    forensic_network_summary(
+        election_event_id: uuid!
+        election_id: uuid
+        ip: String
+        country: String
+        limit: Int
+        offset: Int
+        operation: String
+    ): BallotPrivacyPayload!
+    forensic_network_detail(
+        election_event_id: uuid!
+        election_id: uuid
+        ip: String!
+        cursor: String
+        limit: Int
+    ): BallotPrivacyPayload!
+}
+type Mutation {
+    resolve_voter_pseudonym(
+        election_event_id: uuid!
+        pseudonym: String!
+        reason: String!
+    ): BallotPrivacyPayload!
+}
+type BallotPrivacyPayload {
+    payload: jsonb!
+}
+
+type Query {
+    receipt_document(
+        election_event_id: uuid!
+        document_id: uuid!
+    ): BallotPrivacyPayload!
+}
+
+type Mutation {
+    audit_ballot(election_id: uuid!, ballot_id: String!): AuditBallotOutput!
+}
+
+type AuditBallotOutput {
+    ballot_id: String!
+    status: String!
 }

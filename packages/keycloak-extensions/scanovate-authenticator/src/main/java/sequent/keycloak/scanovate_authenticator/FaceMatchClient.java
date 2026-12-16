@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.util.Base64;
 import java.util.Map;
+import sequent.keycloak.authenticator.diagnostics.ScanovateDiagnostics.ServiceError;
 
 /**
  * Client for the 1:1 API of the on-premise Scanovate Face Match service, which compares the faces
@@ -65,17 +66,19 @@ public class FaceMatchClient {
   }
 
   /**
-   * Compares the faces of two JPEG images. Images may show several faces, such as the ghost
-   * portrait of an ID or the ID held next to the voter's face: the best matching faces are
-   * compared.
+   * Compares the faces of two JPEG images.
    *
+   * @param allowMultipleFaces whether an image may show several faces, such as the document held
+   *     next to the voter's face, of which the largest is compared. Otherwise an image with several
+   *     faces doesn't match (status 1102), as a second face where one is expected is a risk.
    * @throws IOException if the service is unreachable or answers with an error or a malformed body
    */
-  public FaceComparison compare(byte[] image1, byte[] image2) throws IOException {
+  public FaceComparison compare(byte[] image1, byte[] image2, boolean allowMultipleFaces)
+      throws IOException {
     ObjectNode body = MAPPER.createObjectNode();
     body.put("image_1_base64", Base64.getEncoder().encodeToString(image1));
     body.put("image_2_base64", Base64.getEncoder().encodeToString(image2));
-    body.put("allow_multiple_faces", true);
+    body.put("allow_multiple_faces", allowMultipleFaces);
     String payload = MAPPER.writeValueAsString(body);
     JsonNode response =
         requests.execute(
@@ -91,14 +94,14 @@ public class FaceMatchClient {
   private static boolean requiredBoolean(JsonNode response, String field) throws IOException {
     JsonNode value = response.get(field);
     if (value == null || !value.isBoolean()) {
-      throw new IOException(COMPARE_PATH + " response is missing " + field);
+      throw new ServiceFailure(ServiceError.MALFORMED_RESPONSE);
     }
     return value.asBoolean();
   }
 
   private static double requiredNumber(JsonNode value, String field) throws IOException {
     if (value == null || !value.isNumber()) {
-      throw new IOException(COMPARE_PATH + " response is missing " + field);
+      throw new ServiceFailure(ServiceError.MALFORMED_RESPONSE);
     }
     return value.asDouble();
   }

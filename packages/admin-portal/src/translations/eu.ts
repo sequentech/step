@@ -1,10 +1,620 @@
 // SPDX-FileCopyrightText: 2025 Enric Badia <enric@xtremis.com>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-import {TranslationType} from "./en"
+import englishTranslation, {TranslationType} from "./en"
 
 const basqueTranslation: TranslationType = {
     translations: {
+        architectApprovalPolicy: englishTranslation.translations.architectApprovalPolicy,
+        configurationSigning: {
+            title: "Paketeen sinaduraren konfiantza",
+            description:
+                "Maizter honek zein konfigurazio-pakete inportatzen dituen: paketeak sinatuta egon behar duen, bere sinadura-gakoak eta onesleen ziurtagiriek zein errotara kateatu behar duten, eta pertsona desberdinen zenbat onespen behar dituen. Hemen ziurtagiriak soilik onartzen dira, inoiz ez gakoak.",
+            current: "Orain:",
+            policy: "Sinadurak",
+            requiredApprovals: "Beharrezko onespenak",
+            requiredApprovalsHelp:
+                "Pakete batek behar dituen pertsona desberdinen onespen baliodunak (0tik 16ra).",
+            packageRoots: "Paketeen sinadura-erroak (PEM)",
+            packageRootsHelp:
+                "Paketeak sinatzen dituen gakoa jaulkitzen duten ziurtagiri-agintaritzak.",
+            staffRoots: "Onesleen erroak (PEM)",
+            staffRootsHelp: "Onesleen ziurtagiriak jaulkitzen dituzten ziurtagiri-agintaritzak.",
+            certificates_one: "Ziurtagiri {{count}}.",
+            certificates_other: "{{count}} ziurtagiri.",
+            loadFile: "Kargatu PEM fitxategi bat",
+            save: "Egiaztatu eta gorde",
+            saved: "Gordeta. Hemendik aurrera inportazioak honen arabera egiaztatzen dira.",
+            refused: "Ez da gorde: konpondu beheko arazoak.",
+            invalidApprovals: "Onespenak 0 eta {{max}} arteko zenbaki osoa izan behar du.",
+            noAnswer: "Plataformak ez du erantzun; ez dago jakiterik ezer gorde den.",
+            states: {
+                "not-configured":
+                    "Konfiguratu gabe: sinatu gabeko fitxategiak inportatzen dira, sinatutako paketeak baztertzen dira",
+                "optional":
+                    "Aukerakoa: sinatutako paketeak egiaztatzen dira, sinatu gabekoak inportatzen dira",
+                "required":
+                    "Derrigorrezkoa: {{approvals}} onespeneko pakete sinatuak soilik inportatzen dira",
+                "unreadable": "Irakurtezina: inportazio orok huts egiten du berriro gorde arte",
+            },
+            policies: {
+                optional: "Aukerakoa",
+                required: "Derrigorrezkoa",
+            },
+            columns: {
+                setting: "Ezarpena",
+                subject: "Gaia",
+                validUntil: "Baliozkoa noiz arte",
+                fingerprint: "SHA-256 hatz-marka",
+                signerId: "Sinatzailearen IDa",
+                name: "Izena",
+                roles: "Rolak",
+                keys: "Gako-pinak (SPKI SHA-256)",
+            },
+            minimumFormat: "Pakete-formatu zaharrena",
+            formats: {
+                v1: "1. formatua (sinatzaile inskribaturik gabe)",
+                v2: "2. formatua (sinatzaile inskribatuak soilik)",
+            },
+            separation: "Azken sinatzailea",
+            separations: {separate: "Onesleengandik bereizia", allowed: "Onetsi ere egin dezake"},
+            loadPolicy: "Kargatu sinadura-politikaren fitxategia",
+            policyDigest: "Politikaren SHA-256:",
+            policyErrors: {
+                "not-json": "Fitxategia ez da JSON.",
+                "not-a-policy": "Fitxategia ez da sinadura-politika bat.",
+                "other-tenant": "Fitxategia beste maizter batena da.",
+                "no-minimum": "Politikak pakete-formatu minimoa adierazi behar du.",
+                "unknown-field":
+                    "Fitxategiak sinadura-politikak definitzen ez duen eremu bat du (gaizki idatzita?).",
+                "no-tenant": "Fitxategiak bere tenanta adierazi behar du (tenant_id).",
+            },
+        },
+        configurationPackage: {
+            ...englishTranslation.translations.configurationPackage,
+            importChoice: {
+                title: "Inportatu pakete honetatik",
+                help: "Aurrebistak eta aplikazioak benetan inportatzen dutena. Markatu gabeko zati bat ez da aurreikusten ez aldatzen maizter honetan, paketeak ekarri arren, eta emaitzak saltatutzat jakinarazten du. Hauek aldatzeak uneko aurrebista baztertzen du.",
+                section: "Inportatu: {{section}}",
+                trusteesHelp:
+                    "Lehenespenez desaktibatuta. Desaktibatuta dagoen bitartean, ez da agintaririk edo agintari-gakorik erregistratzen edo aldatzen, eta paketeak agintari bati esleitzen dizkion administratzaileek aurrebista blokeatzen dute.",
+                needsEvent: "Hauteskunde-gertaera behar du: hautatu lehenik haren inportazioa.",
+                census: "Inportatu hauteskunde-gertaeraren errolda",
+                censusHelp:
+                    "Hauteskunde-gertaerarekin dator: sinatutako gertaera osorik inportatzen da, beraz bere errolda ezin da bereiz inportatu edo kanpoan utzi.",
+                summary: "{{available}} ataletatik {{selected}} inportatzen",
+                summarySkipped: "Saltatuak: {{sections}}",
+                summaryAll: "Paketeak dakartzan atal guztiak inportatzen",
+            },
+            hub: {
+                ...englishTranslation.translations.configurationPackage.hub,
+                badge: {
+                    ...englishTranslation.translations.configurationPackage.hub.badge,
+                    skipped: "Saltatua",
+                },
+            },
+            reset: {
+                title: "Arrisku-eremua",
+                explain:
+                    "Berrezartzeak maizter hau bere lehen konfigurazio-paketearen aurreko egoerara itzultzen du: bere hauteskunde-gertaerak, hautesleak, inportatutako ezarpenak, langileen kontuak eta erabiltzen dituzten fitxategiak ezabatzen dira, paketea eta bere sinatzaile-zerrenda berriro inportatu ahal izateko. Maizterraren erregistroa eta berrezarpen honen arrastoa gordetzen dira.",
+                unfinished:
+                    "Maizter honen berrezarpen batek ez zuen amaitu. Maizterrak ez du aldaketarik onartzen amaitu arte: exekutatu berriro amaitzeko.",
+                noBaseline:
+                    "Ez zen maizter honen inportazio aurreko egoera erregistratu: lehen konfigurazio-paketea berrezarpenak egon aurretik inportatu zen, edo ordurako hauteskunde-gertaera bat zuen. Berrezarpenak sortu berri den maizter baten egoerara itzultzen du.",
+                open: "Berrezarri maizterra…",
+                finish: "Amaitu berrezarpena…",
+                dialogTitle: "Berrezarri maizterra",
+                loading: "Berrezarpen batek zer ezabatuko lukeen egiaztatzen…",
+                running:
+                    "Maizterra berrezartzen. Minutu batzuk iraun ditzake; mantendu leiho hau irekita emaitza ikusteko.",
+                succeeded:
+                    "Maizterra berrezarri da. Konfigurazio-paketea eta bere sinatzaile-zerrenda berriro inporta ditzakezu.",
+                failed: "Berrezarpenak ez du amaitu. Maizterra blokeatuta geratzen da berrezarpen batek amaitu arte: exekutatu berriro.",
+                failedUnchanged:
+                    "Berrezarpena ezer aldatu aurretik baztertu da: maizterra ez dago blokeatuta.",
+                previewFailed: "Ezin izan da irakurri berrezarpen batek zer ezabatuko lukeen.",
+                retry: "Saiatu berriro",
+                unknown:
+                    "Ezin da berrezarpenaren aurrerapena irakurri, beraz ez dakigu amaitu den. Egiaztatu berriro, edo itxi eta ireki berriro orri hau.",
+                checkAgain: "Egiaztatu berriro",
+                willDelete:
+                    "Honek {{events}} hauteskunde-gertaera eta {{rows}} erregistro ezabatzen ditu, beren hautesle, boto-txartel, erregistro, fitxategi eta sarbide-domeinuekin. Ezin da desegin.",
+                keeps: "Gordetzen dira: maizterra bera, bere erregistroa, bere sinadura-konfigurazioa eta lehen konfigurazio-paketearen aurretik zituen langileen kontuak eta ezarpenak.",
+                keepsNewTenant:
+                    "Gordetzen dira: maizterra bera, bere erregistroa, bere sinadura-konfigurazioa eta lehen konfigurazio-paketearen aurretik sortutako langileen kontuak. Bere ezarpenak, irudia eta saio-hasierako taldeak eta testuak maizter berri batenetara itzultzen dira.",
+                gold: "Berrezartzeko Gold bidez egiaztatu behar duzu: berretsi zure bigarren faktorearekin (autentifikazio-aplikazioaren kodea edo sarbide-gakoa). Itzultzean, berrezartzea hasiko da oraindik baimenduta badago.",
+                goldIncomplete:
+                    "Gold egiaztapena ez da osatu, beraz ez da ezer berrezarri. Egiaztatu berriro Gold bidez berrezartzeko.",
+                confirmWithGold: "Egiaztatu Gold bidez eta berrezarri",
+                erasePhrase:
+                    "Boto-txartelak eman edo hautestontziak zigilatu dira. Horiek ere ezabatzeko, idatzi {{phrase}}",
+                otherTenants:
+                    "Hau administrazio-maizterra da. Beste maizterrak dauden bezala gordetzen dira eta funtzionatzen jarraitzen dute. Horietako batzuk berrezartze honekin ezabatzeko, dauzkaten guztiarekin, markatu itzazu:",
+                deleteTenant:
+                    "Ezabatu {{slug}}: {{events}} hauteskunde-gertaera, {{rows}} gordetako erregistro",
+                tenantRefusals: "Ezin da orain ezabatu: {{reasons}}",
+                deletesTenants:
+                    "Berrezartzeak {{count}} maizter ere ezabatzen ditu, dauzkaten guztiarekin. Ezin da desegin.",
+                deleteTenantLabel: "Idatzi {{slug}} maizter hau ezabatzeko",
+                confirmLabel: "Idatzi {{phrase}} berresteko",
+                votingOpenIn: "Irekita: {{elections}}",
+                ballotsIn:
+                    "{{event}}, {{election}}: {{cast}} boto-txartel emanda, {{sealed}} hautestontzi zigilatuta",
+                ballotsInDeletedEvents:
+                    "Ezabatutako hauteskunde-gertaerak: {{cast}} boto-txartel emanda",
+                confirm: "Berrezarri maizterra",
+                cancel: "Utzi",
+                close: "Itxi",
+                noTask: "Zerbitzariak ez du berrezarpen-zeregina itzuli.",
+                refusal: {
+                    disabled: "Berrezarpenak desaktibatuta daude hedapen honetan.",
+                    other_tenant: "{{tenant}} maizterra: {{reason}}",
+                    operator_provisioned:
+                        "Hedapenaren operadoreak konfiguratu du ({{tables}}), beraz ezin da ezabatu.",
+                    nothing_to_reset: "Oraindik ez da ezer inportatu maizter honetan.",
+                    task_running: "Itxaron martxan dagoen zereginak amaitu arte: {{name}}.",
+                    voting_open: "Bozketa irekita dago {{event}} gertaeran. Itxi lehenik.",
+                    locked_down: "{{event}} blokeatuta dago.",
+                    ballots:
+                        "Boto-txartelak eman ({{cast}}) edo hautestontziak zigilatu ({{sealed}}) dira. Hedapen honek ez du horiek ezabatzea onartzen.",
+                    ballots_overridable:
+                        "Boto-txartelak eman ({{cast}}) edo hautestontziak zigilatu ({{sealed}}) dira. Idatzi beheko esaldia horiek ere ezabatzeko.",
+                    ballots_unknown:
+                        "Orain ezin dira bere boto-txartelak zenbatu, eta ez dakigu ezabatzeak zer ezabatuko lukeen. Saiatu berriro geroago.",
+                    caller_access: {
+                        groups_deleted:
+                            "Zure kontuak berrezarpenak ezabatzen dituen taldeetatik du sarbidea ({{groups}}). Eskatu gordetzen diren taldeetatik sarbidea duen administratzaile bati maizterra berrezartzeko.",
+                        roles_lost:
+                            "Zure kontuak orain bere taldeek ematen dizkioten rolak galduko lituzke ({{roles}}). Eskatu rol horiek gordetzen dituen administratzaile bati maizterra berrezartzeko.",
+                        emails_held:
+                            "Erabiltzaile batzuek lehen inportazioaren aurretik beste erabiltzaile batzuenak ziren helbide elektronikoak dituzte ({{emails}}), eta berrezarpenak ezin ditu askatu. Aldatu erabiltzaile horien helbideak, eta berrezarri berriro.",
+                    },
+                },
+            },
+        },
+        ballotPrivacy: englishTranslation.translations.ballotPrivacy,
+        readiness: {
+            close: "Itxi",
+            action: "Prestasuna egiaztatu",
+            title: "Hauteskundeen prestasuna",
+            description:
+                "Alderatu ekitaldi ofizial hau amaitutako entsegu batekin. Egiaztapena gainditzean, sinatutako froga ekitaldi ofizialaren erregistroan gordetzen da.",
+            testedEvent: "Probatutako ekitaldia",
+            archived: "Artxibatuta",
+            noEvents: "Ez dago beste ekitaldirik erabilgarri",
+            retry: "Saiatu berriro",
+            eventsError: "Ezin izan dira hauteskunde-ekitaldiak kargatu.",
+            run: "Exekutatu egiaztapena",
+            running: "Prestasuna egiaztatzen…",
+            error: "Ezin izan da egiaztapena osatu. Begiratu erregistroa berriro saiatu aurretik; erantzuna galdu egin daiteke froga gorde ondoren.",
+            refused: "Zerbitzariak egiaztapena baztertu du ezer erregistratu aurretik.",
+            labels: {
+                preflight:
+                    "Ez dituzu baimen-etiketa hauek: {{labels}}. Egiaztapena baztertu egingo litzateke, beraz oraindik ezin da exekutatu.",
+                list: "Iritsi ezin dituzun hauteskundeak",
+                election: "{{election}} ({{event}}): {{label}} etiketa",
+                fix: "Eskatu erabiltzaile-kudeatzaile bati {{labels}} administratzaile honi ematea (Erabiltzaileak, Baimen-etiketak), eta hasi saioa berriro.",
+                refused:
+                    "Ez dituzu baimen-etiketa hauek: {{labels}}. Egiaztapena baztertu da ezer erregistratu aurretik.",
+                refusedUnnamed:
+                    "Ez dituzu bi gertaeretako hauteskunde guztien baimen-etiketak. Egiaztapena baztertu da ezer erregistratu aurretik.",
+            },
+            downloadError: "Ezin izan da txostena deskargatu. Saiatu berriro.",
+            success:
+                "Prestasuna egiaztatuta. Sinatutako froga ekitaldi ofizialaren erregistroan gorde da.",
+            failed: "Prestasun-egiaztapenak huts egin du. Konpondu huts egindako egiaztapenak eta errepikatu. Ez da prestasun-sarrerarik gorde.",
+            download: "Deskargatu JSON txostena",
+            snapshot:
+                "Txosten hau une bateko egoera da. Errepikatu aldaketa garrantzitsuen ondoren; ez du ekitaldia izozten, eta ez du baimen operatiboa ordezkatzen.",
+            results: "Egiaztapenen emaitzak",
+            condition: "Zerbitzariak egiaztatutako baldintza",
+            noDetail: "Zerbitzariak ez du egiaztapen honi buruzko xehetasun gehiagorik eman.",
+            reasons: "Zergatik huts egin duen",
+            noArea: "eremurik gabe edo eremu ezezagun batean",
+            peer: {
+                ambiguous:
+                    "Hainbat gertaerak dute {{externalId}} kanpoko IDa; beraz, ez da bat ere aurrez hautatu. Aukeratu gertaera zuzena bere IDaren bidez.",
+                refused:
+                    "{{event}} ezin da konparazio honetako {{slot}} gertaera izan: {{reason}}. Aukeratu beste gertaera edo konparazio bat.",
+                signed: "bere pakete sinatuak {{role}} gisa inportatu zuen",
+                externalId: "bere {{externalId}} kanpoko IDak {{role}} gisa markatzen du",
+                pending:
+                    "Bi gertaerak sinatutako paketeek nola inportatu zituzten irakurtzen. Ezagutzen denean exekutatu ahal izango da konparazioa.",
+                unresolved:
+                    "Ezin izan da irakurri gertaera hauek sinatutako paketeek nola inportatu zituzten; beraz, konparazioa ezin da exekutatu. Saiatu berriro edo aukeratu beste gertaera bat.",
+                roles: {
+                    finalTest: "azken proba bat",
+                    ert: "ERT entsegu bat",
+                },
+            },
+            rehearsal: {
+                label: "Konparazioa",
+                readOnly:
+                    "Irakurtzeko soilik den entsegu-konparazioa. Ez da ezer idazten gertaeretan eta ez da prestutasunik erregistratzen.",
+                modes: {
+                    production: "Ekoizpen-prestutasuna (sinatua)",
+                    rehearsal_ert_stl: "Entsegua: ERT eta STL (irakurtzeko soilik)",
+                    rehearsal_official_ert: "Entsegua: ofiziala eta ERT (irakurtzeko soilik)",
+                    rehearsal_official_stl: "Entsegua: ofiziala eta STL (irakurtzeko soilik)",
+                },
+                roles: {
+                    official: "Gertaera ofiziala",
+                    tested: "Probako gertaera",
+                    ert: "ERT gertaera",
+                    stl: "STL gertaera",
+                },
+                verdicts: {
+                    consistent: "Entsegu-konparazioa koherentea da. Ez da prestutasun-egiaztapena.",
+                    inconsistent:
+                        "Entsegu-konparazioa ez da koherentea. Konpondu aurkikuntzak eta exekutatu berriro.",
+                    not_verified:
+                        "Egiaztatu gabe. Eskuragarri dagoen ebidentziak ezin du konparazio hau frogatu.",
+                },
+                chips: {
+                    consistent: "Koherentea",
+                    inconsistent: "Ez koherentea",
+                    not_verified: "Egiaztatu gabe",
+                },
+                checks: {
+                    configuration: "Onartutako konfigurazio sinatu bera, bereiz inportatua",
+                    own_census: "Gertaera bakoitzaren errolda ziurtatua",
+                    census_subset: "STL errolda errolda ofizialaren azpimultzoa da",
+                    lifecycle: "Bizi-zikloa: ofiziala ukitu gabe, entseguak itxita",
+                    seal: "Entsegu bakoitzaren argitalpena eta zigiluak",
+                },
+                findings: {
+                    revision_not_distinct:
+                        "Bi gertaerek {{revision}} pakete-berrikuspena dute; bakoitzak bereiz inportatutako berrikuspena behar du.",
+                    subset_area_exceeds:
+                        "STL erroldak {{stl}} hautesle ditu {{area}} eremuan, errolda ofizial ziurtatuaren {{official}} baino gehiago.",
+                    subset_not_verified:
+                        "Azpimultzoa egiaztatu gabe: inportazio ziurtatuek fitxategi-hashak eta eremuko zenbaketak soilik erregistratzen dituzte. Ez dago hautesle-identitate egonkorrik, kidetza-erregistro ziurtaturik edo STL hautesleen hautaketa onarturik STL hautesle bakoitza hautesle ofiziala dela frogatzeko.",
+                },
+            },
+            eventRoles: {
+                official: "ofiziala",
+                tested: "probakoa",
+                both: "biak",
+                ert: "ERT",
+                stl: "STL",
+            },
+            scope: {
+                event: "Gertaera ({{event}})",
+                election: "{{election}} hauteskundea",
+            },
+            certification: {
+                declared_sha256_missing: "ez da SHA-256rik adierazi",
+                declared_sha256_mismatch: "adierazitako SHA-256a ez dator bat fitxategiarenarekin",
+                no_counts: "ez du hautesleik eremuka",
+                blank_area: "hautesle batzuek ez dute eremurik",
+                invalid_sha256: "bere SHA-256a ez da baliozkoa",
+            },
+            findings: {
+                same_event: "Gertaera ofiziala eta probakoa gertaera bera dira.",
+                configuration_missing:
+                    "Gertaera ({{event}}) ez da konfigurazio-pakete sinatu batetik inportatu.",
+                configuration_incomplete:
+                    "Gertaera ofizialaren konfigurazio sinatuak ez du baliozko baliorik «{{field}}» eremurako.",
+                external_id_mismatch:
+                    "Gertaerak konfigurazio desberdinetatik datoz: {{official}} (ofiziala) eta {{tested}} (probakoa).",
+                content_mismatch:
+                    "Eduki sinatua desberdina da: SHA-256 {{official}} (ofiziala) eta {{tested}} (probakoa).",
+                approvers_mismatch:
+                    "Onartzaile egiaztatuak desberdinak dira: {{only_official}} gertaera ofizialean bakarrik eta {{only_tested}} probakoan bakarrik.",
+                areas_mismatch: "{{area}} gertaeraren ({{event}}) eduki sinatuan bakarrik dago.",
+                voter_import_missing:
+                    "Gertaerak ({{event}}) ez du hautesleen inportazio ziurtaturik.",
+                voter_import_in_progress:
+                    "Hautesleen inportazio bat abian dago oraindik gertaeran ({{event}}).",
+                voter_file_not_certified:
+                    "Gertaeraren ({{event}}) hautesleen azken inportazioa ez dago ziurtatuta: {{reason}}.",
+                voter_receipt_not_signed:
+                    "Gertaeraren ({{event}}) erregistroak ez du {{import_id}} hautesle-inportazioari dagokion sarrera sinaturik.",
+                registry_count_changed:
+                    "Gertaerak ({{event}}) {{current}} hautesle ditu orain {{area}} eremuan, baina inportazio ziurtatuak {{imported}} ditu.",
+                voter_area_not_configured:
+                    "Gertaeraren ({{event}}) hautesle ziurtatuen artean {{area}} dago, eta hori ez dago bere eduki sinatuan.",
+                voter_file_mismatch:
+                    "Hautesleen fitxategi ziurtatuak desberdinak dira: SHA-256 {{official}} (ofiziala) eta {{tested}} (probakoa).",
+                voter_count_mismatch:
+                    "Fitxategi ziurtatuak desberdinak dira {{area}} eremuan: {{official}} hautesle (ofiziala) eta {{tested}} (probakoa).",
+                ballots_present: "Gertaera ofizialak {{count}} boto-paper gordeta ditu.",
+                received_ballots_present:
+                    "Gertaera ofizialak {{count}} boto-paper jaso ditu berrikusteko.",
+                tally_sessions_present: "Gertaera ofizialak {{count}} zenbaketa-saio ditu.",
+                status_missing: "{{scope}}: ez du bozketa-egoerarik.",
+                voting_started: "{{scope}}: {{channel}} kanala {{status}} egoeran dago.",
+                voting_dates_recorded:
+                    "{{scope}}: {{channel}} kanalak bozketa-datak erregistratuta ditu.",
+                lifecycle_unverifiable:
+                    "{{scope}}: ez du botorik ez bozketa-egoerarik, edo bere bizi-zikloak sor ezin dezakeen egoera bat du: ezin da egiaztatu bozketarik izan duen.",
+                no_elections: "Gertaerak ({{event}}) ez du hauteskunderik.",
+                publication_missing: "Gertaerak ({{event}}) ez du argitalpen aktiborik.",
+                publication_mismatch:
+                    "Gertaeraren ({{event}}) argitaratutako {{design_count}} boto-paper diseinuak ez dira zehazki argitaratzen dituzten hauteskundeen diseinu sinatuak.",
+                publication_empty:
+                    "Ezin izan dira gertaeraren ({{event}}) argitaratutako boto-paper diseinuak konfigurazio sinatu batekin egiaztatu.",
+                channels_open: "{{scope}}: bozketa ireki zen eta oraindik ez da guztiz itxi.",
+                seal_at_close_off: "Probako gertaerak ez ditu hautestontziak zigilatzen ixtean.",
+                no_expected_boxes: "{{scope}}: ez dago zigilatzeko hautestontzirik.",
+                no_election_voted:
+                    "Gertaerako ({{event}}) hauteskunde batek ere ez du bozketa ireki.",
+                boxes_unsealed:
+                    "Probako gertaeraren {{election}} hauteskundeak zigilatu gabeko {{unsealed}} hautestontzi ditu.",
+            },
+        },
+        plugins: {
+            title: "Pluginak",
+            description:
+                "Pluginak bertsio honetan daude. Bat aktibatzean, bere menu-elementua eta baimenak gehitzen dira maizter honetarako; desaktibatzean ezkutatu egiten da, eta bere datuak eta baimenak gordetzen dira.",
+            enabled: "Aktibatuta",
+            disabled: "Desaktibatuta",
+            compatible: "Bateragarria",
+            incompatible: "Gordetako datuek bertsio berriagoa behar dute",
+            api: "Pluginen APIa {{major}}",
+            permissions: "Baimenak",
+            adminGroup: "admin taldeari ematen zaizkio aktibatzean",
+            enable: "Aktibatu",
+            disable: "Desaktibatu",
+            confirmEnableTitle: "{{name}} aktibatu?",
+            confirmDisableTitle: "{{name}} desaktibatu?",
+            confirmEnable:
+                "{{name}} bere baimenak dituzten erabiltzaileen menuan agertzen da. Bere baimenak maizter honetan sortzen dira eta admin taldeari ematen zaizkio.",
+            confirmDisable:
+                "{{name}} ezkutatu egiten da eta bere eskaerak ukatu egiten dira. Bere datuak, historia eta baimenak gordetzen dira, eta maizterrean ez da beste ezer aldatzen.",
+            confirm: "Berretsi",
+            noPermission: "Pluginak aldatzeko tenant-write baimena behar da.",
+            retry: "Saiatu berriro",
+            loading: "Pluginak kargatzen…",
+            signIn: "Hasi saioa hautatutako maizterrean bere pluginak erabiltzeko.",
+            unavailable: "Plugin hau ez dago bertsio honetan.",
+            incompatibleRoute:
+                "Plugin honen gordetako datuek bertsio berriagoa behar dute. Bere datuak ez dira aldatu.",
+            disabledRoute:
+                "{{name}} ez dago aktibatuta maizter honetarako. Maizterraren administratzaile batek Ezarpenak → Pluginak atalean aktiba dezake.",
+            forbidden: "Ez duzu {{name}} erabiltzeko baimenik.",
+        },
+        projects: {
+            title: "Proiektuak",
+            subtitle:
+                "Planifikatu maizterraren lana denbora-lerro batean. Proiektuek ez dituzte inoiz hauteskunde-egutegiak aldatzen.",
+            cancel: "Utzi",
+            retry: "Saiatu berriro",
+            loading: "Kargatzen…",
+            list: {
+                create: "Proiektu berria",
+                import: "Inportatu",
+                emptyTitle: "Oraindik ez dago proiekturik",
+                emptyHelp:
+                    "Sortu proiektu bat, edo inportatu beste proiektu batetik esportatutako CSV fitxategi bat.",
+                emptyViewer: "Ez da proiekturik sortu maizter honetan.",
+                active_one: "Aktiboak ({{count}})",
+                active_other: "Aktiboak ({{count}})",
+                archived_one: "Artxibatuak ({{count}})",
+                archived_other: "Artxibatuak ({{count}})",
+                name: "Izena",
+                dates: "Datak",
+                tasks: "Zereginak",
+                timezone: "Ordu-zona",
+                updated: "Azken aldaketa",
+                updatedBy: "{{at}} · {{actor}}",
+                archivedChip: "Artxibatua",
+                noneInTab: "Ez dago proiekturik hemen.",
+            },
+            create: {
+                title: "Proiektu berria",
+                name: "Proiektuaren izena",
+                timezone: "Ordu-zona",
+                timezoneHelp:
+                    "Proiektuko data guztiak IANA ordu-zona honetan sartzen eta erakusten dira.",
+                submit: "Sortu proiektua",
+            },
+            import: {
+                title: "Inportatu proiektu bat",
+                help: "Inportatzeak beti proiektu berri bat sortzen du. Erabili UTF-8 CSV fitxategi bat {{columns}} zutabeekin, proiektu batetik esportatzen den bezala, data bakoitzean UTC desplazamendu batekin. Ez da ezer gordetzen proiektua sortu arte.",
+                choose: "Aukeratu CSV fitxategia",
+                noFile: "Ez da fitxategirik aukeratu",
+                fileLimit: "Fitxategiak gehienez 1 MiB izan behar du.",
+                invalidFile: "Fitxategia ez da baliozko UTF-8 testua.",
+                valid_one: "{{count}} zeregin inportatzeko prest dago.",
+                valid_other: "{{count}} zeregin inportatzeko prest daude.",
+                invalid_one:
+                    "{{total}} errenkadatatik {{count}}ek erroreak ditu. Zuzendu fitxategia eta aukeratu berriro.",
+                invalid_other:
+                    "{{total}} errenkadatatik {{count}}k erroreak dituzte. Zuzendu fitxategia eta aukeratu berriro.",
+                previewTable: "Inportazioaren aurrebista",
+                line: "Lerroa",
+                result: "Egiaztapena",
+                rowValid: "Prest",
+                commit: "Sortu proiektua",
+            },
+            package: {
+                open: "Konfigurazio-paketetik",
+                title: "Konfigurazio-pakete baten egutegia planifikatu",
+                help: "Aukeratu sinatutako konfigurazio-paketea (.zip). Zerbitzariak sinadura egiaztatzen du eta handik hartzen ditu egutegia, berrikuspena eta laburpena. Geroagoko berrikuspen bat inportatzeak proiektu bera eguneratzen du: inportatutako datak aldatzen dira, eta egoera, oharrak eta pertsonek gehitutako zereginak mantentzen dira. Ez da ezer gordetzen inportatu arte.",
+                nameHelp: "Paketeak oraindik proiekturik ez duenean bakarrik erabiltzen da.",
+                timezoneHelp:
+                    "Egutegiak ordu-eremu bat baino gehiago adierazten dituenean bakarrik behar da.",
+                choose: "Aukeratu paketea",
+                encrypted: "Pakete zifratua da (.ezip). Aukeratu sinatutako ZIPa.",
+                uploadFailed: "Ezin izan da paketea igo.",
+                useApplied: "Erabili Ezarpenetan aplikatutako paketea",
+                applied: "Ezarpenetan aplikatua: {{date}} (SHA-256 {{sha}}…)",
+                noneApplied:
+                    "Oraindik ez da konfigurazio-paketerik aplikatu Ezarpenetan. Aplikatu han lehenik; pakete enkriptatuak han desblokeatzen dira.",
+                preview: "Aurrebista",
+                stale: "Balioak aldatu dira. Egin aurrebista berriro inportatu aurretik.",
+                create: "«{{name}}» proiektua sortzen du {{revision}}. berrikuspenetik.",
+                update: "«{{name}}» proiektua eguneratzen du {{from}}. berrikuspenetik {{revision}}. berrikuspenera.",
+                noChanges:
+                    "Proiektua dagoeneko bat dator pakete honekin; inportatzeak ez du ezer aldatzen.",
+                counts: "{{create}} berri, {{update}} eguneratuta, {{unchanged}} aldaketarik gabe, {{delete}} kenduta.",
+                kept_one: "Pertsonek gehitutako {{count}} zeregin mantentzen da.",
+                kept_other: "Pertsonek gehitutako {{count}} zeregin mantentzen dira.",
+                source: "{{key}} paketea · {{sha}}…",
+                invalid: "Ezin da egutegia inportatu:",
+                line: "{{line}}. lerroa: {{message}}",
+                table: "Egutegiaren aldaketak",
+                when: "Noiz",
+                change: "Aldaketa",
+                commit: "Inportatu egutegia",
+                changes: {
+                    create: "Berria",
+                    update: "Eguneratua",
+                    unchanged: "Aldaketarik gabe",
+                    delete: "Kendua",
+                },
+            },
+            detail: {
+                timezone: "Data eta ordu guztiak {{timezone}} zonan daude.",
+                export: "Esportatu",
+                archive: "Artxibatu",
+                restore: "Leheneratu",
+                addTask: "Gehitu zeregina",
+                viewOnly:
+                    "Irakurtzeko soilik. Zereginak aldatzeko projects-write baimena behar da.",
+                archivedNotice:
+                    "Proiektu hau artxibatuta dago. Leheneratu bere zereginak aldatzeko.",
+            },
+            notices: {
+                saved: "«{{title}}» gorde da.",
+                moved: "«{{title}}» gorde da: {{start}} – {{end}}.",
+                deleted: "«{{title}}» ezabatu da.",
+                archived: "Proiektua artxibatu da.",
+                restored: "Proiektua leheneratu da.",
+                minSpan:
+                    "Zeregin batek ezin du minutu bat baino gutxiago iraun. Amaiera hasieraren ondoren geratzen da.",
+                moveConflict:
+                    "«{{title}}» ez da mugitu: {{actor}}(e)k aldatu du bitartean. Denbora-lerroak haren bertsioa erakusten du orain.",
+            },
+            panel: {
+                details: "Zereginaren xehetasunak",
+                edit: "Editatu zeregina",
+                add: "Gehitu zeregina",
+                close: "Itxi zereginaren xehetasunak",
+                hint: "Hautatu zeregin bat denbora-lerroan bere xehetasunak bere errenkadaren azpian ikusteko.",
+                noTasks: "Proiektu honek ez du zereginik oraindik.",
+            },
+            conflict: {
+                body: "Beste norbaitek aldatu du zeregin hau ({{actor}}, {{at}}). Zure aldaketak hemen daude oraindik. Berrikusi bere bertsioa berriro gorde aurretik.",
+                load: "Kargatu bere bertsioa",
+            },
+            unsaved: {
+                body: "Gorde gabeko aldaketak dituzu. Gorde itzazu, edo baztertu {{action}}.",
+                keep: "Jarraitu editatzen",
+                discard: "Baztertu aldaketak",
+                actions: {
+                    open: "«{{title}}» irekitzeko",
+                    add: "zeregin berri bat gehitzeko",
+                    leave: "proiektuetara itzultzeko",
+                    close: "zeregina ixteko",
+                    state: "proiektua aldatzeko",
+                },
+            },
+            deleteDialog: {
+                title: "Zeregina ezabatu?",
+                body: "«{{title}}» proiektutik kentzen da. Bere aldaketen historia gordetzen da.",
+                confirm: "Ezabatu",
+            },
+            history: {
+                task: "Aldaketen historia",
+                project: "Proiektuaren historia",
+                empty: "Oraindik ez da aldaketarik erregistratu.",
+                more: "Erakutsi aldaketa zaharragoak",
+                by: "{{actor}} · {{at}}",
+                actions: {
+                    create: "Sortua {{subject}}",
+                    update: "Aldatua {{subject}}",
+                    delete: "Ezabatua {{subject}}",
+                    import_one: "{{count}} zeregin inportatu da",
+                    import_other: "{{count}} zeregin inportatu dira",
+                    export: "CSV gisa esportatua",
+                    other: "{{action}}",
+                },
+            },
+            editor: {
+                title: "Izenburua",
+                type: "Mota",
+                status: "Egoera",
+                start: "Hasiera",
+                end: "Amaiera",
+                at: "Data eta ordua",
+                notes: "Oharrak",
+                order: "Ordena",
+                orderHelp:
+                    "Zereginak ordenaren arabera zerrendatzen dira, gero hasieraren arabera.",
+                timezoneNote: "Orduak {{timezone}} zonan daude.",
+                offset: "UTC{{offset}}",
+                localTime: {
+                    invalid: "Sartu 1900 eta 2200 arteko data eta ordu bat.",
+                    skipped:
+                        "Ordu hau ez da existitzen {{timezone}} zonan: erlojuek saltatu egiten dute. Aukeratu beste ordu bat.",
+                    repeated:
+                        "Ordu hau bi aldiz gertatzen da {{timezone}} zonan. Aukeratu zein den.",
+                },
+                chooseInstant: "Zein aldi",
+                instantChoice: "UTC{{offset}} orduan",
+                saving: "Gordetzen…",
+                toFix_one: "{{count}} eremu zuzendu behar da",
+                toFix_other: "{{count}} eremu zuzendu behar dira",
+                save: "Gorde",
+                delete: "Ezabatu",
+                scheduleNote:
+                    "Zeregin hau pakete baten programaziotik dator. Programazioaren hurrengo inportazioak bere izenburua, mota eta datak berrezartzen ditu.",
+            },
+            validation: {
+                title: "Sartu gehienez 200 karaktereko izenburu bat.",
+                offset: "Sartu baliozko datak.",
+                range: "Amaierak hasieraren ondoren izan behar du.",
+                milestone: "Mugarri batek ez du amaierarik.",
+                notes: "Oharrek gehienez 16.000 karaktere izan behar dituzte.",
+                order: "Ordenak 0 eta 1.000.000 arteko zenbaki osoa izan behar du.",
+            },
+            status: {
+                not_started: "Hasi gabe",
+                in_progress: "Abian",
+                done: "Eginda",
+            },
+            type: {
+                task: "Zeregina",
+                milestone: "Mugarria",
+            },
+            units: {
+                days_one: "{{count}} egun",
+                days_other: "{{count}} egun",
+                hours_one: "{{count}} h",
+                hours_other: "{{count}} h",
+                minutes_one: "{{count}} min",
+                minutes_other: "{{count}} min",
+            },
+            timeline: {
+                title: "Denbora-lerroa",
+                tasks_one: "{{count}} zeregin",
+                tasks_other: "{{count}} zeregin",
+                empty: "Oraindik ez dago zereginik.",
+                editHelp:
+                    "Seinalatu edo fokatu zeregin bat laburpen bat ikusteko; hautatu bere errenkadaren azpian editatzeko, edo sakatu F2 izena aldatzeko. Arrastatu barra bat edo erabili ← → 24 ordu mugitzeko; arrastatu bere hasierako edo amaierako ertza, edo gehitu Maius geziei, mutur bat aldatzeko.",
+                viewHelp:
+                    "Seinalatu edo fokatu zeregin bat laburpen bat ikusteko. Hautatu bere xehetasunak behean ikusteko.",
+                touchEditHelp:
+                    "Ukitu zeregin bat bere errenkadaren azpian editatzeko. Arrastatu barra bat egun osoak mugitzeko, edo hautatutako barra baten ertza hasiera edo amaiera aldatzeko.",
+                touchViewHelp: "Ukitu zeregin bat bere xehetasunak behean ikusteko.",
+                taskLabel: "{{title}}, {{start}} - {{end}}, {{status}}",
+                milestoneLabel: "{{title}}, mugarria {{at}}, {{status}}",
+                previewEdit: "Egin klik edo sakatu Sartu editatzeko, F2 izena aldatzeko",
+                previewView: "Egin klik edo sakatu Sartu xehetasunak ikusteko",
+                resizeStart: "Arrastatu hasiera aldatzeko",
+                resizeEnd: "Arrastatu amaiera aldatzeko",
+                renameLabel: "Aldatu «{{title}}» izena. Sartu: gorde; Ihes: utzi.",
+                addTask: "Zeregin berria",
+                addMilestone: "Mugarri berria",
+                untitled: "Izenbururik gabe",
+                unsaved: "gorde gabe",
+                unsavedLabel: "{{label}}; gorde gabeko aldaketak, izenburua «{{title}}»",
+                fromSchedule: "Programaziotik",
+                dragReadout: "Askatu gordetzeko. Ihes: utzi.",
+            },
+        },
         philippinePassport: "Filipinetako Pasaportea",
         seamanBook: "Marinoaren Liburua",
         philSysID: "PhilSys IDa",
@@ -12,6 +622,7 @@ const basqueTranslation: TranslationType = {
         driversLicense: "Gidabaimena",
         loading: "Kargatzen...",
         loadingDataProvider: "Datu hornitzailea kargatzen...",
+        loadingTenantLook: "Kargatzen...",
         tallySheetImport: {
             title: "Eskrutinio-akten inportazioak",
             subtitle:
@@ -26,7 +637,7 @@ const basqueTranslation: TranslationType = {
                 CANONICAL_CSV: "CSV kanonikoa",
             },
             channel: {
-                PAPER: "Paper",
+                PAPER: "Papera",
                 POSTAL: "Postaz",
                 IN_PERSON: "Aurrez aurre",
             },
@@ -202,13 +813,289 @@ const basqueTranslation: TranslationType = {
                 },
             },
         },
+        tenantLogs: {
+            explanation: {
+                action: "Ekintza: {{action}}",
+                outcome: {
+                    succeeded: "Onartuta (HTTP {{status}})",
+                    denied: "Ukatuta (HTTP {{status}})",
+                    failed: "Huts eginda (HTTP {{status}})",
+                },
+                by: "Eskatzailea: {{username}} ({{userId}})",
+                detail: "{{name}}: {{value}}",
+                board: "Egunkaria: {{board}}",
+                publicKey: "Egunkariaren gako publikoa: {{key}}",
+            },
+        },
         logsScreen: {
+            configurationPackage: englishTranslation.translations.logsScreen.configurationPackage,
+            readiness: {
+                passed: "Gainditua",
+                failed: "Huts eginda",
+                checkResult: "{{outcome}}: {{description}}",
+                checkResultWithMessage:
+                    "{{outcome}}: {{description}} Erregistratutako baldintza: «{{message}}»",
+                description: {
+                    VotersImported: "Hautesle-fitxategia inportatu da.",
+                    ReadinessVerified:
+                        "Gertaera ofizialaren prestasuna probatutako gertaerarekin egiaztatu da.",
+                },
+                checks: {
+                    configuration:
+                        "Bi gertaerek onartutako eduki, egiaztatutako onartzaile eta eremu berberak dituzte.",
+                    certified_voters:
+                        "Bi gertaerek ziurtatutako hautesle-fitxategi eta eremukako uneko kopuru berberak dituzte.",
+                    official_zero:
+                        "Gertaera ofizialak ez du inoiz bozketa ireki eta ez du botorik edo zenbaketa-saiorik.",
+                    publication: "Argitalpen ofiziala sinatutako konfigurazioarekin bat dator.",
+                    tested_finished:
+                        "Bozketa ireki zuen probatutako hauteskunde bakoitza itxita dago eta haren hautestontziak zigilatuta daude; erabili gabeko hauteskundeek ez dute horrelakorik behar.",
+                },
+                fields: {
+                    report: "Prestasun-txostena",
+                    passed: "Gainditua",
+                    checked_at: "Egiaztapen-data",
+                    evidence: "Frogak",
+                    official: "Gertaera ofiziala",
+                    tested: "Probatutako gertaera",
+                    official_event_id: "Gertaera ofizialaren IDa",
+                    tested_event_id: "Probatutako gertaeraren IDa",
+                    event_id: "Gertaeraren IDa",
+                    election_id: "Hauteskundearen IDa",
+                    configuration: "Konfigurazioa",
+                    external_id: "Kanpoko IDa",
+                    revision: "Berrikuspena",
+                    content_sha256: "Edukiaren SHA-256",
+                    manifest_sha256: "Manifestuaren SHA-256",
+                    approvers: "Egiaztatutako onartzaileak",
+                    areas: "Eremuak",
+                    voters: "Hautesleen inportazioa",
+                    import_id: "Inportazioaren IDa",
+                    document_id: "Dokumentuaren IDa",
+                    file_name: "Fitxategiaren izena",
+                    sha256: "Fitxategiaren SHA-256",
+                    declared_sha256: "Adierazitako SHA-256",
+                    counts_by_area: "Hautesleak eremuka",
+                    imported_at: "Inportazio-data",
+                    voter_log_delivered: "Sinatutako inportazioa erregistratuta",
+                    current_voter_counts: "Uneko hautesleak eremuka",
+                    voter_import_in_progress: "Hautesleen inportazioa aktibo",
+                    status: "Egoera",
+                    elections: "Hauteskundeak",
+                    ballot_count: "Gordetako botoak",
+                    received_ballot_count: "Berrikuspenean jasotako botoak",
+                    tally_session_count: "Zenbaketa-saioak",
+                    publication: "Argitalpena",
+                    publication_id: "Argitalpenaren IDa",
+                    publication_ids: "Argitalpenen IDak",
+                    matches_manifest: "Sinatutako manifestuarekin bat dator",
+                    design_count: "Argitaratutako diseinuak",
+                    seal_at_close: "Zigilatu ixtean",
+                    expected_boxes: "Espero diren hautestontziak",
+                    sealed_boxes: "Zigilatutako hautestontziak",
+                    all_channels_closed: "Boto-kanal guztiak itxita",
+                    locked_down: "Blokeatuta",
+                    log_entry_id: "Erregistro-sarreraren IDa",
+                },
+            },
             noPermissions: "Ez duzu egunkariak atzitzeko baimenik.",
             title: "Egunkariak",
-            subtitle: "Datu-base nagusi eta IAMaren egunkari orokorrak",
+            subtitle:
+                "Hauteskunde gertaera honetan egindako guztia. Saio-hasierak eta gertaeratik kanpoko aldaketak Ezarpenak > Egunkariak atalean daude.",
+            empty: "Ez da sarrerarik aurkitu.",
+            tenant: {
+                subtitle:
+                    "Erakunde honen saio-hasierak, langileen kontuak eta rolak, ezarpenak eta hauteskunde gertaerak. Hauteskunde gertaera bakoitzak bere egunkaria du bere Egunkariak fitxan.",
+                noPermissions: "Ez duzu egunkari hau ikusteko baimenik.",
+            },
+            entry: {
+                title: "Egunkariko sarrera {{id}}",
+                statementKind: "Adierazpen mota",
+                eventType: "Gertaera mota",
+                logType: "Egunkari mota",
+                when: "Noiz",
+                utc: "{{time}} UTC",
+                who: "Nork",
+                userId: "Erabiltzaile IDa {{id}}",
+                role: "Rola {{role}}",
+                unknownAccount: "Kontu ezezaguna (idatzitako izena ez da erregistratzen)",
+                madeIn: "Non egina",
+                changed: "Aldatua",
+                objectId: "IDa {{id}}",
+                actionLabel: "Ekintza",
+                details: "Xehetasunak",
+                origin: {
+                    "hasura": "Administrazio ataria (Hasura bidez)",
+                    "harvest": "Administrazio ataria (Harvest bidez)",
+                    "windmill": "Administrazio ataria (Windmill ataza bat)",
+                    "keycloak-console":
+                        "Keycloaken administrazio kontsola, administrazio ataritik kanpo",
+                    "service-account":
+                        "Step-en zerbitzu kontua, administrazio atarian egindako aldaketa batengatik",
+                },
+                action: {
+                    create: "Sortua",
+                    update: "Eguneratua",
+                    delete: "Ezabatua",
+                    import: "Inportatua",
+                    export: "Esportatua",
+                    archive: "Artxibatua",
+                    unarchive: "Artxibotik aterea",
+                    enable: "Gaitua",
+                    disable: "Desgaitua",
+                    reset_password: "Pasahitza berrezarria",
+                    grant: "Emana",
+                    revoke: "Kendua",
+                },
+                objectType: {
+                    tenant: "Maizterraren ezarpenak",
+                    tenant_log: "Maizterraren egunkaria",
+                    staff_account: "Langile kontua",
+                    role: "Rola",
+                    template: "Txantiloia",
+                    trustee: "Fideikomisarioa",
+                    election_type: "Hauteskunde mota",
+                    election_event: "Hauteskunde gertaera",
+                    election: "Hauteskundea",
+                    contest: "Lehia",
+                    candidate: "Hautagaia",
+                    area: "Eremua",
+                },
+                values: {
+                    title: "Balio zaharrak eta berriak",
+                    field: "Eremua",
+                    old: "Balio zaharra",
+                    new: "Balio berria",
+                    none: "(bat ere ez)",
+                    secret: "Aldatua. Balio sekretuak ez dira inoiz erregistratzen.",
+                    yes: "Bai",
+                    no: "Ez",
+                    sha: "SHA-256 {{hash}}",
+                },
+                field: {
+                    tenant: {
+                        slug: "Izen laburra",
+                        isActive: "Aktibo",
+                        logsTimezone: "Maizterraren egunkariaren ordu-eremua (Hizkuntzak)",
+                        languages: "Hizkuntzak",
+                        enabledLanguages: "Gaitutako hizkuntzak (Hizkuntzak)",
+                        defaultLanguage: "Hizkuntza lehenetsia (Hizkuntzak)",
+                        languageDetection: "Hizkuntza detekzioa (Hizkuntzak)",
+                        translations: "Itzulpenak (Lokalizazioa)",
+                        sms: "SMS",
+                        mail: "Posta elektronikoa",
+                        gapiKey: "Google API gakoa (Integrazioak)",
+                        gapiEmail: "Google API helbide elektronikoa (Integrazioak)",
+                        helpLinks: "Laguntza estekak (Itxura)",
+                        displayName: "Erakundearen izena (Itxura)",
+                        votingCountries: "Bozkatzeko blokeatutako herrialdeak (Herrialdeak)",
+                        enrollCountries: "Izena emateko blokeatutako herrialdeak (Herrialdeak)",
+                        logoUrl: "Logotipoa (Itxura)",
+                        css: "CSS pertsonalizatua (Itxura)",
+                        votingChannels: "Bozketa kanalak",
+                        onlineVoting: "Lineako bozketa (Bozketa kanalak)",
+                        kioskVoting: "Kiosko bidezko bozketa (Bozketa kanalak)",
+                        telephoneVoting: "Telefono bidezko bozketa (Bozketa kanalak)",
+                        earlyVoting: "Aurretiazko bozketa (Bozketa kanalak)",
+                        paperVoting: "Paperezko bozketa (Bozketa kanalak)",
+                    },
+                },
+                signIn: {
+                    title: "Saio-hasiera eta kontuaren segurtasuna",
+                    event: "Keycloak gertaera",
+                    error: "Errorea",
+                    authentication: "Autentifikazioa",
+                    credential: "Kredentziala",
+                    failures: "Jarraian izandako hutsegiteak",
+                    client: "Bezeroa",
+                    ipAddress: "IP helbidea",
+                },
+                keycloak: {
+                    title: "Aldaketa Keycloaken",
+                    account: "Kontua",
+                    operation: "Eragiketa",
+                    appliesTo: "Zeri aplikatzen zaion",
+                    resource: "Baliabidea",
+                    newValue: "Balio berria",
+                    error: "Errorea",
+                },
+                importedFile: {
+                    title: "Inportatutako fitxategia",
+                    declared: "Adierazitako egiaztapen-batura",
+                    sha256: "Fitxategiaren SHA-256",
+                    declaredSha256: "Adierazitako SHA-256",
+                    document: "Dokumentua",
+                    checksum: {
+                        undeclared: "Ez da adierazi",
+                        matches: "Fitxategiarekin bat dator",
+                        mismatch: "Ez dator bat fitxategiarekin",
+                    },
+                    counts: {
+                        count: "Errenkadak",
+                        elections: "Hauteskundeak",
+                        contests: "Lehiak",
+                        candidates: "Hautagaiak",
+                        areas: "Eremuak",
+                        area_contests: "Eremuak lehiako",
+                        sections: "Konfigurazio-atalak",
+                    },
+                },
+                deletedEvent: {
+                    title: "Ezabatutako hauteskunde gertaeraren egunkaria",
+                    lastEntry: "Azken sarrera",
+                    stateHash: "Egoeraren hasha",
+                    logDatabase: "Egunkariaren datu-basea",
+                    status: "Egoera",
+                    retired: "Deskargatuta eta gordeta, atxikipen politikaren arabera ezabatu arte",
+                    task: "Ataza",
+                    systemKey: "Egunkariaren sistema-gakoa",
+                },
+                exported: {
+                    title: "Esportazioa",
+                    entries: "Sarrerak",
+                    sha256: "Fitxategiaren SHA-256",
+                    document: "Dokumentua",
+                    scope: {
+                        TENANT_LOG: "Maizterraren egunkari osoa",
+                        ACCOUNT: "Kontu bat",
+                        ACCOUNT_WITH_EVENTS:
+                            "Kontu bat, hauteskunde gertaera bakoitzeko bere sarrerekin",
+                        ALL: "Hauteskunde gertaera osoa",
+                        ELECTION: "Hauteskunde bat",
+                        AREA: "Eremu bat",
+                    },
+                },
+                writer: {
+                    title: "Egunkariaren idazlea",
+                    release: "Bertsioa",
+                    lastEntry: "Argitaratutako azken sarrera",
+                },
+                signatures: {
+                    title: "Egunkaria eta sinadurak",
+                    log: "Egunkaria",
+                    tenantLog: "Maizterraren egunkaria",
+                    eventLog: "Hauteskunde gertaeraren egunkaria",
+                    signedBy: "Sinatzailea",
+                    adminKey: "{{name}} erabiltzailearen administrazio gakoa",
+                    systemOnly: "Egunkariaren sistema gakoa soilik",
+                    systemSignature: "Sistemaren sinadura",
+                    approverKeyFingerprint:
+                        "Onarpena eman duenaren gako publikoaren SHA-256 hatz-marka",
+                    approverKeyFingerprintDetail:
+                        "Onarpen honek erregistratu zuen bezala. Ez da ziurtagiriaren hatz-marka, sinadura, gaur erabiltzen den gako bat edo erregistroaren sistema-sinadura.",
+                    publicKey: "Argitaratutako administrazio gakoa",
+                },
+            },
             actions: {
                 csv: "CSV formatuan esportatu",
                 pdf: "PDF formatuan esportatu",
+                audit: "Ikuskatu",
+            },
+            auditDialog: {
+                title: "Hauteskunde-erregistroa ikuskatu",
+                confirm: "Ikuskatu",
+                description:
+                    "Ikuskaritzak erregistroko sarrera bakoitza bere Merkle erregistroarekin egiaztatzen du eta argitaratutako kontrol-puntuak egiaztatzen ditu. Emaitza zeregin gisa gordetzen da.",
             },
             exportdialog: {
                 description:
@@ -220,6 +1107,37 @@ const basqueTranslation: TranslationType = {
                 format: "Formatua",
                 csv: "CSV",
                 pdf: "PDF",
+                sql: "SQL",
+                scope: {
+                    label: "Irismena",
+                    tenant: {
+                        TENANT_LOG: "Maizterraren egunkari osoa",
+                        ACCOUNT: "Kontu bat",
+                    },
+                    event: {
+                        ALL: "Hauteskunde gertaera osoa",
+                        ELECTION: "Hauteskunde bat",
+                        AREA: "Eremu bat",
+                        ACCOUNT: "Kontu bat",
+                    },
+                },
+                username: "Erabiltzaile izena",
+                election: "Hauteskundea",
+                area: "Eremua",
+                filters: {
+                    all: "Guztiak",
+                    countries: "Herrialdeak",
+                    accountKind: "Kontu mota",
+                    tallyAuthorization: "Zenbaketa eta itxiera baimenak soilik (SBEI sinadurak)",
+                    kind: {
+                        SBEI: "SBEI",
+                        OFOV: "OFOV",
+                        VOTER: "Hautesleak",
+                    },
+                },
+                withElectionEvents: "Sartu kontu honen sarrerak hauteskunde gertaera guztietan",
+                rowsNameLog: "Hauteskunde gertaeretako errenkadek beren egunkaria adierazten dute.",
+                recorded: "Esportazioa bera egunkari honetan erregistratzen da.",
                 zoneNote:
                     "Errenkada bakoitzak bere ordua UTC-n (ISO 8601) eta {{abbr}}-n gordetzen du, ordu-eremuaren izenarekin. Data-tarteak bi muturrak barne hartzen ditu, {{abbr}}-n.",
                 zoneNotePdf:
@@ -232,10 +1150,105 @@ const basqueTranslation: TranslationType = {
             },
             filter: {
                 createdFrom: "Sortua noiztik",
+                reference: "Erreferentzia-kodea",
                 createdTo: "noiz arte",
                 statementTimestampFrom: "Adierazpenaren denbora-zigilua noiztik",
                 statementTimestampTo: "Adierazpenaren denbora-zigilua noiz arte",
                 timeZone: "Ordu-eremua",
+            },
+            statementKind: {
+                Unknown: "Sarrera ezezaguna",
+                CastVote: "Botoa emanda",
+                CastVoteError: "Errorea botoa ematean",
+                ElectionPublish: "Hauteskundea argitaratuta",
+                ElectionVotingPeriodOpen: "Bozketa irekita (hauteskundea)",
+                ElectionVotingPeriodClose: "Bozketa itxita (hauteskundea)",
+                ElectionVotingPeriodPause: "Bozketa etenda (hauteskundea)",
+                ElectionEventVotingPeriodOpen: "Bozketa irekita (gertaera)",
+                ElectionEventVotingPeriodClose: "Bozketa itxita (gertaera)",
+                ElectionEventVotingPeriodPause: "Bozketa etenda (gertaera)",
+                KeyGeneration: "Gakoak sortuta",
+                KeyInsertionStart: "Gakoen txertatzea hasita",
+                KeyInsertionCeremony: "Gakoak txertatzeko zeremonia",
+                TallyOpen: "Zenbaketa hasita",
+                TallyClose: "Zenbaketa amaituta",
+                TallyResumedWithResolution: "Zenbaketa berrabiarazita ebazpen baten ondoren",
+                TallyPausedPendingResolution: "Zenbaketa etenda ebazpenaren zain",
+                TallyTieResolved: "Berdinketa ebatzita",
+                TallyTieResolutionUpdated: "Berdinketaren ebazpena eguneratuta",
+                SendTemplate: "Txantiloia bidalita",
+                SendCommunications: "Mezuak bidalita",
+                KeycloakUserEvent: "Erabiltzaile-kontuaren gertaera",
+                VoterPublicKey: "Hauteslearen gako publikoa",
+                AdminPublicKey: "Administratzailearen gako publikoa",
+                CertificateAuthEvent: "Saio-hasiera ziurtagiriarekin",
+                PhoneBlacklistUpdated: "Blokeatutako telefonoen zerrenda eguneratuta",
+                ResultsPublicationAction: "Emaitzen argitalpena",
+                ExternalApiRequest: "Kanpoko APIrako eskaera",
+                ExternalReconciliation: "Kanpoko bateratzea",
+                BallotPublicationFailure: "Errorea txartela argitaratzean",
+                ElectoralLogCheckpoint: "Egunkariaren kontrol-puntua",
+                ElectoralLogContinuation: "Egunkariaren jarraipena",
+                MonitoringConfigChanged: "Monitorizazio-ezarpenak aldatuta",
+                SigningRequestCreated: "Sinadura-eskaera sortuta",
+                SigningCertificateOpenFailed: "Ezin izan da sinadura-ziurtagiria ireki",
+                SigningRequestSigned: "Sinadura-eskaera sinatuta",
+                SigningSignatureRefused: "Sinadura ukatuta",
+                SigningCertificateRegistered: "Sinadura-ziurtagiria erregistratuta",
+                SigningHandover: "Sinadura eskualdatuta",
+                SigningRequestCancelled: "Sinadura-eskaera bertan behera utzita",
+                SigningRequestExpired: "Sinadura-eskaera iraungita",
+                SigningRequestCompleted: "Onespen-atalasea lortuta",
+                SigningActionExecuted: "Onetsitako ekintza amaituta edo huts eginda",
+                SigningRuleChanged: "Sinadura-araua aldatuta",
+                SigningPermissionChanged: "Sinadura-baimena aldatuta",
+                SigningIssuerChanged: "Sinadura-jaulkitzailea aldatuta",
+                SigningChecksChanged: "Sinadura-egiaztapenak aldatuta",
+                SigningCertificateRevoked: "Sinadura-ziurtagiria baliogabetuta",
+                SigningRequestsExported: "Sinadura-eskaerak esportatuta",
+                LifecycleWindowChanged: "Bozketa-egutegiaren leihoa aldatuta",
+                ScheduleRecomputeApplied: "Egutegia berriro kalkulatuta",
+                ScheduleImported: "Egutegia inportatuta",
+                ScheduledOutcomeChanged: "Programatutako emaitza aldatuta",
+                ElectionInitialized: "Hauteskundea hasieratuta",
+                LockdownChanged: "Blokeoa aldatuta",
+                ConfigurationPackageImported: "Konfigurazio-paketea inportatuta",
+                ReportGenerated: "Txostena sortuta",
+                ApprovalMatrixUpdated: "Onespen-matrizea eguneratuta",
+                BallotBoxSealed: "Hautestontzia zigilatuta",
+                BallotBoxSealFailed: "Errorea hautestontzia zigilatzean",
+                TallyBallotBoxVerified: "Hautestontzia egiaztatuta zenbaketarako",
+                TallyBallotBoxRejected: "Hautestontzia baztertuta zenbaketarako",
+                TenantLogOpened: "Maizterraren egunkaria irekita",
+                TenantAdminAction: "Maizterraren administrazio-ekintza",
+                AdminChange: "Administrazio-aldaketa",
+                KeycloakAdminEvent: "Identitateen administrazio-gertaera",
+                LogsExported: "Egunkariak esportatuta",
+                LogWriterStarted: "Egunkari-idazlea abiarazita",
+                LogWriterStopped: "Egunkari-idazlea geldituta",
+                TransmissionFileDownloaded: "Transmisio-fitxategia deskargatuta",
+                VotersImported: "Hautesleak inportatuta",
+                ReadinessVerified: "Prestutasuna egiaztatuta",
+                BallotReceived: "Txartela jasota",
+                BallotAudited: "Txartela auditatuta",
+                PseudonymResolved: "Ezizena ebatzita",
+                ForensicRead: "Irakurketa forentsea",
+                CastVoteSealKeyPublished: "Emandako botoak zifratzeko gakoa argitaratu da",
+                BallotDatabaseSealed: "Boto-datu-basea zigilatuta",
+            },
+            signingActivity: {
+                row: {
+                    created: "Sinadura-eskaera sortu da: {{action}}",
+                    approved: "Onarpena sinatu da: {{action}}",
+                    quorum: "Beharrezko onarpenak bildu dira: {{action}}",
+                    completed: "Ekintza osatu da: {{action}}",
+                    failed: "Ekintzak huts egin du: {{action}}",
+                    cancelled: "Sinadura-eskaera bertan behera utzi da: {{action}}",
+                    expired: "Sinadura-eskaera iraungi da: {{action}}",
+                    rejected: "Sinadura baztertu da",
+                    progress: "({{approved}} / {{required}})",
+                    reference: "erreferentzia: {{reference}}",
+                },
             },
             scheduledOutcome: {
                 outcome: {
@@ -258,6 +1271,12 @@ const basqueTranslation: TranslationType = {
                 deciding: "Egiaztapen erabakigarria: {{check}}. {{value}}",
                 authorizedBy: "{{code}} konfigurazioak baimendua.",
                 nextStep: "Hurrengo urratsa: {{step}}",
+                reason: {
+                    "ballot-box-seal-policy":
+                        "Itxita mantendu da: Zigilatu ixtean aukerarekin, itxi den bozketa itxita geratzen da.",
+                    "never-opened-kept-open":
+                        "Ez dago ezer programazioz ixteko: Postua ez da inoiz ireki, beraz dagoen bezala geratzen da.",
+                },
             },
             column: {
                 id: "IDa",
@@ -278,6 +1297,23 @@ const basqueTranslation: TranslationType = {
             },
             iam: {
                 title: "IAM Datu-basearen Egunkariak",
+            },
+            ballotBoxSeal: {
+                sealHash: "Zigiluaren hash-a: {{hash}}",
+                counted: "Hautestontziko {{inBox}} botoetatik {{counted}} zenbatu dira.",
+                notCounted_one:
+                    "Beste botoa bozkatzailearen geroagoko boto batek ordezkatu zuen, baztertu egin zen, edo boto-eskubiderik ez duen bozkatzaile batek eman zuen.",
+                notCounted_other:
+                    "Beste {{count}} botoak bozkatzailearen geroagoko boto batek ordezkatu zituen, baztertu egin ziren, edo boto-eskubiderik ez duen bozkatzaile batek eman zituen.",
+                closeRequest: "«Bozketa itxi» eskaerak itxi du: {{request}}.",
+                noCloseRequest:
+                    "«Bozketa itxi» eskaerarik gabe itxi da (Gelditu Bozketa edo programatutako itxiera).",
+                failedReason: "Zergatia: {{reason}}",
+                failedLocked:
+                    "Hautestontzia blokeatuta geratzen da eta ez dago zigilatuta: gorabehera bat da.",
+                verifiedCounted: "Zigilutik {{counted}} boto zenbatu dira.",
+                tallySession: "Zenbaketa-saioa: {{session}}.",
+                differs: "Zer da desberdina: {{differs}}",
             },
         },
         tasksScreen: {
@@ -302,30 +1338,33 @@ const basqueTranslation: TranslationType = {
             tasksExecution: {
                 DELETE_TENANT: "Ezabatu maizterra",
                 PUBLISH_BALLOT: "Boto-papera argitaratu",
-                VOTER_INFORMATION_LETTER: "Hauteslearen informazio-gutuna",
+                VOTER_INFORMATION_LETTER: "Bozkatzailearen informazio-gutuna",
                 EXPORT_MONITORING_DATA: "Esportatu Monitorizazio Datuak",
+                AUDIT_ELECTORAL_LOG: "Hauteskunde-erregistroa ikuskatu",
                 EXPORT_ELECTION_EVENT: "Esportatu Hauteskunde Gertaera",
                 CREATE_ELECTION_EVENT: "Sortu Hauteskunde Gertaera",
                 IMPORT_ELECTION_EVENT: "Inportatu Hauteskunde Gertaera",
                 IMPORT_USERS: "Inportatu Erabiltzaileak",
-                EDIT_USER: "Editatu Hauteslea",
+                EDIT_USER: "Editatu Bozkatzailea",
                 IMPORT_CANDIDATES: "Inportatu Hautagaiak",
                 EXPORT_VOTERS: "Esportatu Bozkatzaileak",
                 CREATE_TRANSMISSION_PACKAGE: "Sortu Transmisio Paketea",
                 EXPORT_BALLOT_PUBLICATION: "Esportatu Bozketa Argitalpena",
                 EXPORT_ACTIVITY_LOGS_REPORT: "Esportatu Jarduera Egunkarien Txostena",
+                EXPORT_TENANT_LOGS: "Esportatu Maizterraren Egunkaria",
                 GENERATE_REPORT: "Sortu Txostena",
                 GENERATE_TRANSMISSION_REPORT: "Sortu Transmisio Txostena",
                 EXPORT_TRUSTEES: "Esportatu Fideikomisarioak",
                 EXPORT_APPLICATION: "Esportatu Aplikazioak",
                 EXPORT_TENANT_CONFIG: "Esportatu Maizter Konfigurazioa",
                 IMPORT_TENANT_CONFIG: "Inportatu Maizter Konfigurazioa",
+                APPLY_CONFIGURATION_PACKAGE: "Aplikatu Konfigurazio Paketea",
                 RENDER_DOCUMENT_PDF: "Errendatu Dokumentu PDFa",
                 CREATE_TENANT: "Maizterra Sortu",
                 EXPORT_TEMPLATES: "Txantiloiak Esportatu",
                 IMPORT_TEMPLATES: "Txantiloiak Inportatu",
                 DELETE_ELECTION_EVENT: "Ezabatu Hauteskunde Gertaera",
-                DELETE_VOTERS: "Delete Voters",
+                DELETE_VOTERS: "Ezabatu bozkatzaileak",
                 PREPARE_PUBLICATION_PREVIEW: "Argitalpenaren aurrebista prestatu",
                 EXPORT_TALLY_RESULTS_XLSX: "Esportatu zenbaketa-emaitzak XLSX formatuan",
                 EXPORT_CERTIFICATE_AUTHORITIES: "Ziurtagiri-agintaritzak esportatu",
@@ -364,7 +1403,7 @@ const basqueTranslation: TranslationType = {
             createAreaSuccess: "Eremua sortua",
             updateAreaSuccess: "Eremua aldatua",
             createAreaError: "Ezin izan da Eremua sortu",
-            sequent_backend_area_contest: "Lehiaketak",
+            sequent_backend_area_contest: "Galderak",
             empty: {
                 header: "Ez dago Eremurik oraindik.",
                 action: "Sortu Eremua",
@@ -377,9 +1416,13 @@ const basqueTranslation: TranslationType = {
             common: {
                 gapiKey: "Google Calendar Zerbitzu Kontu Giltza",
                 gapiEmail: "Google Calendar Autentifikazio Helbide Elektronikoa",
+                gapiKeyHelper:
+                    "Gordetako giltza ez da erakusten. Itsatsi giltza berri bat ordezkatzeko.",
+                gapiKeySaved: "Google Calendar Zerbitzu Kontu Giltza gorde da",
             },
             errors: {
                 invalidGapiKey: "Google Calendar Zerbitzu Kontu Giltza formatu baliogabea",
+                saveGapiKey: "Ezin izan da Google Calendar Zerbitzu Kontu Giltza gorde",
             },
         },
         lookAndFeelScreen: {
@@ -405,8 +1448,6 @@ const basqueTranslation: TranslationType = {
                 telephoneVoting: "Telefono Bozketa",
                 settingTitle: "Ezarpenak",
                 settingSubtitle: "Konfigurazio Orokorra",
-                sms: "SMS",
-                mail: "Emailak",
                 createNew: "Sortu Hauteskunde Mota",
                 emptyHeader: "Ez dago Hauteskunde Motarik oraindik.",
                 emptyBody: "Bat sortu nahi duzu?",
@@ -420,7 +1461,6 @@ const basqueTranslation: TranslationType = {
             tabs: {
                 votingChannels: "BOZKETA KANALAK",
                 electionTypes: "HAUTESKUNDE MOTAK",
-                templates: "TXANTILOIAK",
                 languages: "HIZKUNTZAK",
                 localization: "LOKALIZAZIOA",
                 integrations: "Integrazioak",
@@ -428,6 +1468,7 @@ const basqueTranslation: TranslationType = {
                 schedules: "PROGRAMATUTAKO GERTAERAK",
                 trustees: "FIDEIKOMISARIOAK",
                 BackupRestore: "Babeskopia / Leheneratu",
+                logs: "Egunkariak",
             },
         },
         trusteesSettingsScreen: {
@@ -493,6 +1534,123 @@ const basqueTranslation: TranslationType = {
             voterLoginURL: "Bozkatzaile Sarrera URLa",
             voterEnrollURL: "Bozkatzaile Matrikula URLa",
             voterEnrollKioskURL: "Bozkatzaile Matrikula Kiosko URLa",
+            showQrCode: "Erakutsi QR kodea: {{link}}",
+            closeQrCode: "Itxi",
+            copyUrl: "Kopiatu URLa: {{link}}",
+            urlCopied: "URLa kopiatu da: {{link}}",
+            urlCopyError: "Ezin izan da URLa kopiatu: {{link}}",
+            ballotBoxes: {
+                show: "Erakutsi hautestontziak",
+                loadError:
+                    "Ezin izan dira hautestontzien zigiluak irakurri. Kargatu berriro orria, edo egiaztatu zerbitzariarekiko konexioa.",
+                title: "Hautestontziak",
+                sealing:
+                    "Bozketa itxi da ({{closed}}). Hautestontziak grazia-aldia amaitzean zigilatuko dira ({{deadline}}).",
+                sealed: "Bozketa itxi da ({{closed}}). Hautestontziak zigilatuta daude: ezin da botorik gehitu, aldatu edo ezabatu.",
+                failed: "Bozketa itxi da ({{closed}}). Hautestontzi bat ezin izan da zigilatu: blokeatuta geratzen da, eta gorabehera egunkarietan dago.",
+                closedBySignatures:
+                    "Itxi dutenak: {{names}}, beren sinadurekin, {{code}} sinadura-kodearekin.",
+                closedByUser: "Itxi duena: {{username}}.",
+                closedBySchedule: "Programatutako bozketa-itxierak itxi du.",
+                column: {
+                    area: "Eremua",
+                    status: "Egoera",
+                    inTheBox: "Hautestontzian",
+                    counted: "Zenbatuak",
+                    sealedAt: "Zigilatua",
+                    sealHash: "Zigiluaren hash-a",
+                    record: "Zigiluaren erregistroa",
+                },
+                status: {
+                    open: "Irekita",
+                    sealing: "Zigilatzea: {{time}}",
+                    publishing: "Zigilatuta, argitaratzen",
+                    sealed: "Zigilatuta",
+                    failed: "Zigilatu gabe: gorabehera",
+                    due: "Zigilatzen orain",
+                    overdue: "Zigilatzea berandu",
+                },
+                help: {
+                    publishing:
+                        "Hautestontzia blokeatuta dago eta bere zigilua iragarki-taulan dago. Zigiluaren erregistroa argitaratzen ari da.",
+                    counted:
+                        "Zenbatzen diren botoak: boto-eskubidea duen bozkatzaile bakoitzaren azken boto baliozkoa. Hautestontziko gainerakoak bozkatzailearen geroagoko boto batek ordezkatu zituen, baztertu egin ziren, edo boto-eskubiderik ez duen bozkatzaile batek eman zituen.",
+                },
+                copyHash: "Kopiatu zigiluaren hash-a",
+                copied: "Zigiluaren hash-a kopiatu da",
+                copyError: "Ezin izan da zigiluaren hash-a kopiatu",
+                notYet: "Oraindik ez",
+                openRecord: "Ireki zigiluaren erregistroa (eremua: {{area}})",
+                downloadRecord: "Deskargatu zigiluaren erregistroa (eremua: {{area}})",
+                recordRestricted:
+                    "Mugatua: eskatu dokumentuak deskarga ditzakeen administratzaile bati.",
+                recordError: "Ezin izan da zigiluaren erregistroa deskargatu. Saiatu berriro.",
+                recordMissing:
+                    "Zigiluaren erregistroaren dokumentua falta da: jakinarazi gorabehera gisa.",
+                beforeClose: "Eremu bakoitzeko hautestontzia bozketa ixtean zigilatzen da.",
+                notStarted:
+                    "Bozketa ez da oraindik ireki. Eremu bakoitzeko hautestontzia bozketa ixtean zigilatzen da.",
+                openOn: "Bozketa irekita dago kanal hauetan: {{channels}}. Eremu bakoitzeko hautestontzia bozketa ixtean zigilatzen da.",
+                paused: "Bozketa pausatuta dago. Eremu bakoitzeko hautestontzia bozketa ixtean zigilatzen da.",
+                holding_one:
+                    "{{channels}} gaituta dago eta ez da itxi: gelditu ezazu hautestontziak zigilatzeko.",
+                holding_other:
+                    "{{channels}} gaituta daude eta ez dira itxi: gelditu itzazu hautestontziak zigilatzeko.",
+                sealingNow: "Bozketa itxi da ({{closed}}). Hautestontziak zigilatzen ari dira.",
+                sealingPastGrace:
+                    "Bozketa itxi da ({{closed}}). Grazia-aldia amaitu da ({{deadline}}); hautestontziak zigilatzen ari dira.",
+                why: {
+                    due: "Zigilatzen ari da: minutu bat arte iraun dezake.",
+                    channelOpen:
+                        "{{channel}} gaituta dago oraindik eta ez da itxi: gelditu ezazu hautestontzia zigilatzeko.",
+                    channelNotEnabled:
+                        "{{channel}} ez dago itxita, ezta gaituta ere hauteskunde honetan: gelditu ezazu hautestontzia zigilatzeko.",
+                    channelHasBallots:
+                        "{{channel}} kanalak botoak ditu hautestontzi honetan eta ez da itxi: gelditu ezazu hautestontzia zigilatzeko.",
+                    datafixVotes_one:
+                        "{{count}} boto Datafix-en bideratzen ari da: hautestontzia ebazten denean zigilatuko da.",
+                    datafixVotes_other:
+                        "{{count}} boto Datafix-en bideratzen ari dira: hautestontzia ebazten direnean zigilatuko da.",
+                    sequencer_one:
+                        "{{count}} boto ez dago oraindik iragarki-taulan: hautestontzia sekuentziatzaileak gehitzen duenean zigilatuko da.",
+                    sequencer_other:
+                        "{{count}} boto ez daude oraindik iragarki-taulan: hautestontzia sekuentziatzaileak gehitzen dituenean zigilatuko da.",
+                    stale: "Azken saiakera: {{time}}. Baliteke zigilatzailea martxan ez egotea. Egiaztatu Beat eta zigilatze-langilea.",
+                    notTried:
+                        "Oraindik ez da saiatu: baliteke zigilatzailea martxan ez egotea. Egiaztatu Beat eta zigilatze-langilea.",
+                    errorCategory: {
+                        board: "Azken saiakerak ezin izan du iragarki-taulara iritsi; minuturo saiatzen da berriro.",
+                        census: "Azken saiakerak ezin izan du bozkatzaile-zerrenda irakurri; minuturo saiatzen da berriro.",
+                        keystore:
+                            "Azken saiakerak ezin izan du sinadura-gakoa lortu; minuturo saiatzen da berriro.",
+                        storage:
+                            "Azken saiakerak ezin izan du zigiluaren erregistroa fitxategi-biltegira igo; minuturo saiatzen da berriro.",
+                        settings:
+                            "Azken saiakerak ezin izan ditu hauteskundearen ezarpenak irakurri; minuturo saiatzen da berriro.",
+                        other: "Azken saiakerak huts egin du; minuturo saiatzen da berriro. Zerbitzuaren egunkarian daude xehetasunak.",
+                        ballots:
+                            "Azken saiakerak oraindik irakurri ezin den edo oraindik bideratzen ari den boto bat aurkitu du; minuturo saiatzen da berriro.",
+                        database:
+                            "Azken saiakera ezin izan da datu-basean osatu; minuturo saiatzen da berriro.",
+                    },
+                },
+                failure: {
+                    ballotIdMismatch: "Boto bat ez dator bat bere Boto IDarekin.",
+                    missingContent: "Boto batek ez du edukirik edo Boto IDrik.",
+                    unreadable: "Ezin da boto bat irakurri.",
+                    inProgress: "Boto bat oraindik bideratzen ari da.",
+                    alreadyOnBoard: "Hautestontzi honen zigilu bat badago jada iragarki-taulan.",
+                    noBoard: "Hauteskunde-gertaerak ez du iragarki-taularik.",
+                    unknownChannel: "Boto batek boto-kanal ezezagun bat du.",
+                    unrecorded: "Boto batek ez du boto-emate erregistrorik iragarki-taulan.",
+                },
+                incident: {
+                    title_one: "{{count}} hautestontzi ezin izan da zigilatu",
+                    title_other: "{{count}} hautestontzi ezin izan dira zigilatu",
+                    body: "Gorabehera bat da: hautestontzi horietako bakoitza blokeatuta geratzen da eta ezin da zenbatu. Jarraitu zigilatze hutsetarako prozedura.",
+                    line: "{{election}}, {{area}}: {{reason}}",
+                },
+            },
             ipAddress: {
                 emptyState: "Ez dago botorik oraindik.",
                 title: "IP Helbideak",
@@ -504,6 +1662,10 @@ const basqueTranslation: TranslationType = {
             },
         },
         electionEventScreen: {
+            dataUnavailable: "Datuak ez daude erabilgarri hauteskunde-ekitaldi honetarako.",
+            noAccessibleTabs:
+                "Ez duzu sarbiderik hauteskunde-ekitaldi honetako fitxa erabilgarrietara.",
+
             common: {
                 subtitle: "Hauteskunde gertaera konfigurazioa.",
                 showMore: "Erakutsi Gehiago",
@@ -521,6 +1683,7 @@ const basqueTranslation: TranslationType = {
                 language: "Hizkuntza",
                 allowed: "Baimendutako Bozketa Kanalak",
                 materials: "Laguntza Materialak",
+                ballotReceipts: "Boto-txartelen ordezkagiriak",
                 ballotDesign: "Bozketa Diseinua",
                 templates: "Txantiloiak",
                 reorder: "Berrantolatu hauteskundeak",
@@ -528,16 +1691,16 @@ const basqueTranslation: TranslationType = {
                 importCandidates: "Inportatu Hautagaiak",
                 custom_filters: "Iragazki pertsonalizatuak",
                 voter_authentication: "Bozkatzaile Autentifikazioa",
-                realm_attributes: "Keycloak realm attributes",
-                realm_attributes_load_error: "Error loading Keycloak realm attributes",
-                realm_attributes_update_error: "Error updating Keycloak realm attributes",
+                realm_attributes: "Keycloak-en realm atributuak",
+                realm_attributes_load_error: "Errorea Keycloak-en realm atributuak kargatzean",
+                realm_attributes_update_error: "Errorea Keycloak-en realm atributuak eguneratzean",
                 realm_attributes_not_loaded:
-                    "Keycloak realm attributes have not loaded, changes were not saved",
-                password_policy: "Password Policy",
-                password_policy_load_error: "Error loading Keycloak password policy",
-                password_policy_update_error: "Error updating Keycloak password policy",
+                    "Keycloak-en realm atributuak ez dira kargatu; aldaketak ez dira gorde",
+                password_policy: "Pasahitz-politika",
+                password_policy_load_error: "Errorea Keycloak-en pasahitz-politika kargatzean",
+                password_policy_update_error: "Errorea Keycloak-en pasahitz-politika eguneratzean",
                 password_policy_not_loaded:
-                    "Keycloak password policy has not loaded, changes were not saved",
+                    "Keycloak-en pasahitz-politika ez da kargatu; aldaketak ez dira gorde",
             },
             customUrls: {
                 login: "Sarrera",
@@ -603,6 +1766,7 @@ const basqueTranslation: TranslationType = {
                 },
                 name: "Izena",
                 alias: "Ezizena",
+                externalId: "Kanpoko IDa",
                 description: "Deskribapena",
                 startDateTime: "Hasiera Data eta Ordua",
                 endDateTime: "Amaiera Data eta Ordua",
@@ -629,6 +1793,19 @@ const basqueTranslation: TranslationType = {
                 css: "CSS Pertsonalizatua",
                 skipElectionList: "Saltatu Hauteskunde Zerrenda Pantaila",
                 showUserProfile: "Erakutsi Erabiltzaile Profila",
+                ballotReceipts: {
+                    checksPeriod: {
+                        policyLabel: "Emandako botoak egiaztatzeko epea",
+                        helper: "Zenbat denboraz bilatu dezaketen hautesleek emandako botoa eta inprimatu haren agiria Bozketa Atarian.",
+                        options: {
+                            "unlimited": "Mugarik gabe",
+                            "until-date": "Data batera arte",
+                        },
+                    },
+                    checksAvailableUntil: "Egiaztapenak noiz arte ({{timezone}})",
+                    checksAvailableUntilRequired:
+                        "Sartu botoak noiz arte egiazta daitezkeen adierazten duen data eta ordua.",
+                },
                 voterAccessibilitySettingsPolicy: {
                     policyLabel: "Boto-emailearen irisgarritasun-ezarpenak",
                     options: {
@@ -645,6 +1822,15 @@ const basqueTranslation: TranslationType = {
                             "Igotako grabazioak, edo nabigatzailearen ahotsa halakorik ez dagoenean",
                     },
                 },
+                screenCapturePolicy: {
+                    policyLabel: "Pantaila-kapturaren aurkako neurriak",
+                    options: {
+                        "disabled": "Bat ere ez",
+                        "warn": "Oharra, gogorarazpenak eta ur-marka",
+                        "warn-and-mask":
+                            "Oharra, gogorarazpenak eta ur-marka; txartela ezkutatu egiten da leihoa erabiltzen ez denean, eta ez da inprimatzen",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Erakutsi Logs Bozketa Taba",
                     options: {
@@ -653,6 +1839,46 @@ const basqueTranslation: TranslationType = {
                     },
                 },
                 lockdownState: {
+                    title: "Setup locked since {{date}}",
+                    titleUnknown: "Setup locked",
+                    lockedList:
+                        "Locked: generating new ballot publications, signing rules, lifecycle policies, monitoring settings, schedule changes other than voting, deleting the event.",
+                    hiddenList:
+                        "Hidden during lockdown: areas, texts, messaging and the Publish tab.",
+                    stillWorks:
+                        "Still works: voting (online and kiosk), voters and approvals, opening/closing/extending voting, keys, tally, reports.",
+                    endsAt: "Ends {{date}}.",
+                    noEnd: "No end scheduled.",
+                    endAction: "End lockdown…",
+                    endDialogTitle: "End lockdown",
+                    endNowOption: "Now",
+                    endAtOption: "At a date and time",
+                    endConfirm:
+                        "Setup becomes editable again. This is logged. No approval is required.",
+                    endContinue: "Choose date and time…",
+                    now: {
+                        start: "Blokeatu orain",
+                        end: "Amaitu blokeoa orain",
+                        startConfirm:
+                            "Hauteskunde-gertaera hau orain blokeatu? Bere konfigurazioa (txartelak, eremuak, lehiaketak, hautagaiak, konfigurazioa eta sinadura-arauak) segundotan izozten da. Onarpenak, hautesleak, bozketa-datak, gakoak eta zenbaketa erabilgarri jarraitzen dute.",
+                        endConfirm:
+                            "Hauteskunde-gertaera honen blokeoa orain amaitu? Bere konfigurazioa segundotan editagarria izango da berriro.",
+                        startOk: "Blokeatu",
+                        endOk: "Amaitu blokeoa",
+                        startScheduled: "Blokeoa orain programatuta; segundotan aplikatzen da.",
+                        endScheduled:
+                            "Blokeoaren amaiera orain programatuta; segundotan aplikatzen da.",
+                    },
+                    scheduleEnd: "Programatu blokeoaren amaiera",
+                    replaceEnd: "Ordeztu programatutako amaiera",
+                    cancelEnd: "Utzi bertan behera programatutako amaiera",
+                    ambiguousEnd: "Zain dagoen blokeo-amaiera baliogabea edo anbiguoa da.",
+                    cancelInvalidEnds: "Utzi bertan behera zain dauden blokeo-amaiera guztiak",
+                    since: "Blokeatuta {{date}} unetik.",
+                    scheduledEnd: "Blokeoaren amaiera {{date}} unerako programatuta dago.",
+                    endScheduled: "Blokeoaren amaiera programatuta dago.",
+                    noScheduledEnd: "Ez dago blokeoaren amaierarik programatuta.",
+                    banner: "Hauteskunde-ekitaldi hau blokeatuta dago.",
                     policyLabel: "Blokeo Egoera",
                     helperText:
                         "Programatu blokeo-aldiaren hasiera edo amaiera egoera hau aldatzeko.",
@@ -661,25 +1887,67 @@ const basqueTranslation: TranslationType = {
                         "not-locked-down": "Blokeatu gabe",
                     },
                 },
+                ballotBoxSealPolicy: {
+                    policyLabel: "Hautestontzien Zigilu Politika",
+                    helperText:
+                        "Bozketa ixtean, eremu bakoitzeko hautestontzia zigilatzen da: bere botoen hash sinatu bat iragarki-taulara bidaltzen da, ezin da botorik gehitu, aldatu edo ezabatu, eta bozketa ezin da berriro hasi.",
+                    locked: "Ezin da aldatu bozketa ireki ondoren.",
+                    options: {
+                        "seal-at-close": "Zigilatu ixtean",
+                        "do-not-seal": "Ez zigilatu",
+                    },
+                    checking: "Bozketa ireki den egiaztatzen…",
+                    lockedUnknown:
+                        "Blokeatuta: ezin izan dira hauteskundeak irakurri, beraz ez dakigu bozketa ireki den.",
+                    lockedOpened: "Blokeatuta: bozketa ireki da hauteskunde hauetan: {{names}}.",
+                    lockedEvent: "Blokeatuta: bozketa ireki da hauteskunde-gertaera honetan.",
+                    refused: "Hautestontzien Zigilu Politika ezin da aldatu bozketa ireki ondoren.",
+                    settingLocked: "Zigilatu ixtean aukerarekin, zigilua ezarpen honen mende dago.",
+                    settingRefused:
+                        "Ezarpen hau ezin da aldatu bozketa ireki ondoren: Zigilatu ixtean aukerarekin, zigilua haren mende dago.",
+                    boardRefused:
+                        "Hauteskunde-gertaeraren iragarki-taula ezin da aldatu bozketa ireki ondoren: Zigilatu ixtean aukerarekin, zigiluak bertan argitaratzen dira.",
+                },
+                ballotBoxSealRecordPolicy: {
+                    policyLabel: "Hautestontziaren zigiluaren erregistroa",
+                    options: {
+                        restricted: "Mugatua",
+                        public: "Publikoa",
+                    },
+                    help: {
+                        restricted:
+                            "Administratzaileek soilik deskarga dezakete; partekatu behatzaileekin.",
+                        public: "Gertaeraren identifikatzaileak dituen edonork deskarga dezake, saioa hasi gabe; boto bakoitza nola zenbatu den erakusten du.",
+                    },
+                },
                 decodedBallots: {
                     policyLabel: "Deskodetutako boto-paperak emaitzen datu-basean sartu",
                     options: {"included": "Sartu", "not-included": "Ez sartu"},
                 },
+                fileIntegrityPolicy: {
+                    policyLabel: "Hautesleen fitxategiaren osotasuna",
+                    helperText:
+                        "Eskatu modu independentean ziurtatutako SHA-256 hautesleak inportatu aurretik.",
+                    options: {
+                        OPTIONAL: "Aukerako SHA-256",
+                        REQUIRED_SHA256: "Nahitaezko SHA-256",
+                    },
+                },
                 contestEncryptionPolicy: {
                     options: {
-                        "single-contest": "Lehiaketa Bakarra",
-                        "multiple-contests": "Lehiaketa Anitzak",
+                        "single-contest": "Galdera Bakarra",
+                        "multiple-contests": "Galdera Anitzak",
                     },
-                    policyLabel: "Lehiaketa zifratze politika",
+                    policyLabel: "Galdera zifratze politika",
                 },
                 votingPortalDateTimeFormat: {
                     policyLabel: "Bozketa-atariko data eta orduaren formatua",
                     helperText:
                         'Gertaera osoari aplikatzen zaio. Hizkuntza bakoitzeko gainjartzeko, gehitu "votingPortalDateTimeFormat" gakoa Lokalizazioa fitxan, yyyy, MM, dd, HH, mm, ss tokenak erabiliz (adib. dd/MM/yyyy HH:mm). Ikus dokumentazioa xehetasunetarako.',
                     options: {
-                        "legacy-gb-24h": "Legacy GB 24h (dd/MM/yyyy HH:mm, 24h)",
-                        "iso-local": "ISO Local (yyyy-MM-dd HH:mm)",
-                        "us-12h": "US 12h (MM/dd/yyyy h:mm AM/PM)",
+                        "legacy-gb-24h": "GB zaharra 24 h (dd/MM/yyyy HH:mm, 24h)",
+                        "iso-local": "ISO lokala (yyyy-MM-dd HH:mm)",
+                        "us-12h": "AEB 12 h (MM/dd/yyyy h:mm AM/PM)",
                         "locale-medium": "Locale Medium (data ertaina, ordu laburra)",
                         "date-only": "Date Only (ordurik gabe)",
                         "custom": "Formatu pertsonalizatua",
@@ -707,9 +1975,18 @@ const basqueTranslation: TranslationType = {
                     "policyLabel": "Bozkatzaile Sinadura Politika",
                     "no-signature": "Sinadurarik ez",
                     "with-signature": "Sinadura batekin",
+                    "with-credential": "Sinadura eta hautesle-kredentzialarekin",
+                },
+                receiptsPolicy: {
+                    "policyLabel": "Hautetsontziak sinatutako ordezkagiriak",
+                    "disabled": "Desgaituta",
+                    "signed-by-ballot-box": "Hautetsontziak sinatuta",
+                    "helperText":
+                        "Aktibatuta dagoenean, hautetsontziak boto-txartel bakoitza berrikuspen-pantailan gorde eta sinatzen du, eta bozkatzaileak boto-txartelaren IDa hautetsontziak jaso ondoren bakarrik ikusten du. Bozkatzaileek beren boto-txartelak sinatzen dituzte. Aldatu ondoren, argitaratu berriro boto-txartelak.",
+                    "lockedHelperText": "Ezin da aldatu bozketa hasi ondoren.",
                 },
                 VoterCertificatePolicy: {
-                    policyLabel: "Voter Digital Certificate Policy",
+                    policyLabel: "Bozkatzailearen ziurtagiri digitalaren politika",
                     enabled: "Gaituta",
                     disabled: "Desgaituta",
                 },
@@ -758,6 +2035,15 @@ const basqueTranslation: TranslationType = {
                     options: {
                         enabled: "Gaituta",
                         disabled: "Desgaituta",
+                    },
+                },
+                batchAnonymityPolicy: {
+                    policyLabel: "Loteen Anonimotasun Politika",
+                    helperText:
+                        "Baztertu aukerak zenbaketa geldiarazten du eremu bateko boto-paperen loteak bost bozkatzaile baino gutxiago dituenean, edo beste zenbaketa batek eremu eta lehiaketa bererako argitaratutako lotearen desberdina denean.",
+                    options: {
+                        warn: "Ohartarazi",
+                        refuse: "Baztertu",
                     },
                 },
                 languageDetectionPolicy: {
@@ -831,10 +2117,10 @@ const basqueTranslation: TranslationType = {
                     hints: {
                         title: "Aholkuak",
                         publishRequired:
-                            "Hauteskundeetan, lehiaketetan edo hautagaietan egindako edozein aldaketa lehenik argitaratu behar da erabilgarri egon dadin. Dagokion eremurako azkenik argitaratutako boto-paper estiloak soilik erabiliko dira emuladorean.",
+                            "Hauteskundeetan, galderetan edo hautagaietan egindako edozein aldaketa lehenik argitaratu behar da erabilgarri egon dadin. Dagokion eremurako azkenik argitaratutako boto-paper estiloak soilik erabiliko dira emuladorean.",
                         eventChangesImmediate:
                             "Hauteskunde-ekitaldian egindako aldaketak, hala nola IVR konfigurazioa edo mezuen gainidazketak, berehala egongo dira erabilgarri emuladorearen saioa berrabiaraztean.",
-                        credentials: 'Baliozko hautesle-IDa eta PINa "123" eta "123" dira.',
+                        credentials: 'Baliozko bozkatzaile-IDa eta PINa "123" eta "123" dira.',
                     },
                     sendDtmf: "Bidali DTMF sarrera",
                     keypadInput: "Teklatuaren sarrera",
@@ -857,7 +2143,7 @@ const basqueTranslation: TranslationType = {
                 elegibleVoters: "Bozkatzaile Eskudunak",
                 voters: "Egiazko Bozkatzaileak",
                 elections: "Hauteskundeak",
-                contests: "Lehiaketak",
+                contests: "Galderak",
                 areas: "Eremuak",
                 sentEmails: "Bidali diren emailak",
                 sentSMS: "Bidali diren SMSak",
@@ -980,6 +2266,8 @@ const basqueTranslation: TranslationType = {
                 importVotersError: "Errorea Bozkatzaileak inportatzerakoan",
                 importElectionEventSuccess: "Hauteskunde gertaera arrakastaz inportatua",
                 importElectionEventError: "Errorea hauteskunde gertaera inportatzerakoan",
+                shaRequiredHelp:
+                    "Sartu ziurtatutako 64 karaktereko SHA-256 hamaseitarra. Inportatzeko beharrezkoa da.",
                 shaDialog: {
                     ok: "Bai, Inportatu Osotasun Egiaztapenik gabe",
                     cancel: "Itzuli",
@@ -1001,7 +2289,10 @@ const basqueTranslation: TranslationType = {
                     "Esportazioa eragiketa luzea izan daiteke. Ziur zaude erregistroak esportatu nahi dituzula?",
                 encryptWithPassword: "Zifratu Pasahitzarekin",
                 passwordForcedNote:
-                    "Artxiboa pasahitzarekin babestuko da nolanahi ere: txostenak, eskaerak eta iragarki-taulako datuak beti zifratzen dira. Markatu laukia hautesleen eremu sekretu deszifratuak ere sartzeko.",
+                    "Artxiboa pasahitzarekin babestuko da nolanahi ere: txostenak, eskaerak eta iragarki-taulako datuak beti zifratzen dira. Markatu laukia bozkatzaileen eremu sekretu deszifratuak ere sartzeko.",
+                integrationSecrets: "Integrazio sekretuak (zerbitzu kredentzialak)",
+                integrationSecretsNote:
+                    "Deszifratu ondoren, artxiboak Scanovate-ren liveness sekretua testu argian izango du. Gorde artxiboa eta haren pasahitza ezkutuan, eta inportatu soilik Liveness Plus zerbitzu hori erabili behar den lekuan.",
                 includeVoters: "Sartu Bozkatzaileak",
                 activityLogs: "Jarduera Egunkariak",
                 bulletinBoard: "Iragarki Taula",
@@ -1041,7 +2332,7 @@ const basqueTranslation: TranslationType = {
                 image: "Irudia",
                 advanced: "Konfigurazio Aurreratua",
                 numAllowedVotes: "Baimendutako boto kopurua",
-                reorder: "Berrantolatu lehiaketak",
+                reorder: "Berrantolatu galderak",
                 castVoteConfirm: "Boto Berrespena Modal",
                 gracePeriodPolicy: "Grazia Aldia",
                 allowTallyPolicy: "Baimendu Zenbaketa",
@@ -1217,7 +2508,7 @@ const basqueTranslation: TranslationType = {
                 },
                 fields: {
                     "has_voted": "Bozkatu du",
-                    "support_materials_viewed": "Support Materials Viewed",
+                    "support_materials_viewed": "Laguntza Materialak Ikusita",
                     "vote-weight": "Botoaren pisua",
                     "voted-channel": "Boto-kanala",
                     "disable-comment": "Desgaitzeko iruzkina",
@@ -1247,11 +2538,12 @@ const basqueTranslation: TranslationType = {
                 delete: {
                     body: "Ziur zaude erabiltzaile hau ezabatu nahi duzula?",
                     bulkBody: "Ziur zaude hautatutako erabiltzaileak ezabatu nahi dituzula?",
-                    bulkBodySelected: "Delete the {{count}} selected users? This cannot be undone.",
+                    bulkBodySelected:
+                        "Hautatutako {{count}} erabiltzaileak ezabatu? Ezin da desegin.",
                     bulkBodyChoose:
-                        "{{count}} users are selected. You can instead delete every user matching the current filters, which may be more. This cannot be undone.",
-                    okSelected: "Delete {{count}} selected",
-                    okAllMatching: "Delete all matching",
+                        "{{count}} erabiltzaile daude hautatuta. Horren ordez, uneko iragazkiekin bat datozen erabiltzaile guztiak ezaba ditzakezu, eta gehiago izan daitezke. Ezin da desegin.",
+                    okSelected: "Ezabatu hautatutakoak ({{count}})",
+                    okAllMatching: "Ezabatu bat datozen guztiak",
                 },
                 notifications: {
                     exportError: "Errorea erabiltzaileak esportatzerakoan",
@@ -1262,10 +2554,10 @@ const basqueTranslation: TranslationType = {
             },
             voters: {
                 voterInformationLetter: {
-                    label: "Hauteslearen informazio-gutuna",
+                    label: "Bozkatzailearen informazio-gutuna",
                     generate: "Sortu",
                     confirmation:
-                        "Hautesle honentzako informazio-gutuna sortu? Pasahitz berri bat esleituko da eta PDF zifratu batean sartuko da.",
+                        "Bozkatzaile honentzako informazio-gutuna sortu? Pasahitz berri bat esleituko da eta PDF zifratu batean sartuko da.",
                     generationStarted: "Informazio-gutuna sortzen hasi da",
                     generationError: "Ezin izan da informazio-gutuna sortu",
                     policyNotConfigured:
@@ -1306,11 +2598,13 @@ const basqueTranslation: TranslationType = {
                     subtitle: "Sortu Bozkatzailea",
                 },
                 manualVerification: {
-                    label: "Eskuz Egiaztatu",
-                    verify: "Eskuz egiaztatu bozkatzaile hau",
-                    body: "Eskuz egiaztatu bozkatzaile hau. Bozkatzaileari online KYC saltatzeko sartzen ahalbidetzen dion QR Kode esteka bat duen PDF bat lortuko duzu.",
+                    label: "Identitatea eskuz egiaztatu",
+                    verify: "Egiaztapen-dokumentua eskatu",
+                    body: "Eskatu hautesle honentzako QR kodea duen PDF pribatua. Sinadurak behar badira, dokumentua onartu ondoren bakarrik emango da. Horrek ez du inskripzio-eskaerarik onartzen.",
                     noEmailOrPhone:
                         "Bozkatzaile hau ezin da eskuz egiaztatu email helbiderik edo telefono zenbakirik ez duelako.",
+                    waiting: "Dokumentua sinaduren zain dago.",
+                    download: "Egiaztapen-dokumentua deskargatu",
                 },
                 emptyHeader: "Ez dago bozkatzailerik oraindik.",
                 askCreate: "Bat sortu nahi duzu?",
@@ -1346,20 +2640,20 @@ const basqueTranslation: TranslationType = {
                     body: "Ziur zaude bozkatzaile hau ezabatu nahi duzula?",
                     bulkBody: "Ziur zaude hautatutako bozkatzaileak ezabatu nahi dituzula?",
                     bulkBodySelected:
-                        "Delete the {{count}} selected voters? This cannot be undone.",
+                        "Hautatutako {{count}} bozkatzaileak ezabatu? Ezin da desegin.",
                     bulkBodyChoose:
-                        "{{count}} voters are selected. You can instead delete every voter matching the current filters, which may be more. This cannot be undone.",
-                    okSelected: "Delete {{count}} selected",
-                    okAllMatching: "Delete all matching",
+                        "{{count}} bozkatzaile daude hautatuta. Horren ordez, uneko iragazkiekin bat datozen bozkatzaile guztiak ezaba ditzakezu, eta gehiago izan daitezke. Ezin da desegin.",
+                    okSelected: "Ezabatu hautatutakoak ({{count}})",
+                    okAllMatching: "Ezabatu bat datozen guztiak",
                 },
                 notifications: {
                     exportError: "Errorea bozkatzaileak esportatzerakoan",
                     deleteError: "Errorea bozkatzailea ezabatzerakoan",
                     deleteSuccess: "Bozkatzailea ezabatua",
                     multipleDeleteSuccess: "Bozkatzaileak ezabatuak",
-                    manualVerificationError: "Errorea bozkatzailea eskuz egiaztatzerakoan",
+                    manualVerificationError: "Errorea identitatea eskuz egiaztatzea eskatzean",
                     manualVerificationSuccess:
-                        "Arrakastaz egiaztatu da eskuz bozkatzailea, PDFa deskargatzen..",
+                        "Identitatea eskuz egiaztatzeko dokumentua deskargatzen.",
                 },
             },
             roles: {
@@ -1390,11 +2684,13 @@ const basqueTranslation: TranslationType = {
                 },
             },
             permissions: {
-                "voter-information-letter": "Hauteslearen informazio-gutuna sortu",
+                "voter-information-letter": "Bozkatzailearen informazio-gutuna sortu",
                 "admin-user": "Admin Erabiltzailea",
                 "admin-dashboard-view": "Admin Panela Ikusi",
                 "monitoring-view": "Monitorizazio-panelak ikusi",
                 "monitoring-configure": "Monitorizazio-panelak konfiguratu",
+                "monitoring-helpdesk-write":
+                    "Laguntza-gorabeherak erregistratu eta haien egoera aldatu",
                 "election-event-signatures-tab": "Hauteskunde Ekitaldiaren Sinadurak Fitxa",
                 "signing-rules-read": "Sinadurak: ikusi ekintza babestuak",
                 "signing-rules-write": "Sinadurak: editatu ekintza babestuak",
@@ -1411,9 +2707,13 @@ const basqueTranslation: TranslationType = {
                 "sign-close-voting": "Sinatu: bozketa itxi",
                 "sign-generate-election-returns": "Sinatu: hauteskunde-aktak sortu",
                 "sign-generate-reports": "Sinatu: beste hauteskunde-txosten batzuk sortu",
+                "sign-generate-vvpat": "Sinatu: VVPAT sortu",
                 "sign-transmit-results": "Sinatu: emaitzak transmititu",
-                "sign-approve-voter": "Sinatu: hautesle bat eskuz onartu",
+                "sign-approve-voter": "Sinatu: inskripzio-eskaera bat onartu",
+                "sign-authorize-manual-verification":
+                    "Sinatu: identitatea eskuz egiaztatzea baimendu",
                 "sign-approve-configuration": "Sinatu: konfigurazio-bertsio bat onartu",
+                "sign-change-signing-rules": "Sinatu: ekintza babestuen ezarpenak aldatu",
                 "sign-key-ceremony": "Sinatu: giltza-zati bat berretsi",
                 "sign-tally-key": "Sinatu: giltza-zati bat eman",
                 "application-export": "Aplikazio Esportazioa",
@@ -1422,17 +2722,20 @@ const basqueTranslation: TranslationType = {
                 "tenant-read": "Irakurri Maizterra",
                 "tenant-write": "Editatu Maizterra",
                 "tenant-delete": "Ezabatu Maizterra",
+                "tenant-reset":
+                    "Berrezarri maizterra bere lehen konfigurazio-paketearen aurreko egoerara",
                 "election-event-create": "Sortu Hauteskunde Gertaera",
                 "election-event-read": "Irakurri Hauteskunde Gertaera",
                 "election-event-write": "Editatu Hauteskunde Gertaera",
-                "keycloak-realm-attributes-read": "Read Keycloak realm attributes",
-                "keycloak-realm-attributes-write": "Edit Keycloak realm attributes",
+                "keycloak-realm-attributes-read": "Irakurri Keycloak-en realm atributuak",
+                "keycloak-realm-attributes-write": "Editatu Keycloak-en realm atributuak",
                 "election-event-delete": "Ezabatu Hauteskunde Gertaera",
                 "voter-create": "Sortu Bozkatzailea",
                 "voter-read": "Irakurri Bozkatzailea",
                 "voter-write": "Editatu Bozkatzailea",
                 "voter-secret-attribute-read": "Erakutsi Bozkatzailearen Eremu Sekretuak",
                 "voter-secret-attribute-write": "Editatu Bozkatzailearen Eremu Sekretuak",
+                "integration-secret-read": "Esportatu Integrazio Sekretuak",
                 "user-create": "Sortu Erabiltzailea",
                 "user-read": "Irakurri Erabiltzailea",
                 "user-write": "Editatu Erabiltzailea",
@@ -1466,9 +2769,18 @@ const basqueTranslation: TranslationType = {
                 "tally-results-read": "Irakurri Zenbaketa Emaitzak",
                 "publish-read": "Irakurri Argitalpena",
                 "publish-write": "Editatu Argitalpena",
+                "publish-election-write": "Hauteskunde bat Argitaratu",
                 "publish-results-read": "Irakurri Emaitzen Argitalpena",
                 "publish-results-write": "Editatu Emaitzen Argitalpena",
                 "logs-read": "Irakurri Egunkariak",
+                "electoral-log-audit": "Hauteskunde Erregistroa Ikuskatu",
+                "electoral-log-console-read": "Hauteskunde Erregistroa Arakatu",
+                "electoral-log-console-query": "Hauteskunde Erregistroa Kontsultatu",
+                "electoral-log-personal-data-read":
+                    "Hauteskunde Erregistroko Datu Pertsonalak Irakurri",
+                "task-queues-read": "Ataza-ilarak Irakurri",
+                "task-queues-write": "Ataza-ilarak Kudeatu",
+                "task-queues-query": "Ataza-ilarak Kontsultatu",
                 "tasks-read": "Irakurri Ataza Exekuzioa",
                 "keys-read": "Irakurri Giltzak",
                 "document-upload": "Igo Dokumentuak",
@@ -1484,7 +2796,6 @@ const basqueTranslation: TranslationType = {
                 "tally-sheet-view": "Ikusi Zenbaketa Orria",
                 "admin-ceremony": "Admin Zeremonia",
                 "tally-sheet-delete": "Ezabatu Zenbaketa Orria",
-                "cast-vote-read": "Irakurri Emandako Botoak",
                 "document-read": "Irakurri Dokumentuak",
                 "document-write": "Editatu Dokumentuak",
                 "support-material-read": "Irakurri Laguntza Materialak",
@@ -1493,14 +2804,14 @@ const basqueTranslation: TranslationType = {
                 "miru-download": "Miru Deskargatu",
                 "miru-send": "Miru Bidali",
                 "miru-sign": "Miru Sinatu",
-                "contest-write": "Editatu Lehiaketa",
-                "contest-read": "Irakurri Lehiaketa",
+                "contest-write": "Editatu Galdera",
+                "contest-read": "Irakurri Galdera",
                 "candidate-write": "Editatu Hautagaia",
                 "candidate-read": "Irakurri Hautagaia",
                 "permission-label-write": "Editatu Baimen Etiketa",
                 "scheduled-event-write": "Editatu Programatutako Gertaerak",
-                "contest-create": "Sortu Lehiaketa",
-                "contest-delete": "Ezabatu Lehiaketa",
+                "contest-create": "Sortu Galdera",
+                "contest-delete": "Ezabatu Galdera",
                 "candidate-create": "Sortu Hautagaia",
                 "candidate-delete": "Ezabatu Hautagaia",
                 "election-create": "Sortu Hauteskundea",
@@ -1562,7 +2873,12 @@ const basqueTranslation: TranslationType = {
                 "application-read": "Irakurri Aplikazioa",
                 "application-write": "Editatu Aplikazioa",
                 "approval-matrix-write": "Editatu Onarpen Matrizea",
+                "readiness-check": "Egiaztatu hauteskundeen prestasuna",
+                "forensic-read": "Sareko datu forentse isolatuak irakurri",
+                "voter-pseudonym-resolve": "Hautesle baten ezizena argitu arrazoi ikuskatu batekin",
                 "logs-export": "Esportatu Egunkariak",
+                "tenant-logs-read": "Irakurri Maizterraren Egunkaria",
+                "tenant-logs-export": "Esportatu Maizterraren Egunkaria",
                 "election-event-logs-columns": "Hauteskunde Gertaera Egunkarien Zutabeak",
                 "election-events-logs-filters": "Hauteskunde Gertaera Egunkarien Iragazkiak",
                 "election-event-scheduled-event-columns":
@@ -1646,6 +2962,10 @@ const basqueTranslation: TranslationType = {
                 "phone-blacklist-delete": "Ezabatu telefonoen zerrenda beltzeko sarrerak",
                 "election-event-voter-list-reconciliation":
                     "Berradiskidetu hauteskunde-gertaeraren bozkatzaile-zerrenda",
+                "messaging-account-read": "Mezularitza-kontuak ikusi",
+                "messaging-account-write": "Mezularitza-kontuak kudeatu",
+                "messaging-config-write": "Hauteskunde-gertaeraren mezularitza konfiguratu",
+                "messaging-config-read": "Hauteskunde-gertaeraren mezularitza irakurri",
             },
         },
         generalSettingsScreen: {
@@ -1708,10 +3028,23 @@ const basqueTranslation: TranslationType = {
                 subtitle: "Editatu Programatutako Gertaera konfigurazioa.",
                 delete: "Ziur zaude Programatutako Gertaera hau ezabatu nahi duzula?",
             },
+            lockedNote: "Locked: only voting rows can be changed.",
             fields: {
                 electionId: "Hauteskundea",
                 eventProcessor: "Mota",
                 stoppedAt: "Gelditua:",
+                status: "Status",
+                statusKind: {
+                    pending: "Pending",
+                    ran: "Ran",
+                    refused: "Baztertuta",
+                    skipped: "Aldaketarik ez",
+                    mixed: "Emaitza mistoak",
+                    unknownOutcome: "Saiakera eginda (emaitza ezezaguna)",
+                    cancelled: "Cancelled",
+                    overdue: "Overdue",
+                },
+                predictedOutcome: "Predicted outcome",
                 scheduledDate: "Programatua:",
             },
         },
@@ -1736,6 +3069,10 @@ const basqueTranslation: TranslationType = {
                 ELECTORAL_RESULTS: "Hauteskunde Emaitzak",
                 MANUAL_VERIFICATION: "Eskuzko Egiaztapena",
                 PARTICIPATION_REPORT: "Parte-hartze Txostena",
+                OV_WHO_VOTED: "Bozkatu duten hautesleen zerrenda",
+                ENROLLMENT_STATUS: "Izen-ematearen egoeraren zerrenda",
+                CONFIGURATION_REPORT: "EMS-OV konfigurazio-txostena",
+                TRANSMISSION_REPORT: "Transmisio-txostena",
                 STATISTICAL_REPORT: "Txosten Estatistikoa",
                 OVCS_EVENTS: "Atzerriko Bozketa Monitorizazioa - OVCS Gertaerak",
                 AUDIT_LOGS: "Auditoria Egunkariak",
@@ -1814,7 +3151,7 @@ const basqueTranslation: TranslationType = {
             resources: {
                 electionEvent: "Hauteskunde Gertaera",
                 election: "Hauteskundea",
-                contest: "Lehiaketa",
+                contest: "Galdera",
                 candidate: "Hautagaia",
                 noResult: {
                     askCreate: "Bat sortu nahi duzu?",
@@ -1880,13 +3217,13 @@ const basqueTranslation: TranslationType = {
         createResource: {
             electionEvent: "Sortu Hauteskunde Gertaera",
             election: "Sortu Hauteskundea",
-            contest: "Sortu Lehiaketa",
+            contest: "Sortu Galdera",
             candidate: "Sortu Hautagaia",
         },
         importResource: {
             electionEvent: "Inportatu Hauteskunde Gertaera",
             election: "Inportatu Hauteskundea",
-            contest: "Inportatu Lehiaketa",
+            contest: "Inportatu Galdera",
             candidate: "Inportatu Hautagaia",
             ImportHashMismatch: "Hash-ak ez datoz bat. Osotasun egiaztapen hutsegitea.",
         },
@@ -1894,6 +3231,8 @@ const basqueTranslation: TranslationType = {
             electionEvents: "Hauteskunde Gertaerak",
             search: "Bilatu",
             usersAndRoles: "Erabiltzaileak eta Rolak",
+            electoralLogConsole: "Hauteskunde Erregistroa",
+            taskQueues: "Ataza-ilarak",
             logs: "Egunkariak",
             settings: "Ezarpenak",
             help: "Laguntza",
@@ -1903,7 +3242,7 @@ const basqueTranslation: TranslationType = {
             addResource: {
                 electionEvent: "Sortu Hauteskunde Gertaera",
                 election: "Sortu Hauteskundea",
-                contest: "Sortu Lehiaketa",
+                contest: "Sortu Galdera",
                 candidate: "Sortu Hautagaia",
             },
             menuActions: {
@@ -1913,13 +3252,13 @@ const basqueTranslation: TranslationType = {
                 unarchive: {
                     electionEvent: "Desartxibatu Hauteskunde Gertaera hau",
                     election: "Desartxibatu hauteskunde hau",
-                    contest: "Desartxibatu Lehiaketa hau",
+                    contest: "Desartxibatu Galdera hau",
                     candidate: "Desartxibatu Hautagaia hau",
                 },
                 remove: {
                     electionEvent: "Kendu Hauteskunde Gertaera hau",
                     election: "Kendu Hauteskunde hau",
-                    contest: "Kendu Lehiaketa hau",
+                    contest: "Kendu Galdera hau",
                     candidate: "Kendu Hautagaia hau",
                 },
                 messages: {
@@ -1927,6 +3266,11 @@ const basqueTranslation: TranslationType = {
                         archive: "Ziur zaude elementu hau artxibatu nahi duzula?",
                         unarchive: "Ziur zaude elementu hau desartxibatu nahi duzula?",
                         delete: "Ziur zaude elementu hau ezabatu nahi duzula?",
+                        sealsUnknown:
+                            "Ezin izan dira hautestontzien zigiluak egiaztatu: hautestontzi zigilaturik badu, ezabaketa baztertu egingo da.",
+                        archiveNamed: 'Ziur zaude "{{name}}" artxibatu nahi duzula?',
+                        unarchiveNamed: 'Ziur zaude "{{name}}" desartxibatu nahi duzula?',
+                        deleteNamed: 'Ziur zaude "{{name}}" ezabatu nahi duzula?',
                     },
                     notification: {
                         success: {
@@ -1939,6 +3283,12 @@ const basqueTranslation: TranslationType = {
                             archive: "Errorea elementu hau artxibatzen saiatzean",
                             unarchive: "Errorea elementu hau desartxibatzen saiatzean",
                             delete: "Errorea elementu hau ezabatzen saiatzean",
+                            deleteSealedElection:
+                                "Hauteskunde honek hautestontzi zigilatuak ditu eta ezin da ezabatu. Artxibatu bere hauteskunde-gertaera horren ordez.",
+                            deleteSealedEvent:
+                                "Hauteskunde-gertaera honek hautestontzi zigilatuak ditu eta ezin da ezabatu. Artxibatu ezazu horren ordez.",
+                            deleteMaybeSealed:
+                                "Errorea elementu hau ezabatzen saiatzean. Hautestontzi zigilaturik badu, ezin da ezabatu.",
                         },
                     },
                 },
@@ -1986,7 +3336,7 @@ const basqueTranslation: TranslationType = {
         },
         contestScreen: {
             common: {
-                subtitle: "Lehiaketa konfigurazioa.",
+                subtitle: "Galdera konfigurazioa.",
             },
             edit: {
                 externalId: "Kanpoko IDa",
@@ -2043,6 +3393,13 @@ const basqueTranslation: TranslationType = {
                 "square-checkbox": "Kontrol-lauki Karratua",
                 "round-checkbox": "Kontrol-lauki Biribila",
             },
+            candidatesLayout: {
+                "label": "Hautagaien antolaketa",
+                "helperText":
+                    "Paperezko txartelaren saretak hautagaiak zenbakidun gelaxka gisa erakusten ditu, betetzeko zirkulu batekin, zutabez zutabe, Zutabeak erabiliz (4 hutsik badago). Lehentasunezko bozketek zerrenda erabiltzen dute beti.",
+                "list": "Zerrenda",
+                "paper-grid": "Paperezko txartelaren sareta",
+            },
             checkableListPolicy: {
                 "allow-selecting-candidates-and-lists": "Hautagaiak eta Zerrendak",
                 "allow-selecting-candidates": "Hautagaiak Soilik",
@@ -2091,33 +3448,115 @@ const basqueTranslation: TranslationType = {
             isAcclaimed: {
                 label: "Aklamazioz erabakia",
                 helperText:
-                    "Botoemaileek lehiaketa hau ikusten dute baina ezin dute ezer hautatu, ez da ezer erregistratzen eta hautagai guztiak irabazle gisa jasotzen dira zero bozkarekin. Ezarri hau boto-txartelak argitaratu aurretik: ondoren aldatzeak dagoeneko emandako boto-txartelak baliogabetzen ditu.",
+                    "Bozkatzaileek galdera hau ikusten dute baina ezin dute ezer hautatu, ez da ezer erregistratzen eta hautagai guztiak irabazle gisa jasotzen dira zero bozkarekin. Ezarri hau boto-txartelak argitaratu aurretik: ondoren aldatzeak dagoeneko emandako boto-txartelak baliogabetzen ditu.",
             },
             allowWriteins: {
                 label: "Eskuzko hautagaitzak baimendu",
             },
             maxVotes: {
                 helperText:
-                    "Hautesleak aukeratu ahal dituen hautagai kopuru maximoa (ez-hobesentziazko botazioa).",
+                    "Bozkatzaileak aukeratu ahal dituen hautagai kopuru maximoa (ez-hobesentziazko botazioa).",
                 helperTextPreferential:
-                    "Hautesleek erabil dezaketen posizio altuena (adib. '5' 1-5 posizioak ahalbidetzen ditu). Ordenatu beharreko hautagai kopurua baino gehiago izan behar du (hobesentziazko botazioa).",
+                    "Bozkatzaileek erabil dezaketen posizio altuena (adib. '5' 1-5 posizioak ahalbidetzen ditu). Ordenatu beharreko hautagai kopurua baino gehiago izan behar du (hobesentziazko botazioa).",
             },
             error: {},
-            createContestSuccess: "Lehiaketa sortua",
-            createContestError: "Errorea hautagaia sortzerakoan",
+            createContestSuccess: "Galdera sortua",
+            createContestError: "Errorea galdera sortzerakoan",
         },
         keysGeneration: {
+            ...englishTranslation.translations.keysGeneration,
+            startStep: {
+                ...englishTranslation.translations.keysGeneration.startStep,
+                one: "<strong>Deskargatu</strong> zaintza-fitxategia.",
+                sealedTwo:
+                    "Gorde zure <strong>zaintza-fitxategiaren</strong> bi kopia leku seguru desberdinetan.",
+                sealedThree:
+                    "<strong>Kargatu</strong> berriro fitxategia eta hasi saioa berriz bigarren faktorearekin; zure zaindariaren zerbitzariak gakoak irekitzen ditu eta sinatutako zaintza-froga sortzen du. Egin eskatzen den onarpen-sinadura, halakorik bada.",
+            },
+            downloadStep: {
+                ...englishTranslation.translations.keysGeneration.downloadStep,
+                subtitle:
+                    "Gorde zaintza-fitxategi hau zaintza berresteko eta etorkizuneko zenbaketetarako:",
+                downloaded: "Zaintza-fitxategia ondo deskargatu da.",
+                sealing:
+                    "Zure zaintza-fitxategia prestatzen ari dira. Deskarga prest dagoenean hasiko da…",
+                sealingTimeout:
+                    "Zure zaintza-fitxategia ez dago prest oraindik. Saiatu berriro deskargatzen minutu batzuk barru.",
+                title: "Deskargatu zaintza-fitxategia",
+                downloadButton: "Deskargatu zaintza-fitxategia",
+                confirmdDialog: {
+                    ...englishTranslation.translations.keysGeneration.downloadStep.confirmdDialog,
+                    sealedDescription:
+                        "Gorde zaintza-fitxategiaren bi kopia leku seguru desberdinetan. Hura gabe, zure zaindariak ezin izango du zenbaketa batean parte hartu.",
+                    title: "Gorde zaintza-fitxategia",
+                },
+            },
+            checkStep: {
+                ...englishTranslation.translations.keysGeneration.checkStep,
+                subtitle: "Igo gordetako zaintza-fitxategia edo sinatutako zaintza-froga:",
+                sealedSubtitle: "Igo gordetako zaintza-fitxategia:",
+                required: "Zaintza berretsi behar da",
+                reconfirmButton: "Zaintza berriro berretsi (aukerakoa)",
+                reconfirmDescription:
+                    "Zure zaintza dagoeneko berretsita dago. Berrespen gehigarri hau aukerakoa da.",
+            },
+            serverCustody: {
+                stepUpRedirect: "Saioa berriro hastera zaramatzagu, bigarren faktorearekin…",
+                stepUpRequired:
+                    "Hasi saioa berriro bigarren faktorearekin, zure zaintza-fitxategia irekitzeko.",
+                signInAgain:
+                    "Zure saioak ez du jada zure zaintza-fitxategia irekitzen uzten. Hasi saioa berriro jarraitzeko.",
+                signInAgainButton: "Hasi saioa berriro",
+                fileRefused:
+                    "HSMak uko egin dio fitxategi hau zuretzat irekitzeari. Egiaztatu zure zaindariaren zaintza-fitxategia dela.",
+                fileDamaged:
+                    "Zaintza-fitxategi hau hondatuta dago edo ez da zure zaindariaren gakoetarako sortu. Kargatu gordetako kopietako bat.",
+                keysNotHeld:
+                    "Zure zaindariaren zerbitzariak ez ditu urrats honek behar dituen gakoak. Eskatu operadore bati egiaztatzeko.",
+                hsmUnavailable:
+                    "HSMak ezin izan du orain zure zaintza-fitxategia ireki. Saiatu berriro minutu batzuk barru.",
+                wrongFile:
+                    "Hau ez da zure zaindariaren zaintza-fitxategia gakoen zeremonia honetarako. Igo {{filename}}.",
+                custodyMismatch:
+                    "Fitxategi hau ez dator bat zure zaindariak gakoak gordetzeko duen moduarekin. Kargatu gakoen zeremonian deskargatutako zaintza-fitxategia.",
+                sealedKeysPending:
+                    "Zure zaintza-fitxategia prestatzen ari dira oraindik. Saiatu berriro minutu bat barru.",
+                sealedDownloadInstructions:
+                    "Zaintza-fitxategi honek zure zaindariaren gakoak ditu, plataformaren HSMak zifratuta. Ez du balio HSM hori gabe eta bigarren faktorearekin hasitako zure saioa gabe. Gorde bi kopia leku seguru desberdinetan; hura gabe zure zaindariak ezin izango du zenbaketa batean parte hartu.",
+                sealedUploadInstructions:
+                    "Kargatu gordetako zaintza-fitxategia. Saioa berriro hasiko duzu bigarren faktorearekin; ondoren plataformak fitxategia irekiko du eta zure zaintza berretsiko du.",
+                sealedTallyInstructions:
+                    "Kargatu gakoen zeremonian gordetako zaintza-fitxategia. Saioa berriro hasiko duzu bigarren faktorearekin; ondoren plataformak fitxategia irekiko du zenbaketa honetarako.",
+                recoveryInstructions:
+                    "Hauteskunde-ekitaldi hau inportatu baduzu edo gordetako fitxategia galdu baduzu, deskargatu hemen egungo zaintza-fitxategia. Gorde eta gero igo behean.",
+                fileFormat: "Onartutako formatua: JSON",
+                waiting: "Zure zaindariaren zerbitzariak zaintza-froga sortu arte zain…",
+                unavailable:
+                    "Zaindariaren zerbitzariak ez du erantzun. Egiaztatu martxan dagoela eta kargatu berriro zaintza-fitxategia.",
+                failed: "Zaindariaren zerbitzariak ezin izan du froga sortu: {{error}}",
+                invalidReply:
+                    "Zaindariaren zerbitzariak erantzun osatugabea bidali du. Saiatu berriro.",
+                cancelled: "Eskaera bertan behera utzi da. Kargatu berriro fitxategia jarraitzeko.",
+                downloadInstructions:
+                    "Deskargatu eta gorde zaintza-fitxategi hau. Kargatu fitxategi bera hurrengo urratsean eta etorkizuneko zenbaketetan. Ez da zure gako pribatuen babeskopia.",
+                uploadInstructions:
+                    "Kargatu deskargatutako zaintza-fitxategia. Zure zaindariaren zerbitzariak froga sortuko du. Lineaz kanpoko edo nabigatzaileko zaindari batek sortutako froga ere karga dezakezu.",
+                tallyInstructions:
+                    "Kargatu gakoen zeremonian gordetako fitxategia. Zure zaindariaren zerbitzariak froga berria sortuko du zenbaketa honetarako. Lineaz kanpoko eta nabigatzaileko frogak ere onartzen dira.",
+            },
             configureStep: {
                 create: "Sortu Giltzen Zeremonia",
                 name: "Giltzen Zeremonia Izena",
                 allElections: "Hauteskunde Guztiak",
                 title: "Sortu Hauteskunde Gertaera Giltzen Zeremonia",
                 subtitle:
-                    "Giltzen Zeremonoan fideikomisario bakoitzak Hauteskunde Gertaerarako giltza pribatuaren zatia sortuko eta deskargatuko du. Jarraitzeko, mesedez aukeratu zeremonoan parte hartuko duten fideikomisarioak eta atalasea, zenbaketerako behar den fideikomisario gutxieneko kopurua.",
+                    "Arduradun bakoitzak bere gakoak tokian sortu eta gordetzen ditu, eta zaintza berresten du. Hautatu arduradunak eta zenbaketarako beharrezko gutxieneko kopurua.",
                 threshold: "Atalasea",
                 trusteeList: "Fideikomisarioak",
                 errorMinTrustees_one:
                     "{{selected}} fideikomisario soilik hautatu duzu, baina gutxienez {{threshold}} hautatu behar dituzu.",
+                errorMinTrustees_many:
+                    "{{selected}} fideikomisario soilik hautatu dituzu, baina gutxienez {{threshold}} hautatu behar dituzu.",
                 errorMinTrustees_other:
                     "{{selected}} fideikomisario soilik hautatu dituzu, baina gutxienez {{threshold}} hautatu behar dituzu.",
                 errorThreshold:
@@ -2133,18 +3572,31 @@ const basqueTranslation: TranslationType = {
                     description:
                         "Giltzen Zeremonia sortzear zaude. Ekintza honek Fideikomisarioei jakinaraziko die Hauteskunde Gertaera Giltzen sorkuntzan eta banaketan parte har dezaten.",
                     automaticCeremonyDescription:
-                        "Giltza-ekitaldi automatiko bat sortzear zaude. Honek ez die arduradunei parte hartzeko jakinaraziko.",
+                        "Zeremonia automatikoek eskuzko zaintza-berrespenak saltatzen dituzte. Arduradunen exekutatzaileek hauteskunde-gakoak sortu eta egiaztatu behar dituzte.",
                 },
                 filterTrustees: "Iragazi Fideikomisarioak",
                 errorPermisionLabels:
                     "Errorea Giltzen Zeremonia sortzerakoan: Gutxienez baimen-etiketa bat falta da.",
+                errorAllElectionsPermissionLabels:
+                    "Aukeratu hauteskunde bat: baimen-etiketak dituzten erabiltzaileek ezin dute Giltzen Zeremonia sortu hauteskunde guztietarako.",
+                errorTrusteeRunnerNotRegistered:
+                    "Ez da Giltzen Zeremoniarik sortu: hautatutako zaindari baten edo gehiagoren HSM exekutatzaileak ez ditu oraindik bere uneko giltzak erregistratu (adibidez, tenant-a berrezarri ondoren). Exekutatzaileak minutu gutxitan erregistratzen dira berriro beren kabuz: itxaron eta sortu berriro Giltzen Zeremonia.",
+                errorTenantResetting:
+                    "Ez da Giltzen Zeremoniarik sortu: tenant hau berrezartzen ari da. Itxaron berrezarpena amaitu arte eta sortu berriro Giltzen Zeremonia.",
                 automaticCeremonyToggle: "Zeremonia automatikoa",
+                trusteeSelection:
+                    englishTranslation.translations.keysGeneration.configureStep.trusteeSelection,
             },
+            // Native custody instructions use the English fallback until translated.
             ceremonyStep: {
+                ...englishTranslation.translations.keysGeneration.ceremonyStep,
+                custodyConfirmed: "Zaintza berretsita",
+                custodyComplete: "Zure zatia amaitu da. Ez duzu beste ekintzarik egin behar.",
+                waitingForTrustees:
+                    "Gainerako arduradunek zaintzaren berrespena eta beharrezko onarpenak amaitu zain.",
+                moreActions: "Ekintza gehiago",
                 cancel: "Ezeztatu Giltzen Zeremonia",
                 progressHeader: "Giltzen Zeremonia Aurrerapena",
-                description:
-                    "Pantaila honek Hauteskunde Gertaeraren Giltzen Zeremonaren aurrerapena eta egunkariak erakusten ditu. Giltzen Zeremonoan fideikomisario bakoitzak Hauteskunde Gertaerarako giltza pribatuaren zatia sortuko eta deskargatuko du.",
                 executionStatus: "Egoera: {{status}}",
                 confirmdDialog: {
                     ok: "Bai, Ezeztatu Giltzen Zeremonia Sortu",
@@ -2154,10 +3606,9 @@ const basqueTranslation: TranslationType = {
                         "Giltzen Zeremonia ezeztatuera zaude. Ekintza hau egin ondoren, Giltzen Zeremonia arrakastatsua izan dadin berri bat sortu beharko duzu.",
                 },
                 header: {
+                    ...englishTranslation.translations.keysGeneration.ceremonyStep.header,
                     trusteeName: "Fideikomisario Izena",
                     fragment: "Giltza Zatia Sortua",
-                    downloaded: "Giltza Pribatu Zatia Deskargatua",
-                    checked: "Giltza Pribatu Zatia Egiaztatua",
                 },
                 logsHeader: {
                     title: "Egunkariak",
@@ -2165,47 +3616,6 @@ const basqueTranslation: TranslationType = {
                     entry: "Sarrera",
                 },
                 emptyLogs: "Ez dago egunkaririk oraindik.",
-            },
-            startStep: {
-                title: "Fideikomisario Giltzen Zeremonia",
-                subtitle:
-                    "Giltzen Zeremonoan Fideikomisario gisa (<strong>{{name}}</strong>) parte hartzear zaude. Honek urrats hauek dakartza:",
-                one: "<strong>Deskargatu</strong> zure Zifratutako Giltza Pribatua.",
-                two: "Sortu Zifratutako Giltza Pribatuaren <strong>Babeskopia</strong> anitz.",
-                three: "<strong>Egiaztatu</strong> babeskopiak ondo funtzionatzen dutela.",
-            },
-            downloadStep: {
-                title: "Deskargatu Zifratutako Giltza Pribatua",
-                subtitle:
-                    "Jarraitzeko, mesedez deskargatu eta gorde zure Zifratutako Giltza Pribatua gutxienez bi gailu desberdinetan:",
-                downloadButton: "Deskargatu zure Zifratutako Giltza Pribatua",
-                downloaded: "Zifratutako Giltza Pribatua behar bezala deskargatu da.",
-                errorEmptyKey: "Deskarga errorea, fitxategi hutsa",
-                unexpectedError: "Ezin izan da giltza pribatua deskargatu. Saiatu berriro.",
-                alreadyVerified: "Zure giltza pribatua deskargatuta eta egiaztatuta zegoen.",
-                unavailable:
-                    "Giltza pribatuaren deskarga jada ez dago erabilgarri, zeremoniak aurrera egin duelako.",
-                confirmdDialog: {
-                    ok: "Berretsi Babeskopiak eta Jarraitu",
-                    cancel: "Itzuli",
-                    title: "Egin babeskopia zure Zifratutako Giltza Pribatuari",
-                    description:
-                        "Mesedez, egin babeskopia zure Zifratutako Giltza Pribatuari gutxienez bi leku seguru desberdinetan eta gero berretsi behean:",
-                    firstCopy: "Lehen babeskopia segurua",
-                    secondCopy: "Bigarren babeskopia segurua",
-                    confirmError:
-                        "Sortu behar diren babeskopiak eta markatu berrespena laukiak jarraitzeko",
-                },
-            },
-            checkStep: {
-                title: "Egiaztatu zure Zifratutako Giltza Pribatu Babeskopiak",
-                verifyButton: "Egiaztatu gakoa",
-                subtitle:
-                    "Igo Zifratutako Giltza Pribatu Babeskopia bat zuzena dela egiaztatzeko. Behar adina aldiz saia zaitezke, zure babeskopia desberdinetatik:",
-                errorUploading:
-                    "Zifratutako Giltza Pribatu Babeskopia baliogabea, mesedez saiatu berriro",
-                errorEmptyFile: "Fitxategia hutsa edo ez da aurkitu",
-                verified: "Babeskopia arrakastaz egiaztatua.",
             },
         },
         miruExport: {
@@ -2221,60 +3631,142 @@ const basqueTranslation: TranslationType = {
         tally: {
             errorUploadingSignature: "Errorea izan da sinadura igotzean",
             downloadTransmissionPackage: "Deskargatu Transmisio Paketea",
+            publicVerification: {
+                sectionTitle: "Egiaztapen kriptografikoa",
+                description:
+                    "Egiaztatu zure nabigatzailean zenbaketa honen iragarki-taula: zifratutako boto bakoitzaren ezagutza zeroko froga, nahasketa bakoitzaren nahasketa-froga eta fideikomisario bakoitzaren deszifratze-froga. Egiaztapenak plataforma honek tauletaz dituen erregistroetan oinarritzen dira. Ikuskaritza independente baterako, exekutatu trustee verify agindua sinatutako konfigurazio-paketetik hartutako aingurekin.",
+                verify: "Egiaztatu iragarki-taula",
+                verifyAgain: "Egiaztatu berriro",
+                unavailable: "Zenbaketa amaitzean erabilgarri.",
+                loading: "Zenbaketaren taulak irakurtzen…",
+                progress: "{{total}} sortetatik {{current}}. egiaztatzen…",
+                empty: "Zenbaketa honek ez du egiaztatzeko sortarik iragarki-taulan.",
+                failed: "Ezin izan da egiaztapena egin: {{message}}",
+                verifierUnavailable:
+                    "Nabigatzaile honek ezin izan du egiaztatzailea abiarazi: {{message}}",
+                summary: {
+                    verified: "Sorta guztiak egiaztatuta: {{count}} / {{total}}.",
+                    invalid: "Egiaztapena gainditu ez duten sortak: {{count}} / {{total}}.",
+                    error: "Egiaztatu ezin izan diren sortak: {{count}} / {{total}}. Errenkada bakoitzak arrazoia ematen du.",
+                    incomplete:
+                        "Sorta osatugabeak: {{count}} / {{total}}. Beharrezko argitalpenak falta dira, beraz ez daude egiaztatuta.",
+                },
+                checks: {
+                    title: "Sorta bakoitzean egiaztatuta:",
+                    ballots: "Zifratutako boto bakoitzaren ezagutza zeroko froga",
+                    mixing: "Nahasketa bakoitzaren nahasketa-froga, ordenan, beste fideikomisarioek onartua",
+                    decryption:
+                        "Fideikomisario bakoitzaren deszifratze-froga, emaitzak berriro kalkulatuta eta bat etorrita",
+                },
+                columns: {
+                    batch: "Sorta",
+                    ballots: "Botoak",
+                    result: "Emaitza",
+                    detail: "Xehetasuna",
+                },
+                batch: "{{batch}}. sorta",
+                status: {
+                    verified: "Egiaztatuta",
+                    incomplete: "Osatugabea",
+                    invalid: "Baliogabea",
+                    error: "Egiaztatu gabe",
+                },
+                detail: {
+                    verified: "Sortaren froga eta argitalpen guztiak egiaztatu dira.",
+                    incomplete: "Beharrezko argitalpenak falta dira iragarki-taulan.",
+                },
+                download: "Deskargatu frogak",
+                actions: "Egiaztapen-ekintzak",
+                inclusion: {
+                    title: "Egiaztatu boto-txartel baten inklusioa",
+                    close: "Itxi",
+                    description:
+                        "Idatzi hautesle baten ordainagirian inprimatutako boto-txartelaren IDa, edo boto-txartelaren hash osoa, zenbaketa honek kontatu zituela erregistratu zituen sarreren artean dagoen egiaztatzeko. Erantzunak ez du inoiz hauteslea ez boto-txartelaren aukerak erakusten. Boto-txartel bat Bozketa Atarian aurkitzeak emana izan zela baino ez du erakusten, ez zenbaketa honek kontatu zuela.",
+                    ballotId: "Boto-txartelaren IDa",
+                    check: "Egiaztatu inklusioa",
+                    checking: "Zenbaketaren sarrerak egiaztatzen…",
+                    included:
+                        "Barne: boto-txartela dagokion zenbaketa honetako lehia-eremu bakoitzak kontatzen du, zenbaketak kontatzeko erregistratu zuen hautetsontziaren zigiluan, bere zenbaketa-taulen sarrera sinatuetan, edo bietan. Zigiluak berak bakarrik zigiluaren manifestu izoztuko kidetasuna erakusten du, ez boto-txartela zaintzaileen tauletara iritsi zela.",
+                    absent: "Ez dago barne: boto-txartela dagokion zenbaketa honetako lehia-eremu batek ere ez du kontatzen, zenbaketak kontatzeko erregistratu zuen hautetsontziaren zigiluaren arabera, bere zenbaketa-taulen sarrera sinatu osoen arabera, edo bien arabera. Zigiluak berak bakarrik erakusten du zigiluaren manifestu izoztuak ez duela boto-txartela kontatutzat zerrendatzen, ez zaintzaileen taulak arakatu zirenik ezta boto-txartela haietan ez dagoenik.",
+                    malformed:
+                        "Hau ez da ez boto-txartel baten IDa ez boto-txartelaren hash osoa. IDak zortzi karaktere ditu, lauko bi taldetan, adibidez FTBE-MHRX; hash osoak 64 digitu hamaseitar ditu zehazki.",
+                    unavailable: {
+                        unresolved:
+                            "Ezin da inklusioa egiaztatu: erreferentzia honek ez du zenbaketa honetako hauteskunde eta eremuetako boto-txartel bakar bat izendatzen, ez sinatutako ordainagiri benetako bakar baten bidez, ez eta, ordainagiriak desgaituta dauden bitartean hash oso baterako, hash horren pean zuzenean emandako boto-txartel bakar gisa ere.",
+                        not_cast:
+                            "Ezin da inklusioa egiaztatu: ID hau duen boto-txartela jaso zen, baina ez zen inoiz eman.",
+                        not_electoral:
+                            "Ezin da inklusioa egiaztatu: zenbaketa hau hasieratze-txosten bat da, eta ez du emandako boto-txartelik kontatzen.",
+                        sealed: "Ezin da inklusioa egiaztatu: boto-txartel hau hauteskunde-gertaeraren HSM gakoarekin zigilatuta dago, eta zenbaketa honek ez zuen hautetsontziaren zigilurik gorde hura egiaztatzeko.",
+                        inconsistent:
+                            "Ezin da inklusioa egiaztatu: zenbaketa honen sarreren erregistroak ez datoz bat elkarren artean. Jakinarazi hauteskundeko ikuskatzaileei.",
+                        partial:
+                            "Ezin da inklusioa berretsi: boto-txartel honen galdera batzuk baino ez daude zenbaketa honen sarreren artean.",
+                        no_evidence:
+                            "Ezin da inklusioa egiaztatu: zenbaketa honek ez zuen bere sarreren erregistrorik gorde.",
+                        incomplete:
+                            "Ezin da inklusioa egiaztatu: zenbaketa honen sarreren erregistroa ez dago osorik, eta ezin da ondorioztatu falta dela.",
+                        error: "Ezin izan da inklusioa egiaztatu. Saiatu berriro geroago.",
+                    },
+                },
+            },
             resultsPublication: {
-                sectionTitle: "Publish to results website",
-                policyTitle: "Results Website",
-                policyAccess: "Results Website Access",
-                policyVisibility: "Results Website Visibility",
-                enabled: "Enabled",
-                disabled: "Disabled",
-                fullEvent: "Full event",
-                areaBased: "Area based",
-                publishStarted: "Results publication started",
-                publishError: "Could not start results publication",
-                revoked: "Results publication revoked",
-                revokeError: "Could not revoke results publication",
-                waitingForTally: "Results can be published after this tally has completed.",
+                sectionTitle: "Argitaratu emaitzen webgunean",
+                policyTitle: "Emaitzen webgunea",
+                policyAccess: "Emaitzen webgunerako sarbidea",
+                policyVisibility: "Emaitzen webgunearen ikusgaitasuna",
+                enabled: "Gaituta",
+                disabled: "Desgaituta",
+                fullEvent: "Ekitaldi osoa",
+                areaBased: "Eremuaren araberakoa",
+                publishStarted: "Emaitzen argitalpena hasi da",
+                publishError: "Ezin izan da emaitzen argitalpena hasi",
+                revoked: "Emaitzen argitalpena baliogabetu da",
+                revokeError: "Ezin izan da emaitzen argitalpena baliogabetu",
+                waitingForTally: "Emaitzak zenbaketa hau amaitu ondoren argitaratu daitezke.",
                 writePermissionRequired:
-                    "You need publish-results-write permission to publish or revoke results.",
+                    "publish-results-write baimena behar duzu emaitzak argitaratzeko edo baliogabetzeko.",
                 readPermissionRequired:
-                    "You need publish-results-read permission to view publication history.",
+                    "publish-results-read baimena behar duzu argitalpenen historia ikusteko.",
                 disabledPolicy:
-                    "Results website publishing is disabled for this election event. Enable it in the election event data before publishing results.",
-                loadingElectionContext: "Results publication is loading election context.",
-                route: "Route",
-                eventResults: "Event results",
-                electionResults: "Election results",
-                election: "Election",
-                access: "Access",
-                publicAccess: "Public access",
-                authenticatedAccess: "Authenticated access",
-                visibility: "Visibility",
-                fullPublishedScope: "Full published scope",
-                personalVisibility: "Personal visibility",
-                contests: "Contests",
-                noTalliedContests: "No tallied contests available.",
-                publishSelectedContests: "Publish selected contests",
-                selectedContestCount: "{{count}} contest selected",
-                selectedContestCount_plural: "{{count}} contests selected",
-                history: "Publication history",
-                version: "Version",
-                status: "Status",
-                published: "Published",
-                revokedAt: "Revoked",
-                actions: "Actions",
-                open: "Open",
-                revoke: "Revoke",
-                noPublications: "No publications yet.",
-                confirmTitle: "Start publish to results website?",
+                    "Emaitzen webgunean argitaratzea desgaituta dago hauteskunde-ekitaldi honetarako. Gaitu ezazu hauteskunde-ekitaldiaren datuetan emaitzak argitaratu aurretik.",
+                loadingElectionContext:
+                    "Emaitzen argitalpena hauteskundearen testuingurua kargatzen ari da.",
+                route: "Ibilbidea",
+                eventResults: "Ekitaldiaren emaitzak",
+                electionResults: "Hauteskundearen emaitzak",
+                election: "Hauteskundea",
+                access: "Sarbidea",
+                publicAccess: "Sarbide publikoa",
+                authenticatedAccess: "Autentifikatutako sarbidea",
+                visibility: "Ikusgaitasuna",
+                fullPublishedScope: "Argitaratutako esparru osoa",
+                personalVisibility: "Ikusgaitasun pertsonala",
+                contests: "Galderak",
+                noTalliedContests: "Ez dago zenbatutako galderarik erabilgarri.",
+                publishSelectedContests: "Argitaratu hautatutako galderak",
+                selectedContestCount_one: "{{count}} galdera hautatuta",
+                selectedContestCount_many: "{{count}} galdera hautatuta",
+                selectedContestCount_other: "{{count}} galdera hautatuta",
+                history: "Argitalpenen historia",
+                version: "Bertsioa",
+                status: "Egoera",
+                published: "Argitaratuta",
+                revokedAt: "Baliogabetuta",
+                actions: "Ekintzak",
+                open: "Ireki",
+                revoke: "Baliogabetu",
+                noPublications: "Oraindik ez dago argitalpenik.",
+                confirmTitle: "Emaitzen webgunean argitaratzen hasi?",
                 confirmDescription:
-                    "This will create a new publication from the current tally execution. The existing voter-facing results stay active until this publish task succeeds.",
-                close: "Close",
+                    "Honek argitalpen berri bat sortuko du uneko zenbaketatik. Bozkatzaileek ikusten dituzten emaitzek aktibo jarraituko dute argitaratze-lan hau ondo amaitu arte.",
+                close: "Itxi",
             },
             transmissionPackage: {
                 title: "'{{name}}' Eremuaren eta '{{eventName}}' Hauteskundearen Transmisio Paketea",
                 description:
                     "Transmisio Paketea Helburu Zerbitzarietara esportatzeko edo deskargatzeko aukera ematen du.",
+                erFileSha256: "ER fitxategiaren SHA-256:",
                 actions: {
                     send: {
                         title: "Bidali",
@@ -2317,6 +3809,10 @@ const basqueTranslation: TranslationType = {
                         emlTitle: "Deskargatu EML {{date}}",
                         transmissionPackageTitle: "Deskargatu Transmisio Paketea {{date}}",
                         transmissionReportTitle: "Deskargatu Transmisio Txostena",
+                        csvTitle: "Deskargatu emaitzen CSVa {{date}}",
+                        ovcsPublicKeyTitle: "Deskargatu OVCSren gako publikoa",
+                        recordError:
+                            "Ezin izan da deskarga erregistratu, beraz ez da hasi. Saiatu berriro.",
                         dialog: {
                             title: "Transmisio Paketea deskargatu nahi duzu?",
                             description:
@@ -2331,6 +3827,9 @@ const basqueTranslation: TranslationType = {
                     description:
                         "Beheko taulak Helburu Zerbitzari bakoitzaren bidaltze egoera erakusten du.",
                     status: "Bidalia {{signed}}/{{total}}",
+                    manualReceipt: "Eskuzko jasotzea",
+                    handOver: "Deskargatu paketea eta eman eskuz",
+                    sealedFor: "Bere gakoarentzat zigilatua, SHA-256 {{key}}…",
                     table: {
                         serverName: "Zerbitzari Izena",
                         sendStatus: "Bidaltze Egoera",
@@ -2340,7 +3839,8 @@ const basqueTranslation: TranslationType = {
                     title: "Sinadurak",
                     description:
                         "Kideek transmisio-paketea sina dezakete. Taulak kide bakoitzaren sinadura-egoera erakusten du.",
-                    status: "{{signed}}/{{total}} Sinatuak, {{minimum}} gutxienez",
+                    status: "{{signed}}/{{total}}, {{minimum}} behar dira",
+                    statusNoMinimum: "{{signed}}/{{total}}",
                     table: {
                         trusteeName: "Kidea",
                         signed: "Sinatua du",
@@ -2353,6 +3853,7 @@ const basqueTranslation: TranslationType = {
                 "Igo zure Sinadura Transmisio Paketea sinatzeko. Aukerako eragiketa da hau.",
             exportElectionArea: "Sortu Transmisio Paketea '{{name}}' Eremu",
             generateReport: "Sortu {{name}}",
+            downloadVvpat: "Deskargatu VVPAT",
             templateTitle: "Emaitzen Txantiloia",
             templateSubTitle: "Aukeran gainidatzi emaitzen txantiloia.",
             keysCeremonyTitle: "Giltzen Zeremonia",
@@ -2364,15 +3865,58 @@ const basqueTranslation: TranslationType = {
             logsTitle: "Egunkariak",
             resultsTitle: "Emaitzak eta Parte-hartzea",
             generalInfoTitle: "Informazio Orokorra",
+            sessionId: "Zenbaketa-saioaren IDa",
+            selectedQuorum: "Hautatutako quoruma",
             trusteeTallyTitle: "Fideikomisarioak",
-            trusteeTallySubTitle: "Giltza zatiaren inportazio egoera",
+            trusteeTallySubTitle: "Zaintzaren berrespenaren egoera",
+            ballotBoxes: {
+                unavailable: "Zigiluak ez daude eskuragarri",
+                sealed: "{{sealed}}/{{total}} zigilatuta",
+                publishing: "Zigilatuta, {{published}}/{{total}} zigilu-erregistro argitaratuta",
+                sealing: "Zigilatzea: {{time}}",
+                notSealed: "Zigilatu gabe",
+                help: "Hauteskunde bat zenbatu daiteke hautestontzi guztiak zigilatuta daudenean eta haien zigiluen erregistroak argitaratuta daudenean.",
+                failed: "Zigilatu gabe: gorabehera",
+                overdue: "Zigilatzea berandu",
+                blocked: "{{name}}: {{reason}}",
+                reason: {
+                    "not-sealed":
+                        "bozketa ez da itxi, beraz bere hautestontziek ez dute zigilurik oraindik",
+                    "sealing": "bere hautestontziak grazia-aldia amaitzean zigilatzen dira",
+                    "overdue":
+                        "bere hautestontziek epea gainditu dute eta oraindik ez daude zigilatuta (ikus bere Panela)",
+                    "publishing":
+                        "bere hautestontzietako batzuen zigilu-erregistroak oraindik argitaratzen ari dira",
+                    "failed":
+                        "hautestontzi bat ezin izan da zigilatu, gorabehera bat (ikus bere Panela)",
+                    "unavailable": "ezin izan dira bere hautestontzien zigiluak irakurri",
+                },
+            },
             eligibility: {
+                ballotBoxesUnavailable:
+                    "Hautatutako hauteskunde baten hautestontzien zigiluak ezin izan dira irakurri, beraz ezin da oraindik zenbatu. Kargatu berriro orria berriro saiatzeko.",
                 selectElection: "Hautatu gutxienez hauteskunde bat.",
                 publishElection:
                     "Argitaratu hautatutako hauteskunde bakoitza zenbaketa sortu aurretik.",
                 tallyDisallowed: "Zenbaketa desgaituta dago hautatutako hauteskunde batean.",
                 endVoting:
                     "Amaitu hautatutako hauteskunde bakoitzeko bozketa eta gelditu kanal aktiboak zenbaketa sortu aurretik.",
+                sealBallotBoxes:
+                    "Hauteskunde bat zenbatu daiteke hautestontzi guztiak zigilatuta daudenean eta haien zigiluen erregistroak argitaratuta daudenean.",
+            },
+            failure: {
+                title: "Zenbaketak huts egin du",
+                detail: "Xehetasunak",
+                reason: {
+                    BOARD_CONFIGURATION_MISMATCH:
+                        "Zenbaketa-taula bat ez dator bat gakoen zeremonian erregistratutako konfigurazioarekin.",
+                    INVALID_BOARD_CONTENT: "Zenbaketa-taula batek erabili ezin den edukia du.",
+                    TRUSTEE_HALTED:
+                        "Fideikomisario batek zenbaketa gelditu eta errore baten berri eman du.",
+                    SEALED_BALLOTS_REFUSED:
+                        "Gordetako boto-paper batzuk ezin dira zenbatu: ez dira irekitzen edo ez datoz bat beren erregistroekin. Ez da boto-paperik zenbatu. Konpondu arrazoia eta, ondoren, hasi zenbaketa berri bat.",
+                    unknown: "Ezin izan da zenbaketa osatu.",
+                },
             },
             createTallySuccess: "Zenbaketa sortua",
             createTallyError: "Ezin izan da Zenbaketa sortu",
@@ -2390,7 +3934,7 @@ const basqueTranslation: TranslationType = {
             recountTallyCeremonyError: "Ezin izan da birzenbaketa hasi",
             recountTallyCeremonyOk: "Berriro zenbatu",
             trusteeTitle: "Fideikomisarioen prozesua",
-            trusteeSubTitle: "Mesedez igo zure giltza zatia",
+            trusteeSubTitle: "Igo gordetako zaintza-fitxategia edo sinatutako zaintza-froga:",
             invited: "Zenbaketa zeremonoia batean parte hartzeko gonbidatu zaituzte. Mesedez ",
             click: "sakatu zenbaketa Ekintzan",
             participate: "parte hartzeko.",
@@ -2409,7 +3953,7 @@ const basqueTranslation: TranslationType = {
                 date: "Zenbaketa Data",
                 global: "Orokorra",
                 noTrustees: "Ez dago fideikomisariorik oraindik",
-                imported: " fideikomisarioak giltza inportatu dute",
+                imported: " arduradunek zaintza berretsi dute",
                 needed: " fideikomisario behar",
                 start: "Hasi Zenbaketa",
                 ceremony: "Hasi Zenbaketa Zeremonia",
@@ -2424,16 +3968,17 @@ const basqueTranslation: TranslationType = {
                     tallyTitle: "Ziur zaude zenbaketa hasi nahi duzula?",
                     cancelTitle: "Ziur zaude zenbaketa ezeztatu nahi duzula?",
                     message:
-                        "Zenbaketa zeremonia bat hasi nahian zaude. Ekintza honek fideikomisarioei jakinaraziko die beren giltza zatiak inportatzeko.",
+                        "Zenbaketa zeremonia honek zaintza-froga publikoak eskatzen dizkie arduradunei. Mantendu haien exekutatzaileak aktibo protokoloaren tokiko egoerarekin.",
                     cancelMessage:
                         "Zenbaketa zeremonia ezeztatuzera noa. Ekintza hau ezin da desegin.",
                     ceremony:
-                        "Beharrezko fideikomisario guztiek beren giltza zatiak egiaztatu dituzte. Dena prest dago emaitzak jasotzen hasteko. Zenbaketa hasi nahi duzu?",
+                        "Beharrezko arduradunek zaintza berretsi dute. Hasi zenbaketa haien exekutatzaileak aktibo daudela?",
                     startAutomatedTallyMessage:
                         "Hautatu 'Start Tally' zenbaketa-prozesua exekutatzeko eta emaitzak bistaratzeko, edo 'Close' ezeztatzeko.",
                 },
             },
             table: {
+                ballotBoxes: "Hautestontziak",
                 elections: "Hauteskundeak",
                 selected: "Hautatua",
                 status: "Egoera",
@@ -2486,13 +4031,13 @@ const basqueTranslation: TranslationType = {
                 channel_postal: "Posta",
                 channel_in_person: "Aurrez aurre",
                 acclamation_note:
-                    "Aklamazioz hautatua. Lehiaketa hau bozketarik gabe erabaki zen, beraz, ez zen bozkarik erregistratu.",
+                    "Aklamazioz hautatua. Galdera hau bozketarik gabe erabaki zen, beraz, ez zen bozkarik erregistratu.",
             },
             pendingResolutions: {
                 round: "Txanda {{round}}",
                 tieResolutionRequired: "Berdinketa ebazpena beharrezkoa",
                 tieResolved: "Berdinketa ebatzita",
-                globalArea: "Global",
+                globalArea: "Globala",
                 pendingResolutionsHeader: "Ebazpen zain",
                 pendingResolutionStatus: "Ebazpen zain",
                 resolvedStatus: "Ebatzita",
@@ -2507,7 +4052,7 @@ const basqueTranslation: TranslationType = {
                 save: "Gorde",
                 pendingApplyStatus: "Kalkulua zain",
                 filterElection: "Hauteskundea",
-                filterContest: "Lehiaketa",
+                filterContest: "Galdera",
                 filterArea: "Eremua",
                 filterStatusLabel: "Egoera",
                 clearFilters: "Iragazkiak garbitu",
@@ -2587,6 +4132,47 @@ const basqueTranslation: TranslationType = {
             forbidden: {
                 header: "Ezin da Argitaratu Giltzen Zeremonia osatu arte.",
             },
+            designReview: {
+                check: "Egiaztatu onartutako diseinua",
+                checking: "Diseinua egiaztatzen",
+                failed: "Ezin izan da diseinua egiaztatu.",
+                approvedTitle: "Onartutako diseinua",
+                approved:
+                    "Txartel guztiak {{revision}}. berrikuspen sinatuan onartutako diseinua dira.",
+                notApprovedTitle: "Ez da onartutako diseinua",
+                notApproved:
+                    "Berrezarri onartutako diseinua, edo onarrarazi eta sinarazi aldaketa konfigurazioaren berrikuspen berri batean:",
+                unsigned:
+                    "Gertaera hau ez zen konfigurazio sinatu batetik inportatu; beraz, ez dago alderatzeko onartutako diseinurik.",
+                notForVotingTitle: "Ez da bozkatzeko",
+                keysPending:
+                    "Zirriborro hau diseinua berrikusteko baino ez da. Oraindik ez du hauteskunde-gako ofizialik: hautesleek ezin dute jaso, eta ezin da ezer eman, ireki edo zenbatu gakoen zeremoniaren ondoren argitaratu arte.",
+                notPublished:
+                    "Zirriborro hau ez dago argitaratuta: hautesleek ezin dute jaso argitaratu arte.",
+                designPublish: "Argitaratu diseinua (ez da bozkatzeko)",
+                designPublishedTitle: "Diseinua argitaratuta — ez da bozkatzeko",
+                designPublished:
+                    "Onartutako diseinua argitaratutzat erregistratzen da gakoen zeremoniaren aurretik. Hautesleek ezin dute jaso, eta ezin da ezer eman, ireki edo zenbatu gako egiaztatuekin argitaratu arte.",
+                designPublishWaiting:
+                    "Diseinuaren argitalpenak {{count}} sinadura itxaroten ditu ({{code}} eskaera).",
+                designPublishFailed: "Ezin izan da diseinua argitaratu.",
+                listColumn: "Diseinua",
+            },
+            skippedElections: {
+                dismiss: "Baztertu",
+                title: "Hauteskunde batzuk itxita geratzen dira",
+                publicationTitle_one: "Hauteskunde {{count}} ez dago argitalpen honetan",
+                publicationTitle_other: "{{count}} hauteskunde ez daude argitalpen honetan",
+                ballotBoxSealPolicy:
+                    "{{name}} itxita geratzen da: bere bozketa itxi da eta Zigilatu ixtean aukerarekin itxiera behin betikoa da.",
+                keysCeremonyMissing:
+                    "{{name}}: oraindik ez dago gakoen zeremoniarik. Egin hauteskundearen gakoen zeremonia, eta ondoren sortu berriro gertaeraren argitalpena edo argitaratu hauteskundea bere Argitaratu fitxatik.",
+                keysCeremonyUnfinished:
+                    "{{name}}: gakoen zeremonia ez da amaitu. Amaitzen denean, sortu berriro gertaeraren argitalpena edo argitaratu hauteskundea bere Argitaratu fitxatik.",
+                noPublishedBallots:
+                    "{{name}}: ez da ireki, ez baitu argitaratutako boto-txartelik. Boto-txartelak argitaratzen direnean, hasi hauteskundea bere Argitaratu fitxatik.",
+                other: "{{name}} zegoen bezala utzi da ({{reason}}).",
+            },
             dialog: {
                 title: "Berretsi Ekintza",
                 info: "Ekintza sentikorr batean klikatu duzu, beraz behar dugu berretsi jarraitzeko",
@@ -2594,6 +4180,18 @@ const basqueTranslation: TranslationType = {
                     "Hasierako txostena sortzean noa. Ziur zaude jarraitu nahi duzula?",
                 startInfo: "Bozketa aldia hasten ari naiz. Ziur zaude jarraitu nahi duzula?",
                 stopInfo: "Bozketa aldia gelditzera noa. Ziur zaude jarraitu nahi duzula?",
+                stopSeal:
+                    "Bozketa gelditzera zoaz hauteskunde honetan: {{name}}. Ondoren bere hautestontziak zigilatuko dira: ezin izango da botorik gehitu, aldatu edo ezabatu, eta bozketa ezin izango da berriro hasi. Ziur zaude jarraitu nahi duzula?",
+                stopSealEvent:
+                    "Hauteskunde guztietan bozketa gelditzera zoaz. Ondoren haien hautestontziak zigilatuko dira: ezin izango da botorik gehitu, aldatu edo ezabatu, eta bozketa ezin izango da berriro hasi. Ziur zaude jarraitu nahi duzula?",
+                startSealNote:
+                    "Zigilatu ixtean aukerarekin, itxitako bozketa itxita geratzen da: bozketa itxita duten hauteskundeak ez dira irekiko.",
+                channel: {
+                    ONLINE: "Online",
+                    KIOSK: "Kiosko",
+                    EARLY_VOTING: "Aurre-botoa",
+                    TELEPHONE: "Telefono",
+                },
                 kioskStopInfo:
                     "Kiosko bozketa aldia gelditzera noa. Ziur zaude jarraitu nahi duzula?",
                 pauseInfo: "Bozketa aldia pausatuzera noa. Ziur zaude jarraitu nahi duzula?",
@@ -2607,12 +4205,87 @@ const basqueTranslation: TranslationType = {
                 error_preview: "Errorea argitalpena aurreikusterakoan",
                 diff: "Aldaketa guztiak errendatzeak orria erantzunik gabe utzi dezake. Ziur zaude jarraitu nahi duzula?",
                 confirmation:
-                    "Egiteko saiatzen ari zaren ekintza sentikorra da eta berrespena behar du. Mesedez, sartu zure pasahitza {{action}} ekintzarekin jarraitzeko.",
+                    "Egiteko saiatzen ari zaren ekintza sentikorra da eta berrespena behar du. Mesedez, hasi saioa berriro bigarren faktorearekin {{action}} ekintzarekin jarraitzeko.",
+                stopSealNotYet:
+                    "Bozketa aldia gelditzera zoaz. {{holding}} Ziur zaude jarraitu nahi duzula?",
+                sealHolding_one:
+                    "Zigilatu ixtean aukerarekin, bere hautestontziak gaitutako kanal guztiak itxitakoan zigilatzen dira: {{channels}} gaituta dago oraindik eta ez da itxi.",
+                sealHolding_other:
+                    "Zigilatu ixtean aukerarekin, bere hautestontziak gaitutako kanal guztiak itxitakoan zigilatzen dira: {{channels}} gaituta daude oraindik eta ez dira itxi.",
+                sealNotEnabled:
+                    "{{channel}} ez dago itxita, ezta gaituta ere hauteskunde honetan: gelditu ezazu hautestontziak zigilatzeko.",
+                sealNotEnabledPost:
+                    "{{post}}: {{channel}} ez dago itxita, ezta gaituta ere; gelditu ezazu hauteskunde horretan bere hautestontziak zigilatzeko.",
+                sealNoChannel:
+                    "Hauteskunde honetan ez dago kanalik gaituta eta bat ere ez da ireki; beraz, bere hautestontziak ez dira zigilatzen.",
+                stopNeverOpened_one:
+                    "{{channels}} ez da inoiz ireki: gelditzen baduzu, ez da irekiko.",
+                stopNeverOpened_other:
+                    "{{channels}} ez dira inoiz ireki: gelditzen badituzu, ez dira irekiko.",
+                stopSealGrace_one:
+                    "Bozketa gelditzera zoaz hauteskunde honetan: {{name}}. Bere hautestontziak grazia-aldia amaitzean zigilatuko dira, {{count}} minutu geroago: hortik aurrera ezin izango da botorik gehitu, aldatu edo ezabatu. Bozketa ezin izango da berriro hasi. Ziur zaude jarraitu nahi duzula?",
+                stopSealGrace_other:
+                    "Bozketa gelditzera zoaz hauteskunde honetan: {{name}}. Bere hautestontziak grazia-aldia amaitzean zigilatuko dira, {{count}} minutu geroago: hortik aurrera ezin izango da botorik gehitu, aldatu edo ezabatu. Bozketa ezin izango da berriro hasi. Ziur zaude jarraitu nahi duzula?",
+                stopSealEventGrace_one:
+                    "Hauteskunde guztietan bozketa gelditzera zoaz. Haien hautestontziak hauteskunde bakoitzaren grazia-aldia amaitzean zigilatuko dira, gehienez {{count}} minutu geroago: hortik aurrera ezin izango da botorik gehitu, aldatu edo ezabatu. Bozketa ezin izango da berriro hasi. Ziur zaude jarraitu nahi duzula?",
+                stopSealEventGrace_other:
+                    "Hauteskunde guztietan bozketa gelditzera zoaz. Haien hautestontziak hauteskunde bakoitzaren grazia-aldia amaitzean zigilatuko dira, gehienez {{count}} minutu geroago: hortik aurrera ezin izango da botorik gehitu, aldatu edo ezabatu. Bozketa ezin izango da berriro hasi. Ziur zaude jarraitu nahi duzula?",
+                stopSealEventSome:
+                    "Hauteskunde guztietan bozketa gelditzera zoaz. {{sealed}} {{holding}} Ziur zaude jarraitu nahi duzula?",
+                sealedNowPart:
+                    "Ondoren hauteskunde hauen hautestontziak zigilatuko dira: {{names}}. Ezin izango da botorik gehitu, aldatu edo ezabatu, eta bozketa ezin izango da berriro hasi haietan.",
+                sealedGracePart_one:
+                    "Hauteskunde hauen hautestontziak beren grazia-aldia amaitzean zigilatuko dira, gehienez {{count}} minutu geroago: {{names}}.",
+                sealedGracePart_other:
+                    "Hauteskunde hauen hautestontziak beren grazia-aldia amaitzean zigilatuko dira, gehienez {{count}} minutu geroago: {{names}}.",
+                holdingEventPart_one:
+                    "{{names}}: beste kanal bat gaituta dago eta ez da itxi; bere hautestontziak kanal hori itxitakoan zigilatuko dira.",
+                holdingEventPart_other:
+                    "{{names}}: beste kanal bat gaituta dute eta ez da itxi; haien hautestontziak kanal horiek itxitakoan zigilatuko dira.",
+                noChannelEventPart_one:
+                    "{{names}}: ez dago kanalik gaituta eta bat ere ez da ireki; bere hautestontziak ez dira zigilatzen.",
+                noChannelEventPart_other:
+                    "{{names}}: ez dute kanalik gaituta eta bat ere ez da ireki; haien hautestontziak ez dira zigilatzen.",
+                startSealNoteList:
+                    "Zigilatu ixtean aukerarekin, itxitako bozketa itxita geratzen da: {{items}}.",
+                startKeptChannels_one: "{{post}}: {{channels}} itxita geratzen da",
+                startKeptChannels_other: "{{post}}: {{channels}} itxita geratzen dira",
+                startKeptSealed:
+                    "{{post}}: itxita geratzen da, bere hautestontziak zigilatuta daudelako",
+                startNotEnabledList:
+                    "Zigilatu ixtean aukerarekin, hasierak kanal bat gaitzen duten Postetan bakarrik irekitzen du: {{items}}.",
+                startNotEnabledChannels_one:
+                    "{{post}}: {{channels}} ez dago han gaituta eta Hasi gabe geratzen da",
+                startNotEnabledChannels_other:
+                    "{{post}}: {{channels}} ez daude han gaituta eta Hasi gabe geratzen dira",
+                stopNeverOpenedPosts_one:
+                    "{{names}}: ez da inoiz ireki; gelditzeak itxi egingo du eta bere hautestontzi hutsak zigilatuko ditu.",
+                stopNeverOpenedPosts_other:
+                    "{{names}}: ez dira inoiz ireki; gelditzeak itxi egingo ditu eta haien hautestontzi hutsak zigilatuko ditu.",
             },
             notifications: {
                 generated: "Bozketa sortua",
                 published: "Bozketa argitaratua",
                 change_status: "Hauteskunde egoera aldatua",
+            },
+            startNeedsPublication: {
+                event: "Bozketa hasteko gertaeraren argitalpen bat behar da: argitaratu lehenik gertaera, edo hasi hauteskunde bakoitza bere Argitaratu fitxatik.",
+                election:
+                    "Bozketa hasteko hauteskunde honen argitalpen bat behar da: argitaratu lehenik.",
+            },
+            initializeNeedsKeysCeremony: "Exekutatu lehenik hauteskunde honen gakoen zeremonia.",
+            postPaused: {
+                column: "Egoera",
+                post: "Etenda",
+                event: "Gertaeraren mailan etenda",
+            },
+            sealRefusals: {
+                startAgain:
+                    "Bozketa ezin da berriro hasi: Zigilatu ixtean aukerarekin, itxi den bozketa itxita geratzen da eta bere hautestontziak zigilatuta daude.",
+                startDisabled:
+                    "Hasi Bozketa ez dago erabilgarri: hauteskunde honen hautestontziak zigilatuta daude edo zigilatzen ari dira, eta Zigilatu ixtean aukerarekin itxitako bozketa itxita geratzen da.",
+                closedIsFinal:
+                    "Itxitako bozketa ezin da aldatu: Zigilatu ixtean aukerarekin, itxitako bozketa itxita geratzen da.",
             },
         },
         emailEditor: {
@@ -2635,7 +4308,7 @@ const basqueTranslation: TranslationType = {
             languages: "Hizkuntzak",
             smsMessage: "SMS Mezua",
             errorSending: "Errorea jakinarazpena bidaltzerakoan: {{error}}",
-            successSending: "Jakinarazpena arrakastaz programatu/bidali da",
+            successSending: "Jakinarazpena arrakastaz programatu da",
             method: "Txantiloi Metodoa",
             type: "Komunikazio Mota",
             alias: "Txantiloi Ezizena",
@@ -2653,6 +4326,9 @@ const basqueTranslation: TranslationType = {
             communicationMethod: {
                 EMAIL: "Emaila",
                 SMS: "SMS",
+                WHATSAPP: "WhatsApp",
+                VIBER: "Viber",
+                MESSENGER: "Facebook Messenger",
             },
             communicationType: {
                 CREDENTIALS: "Kredentzialak",
@@ -2668,7 +4344,7 @@ const basqueTranslation: TranslationType = {
             createTallySuccess: "Zenbaketa Orria gordea",
             createTallyError: "Errorea Zenbaketa Orria gordetzerakoan",
             createTallyErrorSameKindExists:
-                "Kontaketa-orria dagoeneko existitzen da lehiaketa honetarako kanal eta eremu berarekin",
+                "Kontaketa-orria dagoeneko existitzen da galdera honetarako kanal eta eremu berarekin",
             allFieldsRequired: "Eremu guztiak beharrezkoak dira",
             header: {
                 change: "Argitaratzeko Aldaketak",
@@ -2685,7 +4361,7 @@ const basqueTranslation: TranslationType = {
             },
             inputError: {
                 totalValidDoesNotMatch:
-                    "Hautagaien botoek ({{candidateVotesSum}}) {{lowerBound}} eta {{upperBound}} artean egon behar dute lehiaketa honen bozketa-arauen arabera ({{nonBlankValidVotes}} baliozko boto ez-zuri × gehienez {{maxMarks}} marka boto-txartel bakoitzeko)",
+                    "Hautagaien botoek ({{candidateVotesSum}}) {{lowerBound}} eta {{upperBound}} artean egon behar dute galdera honen bozketa-arauen arabera ({{nonBlankValidVotes}} baliozko boto ez-zuri × gehienez {{maxMarks}} marka boto-txartel bakoitzeko)",
                 censusTooSmall:
                     "Boto guztien kopurua ({{totalVotes}}) ezin da erroldakoa ({{census}}) baino handiagoa izan",
                 totalInvalidDoesNotMatch:
@@ -2693,11 +4369,11 @@ const basqueTranslation: TranslationType = {
                 totalVotesDoesNotMatch:
                     "Boto guztizkoak ({{totalVotes}}) boto baliodun guztizkoen ({{totalValidVotes}}) eta boto baliogabe guztizkoen ({{totalInvalid}}) baturaren berdina izan behar du",
                 unknownCountingAlgorithm:
-                    "Lehiaketa honen zenbaketa-algoritmoa ({{countingAlgorithm}}) ez da ezaguna, beraz ezin da zehaztu hautagaien botoen baimendutako kopurua. Egiaztatu lehiaketaren konfigurazioa.",
+                    "Galdera honen zenbaketa-algoritmoa ({{countingAlgorithm}}) ez da ezaguna, beraz ezin da zehaztu hautagaien botoen baimendutako kopurua. Egiaztatu galderaren konfigurazioa.",
                 blankBallotsInconsistent:
-                    "Boto-txartel Zuriak balio berdina izan behar du ontzi honetako hautagaitza-orri guztietan",
+                    "Boto-txartel Zuriak balio berdina izan behar du ontzi honetako kontaketa-orri guztietan",
                 blankBallotsOutOfBounds:
-                    "Boto-txartel Zuriak balioa ontzi honen hautagaitzako boto zurien kontaketek ezartzen duten tartetik kanpo dago",
+                    "Boto-txartel Zuriak balioa ontzi honen galderako boto zurien kontaketek ezartzen duten tartetik kanpo dago",
             },
             label: {
                 area: "Eremua",
@@ -2749,7 +4425,7 @@ const basqueTranslation: TranslationType = {
             },
             table: {
                 area: "Eremua",
-                contest: "Lehiaketa",
+                contest: "Galdera",
                 approvedVersion: "Onartutako bertsioa",
                 latestVersion: "Azken bertsioa",
                 labels: "Etiketak",
@@ -2825,6 +4501,8 @@ const basqueTranslation: TranslationType = {
                 document: "Dokumentua",
                 pdfOptions: "PDF Aukerak",
                 reportOptions: "Txosten Aukerak",
+                activityLogsReportOptionsHint:
+                    'Jarduera-erregistroak: "country"-k herrialde bateko sarrerak soilik gordetzen ditu (bere izena edo eremuaren id-a) eta "account_kind"-ek "SBEI", "OFOV" edo "VOTER" sarrerak soilik. "log_view": "TALLY_AUTHORIZATION"-ek zenbaketa eta bozketa-itxiera bakoitza inprimatzen du, baimendu zuten SBEIren sinadurekin. Utzi kanpoan txostenaren sarrera guztiak gordetzeko.',
                 name: "Txantiloi Izena",
                 alias: "Txantiloi Ezizena",
                 type: "Mota",
@@ -2835,15 +4513,23 @@ const basqueTranslation: TranslationType = {
                 INITIALIZATION_REPORT: "Hasierako Txostena",
                 ELECTORAL_RESULTS: "Hauteskunde Emaitzak",
                 BALLOT_IMAGES: "Bozketa Irudiak",
+                VVPAT: "VVPAT (paperezko auditoria-arrastoa)",
                 BALLOT_RECEIPT: "Bozketa Jasoagiria",
                 ACTIVITY_LOGS: "Jarduera Egunkariak",
                 MANUAL_VERIFICATION: "Eskuzko Egiaztapena",
                 PARTICIPATION_REPORT: "Parte-hartze Txostena",
+                OV_WHO_VOTED: "Bozkatu duten hautesleen zerrenda",
+                ENROLLMENT_STATUS: "Izen-ematearen egoeraren zerrenda",
+                CONFIGURATION_REPORT: "EMS-OV konfigurazio-txostena",
+                TRANSMISSION_REPORT: "Transmisio-txostena",
             },
             method: {
                 email: "Emaila",
                 sms: "SMS",
                 document: "Dokumentua",
+                whatsapp: "WhatsApp",
+                viber: "Viber",
+                messenger: "Facebook Messenger",
             },
             import: {
                 title: "Inportatu Txantiloiak",
@@ -2934,6 +4620,7 @@ const basqueTranslation: TranslationType = {
                 },
             },
             languages: {
+                logsTimezone: "Maizterraren egunkariaren ordu-eremua",
                 default: "Lehenetsitako hizkuntza",
             },
         },
@@ -2991,6 +4678,7 @@ const basqueTranslation: TranslationType = {
                 review: "Berrikusi izen-ematea",
                 openRecord: "Ireki izen-ematea",
                 seeRule: "Ikusi erabaki zuen araua",
+                middleFromRegistry: "Bigarren izena hautesle-zerrendatik",
                 unnamed: "Izenik gabeko eskatzailea",
                 waiting: "Zain: {{time}}",
                 applied: "Eskaera-data: {{date}}",
@@ -2998,6 +4686,10 @@ const basqueTranslation: TranslationType = {
                     title: "Ez dago ezer hemen",
                     text: "Egoera hau duten izen-emateak hemen agertuko dira. Saiatu beste bilaketa edo egoera batekin.",
                 },
+                reference: "Erreferentzia: {{reference}}",
+                searchHelp:
+                    "Izen bat, helbide elektroniko bat edo identifikazio-zenbaki bat, edo hautesleari emandako laguntza-erreferentzia, adibidez Q5KW-8RFX.",
+                referenceError: "Ezin izan da laguntza-erreferentzia bilatu.",
             },
             flow: {
                 stepsLabel: "Berrikuspenaren urratsak",
@@ -3036,6 +4728,38 @@ const basqueTranslation: TranslationType = {
                 },
             },
             review: {
+                policyTag: "Gertaera honen politikak pertsona bati bidalia",
+                registryNow: "Erregistroa orain",
+                alreadyEnrolledBy: "Dagoeneko izena emanda · {{source}}",
+                middleNameOcr: "Pasaportetik irakurria ({{tier}} maila)",
+                postWithArea: "{{post}} ({{area}} eremua)",
+                recorded: {
+                    title: "Izena ematean ({{date}})",
+                    help: "Onarpen-arauek erabakitzean ikusi zutena. Erregistroa aldatu egin daiteke ordutik.",
+                    decided: "Arauek erabaki zuten",
+                },
+                registryChanged: {
+                    title: "Erregistroa aldatu egin zen izen-emate hau erabaki ondoren",
+                    NOW_MATCHES:
+                        "{{voter}} bozkatzaileak izen-emate honen alderatutako datu guztiak ditu orain.",
+                    NO_LONGER_MATCHES:
+                        "{{voter}} bozkatzaileak ez ditu jada izen-emate honen alderatutako datu guztiak.",
+                    NO_LONGER_MATCHES_unknown:
+                        "Erregistroko uneko bilaketak ez du itzuli izen-emate honen alderatutako datu guztiak dituen bozkatzailerik.",
+                    ENROLLED_CHANGED:
+                        "{{voter}} dagoeneko izena emanda dagoen ala ez aldatu egin da arauek erabaki zutenetik.",
+                    nowEnrolled: "Orain dagoeneko izena emanda dago.",
+                    editedBy: "Azken edizioa: {{user}}, {{date}}.",
+                    someone: "administratzaile bat",
+                    openLog: "Erakutsi bozkatzaileen edizioak Erregistroetan",
+                    recheck:
+                        "Goiko erabakiak orduko erregistroa erabili zuen; orain onartzeak edo baztertzeak gaur egungo erregistroa erabiltzen du.",
+                },
+                enrolledBy: {
+                    attributes_one: "{{attributes}} ezarrita",
+                    attributes_other: "{{attributes}} ezarrita",
+                    application: "{{date}}(e)ko izen-emate onartua",
+                },
                 loadError: "Ezin izan da izen-ematea kargatu.",
                 applied: "Eskaera-data: {{date}}",
                 waiting: "Zain: {{time}}",
@@ -3045,6 +4769,10 @@ const basqueTranslation: TranslationType = {
                 ruleLast: "Matrizearen {{version}}. bertsioko azken araua",
                 seeRule: "Ikusi araua",
                 why: {
+                    policyNoVoter:
+                        "Arauek baztertu zuten (ez dago bat datorren bozkatzailerik). Gertaera honen politikak horrelako izen-emateak pertsona bati bidaltzen dizkio.",
+                    policyRejected:
+                        "Arauek baztertu zuten ({{reason}}). Gertaera honen politikak pertsona bati bidaltzen dio.",
                     typedByHand:
                         "Bozkatzaileak bere datuak eskuz idatzi ditu, identifikazio agiri bat eskaneatu beharrean. Horrelako izen-emateak ez dira inoiz automatikoki onartzen: lehenik funtzionario batek berresten du nor den.",
                     differs_one:
@@ -3058,7 +4786,7 @@ const basqueTranslation: TranslationType = {
                     difference:
                         "{{field}}: izen-ematean “{{enrollment}}” dago eta erregistroan “{{registry}}”",
                     noVoter:
-                        "Erregistroko bozkatzaile batek ere ez ditu datu hauek. Onarpen-arauek pertsona batek izen-emate hau egiaztatzea eskatzen dute.",
+                        "Erregistroko bozkatzaile batek ere ez zituen datu hauek izen-emate hau erabaki zenean.",
                     severalVoters:
                         "Erregistroko bozkatzaile bat baino gehiago dator bat izen-emate honekin. Pertsona batek aukeratzen du zuzena.",
                     pending:
@@ -3080,6 +4808,8 @@ const basqueTranslation: TranslationType = {
                     "Ez dago zerrendan? Bilatu erregistroan izenaren edo helbide elektronikoaren arabera",
                 registryLoading: "Erregistroan bilatzen",
                 registryError: "Ezin izan da erregistroan bilatu.",
+                registryOutOfReach:
+                    "Zure baimen etiketak ez dira izen-emate honen Postura iristen; beraz, ezin dira haren bozkatzaileak erregistroan bilatu.",
                 noCandidates:
                     "Erregistroko bozkatzaile bat ere ez dator bat. Saiatu izenaren edo helbide elektronikoaren arabera bilatzen.",
                 candidates: "Erregistroko bozkatzaileak",
@@ -3097,9 +4827,10 @@ const basqueTranslation: TranslationType = {
                 differs: "Desberdina",
                 compareNote:
                     "Izenetan ez dira kontuan hartzen maiuskulak, azentuak eta marratxoak.",
-                compareJoint:
-                    "Gidabaimenetan eta itsasgizon-liburuetan, izena eta bigarren izena batera alderatzen dira.",
                 applicationId: "Eskaeraren IDa",
+                supportReference: "Laguntza-erreferentzia",
+                enrolledVoter: "Izena emandako hautesle",
+                openVoter: "Erakutsi hautesle hau Bozkatzaileak fitxan",
                 copy: "Kopiatu",
                 copied: "Kopiatuta",
                 approve: "Onartu izen-ematea",
@@ -3135,6 +4866,9 @@ const basqueTranslation: TranslationType = {
                     "insufficient-information": "Datuak falta dira",
                     "no-matching-voter": "Ez dago bat datorren bozkatzailerik",
                     "voter-already-approved": "Dagoeneko onartua",
+                    "EMAIL_IN_USE": "Beste hautesle batek erabilitako posta",
+                    "PHONE_IN_USE": "Beste hautesle batek erabilitako telefonoa",
+                    "PASSPORT_IN_USE": "Beste hautesle batek erabilitako pasaportea",
                     "other": "Bestelakoa",
                 },
                 hint: {
@@ -3165,6 +4899,15 @@ const basqueTranslation: TranslationType = {
                 error: "Errorea eskaerak esportatzean",
             },
             matrix: {
+                noVoterPolicy: {
+                    title: "Erregistroko bozkatzaile batek ere bat ez datorrenean",
+                    REJECT: "Izen-ematea automatikoki baztertzen da.",
+                    PENDING_APPROVAL:
+                        "Izen-emateak Onarpenetan itxaroten du pertsona batek erabaki arte, arauek baztertu arren.",
+                    unknown:
+                        "Izen-emate batek ere ez du oraindik gertaera honen politika adierazi. Izen-emate fluxuaren ezarpenek erabakitzen dute.",
+                    source: "Azken izen-emateak adierazi bezala, {{date}}.",
+                },
                 button: "Onarpen matrizea",
                 title: "Onarpen matrizea",
                 back: "Onarpenak",
@@ -3181,7 +4924,7 @@ const basqueTranslation: TranslationType = {
                 loadError: "Ezin izan da onarpen matrizea kargatu.",
                 compared: "Zer alderatzen dugun",
                 comparedHelp:
-                    "Izen-emate bakoitza erregistroan aurkitutako bozkatzailearekin alderatzen da. Izenetan ez dira kontuan hartzen maiuskulak, azentuak eta marratxoak; gidabaimenetan eta itsasgizon-liburuetan, izena eta bigarren izena batera alderatzen dira.",
+                    "Izen-emate bakoitza erregistroan aurkitutako bozkatzailearekin alderatzen da. Izenetan ez dira kontuan hartzen maiuskulak, azentuak eta marratxoak.",
                 addCompared: "Alderatu beste datu bat",
                 rules: "Arauak",
                 rulesHelp:
@@ -3192,8 +4935,7 @@ const basqueTranslation: TranslationType = {
                 noneApply: "Goiko arauetako bat ere ez da aplikatzen",
                 andWord: "eta",
                 and: " eta ",
-                appliesToExample: "Zure adibideari aplikatzen zaio",
-                cameFrom: "Zatozen izen-ematea erabaki zuen",
+                appliesToExample: "Simulazioan erabakitzen du",
                 voterIsTold: "Bozkatzaileari hau esaten zaio: “{{reason}}”.",
                 sentence: "Baldintza hauek betetzen direnean: {{when}}; {{outcome}}.",
                 sentenceOtherwise: "Goiko arauetako bat ere aplikatzen ez bada, {{outcome}}.",
@@ -3214,13 +4956,74 @@ const basqueTranslation: TranslationType = {
                     more: "+{{count}} gehiago",
                 },
                 test: "Probatu adibide bat",
-                testHelp:
-                    "Deskribatu izen-emate bat zein arauk erabakitzen duen ikusteko. Gorde gabeko aldaketak ere kontuan hartzen dira.",
+                example: {
+                    asRecorded: "izena ematean erregistratu bezala",
+                    asEdited: "zure adibidean",
+                    policyOverride:
+                        "Arauek baztertu zuten; gertaera honen politikak bat datorren bozkatzailerik gabeko izen-emateak pertsona bati bidaltzen dizkio.",
+                    stateSample: "Izen-emate eredua",
+                    sampleText:
+                        "Erregistroko bozkatzaile egiaztatua, oraindik izena eman gabea, alderatutako datu guztiak berdinak dituena.",
+                    stateCustom: "Zure adibidea",
+                    customText: "Eredutik abiatua.",
+                    recorded: "Erregistratutako erabakia",
+                    recordedRule: "{{version}}. bertsioko {{number}}. araua · {{decision}}.",
+                    recordedLast: "{{version}}. bertsioko azken araua · {{decision}}.",
+                    severalApproved: "Erregistroko hainbat bozkatzaile egokitzen ziren.",
+                    statusNow: "Orain haren egoera hau da: {{status}}.",
+                    noChanges:
+                        "Adibide bat probatzeak ez du izen-ematerik aldatzen eta ez du ezer gordetzen.",
+                    edit: "Editatu adibidea",
+                    editing: "Adibidea editatzen — oraindik aplikatu gabe",
+                    editingHelp:
+                        "Aldaketek aplikatzen dituzunean bakarrik dute eragina. Ordura arte simulazioak aplikatutako adibidea erabiltzen du pantailako arauekin.",
+                    apply: "Aplikatu",
+                    notRecorded: "Erregistratu gabe",
+                    noLongerOffered: "{{id}} (jada ez da eskaintzen)",
+                    simulation: "Uneko simulazioa",
+                    rulesOnScreen: "Pantailako arauak",
+                    rulesUnsaved: "Pantailako arauak, gorde gabeko aldaketak barne",
+                    goToRule: "Joan {{number}}. araura",
+                    goToLast: "Joan azken araura",
+                    titleEnrollment: "Izen-ematearen simulazioa: {{name}}",
+                    titleUnnamed: "Izen-emate baten simulazioa",
+                    back: "Itzuli izen-ematera",
+                    backLabel: "Itzuli izen-ematera: {{name}}",
+                    noChangesEnrollment:
+                        "Simulazioak ez du ezer aldatzen izen-emate honetan eta ez du ezer gordetzen.",
+                    unreadable:
+                        "Ezin da izen-emate honen erregistratutako erabakia irakurri; beraz, simulazioak izen-emate eredua erabiltzen du.",
+                    stateRecorded: "Erregistratutako datuak · simulazioan",
+                    stateChanged: "Beste datu batzuk · simulazioan",
+                    stateUnreadable: "Izen-emate eredua — ez dira bere erregistratutako datuak",
+                    changedNote: "Izen-emateak bere erregistratutako datuak gordetzen ditu.",
+                    editDetails: "Probatu beste datu batzuk",
+                    editingDetails: "Beste datu batzuk probatzen — oraindik ez daude simulazioan",
+                    editingDetailsHelp:
+                        "Datu hauek ez dute ezer erabakitzen aplikatzen dituzun arte. Ordura arte simulazioak goiko datuak erabiltzen ditu pantailako arauekin.",
+                    restore: "Bete erregistratutako datuekin",
+                    resetSample: "Bete ereduarekin",
+                    decides: "Simulazioan, {{number}}. arauak erabakitzen du.",
+                    lastDecides:
+                        "Simulazioan ez da araurik egokitzen: azken arauak erabakitzen du.",
+                    evaluating: "Simulazioa zein arauk erabakitzen duen kalkulatzen…",
+                    stillApplied: "Nabarmendutako arauak simulazioa erabakitzen jarraitzen du.",
+                    comparison: {
+                        SAME: "Uneko simulazioak erregistratutako erabaki bera ematen du.",
+                        DIFFERENT:
+                            "Uneko simulazioak erregistratutakoaren desberdina den erabakia ematen du.",
+                        EDITED: "Hauek ez dira erregistratutako datuak; beraz, simulazioa ez da erregistratutako erabakiarekin alderatzen.",
+                        NOT_RECORDED:
+                            "Alderatutako datu bat ez zen erregistratu; beraz, simulazioa ez da erregistratutako erabakiarekin alderatzen.",
+                        SEVERAL_VOTERS:
+                            "Erregistroko hainbat bozkatzaile alderatu ziren; beraz, simulazioa ez da erregistratutako erabakiarekin alderatzen.",
+                        UNKNOWN_VOTERS:
+                            "Ez zen erregistratu erregistroko zenbat bozkatzaile alderatu ziren; beraz, simulazioa ez da erregistratutako erabakiarekin alderatzen.",
+                    },
+                },
                 testDetails: "Alderatutako datuak",
-                applies: "{{number}}. araua aplikatzen da",
-                otherwiseApplies: "Azken araua aplikatzen da",
-                testError: "Ezin izan da adibidea probatu.",
-                testInvalid: "Zuzendu arau hauek adibide bat probatzeko:",
+                testError: "Ezin izan da simulazioa exekutatu.",
+                testInvalid: "Zuzendu arau hauek simulazioa exekutatzeko:",
                 ruleError: "{{number}}. araua: {{error}}",
                 invariants: {
                     MANUAL_ENTRY_NOT_ACCEPTED:
@@ -3296,6 +5099,7 @@ const basqueTranslation: TranslationType = {
                     ALREADY_APPROVED: "Dagoeneko onartua",
                     INSUFFICIENT_INFORMATION: "Datuak falta dira",
                     IDENTITY_NOT_VERIFIED: "Identitatea ez dago egiaztatuta",
+                    DETAILS_DIFFER: "Datuak ez datoz bat",
                     OTHER: "Bestelakoa",
                 },
                 voterText: {
@@ -3307,6 +5111,8 @@ const basqueTranslation: TranslationType = {
                         "Ezin izan dugu zure izen-ematea egin, zure datu batzuk falta direlako edo ezin direlako irakurri. Eman izena berriro datu osoekin.",
                     IDENTITY_NOT_VERIFIED:
                         "Ezin izan dugu zure identitatea automatikoki egiaztatu, beraz hauteskunde-funtzionario batek berrikusiko du zure izen-ematea.",
+                    DETAILS_DIFFER:
+                        "Zure datu batzuk ez datoz bat bozkatzaileen erregistroarekin, beraz hauteskunde-funtzionario batek berrikusiko du zure izen-ematea.",
                     OTHER: "Hauteskunde-funtzionario batek idazten du mezu hau erabakitzen duenean.",
                 },
                 conditions: {
@@ -3348,6 +5154,8 @@ const basqueTranslation: TranslationType = {
                         "Azken arauak izen-emateak pertsona bati bidali edo baztertu ditzake, baina ez onartu.",
                     MISSING_REASON: "Aukeratu bozkatzaileari zer esaten zaion.",
                     UNEXPECTED_REASON: "Onarpen batek ez du arrazoirik.",
+                    REASON_NEEDS_REVIEW:
+                        "Arrazoi honek bozkatzaileari esaten dio hauteskunde-funtzionario batek izen-ematea berrikusiko duela; beraz, arauak pertsona bati bidali behar dio.",
                     NO_COMPARED_FIELDS: "Aukeratu gutxienez datu bat erregistroarekin alderatzeko.",
                     DUPLICATE_COMPARED_FIELD: "Alderatutako datu bat errepikatuta dago.",
                     UNKNOWN_FIELD: "Arau batek alderatzen ez den datu bat erabiltzen du.",
@@ -3376,6 +5184,8 @@ const basqueTranslation: TranslationType = {
             },
         },
         monitoring: {
+            configuredDashboards: "Aginte-panel konfiguragarriak",
+            modeChangeError: "Ezin izan da aginte-panelaren modua aldatu. Saiatu berriro.",
             title: "Monitorizazio-panelak",
             loading: "Monitorizazioa kargatzen",
             unavailableAlert:
@@ -3405,6 +5215,7 @@ const basqueTranslation: TranslationType = {
                 notUpdated: "Oraindik zenbatu gabe",
                 refresh: "{{seconds}} s-ro",
                 export: "Esportatu",
+                helpdesk: "Laguntza-gorabeherak",
                 editDashboard: "Editatu panela",
                 preset: "Panelen aurrezarpena",
                 reload: "Bilatu datu berriak",
@@ -3450,16 +5261,19 @@ const basqueTranslation: TranslationType = {
                 helpdesk: "Laguntza",
             },
             reasons: {
-                TEST_ELECTION_DESIGNATION: "oraindik ezin dira proba-hauteskundeak markatu",
                 CREDENTIAL_ISSUED_EVENT: "kredentzialen igorpena ez da oraindik erregistratzen",
-                FINAL_TESTING_LOCKDOWN_STATE:
-                    "azken probak eta blokeoa ez dira oraindik erregistratzen",
                 ATTACK_DETECTION_FEED: "ez dago erasoak detektatzeko iturririk konektatuta",
                 HELPDESK_INTEGRATION: "ez dago laguntza-sistemarik konektatuta",
             },
             notices: {
                 UNREGISTERED_ATTEMPTS_AT_EVENT_SCOPE_ONLY:
                     "Erregistratu gabeko erabiltzaile-izenen saiakerak ez dira inongo posturenak, eta, beraz, gertaera osorako soilik zenbatzen dira.",
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_COUNTRY,
+                VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION:
+                    englishTranslation.translations.monitoring.notices
+                        .VOTING_ACTIVITY_UNAVAILABLE_FOR_REGION,
                 UNREGISTERED_ATTEMPTS_EXCLUDED:
                     "Zifra hauek ez dituzte erregistratu gabeko erabiltzaile-izenen saiakerak barne hartzen; gertaera osorako zenbatzen dira.",
                 CREDENTIALS_ISSUED_WHEN_PASSWORD_SET:
@@ -3468,6 +5282,14 @@ const basqueTranslation: TranslationType = {
                     "Azken ezarpenekin marraztua; zifrak hurrengo zenbaketan zenbatzen dira haiekin.",
                 CONFIG_AT_SNAPSHOT_UNAVAILABLE:
                     "Uneko ezarpenekin marraztua: zifrak zenbatzeko erabili ziren ezarpenak ez dira gordetzen.",
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Behin-behineko zifrak: detekzioak saio-hasierako gertaeretatik zenbatzen dira, Step-en arau propioen arabera, erasoak detektatzeko iturri bat konektatu arte.",
+                ISSUES_RECORDED_IN_STEP:
+                    "Behin-behineko zifrak: Step-en erregistratutako gorabeherak, laguntza-sistema bat konektatu arte.",
+            },
+            noticeOwners: {
+                DETECTIONS_BY_SIGN_IN_RULES:
+                    "Behin-behineko zifrak: detekzioak saio-hasierako gertaeretatik zenbatzen dira, Step-en arau propioen arabera, {{owner}} erakundearen erasoak detektatzeko iturria konektatu arte.",
             },
             unavailable: {
                 notConnected: "Konektatu gabe · {{reason}}",
@@ -3570,6 +5392,56 @@ const basqueTranslation: TranslationType = {
                         "{{widget}} widgetak ez du jada «{{selector}}» aukera. Kargatu berriro panela eta esportatu berriro.",
                     unknownOption:
                         "{{widget}} widgetean «{{selector}}» aukerarako hautatutako balioa ez dago jada eskuragarri. Hautatu berriro eta esportatu.",
+                },
+            },
+            helpdesk: {
+                title: "Laguntza-gorabeherak",
+                close: "Itxi",
+                saved: "Gordeta. Panelaren zifrak hurrengo zenbaketan eguneratuko dira, gehienez {{seconds}} segundoko epean.",
+                timeZone: "Orduak {{timeZone}} ordu-eremuan daude.",
+                invalid: "Gorabeheraren balio batzuk ez dira onartzen.",
+                log: {
+                    title: "Gorabehera erregistratu",
+                    post: "Postua",
+                    region: "Eskualdea",
+                    none: "Zehaztu gabe",
+                    category: "Kategoria",
+                    categoryHelp: "Derrigorrezkoa, gehienez {{max}} karaktere.",
+                    reference: "Erreferentzia",
+                    referenceHelp:
+                        "Gorabeheraren erreferentzia laguntza-sistema batean, baldin badu.",
+                    status: "Egoera",
+                    submit: "Gorabehera erregistratu",
+                },
+                list: {
+                    title: "Gorabeherak",
+                    filter: "Erakutsi",
+                    ALL: "Guztiak",
+                    PENDING: "Egiteke",
+                    RESOLVED: "Konponduak",
+                    empty: "Ez dago erakusteko gorabeherarik.",
+                    loading: "Gorabeherak kargatzen",
+                    failed: "Ezin izan dira gorabeherak kargatu.",
+                },
+                columns: {
+                    reference: "Erreferentzia",
+                    post: "Postua",
+                    region: "Eskualdea",
+                    category: "Kategoria",
+                    status: "Egoera",
+                    reported: "Jakinarazia",
+                    resolved: "Konpondua",
+                    actions: "Ekintzak",
+                },
+                status: {
+                    OPEN: "Irekita",
+                    IN_PROGRESS: "Martxan",
+                    RESOLVED: "Konponduta",
+                },
+                actions: {
+                    markInProgress: "Markatu martxan",
+                    markResolved: "Markatu konponduta",
+                    reopen: "Berrireki",
                 },
             },
             editor: {
@@ -3888,7 +5760,7 @@ const basqueTranslation: TranslationType = {
         certificateAuthorities: {
             title: "Ziurtagiriak",
             subtitle:
-                "Hauteskunde-ekitaldi honetarako fidagarriak diren ziurtagiri-agintariak (CA). Inportatutako CA-k hautesleen ziurtagiriak egiaztatzeko erabiltzen dira.",
+                "Hauteskunde-ekitaldi honetarako fidagarriak diren ziurtagiri-agintariak (CA). Inportatutako CA-k bozkatzaileen ziurtagiriak egiaztatzeko erabiltzen dira.",
             importButton: "Ziurtagiriak inportatu",
             type: {
                 root: "Erroa",
@@ -3949,6 +5821,26 @@ const basqueTranslation: TranslationType = {
                 'Ziur al zaude "{{name}}" ziurtagiria (hatz-marka: {{fingerprint}}) ezabatu nahi duzula?',
         },
         signing: {
+            localSetup: {
+                continue: "Jarraitu saioa hasten",
+                register: "Erregistratu nire sinadura-gakoa",
+                phase: {
+                    "setup-available":
+                        "Konfiguratu postu honetako sinadura-gakoa. Lehenik, egiaztatu bigarren faktorea.",
+                    "waiting-for-setup-gold":
+                        "Jarraitu saioa hasten konfigurazio honetarako zure identitatea egiaztatzeko.",
+                    "setup-confirmation-required":
+                        "Identitatea egiaztatuta. Hautatu Erregistratu nire sinadura-gakoa postu honetako gakoa sortzeko.",
+                    "setup-retry-available":
+                        "Gailuak ez du oraindik eskaera hartu. Eskaera bera berriro bidal dezakezu.",
+                    "setup-pending":
+                        "Konfigurazioa zain dago. Onartu aurretik sinadura-gakoa eta erregistratutako langile-ziurtagiria behar dituzu.",
+                    "setup-recovery-required":
+                        "Administratzaile batek konfigurazioa berrikusi behar du. Ez da onarpenik erregistratu.",
+                },
+            },
+            serverHeld: englishTranslation.translations.signing.serverHeld,
+            operational: englishTranslation.translations.signing.operational,
             terms: {
                 post: "Postu",
                 posts: "Postuak",
@@ -3956,6 +5848,8 @@ const basqueTranslation: TranslationType = {
             tab: {
                 title: "Sinadurak",
                 intro: "Ekintza babestuak behar adina pertsona baimendunek beren ziurtagiri digitalekin sinatu ondoren bakarrik exekutatzen dira. Sinadura bakoitza jaulkitzaile fidagarrien aurka egiaztatzen da eta erregistroan jasotzen da.",
+                hsmIntro:
+                    "Baimendutako pertsonek ekintza babestuak onartzen dituzte. Onarpen bakoitza hauteskunde-erregistroan jasotzen da.",
                 protectedActions: "Ekintza babestuak",
                 certificates: "Ziurtagiriak",
                 requests: "Eskaerak",
@@ -4002,7 +5896,7 @@ const basqueTranslation: TranslationType = {
                     object: "bozketaren irekiera",
                     appliesTo: "$t(signing.terms.post) bakoitza",
                     description:
-                        "Argitaratu atalean hasten da, Hasi Bozketa botoiarekin. Bozketa irekitzen du $t(signing.terms.post)an.",
+                        "Argitaratu atalean hasten da, Hasi Bozketa botoiarekin. Bozketa irekitzen du $t(signing.terms.post)an; hauteskunde-gertaera osorako hasita, gertaera eta eskaerak zerrendatzen dituen $t(signing.terms.posts) irekitzen ditu.",
                 },
                 "close-voting": {
                     label: "Bozketa itxi",
@@ -4012,6 +5906,8 @@ const basqueTranslation: TranslationType = {
                     appliesTo: "$t(signing.terms.post) bakoitza",
                     description:
                         "Argitaratu atalean hasten da, Gelditu Bozketa botoiarekin. Bozketa ixten du $t(signing.terms.post)an; itxierako sinadurak haren aktan gordetzen dira.",
+                    descriptionSealed:
+                        "Argitaratu atalean hasten da, Gelditu Bozketa botoiarekin. Bozketa ixten du $t(signing.terms.post)an. Kanal guztiak itxita daudenean, haren hautetsontziak zigilatzen dira, grazia-epearen ondoren, baldin badago: ezin da botorik gehitu, aldatu edo ezabatu, eta bozketa ezin da berriro hasi. Itxierako sinadurak haren aktan gordetzen dira.",
                 },
                 "generate-election-returns": {
                     label: "Hauteskunde-aktak sortu",
@@ -4031,6 +5927,15 @@ const basqueTranslation: TranslationType = {
                     description:
                         "Zenbaketak hasten du Hasieratze Txostenerako, eta Txostenak atalak parte-hartze txostenerako. Sinatutako txostena askatzen du.",
                 },
+                "generate-vvpat": {
+                    label: "VVPAT sortu",
+                    short: "VVPAT",
+                    permissionName: "VVPAT sortu",
+                    object: "VVPAT",
+                    appliesTo: "Hauteskunde-gertaera bakoitza",
+                    description:
+                        "Emaitzak > Ekintzak > Deskargatu VVPAT atalean hasten da. VVPAT sortzen du (paperezko egiaztagiri bat buletin bakoitzeko) deskargatzeko.",
+                },
                 "transmit-results": {
                     label: "Emaitzak transmititu",
                     short: "Transmisioa",
@@ -4041,13 +5946,31 @@ const basqueTranslation: TranslationType = {
                         "Zenbaketa atalean hasten da, Transmisioa urratsean. Sinatutako emaitza-paketea sortzen du bere helburuetarako; sinadurek haren sinadura-zerrenda betetzen dute.",
                 },
                 "approve-voter": {
-                    label: "Hautesle bat eskuz onartu",
-                    short: "Hautesle-onarpena",
-                    permissionName: "hautesle bat eskuz onartu",
-                    object: "hautesle-onarpena",
+                    label: "Inskripzio-eskaera bat onartu edo baztertu",
+                    short: "Inskripzioaren onarpena",
+                    permissionName: "inskripzio-eskaera bat onartu",
+                    object: "inskripzioaren onarpena",
                     appliesTo: "Hauteslearen $t(signing.terms.post)a",
                     description:
-                        "Onespenak atalean hasten da. Hauteslea onartzen du eta haren kredentzialak igortzen ditu.",
+                        "Onarpenak fitxan, eskaera onartu eta hauteslearen kredentzialak ematen dira, edo baztertu eta eskatzaileari jakinarazten zaio.",
+                },
+                "authorize-manual-verification": {
+                    label: "Identitatea eskuz egiaztatzea baimendu",
+                    short: "Identitatearen eskuzko egiaztapena",
+                    permissionName: "identitatea eskuz egiaztatzea baimendu",
+                    object: "identitatearen eskuzko egiaztapena",
+                    appliesTo: "Hauteslearen $t(signing.terms.post)a",
+                    description:
+                        "Hautesleen zerrendan, egiaztapen-esteka duen dokumentu bat ematea baimentzen du. Ez du inskripzio-eskaerarik onartzen.",
+                },
+                "change-signing-rules": {
+                    label: "Ekintza babestuen ezarpenak aldatu",
+                    short: "Ekintza babestuen ezarpenak",
+                    permissionName: "ekintza babestuen ezarpenak aldatu",
+                    object: "ezarpen-aldaketa",
+                    appliesTo: "Hauteskunde-gertaera",
+                    description:
+                        "Sinadurak > Ekintza babestuak atalean hasten da. Sinatutako arau-aldaketa behin aplikatzen du; beti behar du sinadura bat gutxienez.",
                 },
                 "approve-configuration": {
                     label: "Konfigurazio-bertsio bat onartu",
@@ -4057,6 +5980,15 @@ const basqueTranslation: TranslationType = {
                     appliesTo: "Hauteskunde-ekitaldia",
                     description:
                         "Argitaratu atalean hasten da. Konfigurazio-bertsioa argitaratzen du.",
+                },
+                "publish-design": {
+                    label: "Argitaratu onartutako diseinua (ez da bozkatzeko)",
+                    short: "Diseinuaren argitalpena",
+                    permissionName: "onartutako diseinua argitaratu",
+                    object: "diseinuaren argitalpena",
+                    appliesTo: "Hauteskunde-gertaera edo Postu bat",
+                    description:
+                        "Argitaratu atalean hasten da gakoen zeremoniaren aurretik. Onartutako diseinua erregistratzen du; hautesleek ezin dute jaso, eta ezin da ezer eman, ireki edo zenbatu gako egiaztatuekin argitaratu arte.",
                 },
                 "key-ceremony": {
                     label: "Giltza-zati bat berretsi (giltzen zeremonia)",
@@ -4079,6 +6011,8 @@ const basqueTranslation: TranslationType = {
             },
             protectedActions: {
                 intro: "Sinadura bakoitza sinatzailearen segurtasun-tokeneko ziurtagiri digitalarekin egiten da.",
+                hsmIntro:
+                    "Ikusi nork onar dezakeen ekintza bakoitza eta zenbat onarpen behar diren.",
                 columns: {
                     action: "Ekintza",
                     appliesTo: "Honi aplikatzen zaio",
@@ -4131,6 +6065,14 @@ const basqueTranslation: TranslationType = {
                 cancel: "Ezeztatu",
                 save: "Gorde",
                 saved: "Sinadura-araua gorde da.",
+                signatureNeeded:
+                    "Aldaketa honek sinadura bat behar du lehenik. Sinatuta dagoenean, aplikatu hemen.",
+                applySigned: "Aplikatu sinatutako aldaketa",
+                notSignedYet: "Aldaketa ez dago oraindik sinatuta. Aplikatu sinatuta dagoenean.",
+                startAgain:
+                    "Sinatutako eskaera honek ezin du aldaketa aplikatu. Gorde berriro beste bat hasteko.",
+                refreshed:
+                    "Arau hau bitartean aldatu da. Uneko ezarpenak erakusten dira: berrikusi eta gorde sinatutako aldaketa berri bat hasteko.",
                 savedShort_one:
                     "Sinadura-araua gorde da. {{posts}} ezin da oraindik kopurura iritsi: gehitu sinatzaile bat bertan.",
                 savedShort_other:
@@ -4261,9 +6203,21 @@ const basqueTranslation: TranslationType = {
                 exportFileName: "signing-requests.csv",
                 status: "Egoera",
                 statusAll: "Guztiak",
+                view: "Erakutsi",
+                views: {
+                    active: "Unekoak",
+                    archived: "Artxibatuak",
+                    all: "Guztiak",
+                },
+                archivedOn: "Artxibatua {{time}}",
+                emptyArchived: "Ez dago sinadura-eskaera artxibaturik.",
+                archive: "Artxibatu",
+                unarchive: "Leheneratu",
+                archiveError: "Ezin izan da sinadura-eskaera artxibatu edo leheneratu.",
                 statusCount: "{{status}} · {{count}} / {{total}}",
                 expires: "Iraungitzea: {{time}}",
                 lastSignatureBy: "{{name}}, {{time}}",
+                serverHeldKey: "Zerbitzarian gordetako gakoarekin",
                 empty: "Oraindik ez dago sinadura-eskaerarik.",
                 columns: {
                     request: "Eskaera",
@@ -4294,7 +6248,7 @@ const basqueTranslation: TranslationType = {
                 "rule-changed": "Ekintzaren sinadura-araua aldatu zen",
                 "payload-changed": "Sinatzen duena aldatu zen",
                 "superseded": "Eskaera berriago batek ordezkatu zuen",
-                "certificate-revoked": "Hura sinatu zuen ziurtagiri bat baliogabetu zen",
+                "certificate-revoked": "Hura sinatu zuen ziurtagiri edo gako bat baliogabetu zen",
             },
             panel: {
                 rulePost:
@@ -4315,6 +6269,24 @@ const basqueTranslation: TranslationType = {
                 openDocument: "Ireki dokumentua",
                 configurationVersion: "{{version}}. konfigurazio-bertsioa",
                 configurationChanges: "Bertsio honetako aldaketak",
+                ineligible: {
+                    "no-permission":
+                        "Eskaera hau ikus dezakezu, baina ez duzu ekintza hau sinatzen.",
+                    "outside-post":
+                        "Eskaera hau ikus dezakezu, baina sinatzen ez duzun $t(signing.terms.post) baterakoa da.",
+                    "requester":
+                        "Zuk hasi zenuen eskaera hau, eta bere arauak ez dio uzten hasi zuenari sinatzen.",
+                    "not-the-trustee":
+                        "Eskaera hau ikus dezakezu, baina bere fideikomisarioak bakarrik sinatzen du.",
+                    "no-trustee-link":
+                        "Eskaera hau ikus dezakezu, baina ezin duzu sinatu: zure kontua ez dago fideikomisario bati lotuta.",
+                    "key-disabled":
+                        "Eskaera hau ikus dezakezu, baina ezin duzu sinatu: zerbitzarian gordetako zure gakoa desgaituta dago.",
+                },
+                cannotComplete_one:
+                    "Eskaera hau ezin da osatu: oraindik {{count}} sinadura behar du, baina beste {{available}} pertsonak bakarrik sina dezakete.",
+                cannotComplete_other:
+                    "Eskaera hau ezin da osatu: oraindik {{count}} sinadura behar ditu, baina beste {{available}} pertsonak bakarrik sina dezakete.",
             },
             dialog: {
                 title: "Sinatu: {{object}}",
@@ -4455,6 +6427,7 @@ const basqueTranslation: TranslationType = {
                     expired:
                         "Eskaera hau iraungi da. Harentzat emandako sinadurek ez dute balio. Hasi berriro sinatzeko.",
                     failed: "Sinadura guztiak jasota daude, baina ekintzak huts egin du. Erregistroan daude xehetasunak.",
+                    refused: "Sinadura guztiak jasota daude, baina ekintza baztertu da:",
                     details: "Xehetasunak",
                     close: "Itxi eskaeraren panela",
                 },
@@ -4479,7 +6452,7 @@ const basqueTranslation: TranslationType = {
                 keys_ceremony_id: "Zeremonia",
                 tally_session_id: "Zenbaketa-saioa",
                 trustee_id: "Fideikomisarioa",
-                key_share_sha256: "Giltza-zatiaren SHA-256",
+                custody_proof_sha256: "Zaintza-frogaaren SHA-256",
                 channel: "Kanala",
                 channels: "Kanalak",
                 publication_id: "Boto-txartelen argitalpena",
@@ -4489,11 +6462,20 @@ const basqueTranslation: TranslationType = {
                 scheduled_events: "Programatutako gertaera berriak",
                 ballots_and_contests: "Boto-txartelak eta lehiaketak",
                 application_id: "Izen-emate eskaera",
+                voter_id: "Hauteslearen kontua",
+                initiation_id: "Egiaztapen-eskaera",
+                post_id: "$t(signing.terms.post)",
+                posts: "$t(signing.terms.posts)",
+                area_id: "Hauteslearen eremua",
+                requester_id: "Eskaera egin duen langilearen kontua",
+                secret_attributes: "Babestutako atributuen izenak",
                 applicant_registry_id: "Erroldako kontua",
                 decision: "Erabakia",
                 submitted_at: "Bidalia",
                 reason: "Zergatik behar duen pertsona bat",
                 registry_record: "Erroldako erregistroa",
+                rejection_reason: "Baztertzeko arrazoia",
+                rejection_message: "Eskatzaileari mezua",
                 status: "Izen-emate eskaeraren egoera",
                 from: "Aurreko egoera",
             },
@@ -4523,8 +6505,11 @@ const basqueTranslation: TranslationType = {
                     "generate-election-returns":
                         "$t(signing.actions.generate-election-returns.label)",
                     "generate-reports": "$t(signing.actions.generate-reports.label)",
+                    "generate-vvpat": "$t(signing.actions.generate-vvpat.label)",
                     "transmit-results": "$t(signing.actions.transmit-results.label)",
                     "approve-voter": "$t(signing.actions.approve-voter.label)",
+                    "authorize-manual-verification":
+                        "$t(signing.actions.authorize-manual-verification.label)",
                     "approve-configuration": "$t(signing.actions.approve-configuration.label)",
                     "key-ceremony": "$t(signing.actions.key-ceremony.label)",
                     "tally-key": "$t(signing.actions.tally-key.label)",
@@ -4548,6 +6533,7 @@ const basqueTranslation: TranslationType = {
                 ruleOff: "desaktibatuta",
                 decision: {
                     approve: "Onartu",
+                    reject: "Baztertu",
                 },
             },
             results: {
@@ -4556,10 +6542,26 @@ const basqueTranslation: TranslationType = {
                 off: "Desaktibatuta",
                 openRequest: "Ireki sinadura-eskaera",
                 downloadSigned: "Deskargatu sinatutako PDFa",
+                sign: "Sinatu",
+                awaitingChip: "Zain {{signatures}}/{{required}}",
+                signed: "Sinatuta",
+                copyCode: "Kopiatu kodea",
+                downloadReportPdf: "Deskargatu txostenaren PDFa",
                 print: "Inprimatu",
                 transmit: "Transmititu emaitzak",
                 sendTo: "Bidali {{count}} helburutara",
                 awaiting: "{{item}}: sinaduren zain",
+                awaitingProgress: "{{item}}: awaiting signatures ({{signatures}}/{{required}})",
+                failedItem: "{{item}}: signing failed. Open the request to see why",
+                downloadSignedItem: "Download signed {{item}} PDF",
+                reportTitle: {
+                    post: "{{report}} – {{post}}",
+                    area: "{{report}} – Area {{area}}",
+                    ELECTORAL_RESULTS: "Election Results (Election Return)",
+                    ELECTORAL_RESULTS_AREA: "Election Results",
+                    INITIALIZATION_REPORT: "Initialization Report",
+                    PARTICIPATION_REPORT: "Participation Report",
+                },
                 transmission: {
                     title: "Sinadurak",
                     description:
@@ -4579,42 +6581,56 @@ const basqueTranslation: TranslationType = {
                 empty: "Ez dago ezer zure sinaduraren zain.",
                 loadError: "Ezin izan dira kargatu sinaduren zain dauden eskaerak.",
                 signedByYou: "Zuk sinatua",
+                dismiss: "Baztertu",
+                dismissHint:
+                    "Ezkutatu nire zerrendatik. Eskaera, bere sinadurak eta beste sinatzaileen zerrendak ez dira aldatzen.",
+                showDismissed: "Erakutsi baztertutakoak ({{count}})",
+                hideDismissed: "Ezkutatu baztertutakoak",
+                restore: "Itzuli nire zerrendara",
+                open: "Ireki",
+                postNotice: "{{action}} sinaduren zain dago ({{count}}/{{total}}, kodea {{code}}).",
+                postNoticeSigned:
+                    "{{action}} gainerako sinaduren zain dago ({{count}}/{{total}}, kodea {{code}}). Zuk sinatu duzu.",
             },
             notes: {
                 afterApproval: "Onartu ondoren",
                 afterApprovalValue: "Hautesleari kredentzialak igorri eta bidaltzen zaizkio",
-                keyShare: "Zure giltza-zatia",
-                keyShareChecked: "Egiaztatuta: zeremonia honetarako zure giltza-zatia da",
+                afterRejection: "Baztertu ondoren",
+                afterRejectionValue: "Eskaera baztertzen da eta eskatzaileari jakinarazten zaio",
+                custodyProof: "Zure zaintza-frogaa",
+                custodyProofChecked: "Egiaztatuta: zeremonia honetarako zure zaintza-frogaa da",
                 recordedIn: "Non jasotzen den",
                 recordedInCeremony: "Giltzen zeremonia eta iragarki-taula",
                 recordedInTally: "Zenbaketa-saioa",
             },
-            keyShare: {
+            custodyProof: {
                 signing:
-                    "Sinatu zure giltza-zatia sinadura-panelean. Sinatu ondoren erregistratzen da.",
-                record: "Erregistratu nire giltza-zatia",
-                failed: "Ezin izan da zure giltza-zati sinatua erregistratu: {{error}}",
+                    "Sinatu zure zaintza-frogaa sinadura-panelean. Sinatu ondoren erregistratzen da.",
+                record: "Erregistratu nire zaintza-frogaa",
+                failed: "Ezin izan da zure zaintza-froga sinatua erregistratu: {{error}}",
                 dropAgain:
-                    "Jaregin berriro zure giltza-zatiaren fitxategia zure giltza-zati sinatua erregistratzeko.",
-                redo: "Zure giltza-zatia zure sinadurarik gabe eman zen, eta hauteskunde honek orain sinadura behar du. Eman berriro eta sinatu.",
+                    "Jaregin berriro zure zaintza-frogaaren fitxategia zure zaintza-froga sinatua erregistratzeko. (signed-custody-proof.json)",
+                redo: "Zure zaintza-frogaa zure sinadurarik gabe eman zen, eta hauteskunde honek orain sinadura behar du. Eman berriro eta sinatu.",
                 notTaken:
-                    "Zeremoniak ez du giltza-zati hau onartzen jada. Jaregin berriro zure giltza-zatiaren fitxategia.",
+                    "Zeremoniak ez du zaintza-froga hau onartzen jada. Jaregin berriro zure zaintza-frogaaren fitxategia. (signed-custody-proof.json)",
             },
         },
         lifecycle: {
             signedClose: {
-                title: "Sinatutako itxiera-epea",
-                deadline: "{{election}}: {{time}} · {{code}} konfigurazioak baimenduta.",
-                explanation:
-                    "Sinatutako epe honek agintzen jarraitzen du egutegi editagarria aldatu edo kendu arren. Planifikatzaileak oraindik irekita dauden baimendutako kanalak ixten ditu.",
+                title: "Itxiera automatikoa: {{election}}",
+                notice: "Bozketa automatikoki itxiko da {{time}} unean ({{code}} konfigurazioan sinatua; sinatzaileak: {{signers}}). Egutegia aldatzeak ez du hau mugitzen; sinatutako konfigurazio berri bat behar da.",
+                noticeNoSigners:
+                    "Bozketa automatikoki itxiko da {{time}} unean ({{code}} konfigurazioa). Egutegia aldatzeak ez du hau mugitzen; konfigurazio berri bat behar da.",
+                channels: "Kanalak: {{channels}}.",
                 reached:
-                    "Sinatutako epe hau igaro da. Egiaztatu bozketaren uneko egoera eta auditoretza-erregistroa; prozesatzea ez da oraindik erregistratu.",
-                processed: "Sinatutako itxiera-epea {{time}} unean prozesatu da.",
-                signedAt: "Sinatutako epea: {{time}}.",
-                channels: "Epe honek oraindik hartzen dituen kanalak: {{channels}}.",
-                result: "Kontsultatu bozketaren egoera eta auditoretza-erregistroa benetako aldaketak eta emaitza osoa ezagutzeko.",
+                    "Ordu hau igaro da, baina itxiera ez da oraindik erregistratu. Egiaztatu bozketaren egoera eta auditoretza-erregistroa.",
+                processed: "Sinatutako itxiera {{time}} unean exekutatu da",
+                result: "{{time}} unerako zegoen ezarrita ({{code}} konfigurazioan sinatua; sinatzaileak: {{signers}}). Bozketaren egoerak eta auditoretza-erregistroak erakusten dute zer aldatu zuen.",
+                resultNoSigners:
+                    "{{time}} unerako zegoen ezarrita ({{code}} konfigurazioa). Bozketaren egoerak eta auditoretza-erregistroak erakusten dute zer aldatu zuen.",
+                signedAt: "Sinatutako itxiera-ordua: {{time}}.",
                 unavailable:
-                    "Ezin izan dira sinatutako itxiera-epeak kargatu. Egiaztatu argitaratutako egutegia eta auditoretza-erregistroa.",
+                    "Ezin izan dira sinatutako itxiera-orduak kargatu. Egiaztatu argitaratutako egutegia eta auditoretza-erregistroa.",
             },
             picker: {
                 noMatch:
@@ -4627,6 +6643,8 @@ const basqueTranslation: TranslationType = {
                 cronZone: "Programazioa gertaeraren ordu-eremu nagusian exekutatzen da: {{zone}}.",
                 unconfiguredZone:
                     "{{zone}} ez da gertaeraren ordu-eremu konfiguratuetako bat. Aukeratu horietako bat.",
+                pastVotingTime:
+                    "Ordu hau iragan da edo {{minutes}} minutu baino gutxiago falta dira, eta bozketa ireki edo ixteak sinadurak behar ditu, beraz programatzaileak agian ez du garaiz exekutatuko. Exekutatzen ez bada, erabili {{action}} ekintza sinatua.",
             },
             schedule: {
                 allElections: "Hauteskunde guztiak",
@@ -4684,6 +6702,11 @@ const basqueTranslation: TranslationType = {
                     "Gordetzeak emaitza aldatzen du {{count}} hauteskundetan:",
             },
             authorizes: {
+                reportTemplates: "Txostenen txantiloiak",
+                reportTemplateOf: "{{alias}}: SHA-256 {{digest}}",
+                templateChanged: "txantiloia aldatu da",
+                templatesComparedWith:
+                    "Txantiloiak aurreko konfigurazio onartuarekin alderatzen dira, {{code}} onarpena.",
                 reportPolicyOf: "{{election}}: {{value}}",
                 initializationRetained:
                     "Sinatutako konfigurazio honetan derrigorrezkoa den txostenak derrigorrezkoa izaten jarraitzen du, uneko postuaren ezarpena derrigorrezkoa ez izatera aldatzen bada.",
@@ -4977,6 +7000,1163 @@ const basqueTranslation: TranslationType = {
                     "Orain aplikatzen da eskuzko ekintzetan; programatutako irekieretan eta itxieretan, onartutako hurrengo argitalpenaren ondoren.",
                 tightensAndLoosens:
                     "Haren alde zorrotzagoa orain aplikatzen da eskuzko eta programatutako ekintzetan; alde malguagoa orain aplikatzen da eskuzko ekintzetan, eta programatutako irekieretan eta itxieretan onartutako hurrengo argitalpenaren ondoren.",
+            },
+        },
+        messagingEvent: {
+            tab: "Mezularitza",
+            intro: "Gertaera honetako hautesleek kodeetarako eta jakinarazpenetarako aukera ditzaketen kanalak, eta bakoitzak zein kontutatik bidaltzen duen. Kontuak Ezarpenak > Mezularitza atalean kudeatzen dira.",
+            readOnly:
+                "Ezarpen hauek ikus ditzakezu. Aldatzeko messaging-config-write baimena behar da.",
+            savingNote:
+                "Gordetzean, izen-emate orriek Post bakoitzean eskaintzen dituzten kanalak ere eguneratzen dira.",
+            save: "Gorde",
+            saved: "Mezularitza-ezarpenak gorde dira.",
+            saveRejected: "Ez dira mezularitza-ezarpenak gorde. Konpondu adierazitako arazoak.",
+            saveError: "Ezin izan dira mezularitza-ezarpenak gorde.",
+            accountLabel: "{{channel}} kontua",
+            notUsed: "Erabili gabe",
+            missingAccount: "Ez da kontua aurkitu",
+            noAccount: "Gehitu lehenik kontu bat Ezarpenak > Mezularitza atalean",
+            missing: "Falta da: {{blockers}}",
+            purposeSwitch: "{{channel}}: {{purpose}}",
+            sections: {
+                channels: "Kanalak",
+                templates: "Txantiloi onartuak",
+                posts: "Kanalak Post-eko",
+                postsCount: "Kanalak Post-eko ({{count}} Post)",
+                delivery: "Entregaren egoera",
+            },
+            column: {
+                channel: "Kanala",
+                account: "Nondik bidaltzen du",
+                purpose: "Helburua",
+                language: "Hizkuntza",
+                template: "Hornitzailearen txantiloia",
+                status: "Egoera",
+                post: "Post",
+                key: "Mezu mota edo txantiloia",
+                providerLanguage: "Hornitzailearen hizkuntza",
+                voters: "Erabiltzen duten hautesleak",
+                sent24h: "Bidaliak, azken 24 h",
+                sent24hHelp:
+                    "Azken 24 orduetan azken saiakera izan duen mezu oro, edozein egoeratan, hutsegindakoak barne. Egoera-zutabeek gertaerako mezu guztiak zenbatzen dituzte.",
+            },
+            outOfWindow: {
+                utility:
+                    "24 orduko leihotik kanpo, {{channel}} kanalak Txantiloi onartuak atalean jakinarazpenei lotutako utilitate-txantiloi onartuarekin bidaltzen ditu jakinarazpenak.",
+            },
+            messageTypes: {
+                otp: "Egiaztapen kodea",
+                otl: "Saioa hasteko esteka",
+                enrollmentAccepted: "Izen-ematea onartuta",
+                enrollmentAcceptedKiosk: "Izen-ematea onartuta (kioskoa)",
+                enrollmentPending: "Izen-ematea onarpenaren zain",
+                enrollmentRejected: "Izen-ematea baztertuta",
+                passwordReset: "Pasahitza berrezartzea",
+                temporaryPassword: "Aldi baterako pasahitza",
+                contactChanged: "Harremanetarako metodoa aldatuta",
+            },
+            templates: {
+                empty: "Aukeratu txantiloi onartuak bidaltzen dituen kontu bat, hala nola WhatsApp, Viber edo Messenger, bere txantiloiak hemen lotzeko.",
+                help: "Aukeratu sistemako mezu mota bat edo Txantiloiak ataleko alias bat. Utzi hutsik helburu honetarako onartutako txantiloia lehenespenez erabiltzeko. Hizkuntza hauteslearen hizkuntza da. Hornitzailearen txantiloia txantiloiak hornitzailean duen izena edo IDa da. Hornitzailearen hizkuntza hornitzaileak txantiloi horretarako duen kodea da, hauteslearen hizkuntzatik desberdina denean: WhatsApp-ek txantiloi onartuaren kode zehatza behar du, adibidez en_US.",
+                order: "Mezu bakoitzerako errenkada zehatzenak irabazten du: mezuaren errenkada hauteslearen hizkuntzan, gero mezuaren errenkada edozein hizkuntzatan, gero helbururako lehenetsia hauteslearen hizkuntzan, eta azkenik helbururako edozein lehenetsi.",
+                noneRequired:
+                    "{{channel}} kanalak txantiloi onartuak soilik bidaltzen ditu. Gehitu gutxienez txantiloi lehenetsi bat erabiltzen den helburu bakoitzerako.",
+                noneOptional:
+                    "Ez dago txantiloirik lotuta {{channel}} kanalerako. Elkarrizketa-leihotik kanpo jakinarazpenak bidaltzeko soilik behar dira.",
+                row: "{{channel}} txantiloia, {{position}}.",
+                keyDefault: "Helburu honetarako lehenetsia",
+                add: "Gehitu {{channel}} txantiloia",
+                remove: "Kendu {{channel}} txantiloia, {{position}}.",
+                incomplete:
+                    "Idatzi hizkuntza eta hornitzailearen txantiloia, edo kendu errenkada hau.",
+                approval: {
+                    APPROVED: "Onartua",
+                    NOT_APPROVED: "Onartu gabea",
+                    NOT_CHECKED: "Onarpena egiaztatu gabe",
+                },
+            },
+            posts: {
+                noChannels:
+                    "Aktibatu kanal baten kodeak edo jakinarazpenak Post bakoitzaren kanalak aukeratzeko.",
+                help: "Izen-emateak Post bakoitzeko hautesleei hemen markatutako kanalak erakusten dizkie.",
+                restricted:
+                    "{{count}} Post-ek {{total}} kanalak baino gutxiago eskaintzen dituzte.",
+                allChannels:
+                    "Post guztiek {{total}} kanalak eskaintzen dituzte; desmarkatu kanal bat funtzionatzen ez duen Post-ean.",
+                search: "Bilatu Post-ak",
+                cell: "{{post}}: {{channel}}",
+                showing:
+                    "{{total}} Post-etatik {{shown}} erakusten dira. Bilatu besteak aurkitzeko.",
+            },
+            delivery: {
+                notConfigured: "Gertaera honek ez du eskaintzen",
+                empty: "Ez da kanalik erabiltzen.",
+                help: "Zenbaketak mezuko dira, azken saiakeraren egoeraren arabera. Onartua esan nahi du hornitzaileak mezua onartu duela, ez hautesleak jaso duela. Ezezaguna esan nahi du entrega ez dagoela oraindik berretsita; 24 ordu igarotakoan Ebatzi gabe gisa erakusten da, inoiz ez huts egindako gisa. Entrega-txostenik gabeko kontu batek entrega ez erabilgarri gisa erakusten du.",
+                loadError: "Ezin izan dira mezuen zenbaketak kargatu.",
+                noReceipts:
+                    "Kontu honek ez du entrega-txostenik jasotzen; beraz, ezin da entrega erakutsi.",
+                showFailed:
+                    "Erakutsi {{channel}} kanalean huts egin duten mezuak Egunkariak atalean",
+                noChannelHelp:
+                    "Harremanetarako kanalik erregistratuta ez duten hautesleak. Haien jakinarazpenek huts egiten dute eta ez dira inoiz kanal baten barruan zenbatzen.",
+                showFailedNoChannel:
+                    "Erakutsi harremanetarako kanalik gabeko hautesleen mezu hutsak Egunkariak atalean",
+            },
+            error: {
+                UNSUPPORTED_VERSION:
+                    "Konfigurazio honek {{version}} bertsioa erabiltzen du, eta ez da onartzen.",
+                DUPLICATE_CHANNEL: "{{channel}} behin baino gehiagotan dago konfiguratuta.",
+                UNKNOWN_ACCOUNT: "{{channel}} kontua ez dago jada. Aukeratu beste kontu bat.",
+                ACCOUNT_OF_ANOTHER_TENANT: "Hautatutako kontua beste maizter batena da.",
+                ACCOUNT_CHANNEL_MISMATCH:
+                    "Hautatutako kontuak ez du {{channel}} mezurik bidaltzen.",
+                PURPOSE_NOT_READY:
+                    "{{channel}}-ek ezin ditu oraindik {{purpose}} bidali. Falta da: {{blockers}}.",
+                TEMPLATE_NOT_APPROVED:
+                    "{{channel}} txantiloia ({{purpose}}, {{language}}) ez dago hornitzaileak onartuta.",
+                TEMPLATE_BUTTON_WITHOUT_VALUE:
+                    "{{channel}} txantiloiaren botoi batek ez du baliorik ({{purpose}}, {{language}}).",
+                OUT_OF_WINDOW_NOT_SUPPORTED:
+                    "{{channel}} kanalak ezin du elkarrizketa-leihotik kanpo bidali kontu honekin: ez du elkarrizketa-leihorik, edo bere jakinarazpenek dagoeneko txantiloi bat behar dute.",
+                ELECTION_CHANNEL_NOT_ENABLED:
+                    "{{election}}-ek {{channel}} eskaintzen du, eta gertaera honek ez du erabiltzen.",
+                UNKNOWN_ELECTION: "{{election}} ez da gertaera honetako hauteskunde bat.",
+                UTILITY_TEMPLATE_MISSING:
+                    "{{channel}} kanalaren jakinarazpenek, 24 orduko leihotik kanpo, utilitate-txantiloi onartua behar dute. Lotu jakinarazpenei Txantiloi onartuak atalean.",
+            },
+            noReadPermission: "Ezarpen hauek irakurtzeko messaging-config-read baimena behar da.",
+            chooseAccount: "Aukeratu lehenik kontu bat.",
+            needsSavingAgain: "Konfigurazioa berriro gorde behar da.",
+            needsSavingAgainHelp:
+                "Aurreko biltegitik kopiatu zen, eta ez zituen gainditu gordetzean egiten diren egiaztapenak. Konpondu agertzen diren arazoak, eta gorde berriro.",
+            missingTemplates: {
+                title: "Mezu batzuk ez zaizkie hautesleei iritsiko",
+                channel:
+                    "{{channel}} kanalak txantiloi onartuak soilik bidaltzen ditu, eta ez du bat ere honetarako: {{messages}}. {{channel}} erabiltzen duten hautesleek ez dituzte mezu hauek jasoko.",
+                help: "Gehitu txantiloi bat bakoitzarentzat Txantiloi onartuetan, edo xederako lehenetsi bat. Lehenetsia bere txantiloirik ez duen mezu orotan erabiltzen da; beraz, haren markatzaileek guztietarako balio behar dute.",
+            },
+        },
+        messaging: {
+            providerChoice: {
+                accountsSimulated:
+                    "Tokiko hornitzailea etiketa duten kontuek simulatutako mezuak bidaltzen dituzte.",
+                local: "Tokiko hornitzailea",
+                real: "Benetako hornitzailea",
+                useLocal: "Erabili tokiko hornitzailea",
+                forced: "Hedapen hau mezu guztiak tokiko hornitzailearen bidez bidaltzeko konfiguratuta dago.",
+                forcedChannel:
+                    "Inplementazio honek tokiko hornitzailea erabiltzen du kanal honetarako",
+                accountSelected: "Kontu hau tokiko hornitzailea erabiltzeko konfiguratuta dago.",
+                forcedChannels:
+                    "Hedapen honek tokiko hornitzailea erabiltzen du {{channels}} kanaletan.",
+                statusUnavailable:
+                    "Ezin izan da egiaztatu hedapen honek tokiko hornitzailea behar duen.",
+                switchNeedsCredentials: "Aldaketak kredentzialak behar ditu",
+                keepCurrent: "Mantendu uneko hornitzailea",
+            },
+            channel: {
+                EMAIL: "Posta elektronikoa",
+                SMS: "SMS",
+                WHATSAPP: "WhatsApp",
+                VIBER: "Viber",
+                MESSENGER: "Facebook Messenger",
+            },
+            provider: {
+                AWS_SES: "Amazon SES",
+                SMTP: "SMTP zerbitzaria",
+                AWS_SNS: "Amazon SNS",
+                WHATSAPP_CLOUD_API: "WhatsApp Cloud API (Meta)",
+                MESSENGER_SEND_API: "Messenger Platform (Meta)",
+                VIBER_INFOBIP: "Viber Business Messages (Infobip)",
+                WHATSAPP_INFOBIP: "WhatsApp Business (Infobip)",
+                CONSOLE: "Kontsola (jada ez da onartzen)",
+                HTTP_API: "HTTP API pertsonalizatua (jada ez da onartzen)",
+            },
+            purpose: {
+                OTP: "Kodeak",
+                NOTICE: "Jakinarazpenak",
+            },
+            state: {
+                QUEUED: "Ilaran",
+                ACCEPTED: "Onartua",
+                DELIVERED: "Entregatua",
+                FAILED: "Huts egin du",
+                UNKNOWN: "Ezezaguna",
+                UNRESOLVED: "Ebatzi gabe",
+            },
+            stateHelp: {
+                QUEUED: "Hornitzaileari emateko zain.",
+                ACCEPTED:
+                    "Hornitzaileak mezua onartu du. Horrek ez du esan nahi hautesleak jaso duenik.",
+                DELIVERED: "Hornitzaileak mezua entregatu dela jakinarazi du.",
+                FAILED: "Hornitzaileak berretsi du mezua ez dela entregatu.",
+                UNKNOWN: "Entrega ez dago oraindik berretsita.",
+                UNRESOLVED:
+                    "Ezin izan da entrega 24 orduren barruan berretsi. Horrek ez du esan nahi huts egin duenik.",
+            },
+            blocker: {
+                UNCHECKED: "Egiaztatu gabe uneko zenbakirako, orrirako edo igorlerako",
+                NOT_CONNECTED: "Konektatu gabe",
+                UNSUPPORTED_PURPOSE: "Hornitzaile honek ez du onartzen",
+                NEEDS_PROVIDER_APPROVAL: "Hornitzailearen onarpena behar du",
+                NEEDS_PRODUCTION_ACCESS: "Ekoizpen-sarbidea behar du",
+                NEEDS_APPROVED_TEMPLATE: "Txantiloi onartua behar du",
+                UNSUPPORTED_PROVIDER: "Hornitzaile ez onartua: ordeztu kontu hau",
+                CALLBACK_NOT_CONFIGURED: "Itzulera-helbidea ez dago konfiguratuta",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Inplementazio honek ez du tokiko hornitzailerik",
+                REPORT_CREDENTIALS_MISSING: "Txostenen kredentzialak sortu gabe",
+            },
+            readiness: {
+                connected: "Konektatuta",
+                notConnected: "Konektatu gabe",
+                readyOtp: "Kodeetarako prest",
+                readyNotice: "Jakinarazpenetarako prest",
+                notReady: "Ez dago prest",
+                lastCheck: "Egiaztatua: {{date}}",
+                neverChecked: "Oraindik egiaztatu gabe",
+            },
+            approval: {
+                PENDING: "Hornitzailearen onarpenaren zain",
+                CONFIRMED: "Hornitzailearen onarpena berretsita",
+            },
+            credential: {
+                ACCESS_TOKEN: "Sarbide-tokena",
+                APP_SECRET: "Aplikazioaren sekretua",
+                VERIFY_TOKEN: "Egiaztatze-tokena",
+                API_KEY: "API gakoa",
+                SMTP_PASSWORD: "Pasahitza",
+                AWS_ACCESS_KEY_ID: "AWS sarbide-gakoaren IDa",
+                AWS_SECRET_ACCESS_KEY: "AWS sarbide-gako sekretua",
+                REPORT_USERNAME: "Txostenen erabiltzaile-izena",
+                REPORT_PASSWORD: "Txostenen pasahitza",
+            },
+            deliveryUnavailable: "Entrega ez dago erabilgarri",
+            templateButtons: {
+                title: "Txantiloiaren botoiak",
+                help: "Txantiloiaren botoiak bidaltzeko balioak, txantiloian agertzen diren ordenan. {{code}} bidaltzen den kodearekin ordezten da.",
+                choice: {
+                    DEFAULT: "Helbururako lehenetsiak",
+                    CUSTOM: "Txantiloi honetarako ezarriak",
+                },
+                type: "Botoi mota",
+                parameter: "Balioa",
+                add: "Gehitu botoia",
+                remove: "Kendu botoia",
+                none: "Botoirik ez",
+                required: "Idatzi balio bat",
+                types: {
+                    URL: "URLa (kodea kopiatu edo esteka)",
+                    QUICK_REPLY: "Erantzun azkarra",
+                },
+            },
+            templates: {
+                noMethod: "Aukeratu gutxienez metodo bat txantiloirako.",
+                parameters: "Txantiloiaren parametroak",
+                parametersHelp:
+                    "Txantiloi onartuaren leku-marka bakoitza zerk betetzen duen, ordenan, adibidez user.first_name edo vote_url. Parametro izendunak dituen txantiloi baterako idatzi @izena=balioa, adibidez @first_name=user.first_name; beste edozein sarrera posizionala da.",
+                parameter: "{{position}}. parametroa",
+                removeParameter: "Kendu {{position}}. parametroa",
+                addParameter: "Gehitu parametroa",
+                noAccount:
+                    "Oraindik ez dago {{channel}} konturik. Gehitu bat Ezarpenak > Mezularitza atalean zein hizkuntza dauden onartuta ikusteko.",
+                account: "Kontua",
+                approvalTitle: "Txantiloi onartuak",
+                language: "Hizkuntza",
+                approvalFor: "Onartua honetarako: {{purpose}}",
+                approved: "Onartua",
+                notApproved: "Onartu gabea",
+                approvalHelp:
+                    "Onarpenak hornitzailetik datoz eta kontuaren konexio-egiaztapenak eguneratzen ditu.",
+                messengerIntro:
+                    "Hautesleak azken mezua bidali eta 24 orduko epean, Messenger-ek beheko testua bidaltzen du.",
+                messengerMessage: "24 orduko epeko mezua",
+                messengerWindow:
+                    "Gordetako Messenger hartzaile bat ez da bidaltzeko baimena. 24 orduko leihotik kanpo jakinarazpen hau behean ezarritako edo hauteskunde-gertaeran lotutako utilitate-txantiloi onartuarekin bidaltzen da; halakorik gabe ez da bidaltzen, eta hutsegitea bere arrazoiarekin erakusten da. Utilitate-mezuek page_utility_messaging baimena eta orrian onartutako UTILITY txantiloi bat behar dituzte.",
+                intro: {
+                    WHATSAPP:
+                        "WhatsApp-ek Meta-k WhatsApp Business kontuarentzat onartutako txantiloiak soilik bidaltzen ditu. Mezuak txantiloi onartuarekin bat etorri behar du; aukeratu zerk betetzen dituen parametroak.",
+                    VIBER: "Viber kontu batek Viber bazkideak onartutako txantiloiak edo testu librea bidaltzen ditu. Txantiloi onartuekin, mezuak txantiloiarekin bat etorri behar du; aukeratu zerk betetzen dituen parametroak. Testu librearekin, beheko testua dagoen bezala bidaltzen da.",
+                },
+                approvedWording: "Testu onartua",
+                approvedWordingHelp:
+                    "Txantiloi onartuaren kopia bat, aurrebista gisa erabilia. Hemen aldatzeak ez du aldatzen hornitzaileak bidaltzen duena.",
+                buttonsHelp:
+                    "Infobip bidezko WhatsApp-ek erabiltzen ditu goiko hornitzailearen txantiloiarekin. Hura gabe, gertaeraren txantiloia eta haren botoiak erabiltzen dira.",
+                viberWording: "Testua",
+                viberWordingHelp:
+                    "Testu librea bidaltzen duen kontu batek testu hau dagoen bezala bidaltzen du. Txantiloi onartuekin, txantiloiaren kopia bat da, aurrebista gisa erabilia, eta ez du aldatzen bidaltzen dena.",
+                sendsWrittenText:
+                    "Kontu honek testu librea bidaltzen du: goiko testua dagoen bezala bidaltzen da eta ez du txantiloi onarturik behar.",
+                providerTemplateTitle: "Hornitzailearen txantiloia",
+                providerTemplateHelp:
+                    "Aukerakoa. Txantiloi onartuak hornitzailean duen izena edo IDa. Hutsik badago, txantiloi honen aliasari lotutako hauteskunde-gertaeraren txantiloia erabiltzen da, edo gertaeraren helbururako lehenetsia.",
+                providerTemplate: "Hornitzailearen txantiloiaren izena edo IDa",
+                providerLanguage: "Hornitzailearen hizkuntza-kodea",
+                providerLanguageHelp: {
+                    WHATSAPP:
+                        "Erabili onartutako WhatsApp txantiloiaren hizkuntza-kode zehatza, adibidez en edo en_US. Eskualde-kodea txantiloia kode horrekin onartu bazen soilik behar da.",
+                    VIBER: "Viber hornitzaileak txantiloia ezagutzeko erabiltzen duen hizkuntza-kodea, behar duenean.",
+                    MESSENGER:
+                        "Onartutako utilitate-txantiloiaren hizkuntza-kodea, adibidez en_US.",
+                },
+                noReadPermission: "Kontuak irakurtzeko messaging-config-read baimena behar da.",
+            },
+            send: {
+                eachVoter: "Hautesle bakoitzaren kanala",
+                eachVoterHelp:
+                    "Hautesle bakoitzak mezu bat jasotzen du bere kanalean. Entregak huts egiten badu, kanal berean berriro saiatzen da, eta hutsegitea gertaeraren Mezularitza fitxan erakusten da. Berretsi gabeko entrega Ezezaguna gisa erakusten da.",
+                channelColumn: "Kanala",
+                sendsFrom: "Honetatik bidaltzen da",
+                noAccount: "Konturik ez",
+                missingContent: "Jakinarazpen honek ez du edukirik honetarako: {{channels}}.",
+                approvedTemplateHelp:
+                    "{{channel}} txantiloiak hornitzaileak onartu dituenez, haien testua, hornitzailearen txantiloia eta hizkuntza ezin dira hemen aldatu. Hautatu gordetako beste txantiloi bat onartutako beste eduki bat erabiltzeko.",
+                voters: "Hautesleak",
+                environment: "Instalazioaren igorle lehenetsia",
+                noNoticeChannels:
+                    "Gertaera honen mezularitza-ezarpenek ez dute jakinarazpenik aktibatzen inolako kanaletan, beraz, hautesle batek ere ez luke jakinarazpen hau jasoko. Aktibatu kanal baten jakinarazpenak gertaeraren Mezularitza fitxan.",
+                noReadPermission:
+                    "Hautesle bakoitzaren kanala erakusteko messaging-config-read baimena behar da. Hautesle bakoitzak bere kanalean jasotzen du jakinarazpena hala ere.",
+            },
+            audience: {
+                notOfferedRow:
+                    "Hautesle hauen Post-etako batek ere ez du kanal hau eskaintzen jakinarazpenetarako, beraz haietako inork ez du jasotzen: {{reason}}.",
+                willSend: "Jakinarazpena jasoko dute: {{willSend}}",
+                selectedTimedOut:
+                    "Hautatutako hautesleak zenbatzeak gehiegi iraun du, beraz ez da zenbaketarik erakusten. Hautesle bakoitzak bere kanaletik jasotzen du jakinarazpena hala ere.",
+                notSent: "Ez da bidaltzen",
+                deletedAccount: "Ezabatutako kontua",
+                notOffered: "Haietako {{notOffered}}k ez dute jasotzen: {{reason}}.",
+                noAccountHelp:
+                    "Ez dago kanal honetan bidaltzen duen konturik; beraz, hautesle hauen abisuek huts egiten dute: {{reason}}.",
+                noChannelHelp:
+                    "Hautesle hauek ez dute harremanetarako kanalik erregistratuta. Ez dute ezer jasotzen, eta bakoitza huts egindako gisa agertzen da: {{reason}}.",
+                total: "Audientzia honetako hautesleak: {{total}}",
+                loadError:
+                    "Ezin izan da hautesle kopurua kargatu. Hautesle bakoitzak bere kanalean jasotzen du jakinarazpena hala ere.",
+            },
+            voterCount: {
+                countedAt: "Zenbatua: {{time}}.",
+                never: "Oraindik ez da zenbatu.",
+                pending: "Birzenbaketa bat bidean dago.",
+                timedOut: "Azken birzenbaketak gehiegi iraun du eta gelditu egin da.",
+                failed: "Azken birzenbaketak huts egin du.",
+                previous: "Erakutsitako zenbaketak aurrekoarenak dira.",
+                recount: "Berriro zenbatu",
+                recountAsked:
+                    "Birzenbaketa eskatu da. Zenbaketak amaitzen denean eguneratuko dira.",
+                recountAlreadyAsked: "Birzenbaketa bat bidean dago dagoeneko.",
+                recountError: "Ezin izan da birzenbaketa eskatu.",
+                loadError: "Ezin izan dira hautesleen zenbaketak kargatu.",
+            },
+            volumes: {
+                title: "Hileko bolumenak",
+                intro: "Hilero hornitzaile bati emandako saiakerak kanalaren, bidalketa-kontuaren, helmuga-herrialdearen eta fakturazio-kategoriaren arabera, hornitzaileen fakturak bateratzeko. Saiakera bakoitza egin zen hilabetean zenbatzen da, beraz berriro saiatzeak berriro zenbatzen du. Fakturazio-kategoria bidaltzean espero zena da, edo hornitzaileak jakinarazitakoa; saiakera fakturagarria den hornitzaileak jakinarazitakoa da. Ez da preziorik erakusten.",
+                month: "Hilabetea",
+                monthHelp: "Hilabeteak UTC orduan zenbatzen dira.",
+                loading: "Hileko bolumenak kargatzen",
+                loadError: "Ezin izan dira bolumenak kargatu.",
+                empty: "Ez zaio saiakerarik eman hornitzaileri {{month}} hilabetean.",
+                noPermission:
+                    "Bolumenak ikusteko messaging-account-read edo messaging-config-read baimena behar da.",
+                notReported: "Jakinarazi gabe",
+                deploymentOrDeleted: "Instalazioaren igorlea edo ezabatutako kontu bat",
+                category: {
+                    AUTHENTICATION: "Autentifikazioa",
+                    UTILITY: "Erabilgarritasuna",
+                    SERVICE: "Zerbitzua",
+                    TRANSACTIONAL: "Transakzionala",
+                    EMAIL: "Posta elektronikoa",
+                },
+                billableYes: "Fakturagarria",
+                billableNo: "Ez fakturagarria",
+                total: "Saiakera guztiak",
+                column: {
+                    account: "Nondik bidalia",
+                    country: "Helmuga-herrialdea",
+                    category: "Fakturazio-kategoria",
+                    billable: "Fakturagarria",
+                    messages: "Saiakerak",
+                },
+            },
+            voter: {
+                listChannel: "Mezularitza kanala",
+                title: "Mezularitza",
+                notSet: "Ezarri gabe",
+                channel: "Kanala",
+                destination: "Hona bidaltzen da",
+                messengerPage: "Messenger orria",
+                consent: "Onespena",
+                lastFailure: "Azken hutsegitea",
+                noFailure: "Bat ere ez",
+                failureNeedsPermission: "messaging-config-read baimenarekin erakusten da.",
+                noChannel: "Ez dago kontakturik erregistratuta",
+                notConfirmed: "Entrega berretsi gabe",
+                notConfirmedHelp:
+                    "Entrega oraindik berretsi gabe duen azken mezua. 24 orduren buruan Ebatzi gabe gisa agertzen da, eta horrek ez du esan nahi huts egin duenik.",
+            },
+            logs: {
+                channel: "Kanala",
+                status: "Egoera",
+                statusAsLogged:
+                    "Sarrera idatzi zeneko egoera; uneko egoerak messaging-config-read baimena behar du.",
+            },
+            stats: {
+                sent: {
+                    WHATSAPP: "Bidalitako WhatsApp mezuak",
+                    VIBER: "Bidalitako Viber mezuak",
+                    MESSENGER: "Bidalitako Messenger mezuak",
+                },
+            },
+            reason: {
+                REAL_CREDENTIALS_CHECK:
+                    "Benetako kredentzialak benetako hornitzailearekin soilik egiazta daitezke",
+                CANDIDATE_REFUSED:
+                    "Kredentzial berriek ez dute konektatu: aurrekoak mantentzen dira",
+                ACCOUNT_IN_USE:
+                    "Hauteskunde-gertaera baten mezularitza-ezarpenek erabiltzen dute: kendu hortik lehenik",
+                NUMBER_CHANGED:
+                    "Hautesle batek WhatsApp zenbakia aldatu du: eskatu kontaktua berriro egiaztatzeko",
+                IDENTITY_CHANGED:
+                    "Kontuaren bidaltze-identitatea aldatu da: berriro egiaztatzen da",
+                TEMPLATES_NOT_READ: "Ezin izan dira hornitzailearen txantiloiak irakurri",
+                PARTNER_LOGIN_REFUSED: "Infobip-ek kontuaren API gakoa baztertu du",
+                NO_PAGES_MESSAGING: "Orriaren tokenak ez du pages_messaging baimena",
+                NOT_SUBSCRIBED: "Aplikazioa ez dago orrira harpidetuta",
+                NUMBER_STATUS_NOT_READ: "Ezin izan da zenbakiaren egoera irakurri",
+                CALLBACK_NOT_CONFIGURED: "Itzulera-helbidea ez dago konfiguratuta",
+                FAKE_PROVIDER_NOT_CONFIGURED: "Inplementazio honek ez du tokiko hornitzailerik",
+                UNSUPPORTED_PROVIDER: "Hornitzaile ez onartua: ordeztu kontu hau",
+                CREDENTIALS_FOLLOW_ENDPOINT: "Idatzi berriro kredentzialak helbide berrirako",
+                NO_CONTACT_CHANNEL: "Ez dago harremanetarako kanalik",
+                NOT_RETRYABLE_NO_TEMPLATE: "Ezin da berriro saiatu: ez dago gordetako txantiloirik",
+                CHANNEL_NOT_OFFERED_FOR_NOTICES: "Kanala ez dago jakinarazpenetarako eskainita",
+                CHANNEL_NOT_OFFERED_FOR_CODES: "Kanala ez dago kodeetarako eskainita",
+                NO_CONTENT_FOR_CHANNEL: "Ez dago edukirik kanalerako",
+                NO_ACCOUNT_FOR_CHANNEL: "Ez dago bidalketa-konturik kanalerako",
+                INVALID_DESTINATION: "Helmuga baliogabea kanalerako",
+                NOT_RETRYABLE_PROTECTED_FIELDS: "Ezin da berriro saiatu: eremu babestuak ditu",
+                REPORTED_TOO_LATE: "Beranduegi jakinarazi da berriro saiatzeko",
+                CHANNEL_CHANGED: "Hauteslearen kanala aldatu da: ez da berriro saiatzen",
+                WORKER_STOPPED_BEFORE_SENDING: "Prozesua bidali aurretik gelditu da",
+                WORKER_STOPPED_AFTER_SENDING: "Prozesua emaitza erregistratu aurretik gelditu da",
+                CODE_EXPIRED_BEFORE_SENDING: "Kodea iraungi egin da bidali ahal izan aurretik",
+                CODE_EXPIRED_UNCONFIRMED: "Kodea iraungi egin da entrega berretsi aurretik",
+                CODE_REPLACED_UNCONFIRMED: "Kode berriago bat bidali da hau berretsi aurretik",
+                CAPACITY_BUSY: "Ez da bidali: kontuak denbora luzeegia eman du bidalketa-mugan",
+                PROVIDER_ANSWER_LATE:
+                    "Hornitzaileak ez du garaiz erantzun: baliteke mezua bidali izana",
+                UNRESOLVED: "Ezin izan da entrega berretsi",
+                SELECTED_WITHOUT_VOTERS: "Hautatu hautesle bat gutxienez",
+                WRONG_RECIPIENT_KIND: "Helmuga ez da kanal honek bidaltzen duen motakoa",
+                UNSUPPORTED_PURPOSE: "Hornitzaileak ez du mota honetako mezurik bidaltzen",
+                MISSING_APPROVED_TEMPLATE: "Ez dago mezu honetarako txantiloi onarturik",
+                OUTSIDE_CONVERSATION_WINDOW: "Elkarrizketa-leihotik kanpo",
+                DESTINATION_NOT_ALLOWED: "Kontu honek ez du helmugaren herrialdera bidaltzen",
+                CODE_EXPIRED: "Kodea iraungi egin da",
+                MISSING_CODE: "Ez dago bidaltzeko koderik",
+                ENDPOINT_NOT_HTTPS: "Hornitzailearen helbideak https:// hasiera izan behar du",
+                PROVIDER_CODE: "Hornitzailearen errore-kodea: {{code}}",
+                CHECK_DROPPED:
+                    "Kontua aldatu egin da egiaztatzen ari zen bitartean: egiaztatu berriro",
+                ACCOUNT_NOT_READY: "Ez da bidali: kontua ez dago prest ({{blocker}})",
+                PROVIDER_UNREACHABLE: "Ezin izan da hornitzailearekin konektatu",
+                PROVIDER_STATUS: "Hornitzaileak {{status}} egoerarekin erantzun du",
+                MISSING_CREDENTIAL: "Kredentziala falta da: {{credential}}",
+                PROVIDER_CHECK_FAILED: "Hornitzailearen egiaztapenak huts egin du: {{detail}}",
+                NUMBER_STATUS: "Zenbakiaren egoera {{status}} da",
+                NUMBER_NAME_STATUS: "Zenbakiaren izen ikusgaiaren egoera {{status}} da",
+                NUMBER_IN_SANDBOX: "Zenbakia sandbox moduan dago",
+                NUMBER_NOT_VERIFIED: "Zenbakiaren kodea ez dago egiaztatuta",
+                SMS_SANDBOX: "Kontua SMSen sandboxean dago",
+                SES_SANDBOX: "Kontua SESen sandboxean dago",
+                SES_SENDING_DISABLED: "Bidalketa desgaituta dago kontu honetan",
+                SMTP_REFUSED:
+                    "SMTP zerbitzaria ez dago eskuragarri edo kredentzialak baztertu ditu",
+                TOKEN_INVALID: "Sarbide-tokena ez da baliozkoa edo iraungi egin da",
+                TOKEN_CANNOT_SEND: "Sarbide-tokenak ez du bidaltzeko baimenik",
+                TOKEN_NOT_CHECKED: "Ezin izan da sarbide-tokena egiaztatu",
+                APP_SECRET_REFUSED: "Metak aplikazioaren sekretua baztertu du",
+                APP_SECRET_NOT_CHECKED: "Ezin izan da aplikazioaren sekretua egiaztatu",
+                RETRY_NOT_PREPARED: "Ezin da berriro saiatu: ezin izan da mezua berriro prestatu",
+                NOT_THE_VOTERS_CHANNEL: "Ez da hauteslearen kanala",
+                REPORT_CREDENTIALS_MISSING:
+                    "Sortu txostenen kredentzialak eta sortu Infobip-eko harpidetza",
+                CALLBACK_NOT_HTTPS: "Itzulera-helbideak https izan behar du",
+                UNKNOWN_ACCOUNT:
+                    "Kontu hau jada ez dago: baliteke beste fitxa batean ezabatu izana. Kargatu berriro zerrenda.",
+                INTERNAL_ERROR: "Zerbitzariak ezin izan du eskaera osatu. Saiatu berriro geroago.",
+                VERIFY_TOKEN_GENERATED: "Egiaztatze-tokena sistemak sortzen du; ez da sartzen",
+                CREDENTIAL_GENERATED: "{{credential}}: sistemak sortzen du; ez da sartzen",
+                CREDENTIAL_NOT_USED: "{{provider}} kontuek ez dute {{credential}} erabiltzen",
+                CREDENTIAL_EMPTY: "{{credential}} ezin da hutsik egon",
+                NO_REPORT_CREDENTIALS: "{{provider}} kontuek ez dute txostenen kredentzialik",
+                UNKNOWN_AUDIENCE: "Hartzaile-hautapen ezezaguna",
+                INVALID_MONTH: "Hilabetea UUUU-HH gisa idatzi behar da",
+                INVALID_SUPPORT_REFERENCE: "Ez da laguntza-erreferentzia bat",
+                MESSENGER_PAGE_CHANGED:
+                    "Ez da bidali: hauteslea Messengerreko beste orri batekin dago konektatuta",
+            },
+        },
+        messagingAccounts: {
+            status: {
+                title: "Hornitzailearen egoera",
+                daily: "Kontuak egunean behin egiaztatzen dira, eta konexioa egiaztatzen duzun bakoitzean.",
+                unchecked:
+                    "Zenbakia, orria edo igorlea aldatu da azken egiaztapenetik. Kontua berriro egiaztatu arte, haren bidezko kodeek eta jakinarazpenek huts egiten dute prest ez dagoelako; proba-mezua, ordea, bidaltzen da.",
+                notReported: "Jakinarazi gabe",
+                yes: "Bai",
+                no: "Ez",
+                token: "Sarbide-tokena",
+                tokenExpires: "Baliozkoa · {{date}} iraungiko da",
+                tokenNoExpiry: "Baliozkoa · ez da iraungitzen",
+                tokenInvalid: "Ez da baliozkoa",
+                missingScopes: "Baimenak falta dira: {{scopes}}",
+                numberStatus: "Zenbakiaren egoera",
+                nameStatus: "Bistaratzeko izena: {{status}}",
+                qualityRating: "Kalitate-balorazioa",
+                quality: {
+                    GREEN: "Altua",
+                    YELLOW: "Ertaina",
+                    RED: "Baxua",
+                    UNKNOWN: "Ezezaguna",
+                },
+                messagingLimit: "Mezu-muga",
+                pagesMessaging: "Bidaltzeko baimena (pages_messaging)",
+                subscribed: "Aplikazioa orrira harpidetuta",
+                getStarted: "Hasi botoia",
+                getStartedMissing:
+                    "Botoirik gabe, orriari inoiz idatzi ez dioten hautesleek ezin dute haien kodea dakarren elkarrizketa hasi.",
+                partnerLogin: "Bazkidearen saio-hasiera",
+                appSecret: "Aplikazioaren sekretua",
+                notChecked: "Ezin izan da egiaztatu",
+                numberQualityWarning:
+                    "Metaren kalitate-abisu bat: zenbakiak bidaltzen jarraitzen du, baina kalitate baxuak mezu-muga jaitsi dezake.",
+                accepted: "Onartua",
+                refused: "Baztertua",
+                callback: "Itzulera-helbidea",
+                callbackReady: "Konfiguratuta",
+                approvalFromCheck: "Hornitzailearen egiaztapenak jakinarazia",
+                approvalEntered:
+                    "Administratzaile batek sartua: hornitzailearen egiaztapenak ez du jakinarazi",
+                approvalEnteredHelp:
+                    "Hornitzailearen egiaztapenak onarpena jakinarazi arte bakarrik erabiltzen da.",
+                templates: {
+                    title: "Hornitzailearen txantiloiak",
+                    none: "Txantiloirik ez",
+                    name: "Txantiloia",
+                    language: "Hizkuntza",
+                    category: "Kategoria",
+                    status: "Egoera",
+                    entered:
+                        "Viber txantiloiak administratzaile batek sartzen ditu Txantiloi onartuak atalean: bazkideak ez du txantiloiak onartzeko APIrik.",
+                },
+                templateCategory: {
+                    AUTHENTICATION: "Autentifikazioa",
+                    UTILITY: "Erabilgarritasuna",
+                    MARKETING: "Marketina",
+                },
+                templateStatus: {
+                    APPROVED: "Onartua",
+                    PENDING: "Berrikusten",
+                    REJECTED: "Baztertua",
+                    PAUSED: "Pausatuta",
+                    DISABLED: "Desgaituta",
+                },
+                numberChanges: {
+                    title: "WhatsApp zenbakia aldatu duten hautesleak",
+                    description:
+                        "WhatsApp-ek zenbaki-aldaketa hauek jakinarazi ditu. Eskatu hautesle hauei kontaktua berriro egiaztatzeko; ez da ezer automatikoki aldatu.",
+                    item: "{{old}} zenbakia {{new}} bihurtu zen ({{date}}).",
+                    voters: "Hautesleak: {{voters}}",
+                    noVoters:
+                        "Ez dago kontu honen mezurik aurreko zenbakian jaso duen hautesle bakar bat ere.",
+                },
+            },
+            tab: "MEZULARITZA",
+            description:
+                "Hautesleei beren kodeak eta jakinarazpenak bidaltzen dizkieten kontuak. Hauteskunde-gertaera bakoitzak kanal bakoitzeko kontua aukeratzen du; gertaera berriak kontu lehenetsiarekin hasten dira.",
+            list: {
+                title: "Bidalketa-kontuak",
+                add: "Gehitu kontua",
+                loading: "Kontuak kargatzen",
+                loadError: "Ezin izan dira bidalketa-kontuak kargatu.",
+                empty: "Oraindik ez dago bidalketa-konturik.",
+            },
+            column: {
+                channel: "Kanala",
+                name: "Kontua",
+                sender: "Honela bidaltzen du",
+                provider: "Hornitzailea",
+                default: "Lehenetsia",
+                isDefault: "Kontu lehenetsia",
+                lastCheck: "Azken egiaztapena",
+                actions: "Ekintzak",
+            },
+            action: {
+                edit: "Editatu",
+                editNamed: "Editatu {{name}}",
+                view: "Ikusi",
+                viewNamed: "Ikusi {{name}}",
+                check: "Egiaztatu konexioa",
+                checkNamed: "Egiaztatu {{name}} kontuaren konexioa",
+                test: "Bidali proba-mezua",
+                testNamed: "Bidali proba-mezu bat {{name}} kontutik",
+                delete: "Ezabatu",
+                deleteNamed: "Ezabatu {{name}}",
+            },
+            check: {
+                done: "{{name}} egiaztatu da. Bere egoera eguneratuta dago.",
+                error: "Ezin izan da {{name}} egiaztatu.",
+            },
+            delete: {
+                refused: "Kontua ez da ezabatu: {{reason}}",
+                title: "Ezabatu kontua",
+                body: "{{name}} ezabatu? Erabiltzen duten hauteskunde-gertaerek bere kanaletik bidaltzeari utziko diote.",
+                success: "Kontua ezabatu da",
+                error: "Ezin izan da kontua ezabatu.",
+            },
+            editor: {
+                addTitle: "Gehitu kontua",
+                editTitle: "Editatu {{channel}} kontua",
+                subtitle:
+                    "Hautesleek kontu honen kodeak eta jakinarazpenak jasotzen dituzte hura erabiltzen duten kanaletan.",
+                channel: "Kanala",
+                provider: "Hornitzailea",
+                save: "Gorde",
+                cancel: "Utzi",
+                close: "Itxi",
+                channelHelp: "Ezin da aldatu kontua sortu ondoren.",
+                saveAnyway: "Gorde hala ere",
+                saveAnywayHelp:
+                    "Gorde hala ere aukerak kredentzial berriak gordetzen ditu hornitzailearekin egiaztatu gabe. Kontua dagoen bezala geratzen da berriro egiaztatu arte: egiaztatu hornitzailearekin konektatu ahal denean.",
+            },
+            field: {
+                name: "Kontuaren izena",
+                from_address: "Igorlearen helbidea",
+                from_name: "Igorlearen izena",
+                region: "AWS eskualdea",
+                notification_topic_arn: "Entrega-jakinarazpenen gaia (SNS ARN)",
+                server_url: "Zerbitzaria eta ataka",
+                sender_id: "Igorlearen IDa",
+                origination_number: "Jatorri-zenbakia",
+                business_account_id: "WhatsApp Business kontuaren IDa",
+                phone_number_id: "Telefono-zenbakiaren IDa",
+                display_phone_number: "Zenbakia",
+                display_name: "Bistaratzeko izena",
+                api_version: "Graph API bertsioa",
+                page_id: "Facebook orriaren IDa",
+                page_name: "Orriaren izena",
+                page_username: "Orriaren erabiltzaile-izena",
+                base_url: "APIaren oinarrizko URLa",
+                sender_number: "Igorlearen zenbakia",
+                sender: "Igorlearen izena",
+                provider_approval: "Hornitzailearen onarpena",
+                is_default: "{{channel}} kontu lehenetsia hauteskunde-gertaera berrietarako",
+                api_base_url: "Graph API oinarrizko URLa",
+            },
+            fieldHelp: {
+                from_address:
+                    "Hautesleek ikusten duten helbidea. Bere domeinuak hornitzailearekin egiaztatuta egon behar du.",
+                notification_topic_arn:
+                    "SESek entrega- eta errebote-gertaerak argitaratzen dituen SNS gaia. Beste edozein gairen jakinarazpenak baztertu egiten dira.",
+                sender_id:
+                    "Gehienez 11 letra eta digitu. Herrialde batzuek erregistroa eskatzen dute.",
+                origination_number:
+                    "Igorlearen IDaren ordez erabiltzen da herrialde batek zenbaki bat eskatzen duenean.",
+                phone_number_id: "Mezuak bidaltzen diren zenbakia.",
+                display_name: "Metak zenbakirako onartutako bistaratzeko izena.",
+                page_username:
+                    "Hautesleek beren kodea lortzeko irekitzen duten m.me estekan erabiltzen da.",
+                api_version: "Adibidez, v23.0.",
+                base_url: "Kontuaren Infobip APIaren oinarrizko URLa.",
+                sender_number:
+                    "Infobip-en erregistratutako WhatsApp zenbakia, nazioarteko formatuan, adibidez 447796344125.",
+                sender: "Hautesleek ikusten duten igorle onartua.",
+                provider_approval:
+                    "Meta-k gobernuen WhatsApp mezularitza onartutako akordio baten bidez soilik baimentzen du. Aukeratu Hornitzailearen onarpena berretsita Meta-k kontu honetarako onartu duenean; bitartean, ezin dira kodeak eta jakinarazpenak gaitu kontu honetan.",
+                api_base_url:
+                    "Graph API Meta-rena ez denean soilik, adibidez soluzio-hornitzaile baten amaiera-puntua. Hutsik badago, Meta-rena erabiltzen da.",
+            },
+            error: {
+                REQUIRED: "Derrigorrezkoa",
+                NOT_A_COUNT: "Idatzi zenbaki oso bat",
+                AT_LEAST_ONE: "Sartu 1 edo gehiago",
+                OTP_ABOVE_TOTAL: "Ezin du segundoko mezuen kopurua gainditu",
+                INVALID_CALLING_CODE:
+                    "Idatzi 1etik 3 digitura bitarteko herrialde-aurrezenbakiak, adibidez 63",
+                DUPLICATE_LANGUAGE:
+                    "Hizkuntza honek badu dagoeneko txantiloi bat helburu honetarako",
+                NOT_A_URL: "Idatzi https:// hasten den helbide bat",
+                UNSUPPORTED_PROVIDER: "Hornitzaile ez onartua: ordeztu kontu hau",
+                CREDENTIALS_FOLLOW_ENDPOINT: "Idatzi berriro kredentzialak helbide berrirako",
+            },
+            warning: {
+                pageChangeCount:
+                    "{{page}} orriarekin konektatuta dauden eta berriro konektatu beharko duten hautesleak: {{count}}.",
+                pageChangeCounting: "Orriarekin konektatutako hautesleak zenbatzen…",
+                pageChangeCountError:
+                    "Ezin izan da orriarekin konektatutako hautesleen kopurua irakurri.",
+                recheck:
+                    "Gordetzean, kontua berriro egiaztatzen da atzeko planoan. Egiaztapen horrek ondo amaitu arte, haren bidezko kodeek eta jakinarazpenek huts egiten dute prest ez dagoelako; proba-mezua, ordea, bidaltzen da.",
+                pageChange:
+                    "Messenger elkarrizketak orri batenak dira. Orria aldatu ondoren, ez zaie koderik ez jakinarazpenik bidaltzen {{page}} orriarekin konektatutako hautesleei, berriro konektatu arte. Hautesleak hurrengo saio-hasieran konektatzen du berriro, pasahitza sartu ondoren: saio-hasierak orri berriaren konexio-urratsa erakusten du, hautesleak Hasi sakatzen du Messengerren, eta han jasotzen du kodea. Pasahitzarekin saioa hasi ezin duen hautesleak, adibidez ahaztu duelako, langileek bere kanala aldatzea behar du.",
+                numberChange:
+                    "Mezuak beste zenbaki batetik iritsiko dira. Bere txantiloiek enpresa-kontu horretan onartuta egon behar dute kodeak bidali ahal izateko, eta hautesleek txat berri bat ikusiko dute.",
+            },
+            viber: {
+                title: "Txantiloi onartuak",
+                description:
+                    "Idatzi Viberrek bazkidearen bidez onartutako txantiloiak, helburu eta hizkuntza bakoitzeko. Bazkidearen txantiloien APIa ez dago erabilgarri; beraz, zerrenda hau eskuz mantentzen da eta konexio-egiaztapenak irakurtzen du.",
+                purpose: "Helburua",
+                language: "Hizkuntza",
+                templateId: "Bazkidearen txantiloi-IDa",
+                add: "Gehitu txantiloia",
+                remove: "Kendu txantiloia",
+                contentMode: {
+                    title: "Mezuen edukia",
+                    APPROVED_TEMPLATES: "Txantiloi onartuak",
+                    FREE_TEXT: "Testu librea",
+                },
+                contentModeHelp: {
+                    APPROVED_TEMPLATES:
+                        "Kodeak eta mezuak Viber bazkideak onartutako txantiloiekin bidaltzen dira, behean adierazitakoekin.",
+                    FREE_TEXT:
+                        "Kodeak eta mezuak beren testuarekin bidaltzen dira, SMSak bezala. Ez da txantiloi onarturik behar.",
+                },
+                freeTextWarning:
+                    "Viber-ek txantiloi onarturik gabe bidalitako transakzio-mezuak sustapen-tarifan kobratzen ditu, eta hautesle bati bidalitako lehen mezu gisa sustapen-edukia uka dezake. Berretsi bazkidearekin kontu honek kodeak testu libre gisa bidal ditzakeela.",
+            },
+            limits: {
+                title: "Bidalketa-mugak",
+                messagesPerSecond: "Mezuak segundoko",
+                messagesPerSecondHelp: "Hutsik: mezuak ez dira mugatzen.",
+                otpReservedPerSecond: "Kodeetarako gordeak segundoko",
+                otpReservedHelp:
+                    "Kontuaren bidalketa-aurrekontu partekatu bakarraren barruko gutxienekoa: abisuak hor gelditzen dira eta kodeak lehenik doaz. Koderik bidaltzen ez bada, bidalketa masibo batek erritmo osoa erabil dezake.",
+                otpConcurrency: "Aldi berean bidalitako kodeak",
+                otpConcurrencyHelp:
+                    "Hutsik: 8. Kodeek eta Keycloak-en jakinarazpenek (berrezartze-estekak, aldi baterako pasahitzak) toki bana hartzen dute bidaltzen diren bitartean. Zerbitzari-prozesu bakoitzeko zenbatzen da; gainerako bidalketek beren txanda itxaroten dute.",
+                allowedCallingCodes: "Baimendutako helmugak (herrialde-aurrezenbakiak)",
+                allowedCallingCodesHelp:
+                    "Komaz bereizita, adibidez 63, 971. Hutsik badago, edozein helmuga baimentzen da.",
+            },
+            credentials: {
+                title: "Kredentzialak",
+                description:
+                    "Kredentzialak idazteko soilik dira: gorde ondoren, bakoitza azkenekoz noiz ordeztu zen soilik erakusten da.",
+                set: "Ezarrita · ordeztua {{date}}. Zifratuta gordetzen da eta ez da inoiz erakusten.",
+                replace: "Ordeztu",
+                replaceNamed: "Ordeztu {{name}}",
+                reenter: "Helbidea aldatu da: idatzi berriro kredentzial hau.",
+            },
+            credentialHelp: {
+                AWS_SES: {
+                    AWS_ACCESS_KEY_ID:
+                        "Aukerakoa. Gakorik gabe, zerbitzuaren rol propioa erabiltzen da.",
+                    AWS_SECRET_ACCESS_KEY: "Aukerakoa. Ezarri sarbide-gakoaren IDarekin batera.",
+                },
+                AWS_SNS: {
+                    AWS_ACCESS_KEY_ID:
+                        "Aukerakoa. Gakorik gabe, zerbitzuaren rol propioa erabiltzen da.",
+                    AWS_SECRET_ACCESS_KEY: "Aukerakoa. Ezarri sarbide-gakoaren IDarekin batera.",
+                },
+                SMTP: {
+                    SMTP_PASSWORD: "SMTP zerbitzariaren pasahitza.",
+                },
+                WHATSAPP_CLOUD_API: {
+                    ACCESS_TOKEN:
+                        "Jabearen enpresa-zorroko sistema-erabiltzaile baten tokena, whatsapp_business_messaging baimenarekin.",
+                    APP_SECRET: "Webhook deiak Metatik datozela egiaztatzen du.",
+                },
+                MESSENGER_SEND_API: {
+                    ACCESS_TOKEN: "Orri-sarbiderako token bat, pages_messaging baimenarekin.",
+                    APP_SECRET: "Webhook deiak Metatik datozela egiaztatzen du.",
+                },
+                VIBER_INFOBIP: {
+                    API_KEY: "Infobip API gakoa.",
+                },
+                WHATSAPP_INFOBIP: {
+                    API_KEY:
+                        "Infobip-en API gakoa, whatsapp:manage eta whatsapp:message:send esparruekin.",
+                },
+            },
+            webhook: {
+                title: "Entrega-txostenak",
+                description: {
+                    WHATSAPP_CLOUD_API:
+                        "Idatzi itzulera-URL hau Metaren webhook ezarpenetan. Entrega-txostenak hona iristen dira eta aplikazioaren sekretuarekin egiaztatzen dira.",
+                    MESSENGER_SEND_API:
+                        "Idatzi itzulera-URL hau Metaren webhook ezarpenetan. Entrega-txostenak eta hautesleak Hasi botoian egindako sakatzea hona iristen dira eta aplikazioaren sekretuarekin egiaztatzen dira.",
+                    VIBER_INFOBIP:
+                        "Infobip-ek Viber-en entrega-txostenak itzulera-URL honetara bidaltzen ditu, Basic autentifikazioa duen harpidetza baten bidez.",
+                    WHATSAPP_INFOBIP:
+                        "Infobip-ek WhatsApp-en entrega-txostenak itzulera-URL honetara bidaltzen ditu, Basic autentifikazioa duen harpidetza baten bidez.",
+                    AWS_SES:
+                        "Harpidetu itzulera-URL hau (HTTPS) entrega-jakinarazpenen gaiari. Entrega- eta errebote-gertaerak hona iristen dira eta Amazonen sinadurarekin egiaztatzen dira.",
+                },
+                afterSaving: "Gorde ondoren erakusten da",
+                tokenSet: "Ezarrita · ordeztua {{date}}",
+                tokenMissing: "Oraindik sortu gabe",
+                tokenAfterSaving: "Gorde ondoren sortzen da",
+                generate: "Sortu egiaztatze-tokena",
+                tokenTitle: "Egiaztatze-tokena",
+                tokenOnce:
+                    "Idatzi orain token hau Metaren webhook ezarpenetan. Behin bakarrik erakusten da.",
+                copyToken: "Kopiatu egiaztatze-tokena",
+                tokenDone: "Eginda",
+                tokenError: "Ezin izan da egiaztatze-tokena sortu.",
+                url: "Itzulera-URLa",
+                copyUrl: "Kopiatu itzulera-URLa",
+                needsWrite:
+                    "Mezularitza-kontuak kudea ditzaketen administratzaileei erakusten zaie.",
+                loading: "Kargatzen…",
+                unavailable: "Ez dago erabilgarri",
+                loadError: "Ezin izan da itzulera-URLa kargatu.",
+            },
+            copy: {
+                success: "Kopiatuta",
+                error: "Ezin izan da kopiatu",
+            },
+            save: {
+                success: "Kontua gorde da",
+                error: "Ezin izan da kontua gorde.",
+                refused: "Ez da kontua gorde: {{reason}}",
+            },
+            test: {
+                title: "Bidali proba-mezu bat {{name}} kontutik",
+                description:
+                    "Aukeratutako helbururako benetako mezu bat bidaltzen du helmuga honetara. Emaitzak hornitzaileak jakinarazitakoa erakusten du.",
+                purpose: "Helburua",
+                destination: {
+                    EMAIL_ADDRESS: "Helbide elektronikoa",
+                    PHONE_NUMBER: "Telefono-zenbakia (E.164)",
+                    PAGE_SCOPED_ID: "Orriaren esparruko IDa",
+                },
+                language: "Hizkuntza",
+                send: "Bidali proba-mezua",
+                reason: "Arrazoia: {{reason}}",
+                error: "Ezin izan da proba-mezua bidali.",
+                template: "Txantiloi onartua",
+                templateHelp:
+                    "Hornitzaileak helburu eta hizkuntza honetarako onartu duen txantiloiaren izena edo IDa.",
+                viberTemplate:
+                    "Viber-ek kontu honek aukeratutako helburu eta hizkuntzarako onartutzat duen txantiloia erabiltzen du.",
+                languageHelp:
+                    "Txantiloi onartuak bidaltzen dituen hornitzaile baterako, idatzi hornitzaileak txantiloirako duen hizkuntza-kodea, adibidez en_US.",
+            },
+            unsupported:
+                "Hornitzaile ez onartua: ordeztu kontu hau. Bere hornitzailea jada ez da onartzen; beraz, ezin du bidali. Gehitu kanal honetarako kontu bat hornitzaile onartu batekin, aukeratu hau erabiltzen duten hauteskunde-gertaeretan, eta ondoren ezabatu kontu hau.",
+            reports: {
+                label: "Txostenen kredentzialak",
+                missing: "Oraindik sortu gabe",
+                generate: "Sortu txostenen kredentzialak",
+                title: "Txostenen kredentzialak",
+                once: "Idatzi orain Infobip-eko harpidetzan. Behin bakarrik erakusten dira; berriak sortzeak ordeztu egiten ditu.",
+                copyUsername: "Kopiatu txostenen erabiltzaile-izena",
+                copyPassword: "Kopiatu txostenen pasahitza",
+                error: "Ezin izan dira txostenen kredentzialak sortu.",
+                step: {
+                    subscription:
+                        "Infobip-en, sortu harpidetza bat {{channel}}-en entrega-txostenetarako.",
+                    url: "Ezarri haren URLa kontu honen itzulera-URLa gisa.",
+                    auth: "Aukeratu Basic autentifikazioa eta idatzi txostenen erabiltzaile-izena eta pasahitza.",
+                },
+                confirmTitle: "Txostenen kredentzialak ordeztu?",
+                confirmBody:
+                    "Txostenen egungo erabiltzaile-izenak eta pasahitzak berehala uzten diote funtzionatzeari. Infobip-eko harpidetzak berriak izan arte, {{channel}}-en entrega-txostenak baztertu egiten dira eta mezuak Onartua egoeran geratzen dira.",
+                confirm: "Ordeztu",
+            },
+        },
+        sentMessages: {
+            showMore: "Erakutsi gehiago",
+            showLess: "Erakutsi gutxiago",
+            tab: "Bidalitako mezuak",
+            accountsTab: "Kontuak",
+            tabsLabel: "Mezularitzaren atalak",
+            description:
+                "Ikusi tokiko hornitzaileak jasotako mezuen aurrebista, hautesleek ikusiko luketen bezala. Bidalketa simulatua da.",
+            modeLabel: "Erakutsi mezu hauek",
+            all: "Guztiak",
+            refresh: "Freskatu",
+            refreshing: "Freskatzen…",
+            refreshError:
+                "Ezin izan dira mezuak freskatu. Erakusten den zerrenda irakurritako azkena da.",
+            empty: "Oraindik ez dago mezurik.",
+            emptyChannel: "Oraindik ez dago {{channel}} mezurik.",
+            column: {
+                time: "Ordua",
+                channel: "Kanala",
+                from: "Nork",
+                to: "Nori",
+                message: "Mezua",
+                report: "Entrega-txostena",
+            },
+            report: {
+                accepted: "Webhook osagaiak txostena onartu du (HTTP 200)",
+                refused: "Txostena baztertuta: HTTP {{status}}",
+                pending: "Txostena oraindik bidali gabe",
+                notSent: "Txostena ez da bidali: {{reason}}",
+                noAnswer: "Txostenak ez du erantzunik jaso: {{reason}}",
+                noReason: "arrazoirik eman gabe",
+                unavailable: "Kanal honek ez du entrega-txostenik",
+            },
+            content: {
+                demoCode:
+                    "{{code}} zure egiaztapen kodea da. Zure segurtasunerako, ez partekatu kode hau inorekin.",
+                demoNotice:
+                    "Bozkatzeko oroigarria\n\nKaixo {{name}}, {{event}} ekitaldirako bozketa irekita dago.\n\nHasi saioa bozketa atarian zure boto-papera berrikusi eta botoa emateko:\n{{url}}\n\nEz partekatu saioa hasteko kodea inorekin. Botoa eman baduzu, ez duzu beste ezer egin behar.",
+                demoLegacyNotice:
+                    "Bozkatzeko oroigarria\n\nKaixo {{name}}, bozketa irekita dago. Hasi saioa bozketa atarian botoa emateko:\n{{url}}\n\nEz partekatu saioa hasteko kodea inorekin.",
+
+                template: "{{name}} txantiloia ({{language}})",
+                noText: "(testurik gabe)",
+                code: "Kodea",
+                copyCode: "Kopiatu kodea",
+                copied: "Kodea kopiatuta",
+                copyFailed: "Ezin izan da kodea kopiatu",
+                truncated:
+                    "Moztuta: tokiko hornitzaileak eremu bakoitzaren lehen 64 KiB-ak bakarrik gordetzen ditu.",
+            },
+            chat: {
+                phone: "{{channel}} telefono batean",
+                chats: "{{channel}} txatak",
+                open: "Ireki {{sender}} igorlearen txata: {{recipient}}",
+                back: "Itzuli txatetara",
+                from: "Nork: {{sender}}",
+                messages: "{{recipient}} hartzaileari bidalitako mezuak",
+            },
+            getStarted: {
+                title: "Hasi",
+                help: "Itsatsi izen-emate orriak erakusten duen Messenger esteka eta sakatu Hasi, hautesleak Messengerren egingo lukeen bezala. Ondoren, kodea txatera iristen da.",
+                link: "Messenger esteka",
+                submit: "Hasi",
+                accepted: "Webhook osagaiak 200 erantzun du. Kodea txatera iristen da.",
+                answered: "Webhook osagaiak {{status}} erantzun du.",
+                failed: "Ezin izan da hasi: {{reason}}",
+            },
+            email: {
+                inbox: "Sarrera-ontzia",
+                reading: "Hautatutako mezu elektronikoa",
+                noSubject: "(gairik gabe)",
+                from: "Nork",
+                to: "Nori",
+                view: "Erakutsi mezua honela",
+                html: "HTML",
+                text: "Testu laua",
+                htmlFrame: "Mezu elektronikoaren edukia",
+                noContent: "Mezu elektroniko honek ez du edukirik.",
+                loading: "Mezu elektronikoa kargatzen…",
+                loadError:
+                    "Ezin izan da mezuaren HTMLa irakurri: baliteke tokiko hornitzaileak jada ez gordetzea.",
+            },
+            reason: {
+                SEVERAL_ACCOUNTS: "Hainbat kontuk erabiltzen dute igorle hau",
+                ACCOUNTS_UNREADABLE: "Ezin izan dira kontuak irakurri",
+                UNREACHABLE: "Webhook osagaiak ez du erantzun",
+                LINK_UNREADABLE: "Itsatsi izen-emate orriko m.me esteka",
+                LINK_WITHOUT_REF: "Estekak ez du ref-ik: kopiatu esteka osoa",
+                NO_PAGE_ACCOUNT:
+                    "Erakunde honen Messenger kontu batek ere ez du orri hau erabiltzen",
+                SEVERAL_PAGE_ACCOUNTS:
+                    "Erakunde honen hainbat Messenger kontuk erabiltzen dute orri hau",
+            },
+        },
+        electoralLogConsole: {
+            title: "Hauteskunde Erregistroa",
+            subtitle:
+                "Arakatu hauteskunde-gertaera baten hauteskunde-erregistroa eta hautetontzia, edo kontsultatu haren hauteskunde-erregistroaren datu-basea. Orri honetan ez da daturik aldatzen.",
+            notAllowed:
+                "electoral-log-console-read baimena behar duzu hauteskunde-erregistroa irekitzeko.",
+            tabs: {
+                tables: "Taulak",
+                query: "Kontsulta",
+            },
+            electionEvent: "Hauteskunde Gertaera",
+            tenant: "Maizterra",
+            table: "Taula",
+            tables: {
+                records: "Sarrerak",
+                ballots: "Botoak",
+                voters: "Hautesleak",
+                queue: "Sekuentziadorearen Ilara",
+            },
+            order: {
+                "label": "Ordena",
+                "newest-first": "Berrienak lehenik",
+                "oldest-first": "Zaharrenak lehenik",
+            },
+            filters: {
+                statement_kind: "Mota",
+                election_id: "Hauteskundea",
+                area_id: "Eremuaren IDa",
+                user_id: "Erabiltzaile edo Hautesle IDa",
+                ballot_id: "Botoaren IDa",
+                status: "Egoera",
+                created_after: "Noiztik",
+                created_before: "Noiz arte",
+                any: "Edozein",
+                apply: "Aplikatu Iragazkiak",
+                clear: "Garbitu",
+                invalid:
+                    "Berrikusi markatutako iragazkiak: datek baliozkoak izan behar dute eta hautetontziaren eremu IDek UUIDak izan behar dute.",
+            },
+            statuses: {
+                valid: "Baliozkoa",
+                pending: "Zain",
+                rejected: "Baztertua",
+            },
+            estimatedRows: "{{rows}} errenkada inguru taula honetan iragazi aurretik.",
+            personalDataHidden:
+                "Erabiltzaile-izenak, IP helbideak eta herrialdeak ezkutatuta daude: ikusteko electoral-log-personal-data-read baimena behar da.",
+            loadError: "Ezin izan da hauteskunde-erregistroa irakurri.",
+            record: {
+                title: "{{position}}. sarrera",
+                view: "Ikusi sarrera",
+                message: "Mezua (deskodetua)",
+                copy: "Kopiatu JSONa",
+                close: "Itxi",
+                loadError: "Ezin izan da sarrera irakurri.",
+            },
+            query: {
+                help: "Kontsultak hauteskunde-gertaeraren hauteskunde-erregistroaren datu-basean exekutatzen dira, irakurtzeko soilik den transakzio batean. Bere taulak hauek dira: electoral_log_messages, ballot_box_ballot, ballot_box_voter, ballot_box_pending eta ballot_box_sequencer; trellis_logs taulak bere Merkle erregistroak deskribatzen ditu.",
+                scope: "Hauteskunde-gertaera bakoitzak bere datu-basea du, beraz kontsulta batek gertaera bakarra irakurtzen du.",
+                chooseEvent: "Aukeratu kontsultatu nahi duzun hauteskunde-gertaera.",
+                placeholder: "SELECT …",
+                limits: "Irakurtzeko soilik · gehienez 1.000 errenkada · 30 s-ko muga · kontsulta bakoitza zerbitzariaren erregistroetan gordetzen da zure erabiltzailearekin",
+                run: "Exekutatu Kontsulta",
+                summary: "Errenkadak: {{rows}} · {{ms}} ms",
+                truncated: "Lehen {{rows}} errenkadak bakarrik erakusten dira.",
+                error: "Ezin izan da kontsulta exekutatu.",
+            },
+        },
+        taskQueues: {
+            title: "Ataza-ilarak",
+            subtitle:
+                "Ingurunearen ataza-ilarak: zer dagoen zain, zer prozesatu den eta zenbat denbora behar izan duen. Ilaren zerrendek ez dituzte inoiz atazen argumentuak erakusten.",
+            notAllowed:
+                "Super-administrazio tenantaren task-queues-read baimena behar duzu ataza-ilarak irekitzeko.",
+            live: "Zuzenean",
+            updated: "Eguneratuta: {{time}}",
+            error: "Ezin izan dira ataza-ilarak kargatu.",
+            columns: {
+                queue: "Ilara",
+                ready: "Prest",
+                runningOrScheduled: "Exekutatzen edo programatuta",
+                oldest: "Zaharrena",
+                processed: "Prozesatuak (azken ordua)",
+                lastHour: "Emaitzak (azken ordua)",
+                sent: "Bidaliak (guztira)",
+            },
+            outcomes: {
+                succeeded: "Ondo",
+                failed: "Huts eginda",
+                expired: "Iraungita",
+                rejected: "Baztertuta",
+                discarded: "Alde batera utzita",
+                unknown: "Ezezaguna",
+            },
+            graphs: {
+                title: "Errendimendua",
+                period: "Epea",
+                periods: {
+                    hour: "Azken ordua",
+                    sixHours: "Azken 6 orduak",
+                    day: "Azken 24 orduak",
+                    week: "Azken 7 egunak",
+                },
+                outcomes: "Prozesatutako mezuak emaitzaren arabera",
+                durations: "Batez besteko itxaron- eta prozesatze-denbora",
+                wait: "Itxaronaldia",
+                processing: "Prozesatzea",
+                seconds: "Segundoak",
+                empty: "Epe honetan ez da ilara honetako mezurik prozesatu.",
+            },
+            messages: {
+                title: "Mezuak",
+                states: {
+                    queued: "Ilaran",
+                    archived: "Artxibatuak",
+                },
+                argumentsHidden:
+                    "Atazen argumentuak ez dira inoiz erakusten, hautesleen datuak izan ditzaketelako.",
+                refresh: "Freskatu",
+                newest: "Berrienak",
+                newer: "Berriagoak",
+                older: "Zaharragoak",
+                empty: "Ez dago mezurik",
+                unreadable: "Mezu irakurtezina",
+                columns: {
+                    id: "IDa",
+                    task: "Ataza",
+                    outcome: "Emaitza",
+                    event: "Gertaera",
+                    error: "Errorea",
+                    enqueued: "Ilaratuta",
+                    reads: "Irakurketak",
+                    retries: "Berriro saiakerak",
+                    archived: "Artxibatuta",
+                    visible: "Ikusgai noiztik",
+                    size: "Tamaina",
+                    taskId: "Atazaren IDa",
+                },
+            },
+            deadLetters: {
+                help: "Hauteskunde-erregistroko gertaera hauek ezin izan dira prozesatu. Hautatu gertaerak gertaera-ilarara berriro bidaltzeko edo alde batera uzteko; alde batera utzitako gertaerak artxiboan geratzen dira.",
+                noWrite:
+                    "task-queues-write baimena behar duzu gertaera hauek berriro bidaltzeko edo alde batera uzteko.",
+                replay: "Berriro bidali",
+                discard: "Alde batera utzi",
+                cancel: "Utzi",
+                confirmTitle: {
+                    replay: "Gertaerak berriro bidali?",
+                    discard: "Gertaerak alde batera utzi?",
+                },
+                confirmBody: {
+                    replay_one:
+                        "{{count}} gertaera hauteskunde-erregistroko gertaera-ilarara bidaliko da berriro. Berriro huts egiten badu, hona itzuliko da.",
+                    replay_many:
+                        "{{count}} gertaera hauteskunde-erregistroko gertaera-ilarara bidaliko dira berriro. Berriro huts egiten duten gertaerak hona itzuliko dira.",
+                    replay_other:
+                        "{{count}} gertaera hauteskunde-erregistroko gertaera-ilarara bidaliko dira berriro. Berriro huts egiten duten gertaerak hona itzuliko dira.",
+                    discard_one:
+                        "{{count}} gertaera artxibora eramango da eta ez da hauteskunde-erregistroan gehituko.",
+                    discard_many:
+                        "{{count}} gertaera artxibora eramango dira eta ez dira hauteskunde-erregistroan gehituko.",
+                    discard_other:
+                        "{{count}} gertaera artxibora eramango dira eta ez dira hauteskunde-erregistroan gehituko.",
+                },
+                queued: {
+                    replay_one:
+                        "{{count}} gertaeraren birbidalketa {{taskId}} ataza gisa ilaratu da.",
+                    replay_many:
+                        "{{count}} gertaeraren birbidalketa {{taskId}} ataza gisa ilaratu da.",
+                    replay_other:
+                        "{{count}} gertaeraren birbidalketa {{taskId}} ataza gisa ilaratu da.",
+                    discard_one:
+                        "{{count}} gertaera alde batera uztea {{taskId}} ataza gisa ilaratu da.",
+                    discard_many:
+                        "{{count}} gertaera alde batera uztea {{taskId}} ataza gisa ilaratu da.",
+                    discard_other:
+                        "{{count}} gertaera alde batera uztea {{taskId}} ataza gisa ilaratu da.",
+                },
+                failed: "Ezin izan da eragiketa ilaratu.",
+            },
+            tabs: {
+                queues: "Ilarak",
+                query: "Kontsulta",
+            },
+            query: {
+                help: "Kontsultak ingurunearen ataza-ilaren datu-basean exekutatzen dira, irakurtzeko soilik den transakzio batean, bere irakurketa-rolarekin. Ilara bakoitzak zain dauden mezuen taula bat du, pgmq.q_<ilara>, eta prozesatutako mezuena beste bat, pgmq.a_<ilara>.",
+                arguments:
+                    "Kontsultek mezuak gordeta dauden bezala irakurtzen dituzte, atazen argumentuekin, eta horiek hautesleen datuak izan ditzakete.",
+                placeholder: "SELECT …",
+                limits: "Irakurtzeko soilik · gehienez 1.000 errenkada · 30 s-ko muga · kontsulta bakoitza zerbitzariaren erregistroetan gordetzen da zure erabiltzailearekin",
+                run: "Exekutatu Kontsulta",
+                summary: "Errenkadak: {{rows}} · {{ms}} ms",
+                truncated: "Lehen {{rows}} errenkadak bakarrik erakusten dira.",
+                error: "Ezin izan da kontsulta exekutatu.",
             },
         },
     },

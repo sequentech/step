@@ -45,6 +45,18 @@ import {
     check_voting_error_dialog,
     verify_ballot_signature_js,
     verify_multi_ballot_signature_js,
+    verify_auditable_ballot_ciphertext_js,
+    verify_auditable_multi_ballot_ciphertext_js,
+    verify_received_ballot_js,
+    verify_ballot_log_proof_js,
+    sign_ballot_cast_js,
+    forget_voter_signing_key_js,
+    verify_cast_receipt_js,
+    ballot_voter_signing_bytes_js,
+    multi_ballot_voter_signing_bytes_js,
+    cast_statement_bytes_js,
+    verify_voter_credential_js,
+    normalize_ballot_id_js,
     get_default_duplicated_rank_policy_js,
     get_default_preference_gaps_policy_js,
 } from "sequent-core"
@@ -54,12 +66,15 @@ import {
     ElectionsOrder,
     IAuditableSingleBallot,
     IAuditableMultiBallot,
+    IBallotBoxKey,
     IBallotStyle,
     ICandidate,
+    ICastReceipt,
     IContest,
     IElection,
     IHashableSingleBallot,
     IHashableMultiBallot,
+    IReceivedBallot,
     ISignedContent,
     ICountingAlgorithm,
     EDuplicatedRankPolicy,
@@ -72,6 +87,8 @@ import {
     ISlateCoverage,
     ISlate,
     ISlateChoices,
+    IVoterCredential,
+    IVoterCredentialIssuer,
 } from ".."
 import {SLATES_ANNOTATION} from "../types/Slates"
 
@@ -375,6 +392,30 @@ export const verifyBallotSignature = (
     }
 }
 
+export const verifyAuditableBallotCiphertext = (
+    auditableBallot: IAuditableSingleBallot
+): boolean => {
+    try {
+        let isConsistent: boolean = verify_auditable_ballot_ciphertext_js(auditableBallot)
+        return isConsistent
+    } catch (error) {
+        console.log(error)
+        throw error
+    }
+}
+
+export const verifyAuditableMultiBallotCiphertext = (
+    auditableBallot: IAuditableMultiBallot
+): boolean => {
+    try {
+        let isConsistent: boolean = verify_auditable_multi_ballot_ciphertext_js(auditableBallot)
+        return isConsistent
+    } catch (error) {
+        console.log(error)
+        throw error
+    }
+}
+
 export const verifyMultiBallotSignature = (
     ballot_id: string,
     election_id: string,
@@ -386,6 +427,127 @@ export const verifyMultiBallotSignature = (
     } catch (error) {
         console.log(error)
         throw error
+    }
+}
+
+// Returns the Ballot ID when the published ballot box key signed the receipt;
+// throws otherwise.
+export const verifyReceivedBallot = (
+    ballotBoxKey: IBallotBoxKey,
+    receivedBallot: IReceivedBallot
+): string => {
+    try {
+        return verify_received_ballot_js(ballotBoxKey, receivedBallot)
+    } catch (error) {
+        console.log(error)
+        throw error
+    }
+}
+
+// Signs "cast this Ballot ID" with the key that signed the election's ballot
+// at review. Throws when that key is no longer in memory, as after a reload.
+export const signBallotCast = (
+    electionId: string,
+    voterSigningPk: string,
+    ballotId: string
+): string => {
+    try {
+        return sign_ballot_cast_js(electionId, voterSigningPk, ballotId)
+    } catch (error) {
+        console.log(error)
+        throw error
+    }
+}
+
+export const forgetVoterSigningKey = (electionId: string): void => {
+    try {
+        forget_voter_signing_key_js(electionId)
+    } catch (error) {
+        console.log(error)
+    }
+}
+
+// What a key the browser keeps signs for a ballot, in base64.
+export const ballotVoterSigningBytes = (
+    ballotId: string,
+    electionId: string,
+    auditableBallot: IAuditableSingleBallot
+): string => {
+    try {
+        return ballot_voter_signing_bytes_js(ballotId, electionId, auditableBallot)
+    } catch (error) {
+        console.log(error)
+        throw error
+    }
+}
+
+export const multiBallotVoterSigningBytes = (
+    ballotId: string,
+    electionId: string,
+    auditableBallot: IAuditableMultiBallot
+): string => {
+    try {
+        return multi_ballot_voter_signing_bytes_js(ballotId, electionId, auditableBallot)
+    } catch (error) {
+        console.log(error)
+        throw error
+    }
+}
+
+// What a key the browser keeps signs to cast a received ballot, in base64.
+export const castStatementBytes = (electionId: string, ballotId: string): string => {
+    try {
+        return cast_statement_bytes_js(electionId, ballotId)
+    } catch (error) {
+        console.log(error)
+        throw error
+    }
+}
+
+// Throws unless the published issuer signed the credential for the event and
+// the key.
+export const verifyVoterCredential = (
+    credential: IVoterCredential,
+    issuer: IVoterCredentialIssuer,
+    tenantId: string,
+    electionEventId: string,
+    voterSigningPk: string
+): boolean => {
+    try {
+        return verify_voter_credential_js(
+            credential,
+            issuer,
+            tenantId,
+            electionEventId,
+            voterSigningPk
+        )
+    } catch (error) {
+        console.log(error)
+        throw error
+    }
+}
+
+// Throws unless the published ballot box key signed the cast receipt.
+export const verifyCastReceipt = (
+    ballotBoxKey: IBallotBoxKey,
+    castReceipt: ICastReceipt
+): boolean => {
+    try {
+        return verify_cast_receipt_js(ballotBoxKey, castReceipt)
+    } catch (error) {
+        console.log(error)
+        throw error
+    }
+}
+
+// Reads a typed Ballot ID the way the ballot box writes it; null when the text
+// cannot be one.
+export const normalizeBallotId = (typed: string): string | null => {
+    try {
+        return normalize_ballot_id_js(typed) ?? null
+    } catch (error) {
+        console.log(error)
+        return null
     }
 }
 
@@ -579,3 +741,47 @@ export const getVotingScreenBackPolicyValues = (): IVotingScreenBackPolicy[] => 
         throw error
     }
 }
+
+export enum ECastVoteSealPolicy {
+    NOT_SEALED = "NOT_SEALED",
+    SEALED = "SEALED",
+}
+
+/** Whether the event seals its cast votes; `key_entry` is its signed key pin entry, checked by the verifier. */
+export type CastVoteSealTrust =
+    | {policy: ECastVoteSealPolicy.NOT_SEALED}
+    | {policy: ECastVoteSealPolicy.SEALED; key_entry: string}
+
+export interface BallotPrivacyTrust {
+    tenant_id: string
+    election_event_id: string
+    election_id: string
+    system_public_key: string
+    ballot_box_key: IBallotBoxKey
+    /** Absent reads as not sealed: a sealed ballot is then refused. */
+    cast_vote_seal?: CastVoteSealTrust
+}
+
+export interface BallotPrivacyProof {
+    ballot_id: string
+    pseudonym: string
+    voting_channel: string
+    received_entry: string | null
+    cast_entry: string | null
+}
+
+export type BallotPrivacyCheckStatus = "passed" | "failed" | "pending"
+export interface BallotPrivacyReport {
+    checks: {
+        binding: BallotPrivacyCheckStatus
+        received: BallotPrivacyCheckStatus
+        ballotId: BallotPrivacyCheckStatus
+        cast: BallotPrivacyCheckStatus
+    }
+}
+
+/** Trusted keys must come from published configuration, separately from proof entries. */
+export const verifyBallotLogProof = (
+    trusted: BallotPrivacyTrust,
+    proof: BallotPrivacyProof
+): BallotPrivacyReport => verify_ballot_log_proof_js(trusted, proof)

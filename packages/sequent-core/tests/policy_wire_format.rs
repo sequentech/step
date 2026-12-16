@@ -106,6 +106,10 @@ policy_contract!(checkbox_icon, CandidatesIconCheckboxPolicy,
     SQUARE_CHECKBOX => ("square-checkbox", 0),
     ROUND_CHECKBOX => ("round-checkbox", 1),
 );
+policy_contract!(candidates_layout, CandidatesLayout,
+    List => ("list", 0),
+    PaperGrid => ("paper-grid", 1),
+);
 policy_contract!(key_ceremony, KeysCeremonyPolicy,
     ELECTION_EVENT => ("ELECTION_EVENT", 0),
     ELECTION => ("ELECTION", 1),
@@ -188,6 +192,11 @@ policy_contract!(otp, Otp,
 policy_contract!(voter_signing, VoterSigningPolicy,
     NO_SIGNATURE => ("no-signature", 0),
     WITH_SIGNATURE => ("with-signature", 1),
+    WITH_CREDENTIAL => ("with-credential", 2),
+);
+policy_contract!(receipts, ReceiptsPolicy,
+    DISABLED => ("disabled", 0),
+    SIGNED_BY_BALLOT_BOX => ("signed-by-ballot-box", 1),
 );
 policy_contract!(voter_certificate, VoterCertificatePolicy,
     DISABLED => ("disabled", 0),
@@ -202,9 +211,22 @@ policy_contract!(audio_instructions, AudioInstructionsPolicy,
     Recorded => ("recorded", 1),
     RecordedOrSynthesized => ("recorded-or-synthesized", 2),
 );
+policy_contract!(screen_capture, ScreenCapturePolicy,
+    Disabled => ("disabled", 0),
+    Warn => ("warn", 1),
+    WarnAndMask => ("warn-and-mask", 2),
+);
 policy_contract!(lockdown, LockedDown,
     LOCKED_DOWN => ("locked-down", 0),
     NOT_LOCKED_DOWN => ("not-locked-down", 1),
+);
+policy_contract!(ballot_box_seal, BallotBoxSealPolicy,
+    DO_NOT_SEAL => ("do-not-seal", 0),
+    SEAL_AT_CLOSE => ("seal-at-close", 1),
+);
+policy_contract!(ballot_box_seal_record, BallotBoxSealRecordPolicy,
+    RESTRICTED => ("restricted", 0),
+    PUBLIC => ("public", 1),
 );
 policy_contract!(publication, Publish,
     ALWAYS => ("always", 0),

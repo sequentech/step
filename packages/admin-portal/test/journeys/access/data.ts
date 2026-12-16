@@ -19,7 +19,6 @@ export const VOTER_TAB_ROLES = [
     "election-event-voters-tab",
     "voter-read",
     "area-read",
-    "cast-vote-read",
 ]
 
 export interface ProfileAttribute {
@@ -138,7 +137,6 @@ export interface VotersOptions {
     event?: Record<string, unknown>
     attributes?: ProfileAttribute[]
     users?: Record<string, unknown>[]
-    castVotes?: Record<string, unknown>[]
     total?: number
 }
 
@@ -194,14 +192,6 @@ export function mockVoters(portal: PortalServices, options: VotersOptions = {}) 
         data: {
             sequent_backend_election: [],
             sequent_backend_election_aggregate: {aggregate: {count: 0}},
-        },
-    }))
-    portal.graphql.on("sequent_backend_cast_vote", () => ({
-        data: {
-            sequent_backend_cast_vote: options.castVotes ?? [],
-            sequent_backend_cast_vote_aggregate: {
-                aggregate: {count: options.castVotes?.length ?? 0},
-            },
         },
     }))
     return state
@@ -302,7 +292,10 @@ export function mockTenantScreen(portal: PortalServices, options: TenantScreenOp
 
 export async function openUsersAndRoles(page: Page, portal: PortalServices) {
     await page.goto(`${portal.origin}/user-roles?lang=en`)
-    await expect(page.getByText("Users and Roles", {exact: true})).toBeVisible()
+    // The screen's title, not the side menu's entry of the same name.
+    await expect(
+        page.locator("#main-content").getByText("Users and Roles", {exact: true})
+    ).toBeVisible()
 }
 
 export const PENDING_APPLICATION_ID = "99999999-9999-4999-8999-999999999901"

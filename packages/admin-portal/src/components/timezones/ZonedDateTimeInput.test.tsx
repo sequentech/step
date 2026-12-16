@@ -196,3 +196,33 @@ describe("ZonedDateTimeInput", () => {
         expect(screen.getByLabelText("Scheduled at")).toHaveValue("")
     })
 })
+
+// meta#15852: an END_VOTING_PERIOD edit landed on 2026-11-20 twice, once after a
+// year edit and once after a month edit. The field must change only what was edited.
+describe("ZonedDateTimeField single-field edits", () => {
+    it.each([
+        ["year", "2027-12-20T17:00", "2027-12-20T09:00:00Z"],
+        ["month", "2026-11-20T17:00", "2026-11-20T09:00:00Z"],
+        ["day", "2026-12-21T17:00", "2026-12-21T09:00:00Z"],
+    ])("changing only the %s keeps every other field", (_field, local, instant) => {
+        const onChange = jest.fn()
+        render(<Field onChange={onChange} initialZone="Asia/Manila" />)
+        enter("2026-12-20T17:00")
+        expect(onChange).toHaveBeenLastCalledWith({
+            scheduled_date: "2026-12-20T09:00:00Z",
+            local: "2026-12-20T17:00",
+            timezone: "Asia/Manila",
+        })
+        enter(local)
+        expect(onChange).toHaveBeenLastCalledWith({
+            scheduled_date: instant,
+            local,
+            timezone: "Asia/Manila",
+        })
+        // And the stored row reads back as entered.
+        expect(editableOf({scheduled_date: instant}, "Asia/Manila", uiCoreZones)).toEqual({
+            local,
+            timezone: "Asia/Manila",
+        })
+    })
+})

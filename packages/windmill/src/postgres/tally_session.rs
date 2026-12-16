@@ -251,6 +251,24 @@ pub async fn get_tally_session_by_id(
     election_event_id: &str,
     tally_session_id: &str,
 ) -> Result<TallySession> {
+    get_tally_session_by_id_if_exist(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        tally_session_id,
+    )
+    .await?
+    .ok_or(anyhow!("Tally Session {tally_session_id} not found"))
+}
+
+/// The tally session, or `None` when the event has no session with that id.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_tally_session_by_id_if_exist(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+) -> Result<Option<TallySession>> {
     let statement = hasura_transaction
         .prepare(
             r#"
@@ -285,10 +303,65 @@ pub async fn get_tally_session_by_id(
         })
         .collect::<Result<Vec<TallySession>>>()?;
 
-    elements
-        .get(0)
-        .map(|tally_session: &TallySession| tally_session.clone())
-        .ok_or(anyhow!("Tally Session {tally_session_id} not found"))
+    Ok(elements.into_iter().next())
+}
+
+/// The tally session, with its row locked until the surrounding transaction
+/// completes.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_tally_session_by_id_for_update(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+) -> Result<TallySession> {
+    get_tally_session_by_id_for_update_if_exist(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        tally_session_id,
+    )
+    .await?
+    .ok_or_else(|| anyhow!("Tally Session {tally_session_id} not found"))
+}
+
+/// Lock an existing scoped session without failing for a stale task.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_tally_session_by_id_for_update_if_exist(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+) -> Result<Option<TallySession>> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                SELECT
+                    *
+                FROM
+                    sequent_backend.tally_session
+                WHERE
+                    tenant_id = $1 AND
+                    election_event_id = $2 AND
+                    id = $3
+                FOR UPDATE;
+            "#,
+        )
+        .await?;
+
+    let row = hasura_transaction
+        .query_opt(
+            &statement,
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &parse_uuid_v4(tally_session_id)?,
+            ],
+        )
+        .await?;
+
+    row.map(|row| row.try_into().map(|res: TallySessionWrapper| res.0))
+        .transpose()
 }
 
 /// Locks the tally-session row until the surrounding transaction completes.
@@ -331,6 +404,51 @@ pub async fn lock_tally_session_for_update(
         return Err(anyhow!("Tally Session {tally_session_id} not found"));
     }
 
+    Ok(())
+}
+
+/// Sets `key` of the tally session's annotations to `value`, keeping every
+/// other key. One statement, so it cannot overwrite a key another writer set
+/// since this session was read.
+#[instrument(err, skip(hasura_transaction, value))]
+pub async fn merge_tally_session_annotation(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+    key: &str,
+    value: Value,
+) -> Result<()> {
+    let updated = hasura_transaction
+        .execute(
+            r#"
+            UPDATE
+                sequent_backend.tally_session
+            SET
+                annotations = (
+                    CASE WHEN jsonb_typeof(annotations) = 'object'
+                        THEN annotations
+                        ELSE '{}'::jsonb
+                    END
+                ) || jsonb_build_object($1::text, $2::jsonb)
+            WHERE
+                id = $3 AND
+                tenant_id = $4 AND
+                election_event_id = $5;
+            "#,
+            &[
+                &key,
+                &value,
+                &parse_uuid_v4(tally_session_id)?,
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+            ],
+        )
+        .await
+        .with_context(|| format!("Error annotating tally session {tally_session_id}"))?;
+    if updated == 0 {
+        return Err(anyhow!("Tally Session {tally_session_id} not found"));
+    }
     Ok(())
 }
 
@@ -417,6 +535,8 @@ pub async fn get_tally_sessions_by_election_id(
     Ok(tally_sessions)
 }
 
+/// Sets the session's execution status, and whether its execution
+/// completed.
 #[instrument(err, skip_all)]
 pub async fn update_tally_session_status(
     hasura_transaction: &Transaction<'_>,
@@ -455,11 +575,12 @@ pub async fn update_tally_session_status(
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error running query update tally sesstion status: {err}"))?;
+        .context("Error running the update_tally_session_status query")?;
 
     Ok(())
 }
 
+/// Marks the session's post-tally task completed.
 #[instrument(err, skip_all)]
 pub async fn set_post_tally_task_completed(
     hasura_transaction: &Transaction<'_>,
@@ -492,11 +613,13 @@ pub async fn set_post_tally_task_completed(
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error running query update tally sesstion status: {err}"))?;
+        .context("Error running the set_post_tally_task_completed query")?;
 
     Ok(())
 }
 
+/// Marks the session's execution completed with `execution_status`, and
+/// its post-tally task as not completed yet.
 #[instrument(err, skip_all)]
 pub async fn set_tally_session_completed(
     hasura_transaction: &Transaction<'_>,
@@ -533,7 +656,7 @@ pub async fn set_tally_session_completed(
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error running query update tally sesstion status: {err}"))?;
+        .context("Error running the set_tally_session_completed query")?;
 
     Ok(())
 }

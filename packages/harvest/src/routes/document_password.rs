@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::services::access::document_extra_permissions;
-use crate::services::authorization::authorize;
+use crate::services::audit;
+use crate::services::authorization::{authorize, authorize_document_elections};
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use deadpool_postgres::Client as DbClient;
 use rocket::http::Status;
@@ -14,8 +15,10 @@ use sequent_core::types::permissions::Permissions;
 use serde::{Deserialize, Serialize};
 use tracing::{error, instrument};
 use windmill::postgres::document::get_document;
+use windmill::services::audit_log::{stage, AdminAction, AuditObject};
 use windmill::services::database::get_hasura_pool;
 use windmill::services::document_password::read_password;
+use windmill::tasks::audit_log_outbox::kick_audit_log_outbox;
 
 #[derive(Debug, Deserialize)]
 pub struct GetDocumentPasswordInput {
@@ -83,6 +86,29 @@ pub async fn get_document_password(
             internal_error("Failed to read document")
         })?
         .ok_or_else(unavailable)?;
+    // Recognised by its issuance ledger binding as well as by its `purpose`.
+    let owner_access = windmill::services::signing::actions::manual_verification::may_read_document(
+        &transaction,
+        &document,
+        &crate::services::signing_gate::caller(&claims),
+    )
+    .await
+    .map_err(|_| internal_error("Document access policy unavailable"))?;
+    if !owner_access || document.is_ballot_receipt() {
+        return Err(unavailable());
+    }
+    // A Post's document (a signed Election Return of a task, meta#15628) is
+    // revealed only within the caller's Posts, as fetchDocument downloads it.
+    authorize_document_elections(&transaction, &claims, &document)
+        .await
+        .map_err(|(status, message)| {
+            if status == Status::Forbidden {
+                ErrorResponse::new(status, &message, ErrorCode::Unauthorized)
+            } else {
+                error!(document_id = %document.id, "Document Post check failed: {message}");
+                internal_error("Failed to read document access metadata")
+            }
+        })?;
     let annotations = document
         .annotations
         .map(serde_json::from_value::<DocumentAnnotations>)
@@ -119,10 +145,30 @@ pub async fn get_document_password(
     })?
     .ok_or_else(unavailable)?;
 
+    // Revealing a document's password is logged with the reveal: both
+    // commit together.
+    let target =
+        audit::target(&tenant_id, document.election_event_id.as_deref())
+            .map_err(audit::json_error)?;
+    let change = audit::change(
+        &claims,
+        target,
+        AuditObject::new("document", &document.id, document.name.as_deref()),
+        AdminAction::Export,
+    )
+    .with_description(format!(
+        "Revealed the password of document {}",
+        document.name.as_deref().unwrap_or(&document.id)
+    ));
+    stage(&transaction, &change)
+        .await
+        .map_err(audit::json_queue_error)?;
+
     transaction
         .commit()
         .await
         .map_err(|_| internal_error("Failed to finish password retrieval"))?;
+    kick_audit_log_outbox();
 
     Ok(Json(GetDocumentPasswordOutput {
         password: secret.password,

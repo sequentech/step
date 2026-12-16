@@ -81,6 +81,56 @@ class TemplateSyntaxTest {
   }
 
   @Test
+  void loginSubtitleAndUsernameHintOnlyRenderWhenTheRealmSetsThem()
+      throws IOException, TemplateException {
+    for (String portal : List.of("sequent.voting-portal", "sequent.admin-portal")) {
+      // Keycloak echoes the key when no bundle defines it, and the theme bundle ships them empty.
+      for (Map<String, String> unset :
+          List.of(
+              Map.<String, String>of(),
+              Map.of("loginAccountSubtitle", "", "loginUsernameHint", ""))) {
+        Map<String, Object> model = baseModel("standard");
+        model.put("msg", messagesWith(model, unset));
+        String html = renderLogin(portal, model);
+
+        assertFalse(html.contains("kc-page-subtitle"), portal + " " + unset);
+        assertFalse(html.contains("username-hint"), portal + " " + unset);
+        assertFalse(html.contains("loginAccountSubtitle"), portal + " " + unset);
+        assertFalse(html.contains("loginUsernameHint"), portal + " " + unset);
+      }
+
+      Map<String, Object> model = baseModel("standard");
+      model.put(
+          "msg",
+          messagesWith(
+              model,
+              Map.of(
+                  "loginAccountSubtitle",
+                  "Use the <b>name</b> sent.",
+                  "loginUsernameHint",
+                  "Sent after \"approval\".")));
+      String html = renderLogin(portal, model);
+
+      assertTrue(
+          html.contains("<p id=\"kc-page-subtitle\">Use the &lt;b&gt;name&lt;/b&gt; sent.</p>"),
+          portal);
+      assertTrue(html.contains("Sent after &quot;approval&quot;.</div>"), portal);
+      assertTrue(
+          inputTagFor(html, "username").contains("aria-describedby=\"username-hint\""), portal);
+    }
+  }
+
+  /** The model's {@code msg} with some keys answered from a realm's localization overrides. */
+  private static TemplateMethodModelEx messagesWith(
+      Map<String, Object> model, Map<String, String> overrides) {
+    TemplateMethodModelEx base = (TemplateMethodModelEx) model.get("msg");
+    return arguments -> {
+      String key = arguments.get(0).toString();
+      return overrides.containsKey(key) ? overrides.get(key) : base.exec(arguments);
+    };
+  }
+
+  @Test
   void socialProvidersFilterDigitalCertificatesUnlessRealmOptsIn()
       throws IOException, TemplateException {
     List<Map<String, Object>> providers =
@@ -745,6 +795,40 @@ class TemplateSyntaxTest {
           StringPropertyReplacer.replaceProperties(
               value, name -> name.startsWith("env.") ? "1.2.3" : null),
           key);
+    }
+  }
+
+  @Test
+  void systemVersionShowsTheInstalledReleaseBeforeTheCompatibilityVersion() throws IOException {
+    // meta#15409: sign-in pages show the installed release (APP_RELEASE), not the base line.
+    Properties properties = new Properties();
+    try (Reader reader =
+        Files.newBufferedReader(
+            THEME_ROOT.resolve("sequent.admin-portal/login/theme.properties"))) {
+      properties.load(reader);
+    }
+    String version = properties.getProperty("systemVersion");
+    String hash = properties.getProperty("systemHash");
+    for (String release : List.of("v11.0.0-rc.33", "v12.1.0")) {
+      Map<String, String> env = Map.of("env.APP_RELEASE", release, "env.APP_VERSION", "v11.0.0");
+      assertEquals(release, StringPropertyReplacer.replaceProperties(version, env::get));
+      assertEquals("", StringPropertyReplacer.replaceProperties(hash, env::get));
+    }
+    Map<String, String> base = Map.of("env.APP_VERSION", "v11.0.0", "env.APP_HASH", "abc123");
+    assertEquals("v11.0.0", StringPropertyReplacer.replaceProperties(version, base::get));
+    assertEquals("abc123", StringPropertyReplacer.replaceProperties(hash, base::get));
+  }
+
+  @Test
+  void electionEventLoginShowsTheReleaseApartFromTheHash()
+      throws IOException, TemplateException {
+    Map<String, Object> model = baseModel();
+    model.put("properties", Map.of("systemVersion", "v11.0.0-rc.33", "systemHash", "abc123"));
+    for (String portal : List.of("sequent.admin-portal", "sequent.voting-portal")) {
+      String html = renderLogin(portal, model);
+      assertTrue(html.contains("<span class=\"value\">v11.0.0-rc.33</span>"), portal);
+      assertTrue(html.contains("<span class=\"value\">abc123</span>"), portal);
+      assertTrue(html.contains("version-hash"), portal);
     }
   }
 

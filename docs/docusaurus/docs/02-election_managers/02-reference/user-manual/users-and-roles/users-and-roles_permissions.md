@@ -13,6 +13,39 @@ permissions of the roles assigned to them. Use the narrowest role that covers th
 having access to an election event does not automatically grant access to every action or field in
 it.
 
+## Trustee and Admin Lockdown Roles
+
+The `trustee` and `admin-lockdown` roles of a new tenant do not include the `admin-user`
+permission. Trustees work with the key and tally ceremony permissions, and admin lockdown users
+with the publication permissions and `document-read` and `document-download`, which let them
+download exports. The admin portal runs their requests with those permissions.
+
+Downloading or rendering a Post's report (its election returns, the report of a Post and country,
+or a signed report) also needs that Post's permission label, as seeing its results does. A tally's archives (the results and PDF archives, and the tally's SQLite and XLSX
+files) hold every Post of the tally, so they need the label of each of those Posts. A PDF rendered
+from a Post's report keeps that Post, so downloading it needs the same label, and a report is
+rendered only with the settings of the tally that produced it. A user without
+labels gets the reports and archives of Posts without a label, and the documents of the whole event
+that no tally or Post lists. A Post's document that has been moved to another election event, or out
+of its event, is refused to everyone, as is a report that two tallies list.
+
+Which Posts a tally's files belong to, and which tally a report is rendered with, is recorded by the
+server when the tally runs. Editing a tally session or its executions (their elections, results or
+files) changes neither. Tallies run before this release, and imported tallies, have no such record:
+their reports and archives keep the Posts of their results, and their reports are rendered with the
+default PDF settings even when a tally session is chosen. A file of such a tally that no results
+give a Post (its SQLite or XLSX, or an archive of a tally whose results list no Post) is downloaded
+or rendered only by users whose labels reach every election of the event; a user with only some of
+those labels, or none, is refused. To get files with their Posts, recount the tally: a tally run
+that creates new results records them, and the files it and its post-tally store, with the Posts it
+counted. Post-tally of a tally without that record is refused. Exports and other documents of the
+event that no tally lists are not affected.
+
+Tenants created before this change keep the roles they were created with. After upgrading, open
+**Users and Roles** > **Roles**, edit the `trustee` and `admin-lockdown` roles of each tenant, and
+remove the `admin-user` permission from them. Add `document-read` and `document-download` to
+`admin-lockdown`. Users must log in again for the change to apply.
+
 ## Secret Voter Field Permissions
 
 Secret voter fields have independent read and write permissions so an operator can manage a value
@@ -41,16 +74,38 @@ Assign read and write independently where duties require it. For example, an imp
 receive secret-write without secret-read, while a support operator who must inspect a value can
 receive secret-read without permission to change it.
 
+## User Creation and Import Permissions
+
+Creating a tenant user or importing a file of tenant users needs `user-create`; creating a voter or
+importing a file of voters into an election event needs `voter-create`. Some fields determine what a
+user can access, so setting them needs the same permissions as changing them on an existing user:
+
+| Operation | Required permissions |
+|---|---|
+| Assign roles while creating a user | The create permission, `user-write` and `role-write` |
+| Import a CSV whose `group_name` column names a group other than `voter` | The create permission, `user-write` and `role-write` |
+| Import a CSV with a non-empty `permission_labels` value | The create permission and `permission-label-write` |
+
+If a row needs a permission the importing user lacks, the whole import is rejected and the error
+names the row and the column. Empty `group_name` and `permission_labels` cells need no extra
+permission. The voters file inside an election event import follows the same rules, according to the
+permissions of the user who imports the event.
+
+Users always belong to the tenant they are created or imported into. Creating a user with a
+`tenant-id` attribute is rejected. A `tenant-id` column in an import CSV is not used: it must be
+empty or hold the id of that tenant, and the import is rejected for any other value.
+
 ## Monitoring Dashboard Permissions
 
 Once an election event is set up for monitoring, its **Dashboard** tab shows the event's monitoring
-dashboards, and each election's **Dashboard** tab shows them for that election's Post. Two
+dashboards, and each election's **Dashboard** tab shows them for that election's Post. Three
 permissions govern them:
 
 | Permission | Allows |
 |---|---|
 | `monitoring-view` | See the monitoring dashboards, view a widget's data and export it. |
 | `monitoring-configure` | Edit widgets, dashboards and themes, and reset the event to a preset. |
+| `monitoring-helpdesk-write` | Record helpdesk issues and change their status, from **Helpdesk issues** in the dashboard header. The Helpdesk figures count these issues until a helpdesk system is connected. |
 
 The tab itself still needs `admin-dashboard-view` on the event, or `election-dashboard-tab` on an
 election. With the tab but without `monitoring-view`, a user sees the standard dashboard. Permission
@@ -60,11 +115,14 @@ cannot choose any other.
 Configuring changes the event, so it also needs `election-event-write`, and it is not possible once
 the event is locked down.
 
-New tenant realms come with both permissions: the default tenant realm template and the COMELEC
-template grant both to the `admin` group and only `monitoring-view` to `admin-light`. A deployment
-that stores the tenant template in S3 (`KEYCLOAK_TENANT_REALM_CONFIG_S3_KEY`) must upload the updated
-template before new tenants get them. Existing realms are not changed; grant the permissions to the
-intended roles by hand.
+New tenant realms come with all three permissions: the default tenant realm template and the
+COMELEC template grant all three to the `admin` group and only `monitoring-view` to `admin-light`. A
+deployment that stores the tenant template in S3 (`KEYCLOAK_TENANT_REALM_CONFIG_S3_KEY`) must upload
+the updated template before new tenants get them. Existing tenant realms get
+`monitoring-helpdesk-write`, and their `admin` group gets it too, when Windmill's scheduler (beat)
+starts after an upgrade; `step-cli step migrate-realm-permissions` does the same by hand.
+`monitoring-view` and `monitoring-configure` are not added to existing realms; grant them to the
+intended roles by hand. Users must log in again for a change to apply.
 
 See [Monitoring](../../02-election-event/02-election_management_election-event_monitoring.md) for what
 each permission shows and allows.
@@ -102,7 +160,7 @@ several people. Each part of it has its own permission, and signing each action 
 | `signing-requests-read` | See the Requests sub-tab. Users limited by permission labels see their Posts' requests. |
 | `signing-requests-cancel` | Cancel someone else's waiting request. The person who started a request can always cancel it. |
 | `signing-requests-export` | Export the requests as CSV. |
-| `sign-<action>` | Sign that action: `sign-initialize-voting`, `sign-open-voting`, `sign-close-voting`, `sign-generate-election-returns`, `sign-generate-reports`, `sign-transmit-results`, `sign-approve-voter`, `sign-approve-configuration`, `sign-key-ceremony` and `sign-tally-key`. |
+| `sign-<action>` | Sign that action: `sign-initialize-voting`, `sign-open-voting`, `sign-close-voting`, `sign-generate-election-returns`, `sign-generate-reports`, `sign-generate-vvpat`, `sign-transmit-results`, `sign-approve-voter`, `sign-authorize-manual-verification`, `sign-approve-configuration`, `sign-key-ceremony` and `sign-tally-key`. |
 
 Changing who can sign an action takes `role-write`, from the rule drawer or here. With `role-write`
 but without `user-permission-write`, a user can turn only the `sign-<action>` permissions on or off; the
@@ -143,3 +201,47 @@ are added: no role receives them. Assign them to roles in **Users and Roles** > 
 lists each of these permissions with its label in Users and Roles, and the sample preset's
 groups and rules; [Signatures](../../02-election-event/16-signatures/01-election_management_election-event_signatures.md)
 describes the tab.
+
+## Tenant Log Permissions
+
+The tenant log records what happens outside election events; **Settings** > **Logs** shows it.
+
+| Permission | Allows |
+|---|---|
+| `tenant-logs-read` | See the **Logs** tab in Settings and read the tenant log. Opening Settings also needs `settings-menu`. |
+| `tenant-logs-export` | Export the tenant log from that tab as CSV, SQL or PDF. Also needs `tenant-logs-read`, to reach the tab. |
+
+They are independent of `tenant-write`, which shows the other Settings tabs: a role with
+`settings-menu` and `tenant-logs-read` but without `tenant-write` sees only **Logs**, and a role with
+`tenant-write` but without `tenant-logs-read` sees every tab except **Logs**. The server refuses to
+list or export the tenant log without them, whatever the user's other permissions.
+
+`logs-read` and `logs-export` are the equivalent permissions for the **Logs** tab of an election
+event. Exporting an election event's logs needs `logs-export`; earlier releases checked
+`report-write`.
+
+New tenant realms grant both tenant log permissions to the `admin` group, in the default tenant realm
+template and in the janitor's client template. Existing tenant realms get both permissions, and their
+`admin` group gets them too, when Windmill's scheduler (beat) starts after an upgrade;
+`step-cli step migrate-realm-permissions` does the same by hand. Grant them to any other role in
+**Users and Roles** > **Roles**. Users must log in again for the change to apply.
+
+See [Settings > Logs](../settings/settings_logs.md) for the tab.
+
+## Electoral Log Permissions
+
+| Permission | Allows |
+|---|---|
+| `electoral-log-console-read` | Open the **Electoral Log** page and browse the records, ballots, voters and sequencer queue of the tenant's election events, or, in the super-admin tenant, of any tenant's. Usernames, IP addresses and countries show as `hidden`. |
+| `electoral-log-personal-data-read` | See usernames, IP addresses and countries on the **Electoral Log** page. |
+| `electoral-log-console-query` | Run read-only SQL queries on the **Electoral Log** page, in the super-admin tenant. A query reads the database of one election event, of any tenant, and also needs `electoral-log-personal-data-read`, because it reads personal data as it is stored. |
+
+## Task Queue Permissions
+
+These apply to users of the super-admin tenant only; in other tenants they grant nothing.
+
+| Permission | Allows |
+|---|---|
+| `task-queues-read` | Open the **Task Queues** page: the environment's queues, their recent outcomes and throughput, and the messages in them, without their tasks' arguments. |
+| `task-queues-write` | Replay or discard dead-lettered electoral-log events on the **Task Queues** page. Also needs `task-queues-read`. |
+| `task-queues-query` | Run read-only SQL queries on the task-queue database from the **Task Queues** page. Queries read messages as they are stored, with their tasks' arguments, which can include voters' data. Also needs `task-queues-read`. |

@@ -7,6 +7,7 @@ package sequent.keycloak.conditional_authenticators;
 import static sequent.keycloak.authenticator.Utils.sendConfirmation;
 
 import com.google.auto.service.AutoService;
+import jakarta.ws.rs.ForbiddenException;
 import jakarta.ws.rs.core.Response;
 import java.util.List;
 import java.util.Optional;
@@ -22,6 +23,7 @@ import org.keycloak.models.AuthenticatorConfigModel;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.UserModel;
 import org.keycloak.protocol.oidc.OIDCLoginProtocol;
+import org.keycloak.protocol.oidc.utils.RedirectUtils;
 import org.keycloak.services.managers.AuthenticationManager;
 import org.keycloak.services.messages.Messages;
 import org.keycloak.sessions.AuthenticationSessionModel;
@@ -56,18 +58,16 @@ public class ManualVerificationTokenHandler
   public Predicate<? super ManualVerificationToken>[] getVerifiers(
       ActionTokenContext<ManualVerificationToken> tokenContext) {
     return TokenUtils.predicates(
-        // TokenUtils.checkThat(
-        //    // either redirect URI is not specified or must be valid for the client
-        //    t ->
-        //        t.getRedirectUri() == null ||
-        //            RedirectUtils.verifyRedirectUri(
-        //            tokenContext.getSession(),
-        //            t.getRedirectUri(),
-        //            tokenContext.getAuthenticationSession().getClient()
-        //        ) != null,
-        //    Errors.INVALID_REDIRECT_URI,
-        //    Messages.INVALID_REDIRECT_URI
-        // ),
+        TokenUtils.checkThat(
+            t ->
+                t.getRedirectUri() == null
+                    || RedirectUtils.verifyRedirectUri(
+                            tokenContext.getSession(),
+                            t.getRedirectUri(),
+                            tokenContext.getAuthenticationSession().getClient())
+                        != null,
+            Errors.INVALID_REDIRECT_URI,
+            Messages.INVALID_REDIRECT_URI),
         verifyEmail(tokenContext));
   }
 
@@ -77,19 +77,18 @@ public class ManualVerificationTokenHandler
     log.info("handleToken(): start");
     AuthenticationSessionModel authSession = tokenContext.getAuthenticationSession();
     UserModel user = authSession.getAuthenticatedUser();
-    log.info("handleToken(): user = " + user.getUsername());
+    if (user == null || !user.getId().equals(token.getUserId())) {
+      throw new ForbiddenException("Manual verification is not authorized");
+    }
+    // Refuse before any auth-session, user, credential or messaging side effect.
+    token.authorizeRedemption(tokenContext.getRealm().getName(), user.getId());
 
     KeycloakSession session = tokenContext.getSession();
 
-    // String redirectUri = RedirectUtils.verifyRedirectUri(
-    //    tokenContext.getSession(),
-    //    token.getRedirectUri(),
-    //    authSession.getClient()
-    // );
-    String redirectUri = token.getRedirectUri();
+    String redirectUri =
+        RedirectUtils.verifyRedirectUri(session, token.getRedirectUri(), authSession.getClient());
 
     if (redirectUri != null) {
-      log.infov("handleToken(): setting redirectUri={0}", redirectUri);
       authSession.setAuthNote(
           AuthenticationManager.SET_REDIRECT_URI_AFTER_REQUIRED_ACTIONS, "true");
 
@@ -117,7 +116,6 @@ public class ManualVerificationTokenHandler
 
     log.infov("handleToken(): telUserAttribute configuration {0}", telUserAttribute);
     String mobile = user.getFirstAttribute(telUserAttribute);
-    log.infov("handleToken(): user mobile {0}", mobile);
 
     var messageCourier =
         config
@@ -138,7 +136,7 @@ public class ManualVerificationTokenHandler
           mobile,
           tokenContext);
     } catch (Exception error) {
-      error.printStackTrace();
+      log.warn("Manual verification confirmation could not be delivered");
     }
 
     boolean auto2FA =

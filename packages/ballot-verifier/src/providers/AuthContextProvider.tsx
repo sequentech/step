@@ -7,6 +7,7 @@ import Keycloak, {KeycloakConfig, KeycloakInitOptions} from "keycloak-js"
 import {createContext, useEffect, useState} from "react"
 import {getValueFromCookie, sleep, toBCP47, USER_LANGUAGE_COOKIE_NAME} from "@sequentech/ui-core"
 import {SettingsContext} from "./SettingsContextProvider"
+import {cleanAddressBarBeforeInit, getCleanHref} from "../services/cleanHref"
 
 /**
  * AuthContextValues defines the structure for the default values of the {@link AuthContext}.
@@ -173,12 +174,13 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
                 checkLoginIframe: false,
                 locale: rawLocale ? toBCP47(rawLocale) : undefined,
             }
+            cleanAddressBarBeforeInit()
             const isAuthenticatedResponse = await keycloak.init(keycloakInitOptions)
 
             // If the authentication was not successfull the user is send back to the Keycloak login form
             if (!isAuthenticatedResponse) {
                 console.log("user is not yet authenticated. forwarding user to login.")
-                await keycloak.login(keycloakInitOptions)
+                await keycloak.login({...keycloakInitOptions, redirectUri: getCleanHref()})
             }
             if (!keycloak.token) {
                 console.log("error authenticating user")
@@ -286,7 +288,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
             return
         }
         localStorage.removeItem("token")
-        keycloak.logout()
+        keycloak.logout({redirectUri: getCleanHref()})
     }
 
     const login = (tenantId: string, eventId: string, defaultLocale?: string) => {
@@ -313,7 +315,7 @@ const AuthContextProvider = (props: AuthContextProviderProps) => {
         if (!keycloak) {
             return
         }
-        await keycloak.accountManagement()
+        window.location.assign(keycloak.createAccountUrl({redirectUri: getCleanHref()}))
     }
 
     // Setup the context provider

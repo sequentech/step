@@ -114,13 +114,24 @@ test.describe("schedule administrator", () => {
         await openSchedule(page, portal)
         const start = page.getByRole("row").filter({hasText: "Start Voting Period"})
         await expect(start.getByRole("cell", {name: "Mayor election", exact: true})).toBeVisible()
-        await expect(
-            start.getByText("Feb 01, 2026, 09:00 UTC · my time", {exact: true})
-        ).toBeVisible()
+        // A pending row words its time twice: in the scheduled time column and in Status.
+        const startAt = "Feb 01, 2026, 09:00 UTC · my time"
+        const startTimes = start.getByText(startAt, {exact: true})
+        await expect(startTimes).toHaveCount(2)
+        await expect(startTimes.first()).toBeVisible()
+        await expect(startTimes.nth(1)).toBeVisible()
+        const startCells = start
+            .getByRole("cell")
+            .filter({has: page.getByText(startAt, {exact: true})})
+        await expect(startCells).toHaveCount(2)
+        await expect(startCells.nth(1)).toHaveText(new RegExp(`^Pending · .*${startAt}$`))
+        // A run row shows when it ran in Status.
         const enrollment = page.getByRole("row").filter({hasText: "Start Enrollment Period"})
+        const ranAt = "Jan 20, 2026, 10:00 UTC · my time"
+        await expect(enrollment.getByText(ranAt, {exact: true})).toBeVisible()
         await expect(
-            enrollment.getByText("Jan 20, 2026, 10:00 UTC · my time", {exact: true})
-        ).toBeVisible()
+            enrollment.getByRole("cell").filter({has: page.getByText(ranAt, {exact: true})})
+        ).toHaveText(new RegExp(`^Ran · .*${ranAt}$`))
         // The list first asks for event-wide schedules, then adds the loaded elections.
         const list = portal.graphql
             .callsTo("sequent_backend_scheduled_event")
@@ -264,6 +275,8 @@ test.describe("schedule administrator", () => {
             .filter({hasText: "Are you sure you want delete this Scheduled Event?"})
         await confirm.getByRole("button", {name: "Delete", exact: true}).click()
         await expect(page.getByRole("cell", {name: "Allow Tally", exact: true})).not.toBeVisible()
+        // The row can leave the list before the mock has recorded the archive request.
+        await expect.poll(() => portal.graphql.callsTo("ManageElectionDates").length).toBe(2)
         expect(portal.graphql.callsTo("ManageElectionDates")[1].variables).toEqual({
             electionEventId: IDS.event,
             electionId: IDS.election,

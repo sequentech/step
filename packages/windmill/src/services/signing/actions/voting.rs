@@ -9,15 +9,22 @@
 //! channels, the event's enabled channels change. The gate refuses a change
 //! the Post doesn't allow now, and, while closing needs signatures,
 //! reopening a closed channel: voting closed under signatures stays closed.
-//! Pausing, and changes of the whole event, are not signing actions.
+//! Pausing is not a signing action.
+//!
+//! Opening voting for the whole event (`/update-event-voting-status`) is one
+//! request of the event: it signs the event's channels it opens, each one's
+//! status before, and the Posts it opens with them ([`EventVotingSubject`]).
+//! Closing stays a change of each Post.
 //!
 //! Executing one cancels the waiting requests of the opposite action at the
 //! Post. Closing keeps a seal record (A4): the closing signatures, which the
 //! SigningActionExecuted entry carries. Sealing the ballots belongs to the
-//! close itself (`update_election_status`, once VOTE-FREEZE builds it), on
-//! every close, signed or not. After a signed close, in its transaction, the
-//! [`super::SealRecordSink`] hands the closing signatures to those seals,
-//! and the record shows one [`SealSummary`] per country seal.
+//! close itself (`update_election_status`, VOTE-FREEZE), on every close,
+//! signed or not. After a signed close, in its transaction, the
+//! [`super::SealRecordSink`] hands the closing signatures to those seals.
+//! The boxes are sealed after the commit, so the record shows a
+//! [`SealSummary`] only for a box already sealed; the signing panel reads
+//! the Post's ballot boxes as they stand (`ClosingBallotBox`).
 
 use super::{event_ids, gate, is_required, refuse, subject_of, EffectProgress};
 use crate::postgres::election::get_election_by_id;
@@ -27,7 +34,9 @@ use crate::postgres::signing::{
     lock_waiting_signing_request, SigningApprovalRow, SigningRequestRow,
 };
 use crate::services::election_event_status::{
-    get_election_status, scheduled_transition_applies, voting_transition_refusal,
+    get_election_status, plan_event_voting_status, scheduled_change_applies, seal_policy_refusal,
+    update_event_voting_status, voting_transition_refusal_with, EventStatusPlan,
+    VotingTransitionError,
 };
 use crate::services::scheduled_outcome::{
     event_wide_targets, fire_time_state, fired_words, keys, mark_fired, record_fired_outcome,
@@ -43,6 +52,7 @@ use anyhow::{anyhow, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
 use electoral_log::messages::newtypes::SigningStatementKind;
+use electoral_log::seal::SealRecordSignerKey;
 use sequent_core::ballot::{ElectionStatus, VotingStatus, VotingStatusChannel};
 use sequent_core::signing::{CancelReason, SigningAction};
 use sequent_core::types::hasura::core::Election;
@@ -126,6 +136,60 @@ impl VotingSubject {
     }
 }
 
+/// What an event-wide opening signs: the event's channels it opens, each
+/// one's status before, and the Posts it opens with them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventVotingSubject {
+    /// The event's channels it opens, sorted.
+    pub channels: Vec<String>,
+    /// Each channel's status before, as `CHANNEL=STATUS`, sorted.
+    pub from: Vec<String>,
+    /// The ids of the Posts it opens, sorted.
+    pub election_ids: Vec<String>,
+    /// Their names, in the same order.
+    pub posts: Vec<String>,
+}
+
+impl EventVotingSubject {
+    pub fn new(plan: &EventStatusPlan) -> Self {
+        let channels = VotingSubject::new(&plan.from);
+        let (election_ids, posts) = plan
+            .posts
+            .iter()
+            .map(|(id, name)| (id.clone(), name.clone()))
+            .unzip();
+        EventVotingSubject {
+            channels: channels.channels,
+            from: channels.from,
+            election_ids,
+            posts,
+        }
+    }
+
+    /// The event's channels and each one's status before.
+    pub fn pairs(&self) -> Result<Vec<(VotingStatusChannel, VotingStatus)>> {
+        VotingSubject {
+            channels: self.channels.clone(),
+            from: self.from.clone(),
+        }
+        .pairs()
+    }
+
+    /// Whether both open the same channels, from the same statuses, at the
+    /// same Posts. Names don't count: a renamed Post is the same Post.
+    pub fn same_change(&self, other: &Self) -> bool {
+        self.channels == other.channels
+            && self.from == other.from
+            && self.election_ids == other.election_ids
+    }
+
+    /// Whether it opens the Post `election_id`.
+    pub fn opens(&self, election_id: Uuid) -> bool {
+        let election_id = election_id.to_string();
+        self.election_ids.iter().any(|id| *id == election_id)
+    }
+}
+
 /// Why opening `election` is refused now with respect to its initialization
 /// at the event's scope (VOTE-LIFECYCLE §9); `None` for other statuses.
 async fn initialization_refusal_now(
@@ -158,6 +222,24 @@ pub fn plan(
     channels: &[VotingStatusChannel],
     new_status: &VotingStatus,
 ) -> SigningResult<Vec<(VotingStatusChannel, VotingStatus)>> {
+    plan_with(
+        election,
+        status,
+        channels,
+        new_status,
+        sequent_core::ballot::BallotBoxSealPolicy::DO_NOT_SEAL,
+    )
+}
+
+/// [`plan`] under the event's Ballot Box Seal Policy: with Seal at close a
+/// channel that never started may close (VOTE-FREEZE).
+pub fn plan_with(
+    election: &Election,
+    status: &ElectionStatus,
+    channels: &[VotingStatusChannel],
+    new_status: &VotingStatus,
+    seal_policy: sequent_core::ballot::BallotBoxSealPolicy,
+) -> SigningResult<Vec<(VotingStatusChannel, VotingStatus)>> {
     if channels.is_empty() {
         return Err(SigningError::invalid(
             InvalidReason::Transition,
@@ -174,7 +256,8 @@ pub fn plan(
                     format!("The {channel} channel is already {new_status}."),
                 ));
             }
-            if let Some(refusal) = voting_transition_refusal(election, status, *channel, new_status)
+            if let Some(refusal) =
+                voting_transition_refusal_with(election, status, *channel, new_status, seal_policy)
             {
                 return Err(SigningError::invalid(
                     InvalidReason::Transition,
@@ -266,6 +349,41 @@ pub async fn gate_election_status(
             }
         }
     }
+    // With Seal at close, a closed Post, or one with seals, never opens
+    // again (VOTE-FREEZE): refused before anyone signs.
+    if let (SigningAction::OpenVoting, Some(election_id)) = (action, parsed_election) {
+        let (_, status, channels) = read_post(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            election_id,
+            voting_channels,
+        )
+        .await?;
+        let election_event = get_election_event_by_id(
+            hasura_transaction,
+            &tenant_id.to_string(),
+            &election_event_id.to_string(),
+        )
+        .await?;
+        for channel in &channels {
+            let current = status.status_by_channel(*channel);
+            if let Some(refusal) = seal_policy_refusal(
+                hasura_transaction,
+                &election_event,
+                Some(&election_id.to_string()),
+                &current,
+                voting_status,
+            )
+            .await?
+            {
+                return Err(SigningError::invalid(
+                    InvalidReason::Transition,
+                    refusal.message(&election_id.to_string(), voting_status, &current),
+                ));
+            }
+        }
+    }
     gate(
         hasura_transaction,
         caller,
@@ -292,7 +410,19 @@ pub async fn gate_election_status(
                     refusal.message(&election.id, voting_status, &VotingStatus::NOT_STARTED),
                 ));
             }
-            let subject = VotingSubject::new(&plan(&election, &status, &channels, voting_status)?);
+            let election_event = get_election_event_by_id(
+                hasura_transaction,
+                &tenant_id.to_string(),
+                &election_event_id.to_string(),
+            )
+            .await?;
+            let subject = VotingSubject::new(&plan_with(
+                &election,
+                &status,
+                &channels,
+                voting_status,
+                crate::services::ballot_box_seal::seal_policy(&election_event),
+            )?);
             Ok(GuardRequest {
                 action,
                 scope: RequestScope {
@@ -312,6 +442,135 @@ pub async fn gate_election_status(
     .await
 }
 
+/// Whether an event-wide opening runs now. While opening needs signatures
+/// it answers one request of the event for the Posts the opening would open
+/// now. One that would change nothing is refused, as a Post's is: run
+/// unsigned, it would open whatever a Pause committed before it took the
+/// status locks. Closing the whole event is not gated here.
+pub async fn gate_event_status(
+    hasura_transaction: &Transaction<'_>,
+    caller: &SigningCaller,
+    tenant_id: &str,
+    election_event_id: &str,
+    voting_channels: &Option<Vec<VotingStatusChannel>>,
+) -> SigningResult<GuardOutcome> {
+    let Some((tenant, event)) = event_ids(tenant_id, election_event_id) else {
+        return Ok(GuardOutcome::Proceed);
+    };
+    if !is_required(hasura_transaction, tenant, event, SigningAction::OpenVoting).await? {
+        return Ok(GuardOutcome::Proceed);
+    }
+    let plan = plan_event_voting_status(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        &VotingStatus::OPEN,
+        voting_channels,
+    )
+    .await
+    .map_err(|error| match error.downcast::<VotingTransitionError>() {
+        Ok(refusal) => SigningError::invalid(InvalidReason::Transition, refusal.to_string()),
+        Err(error) => SigningError::from(error),
+    })?;
+    if plan.is_empty() {
+        return Err(SigningError::invalid(
+            InvalidReason::Transition,
+            "The event's voting is already open in every channel this Start covers.",
+        ));
+    }
+    let subject = EventVotingSubject::new(&plan);
+    gate(
+        hasura_transaction,
+        caller,
+        SigningAction::OpenVoting,
+        tenant,
+        event,
+        || async move {
+            Ok(GuardRequest {
+                action: SigningAction::OpenVoting,
+                scope: RequestScope {
+                    tenant_id: tenant,
+                    election_event_id: event,
+                    election_id: None,
+                    area_id: None,
+                    trustee_id: None,
+                    subject_key: Some(subject.channels.join(",")),
+                },
+                subject: serde_json::to_value(&subject).map_err(anyhow::Error::from)?,
+                document: None,
+                config_revision: None,
+            })
+        },
+    )
+    .await
+}
+
+/// The effect of a signed event-wide opening: the event and the Posts it
+/// signed open together, once planning it again under the status locks
+/// gives the same channels, statuses and Posts.
+async fn open_event(
+    hasura_transaction: &Transaction<'_>,
+    request: &SigningRequestRow,
+    progress: &EffectProgress,
+) -> Result<Value> {
+    let subject: EventVotingSubject = subject_of(request)?;
+    let channels: Vec<VotingStatusChannel> = subject
+        .pairs()?
+        .into_iter()
+        .map(|(channel, _)| channel)
+        .collect();
+    let channels = Some(channels);
+    let tenant_id = request.tenant_id.to_string();
+    let election_event_id = request.election_event_id.to_string();
+    crate::services::election_event_status::lock_status_rows(
+        hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        None,
+    )
+    .await?;
+    let now = match plan_event_voting_status(
+        hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        &VotingStatus::OPEN,
+        &channels,
+    )
+    .await
+    {
+        Ok(plan) => EventVotingSubject::new(&plan),
+        Err(error) => {
+            return Err(match error.downcast::<VotingTransitionError>() {
+                Ok(refusal) => refuse("state-changed", refusal.to_string()),
+                Err(error) => error,
+            })
+        }
+    };
+    if !now.same_change(&subject) {
+        return Err(refuse(
+            "state-changed",
+            "The event's channels, or the Posts that would open, are no longer the ones signed.",
+        ));
+    }
+    progress.reach_outside();
+    update_event_voting_status(
+        hasura_transaction,
+        &tenant_id,
+        Some(&request.requested_by),
+        Some(&request.requested_by_username),
+        &election_event_id,
+        &VotingStatus::OPEN,
+        &channels,
+    )
+    .await?;
+    Ok(json!({
+        "voting_status": VotingStatus::OPEN.to_string(),
+        "channels": subject.channels,
+        "from": subject.from,
+        "election_ids": subject.election_ids,
+    }))
+}
+
 /// The effect of a signed status change: the change the route would have
 /// made, by the person who started it, once every channel is still as it
 /// was signed and may change.
@@ -321,11 +580,24 @@ pub async fn change_status(
     progress: &EffectProgress,
 ) -> Result<Value> {
     let target = target_of(request.action)?;
+    let Some(election_id) = request.election_id else {
+        if request.action == SigningAction::OpenVoting {
+            return open_event(hasura_transaction, request, progress).await;
+        }
+        return Err(anyhow!("signing request {} has no Post", request.id));
+    };
     let subject: VotingSubject = subject_of(request)?;
     let signed = subject.pairs()?;
-    let election_id = request
-        .election_id
-        .ok_or_else(|| anyhow!("signing request {} has no Post", request.id))?;
+    // The status rows are locked before the signed "from" status is
+    // checked (a concurrent change can't slip in between) and before
+    // anything leaves the database (the board posts).
+    crate::services::election_event_status::lock_status_rows(
+        hasura_transaction,
+        &request.tenant_id.to_string(),
+        &request.election_event_id.to_string(),
+        Some(&election_id.to_string()),
+    )
+    .await?;
     let election = get_election_by_id(
         hasura_transaction,
         &request.tenant_id.to_string(),
@@ -335,6 +607,14 @@ pub async fn change_status(
     .await?
     .ok_or_else(|| refuse("post-missing", "The Post no longer exists."))?;
     let status = get_election_status(election.status.clone()).unwrap_or_default();
+    let seal_policy = crate::services::ballot_box_seal::seal_policy(
+        &get_election_event_by_id(
+            hasura_transaction,
+            &request.tenant_id.to_string(),
+            &request.election_event_id.to_string(),
+        )
+        .await?,
+    );
     for (channel, from) in &signed {
         if status.status_by_channel(*channel) != *from {
             return Err(refuse(
@@ -342,7 +622,9 @@ pub async fn change_status(
                 format!("The {channel} channel is no longer {from}."),
             ));
         }
-        if let Some(refusal) = voting_transition_refusal(&election, &status, *channel, &target) {
+        if let Some(refusal) =
+            voting_transition_refusal_with(&election, &status, *channel, &target, seal_policy)
+        {
             return Err(refuse(
                 refusal.code(),
                 format!("The {channel} channel can't change."),
@@ -388,7 +670,9 @@ pub fn transitioned(result: &Value) -> bool {
 
 /// Cancels the waiting requests of the opposite action at the request's
 /// Post, under the event's signing lock: opening voting cancels a waiting
-/// close, and closing it a waiting open.
+/// close, and closing it a waiting open. An event-wide opening cancels the
+/// waiting closes of the Posts it opened; closing a Post cancels a waiting
+/// event-wide opening that would open it.
 pub async fn cancel_opposite(
     hasura_transaction: &Transaction<'_>,
     request: &SigningRequestRow,
@@ -398,6 +682,10 @@ pub async fn cancel_opposite(
         SigningAction::CloseVoting => SigningAction::OpenVoting,
         _ => return Ok(0),
     };
+    let opened = match request.election_id {
+        Some(_) => None,
+        None => Some(subject_of::<EventVotingSubject>(request)?),
+    };
     let waiting = list_waiting_signing_requests(
         hasura_transaction,
         request.tenant_id,
@@ -405,11 +693,16 @@ pub async fn cancel_opposite(
         opposite,
     )
     .await?;
+    let affected = |candidate: &&SigningRequestRow| match (&opened, candidate.election_id) {
+        (Some(opened), Some(post)) => opened.opens(post),
+        (Some(_), None) => false,
+        (None, Some(post)) => request.election_id == Some(post),
+        (None, None) => request.election_id.is_some_and(|post| {
+            subject_of::<EventVotingSubject>(candidate).is_ok_and(|subject| subject.opens(post))
+        }),
+    };
     let mut cancelled = 0;
-    for candidate in waiting
-        .iter()
-        .filter(|candidate| candidate.election_id == request.election_id)
-    {
+    for candidate in waiting.iter().filter(affected) {
         if let Some(locked) = lock_waiting_signing_request(
             hasura_transaction,
             request.tenant_id,
@@ -443,7 +736,8 @@ pub struct ClosingSignature {
     pub username: String,
     pub display_name: String,
     pub signed_at: DateTime<Utc>,
-    pub certificate_fingerprint: String,
+    #[serde(flatten)]
+    pub key: SealRecordSignerKey,
     pub certificate_subject: Option<String>,
     pub certificate_cn: Option<String>,
 }
@@ -512,9 +806,22 @@ impl SealRecord {
         };
         let mut signatures: Vec<ClosingSignature> = approvals
             .iter()
-            .map(|approval| {
-                let (subject, common_name) = certificate_names(&approval.certificate_pem);
-                ClosingSignature {
+            .filter_map(|approval| {
+                let key = match &approval.fingerprint_sha256 {
+                    Some(fingerprint) => SealRecordSignerKey::Certificate {
+                        certificate_sha256: fingerprint.clone(),
+                    },
+                    None if approval.is_server_held() => SealRecordSignerKey::ServerHeld {
+                        key_sha256: approval.spki_sha256.clone(),
+                    },
+                    None => return None,
+                };
+                let (subject, common_name) = approval
+                    .certificate_pem
+                    .as_deref()
+                    .map(certificate_names)
+                    .unwrap_or_default();
+                Some(ClosingSignature {
                     user_id: approval.user_id.clone(),
                     username: approval.username.clone(),
                     display_name: approval
@@ -522,10 +829,10 @@ impl SealRecord {
                         .clone()
                         .unwrap_or_else(|| approval.username.clone()),
                     signed_at: approval.signed_at,
-                    certificate_fingerprint: approval.fingerprint_sha256.clone(),
+                    key,
                     certificate_subject: subject,
                     certificate_cn: common_name,
-                }
+                })
             })
             .collect();
         signatures.sort_by(|a, b| {
@@ -627,12 +934,22 @@ async fn scheduled_channels(
         .transpose()?
         .unwrap_or_default();
     let status = get_election_status(election.status.clone()).unwrap_or_default();
+    let seal_policy = crate::services::ballot_box_seal::seal_policy(
+        &get_election_event_by_id(
+            hasura_transaction,
+            &tenant_id.to_string(),
+            &election_event_id.to_string(),
+        )
+        .await?,
+    );
     Ok(row
         .payload()
         .enabled_channels(&configured)
         .into_iter()
+        .filter(|channel| {
+            scheduled_change_applies(&status, &configured, *channel, voting_status, seal_policy)
+        })
         .map(|channel| (channel, status.status_by_channel(channel)))
-        .filter(|(_, current)| scheduled_transition_applies(current, voting_status))
         .collect())
 }
 
@@ -795,10 +1112,22 @@ async fn run_at_post(
     .await?;
     let description = if pairs.is_empty() {
         details["nothing_to_change"] = json!(true);
-        format!(
-            "Nothing to {} at {post_name} on schedule: no channel can change",
-            action_title(action).to_lowercase()
-        )
+        if action == SigningAction::CloseVoting
+            && never_opened_with_seal(hasura_transaction, tenant_id, election_event_id, post)
+                .await?
+        {
+            // With Seal at close, a Post that never opened is left as it is.
+            details["reason"] = json!(crate::services::election_event_status::NEVER_OPENED_REASON);
+            tracing::info!(%post, "Nothing to close on schedule: the Post never opened");
+            format!(
+                "Nothing to close at {post_name} on schedule: it never opened, so it stays as it is"
+            )
+        } else {
+            format!(
+                "Nothing to {} at {post_name} on schedule: no channel can change",
+                action_title(action).to_lowercase()
+            )
+        }
     } else {
         let cancelled = cancel_for_scheduled_change(
             hasura_transaction,
@@ -966,6 +1295,52 @@ pub struct PostDecision {
     pub details: Value,
 }
 
+/// Whether the event seals at close and the Post never opened (no enabled
+/// channel ever started).
+async fn never_opened_with_seal(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    election_id: Uuid,
+) -> Result<bool> {
+    let election_event = get_election_event_by_id(
+        hasura_transaction,
+        &tenant_id.to_string(),
+        &election_event_id.to_string(),
+    )
+    .await?;
+    if crate::services::ballot_box_seal::seal_policy(&election_event)
+        != sequent_core::ballot::BallotBoxSealPolicy::SEAL_AT_CLOSE
+    {
+        return Ok(false);
+    }
+    let Some(election) = get_election_by_id(
+        hasura_transaction,
+        &tenant_id.to_string(),
+        &election_event_id.to_string(),
+        &election_id.to_string(),
+    )
+    .await?
+    else {
+        return Ok(false);
+    };
+    let configured: VotingChannels = election
+        .voting_channels
+        .clone()
+        .map(serde_json::from_value)
+        .transpose()?
+        .unwrap_or_default();
+    let status = get_election_status(election.status.clone()).unwrap_or_default();
+    Ok(crate::services::election_event_status::never_opened(
+        &status,
+        &configured,
+    ))
+}
+
+/// The reason a scheduled opening records for a Post the Ballot Box Seal
+/// Policy keeps closed (the refusal code).
+pub const SEAL_KEPT_CLOSED_REASON: &str = "ballot-box-seal-policy";
+
 /// What a scheduled change (a START/END_VOTING_PERIOD row) does at each of
 /// `posts`, under [`crate::services::scheduled_outcome`] at fire time, with
 /// its log entries: a covered change runs, authorized by the signed
@@ -1027,6 +1402,12 @@ pub async fn scheduled_decisions(
             .collect());
     };
     let targets = state.posts_of(&row);
+    // With Seal at close, an opening keeps Posts with seals closed, and
+    // says so in their outcome (VOTE-FREEZE).
+    let seal_on = *voting_status == VotingStatus::OPEN
+        && crate::services::ballot_box_seal::seal_policy(
+            &get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?,
+        ) == sequent_core::ballot::BallotBoxSealPolicy::SEAL_AT_CLOSE;
     let mut decisions = vec![];
     for post in posts {
         // Only canonical ids, as stored.
@@ -1043,38 +1424,62 @@ pub async fn scheduled_decisions(
             election_id: post_id,
             explanation: state.explain(&row, Some(post_id), Moment::FireTime),
         };
-        let runs = decision.runs();
-        let details =
-            if decision.explanation.outcome == ScheduledOutcomeKind::WaitingForInitialization {
-                serde_json::to_value(&decision.explanation)?
-            } else if runs {
-                run_at_post(
-                    hasura_transaction,
-                    tenant,
-                    event,
-                    &state,
-                    &row,
-                    &decision,
-                    voting_status,
-                )
-                .await?
-            } else {
-                refuse_at_post(
-                    hasura_transaction,
-                    tenant,
-                    event,
-                    &row,
-                    post_id,
-                    Some(&decision.explanation),
-                    refusal_reason(&decision.explanation),
-                    fired_words(
-                        action,
-                        &decision.explanation,
-                        &state.post_name(Some(post_id)),
-                    ),
-                )
-                .await?
-            };
+        let mut runs = decision.runs();
+        let kept_closed = runs
+            && seal_on
+            && crate::services::ballot_box_seal::election_has_seals(
+                hasura_transaction,
+                tenant_id,
+                election_event_id,
+                post,
+            )
+            .await?;
+        let details = if kept_closed {
+            runs = false;
+            refuse_at_post(
+                hasura_transaction,
+                tenant,
+                event,
+                &row,
+                post_id,
+                Some(&decision.explanation),
+                SEAL_KEPT_CLOSED_REASON,
+                format!(
+                    "Kept {} closed on schedule: with Seal at close, voting that has closed stays closed",
+                    state.post_name(Some(post_id))
+                ),
+            )
+            .await?
+        } else if decision.explanation.outcome == ScheduledOutcomeKind::WaitingForInitialization {
+            serde_json::to_value(&decision.explanation)?
+        } else if runs {
+            run_at_post(
+                hasura_transaction,
+                tenant,
+                event,
+                &state,
+                &row,
+                &decision,
+                voting_status,
+            )
+            .await?
+        } else {
+            refuse_at_post(
+                hasura_transaction,
+                tenant,
+                event,
+                &row,
+                post_id,
+                Some(&decision.explanation),
+                refusal_reason(&decision.explanation),
+                fired_words(
+                    action,
+                    &decision.explanation,
+                    &state.post_name(Some(post_id)),
+                ),
+            )
+            .await?
+        };
         decisions.push(PostDecision {
             election_id: post.clone(),
             runs,
@@ -1517,9 +1922,17 @@ pub async fn enforce_signed_closes(
     {
         return Ok(vec![]);
     }
+    let seal_policy = crate::services::ballot_box_seal::seal_policy(
+        &get_election_event_by_id(hasura_transaction, tenant_id, election_event_id).await?,
+    );
     let state = EventState::read_for_closes(hasura_transaction, tenant, event).await?;
     let mut closed = vec![];
     for post in state.posts.iter().map(|post| post.id) {
+        // Retained closes do not use the editable-row evaluator, but still
+        // require the same installed scope and saved direct approval rules.
+        if state.direct_approval_unavailable_for(SigningAction::CloseVoting, Some(post)) {
+            continue;
+        }
         let Some(approval) = state.approval(Some(post)) else {
             continue;
         };
@@ -1546,15 +1959,38 @@ pub async fn enforce_signed_closes(
                 continue;
             };
             let status = get_election_status(election.status.clone()).unwrap_or_default();
+            let configured: VotingChannels = election
+                .voting_channels
+                .clone()
+                .map(serde_json::from_value)
+                .transpose()?
+                .unwrap_or_default();
+            // Only the signed channels; with Seal at close, a signed channel
+            // that never started closes too when the Post ran.
             let pairs: Vec<(VotingStatusChannel, VotingStatus)> =
                 remaining_signed_close_channels(&state, approval, post, close, due)
                     .into_iter()
-                    .map(|channel| (channel, status.status_by_channel(channel)))
-                    .filter(|(_, current)| {
-                        scheduled_transition_applies(current, &VotingStatus::CLOSED)
+                    .filter(|channel| {
+                        scheduled_change_applies(
+                            &status,
+                            &configured,
+                            *channel,
+                            &VotingStatus::CLOSED,
+                            seal_policy,
+                        )
                     })
+                    .map(|channel| (channel, status.status_by_channel(channel)))
                     .collect();
             if pairs.is_empty() {
+                if seal_policy == sequent_core::ballot::BallotBoxSealPolicy::SEAL_AT_CLOSE
+                    && crate::services::election_event_status::never_opened(&status, &configured)
+                {
+                    tracing::info!(
+                        %post,
+                        reason = crate::services::election_event_status::NEVER_OPENED_REASON,
+                        "Nothing to close at its signed time: the Post never opened, so it stays as it is"
+                    );
+                }
                 continue;
             }
             let subject = VotingSubject::new(&pairs);

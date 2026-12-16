@@ -103,6 +103,11 @@ interface ExportElectionMenuProps {
     onCreateTransmissionPackage?: (v: {area_id: string; election_id: string}) => void
     tenantId?: string | null
     resultsEventId?: string | null
+    /**
+     * The event's menu: the type of its tally, whose ballot images and VVPAT
+     * of All Posts it offers unless the tally is an initialization report.
+     */
+    allPostsTallyType?: string | null
 }
 
 export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => {
@@ -118,6 +123,7 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
         onCreateTransmissionPackage,
         tenantId,
         resultsEventId,
+        allPostsTallyType,
     } = props
     const {globalSettings} = useContext(SettingsContext)
     const {t} = useTranslation()
@@ -232,20 +238,23 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
                     {documentsList?.map((documents) => (
                         <React.Fragment key={documents.class_type + documents.name}>
                             {awaitingSignatures(documents.documents) ? (
-                                <>
-                                    <MenuItem disabled className="tally-document-item awaiting">
-                                        {t("signing.results.awaiting", {item: documents.name})}
-                                    </MenuItem>
-                                    <ReportRequestLinks
-                                        electionEventId={electionEventId}
-                                        reportType={tallyType ?? ""}
-                                        electionId={electionId}
-                                        resultsEventId={resultsEventId}
-                                        resultsDocumentId={documents.documents.json}
-                                        variant="menu"
-                                        onOpen={handleClose}
-                                    />
-                                </>
+                                // The results snapshot never carries the signed PDF: its
+                                // request does, live. Once released it downloads; while
+                                // waiting it opens with its progress.
+                                <ReportRequestLinks
+                                    electionEventId={electionEventId}
+                                    reportType={tallyType ?? ""}
+                                    electionId={electionId}
+                                    resultsEventId={resultsEventId}
+                                    resultsDocumentId={documents.documents.json}
+                                    variant="menu"
+                                    onOpen={handleClose}
+                                    fallback={
+                                        <MenuItem disabled className="tally-document-item awaiting">
+                                            {t("signing.results.awaiting", {item: documents.name})}
+                                        </MenuItem>
+                                    }
+                                />
                             ) : null}
                             {EXPORT_FORMATS.map((format) =>
                                 isExportFormatDisabled(documents.documents, format.value) ? null : (
@@ -342,6 +351,34 @@ export const ExportElectionMenu: React.FC<ExportElectionMenuProps> = (props) => 
                                 reportType={ETemplateType.BALLOT_IMAGES}
                                 electionEventId={electionEventId}
                                 electionId={electionId}
+                                tallySessionId={tallySessionId}
+                            />
+                            <GenerateReport
+                                handleClose={handleClose}
+                                reportType={ETemplateType.VVPAT}
+                                electionEventId={electionEventId}
+                                electionId={electionId}
+                                tallySessionId={tallySessionId}
+                            />
+                        </>
+                    ) : null}
+                    {globalSettings?.ACTIVATE_MIRU_EXPORT &&
+                    !electionId &&
+                    allPostsTallyType &&
+                    allPostsTallyType !== ETallyType.INITIALIZATION_REPORT ? (
+                        <>
+                            <GenerateReport
+                                handleClose={handleClose}
+                                reportType={ETemplateType.BALLOT_IMAGES}
+                                electionEventId={electionEventId}
+                                electionId=""
+                                tallySessionId={tallySessionId}
+                            />
+                            <GenerateReport
+                                handleClose={handleClose}
+                                reportType={ETemplateType.VVPAT}
+                                electionEventId={electionEventId}
+                                electionId=""
                                 tallySessionId={tallySessionId}
                             />
                         </>

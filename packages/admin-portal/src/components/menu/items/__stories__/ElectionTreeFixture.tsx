@@ -170,13 +170,54 @@ export const archivedTreeData = (): DynEntityType => ({
     electionEvents: [eventNode(eventRows()[2], false)],
 })
 
+/**
+ * A row whose texts exist only in `language`, which its event and elections
+ * make their default: the shape a historical import with that default writes.
+ */
+function onlyIn<T extends {presentation?: unknown}>(language: string, row: T): T {
+    const presentation = (row.presentation ?? {}) as {
+        i18n?: Record<string, object>
+        language_conf?: object
+    }
+    const i18n = presentation.i18n ?? {}
+    return {
+        ...row,
+        presentation: {
+            ...presentation,
+            i18n: {en: {}, [language]: i18n[language] ?? i18n.en ?? {}},
+            ...(presentation.language_conf
+                ? {
+                      language_conf: {
+                          ...presentation.language_conf,
+                          default_language_code: language,
+                      },
+                  }
+                : {}),
+        },
+    }
+}
+
 export interface TreeServicesOptions {
     /** What reading the tree does. */
     reads?: ReadState
+    /** Every text only in this language, the event's and elections' default. */
+    onlyLanguage?: string
     /** Whether changing or deleting a resource fails. */
     writeFailure?: boolean
+    /** The failure's message, e.g. the database's `ballot_box_sealed` refusal. */
+    writeError?: string
+    /** The elections with ballot box seals (VOTE-FREEZE), which can't be deleted. */
+    sealedElectionIds?: string[]
+    /** The events with ballot box seals, which can't be deleted. */
+    sealedEventIds?: string[]
+    /** The election event deletion's refusal (`error_msg`), e.g. the sealed event's. */
+    deleteRefusal?: string
+    /** The council event seals its ballot boxes at close (VOTE-FREEZE). */
+    sealAtClose?: boolean
     /** How the election event deletion task ends. */
     deleteTask?: ETaskExecutionStatus
+    /** More GraphQL operations, e.g. a screen's, answered beside the tree's. */
+    handlers?: Parameters<typeof graphqlBoundary>[0]
 }
 
 export interface TreeServices {
@@ -197,23 +238,66 @@ const settle = <T,>(reads: ReadState, value: () => T): T | Promise<never> => {
 export function treeServices({
     reads = "records",
     writeFailure = false,
+    writeError = "Synthetic write service unavailable",
+    sealedElectionIds = [],
+    sealedEventIds = [],
+    deleteRefusal,
+    sealAtClose = false,
     deleteTask = ETaskExecutionStatus.SUCCESS,
+    handlers = {},
+    onlyLanguage,
 }: TreeServicesOptions = {}): TreeServices {
+    const texts = <T extends {presentation?: unknown}>(rows: T[]): T[] =>
+        onlyLanguage ? rows.map((row) => onlyIn(onlyLanguage, row)) : rows
     const data = resourceBoundary(
         {
             sequent_backend_tenant: [tenantRecord],
-            sequent_backend_election_event: eventRows(),
-            sequent_backend_election: electionRows(),
-            sequent_backend_contest: contestRows(),
-            sequent_backend_candidate: candidateRows(),
+            // Only the first event seals at close, and only with sealAtClose: the others
+            // say they don't, since an event without a policy seals at close (#4445).
+            sequent_backend_election_event: texts(eventRows()).map((row, index) => ({
+                ...row,
+                presentation: {
+                    ...(row.presentation as object),
+                    ballot_box_seal_policy:
+                        sealAtClose && index === 0 ? "seal-at-close" : "do-not-seal",
+                },
+            })),
+            sequent_backend_election: texts(electionRows()),
+            sequent_backend_contest: texts(contestRows()),
+            sequent_backend_candidate: texts(candidateRows()),
             sequent_backend_document: [
                 {id: IMAGE_DOCUMENT_ID, tenant_id: STORY_IDS.tenant, name: "mayor.png"},
             ],
         },
-        writeFailure ? {writeError: "Synthetic write service unavailable"} : {}
+        writeFailure ? {writeError} : {}
     )
     const graphql = graphqlBoundary(
         {
+            GetEventBallotBoxSeals: ({variables}) => ({
+                data: {
+                    sequent_backend_ballot_box_seal: sealedEventIds.includes(
+                        String(variables.electionEventId)
+                    )
+                        ? [{id: "00000000-0000-4000-8000-000000000009"}]
+                        : [],
+                },
+            }),
+            GetBallotBoxSeals: ({variables}) => ({
+                data: {
+                    sequent_backend_ballot_box_seal: (variables.electionIds as string[])
+                        .filter((id) => sealedElectionIds.includes(id))
+                        .map((id, index) => ({
+                            id: `00000000-0000-4000-8000-00000000000${index + 1}`,
+                            election_id: id,
+                            area_id: STORY_IDS.area,
+                            area: {id: STORY_IDS.area, name: "Spain"},
+                            status: "published",
+                            closed_at: "2028-05-08T11:01:00Z",
+                            grace_deadline: "2028-05-08T11:01:00Z",
+                            closed_by: {kind: "scheduled"},
+                        })),
+                },
+            }),
             election_events_tree: ({variables}) =>
                 settle(reads, () => ({
                     data: {
@@ -258,8 +342,10 @@ export function treeServices({
                     data: {
                         delete_election_event: {
                             id: String(variables.electionEventId),
-                            error_msg: null,
-                            task_execution: task,
+                            error_msg: deleteRefusal ?? null,
+                            task_execution: deleteRefusal
+                                ? {...task, execution_status: ETaskExecutionStatus.FAILED}
+                                : task,
                         },
                     },
                 }
@@ -277,6 +363,7 @@ export function treeServices({
                     ],
                 },
             }),
+            ...handlers,
         },
         {schema: true}
     )

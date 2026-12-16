@@ -4,7 +4,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import React from "react"
 import "@testing-library/jest-dom"
-import {fireEvent, render, screen, waitFor} from "@testing-library/react"
+import {act, fireEvent, render, screen, waitFor} from "@testing-library/react"
 import {
     ApolloClient,
     ApolloLink,
@@ -17,6 +17,7 @@ import {downloadUrl} from "@sequentech/ui-core"
 import {IPermissions} from "@/types/keycloak"
 import {RequestsTab} from "./RequestsTab"
 import {signaturesAccess} from "./signingSettings"
+import {REQUESTS_REFRESH_MS} from "./useBoundedRefresh"
 
 jest.mock("@sequentech/ui-core", () => ({
     ...jest.requireActual("../../../../../ui-core/src/utils/typechecks"),
@@ -59,7 +60,7 @@ const access = signaturesAccess((permission) =>
 let operations: string[]
 let client: ApolloClient<NormalizedCacheObject>
 
-const clientExporting = (url: string | null) =>
+const clientExporting = (url: string | null, requests: object[] = []) =>
     new ApolloClient({
         cache: new InMemoryCache({addTypename: false}),
         link: new ApolloLink(
@@ -67,7 +68,7 @@ const clientExporting = (url: string | null) =>
                 new Observable((observer) => {
                     operations.push(operation.operationName)
                     const responses: Record<string, object> = {
-                        GetSigningRequests: {sequent_backend_signing_request: []},
+                        GetSigningRequests: {sequent_backend_signing_request: requests},
                         SigningEventInfo: {signingEventInfo: {time_zone: null, titles: {}}},
                         SigningExportRequests: {
                             signingExportRequests: {
@@ -120,10 +121,10 @@ it("downloads the export from its link, without the document routes", async () =
         expect(screen.getByText("signing.requests.exportCsv").closest("button")).toBeEnabled()
     )
     // Beside the event's zone, which the times are shown in.
-    expect(operations.filter((name) => name !== "SigningEventInfo")).toEqual([
-        "GetSigningRequests",
-        "SigningExportRequests",
-    ])
+    // Beside the held reports' names, which title the report requests.
+    expect(
+        operations.filter((name) => !["SigningEventInfo", "GetHeldReportRequests"].includes(name))
+    ).toEqual(["GetSigningRequests", "SigningExportRequests"])
 })
 
 it("downloads through the document routes when the export has no link", async () => {
@@ -132,4 +133,167 @@ it("downloads through the document routes when the export has no link", async ()
         expect(downloadUrl).toHaveBeenCalledWith(DOCUMENT_URL, "signing.requests.exportFileName")
     )
     expect(operations).toEqual(expect.arrayContaining(["GetDocument", "FetchDocument"]))
+})
+
+const signedRequest = (memberKeyId: string | null) => ({
+    id: "request",
+    action: "close-voting",
+    election_id: null,
+    area_id: null,
+    code: "ABCD-1234",
+    required: 2,
+    status: "waiting",
+    cancel_reason: null,
+    requested_by_username: "requester",
+    requested_by_name: null,
+    created_at: "2026-05-11T08:00:00Z",
+    expires_at: null,
+    approvals: [
+        {
+            id: "approval",
+            username: "maria",
+            display_name: "Maria L. Santos",
+            signed_at: "2026-05-11T08:05:00Z",
+            member_key_id: memberKeyId,
+        },
+    ],
+})
+
+it.each([
+    ["a server-held key", "key", true],
+    ["a certificate", null, false],
+])("tells a signature made with %s", async (_label, memberKeyId, serverHeld) => {
+    client = clientExporting(null, [signedRequest(memberKeyId)])
+    render(
+        <ApolloProvider client={client}>
+            <RequestsTab electionEventId="event" access={access} />
+        </ApolloProvider>
+    )
+    await screen.findByText("signing.requests.lastSignatureBy")
+    expect(screen.queryAllByText("signing.requests.serverHeldKey")).toHaveLength(serverHeld ? 1 : 0)
+})
+
+describe("refreshing the list", () => {
+    const LABEL = "signing.actions.close-voting.label"
+    const NEW_LABEL = "signing.actions.open-voting.label"
+    const later = {
+        ...signedRequest(null),
+        id: "later",
+        action: "open-voting",
+        code: "EFGH-5678",
+        approvals: [],
+    }
+    let reads: Array<object[] | Error>
+
+    // Every read of the list answers with the next of `reads` (the last one
+    // repeats); anything but a read is recorded and refused.
+    const refreshingClient = () =>
+        new ApolloClient({
+            cache: new InMemoryCache({addTypename: false}),
+            link: new ApolloLink(
+                (operation) =>
+                    new Observable((observer) => {
+                        operations.push(operation.operationName)
+                        if (operation.operationName === "SigningEventInfo") {
+                            observer.next({
+                                data: {signingEventInfo: {time_zone: null, titles: {}}},
+                            })
+                            observer.complete()
+                            return
+                        }
+                        if (operation.operationName !== "GetSigningRequests") {
+                            observer.error(new Error(`Unexpected: ${operation.operationName}`))
+                            return
+                        }
+                        const next = (reads.length > 1 ? reads.shift() : reads[0]) as
+                            | object[]
+                            | Error
+                        if (next instanceof Error) {
+                            observer.error(next)
+                            return
+                        }
+                        observer.next({data: {sequent_backend_signing_request: next}})
+                        observer.complete()
+                    })
+            ),
+        })
+
+    const listReads = () => operations.filter((name) => name === "GetSigningRequests").length
+    const advance = async (ms: number) => {
+        await act(async () => {
+            await jest.advanceTimersByTimeAsync(ms)
+        })
+    }
+    const renderTab = () => {
+        client = refreshingClient()
+        return render(
+            <ApolloProvider client={client}>
+                <RequestsTab electionEventId="event" access={access} />
+            </ApolloProvider>
+        )
+    }
+
+    beforeEach(() => {
+        jest.useFakeTimers({doNotFake: ["queueMicrotask", "nextTick", "setImmediate"]})
+        Object.defineProperty(document, "visibilityState", {
+            configurable: true,
+            get: () => "visible",
+        })
+    })
+    afterEach(() => {
+        jest.useRealTimers()
+    })
+
+    it("shows a request started elsewhere and keeps the signatures as they were", async () => {
+        reads = [[signedRequest(null)], [later, signedRequest(null)]]
+        renderTab()
+        await screen.findByText(LABEL)
+        expect(listReads()).toBe(1)
+
+        await advance(REQUESTS_REFRESH_MS)
+        await screen.findByText(NEW_LABEL)
+        expect(listReads()).toBe(2)
+        // The earlier request still shows its signature: a refresh only reads.
+        expect(screen.getByText(LABEL)).toBeInTheDocument()
+        expect(screen.getAllByText("signing.requests.lastSignatureBy")).toHaveLength(1)
+        expect(
+            operations.every((name) =>
+                ["GetSigningRequests", "SigningEventInfo", "GetHeldReportRequests"].includes(name)
+            )
+        ).toBe(true)
+    })
+
+    it("reads at most once per interval", async () => {
+        reads = [[signedRequest(null)]]
+        renderTab()
+        await screen.findByText(LABEL)
+        // findByText moves the fake clock a little, so the checks stay clear
+        // of the interval's edges.
+        await advance(REQUESTS_REFRESH_MS / 2)
+        expect(listReads()).toBe(1)
+        await advance(REQUESTS_REFRESH_MS * 3)
+        expect(listReads()).toBe(4)
+    })
+
+    it("keeps the list when a refresh fails", async () => {
+        reads = [[signedRequest(null)], new Error("offline"), [signedRequest(null)]]
+        renderTab()
+        await screen.findByText(LABEL)
+        await advance(REQUESTS_REFRESH_MS)
+        expect(listReads()).toBe(2)
+        expect(screen.getByText(LABEL)).toBeInTheDocument()
+        expect(screen.queryByText("signing.loadError")).not.toBeInTheDocument()
+    })
+
+    it("stops reading once the tab is gone", async () => {
+        reads = [[signedRequest(null)]]
+        const {unmount} = renderTab()
+        await screen.findByText(LABEL)
+        unmount()
+        await advance(REQUESTS_REFRESH_MS * 5)
+        await act(async () => {
+            window.dispatchEvent(new Event("focus"))
+        })
+        expect(listReads()).toBe(1)
+    })
 })
