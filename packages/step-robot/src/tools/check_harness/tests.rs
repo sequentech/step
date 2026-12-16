@@ -1,11 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! `test_robot.py`'s harness-check cases: CoverageIndexTests' Bash, workspace
-//! and option cases, RustfmtProbeTests, ShardPartitionTests and
-//! WorkflowShardTests' preflight case. The Python-only cases (BatteryElection's
-//! attribute surface, TempSiteTests and the suite-library reach) went with
-//! those checks; see the module documentation.
+//! The harness checks: the Bash, workspace and option cases, the rustfmt
+//! probe, the shard partition, the workflow's shards and the battery's freedom
+//! from Python files.
 
 #![allow(clippy::unwrap_used)]
 
@@ -343,34 +341,29 @@ fn the_real_shards_partition_the_battery() {
 }
 
 #[test]
-fn the_preflight_runs_while_python_unit_tests_remain() {
+fn the_battery_holds_no_python_file() {
     let checkout = checkout();
-    assert_eq!(
-        preflight_problems(&checkout, &checkout.workflow()),
-        Vec::<String>::new()
-    );
-    let modules = python_test_modules(&checkout);
-    assert!(!modules
-        .iter()
-        .any(|m| m.ends_with("journeys/test_journeys.py")));
+    assert_eq!(python_problems(&checkout), Vec::<String>::new());
     let directory = tempfile::tempdir().unwrap();
-    let workflow = directory.path().join("robot-election.yml");
-    std::fs::write(&workflow, "run: cargo test -p step-robot\n").unwrap();
-    let problems = preflight_problems(&checkout, &workflow);
-    assert_eq!(problems.is_empty(), modules.is_empty());
-    if !modules.is_empty() {
-        assert!(problems[0].contains("does not run python3 -m scripts.e2e.preflight"));
-    }
+    let robot = directory.path().join("scripts/e2e/robot/battery/common");
+    std::fs::create_dir_all(robot.join("__pycache__")).unwrap();
+    std::fs::write(robot.join("BatteryElection.py"), "").unwrap();
+    std::fs::write(robot.join("__pycache__/cached.py"), "").unwrap();
+    std::fs::write(robot.join("requirements.txt"), "").unwrap();
+    std::fs::write(robot.join("battery.robot"), "").unwrap();
+    let other = Checkout {
+        root: directory.path().canonicalize().unwrap(),
+    };
     assert_eq!(
-        preflight_problems(&checkout, &directory.path().join("none.yml")),
-        [format!(
-            "{}: no such workflow",
-            directory.path().join("none.yml").display()
-        )]
+        python_problems(&other),
+        [
+            "scripts/e2e/robot/battery/common/BatteryElection.py: the battery runs on step-robot; remove this Python file",
+            "scripts/e2e/robot/battery/common/requirements.txt: the battery runs on step-robot; remove this Python file",
+        ]
     );
 }
 
-// test_check_harness.py: the rules on a synthetic workflow and battery.
+// The rules on a synthetic workflow and battery.
 
 const SUITE: &str = "*** Test Cases ***\nCore case\n    [Tags]    lane-core\n    No Operation\n\nStack case\n    [Tags]    lane-stack\n    No Operation\n";
 const PLURALITY: &str = "*** Test Cases ***\nFive ballots\n    No Operation\n";
@@ -562,10 +555,6 @@ fn a_missing_plan_or_workflow_is_a_problem_not_a_crash() {
     let shards = Shards::new();
     let missing = shards.workflow.with_file_name("absent.yml");
     let checkout = checkout();
-    assert_eq!(
-        preflight_problems(&checkout, &missing),
-        [format!("{}: no such workflow", missing.display())]
-    );
     std::fs::write(&shards.workflow, derived_workflow("battery-shards.json")).unwrap();
     assert_eq!(
         shard_problems(

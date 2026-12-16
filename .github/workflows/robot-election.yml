@@ -181,15 +181,6 @@ jobs:
           STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot
         run: python3 -m unittest scripts.e2e.test_run_safety -v
 
-      # The Python keyword libraries' own unit tests, while the browser lane's libraries are Python.
-      - name: Check the Python keyword libraries' unit tests with the pinned wheels
-        run: |
-          wheelhouse="$RUNNER_TEMP/robot-wheels"
-          python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
-            -r scripts/e2e/robot/requirements.txt --dest "$wheelhouse"
-          wheels=("$wheelhouse"/robotframework-*.whl)
-          PYTHONPATH="${wheels[0]}" STEP_E2E_REQUIRE_ROBOT=1 python3 -m scripts.e2e.preflight
-
       - name: Dry-run every lane, check the harness and the shard partition, and report coverage
         env:
           STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot
@@ -322,16 +313,8 @@ jobs:
           name: robot-election-images
           path: ${{ env.STEP_E2E_IMAGES_DIR }}
 
-      - name: Download the pinned Robot and browser wheels
-        run: |
-          find "$STEP_E2E_BIN_DIR" -maxdepth 1 -type f -exec chmod +x {} +
-          wheelhouse="$RUNNER_TEMP/robot-wheels"
-          python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
-            -r scripts/e2e/robot/requirements.txt --dest "$wheelhouse"
-          python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
-            --python-version 3.11 --implementation cp \
-            --platform manylinux_2_28_x86_64 --platform manylinux1_x86_64 \
-            -r scripts/e2e/robot/battery/portal/requirements-browser.txt --dest "$wheelhouse"
+      - name: Make the binaries runnable
+        run: find "$STEP_E2E_BIN_DIR" -maxdepth 1 -type f -exec chmod +x {} +
 
       - name: Run the ${{ matrix.shard }} shard
         env:
@@ -347,7 +330,7 @@ jobs:
           if [[ -n $EXCLUDE ]]; then args+=(--exclude "$EXCLUDE"); fi
           if [[ -n $TEST ]]; then args+=(--test "$TEST"); fi
           if [[ $BROWSER_SET == all ]]; then args+=(--nightly); fi
-          PIP_NO_INDEX=1 PIP_FIND_LINKS="$RUNNER_TEMP/robot-wheels" scripts/e2e/run-battery.sh "${args[@]}"
+          scripts/e2e/run-battery.sh "${args[@]}"
 
       - name: Record the background seed and its replay commands in the summary
         if: always()
@@ -374,7 +357,7 @@ jobs:
           # screenshots, the coverage report, the background seed and the service status.
           (
             cd "$results"
-            find robot coverage -type f \( -name output.xml -o -name log.html -o -name report.html \
+            find robot coverage -type f \( -name output.xml \
               -o -name '*.png' -o -name 'coverage.md' -o -name 'coverage.json' -o -name explorer.json \) 2> /dev/null
             # Evidence of failed tests and of one test per story: the Explorer's downloads and
             # portal views. The scanner below also reads inside its archives and databases.
@@ -528,7 +511,7 @@ jobs:
             while IFS= read -r output; do
               outputs+=("$output")
               if [[ $output == */robot/plurality/output.xml ]]; then plurality+=("$output"); fi
-            done <<< "$(find "$directory/robot" -name output.xml -not -path '*/combined/*' 2> /dev/null)"
+            done <<< "$(find "$directory/robot" -name output.xml 2> /dev/null)"
           done
           if ((${#missing[@]})); then
             echo "::error::No report from planned shard(s): ${missing[*]}"

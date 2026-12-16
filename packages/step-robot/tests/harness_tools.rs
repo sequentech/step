@@ -618,7 +618,7 @@ fn pull_requests_run_every_browser_case_and_strict_coverage_only_when_full() {
     assert!(!workflow.contains("schedule:"));
 }
 
-// WorkflowShardTests (the preflight case is in src/tools/check_harness/tests.rs)
+// WorkflowShardTests (the no-Python case is in src/tools/check_harness/tests.rs)
 
 #[test]
 fn the_matrix_and_the_aggregate_derive_from_the_plan() {

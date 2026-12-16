@@ -16,19 +16,16 @@
 //!   rustfmt-clean.
 //! - The runner scripts use no Bash 4 syntax: they must run under the Bash 3.2
 //!   that macOS ships.
-//! - While Python unit-test modules remain under scripts/e2e, the workflow
-//!   runs `python3 -m scripts.e2e.preflight`, which collects them by name.
+//! - The .robot battery runs on step-robot alone: no Python file and no pip
+//!   requirements file lives under scripts/e2e/robot.
 //! - For each product, every battery case that product runs (no
 //!   `product:<other>` tag) lands in exactly one CI shard whose lanes include
 //!   its lane tag, every shard selects at least one case, and the aggregate
 //!   coverage job expects exactly the matrix shards with their lanes.
 //!
-//! The Python version also read the Python keyword libraries' syntax trees
-//! (BatteryElection's attribute surface, the temporary files each library
-//! makes, and whether a suite's libraries import the stack or a browser
-//! client). Those checks belong with the Python libraries; the lanes
-//! step-robot runs use the Rust libraries, whose compiler and
-//! `libraries::scratch` cover the first two.
+//! The Python version also read the Python keyword libraries' syntax trees.
+//! Those libraries are gone; the Rust libraries' compiler and
+//! `libraries::scratch` cover what those checks guarded.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -60,8 +57,6 @@ const DERIVED: [(&str, &str); 2] = [
         "ROBOT_SHARDS: ${{ needs.plan.outputs.shards }}",
     ),
 ];
-/// The command that runs the Python unit-test modules left under scripts/e2e.
-pub const PREFLIGHT: &str = "python3 -m scripts.e2e.preflight";
 
 #[allow(clippy::expect_used)]
 fn regex(pattern: &str) -> Regex {
@@ -363,44 +358,25 @@ pub fn scripts(checkout: &Checkout) -> Vec<PathBuf> {
     found
 }
 
-/// The Python unit-test modules the preflight collects: test_*.py under
-/// scripts/e2e, except the planning directory's and the live journeys suite.
-pub fn python_test_modules(checkout: &Checkout) -> Vec<PathBuf> {
-    let own = [
-        checkout.harness().join("robot/planning"),
-        checkout.harness().join("journeys/test_journeys.py"),
-    ];
-    files_named(&checkout.harness(), &|name| {
-        name.starts_with("test_") && name.ends_with(".py")
+/// Python files and pip requirements under scripts/e2e/robot: the battery runs on step-robot,
+/// which resolves a `Library` import by its name, so none is needed.
+pub fn python_problems(checkout: &Checkout) -> Vec<String> {
+    files_named(&checkout.harness().join("robot"), &|name| {
+        name.ends_with(".py") || (name.starts_with("requirements") && name.ends_with(".txt"))
     })
     .into_iter()
     .filter(|path| {
         !path
             .components()
             .any(|part| part.as_os_str() == "__pycache__")
-            && !own.iter().any(|own| path.starts_with(own))
+    })
+    .map(|path| {
+        format!(
+            "{}: the battery runs on step-robot; remove this Python file",
+            checkout.relative(&path)
+        )
     })
     .collect()
-}
-
-/// While Python unit tests remain, the workflow runs the preflight that collects them.
-pub fn preflight_problems(checkout: &Checkout, workflow: &Path) -> Vec<String> {
-    let Ok(text) = std::fs::read_to_string(workflow) else {
-        return vec![format!("{}: no such workflow", checkout.relative(workflow))];
-    };
-    let modules = python_test_modules(checkout);
-    if modules.is_empty() || text.contains(PREFLIGHT) {
-        return vec![];
-    }
-    vec![format!(
-        "{} does not run {PREFLIGHT}, which collects {}",
-        checkout.relative(workflow),
-        modules
-            .iter()
-            .map(|path| checkout.relative(path))
-            .collect::<Vec<_>>()
-            .join(", ")
-    )]
 }
 
 /// A value of the plan as Python's str() shows it.
@@ -763,7 +739,7 @@ pub fn problems(checkout: &Checkout, require_rustfmt: bool) -> Vec<String> {
     problems.extend(lanes);
     problems.extend(layers);
     problems.extend(bash_problems(checkout, &scripts(checkout)));
-    problems.extend(preflight_problems(checkout, &checkout.workflow()));
+    problems.extend(python_problems(checkout));
     problems.extend(shard_problems(
         checkout,
         &checkout.plan(),
