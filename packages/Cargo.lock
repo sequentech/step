@@ -10455,8 +10455,11 @@ dependencies = [
  "indexmap 2.14.2",
  "rand 0.8.6",
  "regex",
+ "ring",
  "roxmltree 0.20.0",
  "rusqlite",
+ "rustls 0.23.35",
+ "rustls-pki-types",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -10465,6 +10468,7 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+ "x509-parser 0.18.1",
  "zip 2.4.2",
 ]
 

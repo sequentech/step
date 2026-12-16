@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 
 pub mod coverage;
+pub mod credential_issuer;
 pub mod plan_configurations;
 pub mod robot_data;
 pub mod stories;
@@ -24,6 +25,7 @@ type Tool = fn(&[String]) -> anyhow::Result<u8>;
 /// Every tool, by subcommand name.
 const TOOLS: &[(&str, Tool)] = &[
     ("coverage", coverage::run),
+    ("credential-issuer", credential_issuer::run),
     ("plan-configurations", plan_configurations::run),
 ];
 
