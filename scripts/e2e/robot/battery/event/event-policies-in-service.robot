@@ -138,6 +138,18 @@ An administrator without the event's permission label cannot import it
     Then the import refusal should report "The election event's permission label is outside the user's permission labels"
     And no election event from this case should be stored
 
+An event reader sees a labelled event only while they hold its permission label
+    [Documentation]    Release 10.1's Hasura admits an event row to the election-event-read role only
+    ...                when its permission label is empty or one the reader holds
+    ...                (hasura/metadata/databases/backend-db/tables/sequent_backend_election_event.yaml:287-297).
+    ...                The administrator holds no label, so the same row disappears once it carries one.
+    [Tags]    scope:event    product:release-10.1
+    Given a synthetic election event with 1 eligible voters
+    When the administrator imports the election event
+    Then an event reader should see the event
+    When the stored event's permission label becomes "robot-label-held-by-nobody"
+    Then an event reader should not see the event
+
 The stored event has no permission label when none is imported
     [Tags]    scope:event    -layer:service-behaviour    layer:import-persistence-publication-contract    product:release-10.1
     Given a synthetic election event with 1 eligible voters

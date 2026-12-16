@@ -36,6 +36,9 @@ pub const BRANDING_ICON: &str = "link[rel=icon][data-page-branding]";
 pub const HEADER: &str = "header.header-class";
 pub const VOTER_DETAILS: &str = "header.header-class .header-actions";
 pub const LANGUAGE_BUTTON: &str = "#lang-button";
+/// Release 10.1's language menu items: plain menu items named in their own
+/// language, with no `lang` attribute (ui-essentials LanguageMenu.tsx).
+pub const LANGUAGE_OPTION: &str = ".language-option";
 pub const CANDIDATE_TITLE: &str = ".candidate-title";
 pub const CANDIDATE_ITEM: &str = ".candidate-item";
 pub const CANDIDATE_LINK: &str = "a.candidate-link";
@@ -226,6 +229,34 @@ fn kw_languages(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
                 "Expected languages {}, found {}",
                 tuple_repr(&expected),
                 repr(&Json::Array(codes))
+            )));
+        }
+        Ok(())
+    })
+}
+
+/// "the language menu should list": the open menu's item names, in order.
+fn kw_language_names(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let expected: Vec<String> = args
+        .varargs
+        .iter()
+        .map(|value| value.to_robot_string())
+        .collect();
+    with_page(ctx, |page, _| {
+        page.locator(LANGUAGE_BUTTON).click()?;
+        let options = page.locator(LANGUAGE_OPTION);
+        options.first().wait_for()?;
+        let mut names = Vec::new();
+        for option in options.all()? {
+            names.push(option.inner_text()?.trim().to_string());
+        }
+        page.keyboard().press("Escape")?;
+        options
+            .first()
+            .wait_for_with(WaitFor::default().state(WaitState::Hidden))?;
+        if names != expected {
+            return Err(assertion(format!(
+                "Expected languages {expected:?}, found {names:?}"
             )));
         }
         Ok(())
@@ -494,6 +525,11 @@ fn page_keywords() -> Vec<KeywordDef> {
             "the language menu should offer",
             &["*expected"],
             kw_languages,
+        ),
+        KeywordDef::native(
+            "the language menu should list",
+            &["*expected"],
+            kw_language_names,
         ),
         KeywordDef::native(
             "the information link and picture for ${name} should be",

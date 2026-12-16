@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 *** Settings ***
-Documentation    OVCS-only voter options, observed in the real voting portal: how the browser
+Documentation    Voter options (VO-R1 and VO-R2 are release 10.1's; the rest are OVCS-only), observed in the real voting portal: how the browser
 ...              signs the ballot (voter_signing_policy), the ballot box's signed receipts
 ...              (receipts.policy), screen capture protection (screen_capture_policy), spoken
 ...              instructions (audio_instructions_policy), the voter's display settings
@@ -48,6 +48,28 @@ An event with one council contest whose voter options are
     ...    election_event_presentation.audio_instructions_policy=${audio}
     ...    election_event_presentation.voter_accessibility_settings_policy=${accessibility}
     ...    contests.0.presentation.candidates_layout=${layout}
+
+An event with one council contest whose ballots are signed by the policy
+    [Arguments]    ${signing}
+    [Documentation]    Release 10.1's voter options: only the signing policy, since 10.1 has no
+    ...                receipts, capture, audio, accessibility or layout policy. Alice has no English
+    ...                description entry at all: release 10.1's translate (ui-core
+    ...                services/translate.ts:9-23) returns an English entry even when it is null, so
+    ...                a null one would hide her plain description where OVCS falls back to it.
+    An event with one election and one council contest for Alice, Bob and Carol
+    The council contest allows at most 1 selections
+    The council contest allows unfilled positions without asking
+    The election casts without a confirmation question
+    The audit button is shown beside the cast button
+    Candidates are listed alphabetically
+    The event setting "presentation.voter_signing_policy" is ${signing}
+    The candidate Alice setting "description" is Retired teacher
+    The fixture leaves out the candidate Alice setting "presentation.i18n.en.description"
+    The candidate Bob setting "description" is Not shown when an English one exists
+    The candidate Bob setting "presentation.i18n.en.description" is Nurse
+    The administrator imports the event, prepares it and opens online voting
+    The published ballot style settings should be
+    ...    election_event_presentation.voter_signing_policy=${signing}
 
 The voter challenges the ballot and it opens with the published key
     The voter challenges the ballot and downloads it
@@ -170,6 +192,46 @@ VO-4 Credential-signed ballots from the test issuer
     When the voter challenges the ballot and it opens with the published key
     Then the challenged ballot should carry a voter signature and a credential
     And the challenged ballot's credential should come from the test issuer
+    When the voter starts again and reviews Alice alone
+    And the voter casts the ballot
+    Then the dialog at cast should be none
+    And the receipt should show a ballot ID
+    And exactly one ballot should be stored: the fresh one on the receipt
+
+VO-R1 Release 10.1 unsigned ballots carry no voter signature, and the candidates show their descriptions
+    [Documentation]    Release 10.1 signs a ballot in the browser only under with-signature
+    ...                (voting-portal hooks/useEncryptBallotForReview.ts:39-65).
+    [Tags]    -product:ovcs    product:release-10.1    scope:candidate    scope:candidate.presentation
+    Given an event with one council contest whose ballots are signed by the policy    no-signature
+    When the voter signs in to the voting portal
+    And the voter starts voting
+    Then the candidates should be drawn as a list
+    And the candidates should be listed as    Alice    Bob    Carol
+    And the candidate descriptions should be    Alice=Retired teacher    Bob=Nurse    Carol=
+    When the voter selects only Alice and continues to review
+    Then the review should show only Alice
+    When the voter challenges the ballot and it opens with the published key
+    Then the challenged ballot should carry no voter signature
+    When the voter starts again and reviews Alice alone
+    And the voter casts the ballot
+    Then the dialog at cast should be none
+    And the receipt should show a ballot ID
+    And exactly one ballot should be stored: the fresh one on the receipt
+
+VO-R2 Release 10.1 browser-signed ballots carry a voter signature and no credential, and the candidates show their descriptions
+    [Documentation]    The browser signs with an ephemeral key (useEncryptBallotForReview.ts:39-65)
+    ...                and windmill checks the signature when the fresh ballot is cast
+    ...                (services/insert_cast_vote.rs:668-678).
+    [Tags]    -product:ovcs    product:release-10.1    scope:candidate    scope:candidate.presentation
+    Given an event with one council contest whose ballots are signed by the policy    with-signature
+    When the voter signs in to the voting portal
+    And the voter starts voting
+    Then the candidates should be drawn as a list
+    And the candidate descriptions should be    Alice=Retired teacher    Bob=Nurse    Carol=
+    When the voter selects only Alice and continues to review
+    Then the review should show only Alice
+    When the voter challenges the ballot and it opens with the published key
+    Then the challenged ballot should carry a voter signature and no credential
     When the voter starts again and reviews Alice alone
     And the voter casts the ballot
     Then the dialog at cast should be none

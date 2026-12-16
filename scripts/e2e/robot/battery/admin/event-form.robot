@@ -516,6 +516,79 @@ The administrator turns off the event's optional voting features in one save
     ...    presentation.enrollment="disabled"
     ...    presentation.otp="disabled"
 
+The administrator turns off the release 10.1 event's optional voting features in one save
+    [Documentation]    Release 10.1's half of the case above. Release 10.1 has no credential
+    ...                signing (ui-core ElectionEventPresentation.ts:31-34), so the voter signing
+    ...                policy goes from browser signatures back to none. Voter weights need delegation
+    ...                off and decoded ballots left out (EditElectionEventDataForm.tsx:548-579).
+    [Tags]    nightly    product:release-10.1
+    Given a synthetic election event with 1 eligible voters
+    And apply fixture settings    event.presentation.language_conf.language_detection_policy=force-default
+    ...    event.presentation.voting_portal_datetime_format=iso-local
+    ...    event.presentation.show_user_profile=true
+    ...    event.presentation.automatic_recount_policy=enabled
+    ...    event.presentation.materials.policy=optional
+    ...    event.presentation.contest_encryption_policy=multiple-contests
+    ...    event.presentation.decoded_ballot_inclusion_policy=included
+    ...    event.presentation.ceremonies_policy=manual-ceremonies
+    ...    event.presentation.weighted_voting_policy=areas-weighted-voting
+    ...    event.presentation.delegated_voting_policy=enabled
+    ...    event.presentation.voting_portal_countdown_policy.policy=COUNTDOWN
+    ...    event.presentation.voter_signing_policy=with-signature
+    ...    event.presentation.voter_certificate_policy=enabled
+    ...    event.presentation.enrollment=enabled
+    ...    event.presentation.otp=enabled
+    When the administrator imports the election event
+    And the administrator signs in to the admin portal
+    And the administrator opens the event data form
+    And the administrator sets in the form    presentation.language_conf.language_detection_policy=browser-detect
+    ...    presentation.voting_portal_datetime_format=us-12h
+    ...    presentation.show_user_profile=false
+    ...    presentation.automatic_recount_policy=disabled
+    ...    presentation.materials.policy=mandatory_for_voting
+    ...    presentation.contest_encryption_policy=single-contest
+    ...    presentation.decoded_ballot_inclusion_policy=not-included
+    ...    presentation.ceremonies_policy=automated-ceremonies
+    ...    presentation.delegated_voting_policy=disabled
+    ...    presentation.weighted_voting_policy=voters-weighted-voting
+    ...    presentation.voting_portal_countdown_policy.policy=COUNTDOWN_WITH_ALERT
+    ...    presentation.voter_signing_policy=no-signature
+    ...    presentation.voter_certificate_policy=disabled
+    ...    presentation.enrollment=disabled
+    ...    presentation.otp=disabled
+    And the administrator saves the form
+    And the administrator leaves the form and opens it again
+    Then the form should show the settings    presentation.language_conf.language_detection_policy=browser-detect
+    ...    presentation.voting_portal_datetime_format=us-12h
+    ...    presentation.show_user_profile=false
+    ...    presentation.automatic_recount_policy=disabled
+    ...    presentation.materials.policy=mandatory_for_voting
+    ...    presentation.contest_encryption_policy=single-contest
+    ...    presentation.decoded_ballot_inclusion_policy=not-included
+    ...    presentation.ceremonies_policy=automated-ceremonies
+    ...    presentation.delegated_voting_policy=disabled
+    ...    presentation.weighted_voting_policy=voters-weighted-voting
+    ...    presentation.voting_portal_countdown_policy.policy=COUNTDOWN_WITH_ALERT
+    ...    presentation.voter_signing_policy=no-signature
+    ...    presentation.voter_certificate_policy=disabled
+    ...    presentation.enrollment=disabled
+    ...    presentation.otp=disabled
+    And the stored event settings should be    presentation.language_conf.language_detection_policy="browser-detect"
+    ...    presentation.voting_portal_datetime_format="us-12h"
+    ...    presentation.show_user_profile=false
+    ...    presentation.automatic_recount_policy="disabled"
+    ...    presentation.materials.policy="mandatory_for_voting"
+    ...    presentation.contest_encryption_policy="single-contest"
+    ...    presentation.decoded_ballot_inclusion_policy="not-included"
+    ...    presentation.ceremonies_policy="automated-ceremonies"
+    ...    presentation.delegated_voting_policy="disabled"
+    ...    presentation.weighted_voting_policy="voters-weighted-voting"
+    ...    presentation.voting_portal_countdown_policy.policy="COUNTDOWN_WITH_ALERT"
+    ...    presentation.voter_signing_policy="no-signature"
+    ...    presentation.voter_certificate_policy="disabled"
+    ...    presentation.enrollment="disabled"
+    ...    presentation.otp="disabled"
+
 The administrator sets the remaining offered values of the event's lists in one save
     [Tags]    nightly
     Given a synthetic election event with 1 eligible voters
@@ -554,6 +627,31 @@ The administrator sets the locale date format in the event form
     [Tags]    nightly
     [Template]    The administrator chooses an event policy in the form
     voting_portal_datetime_format    iso-local    locale-medium
+
+The administrator sets the comma-period number format in the event form
+    [Tags]    nightly    product:release-10.1
+    [Template]    The administrator chooses an event policy in the form
+    number_format_policy    period-comma    comma-period
+
+The administrator sets the period-comma number format in the event form
+    [Tags]    nightly    product:release-10.1
+    [Template]    The administrator chooses an event policy in the form
+    number_format_policy    comma-period    period-comma
+
+The administrator sets the space-comma number format in the event form
+    [Tags]    nightly    product:release-10.1
+    [Template]    The administrator chooses an event policy in the form
+    number_format_policy    comma-period    space-comma
+
+The administrator sets the space-period number format in the event form
+    [Tags]    nightly    product:release-10.1
+    [Template]    The administrator chooses an event policy in the form
+    number_format_policy    comma-period    space-period
+
+The administrator sets the apostrophe-period number format in the event form
+    [Tags]    nightly    product:release-10.1
+    [Template]    The administrator chooses an event policy in the form
+    number_format_policy    comma-period    apostrophe-period
 
 The administrator sets a custom date format in the event form
     [Documentation]    "custom" stores the pattern written in the field it opens
