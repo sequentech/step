@@ -75,11 +75,16 @@ pub const ROUND_ICON: &str = ".candidate-unchecked-icon, .candidate-checked-icon
 /// # Errors
 /// When the product is unknown.
 pub fn slate_applied() -> Result<&'static str, Failure> {
-    Ok(if product::is_ovcs()? {
+    Ok(slate_applied_for(product::is_ovcs()?))
+}
+
+/// [`slate_applied`] on OVCS (`ovcs`) or release-10.1.
+pub fn slate_applied_for(ovcs: bool) -> &'static str {
+    if ovcs {
         ".slate-apply-status"
     } else {
         ".slate-applied-notice-text"
-    })
+    }
 }
 
 /// The names of a comma-separated list.

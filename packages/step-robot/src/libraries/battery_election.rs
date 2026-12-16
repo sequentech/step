@@ -35,7 +35,7 @@ use crate::library::{Args, Failure, KeywordDef, KwResult, Library, LibraryDef, S
 use crate::value::Value;
 
 /// Setting owners: fixture key and stored table.
-const KINDS: [(&str, &str, &str); 5] = [
+pub(crate) const KINDS: [(&str, &str, &str); 5] = [
     ("event", "election_event", "sequent_backend_election_event"),
     ("election", "elections", "sequent_backend_election"),
     ("contest", "contests", "sequent_backend_contest"),

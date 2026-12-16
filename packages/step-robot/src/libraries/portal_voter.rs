@@ -84,9 +84,17 @@ pub const CONFIRMATION_SCREEN: &str = ".confirmation-screen";
 /// # Errors
 /// When the product is unknown, or `KeyError` for another kind.
 pub fn dialog_paper(kind: &str) -> Result<String, Failure> {
+    dialog_paper_for(kind, product::is_ovcs()?)
+}
+
+/// [`dialog_paper`] on OVCS (`ovcs`) or release-10.1.
+///
+/// # Errors
+/// `KeyError` for a kind other than "unfilled" or "confirm".
+pub fn dialog_paper_for(kind: &str, ovcs: bool) -> Result<String, Failure> {
     match kind {
         "confirm" => Ok(CONFIRM_PAPER.into()),
-        "unfilled" if product::is_ovcs()? => Ok(format!("{UNFILLED_DIALOG} .dialog-paper")),
+        "unfilled" if ovcs => Ok(format!("{UNFILLED_DIALOG} .dialog-paper")),
         "unfilled" => Ok(format!("{UNFILLED_DIALOG} .slate-dialog-paper")),
         other => Err(py::key_error(other)),
     }
