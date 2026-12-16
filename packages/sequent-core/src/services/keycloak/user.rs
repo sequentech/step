@@ -311,6 +311,8 @@ impl KeycloakAdminClient {
             .realm_users_get(
                 realm.clone(),
                 Some(false),
+                None,
+                None,
                 email.clone(),
                 None,
                 None,
@@ -330,7 +332,20 @@ impl KeycloakAdminClient {
         let count: i32 = self
             .client
             .realm_users_count_get(
-                realm, email, None, None, None, None, search, None, None,
+                realm,
+                None,
+                None,
+                email,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                search,
+                None,
+                None,
             )
             .await
             .map_err(|err| anyhow!("{:?}", err))?;

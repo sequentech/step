@@ -48,7 +48,7 @@ chrono = "0.4"
 uuid = { version = "1.5", features = ["v4", "fast-rng"] }
 toml = "0.8" # Updated for generate_logs binary, was 0.6.0
 quick-error = "2.0"
-keycloak = "24.0"
+keycloak = { version = "26.8.100", default-features = false, features = ["tags-all", "reqwest12"] }
 encoding_rs = "0.8"
 encoding_rs_io = "0.1"
 lopdf = "0.38"
