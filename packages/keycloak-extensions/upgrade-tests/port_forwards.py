@@ -10,6 +10,7 @@ and certificate login at 127.0.0.1:8443 (keycloak-nginx). VS Code forwards those
 only, so a browser running inside the dev container needs these local forwards (socat).
 """
 
+import contextlib
 import os
 import signal
 import socket
@@ -82,7 +83,9 @@ def stop() -> int:
     if PID_FILE.exists():
         for pid in PID_FILE.read_text().split():
             if is_forward(int(pid)):
-                os.kill(int(pid), signal.SIGTERM)
+                # It can still exit between the check and the signal.
+                with contextlib.suppress(ProcessLookupError):
+                    os.kill(int(pid), signal.SIGTERM)
         PID_FILE.unlink()
     print("port forwards stopped")
     return 0

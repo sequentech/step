@@ -23,26 +23,34 @@ from common import (
 )
 
 
+def delete_e2e_event(checks: Checks, event_id: str) -> None:
+    if election_event_exists(event_id):
+        deleted = delete_election_event(checks, event_id)
+    else:
+        checks.skip("delete e2e event", "already deleted")
+        deleted = True
+    remaining = data(
+        graphql_admin(
+            "query($e:uuid!){sequent_backend_certificate_authority_aggregate(where:{election_event_id:{_eq:$e}}){aggregate{count}}}",
+            {"e": event_id},
+        ),
+        "sequent_backend_certificate_authority_aggregate",
+    )
+    count = ((remaining or {}).get("aggregate") or {}).get("count")
+    if checks.check("CA rows removed", count == 0, f"{count} left") and deleted:
+        forget_state("e2e_event_id")
+
+
 def main() -> int:
     state = load_state()
     checks = Checks()
     event_id = state.get("e2e_event_id")
     if event_id:
-        if election_event_exists(event_id):
-            deleted = delete_election_event(checks, event_id)
-        else:
-            checks.skip("delete e2e event", "already deleted")
-            deleted = True
-        remaining = data(
-            graphql_admin(
-                "query($e:uuid!){sequent_backend_certificate_authority_aggregate(where:{election_event_id:{_eq:$e}}){aggregate{count}}}",
-                {"e": event_id},
-            ),
-            "sequent_backend_certificate_authority_aggregate",
-        )
-        count = ((remaining or {}).get("aggregate") or {}).get("count")
-        if checks.check("CA rows removed", count == 0, f"{count} left") and deleted:
-            forget_state("e2e_event_id")
+        try:
+            delete_e2e_event(checks, event_id)
+        except (RuntimeError, OSError) as error:
+            # Keep the event in state.json for the next run and clean up the rest.
+            checks.check("delete e2e event", False, str(error))
     else:
         checks.skip("delete e2e event", "no e2e_event_id in state.json")
 
