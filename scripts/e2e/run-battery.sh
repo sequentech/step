@@ -13,7 +13,8 @@
 #   --lanes         lanes to run (default all four); core needs only the native tools
 #   --paths         battery directories or suite files under scripts/e2e/robot/battery
 #   --include, --exclude, --test  Robot filters, applied inside each lane's own tag
-#   --seed          seed of the seeded background suites (default STEP_ROBOT_BACKGROUND_SEED, else 1)
+#   --seed          seed of the seeded background suites and random elections
+#                   (default STEP_ROBOT_BACKGROUND_SEED, else 1)
 #   --nightly       every browser combination, not only those tagged pr
 #   --keep          leave the stack running; remove it with STEP_E2E_PROJECT=... --down
 #   --skip-images   reuse the service and portal images already built or loaded
@@ -43,6 +44,8 @@
 #                              (HEAD plus a digest of uncommitted changes)
 #   STEP_E2E_LANE_MINUTES      per-lane budget; past it the lane's runner is interrupted
 #   STEP_E2E_MIN_FREE_GB, STEP_E2E_WARN_FREE_GB  free-space gate (scripts/e2e/free_space.sh)
+#   STEP_ROBOT_RANDOM_EXTRA_SEEDS  random elections the core lane adds, derived from the seed (default 0)
+#   STEP_ROBOT_RANDOM_STACK_SEEDS  random elections the stack case runs, the seed's first (default 1)
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -493,6 +496,9 @@ robot_in() {
         "${runner[@]}" \
         --listener LaneGuard \
         --variable "BACKGROUND_SEED:$background_seed" --metadata "Background seed:$background_seed" \
+        --variable "RANDOM_SEED:$background_seed" \
+        --variable "RANDOM_EXTRA_SEEDS:${STEP_ROBOT_RANDOM_EXTRA_SEEDS:-0}" \
+        --variable "RANDOM_STACK_SEEDS:${STEP_ROBOT_RANDOM_STACK_SEEDS:-1}" \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
     if [[ -n $watchdog ]]; then kill "$watchdog" 2>/dev/null || true; fi
 }

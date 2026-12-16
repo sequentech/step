@@ -148,6 +148,48 @@ enable a test credential issuer using mutual TLS. The stack generates test keys 
 An optional, separate Robot case in `scripts/e2e/robot/telephone/` also needs the pinned Beyond
 `ivr-cli` and a dedicated Valkey store. Its simulated calls stay outside public CI and the coverage totals.
 
+### Random elections
+
+Two suites draw whole elections from seeds and check them against an independent reference
+count, which step-robot computes from the product's rules without velvet's or sequent-core's
+counting code. Each seed picks one feasible level per factor of the `system`, `marks`, `ranks`,
+`sheets` and `weights` batteries of the planning model, with its exclusions and product tags. It
+then draws two to four areas (nested or side by side, sometimes weighted), one to three contests of
+three to six candidates by plurality at large or instant runoff, and 20 to 200 ballots spread over
+the areas. Ballots can be blank, explicitly or implicitly invalid, over-voted or under-voted.
+Plurality contests can also have approved and unapproved paper counts. The same seed always draws
+the same election, on any machine.
+
+- `tally/random_elections.robot` (core lane) counts each election as the product does.
+  `battery_rules decode` encodes every ballot and gives the voting screen's verdict, then velvet
+  counts the ballots the screen accepts. The suite runs the 200 fixed seeds and the regression seeds
+  of `tally/random-seeds.json`, then the run's seed (`RANDOM_SEED`, the same as the background
+  seed: `--seed N`, else `STEP_ROBOT_BACKGROUND_SEED`, else 1). The nightly run adds 100 seeds
+  derived from the run id (`STEP_ROBOT_RANDOM_EXTRA_SEEDS`). It takes one to two minutes.
+- `tally/random_election_stack.robot` (the `stack-tally` shard) runs the seed's election end to end
+  on its first 30 ballots without paper counts: import, one voter per ballot, key ceremony,
+  publication, encrypted votes and the tally. It compares the stored contest and area results with
+  the reference. It runs one election on pull requests and three nightly
+  (`STEP_ROBOT_RANDOM_STACK_SEEDS`).
+
+Velvet's results must match the reference, and they must also hold without it: valid, blank and
+invalid votes add up to the votes cast, the areas add up to the contest, no refused ballot is
+counted, and as many candidates are elected as there are seats. A failing election is shrunk:
+fewer ballots (halves first, then one at a time), then fewer candidates, contests and areas, then
+factor defaults, for as long as it still fails the same way. The result is written to
+`random-election/<seed>.json` in the results directory. The record holds the election, both counts,
+the problems found, its size before shrinking and the replay command, which the failure message
+also prints:
+
+```bash
+scripts/e2e/run-battery.sh --lanes core --paths tally/random_elections.robot --seed 33 \
+    --test "Velvet counts the random election of RANDOM_SEED as the reference does"
+```
+
+When a nightly seed fails, add it to the `regression` list of `tally/random-seeds.json` with a
+note (`{"seed": 33, "note": "..."}`) so that every run checks it from then on. Do not adjust the
+reference count to a product result. Each rule in it cites the product code it restates.
+
 ### Tally benchmark
 
 `plurality.robot` also holds the tally benchmark, "A hundred thousand ballots in ten areas are
@@ -222,7 +264,8 @@ The runner, the workflow and the checks call the harness tools as step-robot sub
 ## Continuous integration
 
 `.github/workflows/robot-election.yml` runs on pull requests that touch the stack, the packages or
-the harness, on manual dispatch, and nightly at 02:17 UTC with the run id as the background seed.
+the harness, on manual dispatch, and nightly at 02:17 UTC with the run id as the background seed
+and the random elections' seed (see "Random elections" above).
 GitHub fires the nightly schedule only from the default branch's copy of the workflow. **The pull request run is the complete run**: every core,
 plurality and stack case and every browser combination, with strict coverage. A push to `ovcs` that
 touches the same paths runs only the plurality shard, to record the tally benchmark's time (see

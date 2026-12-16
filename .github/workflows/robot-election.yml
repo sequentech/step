@@ -87,6 +87,10 @@ env:
   # Pull requests replay the same backgrounds; a dispatch takes its seed or the run id, and
   # the nightly schedule the run id.
   STEP_ROBOT_BACKGROUND_SEED: ${{ github.event_name == 'pull_request' && '1' || inputs.background_seed || github.run_id }}
+  # The nightly schedule adds random elections derived from that seed: 100 more counted by
+  # velvet on the core lane, and two more run end to end by the stack case.
+  STEP_ROBOT_RANDOM_EXTRA_SEEDS: ${{ github.event_name == 'schedule' && '100' || '0' }}
+  STEP_ROBOT_RANDOM_STACK_SEEDS: ${{ github.event_name == 'schedule' && '3' || '1' }}
   STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/results
   STEP_E2E_BIN_DIR: ${{ github.workspace }}/.cache/robot-election/bin
   STEP_E2E_IMAGES_DIR: ${{ github.workspace }}/.cache/robot-election/images
