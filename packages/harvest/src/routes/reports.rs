@@ -1,8 +1,13 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use windmill::services::ceremonies::result_readiness::{
+    require_complete_result_document, ORIGIN, POLICY,
+};
 
-use crate::services::authorization::authorize;
+use crate::services::authorization::{
+    authorize, authorize_election_event_permission_label,
+};
 use anyhow::{anyhow, Result};
 use deadpool_postgres::Client as DbClient;
 use rocket::http::Status;
@@ -81,6 +86,15 @@ pub async fn render_document_pdf(
 
     let election_event_id = input.election_event_id.clone();
     let document_id = input.document_id.clone();
+    if let Some(election_event_id) = &election_event_id {
+        authorize_election_event_permission_label(
+            &hasura_transaction,
+            &claims,
+            &claims.hasura_claims.tenant_id,
+            election_event_id,
+        )
+        .await?;
+    }
 
     let Some(found_document) = get_document(
         &hasura_transaction,
@@ -100,6 +114,23 @@ pub async fn render_document_pdf(
             Status::NotFound,
             format!("Document not found: {}", document_id),
         ));
+    };
+
+    let result_origin = require_complete_result_document(
+        &hasura_transaction,
+        &claims.hasura_claims.tenant_id,
+        &found_document,
+        input.tally_session_id.as_deref(),
+    )
+    .await
+    .map_err(|error| (Status::Conflict, error.to_string()))?;
+
+    // Bind new report tasks/outputs to the source event even when the caller
+    // omitted the optional event filter. Legacy request behavior is unchanged.
+    let election_event_id = if result_origin.is_some() {
+        found_document.election_event_id.clone()
+    } else {
+        election_event_id
     };
 
     if let Some(media_type) = found_document.media_type {
@@ -131,11 +162,12 @@ pub async fn render_document_pdf(
     let celery_app = get_celery_app().await;
 
     // Insert the task execution record
-    let task_execution = post(
+    let task_execution = post_with_annotations(
         &claims.hasura_claims.tenant_id,
         election_event_id.as_deref(),
         ETasksExecution::RENDER_DOCUMENT_PDF,
         &executer_name,
+        result_origin.as_ref().map(|origin| serde_json::json!({(POLICY):1, (ORIGIN):origin, "expected_document_id": output_document_id})).unwrap_or_else(|| serde_json::json!({})),
     )
     .await
     .map_err(|error| {
@@ -208,6 +240,16 @@ pub async fn generate_template(
                 format!("Error obtaining hasura transaction: {e:?}"),
             )
         })?;
+    let EGenerateTemplate::BallotImages {
+        election_event_id, ..
+    } = input.clone();
+    authorize_election_event_permission_label(
+        &hasura_transaction,
+        &claims,
+        &claims.hasura_claims.tenant_id,
+        &election_event_id,
+    )
+    .await?;
 
     let executer_name = claims
         .name
@@ -221,9 +263,6 @@ pub async fn generate_template(
 
     let document_id: String = Uuid::new_v4().to_string();
     let celery_app = get_celery_app().await;
-    let EGenerateTemplate::BallotImages {
-        election_event_id, ..
-    } = input.clone();
 
     // Insert the task execution record
     let task_execution = post(
@@ -331,6 +370,13 @@ pub async fn generate_report(
         )
     })?
     .ok_or_else(|| (Status::NotFound, "Report not found".to_string()))?;
+    authorize_election_event_permission_label(
+        &hasura_transaction,
+        &claims,
+        &report.tenant_id,
+        &report.election_event_id,
+    )
+    .await?;
     let report_type =
         ReportType::from_str(&report.report_type).map_err(|error| {
             (Status::BadRequest, format!("Invalid report type: {error}"))
@@ -434,7 +480,7 @@ pub struct ExportTemplateOutput {
     error_msg: Option<String>,
 }
 
-#[instrument(skip(claims))]
+#[instrument(skip(claims, input))]
 #[post("/encrypt-report", format = "json", data = "<input>")]
 pub async fn encrypt_report_route(
     claims: jwt::JwtClaims,
@@ -460,6 +506,13 @@ pub async fn encrypt_report_route(
         .transaction()
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+    authorize_election_event_permission_label(
+        &hasura_transaction,
+        &claims,
+        &tenant_id,
+        &body.election_event_id,
+    )
+    .await?;
 
     get_report_key_pair(
         &hasura_transaction,

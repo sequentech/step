@@ -42,7 +42,7 @@ class X509UserResolutionAuthenticatorTest {
 
   @BeforeEach
   void setUp() {
-    authenticator = spy(new X509UserResolutionAuthenticator());
+    authenticator = spy(new X509UserResolutionAuthenticator(false));
     context = mock(AuthenticationFlowContext.class);
 
     AuthenticationSessionModel authSession = mock(AuthenticationSessionModel.class);

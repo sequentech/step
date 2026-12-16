@@ -334,6 +334,11 @@ For the minimum-selections rule, a set explicit invalid flag or a set explicit
 blank flag counts as one selection: a contest that is deliberately marked
 invalid or blank must not additionally be reported as under the minimum.
 
+The undervote rule does not apply when the explicit blank flag is set: selecting
+explicit blank is a deliberate choice, not an undervote, so no undervote alert is
+raised. A set explicit invalid flag still counts as one selection for the
+undervote rule.
+
 ## 9. Error conditions
 
 Compatible implementations must detect and report at least the following error
@@ -562,15 +567,48 @@ was cast together with the plaintext and the randomness used to produce it.
 Decoding the plaintext shows what the ballot says; it does not show that the
 ciphertext actually encrypts it. A verifier must therefore:
 
-1. parse the public key of the ballot style included in the ballot
-2. check that the contests named by the ballot are exactly the votable
+1. find the published ballot style whose id is the one the ballot names
+   (`config.id`), and use it for every step below instead of the copy of the
+   ballot style included in the ballot
+2. parse the public key of that ballot style
+3. check that the contests named by the ballot are exactly the votable
    contests of that ballot style, each named once
-3. encrypt each plaintext again with the recorded randomness and the public
+4. encrypt each plaintext again with the recorded randomness and the public
    key, and compare the result with the ciphertext carried by the ballot
+5. decode the plaintext, and show it, with the contests and candidates of that
+   ballot style
 
 Both encodings are verified this way: the single-contest codec has one
 ciphertext per contest, the multi-contest codec has a single ciphertext for
-the whole ballot. Any mismatch, and any ballot that cannot be checked (missing
-or malformed public key, contests that do not match the ballot style), must be
-reported as a verification failure rather than shown as a verified ballot. The
-Ballot Verifier performs this check before displaying the decoded ballot.
+the whole ballot. Any mismatch, and any ballot that cannot be checked (no
+published ballot style with that id, missing or malformed public key, a public
+key that is the identity element, contests that do not match the ballot
+style), must be reported as a verification failure rather than shown as a
+verified ballot. The Ballot Verifier performs this check before displaying the
+decoded ballot, and takes the presentation of the confirmation screen from the
+same published ballot style.
+
+## 15. Slates
+
+An election can configure named slates: groups of candidates that span several
+contests. A slate is a way of marking candidates in the Voting Portal. It is
+not part of the ballot:
+
+1. Slate definitions are election configuration. They are published in the
+   ballot style's `election_annotations`, under the key `sequent.slates`, and
+   are not an input to either codec.
+2. Choosing a slate marks its candidates in their contests. The resulting
+   selection has the same form, and the same encoding, as marking those
+   candidates one by one. The rule has one implementation,
+   `slates::selection::apply_slate` in `sequent-core`, which
+   the Voting Portal calls through WebAssembly: every contest on the ballot
+   ends with exactly the slate's candidates, and contests the slate has no
+   candidate in are left blank. Acclaimed contests are not changed.
+3. The encoded ballot has no slate identifier or slate flag, and choosing a
+   slate adds no vote of its own. A cast ballot still carries one ciphertext
+   per contest, or the single multi-contest ciphertext.
+4. Decoding, the ballot verifier and the tally see candidate marks only.
+   Results list the contest's candidates; a slate has no row.
+5. A ballot style without `sequent.slates` is serialized, and therefore hashed,
+   exactly as before. Configuring slates changes the annotations, so it takes
+   effect through a new publication with a new ballot style hash.

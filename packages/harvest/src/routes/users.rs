@@ -2,11 +2,13 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use crate::services::authorization::authorize;
+use crate::services::authorization::{
+    authorize, authorize_election_event_access, import_users_privileges,
+};
 use crate::types::error_response::{ErrorCode, ErrorResponse, JsonError};
 use crate::types::optional::OptionalId;
 use crate::types::resources::{Aggregate, DataList, TotalAggregate};
-use anyhow::{anyhow, Result};
+use anyhow::Result;
 use deadpool_postgres::Client as DbClient;
 use rocket::futures::future::join_all;
 use rocket::http::Status;
@@ -14,6 +16,7 @@ use rocket::response::{Responder, Result as ResponseResult};
 use rocket::serde::json::Json;
 use rocket::Request;
 use sequent_core::services::jwt;
+use sequent_core::services::keycloak::validate_keycloak_scope;
 use sequent_core::services::keycloak::{
     get_event_realm, get_realm_password_policy, get_tenant_realm,
     get_user_profile_validation_errors, is_keycloak_bad_request,
@@ -21,8 +24,9 @@ use sequent_core::services::keycloak::{
 };
 use sequent_core::services::keycloak::{GroupInfo, KeycloakAdminClient};
 use sequent_core::types::keycloak::{
-    User, UserProfileAttribute, UserProfileConfiguration, PERMISSION_LABELS,
-    TENANT_ID_ATTR_NAME,
+    User, UserProfileAttribute, UserProfileConfiguration,
+    EMAIL_AND_OR_MOBILE_ATTR_NAME, MOBILE_PHONE_ATTR_NAME, PERMISSION_LABELS,
+    TENANT_ID_ATTR_NAME, TRUSTEE_ATTR_NAME,
 };
 use sequent_core::types::permissions::Permissions;
 use serde::Deserialize;
@@ -73,6 +77,24 @@ pub struct DeleteUserBody {
     tenant_id: String,
     election_event_id: Option<String>,
     user_id: String,
+}
+
+async fn event_permitted(
+    claims: &jwt::JwtClaims,
+    tenant_id: &str,
+    election_event_id: Option<&str>,
+) -> Result<(), (Status, String)> {
+    match election_event_id {
+        Some(election_event_id) => {
+            authorize_election_event_access(
+                claims,
+                tenant_id,
+                election_event_id,
+            )
+            .await
+        }
+        None => Ok(()),
+    }
 }
 
 async fn ensure_election_event_not_locked(
@@ -232,6 +254,11 @@ pub async fn delete_user(
     body: Json<DeleteUserBody>,
 ) -> Result<Json<OptionalId>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .map_err(|error| (Status::BadRequest, error.to_string()))?;
     let required_perm: Permissions = if input.election_event_id.is_some() {
         Permissions::VOTER_DELETE
     } else {
@@ -243,6 +270,12 @@ pub async fn delete_user(
         Some(input.tenant_id.clone()),
         vec![required_perm],
     )?;
+    event_permitted(
+        &claims,
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .await?;
     if let Some(election_event_id) = input.election_event_id.as_deref() {
         ensure_election_event_not_locked(&input.tenant_id, election_event_id)
             .await?;
@@ -296,13 +329,18 @@ pub struct DeleteUsersBody {
     authorized_to_election_alias: Option<String>,
 }
 
-#[instrument(skip(claims))]
+#[instrument(skip(claims, body))]
 #[post("/delete-users", format = "json", data = "<body>")]
 pub async fn delete_users(
     claims: jwt::JwtClaims,
     body: Json<DeleteUsersBody>,
 ) -> Result<Json<DeleteUsersOutput>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .map_err(|error| (Status::BadRequest, error.to_string()))?;
     let required_perm: Permissions = if input.election_event_id.is_some() {
         Permissions::VOTER_DELETE
     } else {
@@ -314,6 +352,12 @@ pub async fn delete_users(
         Some(input.tenant_id.clone()),
         vec![required_perm],
     )?;
+    event_permitted(
+        &claims,
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .await?;
 
     let select_all = input.select_all.unwrap_or(false);
     if !select_all && input.users_id.as_ref().map_or(true, |ids| ids.is_empty())
@@ -501,6 +545,12 @@ pub async fn count_users(
         Some(input.tenant_id.clone()),
         vec![required_perm],
     )?;
+    event_permitted(
+        &claims,
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .await?;
 
     let realm = match input.election_event_id {
         Some(ref election_event_id) => {
@@ -586,7 +636,7 @@ pub async fn count_users(
     }))
 }
 
-#[instrument(skip(claims, body), ret)]
+#[instrument(skip(claims, body))]
 #[post("/get-users", format = "json", data = "<body>")]
 pub async fn get_users(
     claims: jwt::JwtClaims,
@@ -604,6 +654,12 @@ pub async fn get_users(
         Some(input.tenant_id.clone()),
         vec![required_perm],
     )?;
+    event_permitted(
+        &claims,
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .await?;
 
     let realm = match input.election_event_id {
         Some(ref election_event_id) => {
@@ -807,6 +863,59 @@ fn keycloak_user_error(error: anyhow::Error, context: &str) -> JsonError {
     user_profile_error(&validations)
 }
 
+/// The `trustee` attribute is the trustee a user acts as in the key and tally
+/// ceremonies, so giving it a new value needs trustee write permission. The
+/// values are compared in any order, as a form may send them back reordered.
+fn trustee_attribute_permission(
+    requested: Option<&HashMap<String, Vec<String>>>,
+    current: Option<&HashMap<String, Vec<String>>>,
+) -> Option<Permissions> {
+    let requested = requested?.get(TRUSTEE_ATTR_NAME)?;
+    let current =
+        current.and_then(|attributes| attributes.get(TRUSTEE_ATTR_NAME));
+    (!same_attribute_values(requested, current))
+        .then_some(Permissions::TRUSTEE_WRITE)
+}
+
+/// `trustee_attribute_permission` for an edit, which also leaves an unchanged
+/// `trustee` out of the update: a later write of the value read here would
+/// undo a change made in between.
+fn trustee_edit_permission(
+    requested: &mut Option<HashMap<String, Vec<String>>>,
+    current: Option<&HashMap<String, Vec<String>>>,
+) -> Option<Permissions> {
+    let permission = trustee_attribute_permission(requested.as_ref(), current);
+    if permission.is_none() {
+        if let Some(requested) = requested {
+            requested.remove(TRUSTEE_ATTR_NAME);
+        }
+    }
+    permission
+}
+
+/// A profile can mark `trustee` as encrypted, and then it arrives among the
+/// secret attributes. Those can't be compared with the stored value, so any
+/// request naming it needs trustee write permission.
+fn trustee_secret_attribute_permission(
+    secret_attributes: Option<&HashMap<String, Option<Vec<String>>>>,
+) -> Option<Permissions> {
+    secret_attributes?
+        .contains_key(TRUSTEE_ATTR_NAME)
+        .then_some(Permissions::TRUSTEE_WRITE)
+}
+
+/// Attributes for a new user: the client's ones plus the user's tenant as its
+/// only `tenant-id`. `create_user` has already refused any client `tenant-id`.
+fn new_user_attributes(
+    tenant_id: &str,
+    client_attributes: Option<HashMap<String, Vec<String>>>,
+) -> HashMap<String, Vec<String>> {
+    let mut attributes = client_attributes.unwrap_or_default();
+    attributes
+        .insert(TENANT_ID_ATTR_NAME.to_string(), vec![tenant_id.to_string()]);
+    attributes
+}
+
 #[derive(Deserialize, Debug)]
 pub struct CreateUserBody {
     tenant_id: String,
@@ -815,6 +924,67 @@ pub struct CreateUserBody {
     user_roles_ids: Option<Vec<String>>,
     #[serde(default)]
     secret_attributes: Option<HashMap<String, Option<Vec<String>>>>,
+}
+
+/// The permissions needed to create the requested user: the create permission
+/// of the scope, plus the ones for the secret attributes, the permission labels
+/// and the roles that the request sets.
+fn create_user_permissions(
+    input: &CreateUserBody,
+) -> Result<Vec<Permissions>, &'static str> {
+    let has_secret_attributes = input
+        .secret_attributes
+        .as_ref()
+        .is_some_and(|attributes| !attributes.is_empty());
+    let mut required_perms = Vec::<Permissions>::new();
+    if input.election_event_id.is_some() {
+        required_perms.push(Permissions::VOTER_CREATE);
+        if has_secret_attributes {
+            required_perms.push(Permissions::VOTER_SECRET_ATTRIBUTE_WRITE);
+        }
+    } else {
+        if has_secret_attributes {
+            return Err("Encrypted attributes are only supported for election-event voters");
+        }
+        required_perms.push(Permissions::USER_CREATE);
+        if let Some(attributes) = &input.user.attributes {
+            if attributes.contains_key(PERMISSION_LABELS) {
+                // only user who has this permission can edit the user
+                // permission_labels if it present in the body.
+                required_perms.push(Permissions::PERMISSION_LABEL_WRITE);
+            }
+        }
+    };
+    required_perms.extend(trustee_attribute_permission(
+        input.user.attributes.as_ref(),
+        None,
+    ));
+    required_perms.extend(trustee_secret_attribute_permission(
+        input.secret_attributes.as_ref(),
+    ));
+    if input
+        .user_roles_ids
+        .as_ref()
+        .is_some_and(|role_ids| !role_ids.is_empty())
+    {
+        // The same permissions the set-user-role route requires.
+        required_perms.push(Permissions::USER_WRITE);
+        required_perms.push(Permissions::ROLE_WRITE);
+    }
+    Ok(required_perms)
+}
+
+/// A new user always gets the id of the tenant it is created in, so the request
+/// must not carry a `tenant-id` attribute of its own.
+fn reject_tenant_id_attribute(user: &User) -> Result<(), String> {
+    if user
+        .attributes
+        .as_ref()
+        .is_some_and(|attributes| attributes.contains_key(TENANT_ID_ATTR_NAME))
+    {
+        return Err(format!("Cannot set {TENANT_ID_ATTR_NAME} attribute"));
+    }
+    Ok(())
 }
 
 #[instrument(skip(claims, body))]
@@ -828,29 +998,14 @@ pub async fn create_user(
         .secret_attributes
         .as_ref()
         .is_some_and(|attributes| !attributes.is_empty());
-    let mut required_perms = Vec::<Permissions>::new();
-    if input.election_event_id.is_some() {
-        required_perms.push(Permissions::VOTER_CREATE);
-        if has_secret_attributes {
-            required_perms.push(Permissions::VOTER_SECRET_ATTRIBUTE_WRITE);
-        }
-    } else {
-        if has_secret_attributes {
-            return Err(ErrorResponse::new(
+    let required_perms =
+        create_user_permissions(&input).map_err(|message| {
+            ErrorResponse::new(
                 Status::BadRequest,
-                "Encrypted attributes are only supported for election-event voters",
+                message,
                 ErrorCode::UnknownError,
-            ));
-        }
-        required_perms.push(Permissions::USER_CREATE);
-        if let Some(attributes) = &input.user.attributes {
-            if attributes.contains_key(PERMISSION_LABELS) {
-                // only user who has this permission can edit the user
-                // permission_labels if it present in the body.
-                required_perms.push(Permissions::PERMISSION_LABEL_WRITE);
-            }
-        }
-    };
+            )
+        })?;
     authorize(&claims, true, Some(input.tenant_id.clone()), required_perms)
         .map_err(|(status, message)| {
             let code = if status == Status::InternalServerError {
@@ -860,6 +1015,27 @@ pub async fn create_user(
             };
             ErrorResponse::new(status, &message, code)
         })?;
+    event_permitted(
+        &claims,
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .await
+    .map_err(|(status, message)| {
+        let code = if status == Status::Forbidden {
+            ErrorCode::Unauthorized
+        } else {
+            ErrorCode::InternalServerError
+        };
+        ErrorResponse::new(status, &message, code)
+    })?;
+    reject_tenant_id_attribute(&input.user).map_err(|message| {
+        ErrorResponse::new(
+            Status::BadRequest,
+            &message,
+            ErrorCode::UnknownError,
+        )
+    })?;
     let realm = match input.election_event_id.clone() {
         Some(election_event_id) => {
             get_event_realm(&input.tenant_id, &election_event_id)
@@ -909,7 +1085,7 @@ pub async fn create_user(
             ErrorCode::UnknownError,
         ));
     }
-    let (tenant_id_attribute, groups) = if input.election_event_id.is_some() {
+    let groups = if input.election_event_id.is_some() {
         let voter_group_name =
             env::var("KEYCLOAK_VOTER_GROUP_NAME").map_err(|error| {
                 ErrorResponse::new(
@@ -918,41 +1094,13 @@ pub async fn create_user(
                     ErrorCode::InternalServerError,
                 )
             })?;
-        (
-            Some(HashMap::from([(
-                TENANT_ID_ATTR_NAME.to_string(),
-                vec![input.tenant_id.clone()],
-            )])),
-            Some(vec![voter_group_name]),
-        )
+        Some(vec![voter_group_name])
     } else {
-        (
-            Some(HashMap::from([(
-                TENANT_ID_ATTR_NAME.to_string(),
-                vec![input.tenant_id.clone()],
-            )])),
-            None,
-        )
+        None
     };
 
     let mut user_attributes =
-        match (&tenant_id_attribute, input.user.attributes.clone()) {
-            (Some(tenant_id_attribute), Some(user_attributes)) => {
-                let mut attributes = tenant_id_attribute.clone();
-                for (key, mut values) in user_attributes {
-                    attributes
-                        .entry(key.clone())
-                        .or_insert_with(Vec::new)
-                        .append(&mut values);
-                }
-                Some(attributes)
-            }
-            (Some(tenant_id_attribute), None) => {
-                Some(tenant_id_attribute.clone())
-            }
-            (None, Some(user_attributes)) => Some(user_attributes.clone()),
-            (None, None) => None,
-        };
+        new_user_attributes(&input.tenant_id, input.user.attributes.clone());
     let mut user = input.user.clone();
     user.email_verified = Some(true);
     let requested_enabled = user.enabled.unwrap_or(true);
@@ -1002,14 +1150,12 @@ pub async fn create_user(
                     ErrorCode::InternalServerError,
                 )
             })?;
-            user_attributes
-                .get_or_insert_with(HashMap::new)
-                .extend(encrypted);
+            user_attributes.extend(encrypted);
         }
     }
 
     let mut user = client
-        .create_user(&realm, &user, user_attributes, groups)
+        .create_user(&realm, &user, Some(user_attributes), groups)
         .await
         .map_err(|error| {
             keycloak_user_error(error, "Error creating user in Keycloak")
@@ -1128,7 +1274,90 @@ pub struct EditUserBody {
     temporary: Option<bool>,
 }
 
-const MOBILE_NUMBER_ATTRIBUTE: &str = "sequent.read-only.mobile-number";
+const EMAIL_TLF_ATTRIBUTES: [&str; 2] =
+    [MOBILE_PHONE_ATTR_NAME, EMAIL_AND_OR_MOBILE_ATTR_NAME];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VoterEditScope {
+    Full,
+    EmailTlfOnly,
+}
+
+impl VoterEditScope {
+    fn from_allowed_roles(allowed_roles: &[String]) -> Self {
+        if allowed_roles.contains(&Permissions::VOTER_WRITE.to_string()) {
+            Self::Full
+        } else {
+            Self::EmailTlfOnly
+        }
+    }
+}
+
+fn same_attribute_values(
+    requested: &[String],
+    current: Option<&Vec<String>>,
+) -> bool {
+    let mut requested = requested.to_vec();
+    let mut current = current.cloned().unwrap_or_default();
+    requested.sort();
+    current.sort();
+    requested == current
+}
+
+/// Fields the request would change besides the email and mobile number.
+/// A field counts only when it is supplied and differs from the current
+/// value, so a form that sends every field back unchanged passes.
+fn email_tlf_edit_violations(
+    input: &EditUserBody,
+    attributes: &HashMap<String, Vec<String>>,
+    current: &User,
+) -> Vec<String> {
+    let mut violations = Vec::new();
+    if input
+        .enabled
+        .is_some_and(|enabled| current.enabled != Some(enabled))
+    {
+        violations.push("enabled".to_string());
+    }
+    for (field, requested, current) in [
+        ("first_name", &input.first_name, &current.first_name),
+        ("last_name", &input.last_name, &current.last_name),
+        ("username", &input.username, &current.username),
+    ] {
+        if requested.is_some() && requested != current {
+            violations.push(field.to_string());
+        }
+    }
+    let current_attributes = current.attributes.as_ref();
+    let mut changed_attributes: Vec<String> = attributes
+        .iter()
+        .filter(|(name, values)| {
+            !EMAIL_TLF_ATTRIBUTES.contains(&name.as_str())
+                && !same_attribute_values(
+                    values,
+                    current_attributes.and_then(|current| current.get(*name)),
+                )
+        })
+        .map(|(name, _)| format!("attributes.{name}"))
+        .collect();
+    changed_attributes.sort();
+    violations.extend(changed_attributes);
+    violations
+}
+
+/// Drops everything but the email and mobile number from a request that
+/// passed `email_tlf_edit_violations`, so that fields the caller may not
+/// change are not written back from a stale copy of the form.
+fn keep_only_email_tlf(
+    input: &mut EditUserBody,
+    attributes: &mut HashMap<String, Vec<String>>,
+) {
+    input.enabled = None;
+    input.first_name = None;
+    input.last_name = None;
+    input.username = None;
+    attributes.retain(|name, _| EMAIL_TLF_ATTRIBUTES.contains(&name.as_str()));
+}
 
 pub struct EditUserError(JsonError);
 
@@ -1191,56 +1420,18 @@ impl<'r> Responder<'r, 'static> for EditUserError {
     }
 }
 
-pub async fn check_edit_email_tlf(
-    client: &KeycloakAdminClient,
-    input: &EditUserBody,
-    realm: &str,
-    attributes: &HashMap<String, Vec<String>>,
-) -> Result<()> {
-    let user = client.get_user(realm, &input.user_id).await?;
-    let mut changes: Vec<String> = vec![];
-
-    let mut current_attributes = user.attributes.unwrap_or_default();
-    current_attributes.remove(MOBILE_NUMBER_ATTRIBUTE);
-    let mut new_attributes = attributes.clone();
-    new_attributes.remove(MOBILE_NUMBER_ATTRIBUTE);
-    if current_attributes != new_attributes {
-        changes.push("attributes".to_string());
-    }
-
-    if input.enabled != user.enabled {
-        changes.push("enabled".to_string());
-    }
-    if input.first_name != user.first_name {
-        changes.push("first_name".to_string());
-    }
-    if input.last_name != user.last_name {
-        changes.push("last_name".to_string());
-    }
-    if input.username != user.username {
-        changes.push("username".to_string());
-    }
-    if input.password.is_some() {
-        changes.push("password".to_string());
-    }
-    if input.temporary.is_some() {
-        changes.push("temporary".to_string());
-    }
-
-    if changes.len() > 0 {
-        return Err(anyhow!("Can't change user properties: {:?}", changes));
-    }
-
-    Ok(())
-}
-
-#[instrument(skip(claims, body), ret)]
+#[instrument(skip(claims, body))]
 #[post("/edit-user", format = "json", data = "<body>")]
 pub async fn edit_user(
     claims: jwt::JwtClaims,
     body: Json<EditUserBody>,
 ) -> Result<Json<EditUserOutput>, EditUserError> {
-    let input = body.into_inner();
+    let mut input = body.into_inner();
+    validate_keycloak_scope(
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .map_err(|error| (Status::BadRequest, error.to_string()))?;
     let password_only = input.election_event_id.is_some()
         && input.password.is_some()
         && input.enabled.is_none()
@@ -1256,7 +1447,7 @@ pub async fn edit_user(
         .as_ref()
         .is_some_and(|attributes| !attributes.is_empty());
     let mut voter_voted_edit = false;
-    let mut voter_email_tlf_edit = false;
+    let mut edit_scope = VoterEditScope::Full;
     if input.election_event_id.is_some() {
         if password_only {
             required_perms.push(Permissions::VOTER_CHANGE_PASSWORD);
@@ -1265,27 +1456,23 @@ pub async fn edit_user(
             .hasura_claims
             .allowed_roles
             .contains(&Permissions::VOTER_VOTED_EDIT.to_string());
-        voter_email_tlf_edit = claims
-            .hasura_claims
-            .allowed_roles
-            .contains(&Permissions::VOTER_EMAIL_TLF_EDIT.to_string());
-        let voter_write = claims
-            .hasura_claims
-            .allowed_roles
-            .contains(&Permissions::VOTER_WRITE.to_string());
 
         if !password_only {
-            if voter_write {
-                required_perms.push(Permissions::VOTER_WRITE);
-            } else {
-                required_perms.push(Permissions::VOTER_EMAIL_TLF_EDIT);
-            }
+            edit_scope = VoterEditScope::from_allowed_roles(
+                &claims.hasura_claims.allowed_roles,
+            );
+            required_perms.push(match edit_scope {
+                VoterEditScope::Full => Permissions::VOTER_WRITE,
+                VoterEditScope::EmailTlfOnly => {
+                    Permissions::VOTER_EMAIL_TLF_EDIT
+                }
+            });
             if input.password.is_some() {
                 required_perms.push(Permissions::VOTER_CHANGE_PASSWORD);
             }
             if has_secret_changes {
                 required_perms.push(Permissions::VOTER_SECRET_ATTRIBUTE_WRITE);
-                if !voter_write {
+                if edit_scope == VoterEditScope::EmailTlfOnly {
                     required_perms.push(Permissions::VOTER_WRITE);
                 }
             }
@@ -1307,14 +1494,51 @@ pub async fn edit_user(
             }
         }
     };
+    required_perms.extend(trustee_secret_attribute_permission(
+        input.secret_attributes.as_ref(),
+    ));
 
     authorize(&claims, true, Some(input.tenant_id.clone()), required_perms)?;
+    event_permitted(
+        &claims,
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .await?;
     let realm = match input.election_event_id.clone() {
         Some(election_event_id) => {
             get_event_realm(&input.tenant_id, &election_event_id)
         }
         None => get_tenant_realm(&input.tenant_id),
     };
+    if input
+        .attributes
+        .as_ref()
+        .is_some_and(|attributes| attributes.contains_key(TRUSTEE_ATTR_NAME))
+    {
+        let current_user = KeycloakAdminClient::new()
+            .await
+            .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?
+            .get_user(&realm, &input.user_id)
+            .await
+            .map_err(|error| {
+                EditUserError::from_keycloak(
+                    error,
+                    "Error reading user in Keycloak",
+                )
+            })?;
+        if let Some(permission) = trustee_edit_permission(
+            &mut input.attributes,
+            current_user.attributes.as_ref(),
+        ) {
+            authorize(
+                &claims,
+                true,
+                Some(input.tenant_id.clone()),
+                vec![permission],
+            )?;
+        }
+    }
     let secret_names = if let Some(election_event_id) =
         input.election_event_id.as_deref()
     {
@@ -1457,12 +1681,6 @@ pub async fn edit_user(
             .into());
     }
 
-    if voter_email_tlf_edit {
-        /*check_edit_email_tlf(&client, &input, &realm, &new_attributes)
-        .await
-        .map_err(|e| (Status::Unauthorized, format!("{:?}", e)))?;*/
-    }
-
     let datafix_election_event = match input.election_event_id.as_deref() {
         Some(election_event_id) => {
             let election_event = get_election_event_by_id(
@@ -1491,6 +1709,35 @@ pub async fn edit_user(
         )
     })?;
     drop(hasura_db_client);
+
+    if edit_scope == VoterEditScope::EmailTlfOnly {
+        let client = KeycloakAdminClient::new()
+            .await
+            .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
+        let current_user = client
+            .get_user(&realm, &input.user_id)
+            .await
+            .map_err(|error| {
+                EditUserError::from_keycloak(
+                    error,
+                    "Error reading user in Keycloak",
+                )
+            })?;
+        let violations =
+            email_tlf_edit_violations(&input, &new_attributes, &current_user);
+        if !violations.is_empty() {
+            return Err((
+                Status::Forbidden,
+                format!(
+                    "Without the {} permission only the email and mobile number can be changed: {}",
+                    Permissions::VOTER_WRITE,
+                    violations.join(", ")
+                ),
+            )
+                .into());
+        }
+        keep_only_email_tlf(&mut input, &mut new_attributes);
+    }
 
     if let (Some(election_event_id), Some(secret_attributes)) = (
         input.election_event_id.as_deref(),
@@ -1550,17 +1797,7 @@ pub async fn edit_user(
                 username: input.username.clone(),
                 password: input.password.clone(),
                 temporary: input.temporary,
-                password_change_initiator: input.password.as_ref().map(|_| {
-                    ElectoralLogAdminContext {
-                        user_id: claims.hasura_claims.user_id.clone(),
-                        username: claims.preferred_username.clone(),
-                        authorized_election_ids: claims
-                            .hasura_claims
-                            .authorized_election_ids
-                            .clone(),
-                        area_id: claims.hasura_claims.area_id.clone(),
-                    }
-                }),
+                initiator: Some(ElectoralLogAdminContext::from_claims(&claims)),
             };
 
             let celery_app = get_celery_app().await;
@@ -1673,6 +1910,11 @@ pub async fn get_user(
     body: Json<GetUserBody>,
 ) -> Result<Json<User>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .map_err(|error| (Status::BadRequest, error.to_string()))?;
     let required_perm: Permissions = if input.election_event_id.is_some() {
         Permissions::VOTER_READ
     } else {
@@ -1684,6 +1926,12 @@ pub async fn get_user(
         Some(input.tenant_id.clone()),
         vec![required_perm],
     )?;
+    event_permitted(
+        &claims,
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .await?;
     let realm = match input.election_event_id.as_ref() {
         Some(election_event_id) => {
             get_event_realm(&input.tenant_id, election_event_id)
@@ -1731,6 +1979,11 @@ pub async fn reveal_voter_secret_attribute(
     body: Json<RevealSecretAttributeBody>,
 ) -> Result<Json<RevealSecretAttributeOutput>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(
+        &input.tenant_id,
+        Some(input.election_event_id.as_str()),
+    )
+    .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
@@ -1740,6 +1993,12 @@ pub async fn reveal_voter_secret_attribute(
             Permissions::VOTER_SECRET_ATTRIBUTE_READ,
         ],
     )?;
+    event_permitted(
+        &claims,
+        &input.tenant_id,
+        Some(input.election_event_id.as_str()),
+    )
+    .await?;
     let secret_names = get_event_validated_secret_names(
         &input.tenant_id,
         &input.election_event_id,
@@ -1851,6 +2110,12 @@ pub async fn import_users_f(
         Some(input.tenant_id.clone()),
         vec![required_perm],
     )?;
+    event_permitted(
+        &claims,
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .await?;
     let celery_app = get_celery_app().await;
 
     let mut task_input = input.clone();
@@ -1866,6 +2131,7 @@ pub async fn import_users_f(
     task_input.secret_write_initiator = task_input
         .may_write_secret_attributes
         .then(|| ElectoralLogAdminContext::from_claims(&claims));
+    task_input.privileges = import_users_privileges(&claims, &input.tenant_id);
 
     let _celery_task = match celery_app
         .send_task(import_users::import_users::new(
@@ -1916,6 +2182,12 @@ pub async fn export_users_f(
         Some(body.tenant_id.clone()),
         vec![required_perm],
     )?;
+    event_permitted(
+        &claims,
+        &body.tenant_id,
+        body.election_event_id.as_deref(),
+    )
+    .await?;
 
     let may_read_secret_attributes = if body.include_secret_attributes {
         if body.election_event_id.is_none() {
@@ -2112,6 +2384,12 @@ pub async fn get_user_profile_attributes(
         Some(input.tenant_id.clone()),
         vec![required_perm],
     )?;
+    event_permitted(
+        &claims,
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .await?;
 
     let realm = match input.election_event_id {
         Some(election_event_id) => {
@@ -2151,6 +2429,12 @@ pub async fn get_user_profile_configuration(
         Some(input.tenant_id.clone()),
         vec![required_perm],
     )?;
+    event_permitted(
+        &claims,
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .await?;
 
     let realm = match input.election_event_id {
         Some(election_event_id) => {
@@ -2217,6 +2501,163 @@ mod tests {
         })).unwrap();
         assert!(super::ensure_secret_attributes_not_queried(&public, &names)
             .is_ok());
+    }
+
+    use super::{
+        new_user_attributes, trustee_attribute_permission,
+        trustee_edit_permission, trustee_secret_attribute_permission,
+    };
+    use sequent_core::types::keycloak::{
+        TENANT_ID_ATTR_NAME, TRUSTEE_ATTR_NAME,
+    };
+    use sequent_core::types::permissions::Permissions;
+    use std::collections::HashMap;
+
+    fn attributes(entries: &[(&str, &[&str])]) -> HashMap<String, Vec<String>> {
+        entries
+            .iter()
+            .map(|(name, values)| {
+                (
+                    name.to_string(),
+                    values.iter().map(|value| value.to_string()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn setting_the_trustee_attribute_requires_trustee_write() {
+        let requested = attributes(&[(TRUSTEE_ATTR_NAME, &["trustee1"])]);
+        assert_eq!(
+            trustee_attribute_permission(Some(&requested), None),
+            Some(Permissions::TRUSTEE_WRITE)
+        );
+    }
+
+    #[test]
+    fn changing_the_trustee_attribute_requires_trustee_write() {
+        let current = attributes(&[(TRUSTEE_ATTR_NAME, &["trustee1"])]);
+        for requested in [
+            attributes(&[(TRUSTEE_ATTR_NAME, &["trustee2"])]),
+            attributes(&[(TRUSTEE_ATTR_NAME, &["trustee1", "trustee2"])]),
+            attributes(&[(TRUSTEE_ATTR_NAME, &[])]),
+        ] {
+            assert_eq!(
+                trustee_attribute_permission(Some(&requested), Some(&current)),
+                Some(Permissions::TRUSTEE_WRITE)
+            );
+        }
+    }
+
+    #[test]
+    fn an_unchanged_trustee_attribute_needs_no_trustee_write() {
+        let current = attributes(&[
+            (TRUSTEE_ATTR_NAME, &["trustee1"]),
+            ("area-id", &["area"]),
+        ]);
+        let requested = attributes(&[(TRUSTEE_ATTR_NAME, &["trustee1"])]);
+        assert_eq!(
+            trustee_attribute_permission(Some(&requested), Some(&current)),
+            None
+        );
+    }
+
+    #[test]
+    fn reordered_trustee_values_need_no_trustee_write() {
+        let current =
+            attributes(&[(TRUSTEE_ATTR_NAME, &["trustee1", "trustee2"])]);
+        let mut requested = Some(attributes(&[
+            (TRUSTEE_ATTR_NAME, &["trustee2", "trustee1"]),
+            ("other", &["value"]),
+        ]));
+        assert_eq!(
+            trustee_attribute_permission(requested.as_ref(), Some(&current)),
+            None
+        );
+        assert_eq!(
+            trustee_edit_permission(&mut requested, Some(&current)),
+            None
+        );
+        assert_eq!(requested, Some(attributes(&[("other", &["value"])])));
+    }
+
+    #[test]
+    fn an_edit_leaves_an_unchanged_trustee_out_of_the_update() {
+        let current = attributes(&[(TRUSTEE_ATTR_NAME, &["trustee1"])]);
+        let mut requested = Some(attributes(&[
+            (TRUSTEE_ATTR_NAME, &["trustee1"]),
+            ("other", &["value"]),
+        ]));
+        assert_eq!(
+            trustee_edit_permission(&mut requested, Some(&current)),
+            None
+        );
+        assert_eq!(requested, Some(attributes(&[("other", &["value"])])));
+    }
+
+    #[test]
+    fn an_edit_keeps_a_changed_trustee_in_the_update() {
+        let current = attributes(&[(TRUSTEE_ATTR_NAME, &["trustee1"])]);
+        let changed = attributes(&[(TRUSTEE_ATTR_NAME, &["trustee2"])]);
+        let mut requested = Some(changed.clone());
+        assert_eq!(
+            trustee_edit_permission(&mut requested, Some(&current)),
+            Some(Permissions::TRUSTEE_WRITE)
+        );
+        assert_eq!(requested, Some(changed));
+    }
+
+    #[test]
+    fn a_secret_trustee_attribute_requires_trustee_write() {
+        for value in [None, Some(vec!["trustee1".to_string()])] {
+            let secret_attributes =
+                HashMap::from([(TRUSTEE_ATTR_NAME.to_string(), value)]);
+            assert_eq!(
+                trustee_secret_attribute_permission(Some(&secret_attributes)),
+                Some(Permissions::TRUSTEE_WRITE)
+            );
+        }
+    }
+
+    #[test]
+    fn other_secret_attributes_need_no_trustee_write() {
+        let secret_attributes =
+            HashMap::from([("national-id".to_string(), None)]);
+        assert_eq!(
+            trustee_secret_attribute_permission(Some(&secret_attributes)),
+            None
+        );
+        assert_eq!(trustee_secret_attribute_permission(None), None);
+    }
+
+    #[test]
+    fn other_attributes_need_no_trustee_write() {
+        let requested = attributes(&[("area-id", &["area"])]);
+        assert_eq!(trustee_attribute_permission(Some(&requested), None), None);
+        assert_eq!(trustee_attribute_permission(None, None), None);
+    }
+
+    #[test]
+    fn new_user_attributes_keep_a_single_own_tenant_id() {
+        let requested = attributes(&[
+            (TENANT_ID_ATTR_NAME, &["tenant-a"]),
+            ("area-id", &["area"]),
+        ]);
+        assert_eq!(
+            new_user_attributes("tenant-a", Some(requested)),
+            attributes(&[
+                (TENANT_ID_ATTR_NAME, &["tenant-a"]),
+                ("area-id", &["area"]),
+            ])
+        );
+    }
+
+    #[test]
+    fn new_user_attributes_set_the_tenant_id() {
+        assert_eq!(
+            new_user_attributes("tenant-a", None),
+            attributes(&[(TENANT_ID_ATTR_NAME, &["tenant-a"])])
+        );
     }
 
     use super::{
@@ -2312,5 +2753,327 @@ mod tests {
             response.0 .1 .0.message,
             "Password does not contain enough digits"
         );
+    }
+
+    fn create_user_body(body: serde_json::Value) -> super::CreateUserBody {
+        serde_json::from_value(body).expect("valid create-user body")
+    }
+
+    fn required_for(body: serde_json::Value) -> Vec<Permissions> {
+        super::create_user_permissions(&create_user_body(body))
+            .expect("permissions must be computed")
+    }
+
+    /// Setting roles on a new user needs the permissions of the set-user-role
+    /// route, in the tenant scope and in the election-event scope.
+    #[test]
+    fn assigning_roles_on_create_requires_user_and_role_write() {
+        for scope in [
+            serde_json::json!({"tenant_id": "tenant"}),
+            serde_json::json!({
+                "tenant_id": "tenant", "election_event_id": "event"
+            }),
+        ] {
+            let mut body = scope.clone();
+            body["user"] = serde_json::json!({"username": "new-user"});
+            body["user_roles_ids"] = serde_json::json!(["admin-group-id"]);
+            let required = required_for(body);
+            assert!(
+                required.contains(&Permissions::USER_WRITE)
+                    && required.contains(&Permissions::ROLE_WRITE),
+                "{scope}: {required:?}"
+            );
+        }
+    }
+
+    /// The admin portal sends an empty role list when no role is selected, and
+    /// that must keep needing only the create permission.
+    #[test]
+    fn creating_without_roles_requires_only_create() {
+        for user_roles_ids in [serde_json::json!(null), serde_json::json!([])] {
+            assert_eq!(
+                required_for(serde_json::json!({
+                    "tenant_id": "tenant",
+                    "user": {"username": "new-user"},
+                    "user_roles_ids": user_roles_ids,
+                })),
+                vec![Permissions::USER_CREATE]
+            );
+            assert_eq!(
+                required_for(serde_json::json!({
+                    "tenant_id": "tenant",
+                    "election_event_id": "event",
+                    "user": {"username": "new-voter"},
+                    "user_roles_ids": user_roles_ids,
+                })),
+                vec![Permissions::VOTER_CREATE]
+            );
+        }
+    }
+
+    /// Permission labels keep needing their own permission, on top of the ones
+    /// for the roles.
+    #[test]
+    fn creating_with_permission_labels_and_roles_requires_every_permission() {
+        let required = required_for(serde_json::json!({
+            "tenant_id": "tenant",
+            "user": {
+                "username": "new-user",
+                "attributes": {"permission_labels": ["label-a"]}
+            },
+            "user_roles_ids": ["group-id"],
+        }));
+        assert_eq!(
+            required,
+            vec![
+                Permissions::USER_CREATE,
+                Permissions::PERMISSION_LABEL_WRITE,
+                Permissions::USER_WRITE,
+                Permissions::ROLE_WRITE,
+            ]
+        );
+    }
+
+    /// A new user always gets the id of the tenant it is created in, so a
+    /// request that carries a `tenant-id` attribute, whatever its value, is
+    /// refused while other attributes are accepted.
+    #[test]
+    fn creating_with_a_tenant_id_attribute_is_rejected() {
+        for tenant_id in ["tenant", "another-tenant"] {
+            let body = create_user_body(serde_json::json!({
+                "tenant_id": "tenant",
+                "user": {
+                    "username": "new-user",
+                    "attributes": {"tenant-id": [tenant_id]}
+                },
+            }));
+            let message = super::reject_tenant_id_attribute(&body.user)
+                .expect_err("tenant-id must be rejected");
+            assert!(message.contains(super::TENANT_ID_ATTR_NAME), "{message}");
+        }
+
+        for user in [
+            serde_json::json!({"username": "new-user"}),
+            serde_json::json!({
+                "username": "new-user",
+                "attributes": {"customerReference": ["REF-1"]}
+            }),
+        ] {
+            let body = create_user_body(serde_json::json!({
+                "tenant_id": "tenant",
+                "user": user,
+            }));
+            assert!(super::reject_tenant_id_attribute(&body.user).is_ok());
+        }
+    }
+
+    mod voter_edit_scope {
+        use super::super::{
+            email_tlf_edit_violations, keep_only_email_tlf, EditUserBody,
+            VoterEditScope,
+        };
+        use sequent_core::types::keycloak::{
+            User, AUTHORIZED_ELECTION_IDS_NAME, EMAIL_AND_OR_MOBILE_ATTR_NAME,
+            MOBILE_PHONE_ATTR_NAME,
+        };
+        use sequent_core::types::permissions::Permissions;
+        use serde_json::{json, Value};
+        use std::collections::HashMap;
+
+        const AREA_ID: &str = "area-id";
+
+        fn current_attributes() -> HashMap<String, Vec<String>> {
+            HashMap::from([
+                (AREA_ID.to_string(), vec!["area-1".to_string()]),
+                (
+                    AUTHORIZED_ELECTION_IDS_NAME.to_string(),
+                    vec!["election-1".to_string(), "election-2".to_string()],
+                ),
+                (
+                    MOBILE_PHONE_ATTR_NAME.to_string(),
+                    vec!["+34600000001".to_string()],
+                ),
+                (
+                    EMAIL_AND_OR_MOBILE_ATTR_NAME.to_string(),
+                    vec!["email".to_string()],
+                ),
+            ])
+        }
+
+        fn current_voter() -> User {
+            User {
+                id: Some("voter".to_string()),
+                attributes: Some(current_attributes()),
+                email: Some("voter@example.com".to_string()),
+                enabled: Some(true),
+                first_name: Some("Ada".to_string()),
+                last_name: Some("Lovelace".to_string()),
+                username: Some("ada".to_string()),
+                ..Default::default()
+            }
+        }
+
+        fn violations(fields: Value) -> Vec<String> {
+            let mut body = json!({
+                "tenant_id": "tenant",
+                "user_id": "voter",
+                "election_event_id": "event",
+            });
+            if let (Some(body), Some(fields)) =
+                (body.as_object_mut(), fields.as_object())
+            {
+                body.extend(fields.clone());
+            }
+            let input: EditUserBody =
+                serde_json::from_value(body).expect("valid edit body");
+            let attributes = input.attributes.clone().unwrap_or_default();
+            email_tlf_edit_violations(&input, &attributes, &current_voter())
+        }
+
+        fn attributes_with(name: &str, values: &[&str]) -> Value {
+            let mut attributes = current_attributes();
+            attributes.insert(
+                name.to_string(),
+                values.iter().map(|value| value.to_string()).collect(),
+            );
+            json!(attributes)
+        }
+
+        #[test]
+        fn voter_write_keeps_the_full_edit_scope() {
+            let roles = vec![
+                "admin-user".to_string(),
+                Permissions::VOTER_WRITE.to_string(),
+                Permissions::VOTER_EMAIL_TLF_EDIT.to_string(),
+            ];
+            assert_eq!(
+                VoterEditScope::from_allowed_roles(&roles),
+                VoterEditScope::Full
+            );
+        }
+
+        #[test]
+        fn email_tlf_edit_without_voter_write_is_limited_to_email_and_mobile() {
+            let roles = vec![
+                "admin-user".to_string(),
+                Permissions::VOTER_EMAIL_TLF_EDIT.to_string(),
+            ];
+            assert_eq!(
+                VoterEditScope::from_allowed_roles(&roles),
+                VoterEditScope::EmailTlfOnly
+            );
+        }
+
+        #[test]
+        fn email_tlf_scope_rejects_enabled_change() {
+            assert_eq!(violations(json!({"enabled": false})), vec!["enabled"]);
+        }
+
+        #[test]
+        fn email_tlf_scope_rejects_name_and_username_changes() {
+            assert_eq!(
+                violations(json!({
+                    "first_name": "Grace",
+                    "last_name": "Hopper",
+                    "username": "grace",
+                })),
+                vec!["first_name", "last_name", "username"]
+            );
+        }
+
+        #[test]
+        fn email_tlf_scope_rejects_area_change() {
+            assert_eq!(
+                violations(json!({
+                    "attributes": attributes_with(AREA_ID, &["area-2"]),
+                })),
+                vec!["attributes.area-id"]
+            );
+        }
+
+        #[test]
+        fn email_tlf_scope_rejects_authorized_elections_change() {
+            assert_eq!(
+                violations(json!({
+                    "attributes": attributes_with(
+                        AUTHORIZED_ELECTION_IDS_NAME,
+                        &["election-1"],
+                    ),
+                })),
+                vec!["attributes.authorized-election-ids"]
+            );
+        }
+
+        #[test]
+        fn email_tlf_scope_rejects_new_attribute() {
+            assert_eq!(
+                violations(json!({"attributes": {"vote-weight": ["5"]}})),
+                vec!["attributes.vote-weight"]
+            );
+        }
+
+        #[test]
+        fn email_tlf_scope_allows_email_and_mobile_changes() {
+            let mut attributes = current_attributes();
+            attributes.insert(
+                MOBILE_PHONE_ATTR_NAME.to_string(),
+                vec!["+34600000002".to_string()],
+            );
+            attributes.insert(
+                EMAIL_AND_OR_MOBILE_ATTR_NAME.to_string(),
+                vec!["email".to_string(), "mobile".to_string()],
+            );
+            attributes.insert(
+                AUTHORIZED_ELECTION_IDS_NAME.to_string(),
+                vec!["election-2".to_string(), "election-1".to_string()],
+            );
+            assert!(violations(json!({
+                "enabled": true,
+                "email": "new@example.com",
+                "first_name": "Ada",
+                "last_name": "Lovelace",
+                "temporary": true,
+                "attributes": attributes,
+            }))
+            .is_empty());
+        }
+
+        #[test]
+        fn email_tlf_scope_forwards_only_email_and_mobile() {
+            let body = json!({
+                "tenant_id": "tenant",
+                "user_id": "voter",
+                "election_event_id": "event",
+                "enabled": true,
+                "email": "new@example.com",
+                "first_name": "Ada",
+                "last_name": "Lovelace",
+                "username": "ada",
+                "attributes": current_attributes(),
+            });
+            let mut input: EditUserBody =
+                serde_json::from_value(body).expect("valid edit body");
+            let mut attributes = input.attributes.clone().unwrap_or_default();
+            keep_only_email_tlf(&mut input, &mut attributes);
+            assert_eq!(input.enabled, None);
+            assert_eq!(input.first_name, None);
+            assert_eq!(input.last_name, None);
+            assert_eq!(input.username, None);
+            assert_eq!(input.email.as_deref(), Some("new@example.com"));
+            let mut names: Vec<&str> =
+                attributes.keys().map(String::as_str).collect();
+            names.sort();
+            assert_eq!(
+                names,
+                vec![EMAIL_AND_OR_MOBILE_ATTR_NAME, MOBILE_PHONE_ATTR_NAME]
+            );
+        }
+
+        #[test]
+        fn email_tlf_scope_ignores_fields_left_out() {
+            assert!(violations(json!({})).is_empty());
+            assert!(violations(json!({"enabled": null, "attributes": {}}))
+                .is_empty());
+        }
     }
 }

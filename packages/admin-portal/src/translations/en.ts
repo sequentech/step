@@ -461,10 +461,12 @@ const englishTranslation = {
             },
             edit: {
                 general: "General",
+                permissionLabel: "Permission Label",
                 dates: "Dates",
                 customUrls: "Custom URLs Prefix",
                 votingPeriod: "Voting Period",
                 language: "Language",
+                languageAndRegion: "Language & Region",
                 allowed: "Voting Channels Allowed",
                 materials: "Support Materials",
                 ballotDesign: "Ballot Design",
@@ -567,6 +569,18 @@ const englishTranslation = {
                 materialTitle: "Title",
                 materialSubTitle: "Subtitle",
                 logoUrl: "Logo URL",
+                faviconUrl: "Browser tab icon URL",
+                pageTitle: "Browser tab title",
+                faviconUrlInvalid: "Use an http or https address, or a path on the voting portal.",
+                platformBrandingPolicy: {
+                    policyLabel: "Platform branding",
+                    helperText:
+                        "Applies to the voting portal: the platform's logo and tab icon where the event sets none, the “powered by” footer and the version label. Changes reach the voting portal with the next publication.",
+                    options: {
+                        show: "Show",
+                        hide: "Hide",
+                    },
+                },
                 userVerification:
                     "You can introduce a custom template that will be used to manually verify the voters",
                 redirectFinishUrl: "Redirect Finish URL",
@@ -694,6 +708,11 @@ const englishTranslation = {
                         "browser-detect": "Browser Detect",
                         "force-default": "Force Default",
                     },
+                },
+                numberFormatPolicy: {
+                    policyLabel: "Number Format Policy",
+                    helperText: "Applies to the numbers shown in results, dashboards and reports.",
+                    unknownPolicy: "Unknown format '{{policy}}', shown as {{sample}}",
                 },
             },
             error: {
@@ -1030,6 +1049,29 @@ const englishTranslation = {
                 options: {
                     "gold-level": "Gold level Authentication",
                     "no-gold-level": "No Gold level Authentication",
+                },
+            },
+            slates: {
+                enable: {
+                    label: "Enable slates",
+                    helper: "When enabled, voters can select a named slate and change any race, including Independent candidates.",
+                },
+                disable: {
+                    confirm: "Turn off slates",
+                    message_one:
+                        "This election has {{count}} slate. Turning slates off deletes it when you save.",
+                    message_many:
+                        "This election has {{count}} slates. Turning slates off deletes them when you save.",
+                    message_other:
+                        "This election has {{count}} slates. Turning slates off deletes them when you save.",
+                },
+                mobileCandidateLists: {
+                    label: "Mobile candidate lists",
+                    helper: "How each slate's candidate list first appears on phones: Collapsed or Expanded. Voters can still open or close any list. Desktop always shows every candidate.",
+                    options: {
+                        collapsed: "Collapsed",
+                        expanded: "Expanded",
+                    },
                 },
             },
             startScreenTitlePolicy: {
@@ -1740,6 +1782,7 @@ const englishTranslation = {
             election: "Create an Election",
             contest: "Create a Contest",
             candidate: "Create a Candidate",
+            slate: "Create a Slate",
         },
         importResource: {
             electionEvent: "Import an Election Event",
@@ -1779,12 +1822,16 @@ const englishTranslation = {
                     election: "Remove this Election",
                     contest: "Remove this Contest",
                     candidate: "Remove this Candidate",
+                    slate: "Remove this Slate",
                 },
                 messages: {
                     confirm: {
                         archive: "Are you sure to archive this item?",
                         unarchive: "Are you sure to unarchive this item?",
                         delete: "Are you sure to delete this item?",
+                        archiveNamed: 'Are you sure you want to archive "{{name}}"?',
+                        unarchiveNamed: 'Are you sure you want to unarchive "{{name}}"?',
+                        deleteNamed: 'Are you sure you want to delete "{{name}}"?',
                     },
                     notification: {
                         success: {
@@ -1842,6 +1889,38 @@ const englishTranslation = {
             createCandidateSuccess: "Candidate created",
             createCandidateError: "Error creating candidate",
         },
+        slateScreen: {
+            common: {
+                subtitle: "Slate configuration.",
+                newSlate: "New slate",
+                notFound: "This slate does not exist.",
+            },
+            tabs: {
+                data: "Data",
+            },
+            edit: {
+                general: "General",
+                members: "Members",
+            },
+            field: {
+                name: "Name",
+                alias: "Alias",
+                description: "Description",
+                externalId: "External ID",
+            },
+            members: {
+                helper: "Assign up to the maximum number of candidates for each contest. Leave a contest empty so this slate undervotes that race. Candidates not assigned to any slate appear as Independent in that race.",
+                contest: "Contest",
+                candidate: "Candidate",
+                noCandidate: "No candidate",
+            },
+            messages: {
+                saved: "Slate saved",
+                invalid: "The slate cannot be saved. Fix the problems listed below.",
+                error: "The slate could not be saved.",
+                unreadable: "The election's slate configuration cannot be read.",
+            },
+        },
         contestScreen: {
             common: {
                 subtitle: "Contest configuration.",
@@ -1885,6 +1964,7 @@ const englishTranslation = {
                 "warn-only-in-review": "Warn in Review",
                 "warn": "Warn",
                 "warn-and-alert": "Warn and Alert",
+                "warn-and-confirm-in-review": "Warn and Confirm in Review",
             },
             invalidVotePolicy: {
                 "label": "Invalid Vote Policy",
@@ -1958,7 +2038,7 @@ const englishTranslation = {
             },
             error: {},
             createContestSuccess: "Contest created",
-            createContestError: "Error creating candidate",
+            createContestError: "Error creating contest",
         },
         keysGeneration: {
             configureStep: {
@@ -1972,6 +2052,11 @@ const englishTranslation = {
                 trusteeList: "Trustees",
                 errorMinTrustees_one:
                     "You selected only {{selected}} trustee, but you must select at least {{threshold}}.",
+                // `_many` is selected only in es/cat/fr, for exact multiples of a million. English never
+                // selects it, but the other bundles are typed `TranslationType = typeof englishTranslation`,
+                // so the key has to be declared here before they can carry it.
+                errorMinTrustees_many:
+                    "You selected only {{selected}} trustees, but you must select at least {{threshold}}.",
                 errorMinTrustees_other:
                     "You selected only {{selected}} trustees, but you must select at least {{threshold}}.",
                 errorThreshold:
@@ -2073,6 +2158,8 @@ const englishTranslation = {
             },
         },
         tally: {
+            numericResultsReportsPending:
+                "Numeric results are complete. Reports are still being generated.",
             errorUploadingSignature: "There was an error uploading signature",
             downloadTransmissionPackage: "Download Transmission Package",
             resultsPublication: {
@@ -2109,8 +2196,9 @@ const englishTranslation = {
                 contests: "Contests",
                 noTalliedContests: "No tallied contests available.",
                 publishSelectedContests: "Publish selected contests",
-                selectedContestCount: "{{count}} contest selected",
-                selectedContestCount_plural: "{{count}} contests selected",
+                selectedContestCount_one: "{{count}} contest selected",
+                selectedContestCount_many: "{{count}} contests selected",
+                selectedContestCount_other: "{{count}} contests selected",
                 history: "Publication history",
                 version: "Version",
                 status: "Status",
@@ -2534,6 +2622,14 @@ const englishTranslation = {
                     "Total invalid votes ({{totalInvalid}}) must equal implicit invalid votes ({{implicitInvalid}}) plus explicit invalid votes ({{explicitInvalid}})",
                 totalVotesDoesNotMatch:
                     "Total votes ({{totalVotes}}) must equal total valid votes ({{totalValidVotes}}) plus total invalid votes ({{totalInvalid}})",
+                tallyCountOutOfRange:
+                    "This count ({{count}}) is larger than a tally can hold ({{limit}})",
+                candidateVotesOutOfRange:
+                    "The candidate votes add up to {{count}}, more than a tally can hold ({{limit}})",
+                totalInvalidOutOfRange:
+                    "Implicit plus explicit invalid votes add up to {{count}}, more than a tally can hold ({{limit}})",
+                totalVotesOutOfRange:
+                    "Total valid votes plus total invalid votes add up to {{count}}, more than a tally can hold ({{limit}})",
                 unknownCountingAlgorithm:
                     "This contest's counting algorithm ({{countingAlgorithm}}) is not recognised, so the allowed number of candidate votes cannot be determined. Check the contest configuration.",
                 blankBallotsInconsistent:

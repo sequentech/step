@@ -201,7 +201,7 @@ class UrlTruststoreProviderFactoryTest {
   }
 
   @Test
-  void httpsTruststoreExposesSameCertificatesForX509ClientAuth() {
+  void realmProviderServesRealmCasForClientCertificateValidation() {
     UrlTruststoreProviderFactory factory = initFactory(certUrl("root-ca.pem"));
     factory.harvestDomainSupplier = () -> "test-harvest";
     factory.realmUrlBuilder =

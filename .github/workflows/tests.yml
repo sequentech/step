@@ -21,10 +21,12 @@ jobs:
           - service: electoral-log
           - service: harvest
           - service: strand
+          - service: strand
+            extra: --features fips_core
           - service: immu-board
           - service: immudb-rs
           - service: sequent-core
-            extra: --features keycloak,default_features
+            extra: --features keycloak,default_features,areas,signatures,log
           - service: step-cli
           - service: velvet
           - service: wrap-map-err
@@ -127,6 +129,35 @@ jobs:
           cargo test
           services::cast_votes::tests::voters_by_channel_defaults_legacy_votes_and_uses_latest_valid_revote
           -- --ignored --exact
+        working-directory: packages/windmill
+
+      - name: Run PostgreSQL-backed new election event id regression
+        run: >-
+          cargo test
+          services::import::import_election_event::new_election_event_tests
+          -- --ignored
+        working-directory: packages/windmill
+
+      - name: Run PostgreSQL-backed election-scoped voters regression
+        run: >-
+          cargo test
+          services::users::tests::election_scoped_voters_are_authorized_by_external_id_or_id
+          -- --ignored --exact
+        working-directory: packages/windmill
+
+      - name: Run PostgreSQL-backed ballot style inserts
+        run: >-
+          cargo test
+          postgres::ballot_style::tests
+          -- --ignored
+        working-directory: packages/windmill
+
+      - name: Run PostgreSQL-backed row conversion and report scheduling regressions
+        run: >-
+          cargo test --lib --
+          postgres::row_conversion_tests
+          tasks::scheduled_reports::tests::postgres_tests
+          --ignored
         working-directory: packages/windmill
 
   # ===========================================================================

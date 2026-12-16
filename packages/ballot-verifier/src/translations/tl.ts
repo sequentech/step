@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const tagalogTranslation = {
     translations: {
-        welcome: "Kamusta <br/> <strong>World</strong>",
         404: {
             title: "Hindi natagpuan ang pahina",
             subtitle: "Ang pahinang hinahanap mo ay wala",
@@ -34,6 +33,10 @@ const tagalogTranslation = {
             ciphertextErrorTitle: "Nabigo ang pagberipika ng balota",
             ciphertextErrorDescription:
                 "Ang ciphertext ng sinisiyasat na balotang ito ay hindi ang pag-encrypt ng plaintext at randomness na nilalaman nito. Hindi mapagkakatiwalaan ang balota.",
+            unpublishedStyleErrorDescription:
+                "Ang sinisiyasat na balotang ito ay hindi tumutugma sa alinmang balotang inilathala para sa election event na ito, kaya hindi ito maberipika.",
+            unavailableStyleErrorDescription:
+                "Hindi ma-load ang mga balotang inilathala para sa election event na ito, kaya hindi pa maberipika ang sinisiyasat na balotang ito. Pakisubukang muli.",
             useSampleLink: "Gamitin ang sample na balota",
             nextButton: "Susunod",
             ballotIdLabel: "ID ng Balota",
@@ -72,7 +75,9 @@ const tagalogTranslation = {
                     "Ang mga susunod na piling balota ay na-decode mula sa balota na iyong in-import. Suriin ang mga ito at tiyakin na tumutugma ang mga ito sa mga napili mo sa Voting Portal. Kung ang iyong mga napili ay hindi tumutugma, mangyaring makipag-ugnayan sa mga awtoridad ng halalan...",
             },
             markedInvalid: "Ang balota ay tahasang minarkahan bilang hindi wasto",
-            points: "({{points}} Mga Punto)",
+            points_one: "({{count}} Mga Punto)",
+            points_many: "({{count}} Mga Punto)",
+            points_other: "({{count}} Mga Punto)",
             contestNotFound: "Paligsahan hindi natagpuan: {{contestId}}",
             declineToVote: "Hindi bumoto",
             blankBallot: "Blangkong balota",
@@ -90,15 +95,13 @@ const tagalogTranslation = {
                 bytesToUtf8Conversion:
                     "Error sa pag-convert ng write-in mula sa bytes papuntang UTF-8 string: {{errorMessage}}",
                 ballotTooLarge: "Ang balota ay mas malaki kaysa sa inaasahan",
-            },
-            implicit: {
-                selectedMax: "Bilang ng mga napili {{numSelected}} ay higit sa maximum {{max}}",
-                selectedMin:
-                    "Bilang ng mga napili {{numSelected}} ay mas mababa sa minimum {{min}}",
+                duplicatedSelection: "Ang parehong pagpipilian ay napili nang higit sa isang beses",
+                blankBallotWithSelections:
+                    "Ang balota ay minarkahang blangko ngunit may mga napili sa tanong",
             },
             explicit: {
                 notAllowed:
-                    "Ang balota ay minarkahan nang tahasan bilang hindi wasto ngunit hindi ito pinapayagan ng tanong",
+                    "Ang balota ay minarkahan nang tahasan bilang hindi wasto ngunit hindi ito pinapayagan ng paligsahan",
             },
         },
     },

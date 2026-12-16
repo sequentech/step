@@ -6,13 +6,16 @@ use crate::ballot_codec::multi_ballot::DecodedContestChoices;
 use crate::plaintext::DecodedVoteContest;
 use crate::{
     ballot::{
-        Contest, ContestPresentation, EBlankVotePolicy, EDuplicatedRankPolicy,
-        EOverVotePolicy, EPreferenceGapsPolicy, EUnderVotePolicy,
-        InvalidVotePolicy,
+        Candidate, Contest, ContestPresentation, EBlankVotePolicy,
+        EDuplicatedRankPolicy, EOverVotePolicy, EPreferenceGapsPolicy,
+        EUnderVotePolicy, InvalidVotePolicy,
     },
     plaintext::{InvalidPlaintextError, InvalidPlaintextErrorType},
 };
 use std::collections::HashMap;
+
+pub const SELECTED_DISABLED_CANDIDATE_ERROR: &str =
+    "errors.implicit.selectedDisabledCandidate";
 
 #[derive(Default, PartialEq, Eq, Debug, Clone)]
 pub struct CheckerResult {
@@ -82,6 +85,27 @@ pub fn check_contest_configuration(contest: &Contest) -> CheckerResult {
     }
 
     checker_result
+}
+
+/// Reports an implicit invalid error for each selected candidate that is
+/// disabled, so the tally counts that contest ballot as implicitly invalid.
+/// This includes a ballot cast before the candidate was disabled.
+pub fn check_disabled_candidate_selections<'a>(
+    selected_candidates: impl IntoIterator<Item = &'a Candidate>,
+) -> CheckerResult {
+    CheckerResult {
+        invalid_errors: selected_candidates
+            .into_iter()
+            .filter(|candidate| candidate.is_disabled())
+            .map(|candidate| InvalidPlaintextError {
+                error_type: InvalidPlaintextErrorType::Implicit,
+                candidate_id: Some(candidate.id.clone()),
+                message: Some(SELECTED_DISABLED_CANDIDATE_ERROR.to_string()),
+                message_map: HashMap::new(),
+            })
+            .collect(),
+        invalid_alerts: vec![],
+    }
 }
 
 pub fn check_max_min_votes_policy(
@@ -366,6 +390,71 @@ mod tests {
     use crate::ballot::CandidatePresentation;
     use crate::fixtures::ballot_codec::get_configurable_contest;
     use crate::types::ceremonies::CountingAlgType;
+
+    #[test]
+    fn an_undervote_confirmed_in_review_is_reported_as_an_alert() {
+        let presentation = ContestPresentation {
+            under_vote_policy: Some(
+                EUnderVotePolicy::WARN_AND_CONFIRM_IN_REVIEW,
+            ),
+            ..Default::default()
+        };
+
+        for (selections, reported) in [(0, true), (2, true), (3, false)] {
+            let result = check_under_vote_policy(
+                &presentation,
+                selections,
+                Some(3),
+                Some(0),
+            );
+            assert!(result.invalid_errors.is_empty(), "{selections}");
+            assert_eq!(
+                result.invalid_alerts.len(),
+                usize::from(reported),
+                "{selections}"
+            );
+            if let Some(alert) = result.invalid_alerts.first() {
+                assert_eq!(
+                    alert.message.as_deref(),
+                    Some("errors.implicit.underVote")
+                );
+                assert_eq!(
+                    alert.message_map.get("numSelected"),
+                    Some(&selections.to_string())
+                );
+                assert_eq!(
+                    alert.message_map.get("max"),
+                    Some(&"3".to_string())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_new_undervote_policy_keeps_the_existing_wire_values() {
+        for (policy, text, borsh_tag) in [
+            (EUnderVotePolicy::ALLOWED, "allowed", 0u8),
+            (EUnderVotePolicy::WARN, "warn", 1),
+            (
+                EUnderVotePolicy::WARN_ONLY_IN_REVIEW,
+                "warn-only-in-review",
+                2,
+            ),
+            (EUnderVotePolicy::WARN_AND_ALERT, "warn-and-alert", 3),
+            (
+                EUnderVotePolicy::WARN_AND_CONFIRM_IN_REVIEW,
+                "warn-and-confirm-in-review",
+                4,
+            ),
+        ] {
+            assert_eq!(policy.to_string(), text);
+            assert_eq!(
+                serde_json::to_value(&policy).unwrap(),
+                serde_json::json!(text)
+            );
+            assert_eq!(borsh::to_vec(&policy).unwrap(), vec![borsh_tag]);
+        }
+    }
 
     #[test]
     fn test_check_contest_configuration_rejects_multiple_explicit_invalid_candidates(
