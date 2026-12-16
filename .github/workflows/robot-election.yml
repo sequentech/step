@@ -381,6 +381,10 @@ jobs:
             # portal views. The scanner below also reads inside its archives and databases.
             find robot -type f -path 'robot/*/evidence/s*/*' 2> /dev/null
             if [[ -d tally-benchmark ]]; then find tally-benchmark -type f -name '*.json'; fi
+            # The Explorer shows the benchmarks and the generated elections tests failed on.
+            for folder in benchmarks random-election; do
+              if [[ -d $folder ]]; then find "$folder" -maxdepth 1 -type f -name '*.json'; fi
+            done
             for file in bootstrap.json background-seed.json services.txt down.log; do
               if [[ -f $file ]]; then echo "$file"; fi
             done
@@ -546,9 +550,22 @@ jobs:
           name: election-test-explorer-embeds
           path: ${{ runner.temp }}/embeds
 
+      # The Explorer's history of full runs, for each test's pass rate, duration trend and
+      # flakiness: every run reads the newest; a full schedule or dispatch run of the base branch
+      # saves it (GitHub schedules only the default branch's copy, so on this branch a dispatch).
+      - name: Restore the Explorer's history of full runs
+        if: always()
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/explorer-history/history.json
+          key: explorer-history-10.1-${{ github.run_id }}
+          restore-keys: explorer-history-10.1-
+
       - name: Build the Election Test Explorer for every shard
         id: explorer
         if: always()
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           report="$RUNNER_TEMP/election-test-explorer" embeds=()
           if [[ -f $RUNNER_TEMP/embeds/admin/embed.html && -f $RUNNER_TEMP/embeds/voter/embed.html ]]; then
@@ -560,7 +577,22 @@ jobs:
             printf '### Election Test Explorer\n\nNo shard recorded Explorer data.\n' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          node packages/election-test-explorer/index.mjs export "$RUNNER_TEMP/shards" "$report" ${embeds[@]+"${embeds[@]}"}
+          # The run's combined coverage, and this run added to the recorded ones when it ran every
+          # browser combination.
+          extra=()
+          if [[ -f $RUNNER_TEMP/coverage/coverage/row-states.json ]]; then extra+=(--coverage "$RUNNER_TEMP/coverage/coverage"); fi
+          history=.cache/explorer-history/history.json
+          if [[ $BROWSER_SET == all ]]; then
+            if node packages/election-test-explorer/index.mjs history "$RUNNER_TEMP/shards" "$history" \
+              --run-id "$GITHUB_RUN_ID" --commit "$COMMIT"; then
+              echo "history=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::This run could not be added to the Explorer's history"
+            fi
+          fi
+          if [[ -f $history ]]; then extra+=(--history "$history"); fi
+          node packages/election-test-explorer/index.mjs export "$RUNNER_TEMP/shards" "$report" ${embeds[@]+"${embeds[@]}"} \
+            ${extra[@]+"${extra[@]}"}
           node packages/election-test-explorer/summary.mjs "$RUNNER_TEMP/shards" > "$RUNNER_TEMP/explorer-summary.md"
           # The embeds are the portals' own code, built from this commit by the embeds job, not
           # results: their bundled libraries hold strings the scanner takes for secrets (a PEM
@@ -570,6 +602,13 @@ jobs:
           if [[ -d $RUNNER_TEMP/explorer-embeds ]]; then mv "$RUNNER_TEMP/explorer-embeds" "$report/embeds"; fi
           cat "$RUNNER_TEMP/explorer-summary.md" >> "$GITHUB_STEP_SUMMARY"
           echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save the Explorer's history of full runs
+        if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/release/10.1' && steps.explorer.outputs.history == 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/explorer-history/history.json
+          key: explorer-history-10.1-${{ github.run_id }}
 
       - name: Upload the Election Test Explorer
         id: explorer-upload
@@ -586,8 +625,8 @@ jobs:
         env:
           ARTIFACT_URL: ${{ steps.explorer-upload.outputs.artifact-url }}
         run: |
-          printf '### [Download the Election Test Explorer](%s)\n\nExtract it and open index.html, or from this checkout with a signed-in GitHub CLI:\n\n```sh\nnode packages/election-test-explorer/index.mjs actions %s\n```\n' \
-            "$ARTIFACT_URL" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          printf '### [Download the Election Test Explorer](%s)\n\nExtract it and open index.html, or from this checkout with a signed-in GitHub CLI:\n\n```sh\nnode packages/election-test-explorer/index.mjs actions %s\n```\n\nCompare it with another run (status changes, new and removed tests, durations over 20%%):\n\n```sh\nnode packages/election-test-explorer/index.mjs diff OTHER_RUN_ID %s\n```\n' \
+            "$ARTIFACT_URL" "$GITHUB_RUN_ID" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check the coverage report holds no credentials
         id: coverage-scan

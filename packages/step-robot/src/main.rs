@@ -229,9 +229,14 @@ fn run(cli: Cli) -> Result<u8> {
             eprintln!("[ ERROR ] Taking listener '{listener}' into use failed: {error}");
         }
     }
+    // The Explorer's run metadata: the --metadata options, then what the run script's
+    // environment says about the product, lane, paths, commit and Actions run.
+    let explorer_metadata = step_robot::explorer::run_metadata(
+        &cli.metadata.iter().map(|m| pair(m)).collect::<Vec<_>>(),
+        |name| std::env::var(name).ok(),
+    );
     if let Some(dir) = &cli.explorer {
-        let metadata: Vec<(String, String)> = cli.metadata.iter().map(|m| pair(m)).collect();
-        let live = step_robot::explorer::Live::start(dir, &root.name, &metadata)?;
+        let live = step_robot::explorer::Live::start(dir, &root.name, &explorer_metadata)?;
         runner.add_listener(Box::new(LiveExplorer(live)));
     }
     let result = runner.run(&mut root);
@@ -262,7 +267,7 @@ fn run(cli: Cli) -> Result<u8> {
     }
     if let Some(dir) = &cli.explorer {
         let xml = output::render(&result, &errors, &generated);
-        step_robot::explorer::write_from_xml(&xml, dir)
+        step_robot::explorer::write_run(&xml, dir, &explorer_metadata)
             .with_context(|| format!("writing the Explorer data in {}", dir.display()))?;
     }
     // Counts and the exit status are those of the result as Robot reads it back.

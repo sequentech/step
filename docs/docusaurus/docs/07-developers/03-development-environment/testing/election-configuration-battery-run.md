@@ -64,7 +64,7 @@ directory of its own, so it does not touch a developer stack.
 4. Read `results/coverage/coverage.md` under the results directory that `run.sh` prints at the
    start, and open every lane's stories, steps and failures in the
    [Election Test Explorer](https://github.com/sequentech/step/blob/release/10.1/packages/election-test-explorer/README.md):
-   `node packages/election-test-explorer/index.mjs serve <results directory>/robot`. Each lane's
+   `node packages/election-test-explorer/index.mjs serve <results directory>`. Each lane's
    `robot/<lane>/output.xml` is Robot's schema 5 for any other result tool.
 
 ### Evidence, downloads and portal views
@@ -80,7 +80,7 @@ them to the Explorer:
 
 ```bash
 scripts/e2e/build-explorer-embeds.sh .cache/explorer-embeds
-node packages/election-test-explorer/index.mjs serve <results directory>/robot --embeds .cache/explorer-embeds
+node packages/election-test-explorer/index.mjs serve <results directory> --embeds .cache/explorer-embeds
 ```
 
 On this branch the admin embed is `packages/admin-portal/embed.html` (`src/embed/`, protocol
@@ -91,7 +91,39 @@ fetched publication. Both build with Vite into one self-contained file that open
 
 The Explorer also lists every tag with its count, suggests tags, suites and files as you search
 (`tag:`, `suite:` and `file:` terms combine), and explains a failure: the step that failed, the
-error, expected against actual, and what such an error usually means.
+error, expected against actual, what such an error usually means, and a link that opens the
+download or portal view tab the failed step is about.
+
+### Replaying a test, coverage, families, benchmarks and history
+
+Every test in the Explorer shows the command that runs it again locally, with a copy button:
+`scripts/e2e/run.sh --suite robot --lanes L --paths P --test 'NAME' --seed N`, with the lane, the
+paths and the background seed of the run it came from (step-robot records the product, lane,
+paths, commit and Actions run id in each lane's Explorer data). A failed test's command is also in
+the failure panel and in the CI job summary.
+
+Served from the whole results directory, the Explorer adds views beside **Tests**:
+
+- **Coverage**: every reviewed configuration row of `coverage/row-states.json` with its state, and
+  each level with its credits and the cases that cover it; a case opens its test. In the test list,
+  `field:scope.field` and `value:level` find the tests that cover a field or level.
+- **Enum variants**: from `coverage/enum-variants.json` when the run has one, which variants of each
+  enum are covered at runtime, only through the admin portal, only in storage, refused,
+  unreachable or missing.
+- **Families**: each battery family's rows (`scripts/e2e/robot/battery/*/family.json`) as a grid of
+  its five factors, with the matched controls and the four corners marked and each row's case and
+  status.
+- **Benchmarks**: each metric of `benchmarks/run.json` (or an older run's `tally-benchmark/run.json`)
+  with its value, allowance, verdict and a sparkline of the recorded runs.
+- **Slowest**: per lane, the slowest tests and story steps; the test list can also be ordered by
+  duration.
+- **History**: with `--history FILE`, each test's pass rate and duration trend over recorded runs,
+  and the tests that both passed and failed on one commit (flaky).
+
+A generated election a test failed on (`random-election/<seed>.json`) is shown on that test with its
+replay command. Compare two runs (results directories or Actions run ids) with
+`node packages/election-test-explorer/index.mjs diff A B --out NEW_DIR`: status changes, new and
+removed tests, and durations that changed by more than 20% (when either is at least one second).
 
 Before each stack lane, `run.sh` also stops with the names of any service that is unhealthy,
 restarting or exited with an error, rather than letting the cases fail one by one.
@@ -344,7 +376,7 @@ The work is too long for one hosted job, so the workflow splits it:
 | `build` | Builds the service images, the release binaries, step-robot and the examples once, uploads them for the shards and saves the cargo cache |
 | `battery` | Eight shards on separate runners, each with its own stack from the build job's images and binaries: `core`, `plurality`, `stack-event`, `stack-election-access-ballot`, `stack-tally`, `browser-admin-event`, `browser-portal-layout` and `browser-portal-voter` |
 | `embeds` | Builds the voting-portal and admin-portal embeds the Explorer frames for a test's ballot, event and tally |
-| `coverage` | Strict coverage over every shard's `output.xml`, and one Election Test Explorer for every shard, with its evidence and the embeds; runs even when a shard or the embeds failed, but not when the run was cancelled |
+| `coverage` | Strict coverage over every shard's `output.xml`, and one Election Test Explorer for every shard, with its evidence, the embeds, the run's coverage and the history of full runs; runs even when a shard or the embeds failed, but not when the run was cancelled |
 
 The `checks` job runs step-robot's tests (`cargo test --locked -p step-robot`): its libraries, its
 harness tools, the planning model and what `run.sh`, the Compose overlays and this workflow promise
