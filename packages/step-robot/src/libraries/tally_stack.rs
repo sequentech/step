@@ -3372,7 +3372,7 @@ mod delegation {
         );
         let style = json!({"contests": [{"id": "mayor", "candidates": [
             {"id": "ca", "name": "Alice"}, {"id": "cb", "name": "Bob"}]}]});
-        let http = FakeHttp::serve(Box::new(move |request| {
+        let http = FakeHttp::serve(Box::new(move |request: &crate::test_support::Request| {
             let query = request.query();
             if request.path.ends_with("/style.json") {
                 return (200, json!({"ballot_eml": style.to_string()}).to_string());

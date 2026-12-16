@@ -1758,7 +1758,7 @@ mod tests {
     /// `style("multiple-contests")`, and a cast mutation that accepts each ballot.
     fn serve_portal() -> FakeHttp {
         let shown = style("multiple-contests");
-        let http = FakeHttp::serve(Box::new(move |request| {
+        let http = FakeHttp::serve(Box::new(move |request: &crate::test_support::Request| {
             let query = request.query();
             if request.path.ends_with("/style.json") {
                 return (200, json!({"ballot_eml": shown.to_string()}).to_string());

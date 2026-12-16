@@ -259,9 +259,11 @@ pub(crate) struct FakeHttp {
 }
 
 impl FakeHttp {
-    /// Serves `answer`.
+    /// Serves `answer`, whose body is text or bytes.
     #[allow(clippy::expect_used)]
-    pub fn serve(answer: Answer) -> Self {
+    pub fn serve<B: Into<Vec<u8>>>(
+        answer: impl Fn(&Request) -> (u16, B) + Send + Sync + 'static,
+    ) -> Self {
         use std::sync::{Arc, Mutex};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
         let base = format!(
@@ -277,19 +279,19 @@ impl FakeHttp {
                 std::thread::spawn(move || {
                     if let Some(request) = read_request(&stream) {
                         let (status, body) = answer(&request);
+                        let body: Vec<u8> = body.into();
                         kept.lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .push(request);
                         let mut stream = stream;
-                        let _ = std::io::Write::write_all(
-                            &mut stream,
-                            format!(
-                                "HTTP/1.1 {status} Fake\r\nContent-Type: application/json\r\n\
-                                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                                body.len()
-                            )
-                            .as_bytes(),
-                        );
+                        let mut reply = format!(
+                            "HTTP/1.1 {status} Fake\r\nContent-Type: application/json\r\n\
+                             Content-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        )
+                        .into_bytes();
+                        reply.extend(body);
+                        let _ = std::io::Write::write_all(&mut stream, &reply);
                     }
                 });
             }

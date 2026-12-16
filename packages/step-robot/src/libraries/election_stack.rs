@@ -1909,3 +1909,1026 @@ mod tests {
         }
     }
 }
+
+/// Ported from the keyword-logic tests of election/test_election_stack.py. The
+/// stack is a fake Hasura, Keycloak and storage, and step-cli a shell script;
+/// tests that read the product run in a child process as that product.
+#[cfg(test)]
+mod logic {
+    use std::collections::VecDeque;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::libraries::battery_election::Outcome as Refusal;
+    use crate::output::Status;
+    use crate::test_support::{
+        fake_step_cli, in_child, run_suite, run_with_ctx, step_cli_lane, FakeHttp, Outcome, Probe,
+        Request,
+    };
+
+    const OVCS: &str = "ovcs";
+    const RELEASE: &str = "release-10.1";
+
+    fn as_product(test: &str, product: &str) -> bool {
+        in_child(
+            module_path!(),
+            test,
+            &[("STEP_E2E_PRODUCT", std::ffi::OsStr::new(product))],
+        )
+    }
+
+    /// Serves `data(request)` as GraphQL data (`null`: an error), and a token
+    /// to every password grant.
+    fn serve(data: impl Fn(&Request) -> Json + Send + Sync + 'static) -> FakeHttp {
+        let http = FakeHttp::serve(Box::new(move |request: &crate::test_support::Request| {
+            if request.path.contains("/protocol/openid-connect/token") {
+                return (200, json!({"access_token": "admin-token"}).to_string());
+            }
+            match data(request) {
+                Json::Null => (
+                    200,
+                    json!({"errors": [{"message": request.query()}]}).to_string(),
+                ),
+                data => (200, json!({"data": data}).to_string()),
+            }
+        }));
+        http.point_the_stack_here();
+        http
+    }
+
+    /// One case with `BatteryElection`, `ElectionStack` and the probes; `set up`
+    /// gives the case's `BatteryElection` its state.
+    fn case(set_up: impl Fn(&mut BatteryElection) + 'static, lines: &str) -> Outcome {
+        let probe: Probe = Box::new(move |ctx| {
+            ctx.with_library::<BatteryElection, _>("BatteryElection", |election, _| {
+                set_up(election);
+            })
+        });
+        run_suite(
+            &format!(
+                "*** Settings ***\nLibrary    BatteryElection\nLibrary    ElectionStack\n\
+                 Library    Probes\n\n*** Test Cases ***\nCase\n    Probe set up\n{lines}"
+            ),
+            vec![("set up", probe)],
+        )
+        .remove(0)
+    }
+
+    fn passes(outcome: &Outcome) {
+        assert_eq!(outcome.status, Status::Pass, "{}", outcome.message);
+    }
+
+    fn fails(outcome: &Outcome, text: &str) {
+        assert_eq!(outcome.status, Status::Fail, "passed: {text}");
+        assert!(outcome.message.contains(text), "{}", outcome.message);
+    }
+
+    fn event_and_election(election: &mut BatteryElection) {
+        election.event = Some("event-id".into());
+        election.elections = vec![json!({"id": "election-id"})];
+    }
+
+    // ----- CurrentExecutionTests, SettledTests, RedactionTests -------------------------------
+
+    const SESSION: &str = "0d6c1b5e-2f3a-4c1d-9e8f-7a6b5c4d3e2f";
+    const RESULTS: &str = "5b4a3c2d-1e0f-4a9b-8c7d-6e5f4a3b2c1d";
+
+    fn first() -> Json {
+        json!({"id": "9a000000-0000-4000-8000-000000000001", "created_at": "2026-12-11T17:27:58.4+00:00",
+               "current_message_id": 12, "results_event_id": RESULTS})
+    }
+
+    fn post_tally() -> Json {
+        json!({"id": "1b000000-0000-4000-8000-000000000002", "created_at": "2026-12-11T17:28:03.051234+00:00",
+               "current_message_id": 12, "results_event_id": RESULTS})
+    }
+
+    fn session(status: &str, completed: bool, post_task: bool) -> Json {
+        json!({"id": SESSION, "created_at": "2026-12-11T17:20:00+00:00", "tally_type": "ELECTORAL_RESULTS",
+               "execution_status": status, "is_execution_completed": completed,
+               "annotations": {"is_post_task_completed": post_task}})
+    }
+
+    fn settled_session() -> Json {
+        session("SUCCESS", true, true)
+    }
+
+    fn with(mut row: Json, key: &str, value: Json) -> Json {
+        row[key] = value;
+        row
+    }
+
+    /// From `test_the_post_tally_execution_sharing_the_message_id_is_current`.
+    #[test]
+    fn the_post_tally_execution_sharing_the_message_id_is_current() {
+        assert_eq!(
+            newest(&[first(), post_tally()]).unwrap()["id"],
+            post_tally()["id"]
+        );
+        assert_eq!(
+            newest(&[post_tally(), first()]).unwrap()["id"],
+            post_tally()["id"]
+        );
+    }
+
+    /// From `test_fractional_seconds_of_different_length_compare_as_times`.
+    #[test]
+    fn fractional_seconds_of_different_length_compare_as_times() {
+        let earlier = with(first(), "created_at", json!("2026-12-11T17:28:03.9+00:00"));
+        let later = with(
+            post_tally(),
+            "created_at",
+            json!("2026-12-11T17:28:03.95+00:00"),
+        );
+        assert_eq!(newest(&[later, earlier]).unwrap()["id"], post_tally()["id"]);
+    }
+
+    /// From `test_equal_creation_times_fall_back_to_the_larger_id`.
+    #[test]
+    fn equal_creation_times_fall_back_to_the_larger_id() {
+        let same = json!("2026-12-11T17:28:03+00:00");
+        let small = with(post_tally(), "created_at", same.clone());
+        let large = with(first(), "created_at", same);
+        assert_eq!(newest(&[small, large]).unwrap()["id"], first()["id"]);
+    }
+
+    /// From `test_no_execution_is_an_error`.
+    #[test]
+    fn no_execution_is_an_error() {
+        assert!(newest(&[]).is_err());
+    }
+
+    /// From the four SettledTests.
+    #[test]
+    fn only_a_success_with_its_post_tally_task_done_is_settled() {
+        assert!(!post_tally_settled(&session("SUCCESS", true, false)));
+        assert!(!post_tally_settled(&session("IN_PROGRESS", false, false)));
+        assert!(!post_tally_settled(&with(
+            settled_session(),
+            "annotations",
+            json!({})
+        )));
+        assert!(post_tally_settled(&settled_session()));
+    }
+
+    /// From `RedactionTests.test_tokens_and_secrets_are_not_reported`.
+    #[test]
+    fn tokens_and_secrets_are_not_reported() {
+        let redacted =
+            redact("Error! Bearer eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl password: hunter2 refused");
+        assert!(!redacted.contains("eyJ"), "{redacted}");
+        assert!(!redacted.contains("hunter2"), "{redacted}");
+        assert!(redacted.contains("refused"), "{redacted}");
+    }
+
+    // ----- SourceTests -----------------------------------------------------------------------
+
+    /// Hasura answering `reads` in turn; the source chosen and the number of reads.
+    fn source(test: &str, reads: Vec<Json>) -> Option<((Json, Json), usize)> {
+        if !in_child(module_path!(), test, &[]) {
+            return None;
+        }
+        let reads = Arc::new(Mutex::new(VecDeque::from(reads)));
+        let http = serve(move |_| reads.lock().unwrap().pop_front().unwrap_or(Json::Null));
+        let chosen = Arc::new(Mutex::new(None));
+        let kept = chosen.clone();
+        let outcome = run_with_ctx(move |ctx| {
+            let election = BatteryElection {
+                event: Some("event".into()),
+                ..BatteryElection::default()
+            };
+            *kept.lock().unwrap() = Some(tally_source(ctx, &election)?);
+            Ok(())
+        });
+        passes(&outcome);
+        let chosen = chosen.lock().unwrap().take().unwrap();
+        Some((chosen, http.requests().len()))
+    }
+
+    /// From `test_the_source_waits_for_the_post_tally_task_and_then_offers_its_execution`.
+    #[test]
+    fn the_source_waits_for_the_post_tally_task_and_then_offers_its_execution() {
+        let pending = json!({"sessions": [session("SUCCESS", true, false)]});
+        let Some(((chosen, execution), reads)) = source(
+            "the_source_waits_for_the_post_tally_task_and_then_offers_its_execution",
+            vec![
+                pending.clone(),
+                pending,
+                json!({"sessions": [settled_session()]}),
+                json!({"rows": [first(), post_tally()]}),
+            ],
+        ) else {
+            return;
+        };
+        assert_eq!(chosen["id"], json!(SESSION));
+        assert_eq!(execution["id"], post_tally()["id"]);
+        assert_eq!(reads, 4);
+    }
+
+    /// From `test_an_initialization_report_session_is_not_a_source`.
+    #[test]
+    fn an_initialization_report_session_is_not_a_source() {
+        let mut report = settled_session();
+        report["id"] = json!("2c000000-0000-4000-8000-000000000003");
+        report["tally_type"] = json!("INITIALIZATION_REPORT");
+        report["created_at"] = json!("2026-12-11T17:30:00+00:00");
+        let Some(((chosen, _), _)) = source(
+            "an_initialization_report_session_is_not_a_source",
+            vec![
+                json!({"sessions": [report, settled_session()]}),
+                json!({"rows": [first()]}),
+            ],
+        ) else {
+            return;
+        };
+        assert_eq!(chosen["id"], json!(SESSION));
+    }
+
+    // ----- FailedImportStepTests -------------------------------------------------------------
+
+    const CHAIN: &str =
+        "Error processing election event document: Error processing election event file: \
+                         Error inserting election: unknown variant `sometimes`";
+
+    fn failed_step(message: &'static str, code: &'static str, step: &str) -> Outcome {
+        case(
+            move |election| {
+                election.last_outcome = Some(Refusal::new("Import", false, code, message));
+            },
+            &format!("    The failed import task should name the step \"{step}\"\n"),
+        )
+    }
+
+    /// From `FailedImportStepTests`: windmill keeps the cause under the failed step
+    /// (services/import/import_election_event.rs:2994).
+    #[test]
+    fn the_failed_step_is_found_only_as_a_whole_step_of_a_refused_import() {
+        passes(&failed_step(
+            CHAIN,
+            "import-refused",
+            "Error inserting election",
+        ));
+        fails(
+            &failed_step(CHAIN, "import-refused", "Error inserting contest"),
+            "No failed import task names the step 'Error inserting contest'",
+        );
+        fails(
+            &failed_step(CHAIN, "import-refused", "Error inserting elect"),
+            "No failed import task names the step 'Error inserting elect'",
+        );
+        passes(&failed_step(
+            "Error processing election event file: Error inserting contest",
+            "import-refused",
+            "Error inserting contest",
+        ));
+        fails(
+            &failed_step(CHAIN, "", "Error inserting election"),
+            "No import was refused in this case",
+        );
+    }
+
+    // ----- ScheduleTests ---------------------------------------------------------------------
+
+    const SCHEDULE: &str = "    The administrator schedules the election's voting start at \
+                            2027-06-15T09:00 local time without naming a zone\n";
+
+    fn schedule(answer: Json, scheduled: Json) -> FakeHttp {
+        serve(move |request| {
+            let query = request.query();
+            if query.contains("manage_election_dates") {
+                json!({"manage_election_dates": answer})
+            } else if query.contains("sequent_backend_scheduled_event(") {
+                json!({"rows": scheduled})
+            } else {
+                Json::Null
+            }
+        })
+    }
+
+    /// From `ScheduleTests.test_the_wall_time_is_sent_without_a_zone_for_the_election`.
+    #[test]
+    fn the_wall_time_is_sent_without_a_zone_for_the_election() {
+        if !in_child(
+            module_path!(),
+            "the_wall_time_is_sent_without_a_zone_for_the_election",
+            &[],
+        ) {
+            return;
+        }
+        let http = schedule(
+            json!({"error_msg": null, "scheduled_date": "2027-06-15T05:00:00Z"}),
+            json!([{"event_processor": "START_VOTING_PERIOD",
+                    "event_payload": {"election_id": "election-id"},
+                    "cron_config": {"timezone": "UTC", "scheduled_date": "2027-06-15T05:00:00Z"}}]),
+        );
+        passes(&case(
+            event_and_election,
+            &format!(
+                "{SCHEDULE}    The stored voting start of the election should be 2027-06-15T05:00:00Z in UTC\n"
+            ),
+        ));
+        let requests = http.requests();
+        let mutation = requests
+            .iter()
+            .find(|r| r.query().contains("manage_election_dates"))
+            .unwrap();
+        assert_eq!(mutation.header("Authorization"), Some("Bearer admin-token"));
+        assert_eq!(
+            mutation.json()["variables"],
+            json!({"event": "event-id", "election": "election-id", "local": "2027-06-15T09:00",
+                   "processor": "START_VOTING_PERIOD", "channels": ["ONLINE"]})
+        );
+        assert!(!mutation.query().contains("time_zone"));
+    }
+
+    /// From `ScheduleTests.test_a_refused_date_fails_with_the_reason`.
+    #[test]
+    fn a_refused_date_fails_with_the_reason() {
+        if !in_child(module_path!(), "a_refused_date_fails_with_the_reason", &[]) {
+            return;
+        }
+        let _http = schedule(
+            json!({"error_msg": "Unknown timezone: Mars/Base", "scheduled_date": null}),
+            json!([]),
+        );
+        fails(
+            &case(event_and_election, SCHEDULE),
+            "The schedule was refused: Unknown timezone: Mars/Base",
+        );
+    }
+
+    /// From `ScheduleTests.test_the_stored_instant_and_zone_are_compared_exactly`.
+    #[test]
+    fn the_stored_instant_and_zone_are_compared_exactly() {
+        if !in_child(
+            module_path!(),
+            "the_stored_instant_and_zone_are_compared_exactly",
+            &[],
+        ) {
+            return;
+        }
+        let _http = schedule(
+            json!({"error_msg": null, "scheduled_date": "2027-06-15T05:00:00Z"}),
+            json!([
+                {"event_processor": "START_VOTING_PERIOD", "event_payload": {"election_id": "other"},
+                 "cron_config": {"timezone": "UTC", "scheduled_date": "2027-06-15T09:00:00Z"}},
+                {"event_processor": "START_VOTING_PERIOD", "event_payload": {"election_id": "election-id"},
+                 "cron_config": {"timezone": "Asia/Dubai", "scheduled_date": "2027-06-15T05:00:00Z",
+                                 "local": "2027-06-15T09:00"}},
+            ]),
+        );
+        let stored = |instant: &str, zone: &str| {
+            case(
+                event_and_election,
+                &format!(
+                    "{SCHEDULE}    The stored voting start of the election should be {instant} in {zone}\n"
+                ),
+            )
+        };
+        passes(&stored("2027-06-15T05:00:00Z", "Asia/Dubai"));
+        fails(
+            &stored("2027-06-15T05:00:00Z", "Asia/Kolkata"),
+            "Stored voting start: expected",
+        );
+        fails(
+            &stored("2027-06-15T03:30:00Z", "Asia/Dubai"),
+            "Saved voting start: expected",
+        );
+    }
+
+    // ----- KeysCeremonyKeyTests and ReleaseKeysCeremonyKeyTests ------------------------------
+
+    const CEREMONY_KEY: &str =
+        "    The published ballot style should encrypt with the key of the election's keys ceremony\n";
+
+    /// The OVCS style carries the ceremony id; release 10.1 none unless given.
+    fn key_style(key: &str, ceremony: Option<&str>, demo: bool, ovcs: bool) -> Json {
+        let mut public_key = json!({"public_key": key, "is_demo": demo});
+        if ovcs || ceremony.is_some() {
+            public_key["keys_ceremony_id"] = json!(ceremony);
+        }
+        json!({"election_id": "election-id", "area_id": "area", "public_key": public_key})
+    }
+
+    /// Runs the keyword with the stored election's ceremony, the ceremony's key
+    /// KEY and the published `style`; the requests the fake answered.
+    fn ceremony_key(stored: Option<&str>, style: Json) -> (Outcome, Vec<Request>) {
+        let stored = json!(stored);
+        let http = serve(move |request| {
+            let query = request.query();
+            if query.contains("sequent_backend_election(") {
+                json!({"rows": [{"id": "election-id", "keys_ceremony_id": stored, "presentation": {}}]})
+            } else if query.contains("sequent_backend_keys_ceremony(") {
+                json!({"rows": [{"id": "ceremony-id", "status": {"public_key": "KEY"}}]})
+            } else if query.contains("sequent_backend_ballot_publication(") {
+                json!({"rows": [{"id": "p1"}]})
+            } else if query.contains("sequent_backend_ballot_style(") {
+                json!({"rows": [{"ballot_eml": style.to_string()}]})
+            } else {
+                Json::Null
+            }
+        });
+        let outcome = case(event_and_election, CEREMONY_KEY);
+        (outcome, http.requests())
+    }
+
+    fn the_ceremony_key_checks(ovcs: bool) {
+        let style =
+            |key: &str, ceremony: Option<&str>, demo: bool| key_style(key, ceremony, demo, ovcs);
+        let (outcome, requests) = ceremony_key(
+            Some("ceremony-id"),
+            style("KEY", Some("ceremony-id"), false),
+        );
+        passes(&outcome);
+        assert!(requests
+            .iter()
+            .any(|r| r.query().contains("sequent_backend_election(")
+                && r.query().contains("keys_ceremony_id")));
+        let ceremony = requests
+            .iter()
+            .find(|r| r.query().contains("sequent_backend_keys_ceremony("))
+            .unwrap();
+        assert_eq!(
+            ceremony.json()["variables"],
+            json!({"ceremony": "ceremony-id"})
+        );
+        let key = "Published ballot style key: expected";
+        fails(
+            &ceremony_key(
+                Some("ceremony-id"),
+                style("OTHER", Some("ceremony-id"), false),
+            )
+            .0,
+            key,
+        );
+        fails(
+            &ceremony_key(Some("ceremony-id"), style("KEY", Some("ceremony-id"), true)).0,
+            key,
+        );
+        fails(
+            &ceremony_key(None, style("KEY", None, false)).0,
+            "The stored election names no keys ceremony",
+        );
+    }
+
+    /// From KeysCeremonyKeyTests: the published style takes its key and id from the
+    /// election's keys ceremony (windmill services/ballot_styles/ballot_style.rs:135-147).
+    #[test]
+    fn ovcs_publishes_the_ceremony_key_and_id() {
+        if !as_product("ovcs_publishes_the_ceremony_key_and_id", OVCS) {
+            return;
+        }
+        the_ceremony_key_checks(true);
+        fails(
+            &ceremony_key(
+                Some("ceremony-id"),
+                key_style("KEY", Some("other-ceremony"), false, true),
+            )
+            .0,
+            "Published ballot style key: expected",
+        );
+    }
+
+    /// From ReleaseKeysCeremonyKeyTests: release 10.1 publishes the ceremony key
+    /// without the ceremony id (sequent-core ballot.rs:82-85), so none is compared.
+    #[test]
+    fn release_publishes_the_ceremony_key_without_its_id() {
+        if !as_product("release_publishes_the_ceremony_key_without_its_id", RELEASE) {
+            return;
+        }
+        the_ceremony_key_checks(false);
+        passes(&ceremony_key(Some("ceremony-id"), key_style("KEY", None, false, false)).0);
+        passes(
+            &ceremony_key(
+                Some("ceremony-id"),
+                key_style("KEY", Some("other-ceremony"), false, false),
+            )
+            .0,
+        );
+    }
+
+    // ----- TallyResultsDatabaseTests ---------------------------------------------------------
+
+    /// An SQLite database whose `election` table holds `rows`.
+    fn database(statements: &str) -> Vec<u8> {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("source.db");
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute_batch(statements)
+            .unwrap();
+        std::fs::read(path).unwrap()
+    }
+
+    /// Serves the tally executions and, at /storage/DOCUMENT, `bytes` with `status`.
+    fn results_database(executions: Json, bytes: Vec<u8>, status: u16) -> FakeHttp {
+        let base = Arc::new(Mutex::new(String::new()));
+        let host = base.clone();
+        let http = FakeHttp::serve(Box::new(move |request: &crate::test_support::Request| {
+            if request.path.contains("/protocol/openid-connect/token") {
+                return (
+                    200,
+                    json!({"access_token": "admin-token"})
+                        .to_string()
+                        .into_bytes(),
+                );
+            }
+            if request.path.starts_with("/storage/") {
+                return (status, bytes.clone());
+            }
+            let query = request.query();
+            let data = if query.contains("sequent_backend_tally_session_execution(") {
+                json!({"rows": executions})
+            } else if query.contains("fetchDocument") {
+                let document = request.json()["variables"]["document"].clone();
+                json!({"fetchDocument": {"url": format!("{}/storage/{}", host.lock().unwrap(), py::str(&document))}})
+            } else {
+                json!({"errors": [{"message": query}]})
+            };
+            let body = if data.get("errors").is_some() {
+                data
+            } else {
+                json!({"data": data})
+            };
+            (200, body.to_string().into_bytes())
+        }));
+        *base.lock().unwrap() = http.base.clone();
+        http.point_the_stack_here();
+        http
+    }
+
+    fn lane(test: &str) -> Option<PathBuf> {
+        step_cli_lane(module_path!(), test, &[])
+    }
+
+    fn database_rows(table: &str) -> Result<Vec<Json>, Failure> {
+        let table = table.to_string();
+        let rows = Arc::new(Mutex::new(None));
+        let kept = rows.clone();
+        let outcome = run_with_ctx(move |_| {
+            let mut election = BatteryElection {
+                event: Some("event-id".into()),
+                ..BatteryElection::default()
+            };
+            *kept.lock().unwrap() = Some(tally_results_database_rows(&mut election, &table));
+            Ok(())
+        });
+        passes(&outcome);
+        let rows = rows.lock().unwrap().take();
+        rows.unwrap()
+    }
+
+    const ELECTION_TABLE: &str =
+        "CREATE TABLE election (id TEXT, is_kiosk BOOLEAN, presentation TEXT);";
+
+    /// From `test_the_latest_execution_database_rows_are_returned_as_dicts` (windmill
+    /// tasks/post_tally.rs:393-435).
+    #[test]
+    fn the_latest_execution_database_rows_are_returned_as_dicts() {
+        if lane("the_latest_execution_database_rows_are_returned_as_dicts").is_none() {
+            return;
+        }
+        let http = results_database(
+            json!([{"documents": {"sqlite": "doc-new"}}, {"documents": {"sqlite": "doc-old"}}]),
+            database(&format!(
+                "{ELECTION_TABLE} INSERT INTO election VALUES ('e1', 1, '{{\"tally\": \"always-allow\"}}');"
+            )),
+            200,
+        );
+        assert_eq!(
+            database_rows("election").unwrap(),
+            [json!({"id": "e1", "is_kiosk": 1, "presentation": "{\"tally\": \"always-allow\"}"})]
+        );
+        let requests = http.requests();
+        let fetch = requests
+            .iter()
+            .find(|r| r.query().contains("fetchDocument"))
+            .unwrap();
+        assert_eq!(fetch.json()["variables"]["event"], json!("event-id"));
+        assert_eq!(fetch.json()["variables"]["document"], json!("doc-new"));
+        assert_eq!(fetch.header("x-hasura-role"), Some("document-download"));
+        let downloads: Vec<&str> = requests
+            .iter()
+            .filter(|r| r.path.starts_with("/storage/"))
+            .map(|r| r.path.as_str())
+            .collect();
+        assert_eq!(downloads, ["/storage/doc-new"]);
+        let executions = requests
+            .iter()
+            .find(|r| {
+                r.query()
+                    .contains("sequent_backend_tally_session_execution(")
+            })
+            .unwrap();
+        assert_eq!(executions.json()["variables"], json!({"event": "event-id"}));
+    }
+
+    /// From `test_a_failed_download_fails`.
+    #[test]
+    fn a_failed_download_fails() {
+        if lane("a_failed_download_fails").is_none() {
+            return;
+        }
+        let _http = results_database(json!([{"documents": {"sqlite": "doc"}}]), Vec::new(), 404);
+        let failure = database_rows("election").unwrap_err();
+        assert!(failure.message.contains("HTTP 404"), "{}", failure.message);
+    }
+
+    /// From `test_executions_without_a_database_are_skipped`.
+    #[test]
+    fn executions_without_a_database_are_skipped() {
+        if lane("executions_without_a_database_are_skipped").is_none() {
+            return;
+        }
+        let http = results_database(
+            json!([{"documents": null}, {"documents": {"xlsx": "x"}}, {"documents": {"sqlite": "doc"}}]),
+            database(&format!(
+                "{ELECTION_TABLE} INSERT INTO election VALUES ('e1', 0, NULL);"
+            )),
+            200,
+        );
+        database_rows("election").unwrap();
+        let fetch = http
+            .requests()
+            .into_iter()
+            .find(|r| r.query().contains("fetchDocument"))
+            .unwrap();
+        assert_eq!(fetch.json()["variables"]["document"], json!("doc"));
+    }
+
+    /// From `test_no_database_fails`.
+    #[test]
+    fn no_database_fails() {
+        if lane("no_database_fails").is_none() {
+            return;
+        }
+        let _http = results_database(json!([{"documents": {"xlsx": "x"}}]), Vec::new(), 200);
+        let failure = database_rows("election").unwrap_err();
+        assert!(
+            failure.message.contains("tally results database"),
+            "{}",
+            failure.message
+        );
+    }
+
+    /// From `test_an_unknown_table_is_refused`.
+    #[test]
+    fn an_unknown_table_is_refused() {
+        if lane("an_unknown_table_is_refused").is_none() {
+            return;
+        }
+        let _http = results_database(json!([{"documents": {"sqlite": "doc"}}]), Vec::new(), 200);
+        let failure = database_rows("election; DROP TABLE election").unwrap_err();
+        assert!(
+            failure.message.starts_with("ValueError: "),
+            "{}",
+            failure.message
+        );
+    }
+
+    // ----- InitializationReportTests ---------------------------------------------------------
+
+    /// From `InitializationReportTests.test_the_report_tally_is_started_and_awaited`.
+    #[test]
+    fn the_report_tally_is_started_and_awaited() {
+        let Some(directory) = lane("the_report_tally_is_started_and_awaited") else {
+            return;
+        };
+        let calls = directory.join("step-cli-calls");
+        fake_step_cli(
+            &directory.join("bin").join("step-cli"),
+            &calls,
+            "start-tally) echo 'Tally session created: 0b1c0000-0000-4000-8000-0000000000a1' ;;",
+        );
+        let http = serve(|request| {
+            if request.query().contains("sequent_backend_tally_session(") {
+                json!({"rows": [{"execution_status": "SUCCESS"}]})
+            } else {
+                Json::Null
+            }
+        });
+        passes(&case(
+            event_and_election,
+            "    The administrator completes an initialization report\n",
+        ));
+        let steps: Vec<String> = std::fs::read_to_string(&calls)
+            .unwrap()
+            .lines()
+            .filter(|line| !line.starts_with("step config"))
+            .map(str::to_string)
+            .collect();
+        assert_eq!(
+            steps,
+            ["step start-tally --election-event-id event-id --tally-type INITIALIZATION_REPORT"]
+        );
+        let requests = http.requests();
+        assert_eq!(requests.len(), 1, "{:?}", http.queries());
+        assert!(requests[0]
+            .query()
+            .contains("sequent_backend_tally_session("));
+        assert_eq!(
+            requests[0].json()["variables"],
+            json!({"id": "0b1c0000-0000-4000-8000-0000000000a1"})
+        );
+    }
+
+    // ----- TallyResultsDatabaseCarryTests ----------------------------------------------------
+
+    /// The case's stored `election` and `contest` rows, and the tally results
+    /// database `statements`.
+    fn carries(test: &str, stored: Json, statements: &str, lines: &str) -> Option<Outcome> {
+        lane(test)?;
+        let _http = serve_carry(stored, statements);
+        Some(case(
+            |election| {
+                event_and_election(election);
+                election.contest = Some("contest-id".into());
+            },
+            lines,
+        ))
+    }
+
+    /// One server for the stored rows, the tally executions and the database.
+    fn serve_carry(stored: Json, statements: &str) -> FakeHttp {
+        let bytes = database(statements);
+        let base = Arc::new(Mutex::new(String::new()));
+        let host = base.clone();
+        let http = FakeHttp::serve(Box::new(move |request: &crate::test_support::Request| {
+            if request.path.contains("/protocol/openid-connect/token") {
+                return (
+                    200,
+                    json!({"access_token": "admin-token"})
+                        .to_string()
+                        .into_bytes(),
+                );
+            }
+            if request.path.starts_with("/storage/") {
+                return (200, bytes.clone());
+            }
+            let query = request.query();
+            let body = if query.contains("sequent_backend_tally_session_execution(") {
+                json!({"data": {"rows": [{"documents": {"sqlite": "doc"}}]}})
+            } else if query.contains("fetchDocument") {
+                json!({"data": {"fetchDocument": {"url": format!("{}/storage/doc", host.lock().unwrap())}}})
+            } else if query.contains("sequent_backend_election(") {
+                json!({"data": {"rows": stored["election"]}})
+            } else if query.contains("sequent_backend_contest(") {
+                json!({"data": {"rows": stored["contest"]}})
+            } else {
+                json!({"errors": [{"message": query}]})
+            };
+            (200, body.to_string().into_bytes())
+        }));
+        *base.lock().unwrap() = http.base.clone();
+        http.point_the_stack_here();
+        http
+    }
+
+    const CARRIES: &str = "    The tally results database should carry the stored";
+
+    /// From `test_a_nested_json_key_and_a_boolean_match`.
+    #[test]
+    fn a_nested_json_key_and_a_boolean_match() {
+        let Some(outcome) = carries(
+            "a_nested_json_key_and_a_boolean_match",
+            json!({"election": [{"id": "election-id", "presentation": {"tally": "always-allow"},
+                                 "is_kiosk": true}]}),
+            "CREATE TABLE election (id TEXT, presentation TEXT, is_kiosk BOOLEAN);
+             INSERT INTO election VALUES ('other', '{}', 0);
+             INSERT INTO election VALUES ('election-id', '{\"tally\": \"always-allow\"}', 1);",
+            &format!(
+                "{CARRIES} election setting \"presentation.tally\"\n{CARRIES} election setting \"is_kiosk\"\n"
+            ),
+        ) else {
+            return;
+        };
+        passes(&outcome);
+    }
+
+    /// From `test_a_different_value_fails`.
+    #[test]
+    fn a_different_value_fails() {
+        let Some(outcome) = carries(
+            "a_different_value_fails",
+            json!({"contest": [{"id": "contest-id", "is_active": false, "presentation": {}}]}),
+            "CREATE TABLE contest (id TEXT, is_active BOOLEAN);
+             INSERT INTO contest VALUES ('contest-id', 1);",
+            &format!("{CARRIES} contest setting \"is_active\"\n"),
+        ) else {
+            return;
+        };
+        fails(
+            &outcome,
+            "Tally results database contest is_active: expected",
+        );
+    }
+
+    /// From `test_an_absent_stored_value_fails`.
+    #[test]
+    fn an_absent_stored_value_fails() {
+        let Some(outcome) = carries(
+            "an_absent_stored_value_fails",
+            json!({"election": [{"id": "election-id", "eml": null, "presentation": {}}]}),
+            "CREATE TABLE election (id TEXT, eml TEXT);
+             INSERT INTO election VALUES ('election-id', NULL);",
+            &format!("{CARRIES} election setting \"eml\"\n"),
+        ) else {
+            return;
+        };
+        fails(&outcome, "no stored election eml");
+    }
+
+    /// From `test_a_missing_row_fails`.
+    #[test]
+    fn a_missing_row_fails() {
+        let Some(outcome) = carries(
+            "a_missing_row_fails",
+            json!({"election": [{"id": "election-id", "eml": "x", "presentation": {}}]}),
+            "CREATE TABLE election (id TEXT, eml TEXT);
+             INSERT INTO election VALUES ('other', 'x');",
+            &format!("{CARRIES} election setting \"eml\"\n"),
+        ) else {
+            return;
+        };
+        fails(
+            &outcome,
+            "Expected one election row in the tally results database, found 0",
+        );
+    }
+
+    // ----- RefusedImportProblemTests ---------------------------------------------------------
+
+    fn warning(severity: &str) -> Json {
+        json!({"severity": severity, "code": "invalid_value", "path": "elections[0].spoil_ballot_option",
+               "message": "m", "id": "election.spoil-without-revote"})
+    }
+
+    const WARNS: &str =
+        "    The refused import should warn \"election.spoil-without-revote\" at elections[0].spoil_ballot_option\n";
+    const NO_WARNING: &str =
+        "    The refused import should not warn \"election.spoil-without-revote\"\n";
+
+    fn refused_with(problems: Json, refused: bool, lines: &str) -> (Outcome, Vec<Request>) {
+        let http = serve(move |request| {
+            if request.query().contains("sequent_backend_tasks_execution(") {
+                json!({"rows": [{"annotations": {"problems": problems}}]})
+            } else {
+                Json::Null
+            }
+        });
+        let outcome = case(
+            move |election| {
+                election.last_outcome =
+                    refused.then(|| Refusal::new("Import", false, "import-refused", ""));
+            },
+            lines,
+        );
+        (outcome, http.requests())
+    }
+
+    /// From RefusedImportProblemTests: a refused import check stores its whole report,
+    /// warnings included, in the failed task's annotations
+    /// (windmill services/tasks_execution.rs:633-658).
+    #[test]
+    fn a_refused_import_lists_its_warnings() {
+        if !in_child(module_path!(), "a_refused_import_lists_its_warnings", &[]) {
+            return;
+        }
+        // test_a_listed_warning_passes_and_its_absence_fails
+        let (outcome, requests) = refused_with(json!([warning("warning")]), true, WARNS);
+        passes(&outcome);
+        assert_eq!(requests[0].json()["variables"], json!({"tenant": "tenant"}));
+        fails(
+            &refused_with(json!([warning("warning")]), true, NO_WARNING).0,
+            "Unexpected warning election.spoil-without-revote",
+        );
+        // test_an_error_with_the_same_id_is_not_a_warning
+        fails(
+            &refused_with(json!([warning("error")]), true, WARNS).0,
+            "No warning election.spoil-without-revote at elections[0].spoil_ballot_option",
+        );
+        passes(&refused_with(json!([warning("error")]), true, NO_WARNING).0);
+        // test_another_path_fails
+        fails(
+            &refused_with(
+                json!([warning("warning")]),
+                true,
+                "    The refused import should warn \"election.spoil-without-revote\" at elections[1].spoil_ballot_option\n",
+            )
+            .0,
+            "No warning election.spoil-without-revote at elections[1].spoil_ballot_option",
+        );
+        // test_it_needs_a_refused_import
+        fails(
+            &refused_with(json!([warning("warning")]), false, WARNS).0,
+            "No import was refused in this case",
+        );
+    }
+
+    // ----- ProductRefusalTests and SealPolicyTests -------------------------------------------
+
+    const OVCS_SLATES: &str = "Error checking import: The election event bundle cannot be imported";
+    const RELEASE_SLATES: &str = "Error checking import: Invalid slate configuration";
+    const SLATES_REFUSED: &str = "    The import check should refuse the slate configuration\n";
+
+    fn slate_refusal(message: &'static str) -> Outcome {
+        case(
+            move |election| {
+                election.last_outcome =
+                    Some(Refusal::new("Import", false, "import-refused", message));
+            },
+            SLATES_REFUSED,
+        )
+    }
+
+    /// From `test_the_slate_import_check_message_follows_the_product`, as OVCS
+    /// (windmill import_election_event.rs:2087).
+    #[test]
+    fn ovcs_slate_import_check_message() {
+        if !as_product("ovcs_slate_import_check_message", OVCS) {
+            return;
+        }
+        passes(&slate_refusal(OVCS_SLATES));
+        fails(&slate_refusal(RELEASE_SLATES), "does not report");
+    }
+
+    /// From `test_the_slate_import_check_message_follows_the_product`, as release 10.1.
+    #[test]
+    fn release_slate_import_check_message() {
+        if !as_product("release_slate_import_check_message", RELEASE) {
+            return;
+        }
+        passes(&slate_refusal(RELEASE_SLATES));
+        fails(&slate_refusal(OVCS_SLATES), "does not report");
+    }
+
+    /// The event's seal policy and overlay after `the event does not seal its ballot boxes`.
+    fn without_seals() -> (Json, Vec<(String, String, Option<Json>)>) {
+        let seen = Arc::new(Mutex::new(None));
+        let kept = seen.clone();
+        let outcome = run_suite(
+            "*** Settings ***\nLibrary    BatteryElection\nLibrary    ElectionStack\n\
+             Library    Probes\n\n*** Test Cases ***\nCase\n    Probe new event\n    \
+             The event does not seal its ballot boxes\n    Probe keep\n",
+            vec![
+                (
+                    "new event",
+                    Box::new(|ctx| {
+                        ctx.with_library::<BatteryElection, _>("BatteryElection", |election, _| {
+                            election.new_event(1)
+                        })?
+                    }),
+                ),
+                (
+                    "keep",
+                    Box::new(move |ctx| {
+                        let state = ctx.with_library::<BatteryElection, _>(
+                            "BatteryElection",
+                            |election, _| {
+                                (
+                                    election.document["election_event"]["presentation"]
+                                        ["ballot_box_seal_policy"]
+                                        .clone(),
+                                    election.overlay.clone(),
+                                )
+                            },
+                        )?;
+                        *kept.lock().unwrap() = Some(state);
+                        Ok(())
+                    }),
+                ),
+            ],
+        )
+        .remove(0);
+        passes(&outcome);
+        let state = seen.lock().unwrap().take();
+        state.unwrap()
+    }
+
+    /// From `SealPolicyTests.test_ovcs_sets_do_not_seal`.
+    #[test]
+    fn ovcs_sets_do_not_seal() {
+        if !as_product("ovcs_sets_do_not_seal", OVCS) {
+            return;
+        }
+        let (policy, overlay) = without_seals();
+        assert_eq!(policy, json!(DO_NOT_SEAL));
+        assert!(overlay.iter().any(|(owner, path, value)| owner == "event"
+            && path == "presentation.ballot_box_seal_policy"
+            && value.as_ref() == Some(&json!(DO_NOT_SEAL))));
+    }
+
+    /// From `SealPolicyTests.test_release_sets_nothing`.
+    #[test]
+    fn release_sets_nothing() {
+        if !as_product("release_sets_nothing", RELEASE) {
+            return;
+        }
+        let (policy, overlay) = without_seals();
+        assert_eq!(policy, Json::Null);
+        assert!(!overlay
+            .iter()
+            .any(|(_, path, _)| path.contains("ballot_box_seal_policy")));
+    }
+}

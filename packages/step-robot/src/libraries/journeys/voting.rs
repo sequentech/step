@@ -483,7 +483,8 @@ mod tests {
         let rows = json!([{"id": "v", "election_id": "e1", "status": "valid"}]);
         for name in ["cast_votes", "sequent_backend_cast_vote"] {
             let answer = json!({"data": {name: rows}}).to_string();
-            let http = FakeHttp::serve(Box::new(move |_| (200, answer.clone())));
+            let http =
+                FakeHttp::serve(move |_: &crate::test_support::Request| (200, answer.clone()));
             http.point_the_stack_here();
             let status = Portal::new("event").unwrap().status("token").unwrap();
             assert_eq!(status["sequent_backend_cast_vote"], rows, "{name}");

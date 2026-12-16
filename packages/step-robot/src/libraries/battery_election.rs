@@ -2637,7 +2637,7 @@ mod logic {
     /// Serves `rows`; the requests it answered are kept.
     fn serve(rows: &Shared) -> FakeHttp {
         let rows = rows.clone();
-        let http = FakeHttp::serve(Box::new(move |request| {
+        let http = FakeHttp::serve(Box::new(move |request: &crate::test_support::Request| {
             let rows = rows.lock().unwrap();
             if request.path.contains("/protocol/openid-connect/token") {
                 return (200, json!({"access_token": "admin-token"}).to_string());
