@@ -222,6 +222,12 @@ if $down; then
     else
         unset STEP_E2E_COMPOSE_OVERLAY
     fi
+    # The portal overlay requires the libraries mount. Without it Compose cannot read the
+    # configuration, and its down falls back to the project named in .devcontainer/.env,
+    # a developer's stack. Removing the containers needs only an existing directory.
+    libraries=$(mktemp -d)
+    trap 'rm -rf -- "$libraries"' EXIT
+    export STEP_E2E_ROBOT_LIBRARIES=$libraries
     STEP_E2E_RUN_TOKEN=$token DOCKER=$DOCKER scripts/e2e/run.sh --down
     rm -f -- "$retained"
     exit 0
@@ -412,8 +418,8 @@ if selected core; then
         [[ -x $STEP_E2E_BIN_DIR/$tool ]] || missing+=("$STEP_E2E_BIN_DIR/$tool")
     done
 fi
-# step-robot runs the core, plurality and stack lanes (and is built with the core tools).
-if selected plurality || selected stack; then
+# step-robot runs every lane (and is built with the core tools).
+if selected plurality || selected stack || selected browser; then
     [[ -x $STEP_E2E_BIN_DIR/step-robot ]] || missing+=("$STEP_E2E_BIN_DIR/step-robot")
 fi
 if ((${#missing[@]})); then
