@@ -21,7 +21,7 @@ suites:
 - `step-robot --explorer DIR …` writes `DIR/explorer.jsonl` while it runs, one line
   per finished test, then `DIR/explorer.json` when it ends.
 - `step-robot --explorer-from output.xml --explorer DIR` converts any Robot
-  `output.xml`, including the browser lane's, which Robot Framework still runs.
+  `output.xml`.
 
 Only the story is kept: log messages and variable values never reach the Explorer.
 A failed suite teardown marks the tests below it, as Robot's own result readers do.
@@ -133,7 +133,7 @@ To reproduce an export locally, supply a new destination and scan it before shar
 
 ```sh
 node packages/election-test-explorer/index.mjs export OUTPUT_DIR/robot NEW_REPORT_DIR
-python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py NEW_REPORT_DIR
+packages/target/debug/step-robot scan-artifacts NEW_REPORT_DIR
 node --test packages/election-test-explorer/*.test.mjs
 ```
 

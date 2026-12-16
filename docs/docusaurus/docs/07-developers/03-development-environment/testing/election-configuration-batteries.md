@@ -69,7 +69,7 @@ Use a plaintext value worked out by hand as an additional check when a policy ch
 
 ## Which combinations to run
 
-Use the repository’s `scripts/e2e/robot/planning/plan_configurations.py`. It runs with Python 3 and the standard library. The default reduces the finite model to rows covering every feasible value and pair **within each battery** plus its named higher-order obligations. The `codec-guards` story **“A ranked contest cannot enter a packed ballot”** tests the encoder's refusal. Both packed codecs accept only plurality-at-large. Use per-contest encryption for a successful ranked election. [OVCS counting restriction](https://github.com/sequentech/step/blob/ea40ef4f5d69ca3ba95b1da3f68fdcc968eaf5a7/packages/sequent-core/src/ballot_codec/multi_ballot.rs#L168) · [Release counting restriction](https://github.com/sequentech/step/blob/ece06bc1e75c3057c32e5302fb76494a82c90e5c/packages/sequent-core/src/ballot_codec/multi_ballot.rs#L172)
+Use `step-robot plan-configurations` (build it from `packages/` with `cargo build -p step-robot`). It reads `scripts/e2e/robot/planning/configuration-model.json`. The default reduces the finite model to rows covering every feasible value and pair **within each battery** plus its named higher-order obligations. The `codec-guards` story **“A ranked contest cannot enter a packed ballot”** tests the encoder's refusal. Both packed codecs accept only plurality-at-large. Use per-contest encryption for a successful ranked election. [OVCS counting restriction](https://github.com/sequentech/step/blob/ea40ef4f5d69ca3ba95b1da3f68fdcc968eaf5a7/packages/sequent-core/src/ballot_codec/multi_ballot.rs#L168) · [Release counting restriction](https://github.com/sequentech/step/blob/ece06bc1e75c3057c32e5302fb76494a82c90e5c/packages/sequent-core/src/ballot_codec/multi_ballot.rs#L172)
 
 The `system` battery crosses counting method, encryption, geography, weights, paper sheets, browser channel and ceremony. For display changes, check where each reader obtains the setting. The election chooser reads live event data. The decline action combines live election policy with the published style’s encryption mode. Keep that distinction explicit in tests for edits and republication. [Live chooser setting](https://github.com/sequentech/step/blob/ea40ef4f5d69ca3ba95b1da3f68fdcc968eaf5a7/packages/voting-portal/src/routes/ElectionSelectionScreen.tsx#L554) · [Release decline gate](https://github.com/sequentech/step/blob/ece06bc1e75c3057c32e5302fb76494a82c90e5c/packages/voting-portal/src/routes/StartScreen.tsx#L99)
 
@@ -81,11 +81,11 @@ One full-stack scenario puts the two C-first IRV voters in North at weight three
 | release/10.1 | 3,236 | 199 | 960 | 45 |
 
 ```bash
-python3 scripts/e2e/robot/planning/plan_configurations.py --branch ovcs
-python3 scripts/e2e/robot/planning/plan_configurations.py --branch release/10.1 --battery revotes --format stories
-python3 scripts/e2e/robot/planning/plan_configurations.py --branch release/10.1 --case revotes-4200c313575d
-python3 scripts/e2e/robot/planning/plan_configurations.py --branch ovcs --battery whole-ballot --format jsonl
-python3 scripts/e2e/robot/planning/plan_configurations.py --branch ovcs --battery system --all --format jsonl
+step-robot plan-configurations --branch ovcs
+step-robot plan-configurations --branch release/10.1 --battery revotes --format stories
+step-robot plan-configurations --branch release/10.1 --case revotes-4200c313575d
+step-robot plan-configurations --branch ovcs --battery whole-ballot --format jsonl
+step-robot plan-configurations --branch ovcs --battery system --all --format jsonl
 ```
 
 OVCS has 20 modeled batteries. Release has 19 because the configurable batch-anonymity refusal is OVCS-only. These commands **plan** configurations. Each row carries a repeatable identifier and readable story. The totals measure modeled interactions. They say nothing about how many elections CI has actually run. The 255-field index also includes settings that have yet to enter the executable model. Track each row’s fixture, branch, lane, last successful run and linked evidence separately. Keep a fixture shared across branches when the contract agrees and use named branch-specific expectations when behavior diverges.

@@ -15,12 +15,13 @@ against.
 Every case carries exactly one lane tag and one `layer:` tag. The layer names the evidence the case
 produces, for example `layer:portal-behaviour` or `layer:import-persistence-publication-contract`.
 
-The core, plurality and stack lanes run with **step-robot** (`packages/step-robot`): it reads the
-`.robot` and `.resource` files and implements Robot Framework's execution rules and the battery's
-keyword libraries in Rust, so these lanes need neither Robot Framework nor Python in the driver. It
-writes Robot's `output.xml` (schema 5) and Election Test Explorer data. The browser lane still runs
-with Robot Framework until its Playwright libraries are ported; its `output.xml` is converted into
-Explorer data with `step-robot --explorer-from`.
+Every lane runs with **step-robot** (`packages/step-robot`): it reads the `.robot` and
+`.resource` files and implements Robot Framework's execution rules and the battery's keyword
+libraries in Rust. No lane needs Robot Framework or Python. It writes Robot's `output.xml`
+(schema 5) and Election Test Explorer data. The browser lane's keywords drive headless Chromium
+through step-robot's own Playwright client. The `portal-browser` service runs the Playwright server
+in Microsoft's pinned Playwright image; it fetches `playwright-core` of the image's version from
+npm when it starts.
 
 | Lane | Tag | Needs | What runs |
 | --- | --- | --- | --- |
@@ -47,7 +48,11 @@ directory of its own, so it does not touch a developer stack.
    project, which `--down` and the normal teardown remove.
 2. Prefer the core lane and a dry run first: `scripts/e2e/run.sh --suite robot --lanes core`. It
    needs no services. Before any lane runs, step-robot's dry run (`--dryrun --require-ported`)
-   checks that every keyword the selected step-robot lanes reach is ported to Rust.
+   checks that every keyword the selected lanes reach is ported to Rust. The harness tools
+   (selection, checks, image plans, coverage and the publication scan) are step-robot
+   subcommands: `run.sh` uses `STEP_E2E_STEP_ROBOT`, else (with `--skip-build`) the step-robot in
+   `STEP_E2E_BIN_DIR` when it runs on the host, else it builds `packages/target/debug/step-robot`
+   with cargo.
 3. For the browser lane, set `STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml`.
    The overlay builds the release voting and admin portals and pulls a pinned Playwright image.
    Without it the browser lane is skipped with a message, and strict coverage then counts the
@@ -60,8 +65,7 @@ directory of its own, so it does not touch a developer stack.
    start, and open every lane's stories, steps and failures in the
    [Election Test Explorer](https://github.com/sequentech/step/blob/release/10.1/packages/election-test-explorer/README.md):
    `node packages/election-test-explorer/index.mjs serve <results directory>/robot`. Each lane's
-   `robot/<lane>/output.xml` is Robot's schema 5 for any other result tool; the browser lane also
-   writes `log.html` and `report.html`.
+   `robot/<lane>/output.xml` is Robot's schema 5 for any other result tool.
 
 ### Evidence, downloads and portal views
 
@@ -101,14 +105,11 @@ the shared copy makes a second process that needs it at the same moment wait for
 rather than make another. Outside a
 lane, for example when a library is used directly, the root is a private directory of the process
 (mode 0700, random name) that is removed when the process exits. A case's session directory
-is removed when the case ends, even when it fails. The lane guard listener (built into step-robot,
-and a Robot listener on the browser lane) checks the free space before each suite. Below `STEP_E2E_SUITE_MIN_FREE_MB` (1024 by default) it stops the lane once, with
+is removed when the case ends, even when it fails. The lane guard listener (`--listener LaneGuard`,
+built into step-robot) checks the free space before each suite. Below `STEP_E2E_SUITE_MIN_FREE_MB` (1024 by default) it stops the lane once, with
 the free space and the size of the temporary root in the message, rather than letting every later
 case fail with `No space left on device`. At lane end it prints the size of the temporary root and
 removes it. Set `STEP_E2E_TMP_REPORT=suite` to print that size after every suite.
-`check_harness.py --temp-sites` lists every temporary file or directory a library makes, with the
-line that removes it. The harness check fails when a library passes its own `dir=` outside the run
-root or copies an executable.
 
 ## Run it
 
@@ -124,19 +125,38 @@ scripts/e2e/run.sh --suite robot --lanes core
 STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml \
   scripts/e2e/run.sh --suite robot --lanes browser --nightly
 
-# Check every lane's suites without Docker: step-robot's dry run for the core, plurality and
-# stack lanes (every keyword must be ported) and Robot's for the browser lane
-cargo build --locked --manifest-path packages/Cargo.toml -p step-robot
+# Check every lane's suites without Docker: step-robot's dry run (every keyword must be
+# ported), the harness checks and a coverage report
 scripts/e2e/run.sh --suite robot --dry-run-only
 ```
 
-`--dry-run-only` uses the host's `packages/target/debug/step-robot`, or the step-robot that
-`STEP_E2E_STEP_ROBOT` names, and stops with a message when it is missing. A stack run checks the
-lanes with the step-robot it built for the driver.
+The harness tools run on the host's step-robot: the one `STEP_E2E_STEP_ROBOT` names, else (with
+`--skip-build`) the step-robot in `STEP_E2E_BIN_DIR` when it runs on the host, else `run.sh` builds
+`packages/target/debug/step-robot` with cargo. A stack run checks the lanes with the step-robot it
+built for the driver.
+
+### Harness tools
+
+`run.sh`, the workflow and the checks call the harness tools as step-robot subcommands
+(`packages/step-robot/src/tools/`); `step-robot TOOL --help` lists a tool's options.
+
+| Subcommand | What it does |
+| --- | --- |
+| `select` | Fails a selection that chose no case (naming the closest case names); with `--plan`, the CI shards a request selects |
+| `product` | The product line this checkout tests; with `--exclude`, the `product:` tag every lane leaves out |
+| `check-harness` | The stack-free checks: tags, shard partition, workflow derivation, Bash 3.2, workspaces, formatting, no Python under `scripts/e2e/robot` |
+| `coverage` | The coverage report and its strict gate |
+| `scan-artifacts` | Refuses to publish results that hold credentials, tokens, keys or ballot openings |
+| `withheld-summary` | The scrubbed summary of a shard whose report the scan withheld |
+| `image-plan` | Which images a run builds, reuses or pulls, from `docker compose config --format json` |
+| `retry` | Repeats an image build or pull only after a transient registry error |
+| `background-seed` | Resolves and records the seed of the seeded background suites |
+| `tree-tag` | The image tag of a checkout: HEAD, plus a digest of uncommitted changes |
+| `plan-configurations` | The configuration plan of [the batteries](./election-configuration-batteries.md) |
 
 Without `--nightly` the browser lane runs only the cases tagged `pr`. `--paths event,tally` limits the
 core, stack and browser lanes to those battery directories; an entry may also name one suite file,
-such as `portal/ballot-layout.robot`. `check_harness.py` fails unless every lane-tagged case lands
+such as `portal/ballot-layout.robot`. `step-robot check-harness` fails unless every lane-tagged case lands
 in exactly one CI shard that runs its lane. `--build-only` builds the images and
 binaries and stops. `--include TAG`, `--exclude TAG` and `--test NAME` narrow every lane.
 Several `--include` options select the union. `--test` and `--include` together select their
@@ -144,8 +164,9 @@ intersection. `--keep` leaves the stack running. Remove it later
 with `STEP_E2E_PROJECT=<name> scripts/e2e/run.sh --down`.
 
 `run.sh` and `build.sh` need Bash 3.2 or newer, so the Bash that ships with macOS works. CI rejects
-Bash 4 syntax in either script with `scripts/e2e/robot/battery/coverage/check_harness.py`. The
-scripts also need Docker with Compose v2, Python 3 with pip, and git.
+Bash 4 syntax in either script with `step-robot check-harness`. The scripts also need Docker with
+Compose v2, git, and Python 3 for the project lock (`scripts/e2e/project_lock.py`); the stack's
+bootstrap runs in the driver image.
 
 Images and staged binaries are tagged with the HEAD commit. With uncommitted changes the tag also
 carries a digest of them (`<commit>-dirty-<digest>`), so two worktrees with different edits never
@@ -210,13 +231,14 @@ commands above with an explicit `--seed`.
 
 Configurations are never drawn at random during a run.
 
-- **Plan.** `scripts/e2e/robot/planning/plan_configurations.py` derives the planned rows from
-  `configuration-model.json`. The same model always gives the same rows and stable case IDs.
+- **Plan.** `step-robot plan-configurations` derives the planned rows from
+  `scripts/e2e/robot/planning/configuration-model.json`. The same model always gives the same rows
+  and stable case IDs.
 
   ```bash
-  python3 scripts/e2e/robot/planning/plan_configurations.py --branch release/10.1 --format summary
-  python3 scripts/e2e/robot/planning/plan_configurations.py --branch release/10.1 --battery revotes --format stories
-  python3 scripts/e2e/robot/planning/plan_configurations.py --branch release/10.1 --format stories \
+  step-robot plan-configurations --branch release/10.1 --format summary
+  step-robot plan-configurations --branch release/10.1 --battery revotes --format stories
+  step-robot plan-configurations --branch release/10.1 --format stories \
     --case revotes-449300371810
   ```
 
@@ -234,6 +256,26 @@ Configurations are never drawn at random during a run.
     --outputdir "$SCRATCH/out" scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot
   ```
 
+### Harness tools
+
+The runner, the workflow and the checks call the harness tools as step-robot subcommands
+(`packages/step-robot/src/tools/`); `step-robot TOOL --help` lists a tool's options.
+
+| Subcommand | What it does |
+| --- | --- |
+| `select` | Fails a selection that chose no case (naming the closest case names); with `--plan`, the CI shards a request selects |
+| `product` | The product line this checkout tests; with `--exclude`, the `product:` tag every lane leaves out |
+| `check-harness` | The stack-free checks: tags, shard partition, workflow derivation, Bash 3.2, workspaces, formatting |
+| `coverage` | The coverage report and its strict gate |
+| `scan-artifacts` | Refuses to publish results that hold credentials, tokens, keys or ballot openings |
+| `withheld-summary` | The scrubbed summary of a shard whose report the scan withheld |
+| `image-plan` | Which images a run builds, reuses or pulls, from `docker compose config --format json` |
+| `retry` | Repeats an image pull only after a transient registry error |
+| `background-seed` | Resolves and records the seed of the seeded background suites |
+| `tree-tag` | The portal image tag of `STEP_E2E_IMAGE_TAG=tree` |
+| `plan-configurations` | The configuration plan of [the batteries](./election-configuration-batteries.md) |
+| `credential-issuer` | The stack's test voter credential issuer (a Compose service) |
+
 ## Continuous integration
 
 The workflow `.github/workflows/robot-election.yml` runs on pull requests to `release/10.1`. **The pull
@@ -244,21 +286,22 @@ The work is too long for one hosted job, so the workflow splits it:
 
 | Job | What it does |
 | --- | --- |
-| `plan` | Selects the shards from the committed plan `scripts/e2e/battery-shards.json` with `scripts/e2e/selection.py --plan`: the battery matrix and the coverage job's expected shards derive from it, and a shard that would select no case of this product is left out |
-| `checks` | The Explorer and step-robot tests, a step-robot dry run of the core, stack and plurality lanes that requires every keyword to be ported, every harness unit-test module, the plan tests, a Robot dry run and `check_harness.py` |
+| `tools` | Builds step-robot, which runs the harness tools of the plan, build and coverage jobs |
+| `plan` | Selects the shards from the committed plan `scripts/e2e/battery-shards.json` with `step-robot select --plan`: the battery matrix and the coverage job's expected shards derive from it, and a shard that would select no case of this product is left out |
+| `checks` | The Explorer tests, step-robot's tests (its harness tools, the planning tests and the checks of `run.sh`, the Compose overlays and this workflow included), a step-robot dry run of every lane that requires every keyword to be ported, and `run.sh --dry-run-only` with `step-robot check-harness` |
 | `build` | Builds the service images, the release binaries, step-robot and the examples once, uploads them for the shards and saves the cargo cache |
 | `battery` | Eight shards on separate runners, each with its own stack from the build job's images and binaries: `core`, `plurality`, `stack-event`, `stack-election-access-ballot`, `stack-tally`, `browser-admin-event`, `browser-portal-layout` and `browser-portal-voter` |
 | `embeds` | Builds the voting-portal and admin-portal embeds the Explorer frames for a test's ballot, event and tally |
 | `coverage` | Strict coverage over every shard's `output.xml`, and one Election Test Explorer for every shard, with its evidence and the embeds; runs even when a shard or the embeds failed, but not when the run was cancelled |
 
-The `checks` job runs every unit-test module under `scripts/e2e` in one process with the pinned
-Robot wheel: `PYTHONPATH=<wheel> python3 -m scripts.e2e.preflight`. It finds the modules by name
-(`test_*.py`), so a new module beside a battery library is collected without a workflow change, and
-a module that collects no test fails. The planning directory keeps its own `unittest discover` step.
-`check_harness.py` fails when the workflow stops running either.
+The `checks` job runs step-robot's tests (`cargo test --locked -p step-robot`): its libraries, its
+harness tools, the planning model and what `run.sh`, the Compose overlays and this workflow promise
+(`packages/step-robot/tests/`). No Python or Robot Framework is installed, and
+`step-robot check-harness` fails when a Python file or a pip requirements file appears under
+`scripts/e2e/robot`.
 
 Each shard gives its lane a budget (`STEP_E2E_LANE_MINUTES`). When the budget runs out, `run.sh` sends
-SIGINT to the lane's runner (step-robot, or Robot on the browser lane) inside its container. It stops
+SIGINT to the lane's step-robot inside its container. It stops
 and still writes its output: the interrupted case and
 every case it never reached are FAIL with "Execution terminated by signal", and strict coverage
 reports them. A container still running 15 minutes later is killed.
@@ -280,7 +323,7 @@ packages. So the build job builds them once, under the commit as tag, with
 | `robot-election-10-1-overlay-images` | voting portal, admin portal | the three browser shards |
 
 Each shard loads its archives, deletes them, and runs with `--skip-images`. `run.sh` plans the images
-with `scripts/e2e/image_plan.py` from the resolved Compose configuration: the services it starts and
+with `step-robot image-plan` from the resolved Compose configuration: the services it starts and
 every service they depend on, such as `postgres-volume-init`. It prints that plan: each service
 builds its image (loaded from the build job in CI), reuses an image another service builds (the
 runtime image of windmill, the trustees and the driver: never pulled), or runs a published image
@@ -290,13 +333,11 @@ pulled once. `run.sh` checks that every built or reused image is present and sto
 `--no-build --pull never`. The base images of the builds, and Keycloak's extra build context, are
 only needed while building, never on a shard.
 
-The retry helper runs as a file from any directory,
-`python3 scripts/e2e/transient_retry.py --attempts 3 --delays 30,90 -- COMMAND...`, or as a module
-from the repository root, `python3 -m scripts.e2e.transient_retry ...`, which is how `run.sh` calls
-it. Either way it returns the command's own exit status.
+The retry helper is `step-robot retry --attempts 3 --delays 30,90 -- COMMAND...`, from any
+directory. It returns the command's own exit status.
 
 Only those two fetching steps are retried: the image build and the pull of published images, through
-`scripts/e2e/transient_retry.py`. A failure is retried only when its error lines show a rate limit
+`step-robot retry`. A failure is retried only when its error lines show a rate limit
 (429), a 5xx answer, a reset connection or a timeout, and never when they show a missing artifact
 (404), a refused login, a full disk or a compile error. There are three attempts, 30 and 90 seconds
 apart (`STEP_E2E_FETCH_ATTEMPTS`, `STEP_E2E_FETCH_DELAYS`), and each attempt is logged with its
@@ -336,12 +377,12 @@ lane is interrupted or the job is cancelled at its timeout, which is when the lo
 `coverage` job runs with `!cancelled()`, after failed shards but not after a cancelled run, where it
 would only report the missing shards.
 
-The stories and their Python and Rust libraries are shared with the OVCS branch. `scripts/e2e/product`
+The stories and their step-robot libraries are shared with the OVCS branch. `scripts/e2e/product`
 names this branch's product, `release-10.1` (`STEP_E2E_PRODUCT` overrides it); a case only one product
 supports carries `product:ovcs` or `product:release-10.1`. `run.sh` adds `--exclude product:ovcs` to
 every lane, dry runs included, and passes `STEP_E2E_PRODUCT` to the driver; the `checks` job's
-step-robot dry run, the plan job and `check_harness.py` leave out the same cases. The shard plan must
-also place every OVCS case, since `check_harness.py` checks the partition for both products, which is
+step-robot dry run, the plan job and `step-robot check-harness` leave out the same cases. The shard plan must
+also place every OVCS case, since `step-robot check-harness` checks the partition for both products, which is
 why `browser-portal-voter` lists the OVCS-only `portal/voter-options.robot`.
 
 A green result from an older revision, or from a smoke test such as the plurality election alone,
@@ -381,10 +422,9 @@ Explorer for every shard, and links it in the run summary. A shard's artifact ho
 
 | Path | Content |
 | --- | --- |
-| `robot/core/`, `robot/plurality/`, `robot/stack/`, `robot/browser/` | `output.xml` of each lane; `log.html` and `report.html` of the browser lane |
+| `robot/core/`, `robot/plurality/`, `robot/stack/`, `robot/browser/` | `output.xml` of each lane |
 | `robot/<lane>/explorer/explorer.json` | The lane's Election Test Explorer data |
 | `robot/<lane>/evidence/<test id>/` | Evidence of a failed case and of one passing case per suite file: `evidence.json`, the event export without signing keys, tally results and reports, the electoral log, task logs and the portal views' data |
-| `robot/combined/` | All lanes merged with `rebot` |
 | `robot/browser/browser/*.png` | One screenshot per passing browser case |
 | `robot/browser/browser/demo-PC-08/NN-*.png` | The demo story: one synthetic voter goes from the election list through the voting screen, review and the unfilled-positions dialog to the receipt |
 | `coverage/coverage.md`, `coverage/coverage.json` | The shard's own report, without failing (in the coverage artifact: the strict report over all shards) |
@@ -393,7 +433,7 @@ Explorer for every shard, and links it in the run summary. A shard's artifact ho
 Nothing else is uploaded: the shard copies exactly these files to a separate directory, reduces
 `services.txt` and `down.log` to their Compose status lines, scans that directory and uploads it
 only if the scan passes. The coverage job scans its report the same way. The secret scan is
-`scripts/e2e/robot/battery/coverage/scan_artifacts.py`. It fails the upload if any file holds:
+`step-robot scan-artifacts`. It fails the upload if any file holds:
 
 - a configured password or secret of at least eight characters, a JSON web token, a bearer header, a
   token response or a Keycloak session cookie;
@@ -406,7 +446,7 @@ only if the scan passes. The coverage job scans its report the same way. The sec
 It reads inside zip and tar archives, nested ones included, and inside SQLite databases, so an
 evidence folder's event export and results database are scanned as well as its JSON.
 
-When the scan refuses a shard's report, `scripts/e2e/withheld_summary.py` uploads in its place, under
+When the scan refuses a shard's report, `step-robot withheld-summary` uploads in its place, under
 the same artifact name, `withheld.md` and `withheld.json`. They list each case's name and status with
 the first line of its failure message redacted, and each finding as the scanner rule and the file it
 fired in, never the matched text. The summary is scanned too: if it is still refused, the reasons
@@ -422,7 +462,7 @@ directories outside the output.
 
 ## Reading the coverage report
 
-`scripts/e2e/robot/battery/coverage/coverage.py` reads the field index at run time. It keeps the rows
+`step-robot coverage` reads the field index at run time. It keeps the rows
 whose source marks `[10.1]`. The denominator is pinned at **224 rows in 34 scopes, with 96 finite
 domains and 225 release levels**. If the index changes, the check fails in every mode until the pins
 are reviewed. Evidence entries never form a denominator.
