@@ -462,3 +462,38 @@ pub fn email_otp_config(keycloak: &mut Keycloak) -> Result<Json, Failure> {
         "No email OTP step in the {flow} flow"
     )))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{in_child, FakeHttp};
+
+    /// From `RuntimeClientTests.test_the_voter_status_names_the_ballots_as_both_releases_do`
+    /// in common/test_battery_election.py: OVCS answers the voter's ballots as
+    /// `cast_votes`, release 10.1 as `sequent_backend_cast_vote`; both names hold them.
+    #[test]
+    fn the_voter_status_names_the_ballots_as_both_releases_do() {
+        if !in_child(
+            module_path!(),
+            "the_voter_status_names_the_ballots_as_both_releases_do",
+            &[],
+        ) {
+            return;
+        }
+        let rows = json!([{"id": "v", "election_id": "e1", "status": "valid"}]);
+        for name in ["cast_votes", "sequent_backend_cast_vote"] {
+            let answer = json!({"data": {name: rows}}).to_string();
+            let http = FakeHttp::serve(Box::new(move |_| (200, answer.clone())));
+            http.point_the_stack_here();
+            let status = Portal::new("event").unwrap().status("token").unwrap();
+            assert_eq!(status["sequent_backend_cast_vote"], rows, "{name}");
+            assert_eq!(status["cast_votes"], rows, "{name}");
+            let request = &http.requests()[0];
+            assert_eq!(request.header("Authorization"), Some("Bearer token"));
+            assert_eq!(
+                request.json()["variables"],
+                json!({"electionEventId": "event"})
+            );
+        }
+    }
+}

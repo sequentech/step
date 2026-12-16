@@ -3338,3 +3338,129 @@ mod product_checks {
         );
     }
 }
+
+/// Ported from `DelegationTests.test_a_delegator_is_in_the_census_and_does_not_cast_a_second_vote`
+/// in tally/test_tally_oracles.py: the voters cast through a fake Hasura and
+/// portal and a shell-script step-cli, which keeps every selection it encrypts.
+#[cfg(test)]
+mod delegation {
+    use super::*;
+    use crate::output::Status;
+    use crate::test_support::{fake_step_cli, run_suite, step_cli_lane, FakeHttp, Probe};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    #[test]
+    fn a_delegator_is_in_the_census_and_does_not_cast_a_second_vote() {
+        let Some(directory) = step_cli_lane(
+            module_path!(),
+            "a_delegator_is_in_the_census_and_does_not_cast_a_second_vote",
+            &[],
+        ) else {
+            return;
+        };
+        let encrypted = directory.join("encrypted");
+        fake_step_cli(
+            &directory.join("bin").join("step-cli"),
+            &directory.join("step-cli-calls"),
+            &format!(
+                "encrypt) cat \"$4\" >> '{}'; echo >> '{}'\n  \
+                 echo '{{\"ballotId\": \"x\", \"electionId\": \"e1\", \"content\": \"c\"}}' ;;",
+                encrypted.display(),
+                encrypted.display()
+            ),
+        );
+        let style = json!({"contests": [{"id": "mayor", "candidates": [
+            {"id": "ca", "name": "Alice"}, {"id": "cb", "name": "Bob"}]}]});
+        let http = FakeHttp::serve(Box::new(move |request| {
+            let query = request.query();
+            if request.path.ends_with("/style.json") {
+                return (200, json!({"ballot_eml": style.to_string()}).to_string());
+            }
+            if request.path.ends_with("/event.json") {
+                return (200, "{}".into());
+            }
+            let host = request.header("Host").unwrap_or_default().to_string();
+            let data = if query.contains("sequent_backend_contest(") {
+                json!({"rows": [{"id": "c1", "counting_algorithm": "plurality-at-large",
+                                 "presentation": {}}]})
+            } else if query.contains("get_ballot_files_urls") {
+                json!({
+                    "get_ballot_files_urls": {"files": [{"election_id": "e1", "urls": {
+                        "event_url": format!("http://{host}/event.json"),
+                        "style_url": format!("http://{host}/style.json"),
+                    }}]},
+                    "cast_votes": [],
+                })
+            } else if query.contains("insert_cast_vote") {
+                json!({"insert_cast_vote": {"ballot_id": "x"}})
+            } else {
+                return (200, json!({"errors": [{"message": query}]}).to_string());
+            };
+            (200, json!({"data": data}).to_string())
+        }));
+        http.point_the_stack_here();
+        let seen = Rc::new(RefCell::new((0, Vec::new())));
+        let kept = seen.clone();
+        let set_up: Probe = Box::new(|ctx| {
+            ctx.with_library::<TallyStack, _>("TallyStack", |me, _| {
+                let base = &mut me.base;
+                base.event = Some("ev".into());
+                base.elections = vec![json!({"id": "e1"})];
+                base.voters = (1..=3).map(|n| format!("voter{n}")).collect();
+                base.tokens = (1..=3).map(|n| (n, format!("t{n}"))).collect();
+                base.portal = Some(Portal::new("ev")?);
+                Ok::<(), Failure>(())
+            })?
+        });
+        let keep: Probe = Box::new(move |ctx| {
+            let state = ctx.with_library::<TallyStack, _>("TallyStack", |me, _| {
+                (me.base.electorate, me.delegations.clone())
+            })?;
+            *kept.borrow_mut() = state;
+            Ok(())
+        });
+        let outcomes = run_suite(
+            "*** Settings ***\nLibrary    TallyStack\nLibrary    Probes\n\n\
+             *** Test Cases ***\nCase\n    Probe set up\n    \
+             The voters of North prefer    Alice\n    \
+             One additional voter in North delegates to voter 1 and does not vote\n    \
+             The voters of South prefer    Bob\n    \
+             Every voter casts their preference\n    Probe keep\n",
+            vec![("set up", set_up), ("keep", keep)],
+        );
+        assert_eq!(outcomes[0].status, Status::Pass, "{}", outcomes[0].message);
+        assert_eq!(*seen.borrow(), (3, vec![(2, 1)]));
+        // Who cast: the voters whose token sent a ballot, in order.
+        let casters: Vec<String> = http
+            .requests()
+            .iter()
+            .filter(|request| request.query().contains("insert_cast_vote"))
+            .filter_map(|request| request.header("Authorization").map(str::to_string))
+            .collect();
+        assert_eq!(casters, ["Bearer t1", "Bearer t3"]);
+        // What each marked: the candidates selected in each encrypted selection.
+        let names = [("ca", "Alice"), ("cb", "Bob")];
+        let marks: Vec<Vec<&str>> = std::fs::read_to_string(&encrypted)
+            .unwrap()
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| {
+                let selection: Json = serde_json::from_str(line).unwrap();
+                selection[0]["choices"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|choice| choice["selected"] == json!(0))
+                    .filter_map(|choice| {
+                        names
+                            .iter()
+                            .find(|(id, _)| choice["id"] == json!(id))
+                            .map(|(_, name)| *name)
+                    })
+                    .collect()
+            })
+            .collect();
+        assert_eq!(marks, [vec!["Alice"], vec!["Bob"]]);
+    }
+}
