@@ -57,7 +57,7 @@ final class ApplicantMatcher {
       }
       if (EMBASSY_ATTRIBUTE.equals(attribute)) {
         embassyMatches = matches;
-      } else if (matches) {
+      } else if (matches && !normalize(applicantData.get(attribute)).isEmpty()) {
         otherAttributeMatches = true;
       }
       if (!matches) {
