@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Developers Windmill | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-3474/docs/developers/windmill/developers_windmill"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Developers Windmill | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-3474/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-3474/docs/developers/windmill/developers_windmill"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-3474/docs/developers/windmill/developers_windmill" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-3474/docs/developers/windmill/developers_windmill" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Developers Windmill","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-3474/docs/developers/windmill/developers_windmill"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-3474/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-3474/assets/js/runtime~main.a835e2be.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-3474/assets/js/runtime~main.58268f16.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-3474/assets/js/main.50165272.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -151,6 +151,37 @@ complete attribute map.</p>
 beat task reads them in batches of <code>DEFAULT_SQL_BATCH_SIZE</code>, writes them to the
 election event&#x27;s board and acknowledges each event only after its board&#x27;s
 immudb transaction is committed.</p>
+<p>One dispatcher run writes at a time per environment: a run holds a PostgreSQL
+advisory lock for its duration, and runs started meanwhile, for example by the
+next beat ticks or by another worker replica, return at once. The lock lives on
+a connection of its own, so it is released when the run ends, fails or its
+process dies. A run takes no new batch once <code>WINDMILL_ELECTORAL_LOG_RUN_BUDGET_SECS</code>
+have passed and is abandoned 60 seconds later, so no delivery stays
+unacknowledged long enough for RabbitMQ&#x27;s <code>consumer_timeout</code> to close its
+channel. The next run continues where it stopped. While events arrive faster
+than they are written, the log lags behind and catches up afterwards. Batches
+queued by an earlier version get at most half of a run, so a backlog of them
+cannot keep new events from being read. Each holds up to
+<code>DEFAULT_SQL_BATCH_SIZE</code> events, so they are written one at a time, with 10
+sent ahead.</p>
+<p>A batch that is not written within 30 seconds, for example because immudb
+accepts connections but does not answer, is abandoned and ends the run. Its
+deliveries are handled like those of a board that could not be written, so
+none reaches the delivery limit. A write that still commits after it was
+abandoned is found by its receipts, and its events are not written twice.</p>
+<p>The dispatcher consumes the queue with a prefetch window of one batch.
+Deliveries RabbitMQ sent ahead that a run did not take go back to the queue
+when the run ends. Deliveries whose board could not be written stay
+unacknowledged until then; once they fill the window, the run subscribes again
+to read the events behind them. A delivery that has gone back to the queue 10
+times is published again as a new message, before the quorum queue&#x27;s delivery
+limit drops it. Each board transaction writes up to
+<code>WINDMILL_ELECTORAL_LOG_TX_MAX_ENTRIES</code> entries; every audit row and every
+receipt is one entry, and immudb accepts at most 1,024 per transaction.</p>
+<table><thead><tr><th>Variable</th><th>Default</th><th>Meaning</th></tr></thead><tbody><tr><td><code>WINDMILL_ELECTORAL_LOG_RUN_BUDGET_SECS</code></td><td>120</td><td>Time after which a run takes no new batch; at most 600</td></tr><tr><td><code>WINDMILL_ELECTORAL_LOG_TX_MAX_ENTRIES</code></td><td>1000</td><td>Most entries per board transaction; at least 3, the entries of the largest delivery, and at most 1,024</td></tr></tbody></table>
+<p>Each run logs one <code>Electoral log dispatcher run</code> line per queue with the
+deliveries read, acknowledged, dead-lettered and retained, its duration and
+its rate.</p>
 <p>Windmill queues its own entries (&quot;internal&quot; events) already signed. One is
 stored only if both of its signatures verify, the system one with the election
 event&#x27;s protocol-manager key, it was sent by that key, its statement belongs to
@@ -186,6 +217,37 @@ delivered again with other events, or another number of them, is also moved
 there. Receipts are kept by each board, which is all a redelivery needs: it
 carries the same message and resolves to the same board. Receipts are added to
 existing boards on their next write; no migration is needed.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="cast-vote-events">Cast vote events<a href="#cast-vote-events" class="hash-link" aria-label="Direct link to Cast vote events" title="Direct link to Cast vote events" translate="no">​</a></h3>
+<p>An accepted vote&#x27;s signed <code>CastVote</code> is stored in
+<code>sequent_backend.electoral_log_outbox</code> in the vote&#x27;s own transaction. After the
+commit, Harvest publishes it in the background on one confirmed channel per
+process, and the vote&#x27;s response does not wait for RabbitMQ. Once RabbitMQ
+confirms an event, its row is deleted in a batch with the others confirmed
+around the same time. The outbox row&#x27;s ID is the message&#x27;s correlation ID, so
+an event published twice is written to the board once. Windmill delivers the
+event naming the ballots discarded when a Datafix voter is disabled the same
+way, and reads the same variables.</p>
+<p>An event that is not confirmed is left in the outbox. That happens when
+RabbitMQ is down, rejects it or does not confirm it in time, when the process
+already has as many deliveries in flight as allowed, or when it stops before
+the event is confirmed. The <code>relay_electoral_log_outbox</code> beat task publishes
+such events, oldest first, in transactions of up to
+<code>WINDMILL_ELECTORAL_LOG_RELAY_BATCH</code> rows, and deletes those RabbitMQ confirms.
+A run stops at a batch of which none is confirmed, and the next run tries it
+again.
+While RabbitMQ is down, votes are still accepted and the outbox grows. The relay
+logs <code>oldest_age_secs</code>, and warns when events wait longer than a relay run. It
+does not run while RabbitMQ is down, so that warning cannot report an outage:
+alert on Harvest&#x27;s &quot;some left for the relay&quot; warning, or on the age of the
+oldest row in <code>sequent_backend.electoral_log_outbox</code>.</p>
+<p>Harvest logs its delivery counters every 10 seconds, when they changed.
+<code>permits_exhausted</code>, <code>publish_failed</code> and <code>delete_dropped</code> count the events
+left to the relay.</p>
+<table><thead><tr><th>Variable</th><th>Default</th><th>Read by</th><th>Meaning</th></tr></thead><tbody><tr><td><code>HARVEST_ELECTORAL_LOG_DELIVERY_PERMITS</code></td><td>512</td><td>Harvest, Windmill</td><td>Most deliveries in flight per process (at most 65,536)</td></tr><tr><td><code>HARVEST_ELECTORAL_LOG_DELIVERY_TIMEOUT_MS</code></td><td>5000</td><td>Harvest, Windmill</td><td>Longest a delivery waits for RabbitMQ</td></tr><tr><td><code>HARVEST_ELECTORAL_LOG_DELETE_FLUSH_MS</code></td><td>100</td><td>Harvest, Windmill</td><td>Longest a confirmed row waits for its batch delete</td></tr><tr><td><code>HARVEST_ELECTORAL_LOG_DELETE_FLUSH_MAX</code></td><td>512</td><td>Harvest, Windmill</td><td>Most rows per delete</td></tr><tr><td><code>HARVEST_ELECTORAL_LOG_DELETE_QUEUE</code></td><td>4096</td><td>Harvest, Windmill</td><td>Most confirmed rows waiting to be deleted (at most 1,048,576)</td></tr><tr><td><code>WINDMILL_ELECTORAL_LOG_RELAY_DELAY_SECS</code></td><td>15</td><td>Windmill</td><td>Age before the relay publishes an event (at most 3,600)</td></tr><tr><td><code>WINDMILL_ELECTORAL_LOG_RELAY_BATCH</code></td><td>1024</td><td>Windmill</td><td>Most rows per relay transaction</td></tr><tr><td><code>WINDMILL_ELECTORAL_LOG_RELAY_CONFIRM_WINDOW</code></td><td>512</td><td>Windmill</td><td>Most relayed events waiting for their confirmation (at most 65,536)</td></tr><tr><td><code>WINDMILL_ELECTORAL_LOG_RELAY_BUDGET_SECS</code></td><td>30</td><td>Windmill</td><td>Longest a relay run publishes (at most 600)</td></tr></tbody></table>
+<p>Values must be positive integers within the limits shown, and Harvest and
+Windmill refuse to start otherwise. The delivery timeout plus the delete flush interval must not exceed
+7.5 seconds, and the relay delay must be at least 15 seconds, so the relay
+rarely publishes an event that is still being delivered.</p>
 <p>Batches queued by earlier versions in <code>&lt;ENV_SLUG&gt;_electoral_log_batch_queue</code>
 are drained by the same dispatcher and acknowledged once all of their events
 are written. Workers started with <code>electoral_log_event_queue</code> or
@@ -236,6 +298,6 @@ and re-issue verification documents after migration. Deleting an object alone do
 not revoke its token.</p>
 <p>Run the configuration regression with
 <code>python3 scripts/test_public_bucket_policy.py</code>. Report visibility is covered by
-Windmill&#x27;s <code>document_visibility</code> unit tests.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/07-developers/08-windmill/developers_windmill.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-3474/docs/developers/windmill/windmill_tests"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Testing</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-3474/docs/developers/braid/braid_board_verifier"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Braid Board Verifier</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#ballot-receipt-tracker-links" class="table-of-contents__link toc-highlight">Ballot receipt tracker links</a></li><li><a href="#password-policy-cache" class="table-of-contents__link toc-highlight">Password-policy cache</a></li><li><a href="#default-keycloak-realm-templates" class="table-of-contents__link toc-highlight">Default Keycloak realm templates</a><ul><li><a href="#production-provisioning" class="table-of-contents__link toc-highlight">Production provisioning</a></li><li><a href="#tenant-realm-clients" class="table-of-contents__link toc-highlight">Tenant realm clients</a></li></ul></li><li><a href="#login-hint-prefill-configuration" class="table-of-contents__link toc-highlight">Login hint prefill configuration</a><ul><li><a href="#stock-registration-flow" class="table-of-contents__link toc-highlight">Stock registration flow</a></li><li><a href="#deferred-registration-flow" class="table-of-contents__link toc-highlight">Deferred registration flow</a></li><li><a href="#realm-template-rollout" class="table-of-contents__link toc-highlight">Realm template rollout</a></li></ul></li><li><a href="#electoral-log-queue" class="table-of-contents__link toc-highlight">Electoral log queue</a></li><li><a href="#tally" class="table-of-contents__link toc-highlight">Tally</a><ul><li><a href="#discardedauditable-ballots" class="table-of-contents__link toc-highlight">Discarded/Auditable Ballots</a></li><li><a href="#eligible-voters" class="table-of-contents__link toc-highlight">Eligible Voters</a></li></ul></li><li><a href="#report-document-storage" class="table-of-contents__link toc-highlight">Report document storage</a><ul><li><a href="#existing-report-objects" class="table-of-contents__link toc-highlight">Existing report objects</a></li></ul></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
+Windmill&#x27;s <code>document_visibility</code> unit tests.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/sequentech/step/edit/main/docs/docusaurus/docs/07-developers/08-windmill/developers_windmill.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/docusaurus/pr-preview/pr-3474/docs/developers/windmill/windmill_tests"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Testing</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/docusaurus/pr-preview/pr-3474/docs/developers/braid/braid_board_verifier"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Braid Board Verifier</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#ballot-receipt-tracker-links" class="table-of-contents__link toc-highlight">Ballot receipt tracker links</a></li><li><a href="#password-policy-cache" class="table-of-contents__link toc-highlight">Password-policy cache</a></li><li><a href="#default-keycloak-realm-templates" class="table-of-contents__link toc-highlight">Default Keycloak realm templates</a><ul><li><a href="#production-provisioning" class="table-of-contents__link toc-highlight">Production provisioning</a></li><li><a href="#tenant-realm-clients" class="table-of-contents__link toc-highlight">Tenant realm clients</a></li></ul></li><li><a href="#login-hint-prefill-configuration" class="table-of-contents__link toc-highlight">Login hint prefill configuration</a><ul><li><a href="#stock-registration-flow" class="table-of-contents__link toc-highlight">Stock registration flow</a></li><li><a href="#deferred-registration-flow" class="table-of-contents__link toc-highlight">Deferred registration flow</a></li><li><a href="#realm-template-rollout" class="table-of-contents__link toc-highlight">Realm template rollout</a></li></ul></li><li><a href="#electoral-log-queue" class="table-of-contents__link toc-highlight">Electoral log queue</a><ul><li><a href="#cast-vote-events" class="table-of-contents__link toc-highlight">Cast vote events</a></li></ul></li><li><a href="#tally" class="table-of-contents__link toc-highlight">Tally</a><ul><li><a href="#discardedauditable-ballots" class="table-of-contents__link toc-highlight">Discarded/Auditable Ballots</a></li><li><a href="#eligible-voters" class="table-of-contents__link toc-highlight">Eligible Voters</a></li></ul></li><li><a href="#report-document-storage" class="table-of-contents__link toc-highlight">Report document storage</a><ul><li><a href="#existing-report-objects" class="table-of-contents__link toc-highlight">Existing report objects</a></li></ul></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer footer--dark"><div class="container container-fluid"><div class="footer__bottom text--center"><div class="footer__copyright">Copyright © 2026 Sequent</div></div></div></footer></div>
 </body>
 </html>
