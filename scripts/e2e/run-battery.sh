@@ -239,7 +239,8 @@ if [[ -f $retained ]]; then
     echo "A retained battery run owns $OUTPUT; remove it with --down first" >&2
     exit 1
 fi
-# Compose overlays, in order: the portals' (browser lane) or the operator's, then the issuer's.
+# Compose overlays, in order: the portals' (browser lane) or the operator's, the issuer's,
+# then the benchmark's (plurality lane).
 overlays=()
 if selected browser; then
     if [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then
@@ -257,6 +258,10 @@ elif [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then
 fi
 if $stack_lanes && [[ $credential_issuer == test ]]; then
     overlays+=("$ROOT/.devcontainer/docker-compose-robot-credential-issuer.yml")
+fi
+# The plurality lane's tally benchmark: fixed limits on the tally's services.
+if selected plurality; then
+    overlays+=("$ROOT/.devcontainer/docker-compose-robot-benchmark.yml")
 fi
 if ((${#overlays[@]})); then
     STEP_E2E_COMPOSE_OVERLAY=$(IFS=:; echo "${overlays[*]}")
