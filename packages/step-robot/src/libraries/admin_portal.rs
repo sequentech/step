@@ -3,15 +3,17 @@
 
 //! `AdminPortal`: the battery's administrator in a real browser on the admin
 //! portal of the product under test. Ported from
-//! `scripts/e2e/robot/battery/admin/AdminPortal.py`, without the keywords that
-//! drive the page (see [`super::browser`]): those stay pending until the
-//! browser driver adds them to [`page_keywords`].
+//! `scripts/e2e/robot/battery/admin/AdminPortal.py`.
 //!
-//! Ported here: the keywords that author the fixture or read the stack, the
-//! email code step's test mode the sign-in uses ([`CodeStep`]), and every
-//! selector and pure reading the page keywords need. Inputs are found by the
+//! Here: the keywords that author the fixture or read the stack, the email
+//! code step's test mode the sign-in uses ([`CodeStep`]), and every selector
+//! and pure reading the page keywords need. The keywords that drive the page
+//! are in [`page`], and `framing.py` is [`framing`]. Inputs are found by the
 //! react-admin `source` they are bound to; the Python module's README lists
 //! every selector with the OVCS file and line it comes from.
+
+pub mod framing;
+pub mod page;
 
 use std::cell::RefCell;
 
@@ -27,6 +29,7 @@ use super::journeys::{diagnostics, voting};
 use super::product::is_ovcs;
 use super::py::{self, assertion, repr, repr_str};
 use super::settings::english_name;
+use crate::browser::{CdpSession, ElementHandle};
 use crate::exec::Ctx;
 use crate::library::{Args, Failure, KeywordDef, KwResult, Library, LibraryDef, Scope};
 use crate::value::Value;
@@ -138,10 +141,20 @@ fn lookup<'a>(table: &[(&str, &'a str)], key: &str) -> Result<&'a str, Failure> 
 /// # Errors
 /// `KeyError` for an unknown form.
 pub fn save_permission(form: &str) -> Result<&'static str, Failure> {
-    if form == "candidate" && !is_ovcs()? {
-        return Ok("contest-write");
-    }
-    lookup(&SAVE_PERMISSION, form)
+    save_permission_of(form, is_ovcs()?)
+}
+
+/// [`save_permission`] on OVCS (`ovcs`) or release-10.1.
+///
+/// # Errors
+/// `KeyError` for an unknown form.
+pub fn save_permission_of(form: &str, ovcs: bool) -> Result<&'static str, Failure> {
+    let permission = lookup(&SAVE_PERMISSION, form)?;
+    Ok(if form == "candidate" && !ovcs {
+        "contest-write"
+    } else {
+        permission
+    })
 }
 
 /// The combobox of the innermost MUI FormControl holding the select's hidden `input[name=<source>]`.
@@ -628,11 +641,11 @@ pub struct AdminPortal {
     /// The edited control: `(source, kind)`.
     pub edited: Option<(String, String)>,
     /// The area drawer's form element, kept to see it leave after the save.
-    pub area_node: Option<Page>,
+    pub area_node: Option<ElementHandle>,
     /// The zone the page keeps time in, set by "the admin browser keeps time in".
     pub zone: Option<String>,
     /// The driver session that keeps the zone pinned.
-    pub zone_session: Option<Page>,
+    pub zone_session: Option<CdpSession>,
     /// The key ceremony started by name.
     pub ceremony_id: Option<String>,
 }
@@ -827,12 +840,6 @@ fn kw_restore_code_step(_: &mut Ctx<'_>, _: &Args) -> KwResult {
     Ok(Value::None)
 }
 
-/// The keywords that drive the administrator's page: the browser driver adds
-/// them here (see [`super::browser`]). Until then they stay pending.
-fn page_keywords() -> Vec<KeywordDef> {
-    Vec::new()
-}
-
 /// The library definition.
 pub fn library() -> LibraryDef {
     let mut keywords = vec![
@@ -868,7 +875,7 @@ pub fn library() -> LibraryDef {
             kw_restore_code_step,
         ),
     ];
-    keywords.extend(page_keywords());
+    keywords.extend(page::page_keywords());
     LibraryDef {
         name: "AdminPortal".into(),
         scope: Scope::Test,
