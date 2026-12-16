@@ -156,8 +156,8 @@ can arrive more than once.
    could not read or write the database. A task the review sends is dropped
    if no worker takes it within 3 minutes, so a slow queue is not filled
    with repeats; the vote is then overdue again and is taken by a later
-   review. A review sends at most 20 batches of `DEFAULT_SQL_BATCH_SIZE`
-   votes (1,000 by default).
+   review. A review sends at most 20 batches of 1,000 votes, so at most
+   20,000 votes a minute.
 
 No table is added. The marker is the notification's state, and a task only
 carries the vote's ID, the voter's username and the attempts the marker

@@ -6,7 +6,7 @@ use crate::postgres::cast_vote::{
     get_cast_vote_for_notification, take_overdue_cast_vote_notifications,
 };
 use crate::services::celery_app::get_celery_app;
-use crate::services::database::{get_hasura_pool, get_keycloak_pool, PgConfig};
+use crate::services::database::{get_hasura_pool, get_keycloak_pool};
 use crate::services::users::get_username_by_id;
 use crate::services::vote_notifications::marker::OVERDUE_AFTER;
 use crate::services::vote_notifications::notify::{http_client, notify_vote, Notified, VoteCast};
@@ -24,6 +24,10 @@ use uuid::Uuid;
 const SEND_TIMEOUT: Duration = Duration::from_secs(2);
 /// Most batches of overdue votes one review sends.
 const REVIEW_BATCHES: usize = 20;
+/// Votes in a batch. Each batch is one statement that locks and rewrites its
+/// votes, so it stays small whatever batch size the deployment sets for
+/// other work.
+const REVIEW_BATCH_SIZE: i64 = 1000;
 
 fn http() -> Result<&'static reqwest::Client> {
     static HTTP: OnceLock<reqwest::Client> = OnceLock::new();
@@ -170,7 +174,6 @@ pub async fn send_notify_vote_cast(
 #[celery::task(max_retries = 0, expires = 120)]
 pub async fn review_vote_notifications() -> Result<()> {
     let pool = get_hasura_pool().await;
-    let limit: i64 = PgConfig::from_env()?.default_sql_batch_size.into();
     let expires_in = u32::try_from(OVERDUE_AFTER.as_secs()).unwrap_or(u32::MAX);
     let celery_app = get_celery_app().await;
     for _ in 0..REVIEW_BATCHES {
@@ -180,8 +183,12 @@ pub async fn review_vote_notifications() -> Result<()> {
                 .await
                 .map_err(|err| anyhow!("Error getting DB pool: {err:?}"))?;
             let transaction = client.transaction().await?;
-            let overdue =
-                take_overdue_cast_vote_notifications(&transaction, OVERDUE_AFTER, limit).await?;
+            let overdue = take_overdue_cast_vote_notifications(
+                &transaction,
+                OVERDUE_AFTER,
+                REVIEW_BATCH_SIZE,
+            )
+            .await?;
             transaction.commit().await?;
             overdue
         };
@@ -207,7 +214,7 @@ pub async fn review_vote_notifications() -> Result<()> {
                 .await
                 .map_err(|err| anyhow!("Error sending the vote notification task: {err:?}"))?;
         }
-        if i64::try_from(overdue.len()).unwrap_or(i64::MAX) < limit {
+        if i64::try_from(overdue.len()).unwrap_or(i64::MAX) < REVIEW_BATCH_SIZE {
             break;
         }
     }
