@@ -166,6 +166,7 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
 
     const {
         data: ballotReceiptDocuments,
+        error: receiptError,
         startPolling,
         stopPolling,
     } = useQuery<GetDocumentQuery>(GET_DOCUMENT, {
@@ -239,31 +240,60 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
     const retryInterval = globalSettings.QUERY_POLL_INTERVAL_MS
 
     async function printBallotReceiptReport() {
-        setIsHitPrint(true)
+        // One receipt at a time: a second press while it is made does nothing.
+        if (isHitPrint) return
         if (isDemo) {
+            // A demo vote has no receipt, only the dialog that says so; Print must not
+            // stay busy behind it.
             setOpenPrintDemoModal(true)
             return
         }
-        if (!documentId) {
-            if (!ballotTrackerUrl) {
-                setIsHitPrint(false)
-                return
+        setIsHitPrint(true)
+        try {
+            setErrorDialog(false)
+            if (!documentId) {
+                if (!ballotTrackerUrl) {
+                    setIsHitPrint(false)
+                    return
+                }
+                const res = await createBallotReceipt({
+                    variables: {
+                        ballot_id: ballotId,
+                        ballot_tracker_url: ballotTrackerUrl,
+                        election_event_id: eventId,
+                        tenant_id: tenantId,
+                        election_id: electionId,
+                    },
+                })
+                const docId = res.data?.create_ballot_receipt?.id
+                if (!docId) throw new Error("Receipt generation returned no document")
+                setDocumentId(docId)
             }
-            const res = await createBallotReceipt({
-                variables: {
-                    ballot_id: ballotId,
-                    ballot_tracker_url: ballotTrackerUrl,
-                    election_event_id: eventId,
-                    tenant_id: tenantId,
-                    election_id: electionId,
-                },
-            })
-            let docId = res.data?.create_ballot_receipt?.id
-            console.log("docId: ", docId)
-            setDocumentId(docId)
+            setIsDownloadingReport(true)
+        } catch {
+            failReceipt()
         }
-        setIsDownloadingReport(true)
     }
+
+    // A receipt that can't be made, or never arrives, gives Print back and says so.
+    const failReceipt = useCallback(() => {
+        stopPolling()
+        setDocumentId(null)
+        setIsPolling(false)
+        setIsDownloadingReport(false)
+        setIsHitPrint(false)
+        setErrorDialog(true)
+    }, [stopPolling])
+
+    useEffect(() => {
+        if (documentId && receiptError) failReceipt()
+    }, [documentId, receiptError, failReceipt])
+
+    useEffect(() => {
+        if (!documentId) return
+        const timeout = setTimeout(failReceipt, globalSettings.POLLING_DURATION_TIMEOUT)
+        return () => clearTimeout(timeout)
+    }, [documentId, globalSettings.POLLING_DURATION_TIMEOUT, failReceipt])
 
     async function downloadFileWithRetry(url: string, name: string, retries = 0) {
         try {
@@ -294,7 +324,7 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
     }, [ballotReceiptDocuments?.sequent_backend_document?.[0]?.id, documentId])
 
     useEffect(() => {
-        if (!isPolling && documentId) {
+        if (!isPolling && documentId && !receiptError) {
             setIsPolling(true)
             startPolling(globalSettings.QUERY_POLL_INTERVAL_MS)
         }
@@ -327,10 +357,20 @@ const ActionButtons: React.FC<ActionButtonsProps> = ({
                 {/* There is no ballot to receipt when nothing was cast. */}
                 {isFullyAcclaimed ? null : (
                     <>
+                        {/* While the receipt is made, Print is busy, not disabled: a
+                            stylesheet's rule for disabled buttons (white text, say) must
+                            not blank the label and spinner on a secondary button's white
+                            face. A second press does nothing until the receipt is done. */}
                         <StyledButton
-                            className="print-receipt-button"
-                            onClick={printBallotReceiptReport}
-                            disabled={isHitPrint || (!isDemo && !documentId && !ballotTrackerUrl)}
+                            className={
+                                isHitPrint
+                                    ? "print-receipt-button print-receipt-button-busy"
+                                    : "print-receipt-button"
+                            }
+                            onClick={isHitPrint ? undefined : printBallotReceiptReport}
+                            disabled={!isDemo && !documentId && !ballotTrackerUrl}
+                            aria-disabled={isHitPrint || undefined}
+                            aria-busy={isHitPrint || undefined}
                             variant="secondary"
                             sx={{margin: "auto 0", width: {xs: "100%", sm: "200px"}}}
                         >
