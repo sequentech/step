@@ -68,7 +68,12 @@ fn the_replayed_suites_exist_where_the_shards_run_them() {
     assert!(core.contains("${BACKGROUND_SEED}"));
     let shards =
         super::super::select::plan_shards(&repo().join("scripts/e2e/battery-shards.json")).unwrap();
-    let expected = serde_json::json!({"shard": "stack-tally", "lanes": "stack", "paths": ["tally"], "credential_issuer": "test"});
+    let mut expected =
+        serde_json::json!({"shard": "stack-tally", "lanes": "stack", "paths": ["tally"]});
+    // Only OVCS's stack has the test voter credential issuer.
+    if crate::libraries::product::product_of(&repo()).unwrap() == crate::libraries::product::OVCS {
+        expected["credential_issuer"] = serde_json::json!("test");
+    }
     assert!(shards
         .iter()
         .any(|row| serde_json::Value::Object(row.clone().into_iter().collect()) == expected));
