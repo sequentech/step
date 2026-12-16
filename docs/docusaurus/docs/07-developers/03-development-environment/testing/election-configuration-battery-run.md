@@ -39,11 +39,11 @@ expected rule is unsettled. They cannot establish that a particular policy is co
 
 ## Lanes
 
-Every case carries exactly one lane tag and one `layer:` tag. The core, plurality and stack lanes
-run with **step-robot** (`packages/step-robot`): it reads the `.robot` and `.resource` files and
-implements Robot Framework's execution rules and the battery's keyword libraries in Rust, so these
-lanes need neither Robot Framework nor Python. The browser lane still runs with Robot Framework
-until its Playwright libraries are ported.
+Every case carries exactly one lane tag and one `layer:` tag. Every lane runs with **step-robot**
+(`packages/step-robot`): it reads the `.robot` and `.resource` files and implements Robot
+Framework's execution rules and the battery's keyword libraries in Rust, so no lane needs Robot
+Framework to run its cases. The browser lane's keywords drive headless Chromium through
+step-robot's own client of the Playwright server in the `portal-browser` service.
 
 | Lane | Tag | Needs | What runs |
 | --- | --- | --- | --- |
