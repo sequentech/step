@@ -114,6 +114,15 @@ class HarvestMessageSenderProviderTest {
   }
 
   @Test
+  void harvestsAddressKeepsItsPath() {
+    respond("/harvest/messages/send", 200, "{\"message_id\":\"m-1\",\"state\":\"ACCEPTED\"}");
+
+    SendMessageResponse response = sender(URI.create(base + "/harvest")).send(otp());
+
+    assertEquals(MessageAttemptState.ACCEPTED, response.attemptState());
+  }
+
+  @Test
   void sendPostsTheContractWithAServiceAccountTokenAndLogsNoSecrets() throws Exception {
     respond("/messages/send", 200, "{\"message_id\":\"m-1\",\"state\":\"ACCEPTED\"}");
 
