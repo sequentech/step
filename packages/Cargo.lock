@@ -5728,11 +5728,12 @@ dependencies = [
 
 [[package]]
 name = "keycloak"
-version = "24.0.301"
+version = "26.8.100"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e71e4f18ea46c9cce555f04351e7a24b793cb35a1a77f8591f1d5d9685899a3b"
+checksum = "aaca28371a155ef251878ad01b6d12904227e7df3c35cdbc107c24b27cdc6944"
 dependencies = [
  "async-trait",
+ "percent-encoding",
  "reqwest 0.12.24",
  "serde",
  "serde_json",

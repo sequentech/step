@@ -264,6 +264,8 @@ impl From<UserRepresentation> for User {
 impl From<User> for UserRepresentation {
     fn from(item: User) -> Self {
         UserRepresentation {
+            issued_verifiable_credentials: None,
+            verifiable_credentials: None,
             access: None,
             attributes: item.attributes.clone(),
             client_consents: None,
@@ -345,20 +347,8 @@ impl KeycloakAdminClient {
         let count: i32 = self
             .client
             .realm_users_count_get(
-                realm,
-                None,
-                None,
-                email,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                search,
-                None,
+                realm, None, None, email, None, None, None, None, None, None,
+                None, None, search, None,
             )
             .await
             .map_err(|err| anyhow!("{:?}", without_url(err)))?;
