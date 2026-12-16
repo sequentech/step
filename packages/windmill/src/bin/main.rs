@@ -15,6 +15,7 @@ use std::sync::LazyLock;
 use tokio::runtime::Builder;
 use tracing::{event, Level};
 use windmill::services::celery_app::{self as celery_cfg, Queue};
+use windmill::services::electoral_log_outbox::{DeliverySettings, RelaySettings};
 use windmill::services::probe::{setup_probe, AppName};
 use windmill::services::tasks_semaphore::init_semaphore;
 
@@ -111,6 +112,8 @@ async fn async_main(opt: CeleryOpt) -> Result<()> {
             heartbeat,
             ..
         } => {
+            RelaySettings::from_env().context("Invalid electoral log relay settings")?;
+            DeliverySettings::from_env().context("Invalid electoral log delivery settings")?;
             celery_cfg::set_config(celery_cfg::CeleryConfig {
                 prefetch_count,
                 acks_late,
