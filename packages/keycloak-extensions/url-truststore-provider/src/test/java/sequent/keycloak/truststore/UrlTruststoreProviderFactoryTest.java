@@ -7,13 +7,18 @@ package sequent.keycloak.truststore;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+import com.sun.net.httpserver.HttpServer;
+import java.io.InputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.cert.X509Certificate;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.security.auth.x500.X500Principal;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -277,17 +282,38 @@ class UrlTruststoreProviderFactoryTest {
 
   @Test
   void failedFetchTrustsNoVoterCertificateUntilItSucceeds() throws Exception {
-    AtomicReference<String> url =
-        new AtomicReference<>("http://127.0.0.1:1/certificate-authorities/pem");
-    UrlTruststoreProviderFactory factory = initFactoryNoGlobalUrl();
-    factory.harvestDomainSupplier = () -> "test-harvest";
-    factory.realmUrlBuilder = (domain, electionEventId) -> url.get();
-    KeycloakSession session = sessionWithRealm("realm-1", "tenant-test-event-1");
+    byte[] bundle;
+    try (InputStream pem = URI.create(certUrl("client-ca-realm-root.pem")).toURL().openStream()) {
+      bundle = pem.readAllBytes();
+    }
+    AtomicInteger status = new AtomicInteger(503);
+    HttpServer harvest =
+        HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    harvest.createContext(
+        "/",
+        exchange -> {
+          try (exchange) {
+            exchange.sendResponseHeaders(status.get(), bundle.length);
+            exchange.getResponseBody().write(bundle);
+          }
+        });
+    harvest.start();
+    try {
+      // The URL stays the same: only a failure that is not cached can recover.
+      String url = "http://127.0.0.1:" + harvest.getAddress().getPort() + "/pem";
+      UrlTruststoreProviderFactory factory = initFactoryNoGlobalUrl();
+      factory.harvestDomainSupplier = () -> "test-harvest";
+      factory.realmUrlBuilder = (domain, electionEventId) -> url;
+      KeycloakSession session = sessionWithRealm("realm-1", "tenant-test-event-1");
 
-    assertNoVoterCertificateTrusted(factory.create(session), factory.create(sessionWithNoRealm()));
+      assertNoVoterCertificateTrusted(
+          factory.create(session), factory.create(sessionWithNoRealm()));
 
-    url.set(certUrl("client-ca-realm-root.pem"));
-    assertFalse(factory.create(session).getHttpsRootCertificates().isEmpty());
+      status.set(200);
+      assertFalse(factory.create(session).getHttpsRootCertificates().isEmpty());
+    } finally {
+      harvest.stop(0);
+    }
   }
 
   @Test
