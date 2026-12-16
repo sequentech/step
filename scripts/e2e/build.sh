@@ -61,7 +61,7 @@ docker run --rm --user "$(id -u):$(id -g)" --workdir /workspaces/step/packages \
                 fi
             done
         done < "$tools"
-        # step-robot runs the core, plurality and stack lanes. Its own Cargo call, so its
+        # step-robot runs every lane and the harness tools. Its own Cargo call, so its
         # dependencies do not change the services'"'"' features.
         cargo build --locked -p step-robot --bin step-robot
         install /target/debug/step-robot /out/step-robot
