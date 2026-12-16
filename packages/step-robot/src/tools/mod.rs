@@ -14,13 +14,18 @@
 use std::path::{Path, PathBuf};
 
 pub mod coverage;
+pub mod plan_configurations;
 pub mod robot_data;
+pub mod stories;
 
 /// One subcommand: its name and its entry point, given the arguments after the name.
 type Tool = fn(&[String]) -> anyhow::Result<u8>;
 
 /// Every tool, by subcommand name.
-const TOOLS: &[(&str, Tool)] = &[("coverage", coverage::run)];
+const TOOLS: &[(&str, Tool)] = &[
+    ("coverage", coverage::run),
+    ("plan-configurations", plan_configurations::run),
+];
 
 /// The names of the tools, for help text.
 pub fn names() -> Vec<&'static str> {
