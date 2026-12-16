@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Fast feedback loops | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/fast-feedback"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Fast feedback loops | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4996/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/fast-feedback"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/fast-feedback" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/fast-feedback" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Fast feedback loops","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/fast-feedback"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4996/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.1ea860ff.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.dc36dd63.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4996/assets/js/main.ce7f8661.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -213,7 +213,7 @@ window talks to it with <code>postMessage</code> (<code>preview/embed.ts</code>,
 <code>sequent.voter-preview</code>, version 2):</p>
 <table><thead><tr><th>Message</th><th>Direction</th><th>Fields</th></tr></thead><tbody><tr><td><code>ready</code></td><td>embed to parent</td><td>sent on load; the parent then sends <code>show</code> or <code>call</code></td></tr><tr><td><code>show</code></td><td>parent to embed</td><td><code>document</code> (a publication preview document), <code>areaId</code>, <code>screen</code>, optional <code>electionId</code>, <code>language</code> and <code>channel</code>; opens a new voter session</td></tr><tr><td><code>shown</code></td><td>embed to parent</td><td><code>screen</code> (when it is a preview screen) and <code>path</code>, after <code>show</code> and after each navigation by the voter</td></tr><tr><td><code>call</code></td><td>parent to embed</td><td><code>config</code> (what the IVR Lambda is given: the event, the open ballot styles, the caller), <code>emulatorUrl</code> (absolute base URL of the wasm-bindgen output) and optional <code>labels</code> in the parent&#x27;s language; places a new call</td></tr><tr><td><code>calling</code></td><td>embed to parent</td><td><code>status</code>: <code>loading</code>, then <code>IvrCall</code>&#x27;s <code>Running</code>, <code>ExpectingInput</code> or <code>Disconnected</code>, or <code>absent</code> when nothing is served at <code>emulatorUrl</code></td></tr><tr><td><code>failed</code></td><td>embed to parent</td><td><code>issues</code>, for a malformed request, a document the portal loader rejects, or an emulator that does not start</td></tr></tbody></table>
 <p>The embed only reads messages from its parent window and replies to that window&#x27;s
-origin. Its network guard admits same-origin reads and the two emulator files a <code>call</code>
+origin (to any origin when the parent&#x27;s is opaque, as for a page opened from <code>file://</code>). Its network guard admits same-origin reads and the two emulator files a <code>call</code>
 names, which may live at the framing tool&#x27;s origin. The demo watermark is bundled, so
 it also shows when the embed is served below another path. During development a framing tool points at the dev server
 (<code>http://127.0.0.1:5173/embed.html</code>), so portal edits reload inside it. <code>vite build</code>
@@ -226,6 +226,25 @@ portal draws a string for, which the Election Architect checks its overrides aga
 <code>vite.problem-list.config.ts</code> with React, MUI and i18next left to the host, declarations
 by <code>tsconfig.problem-list.json</code>). The Election Architect imports it to show an import&#x27;s
 problems as the Admin Portal does, and gets it with the voter preview.
+<code>yarn --cwd packages/workbench build:explorer</code> writes the same <code>embed.html</code> as one
+self-contained file, <code>dist/explorer/embed.html</code> (<code>vite.explorer.config.ts</code>, packaged by
+<code>singleFile.ts</code>): one classic inline script with the styles, fonts and the sequent-core
+WebAssembly as <code>data:</code> URLs, which the network guard reads. It is the voter view of the
+Election Test Explorer&#x27;s reports, which open from <code>file://</code>, where no module or other file
+can be loaded; <code>scripts/e2e/build-explorer-embeds.sh</code> builds it with the admin portal&#x27;s
+embed.
+<code>packages/admin-portal/embed.html</code> (<code>src/embed/</code>) is its admin counterpart: the admin
+portal&#x27;s own layout, event tree and event tabs for a test&#x27;s election event, or the Tally
+tab open on a tally session&#x27;s ceremony and results, from rows of the portal&#x27;s tables the
+framing window sends (protocol <code>sequent.admin-preview</code>, version 1: the embed answers
+<code>ready</code>, the parent sends <code>{kind: &quot;event&quot; | &quot;tally&quot;, data}</code>, the embed answers <code>rendered</code>
+or <code>error</code> with a <code>detail</code>). It has no backend: react-admin reads an in-memory data
+provider over the rows, an Apollo link answers each query from them through the portal&#x27;s
+GraphQL schema, and <code>ResultsDataLoader</code> queries a SQLite results database made in the
+browser with sql.js. The viewer holds read roles only and writes are refused.
+<code>yarn --cwd packages/admin-portal build:embed</code> writes it as one file,
+<code>dist/embed/embed.html</code>; <code>scripts/e2e/build-explorer-embeds.sh OUTPUT_DIR</code> builds both
+embeds into <code>OUTPUT_DIR/voter/</code> and <code>OUTPUT_DIR/admin/</code> for the Election Test Explorer.
 The story <code>embedded-voter-preview--vote</code> shows a screen inside the chrome, the
 <code>embedded-voter-preview-telephone-call--*</code> stories a call over a stand-in emulator
 (<code>preview/fakeIvrEmulator.ts</code>), and
