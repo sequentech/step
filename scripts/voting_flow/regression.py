@@ -8,12 +8,14 @@ import threading
 from pathlib import Path
 import subprocess
 import unittest
+from uuid import uuid4
 
 import psycopg
 from psycopg.types.json import Jsonb
 
 from database import (
     AREA_MIGRATION,
+    CIPHERTEXT_CHECK_MIGRATION,
     CONFIGURATION_QUERY,
     FINGERPRINT_MIGRATION,
     STORAGE_MIGRATION,
@@ -118,6 +120,84 @@ class VotingFlowTests(unittest.TestCase):
             self.connection.execute(f"DROP INDEX IF EXISTS {index}")
             with self.connection.transaction():
                 self.connection.execute(up)
+            self.db.apply(CIPHERTEXT_CHECK_MIGRATION)
+
+    def test_ciphertext_check_reads_the_fingerprint_index_in_every_plan_mode(self):
+        """Find earlier casts of a ciphertext through the GIN index, never by scanning the event's ballots."""
+        insert = """
+            INSERT INTO sequent_backend.cast_vote
+                (tenant_id, election_event_id, election_id, voter_id_string, area_id,
+                 content, ballot_id, ciphertext_fingerprints)
+            VALUES (%s, %s, %s, %s, %s, 'ballot', 'ballot', %s)
+        """
+        try:
+            # Seed without the triggers: each seeded row would otherwise run
+            # the check that this test measures.
+            with self.connection.transaction():
+                self.connection.execute("SET LOCAL session_replication_role = replica")
+                self.connection.execute("""
+                    INSERT INTO sequent_backend.cast_vote
+                        (tenant_id, election_event_id, election_id, voter_id_string,
+                         area_id, content, ballot_id, ciphertext_fingerprints)
+                    SELECT %s, %s, %s, 'seeded-' || n, %s, repeat('x', 1000), 'ballot',
+                           ARRAY[encode(sha512(n::text::bytea), 'base64')]
+                    FROM generate_series(1, 100000) AS n
+                """, (*self.election.scope, self.election.area))
+            self.connection.execute("ANALYZE sequent_backend.cast_vote")
+
+            # PL/pgSQL plans its first five calls with the cast's fingerprints
+            # and may switch to a generic plan from the sixth call.
+            for mode, casts in [("auto", 7), ("force_generic_plan", 2), ("force_custom_plan", 2)]:
+                with psycopg.connect(self.db.dsn, autocommit=True) as connection:
+                    plans = []
+                    connection.add_notice_handler(lambda notice: plans.append(notice.message_primary))
+                    connection.execute("LOAD 'auto_explain'")
+                    connection.execute("SET auto_explain.log_min_duration = 0")
+                    connection.execute("SET auto_explain.log_nested_statements = on")
+                    connection.execute("SET auto_explain.log_level = notice")
+                    connection.execute(f"SET plan_cache_mode = {mode}")
+                    for cast in range(casts):
+                        plans.clear()
+                        connection.execute(insert, (
+                            *self.election.scope, f"{mode}-{cast}", self.election.area,
+                            [f"{mode}-{cast}-{uuid4()}"],
+                        ))
+                        checks = [plan for plan in plans if "ciphertext_fingerprints &&" in plan]
+                        self.assertEqual(len(checks), 1, plans)
+                        with self.subTest(mode=mode, cast=cast):
+                            self.assertIn(
+                                "Bitmap Index Scan on cast_vote_ciphertext_fingerprints_idx", checks[0]
+                            )
+                            self.assertNotIn("Seq Scan", checks[0])
+        finally:
+            self.connection.execute(
+                "DELETE FROM sequent_backend.cast_vote WHERE election_event_id = %s",
+                (self.election.event,),
+            )
+            self.connection.execute("ANALYZE sequent_backend.cast_vote")
+
+    def test_ciphertext_check_migration_is_reversible(self):
+        """Restore the previous check and index options on rollback, then reapply them."""
+        settings = """
+            SELECT
+                (SELECT reloptions FROM pg_class
+                 WHERE oid = 'sequent_backend.cast_vote_ciphertext_fingerprints_idx'::regclass),
+                (SELECT proconfig FROM pg_proc
+                 WHERE oid = 'check_ciphertext_not_cast_by_other_voter'::regproc)
+        """
+        self.assertEqual(
+            self.connection.execute(settings).fetchone(),
+            (["fastupdate=off"], ["plan_cache_mode=force_custom_plan"]),
+        )
+        try:
+            self.db.apply(CIPHERTEXT_CHECK_MIGRATION, "down")
+            self.assertEqual(self.connection.execute(settings).fetchone(), (None, None))
+        finally:
+            self.db.apply(CIPHERTEXT_CHECK_MIGRATION)
+        self.assertEqual(
+            self.connection.execute(settings).fetchone(),
+            (["fastupdate=off"], ["plan_cache_mode=force_custom_plan"]),
+        )
 
     def test_schedule_migration_rejects_duplicates_atomically_and_recovers(self):
         """Roll back index creation on duplicate schedules and migrate after correction."""
