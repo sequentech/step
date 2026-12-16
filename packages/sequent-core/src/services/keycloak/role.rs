@@ -61,6 +61,7 @@ impl KeycloakAdminClient {
                 None,
                 None,
                 search.clone(),
+                None,
             )
             .await
             .map_err(|err| anyhow!("{:?}", err))?;
