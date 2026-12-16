@@ -1245,6 +1245,80 @@ mod tests {
         );
     }
 
+    /// From `Probe.test_the_probe_reads_with_the_simulators_election_event_role`.
+    #[test]
+    fn the_probe_reads_with_the_simulators_election_event_role() {
+        let http =
+            crate::test_support::FakeHttp::serve(|request: &crate::test_support::Request| {
+                if request.path.ends_with("/protocol/openid-connect/token") {
+                    (200, json!({"access_token": "test"}).to_string())
+                } else {
+                    (
+                        200,
+                        json!({"election_event": [{"id": "event"}]}).to_string(),
+                    )
+                }
+            });
+        let base = http.base.clone();
+        assert_eq!(
+            probe(
+                &base,
+                "realm",
+                "client",
+                "secret",
+                &format!("{base}/v1/graphql"),
+                "event"
+            )
+            .unwrap(),
+            None
+        );
+        let requests = http.requests();
+        assert_eq!(
+            requests[0].path,
+            "/realms/realm/protocol/openid-connect/token"
+        );
+        let read = &requests[1];
+        assert_eq!(read.header("X-Hasura-Role"), Some("election-event-read"));
+        assert_eq!(read.header("Authorization"), Some("Bearer test"));
+        assert_eq!(read.path, "/api/rest/ivr/election-events/event");
+    }
+
+    /// From `Probe.test_a_rest_error_names_the_code_without_the_message`.
+    #[test]
+    fn a_rest_error_names_the_code_without_the_message() {
+        let body = json!({"code": "validation-failed", "error": "private text"});
+        let finding = diagnose(200, None, Some(400), Some(&body)).unwrap();
+        assert!(finding.contains("validation-failed"), "{finding}");
+        assert!(!finding.contains("private text"), "{finding}");
+    }
+
+    /// From `Probe.test_a_refused_service_token`.
+    #[test]
+    fn a_refused_service_token() {
+        let found = diagnose(401, Some(&json!("unauthorized_client")), None, None).unwrap();
+        assert!(found.contains("ivr-service token"), "{found}");
+        assert!(found.contains("unauthorized_client"), "{found}");
+    }
+
+    /// From `Probe.test_an_invalid_jwt_is_told_apart`.
+    #[test]
+    fn an_invalid_jwt_is_told_apart() {
+        let body = json!({"errors": [{"extensions": {"code": "invalid-jwt"}, "message": "x"}]});
+        let found = diagnose(200, None, Some(200), Some(&body)).unwrap();
+        assert!(found.contains("invalid-jwt"), "{found}");
+        assert!(found.contains("signing key"), "{found}");
+    }
+
+    /// From `Probe.test_an_unexpected_status_names_it_without_the_body`.
+    #[test]
+    fn an_unexpected_status_names_it_without_the_body() {
+        let body = json!({"errors": [{"extensions": {"code": "access-denied"}, "message": "secret detail"}]});
+        let found = diagnose(200, None, Some(401), Some(&body)).unwrap();
+        assert!(found.contains("401"), "{found}");
+        assert!(found.contains("access-denied"), "{found}");
+        assert!(!found.contains("secret detail"), "{found}");
+    }
+
     #[test]
     fn the_canonical_fixture_has_the_ivr_parts() {
         let source = canonical().unwrap();
