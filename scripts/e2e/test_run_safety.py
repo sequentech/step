@@ -1008,8 +1008,9 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertEqual(ups[1][-3:], ["voting-portal", "admin-portal", "portal-browser"])
         lane = self.lane_run()
         self.assertIn("lane-browserANDpr", lane)
-        # The browser lane's Playwright libraries are still Python: Robot runs it.
-        self.assertEqual(lane[lane.index("--entrypoint") + 1], "python3")
+        # step-robot runs the browser lane too, and writes its Explorer data as it runs.
+        self.assertEqual(lane[lane.index("--entrypoint") + 1], "/opt/step-e2e/bin/step-robot")
+        self.assertIn("/out/robot/browser/explorer", lane)
         self.assertIn(overlay, lane)
         self.assertEqual(len(self.compose("down")), 1)
 

@@ -138,7 +138,7 @@ jobs:
           robot=packages/target/debug/step-robot
           # The cases only the other product line supports (scripts/e2e/product) are not this branch's.
           exclusion=$(python3 scripts/e2e/robot/battery/common/product.py --exclude)
-          for lane in core stack; do
+          for lane in core stack browser; do
             "$robot" --dryrun --require-ported --console dotted --output NONE --name "$lane" \
               --include "lane-$lane" --exclude "$exclusion" scripts/e2e/robot/battery
           done
