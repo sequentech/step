@@ -1816,4 +1816,96 @@ mod tests {
             "AssertionError: SomeError: an assertion that names one"
         );
     }
+
+    // Ported from StackConfigurationTests in test_election_stack.py: stack-events.json
+    // holds shared settings plus each product's own under `products`.
+
+    #[test]
+    fn ovcs_adds_its_time_zones_and_layouts() {
+        let env = [("STEP_E2E_PRODUCT", std::ffi::OsStr::new("ovcs"))];
+        if !crate::test_support::in_child(
+            module_path!(),
+            "ovcs_adds_its_time_zones_and_layouts",
+            &env,
+        ) {
+            return;
+        }
+        let north = configuration("published-north").unwrap();
+        assert!(north.get("products").is_none());
+        assert_eq!(
+            north["event"]["presentation.timezones"]["primary"],
+            json!("UTC")
+        );
+        assert_eq!(
+            north["election"]["presentation.timezone"],
+            json!("Asia/Dubai")
+        );
+        assert_eq!(
+            north["election"]["presentation.tally"],
+            json!("always-allow")
+        );
+        assert_eq!(
+            north["contest"]["presentation.candidates_layout"],
+            json!("paper-grid")
+        );
+        assert_eq!(north["contest"]["external_id"], json!("north-seat-2026"));
+        assert!(!north["slates"].as_str().unwrap().contains("alias"));
+        let south = configuration("published-south").unwrap();
+        assert_eq!(
+            south["contest"]["presentation.candidates_layout"],
+            json!("list")
+        );
+    }
+
+    #[test]
+    fn release_adds_its_slate_fields_and_no_ovcs_policy() {
+        let env = [("STEP_E2E_PRODUCT", std::ffi::OsStr::new("release-10.1"))];
+        if !crate::test_support::in_child(
+            module_path!(),
+            "release_adds_its_slate_fields_and_no_ovcs_policy",
+            &env,
+        ) {
+            return;
+        }
+        let north = configuration("published-north").unwrap();
+        assert!(north.get("products").is_none());
+        assert!(north.get("event").is_none());
+        assert!(north["election"].get("presentation.timezone").is_none());
+        assert!(north["election"]
+            .get("presentation.planned_voting_close")
+            .is_none());
+        assert!(north["contest"]
+            .get("presentation.candidates_layout")
+            .is_none());
+        assert_eq!(
+            north["election"]["presentation.tally"],
+            json!("always-allow")
+        );
+        let slates = py::json_loads(north["slates"].as_str().unwrap()).unwrap();
+        let slate = &slates["slates"][0];
+        assert_eq!(
+            (&slate["alias"], &slate["external_id"]),
+            (&json!("Blue"), &json!("blue-2026"))
+        );
+        assert!(!is_falsy(&north["publish"]));
+    }
+
+    #[test]
+    fn every_configuration_is_known_to_both_products() {
+        let names = stack_events().unwrap();
+        assert!(names.get("tallied-north").is_some());
+        for product in crate::libraries::product::PRODUCTS {
+            for (name, configured) in names.as_object().unwrap() {
+                let configured = merge_products(configured, product).unwrap();
+                assert!(configured.get("products").is_none(), "{name} {product}");
+                for key in configured.as_object().unwrap().keys() {
+                    assert!(
+                        ["publish", "tally", "event", "election", "contest", "area", "slates"]
+                            .contains(&key.as_str()),
+                        "{name} {product}: {key}"
+                    );
+                }
+            }
+        }
+    }
 }
