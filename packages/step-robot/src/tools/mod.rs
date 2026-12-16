@@ -13,27 +13,37 @@
 
 use std::path::{Path, PathBuf};
 
+pub mod background_seed;
 pub mod coverage;
 pub mod credential_issuer;
 pub mod difflib;
+pub mod image_plan;
 pub mod plan_configurations;
 pub mod product;
+pub mod retry;
 pub mod robot_data;
 pub mod scan_artifacts;
 pub mod select;
 pub mod stories;
+pub mod tree_tag;
+pub mod withheld_summary;
 
 /// One subcommand: its name and its entry point, given the arguments after the name.
 type Tool = fn(&[String]) -> anyhow::Result<u8>;
 
 /// Every tool, by subcommand name.
 const TOOLS: &[(&str, Tool)] = &[
+    ("background-seed", background_seed::run),
     ("coverage", coverage::run),
     ("credential-issuer", credential_issuer::run),
+    ("image-plan", image_plan::run),
     ("plan-configurations", plan_configurations::run),
     ("product", product::run),
+    ("retry", retry::run),
     ("scan-artifacts", scan_artifacts::run),
     ("select", select::run),
+    ("tree-tag", tree_tag::run),
+    ("withheld-summary", withheld_summary::run),
 ];
 
 /// The names of the tools, for help text.

@@ -10454,6 +10454,7 @@ dependencies = [
  "flate2",
  "hex",
  "indexmap 2.14.2",
+ "quick-xml 0.41.0",
  "rand 0.8.6",
  "regex",
  "ring",
