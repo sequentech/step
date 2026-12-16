@@ -13,8 +13,8 @@ Documentation    The tenant record keeps each tenant setting: a persistence cont
 ...              (product:ovcs); the Google API key object is a release 10.1 one
 ...              (product:release-10.1). The teardown restores the tenant. Settings with an admin
 ...              portal form are also driven in the browser in ../admin/tenant-settings-forms.robot.
-Library          ../common/BatteryElection.py
-Library          EventContracts.py
+Library          BatteryElection
+Library          EventContracts
 Test Teardown    Restore the tenant settings
 Test Template    The tenant setting is saved
 Test Timeout     8 minutes

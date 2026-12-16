@@ -4,9 +4,9 @@
 *** Settings ***
 Documentation    Steps shared by the voter portal review family. The five settings are always
 ...              written explicitly, both levels, so no row relies on a fixture default.
-Library          ../common/BatteryElection.py
-Library          PortalVoter.py
-Library          instructions.py
+Library          BatteryElection
+Library          PortalVoter
+Library          instructions
 
 
 *** Keywords ***

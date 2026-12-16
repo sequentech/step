@@ -17,7 +17,7 @@ Documentation    Selected rows of the tally family as complete elections on the 
 ...              voters and no paper count of its own, so it stores Alice 0, Bob 0, Carol 0. The roll-up
 ...              of North and South is observed in velvet (area_settings_count.robot, family_count.robot).
 Resource         fixed_intention.resource
-Library          TallyStack.py
+Library          TallyStack
 Test Template    Hold the election with
 Test Teardown    Archive the election event and remove the local fixture
 Test Timeout     45 minutes

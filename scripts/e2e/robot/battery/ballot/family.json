@@ -3784,7 +3784,7 @@
         "Seed 1 background 4: every voter's ballot means the same with candidate order alphabetical, Mayor listing A first, audit button show, cast confirmation on"
       ],
       "replay": "robot --pythonpath . --variable BACKGROUND_SEED:<seed> scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot",
-      "note": "Seeded cases are generated at run time (BallotBackgrounds.py) and are exploration on top of the two fixed cases; the evidence map names only the fixed cases."
+      "note": "Seeded cases are generated at run time (BallotBackgrounds) and are exploration on top of the two fixed cases; the evidence map names only the fixed cases."
     },
     "guards": "each case reads every background value back from the published style and requires the changed values to differ from the reference publication; a dropped write fails the case",
     "tally": "not counted: no lane-core velvet entry point for these ballots yet",
@@ -3835,7 +3835,7 @@
   "service_layer": {
     "summary": "The 20 all-pairs setting rows run at service level as one election each: every one of the 86 feasible level pairs of the five factors is carried by at least one service row.",
     "cost": "2 events (packed 11 elections, per-contest 9 elections): 2 imports, 2 key ceremonies, 2 publications, 2 tallies; up to 5 casts per election (at most 100 casts). The contract suite ballot-published-contests.robot adds 1 import, 1 ceremony, 1 publication, no tally.",
-    "expected_source": "Derived from OVCS rules, not from STEP output, and recomputed by test_ballot_oracle.py: who casts follows the voting portal (StartScreen.tsx:83-100 decline offer; VotingScreen.tsx:389-451 whole-blank mark; voting_screen.rs:19 refusal of invalid/blank under not-allowed); counts follow velvet classify_ballot (counting_algorithm/utils.rs:81-116), plurality_at_large.rs:27-125, candidate rows tally.rs:111-219, election blank_ballots generate_reports.rs:743-759.",
+    "expected_source": "Derived from OVCS rules, not from STEP output: who casts follows the voting portal (StartScreen.tsx:83-100 decline offer; VotingScreen.tsx:389-451 whole-blank mark; voting_screen.rs:19 refusal of invalid/blank under not-allowed); counts follow velvet classify_ballot (counting_algorithm/utils.rs:81-116), plurality_at_large.rs:27-125, candidate rows tally.rs:111-219, election blank_ballots generate_reports.rs:743-759.",
     "what_differs_by_setting_at_service": {
       "whole blank ballots": "results_election.blank_ballots is a count only when enabled and packed, otherwise not reported (generate_reports.rs:743-759) - a product reaction with any voter input.",
       "decline": "the declined count comes from Di, who declines only where the portal offers it; the setting's own codec reaction is shown in packed-codec.robot (core).",

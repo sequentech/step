@@ -13,8 +13,8 @@ Documentation    Election and contest columns carried into the tally results dat
 ...              imported, voted and tallied once per run, and compares one column with the
 ...              stored row. These are storage contracts: the export copies the value; no
 ...              service decides anything with it.
-Library          ../common/BatteryElection.py
-Library          ElectionStack.py
+Library          BatteryElection
+Library          ElectionStack
 Test Teardown    Remove the local fixture and CLI session
 Test Timeout     30 minutes
 Test Tags        lane-stack

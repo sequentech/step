@@ -11,9 +11,9 @@ Documentation    Ballot behaviour in the voting portal: what the voting screen l
 ...              and its receipt. Marks are made only through the options the screen offers.
 Resource         voter-review.resource
 Resource         shared-events.resource
-Library          BallotLayout.py
-Library          BallotBehaviour.py
-Library          instructions.py
+Library          BallotLayout
+Library          BallotBehaviour
+Library          instructions
 Test Teardown    Close the voter session and the fixture
 Test Tags        lane-browser    nightly    layer:portal-behaviour
 Test Timeout     25 minutes

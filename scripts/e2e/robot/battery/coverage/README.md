@@ -3,7 +3,7 @@
 
 # Coverage checker
 
-`coverage.py` joins three sources and never merges their states:
+`step-robot coverage` joins three sources and never merges their states:
 
 1. the denominator: release/10.1 rows of
    `docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-fields.md`,
@@ -26,7 +26,7 @@ Only PASS counts as verified. Unreachable rows are counted apart and never verif
 as a defect, not as coverage.
 
 ```bash
-python3 scripts/e2e/robot/battery/coverage/coverage.py --report-only \
+step-robot coverage --report-only \
     --require-lanes core,stack --browser-set all \
     --report-dir /tmp/coverage --robot-output .cache/robot-election/<project>/robot/stack/output.xml
 ```
@@ -118,17 +118,29 @@ infeasible with a reason, matched controls that differ in exactly their factor,
 and four corners that vary only their two factors over all four cells. The
 report lists each pair with the rows holding it.
 
-`check_harness.py` and `scan_artifacts.py` are supplementary: lane tags and
-stray cargo workspaces, and credentials in the files CI uploads.
+`step-robot check-harness` and `step-robot scan-artifacts` are supplementary: lane, layer and
+product tags, one CI shard per case for each product, stray cargo workspaces, Bash 3.2 syntax,
+battery example formatting, and that no Python file or pip requirements file lives under
+`scripts/e2e/robot`; and credentials in the files CI uploads, inside zip and tar archives and
+databases too.
 
 Failure messages mask tokens and the values (8 characters or more) of environment variables whose
-names mark them as credentials, before any cut (`journeys/diagnostics.py`). That masking is keyed
-on variable names, so `scan_artifacts.py` remains the guard for every report CI publishes.
+names mark them as credentials, before any cut (`libraries::journeys::diagnostics` in step-robot).
+That masking is keyed on variable names, so `step-robot scan-artifacts` remains the guard for every
+report CI publishes. When it withholds a shard's report, `step-robot withheld-summary` writes the
+scrubbed `withheld.json` and `withheld.md` instead.
+
+The tools are subcommands of step-robot (`packages/step-robot/src/tools/`); their tests run with
+step-robot's:
+
+```bash
+cd packages && cargo test --locked -p step-robot
+```
 
 ## Review dispositions
 
 - REVIEW-2 M5 (development values refused only where credentials go): changed so that
-  `scan_artifacts.py` refuses the positional-only values wherever they appear. Re-probed by the
+  `step-robot scan-artifacts` refuses the positional-only values wherever they appear. Re-probed by the
   integration stream in the task checkout: 22 positional-only values in 11 file shapes were all
   refused, and the 18 long values are refused anywhere. Not yet re-probed by the reviewer.
 - REVIEW-2 M10 (two refusals repeated across `election/` and `portal/` under different wording):

@@ -25,7 +25,7 @@ Documentation     Five voters mark the same ballot under different ballot settin
 ...               Di's decline is a row only where the voting portal offers a decline control: decline
 ...               enabled with the packed layout. Ed's empty ballot carries the whole-ballot blank mark
 ...               only where the portal sets it: whole blank ballots enabled with the packed layout.
-Library           BallotAudit.py
+Library           BallotAudit
 Test Template     A voter's ballot under the row
 Test Tags         lane-core    family:ballot-meaning    layer:core-library
 

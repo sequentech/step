@@ -13,9 +13,9 @@ Documentation    Presentation companions: what the voting portal shows for ballo
 ...              one field, and only the named screen element may differ between them.
 Resource         voter-review.resource
 Resource         shared-events.resource
-Library          BallotLayout.py
-Library          BallotBehaviour.py
-Library          instructions.py
+Library          BallotLayout
+Library          BallotBehaviour
+Library          instructions
 Test Teardown    Close the voter session and the fixture
 Test Tags        lane-browser    companion    nightly    layer:portal-behaviour
 Test Timeout     25 minutes

@@ -12,8 +12,8 @@ Documentation    Event and candidate record fields carried into the tally result
 ...              per run; each case downloads that database and compares one stored value with
 ...              its copy. These are storage contracts: the export copies the value, and no
 ...              service decides anything with it.
-Library          ../common/BatteryElection.py
-Library          EventContracts.py
+Library          BatteryElection
+Library          EventContracts
 Test Template    The tally results database carries the stored setting
 Test Timeout     30 minutes
 Test Tags        lane-stack    contract    layer:import-persistence-publication-contract

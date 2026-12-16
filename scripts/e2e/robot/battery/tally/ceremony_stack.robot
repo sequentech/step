@@ -18,7 +18,7 @@ Documentation    Trustee key ceremonies as the administrator starts them with st
 ...              product:ovcs. Release 10.1 publishes the ceremony's joint public key itself
 ...              (windmill services/ballot_styles/ballot_style.rs:176-185), so "encrypts to the
 ...              started key ceremony" compares that key there.
-Library          TallyStack.py
+Library          TallyStack
 Test Setup       An imported mayoral election
 Test Teardown    Archive the election event and remove the local fixture
 Test Timeout     20 minutes

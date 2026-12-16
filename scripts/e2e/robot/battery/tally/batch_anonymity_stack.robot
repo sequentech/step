@@ -13,7 +13,7 @@ Documentation    The event's batch anonymity policy as a complete election on th
 ...              Hand count, from fixed_intention.resource: North Alice, Alice, Alice, Bob (four
 ...              voters); South Alice, Bob, Bob, Carol, Carol (five voters).
 Resource         fixed_intention.resource
-Library          TallyStack.py
+Library          TallyStack
 Test Teardown    Archive the election event and remove the local fixture
 Test Timeout     45 minutes
 Test Tags        lane-stack    layer:tally-behaviour    scope:tally.configuration    product:ovcs

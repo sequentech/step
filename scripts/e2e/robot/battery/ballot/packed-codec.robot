@@ -11,7 +11,7 @@ Documentation     The packed codec reacts to whole blank ballots and decline.
 ...               sees: the packed layout carries the decline and whole-ballot blank bits only when
 ...               the setting is enabled. A display-only setting is the control that must not change
 ...               the encoding.
-Library           BallotAudit.py
+Library           BallotAudit
 Test Tags         lane-core    family:ballot-meaning    layer:core-library
 
 *** Variables ***

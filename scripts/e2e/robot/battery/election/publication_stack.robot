@@ -14,8 +14,8 @@ Documentation    Election, contest, slate and area settings that the services
 ...              Settings only one product has (OVCS time zones and candidate layouts, release
 ...              10.1 slate alias, description and external id) are set by the `products` part
 ...              of their configuration in stack-events.json, and their cases carry the product tag.
-Library          ../common/BatteryElection.py
-Library          ElectionStack.py
+Library          BatteryElection
+Library          ElectionStack
 Test Teardown    Remove the local fixture and CLI session
 Test Timeout     20 minutes
 Test Tags        lane-stack

@@ -10,9 +10,9 @@ Documentation    Open the voting portal's ballot for a freshly imported event as
 ...              `The ${role} elements should read`, `The page should show "${text}"` and
 ...              `The candidates should be listed as`; save it with `A screenshot named ${name} is saved`.
 ...              End the case with `Close the voter ballot`.
-Library          ../common/BatteryElection.py
-Library          PortalVoter.py
-Library          instructions.py
+Library          BatteryElection
+Library          PortalVoter
+Library          instructions
 
 
 *** Keywords ***

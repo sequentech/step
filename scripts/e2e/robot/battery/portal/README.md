@@ -39,7 +39,7 @@ The event realm's browser flow (fixture `sequent browser flow`) authenticates wi
 It renders the theme's `login.ftl` with one text field per match attribute
 (`sequent.admin-portal/login/match-attributes.ftl:48`, `name="${name}"`) and a `password`
 field (`login.ftl:44`). The battery fixture sets the match attribute to `username`
-(`scripts/e2e/journeys/fixtures.py`). The census password is the username, and the plurality
+(step-robot's `libraries/fixtures.rs`). The census password is the username, and the plurality
 case's own form login, which submits the same values, passed on a real stack. The login helper
 fails before submitting if a named field is missing, or if the realm shows the PIN field and
 the password is not digits. If the election list does not appear after sign-in, the failure
@@ -76,29 +76,23 @@ tally (Alice 1, Bob 0, Carol 0). Each browser suite sets `Test Timeout 10 minute
 Core lane (needs only the `battery_audit_ballot` example binary, found through
 `STEP_BALLOT_AUDIT_BIN`, `$STEP_E2E_BIN_DIR` or `.cache/battery-target/debug/examples`):
 
-    python3 -m robot --pythonpath . --include lane-core scripts/e2e/robot/battery/portal
-    python3 -m unittest scripts.e2e.robot.battery.portal.test_observations \
-        scripts.e2e.robot.battery.portal.test_ballot_layout \
-        scripts.e2e.robot.battery.portal.test_ballot_behaviour \
-        scripts.e2e.robot.battery.portal.test_schema_shape \
-        scripts.e2e.robot.battery.portal.test_shared_fixtures \
-        scripts.e2e.robot.battery.portal.test_browser_session
+    packages/target/debug/step-robot --include lane-core scripts/e2e/robot/battery/portal
+    (cd packages && cargo test -p step-robot)
 
 Browser lane: `scripts/e2e/run.sh --lanes browser` with
 `STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml`. The overlay
 builds the release voting and admin portals with `packages/Dockerfile.prod` and starts the
-pinned Playwright image's `run-server`. The browser shares the voting portal's network
+Playwright server in Microsoft's pinned Playwright image (`npx playwright-core@<the image's
+version> run-server`). The browser shares the voting portal's network
 namespace, so it reaches the portals at `http://localhost:3000` and `http://127.0.0.1:3002`
 (the `.env.development` URLs the realms accept, and secure contexts for keycloak-js), and
-Keycloak, Hasura and MinIO by their Compose names. Robot runs in `driver` and connects through
-`PORTAL_BROWSER_WS_ENDPOINT`. Without that variable the session launches a local Chromium
-(`CHROMIUM_EXECUTABLE_PATH` optional). `requirements-browser.txt` pins the Playwright client
-and greenlet by hash.
+Keycloak, Hasura and MinIO by their Compose names. step-robot runs in `driver` and connects
+through `PORTAL_BROWSER_WS_ENDPOINT`, which it requires.
 
 ## Screenshots
 
 Kept in the Robot output directory only when the case passes, each taken after the step
-before it asserted the state shown, and embedded in `log.html` at case teardown:
+before it asserted the state shown, and linked from `output.xml` at case teardown:
 
 | Case | File | Taken after |
 |---|---|---|
@@ -122,7 +116,7 @@ paints that element over. It also shows that ballot's ID.
 ## Secrets and artifacts
 
 - The synthetic census sets each voter's password to the username; `keycloak_login` takes it
-  as a Python value. No credential is a Robot argument or variable, and none is logged.
+  as a value of the library. No credential is a Robot argument or variable, and none is logged.
 - Screenshots are refused (`observations.capture_refusal`, unit-tested) on any Keycloak host
   or `/realms/` path, with a password field on the page, or with `code`, `state`, `token`,
   `session_state` or `password` in the address. Failure messages name the page path only,
@@ -133,9 +127,9 @@ paints that element over. It also shows that ballot's ID.
   and the verification verdict are logged. The cast ballot is never opened; only its ballot
   ID as shown on the receipt and in `sequent_backend_cast_vote` is compared.
 
-## Shared browser session (`browser_session.py`)
+## Shared browser session (`packages/step-robot/src/browser/session.rs`)
 
-The admin lane imports these; their signatures are stable:
+The admin lane uses these:
 
 | Function | Purpose |
 |---|---|
@@ -166,8 +160,8 @@ first synthetic voter, in a fresh browser context:
 
 The screenshot lands in `browser/<case>-<state>.png` under the Robot output.
 DOM reads go by ARIA role and visible text (`texts_by_role`, `shows_text` in
-`browser_session.py`), not by styling classes. From Python, `PortalVoter.open_ballot()`
-returns the Playwright page.
+the browser session), not by styling classes. `PortalVoter`'s `open_ballot` opens the page
+other libraries read.
 
 ## Presentation companions (`ballot-layout.robot`)
 
@@ -212,7 +206,7 @@ default `browser_set=all` passes `--nightly`. Only 16 carry `pr`.
 | P22a/P22b | `types_presentation.name`, `subtypes_presentation.name` (no `name_i18n`) | list and subtype headings: the keys `north`, `south`, `incumbent` with or without a configured name (`AnswersList.tsx:166-176`, `translate.ts:14-23`) |
 | S1a/S1b | `election.annotations.sequent.slates.mobile_candidate_lists` | at 390 px, each slate card's list toggle (`aria-expanded`) and list visibility (`SlateCandidateList.tsx:72-96`) |
 | K1a/K1b | `voting_channels.kiosk` (event on; election on / off) | signing in at `login?kiosk` (client `voting-portal-kiosk`, `AuthContextProvider.tsx:173-215`): the kiosk election is Open, casts, and its stored cast vote carries `annotations.voting_channel` KIOSK; the withheld election is listed Closed with no vote button (`VotingAvailability.ts:27-32`) and, with no way to cast, stores nothing (the service's own channel check is not exercised) |
-| S2 | slate `id`, `name` | each card's `data-slate-id` and `.slate-name` (`SlateChooser.tsx:350-375`); in a French-default election an English reader sees the French name of a slate with no English one (`ui-core services/slates.ts:13-31`); import refuses a slate with no name in its election's default language (`sequent-core slates/election.rs:85-112`), which `test_shared_fixtures.py` checks offline; choosing the slate selects its member |
+| S2 | slate `id`, `name` | each card's `data-slate-id` and `.slate-name` (`SlateChooser.tsx:350-375`); in a French-default election an English reader sees the French name of a slate with no English one (`ui-core services/slates.ts:13-31`); import refuses a slate with no name in its election's default language (`sequent-core slates/election.rs:85-112`); choosing the slate selects its member |
 
 The random orders (P16b, P20c, P21a) are unseeded in the release, so no single order is
 asserted. P16b and P21a open the voting screen 8 times from the start screen and require the
@@ -230,7 +224,7 @@ options stream's. P8, event branding, belongs to the contracts stream.
 suite keyword `The <name> event` (one import, key ceremony and publication), then the case reads
 that event as its own and opens its election by its exact title. Every added election, contest
 and candidate is copied from the fixture as it was before any setting, so no election inherits
-another's values. A failed preparation is remembered (`shared_events.py`): the case that
+another's values. A failed preparation is remembered (`shared_events.rs`): the case that
 prepared it and every later case that needs it fail with the same reason; none is skipped. Run
 alone, a case prepares its event itself. The first case of each event carries the preparation,
 so the suite's `Test Timeout` is 25 minutes. Only K1a casts, once, in its own election, so the one voter of a shared event can open
@@ -394,7 +388,7 @@ accept the new realm's tokens:
   error code `invalid-jwt` in an HTTP 2xx answer, so not as a transport error, and the ballot
   list shows this FETCH_DATA message.
 - The API journeys already wait for that signal before using a voter token
-  (`scripts/e2e/journeys/voting.py:58-75`, a `{ __typename }` probe that retries only on
+  (step-robot's `libraries/journeys/voting.rs`, a `{ __typename }` probe that retries only on
   `invalid-jwt`). The browser sign-in does not.
 
 Run 48868607683 captured no request-level cause for P10b or PC-07c. The entry diagnostic below
@@ -436,5 +430,5 @@ Later configuration change: the shipped default cache policy of the shared key d
 one second (`AWS_S3_JWKS_CACHE_POLICY=max-age=1`). It was verified on an isolated clean stack,
 where PC-05 alone passed end to end.
 
-Not yet observed: the page-reading scripts behind the failure reports (`browser_session.SHOWN`,
+Not yet observed: the page-reading scripts behind the failure reports (`browser::session::SHOWN`,
 `BallotLayout.HIDDEN_BY`) have not run in a browser.

@@ -36,7 +36,7 @@ error[E0004]: non-exhaustive patterns: `EUnderVotePolicy::WARN_AND_CONFIRM_IN_RE
 (0 to 12) pin Beyond at `b441a07c` and have that variant. The release assets list no `ivr-cli`
 binary, and none was installed in the development targets checked.
 
-The case, its unit-tested logic (`test_telephone_voting.py`) and the default suites stay as they are.
+The case, its unit-tested logic (step-robot's `libraries/telephone_voting.rs`) and the default suites stay as they are.
 Do not change the submodule pointer or STEP packages to make the simulator build; the case waits for
 an official Beyond revision that builds against this release.
 
@@ -79,14 +79,14 @@ the driver's own marker, "ballot locator", is in the call's output.
 Only once you have an `ivr-cli` built from an official Beyond revision that builds against this
 release (see Status), on a host where the battery's stack runs and Robot has the stack lane's
 environment (`HASURA_ENDPOINT`, `KEYCLOAK_URL`, `SUPER_ADMIN_TENANT_ID` and the rest that
-`scripts/e2e/journeys/client.py` reads):
+step-robot's `libraries/journeys/client.rs` reads):
 
 ```
 STEP_ROBOT_IVR_CLI=/path/to/ivr-cli \
 KEYCLOAK_IVR_SERVICE_CLIENT_SECRET=<the stack's ivr-service secret> \
 KEYCLOAK_IVR_VOTING_CLIENT_SECRET=<the stack's ivr-voting secret> \
 VALKEY_URL=redis://<isolated-valkey-host>:6379 \
-python3 -m robot --include opt-in-telephone --outputdir <out> scripts/e2e/robot/telephone
+step-robot --include opt-in-telephone --outputdir <out> scripts/e2e/robot/telephone
 ```
 
 - `STEP_ROBOT_IVR_CLI`: the compatible `ivr-cli` binary. Nothing from Beyond is copied into STEP.

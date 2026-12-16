@@ -10,8 +10,8 @@ Documentation    The administrator configures the event's results website with
 ...              cover the whole event (windmill types/results_publication.rs:124-135).
 ...              A separate request to refresh the public index checks whether the service
 ...              honours the saved policy. The publication family tests results after a tally.
-Library          ../common/BatteryElection.py
-Library          EventContracts.py
+Library          BatteryElection
+Library          EventContracts
 Test Teardown    Remove the local fixture and CLI session
 Test Timeout     5 minutes
 Test Tags        lane-stack    scope:event.presentation.results_website    admin-authoring    layer:admin-authoring

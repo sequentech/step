@@ -15,7 +15,7 @@ Documentation    OVCS-only voter options, observed in the real voting portal: ho
 ...              and Bob an English one that takes precedence over his plain one.
 ...              See README.md, "OVCS voter options".
 Resource         voter-review.resource
-Library          VoterOptions.py
+Library          VoterOptions
 Test Timeout     15 minutes
 Test Teardown    Close the voter session and the fixture
 Test Tags        lane-browser    family:portal-options    nightly    layer:portal-behaviour

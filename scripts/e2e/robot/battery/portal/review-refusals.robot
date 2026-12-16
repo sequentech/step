@@ -5,7 +5,7 @@
 Documentation    Values of the review family's settings that the product refuses to publish.
 ...              The publication function (create_ballot_style) rejects each unknown value and
 ...              names it; no ballot style is produced.
-Library          ReviewRules.py
+Library          ReviewRules
 Suite Teardown   Remove the private rule files
 Test Tags        lane-core    family:portal-review    expected-refusal    layer:expected-refusal
 

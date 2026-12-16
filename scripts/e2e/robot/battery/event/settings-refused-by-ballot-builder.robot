@@ -16,7 +16,7 @@ Documentation    Why the product refuses each event and candidate setting that
 ...              observation of the import or of windmill's publication service. Event channel flags
 ...              are not read by the ballot style builder, so their reason has no case here.
 Resource         ../election/election.resource
-Library          BallotBuilderRefusals.py
+Library          BallotBuilderRefusals
 Test Template    The ballot style builder refuses the setting
 Test Tags        lane-core    core-refusal-reason    layer:core-library
 

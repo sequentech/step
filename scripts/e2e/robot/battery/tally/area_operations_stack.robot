@@ -16,7 +16,7 @@ Documentation    An area's tally operation as a complete election on the isolate
 ...              instant_runoff.rs:772-776); on the stack the tally is then held, the error logged on a new
 ...              execution of the session (packages/windmill/src/services/ceremonies/tally_session_error.rs:52-90).
 Resource         fixed_intention.resource
-Library          TallyStack.py
+Library          TallyStack
 Test Teardown    Archive the election event and remove the local fixture
 Test Timeout     45 minutes
 Test Tags        lane-stack    scope:area.annotations

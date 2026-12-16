@@ -15,7 +15,7 @@ Documentation    Five tally settings, one fixed set of voters, counted by the pr
 ...              settled: paper counts in an instant-runoff contest are added to the final round,
 ...              and a Region roll-up of ranked ballots lists the paper totals as its only candidate totals.
 Resource         fixed_intention.resource
-Library          VelvetCount.py
+Library          VelvetCount
 Library          String
 Test Template    Count the fixed voters
 Test Teardown    Remove the count's working files

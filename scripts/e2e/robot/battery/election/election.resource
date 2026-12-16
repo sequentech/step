@@ -7,7 +7,7 @@ Documentation    Shared steps of the election and contest suites that need no st
 ...              That fixture hides strict contest policies (blank votes not allowed,
 ...              over-voting disabled, undervote alerts), so every selection case first
 ...              states each policy it relies on.
-Library          ElectionRules.py
+Library          ElectionRules
 
 *** Keywords ***
 A council contest with permissive policies where voters choose between ${min} and ${max} candidates

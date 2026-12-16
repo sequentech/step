@@ -1200,7 +1200,7 @@
     "kind": "output",
     "suite": "scripts/e2e/robot/battery/tally/areas_stack.robot",
     "case": "Every area's published ballot style carries the one ballot box key when receipts are signed by the ballot box",
-    "rationale": "Both areas publish the same key; its key_id equals the first 8 bytes of SHA-256 of the RFC 8410 SubjectPublicKeyInfo, recomputed by tally_oracles.py."
+    "rationale": "Both areas publish the same key; its key_id equals the first 8 bytes of SHA-256 of the RFC 8410 SubjectPublicKeyInfo, recomputed by step-robot's TallyStack oracle."
   },
   {
     "scope": "published_style",

@@ -3,13 +3,14 @@
 
 # Shared battery keywords
 
-`BatteryElection.py` drives one synthetic election event per Robot case on the
+`BatteryElection` (`packages/step-robot/src/libraries/battery_election.rs`)
+drives one synthetic election event per Robot case on the
 isolated stack that `scripts/e2e/run.sh` starts (lane `lane-stack`). Import it
 from a suite in `battery/<dir>/`:
 
 ```robotframework
 *** Settings ***
-Library          ../common/BatteryElection.py
+Library          BatteryElection
 Test Teardown    Remove the local fixture and CLI session
 ```
 
@@ -17,7 +18,7 @@ Test Teardown    Remove the local fixture and CLI session
 
 `A synthetic election event with 3 eligible voters` builds the release's
 exported fixture (`packages/voting-load/fixtures/election.json`) through
-`scripts/e2e/journeys/fixtures.py`: one election "City council", one
+step-robot's `libraries/fixtures.rs`: one election "City council", one
 plurality contest "Council seats" (1 of Alice, Bob, Carol), one area "Council
 district", synthetic voters numbered from 1. The baseline enables only the
 online channel and disables the grace period. Every other setting keeps the
@@ -70,18 +71,11 @@ they parse (`2`, `true`, `null`, `"text"`), otherwise plain text.
 | `Remove the local fixture and CLI session` | Teardown |
 | `Archive the election event and remove the local fixture` | Teardown for a case that leaves a key ceremony or tally running on an event it imported itself: archives the event so the trustees' board review skips it. Never use it for events shared between cases |
 
-## From another Python library
+## From another library
 
-```python
-from robot.libraries.BuiltIn import BuiltIn
-election = BuiltIn().get_library_instance("BatteryElection")
-election.document          # fixture JSON before import; edit freely
-election.event, election.election, election.contest   # IDs after import
-election.stored(owner, path)          # stored value or settings.MISSING
-election.published_style()            # published BallotStyle JSON
-election.cast(voter_number, "Alice")  # Outcome(accepted, code, message)
-election.step(*step_cli_args, check=False)  # (exit status, output)
-```
+The family libraries in `packages/step-robot/src/libraries/` build on
+`battery_election.rs`: the fixture document, the imported IDs, stored values,
+the published style, casts and step-cli calls.
 
 Never log tokens, passwords, CLI configuration or ballot plaintexts. CLI
 sessions and the census live in a private temporary directory that the

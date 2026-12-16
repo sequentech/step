@@ -11,8 +11,8 @@ Documentation    Election event policies an administrator chooses, from import t
 ...              and published; every case only reads it back. These are import, storage and
 ...              publication contracts: they show the product keeps each value in the stored event
 ...              and in the ballot style the voting portal downloads, not what a voter sees.
-Library          ../common/BatteryElection.py
-Library          EventContracts.py
+Library          BatteryElection
+Library          EventContracts
 Test Template    The event policy is stored and published
 Test Timeout     10 minutes
 Test Tags        lane-stack    scope:event.presentation    contract    layer:import-persistence-publication-contract

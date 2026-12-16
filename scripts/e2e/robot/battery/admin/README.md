@@ -19,7 +19,7 @@ event editor navigates again when its record changes (`ElectionEventTabs.tsx:276
 while that refresh still answers lets the editor's navigation supersede the administrator's and the
 edited form stays. The case leaves only after two animation frames pass with no GraphQL request open
 and no route change; if the form still does not go, the failure says what the page showed (route,
-tab, dialogs and alerts; tokens and credentials are masked by `journeys/diagnostics.py`, then
+tab, dialogs and alerts; tokens and credentials are masked by step-robot's `libraries/journeys/diagnostics.rs`, then
 identifiers, addresses and long numbers, before any text is cut). On the way back the
 portal must read the record from the server again. It then reads the stored record and, where the
 release ballot style carries the value, publishes with step-cli and reads the published ballot style.
@@ -36,8 +36,8 @@ relative to its rootUrl `http://127.0.0.1:3002/` and the absolute `http://localh
 the realm of the run's tenant was not inspected.
 
 Lane `lane-browser`; tag `pr` marks the small pull-request subset, `nightly` the rest. The browser,
-its session handling and screenshot rules come from `../portal/browser_session.py` and
-`../portal/observations.py` (imported, not changed). The admin portal is served by the portal
+its session handling and screenshot rules are step-robot's shared browser session
+(`packages/step-robot/src/browser/session.rs`, `src/libraries/observations.rs`). The admin portal is served by the portal
 stream's overlay (`.devcontainer/docker-compose-robot-portal.yml`) at `ADMIN_PORTAL_URL`.
 
 In the first real runs the sign-in at the root passed and every case stopped when it loaded a form
@@ -58,7 +58,7 @@ and MUI is `@mui/material` 7.3.2 (versions from `packages/yarn.lock`).
 
 | What | Selector or action | Source |
 |---|---|---|
-| Sign-in page | `#kc-login`, `input[name=username]`, `input[name=password]` | `../portal/browser_session.py` `keycloak_login` |
+| Sign-in page | `#kc-login`, `input[name=username]`, `input[name=password]` | step-robot's browser session, `keycloak_login` |
 | Email code step | `#kc-message-code-login-form`, first `.otp-input`, `#kc-form-submit` | `packages/keycloak-extensions/message-otp-authenticator/src/main/resources/theme-resources/templates/message-otp.login.ftl:17`, `:35`, `:47` |
 | Code value | the authenticator's test mode, switched on for the sign-in only and restored | as the stack bootstrap enrolls the administrator: `scripts/e2e/journeys/bootstrap.py:109-163` |
 | Portal loaded | `#root .layout` | `public/index.html:142`; `ra-ui-materialui/src/layout/Layout.tsx:50` |
@@ -97,7 +97,7 @@ A selector Playwright evaluates inside another element (`locator.locator(...)`, 
 relative to that element, so it never starts with the scope element itself: the edited form is
 `form` filtered by `[role="toolbar"]` (not `form [role="toolbar"]`, which would need a form inside the
 form), and must be exactly one. Selectors evaluated from the page (`SAVE`, the select locator) keep their
-leading `form`. `SCOPED` in `AdminPortal.py` lists the scoped ones and a unit test checks the rule.
+leading `form`. `SCOPED` in step-robot's `libraries/admin_portal.rs` lists the scoped ones and a unit test checks the rule.
 
 ## Who is offered Save
 
