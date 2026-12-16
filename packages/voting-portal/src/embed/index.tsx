@@ -27,6 +27,7 @@ import {
     EmbedMessageError,
     EmbedMessageType,
     PreviewScreen,
+    SCREEN_CLASS,
     embedMessage,
     isCallMessage,
     readShowMessage,
@@ -72,7 +73,7 @@ const ScreenReporter: React.FC = () => {
         const screen = screenOf(location.pathname)
         const started = Date.now()
         const timer = window.setInterval(() => {
-            if (screen && document.querySelector(`.${screen}-screen`)) {
+            if (screen && document.querySelector(`.${SCREEN_CLASS[screen]}`)) {
                 window.clearInterval(timer)
                 reply({type: EmbedMessageType.SHOWN, screen, path: location.pathname})
             } else if (Date.now() - started > 20_000) {

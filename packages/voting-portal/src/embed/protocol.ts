@@ -36,6 +36,13 @@ export enum PreviewScreen {
 
 export const PREVIEW_SCREENS: readonly string[] = Object.values(PreviewScreen)
 
+/** The class each screen's route gives its page once it is drawn. */
+export const SCREEN_CLASS: Record<PreviewScreen, string> = {
+    [PreviewScreen.START]: "start-screen",
+    [PreviewScreen.VOTE]: "voting-screen",
+    [PreviewScreen.REVIEW]: "review-screen",
+}
+
 /** How the voter reaches the portal: the embed shows the online portal. */
 export const ONLINE_CHANNEL = "online"
 

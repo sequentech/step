@@ -6,6 +6,7 @@ import {
     EMBED_TENANT,
     EmbedMessageError,
     PreviewScreen,
+    SCREEN_CLASS,
     embedMessage,
     EmbedMessageType,
     isCallMessage,
@@ -133,4 +134,10 @@ it("names the screen of a route and the tenant of a document", () => {
     expect(tenantOf({...document, election_event: {id: "event"}, ballot_styles: []})).toBe(
         EMBED_TENANT
     )
+})
+
+it("finds each screen by the class its route draws", () => {
+    expect(SCREEN_CLASS[PreviewScreen.START]).toBe("start-screen")
+    expect(SCREEN_CLASS[PreviewScreen.VOTE]).toBe("voting-screen")
+    expect(SCREEN_CLASS[PreviewScreen.REVIEW]).toBe("review-screen")
 })
