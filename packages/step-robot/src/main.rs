@@ -3,8 +3,7 @@
 
 //! `step-robot`: runs STEP's `.robot` test data with Rust keyword libraries.
 //!
-//! The options mirror the Robot Framework options STEP's scripts use, so
-//! `python3 -m robot ARGS` becomes `step-robot ARGS`.
+//! The options mirror the Robot Framework options STEP's scripts use.
 
 use std::io::Write as _;
 use std::path::PathBuf;

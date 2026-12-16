@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Offline tests of the evidence capture against a fake stack, as
-//! `scripts/e2e/robot/battery/common/test_evidence.py` tests the Python one.
+//! Offline tests of the evidence capture against a fake stack, ported from
+//! the removed `scripts/e2e/robot/battery/common/test_evidence.py`.
 
 use std::collections::HashSet;
 use std::io::Write as _;

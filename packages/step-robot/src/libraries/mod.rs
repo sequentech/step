@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! STEP's keyword libraries, ported from the Python libraries under
-//! `scripts/e2e/robot`. Each module keeps the Python library's name so the
-//! `Library` imports in the test data need no change.
+//! STEP's keyword libraries, ported from the Python libraries that were under
+//! `scripts/e2e/robot`. Each library keeps that name, and the test data imports
+//! it by name (`Library    BatteryElection`).
 
 pub mod admin_portal;
 pub mod audit_tool;

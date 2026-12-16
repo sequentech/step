@@ -9,7 +9,7 @@
 //! code step's test mode the sign-in uses ([`CodeStep`]), and every selector
 //! and pure reading the page keywords need. The keywords that drive the page
 //! are in [`page`], and `framing.py` is [`framing`]. Inputs are found by the
-//! react-admin `source` they are bound to; the Python module's README lists
+//! react-admin `source` they are bound to; `scripts/e2e/robot/battery/admin/README.md` lists
 //! every selector with the OVCS file and line it comes from.
 
 pub mod framing;

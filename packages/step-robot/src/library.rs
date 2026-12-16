@@ -129,7 +129,7 @@ pub type KwFn = fn(&mut Ctx<'_>, &Args) -> KwResult;
 pub enum Implementation {
     /// Native Rust.
     Native(KwFn),
-    /// Known from the Python library's signature, not yet ported.
+    /// Known from the catalogued signature (`pending.json`), not ported.
     Pending,
 }
 

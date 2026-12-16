@@ -98,9 +98,7 @@ fn describe(chosen: &Background) -> String {
 }
 
 fn replay_command(seed: i64) -> String {
-    format!(
-        "python3 -m robot --pythonpath . --variable {SEED_VARIABLE}:{seed} --test '{CASE}' {SUITE}"
-    )
+    format!("step-robot --variable {SEED_VARIABLE}:{seed} --test '{CASE}' {SUITE}")
 }
 
 // ----- tally_oracles.py -------------------------------------------------------------------------

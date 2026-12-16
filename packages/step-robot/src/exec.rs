@@ -1403,9 +1403,9 @@ impl Runner {
             self.pending_used
                 .insert(format!("{}.{}", library.name, keyword.name));
             return Err(Failure::fail(format!(
-                "Keyword '{}.{}' has not been ported to Rust yet. Port it from the Python library {}.py \
-                 into packages/step-robot.",
-                library.name, keyword.name, library.name
+                "Keyword '{}.{}' has not been ported to Rust yet. Port it into packages/step-robot \
+                 with the signature pending.json records.",
+                library.name, keyword.name
             )));
         };
         let mut bound = match &keyword.embedded {
