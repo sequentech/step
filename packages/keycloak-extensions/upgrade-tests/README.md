@@ -249,7 +249,8 @@ Found on 2026-10-08 with Keycloak 26.8.0. None of them is caused by the upgrade.
   fails with "Wrong issuer from token". `e2e_x509_setup.py` aligns its own test realm and prints a
   `NOTE`.
 - **Trust anchor cache.** Keycloak's nginx certificate lookup caches trust anchors from the first
-  certificate login after Keycloak starts. Until the next restart, see Troubleshooting.
+  certificate login after Keycloak starts. Each run of the certificate checks creates a new CA, so
+  restart Keycloak (`docker restart keycloak`) before running them again.
 - **Missing permissions on older tenants.** Tenants created before
   `keycloak-realm-attributes-read/write` existed lack those permissions;
   `smoke_admin_client.py` then reports `get_realm_attributes` as `SKIP`.

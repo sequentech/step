@@ -56,6 +56,8 @@ def main() -> int:
     if keycloak("GET", f"/{UPSTREAM_REALM}").status == 200:
         keycloak("DELETE", f"/{UPSTREAM_REALM}")
         checks.note(f"removed {UPSTREAM_REALM} left over from an earlier run")
+    # Recorded first, so that the cleanup also finds it if a later step fails.
+    save_state(e2e_upstream_realm=UPSTREAM_REALM)
     created(
         checks,
         "create upstream realm",
@@ -230,7 +232,6 @@ def main() -> int:
         )
 
     save_state(
-        e2e_upstream_realm=UPSTREAM_REALM,
         e2e_upstream_password=UPSTREAM_PASSWORD,
         e2e_idp_alias=IDP_ALIAS,
         e2e_link_flow=FLOW,
