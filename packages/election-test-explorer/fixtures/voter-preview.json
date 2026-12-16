@@ -1,0 +1,55 @@
+{
+ "ballot_styles": [
+  {
+   "id": "b5000000-0000-4000-8000-000000000001",
+   "tenant_id": "7e1c0000-0000-4000-8000-000000000001",
+   "election_id": "e1e10000-0000-4000-8000-000000000003",
+   "election_event_id": "e0e00000-0000-4000-8000-000000000002",
+   "area_id": "a1a10000-0000-4000-8000-000000000005",
+   "contests": [
+    {
+     "id": "c0c00000-0000-4000-8000-000000000004",
+     "name": "City council",
+     "min_votes": 0,
+     "max_votes": 2,
+     "candidates": [
+      {
+       "id": "ca000000-0000-4000-8000-00000000000a",
+       "name": "Alice"
+      },
+      {
+       "id": "cb000000-0000-4000-8000-00000000000b",
+       "name": "Bob"
+      },
+      {
+       "id": "cc000000-0000-4000-8000-00000000000c",
+       "name": "Carol"
+      }
+     ]
+    }
+   ]
+  }
+ ],
+ "elections": [
+  {
+   "id": "e1e10000-0000-4000-8000-000000000003",
+   "name": "City council 2026"
+  }
+ ],
+ "election_event": {
+  "id": "e0e00000-0000-4000-8000-000000000002",
+  "tenant_id": "7e1c0000-0000-4000-8000-000000000001",
+  "name": "Town council election",
+  "presentation": {
+   "language_conf": {
+    "enabled_language_codes": [
+     "en",
+     "es"
+    ],
+    "default_language_code": "en"
+   }
+  }
+ },
+ "support_materials": [],
+ "documents": []
+}
