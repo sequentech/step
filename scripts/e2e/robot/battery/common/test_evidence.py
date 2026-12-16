@@ -46,10 +46,17 @@ COLUMNS = {
 }  # fmt: skip
 
 
-def zipped():
+SIGNING_KEY = 'signing_key = "c3ludGhldGljIHNpZ25pbmcga2V5"'
+
+
+def zipped(padding=0):
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w") as archive:
+        if padding:
+            archive.writestr("padding.bin", b"\0" * padding)
         archive.writestr("export.json", json.dumps({"election_event": {"id": EVENT}}))
+        archive.writestr(f"export_protocol_manager_keys-{EVENT}.csv", f'election_id,key\n,"{SIGNING_KEY}"\n')
+        archive.writestr("publication_files/p/event.json", "{}", zipfile.ZIP_DEFLATED)
     return buffer.getvalue()
 
 
@@ -136,8 +143,12 @@ class FakeStack:
             return [{"documents": {"tar_gz": "tar", "html": "html", "pdf": "pdf", "json": "json"}}]
         if table.startswith("sequent_backend_results_"):
             return [{"id": f"{table}-row", "results_event_id": value}]
-        if table == "sequent_backend_tasks_execution" and "execution_status }" in query:
-            return [{"execution_status": self.export_status.pop(0)}]
+        if query == evidence.TASK_STATUS:
+            status = self.export_status.pop(0)
+            logs = [{"log_text": "Task started"}]
+            if status == "FAILED":
+                logs.append({"log_text": "Error: Failed to export election event data: no UUID\n\nStack backtrace:"})
+            return [{"execution_status": status, "logs": logs}]
         if table == "sequent_backend_tasks_execution":
             return [{"id": "task", "election_event_id": EVENT, "name": "IMPORT", "execution_status": "SUCCESS",
                      "logs": [{"log_text": f"Authorization: Bearer {JWT}"}]}]  # fmt: skip
@@ -204,7 +215,7 @@ class PolicyTests(EvidenceTestCase):
             self.assertRegex(entry["file"], r"^[A-Za-z0-9._-]{1,120}$")
             self.assertTrue((self.root / "s1-s1-t1" / entry["file"]).is_file())
         with zipfile.ZipFile(self.root / "s1-s1-t1" / "election-event-export.zip") as archive:
-            self.assertEqual(archive.namelist(), ["export.json"])
+            self.assertEqual(archive.namelist(), ["export.json", "publication_files/p/event.json"])
 
     def test_the_first_passing_case_of_a_suite_file_is_its_story_sample(self):
         first, _ = self.capture("s1-s1-t1", "PASS")
@@ -278,7 +289,10 @@ class ProblemTests(EvidenceTestCase):
 
     def test_a_failed_export_task_and_a_document_that_is_no_zip_are_problems(self):
         manifest, _ = self.capture(stack=FakeStack(export_status=["RUNNING", "FAILED"]))
-        self.assertEqual(manifest["problems"], ["event export: the export task ended FAILED"])
+        self.assertEqual(
+            manifest["problems"],
+            ["event export: the export task ended FAILED: Error: Failed to export election event data: no UUID"],
+        )
         stack = FakeStack()
         stack.documents["export"] = b"not a zip"
         manifest, _ = self.capture("s1-s1-t2", stack=stack)
@@ -303,16 +317,17 @@ class ProblemTests(EvidenceTestCase):
         stack = FakeStack()
         stack.documents["pdf"] = b"x" * (evidence.FILE_LIMIT + 1)
         stack.documents["db"] = b"y" * 10_000
-        stack.documents["export"] = zipped() + b"\0" * 45_000
+        stack.documents["export"] = zipped(45_000)
         with mock.patch.object(evidence, "TEST_LIMIT", 60_000):
             manifest, _ = self.capture(stack=stack)
         names = [entry["file"] for entry in manifest["files"]]
         self.assertNotIn("results-report.pdf", names)
         self.assertIn("tally-results.db", names)
         self.assertNotIn("election-event-export.zip", names)
-        self.assertTrue(any("results-report.pdf has" in problem and "a file may have" in problem
+        self.assertTrue(any("results-report.pdf has" in problem and "more than a file may have" in problem
                             for problem in manifest["problems"]))  # fmt: skip
-        self.assertTrue(any("a case's evidence may have" in problem for problem in manifest["problems"]))
+        self.assertTrue(any("more than the case's evidence may still hold" in problem
+                            for problem in manifest["problems"]))  # fmt: skip
         self.assertFalse((self.root / "s1-s1-t1" / "results-report.pdf").exists())
 
     def test_services_that_cannot_start_still_leave_a_manifest(self):
@@ -406,7 +421,7 @@ class SecretTests(EvidenceTestCase):
             self.capture(stack=stack)
         texts = {path.name: path.read_text(errors="replace") for path in (self.root / "s1-s1-t1").iterdir()}
         for name, text in texts.items():
-            for secret in ("hunter2", "datafix:", JWT, "synthetic-admin-password", "X-Amz-Signature"):
+            for secret in ("hunter2", "datafix:", JWT, "synthetic-admin-password", "X-Amz-Signature", "signing_key"):
                 self.assertNotIn(secret, text, name)
         self.assertIn("<redacted token>", texts["event-logs.json"])
         self.assertEqual(self.read("s1-s1-t1", "admin-event.json")["electionEvent"]["annotations"], {"kept": "yes"})
@@ -429,6 +444,34 @@ class SecretTests(EvidenceTestCase):
         capture = evidence.Capture(self.root, FakeStack())
         capture.problem("electoral log", evidence.CaptureError(f"Hasura answered: Bearer {JWT} refused"))
         self.assertEqual(capture.problems, ["electoral log: Hasura answered: Bearer <redacted token> refused"])
+
+
+    def test_the_export_zip_leaves_out_the_protocol_manager_keys(self):
+        manifest, _ = self.capture()
+        export = next(entry for entry in manifest["files"] if entry["kind"] == "event-export")
+        self.assertEqual(export["label"], "Election event export without the protocol manager keys")
+        with zipfile.ZipFile(self.root / "s1-s1-t1" / "election-event-export.zip") as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(archive.namelist(), ["export.json", "publication_files/p/event.json"])
+            self.assertEqual(archive.getinfo("publication_files/p/event.json").compress_type, zipfile.ZIP_DEFLATED)
+        self.assertNotIn(b"signing_key", (self.root / "s1-s1-t1" / "election-event-export.zip").read_bytes())
+        plain = io.BytesIO()
+        with zipfile.ZipFile(plain, "w") as archive:
+            archive.writestr("export.json", "{}")
+        self.assertEqual(evidence.without_secret_members(plain.getvalue()), (plain.getvalue(), []))
+
+    def test_the_tally_archive_is_named_by_its_bytes(self):
+        self.assertEqual(evidence.archive_type("tally-results.tar.gz", "application/gzip", b"\x1f\x8b..."),
+                         ("tally-results.tar.gz", "application/gzip"))
+        self.assertEqual(evidence.archive_type("tally-results.tar.gz", "application/gzip", b"output/"),
+                         ("tally-results.tar", "application/x-tar"))
+        self.assertEqual(evidence.archive_type("results-report.pdf", "application/pdf", b"%PDF"),
+                         ("results-report.pdf", "application/pdf"))
+        stack = FakeStack()
+        stack.documents["tar"] = b"output/" + bytes(600)
+        manifest, _ = self.capture(stack=stack)
+        archive = next(entry for entry in manifest["files"] if entry["label"] == "Tally results archive")
+        self.assertEqual((archive["file"], archive["mediaType"]), ("tally-results.tar", "application/x-tar"))
 
 
 class ProductTests(EvidenceTestCase):

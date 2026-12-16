@@ -24,7 +24,7 @@
 //! - `election-event-export.zip`: harvest's `export_election_event`, the
 //!   mutation `step-cli export-election-event` sends (no voters, no encrypted
 //!   parts), its task polled, the document fetched with `fetchDocument`.
-//! - `tally-results.tar.gz`, `.db`, `.xlsx` and `results-report.html`, `.pdf`,
+//! - `tally-results.tar` (velvet's plain tar; `.tar.gz` if it is gzip data), `.db`, `.xlsx` and `results-report.html`, `.pdf`,
 //!   `.json`: the newest tally's results event archive (what `step-cli
 //!   download-tally-results` fetches) and reports, and its execution's results
 //!   database and spreadsheet, fetched with `fetchDocument` and the event.
@@ -160,7 +160,7 @@ const EXPORT: &str = "mutation ($event: String, $options: ExportOptions) {
   }
 }";
 const TASK_STATUS: &str = "query ($id: uuid!) {
-  rows: sequent_backend_tasks_execution(where: {id: {_eq: $id}}) { execution_status }
+  rows: sequent_backend_tasks_execution(where: {id: {_eq: $id}}) { execution_status logs }
 }";
 const FETCH_DOCUMENT: &str = "query ($event: String, $document: String!) {
   fetchDocument(election_event_id: $event, document_id: $document) { url }
@@ -190,6 +190,10 @@ fn regex(pattern: &str) -> Regex {
 }
 
 static NAME: LazyLock<Regex> = LazyLock::new(|| regex(r"^[A-Za-z0-9._-]{1,120}$"));
+/// Export members that hold private keys: windmill's protocol manager signing keys.
+static SECRET_MEMBER: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(^|/)export_protocol_manager_keys[^/]*$"));
+const GZIP: &[u8] = b"\x1f\x8b";
 static SECRET_KEY: LazyLock<Regex> = LazyLock::new(|| {
     regex(r"(?i)password|passwd|psw|secret|token|credential|private_?key|api_?key|salt")
 });
@@ -459,13 +463,14 @@ impl<'a> Capture<'a> {
         let size = data.len();
         if size > FILE_LIMIT {
             self.problems.push(format!(
-                "{label}: {name} has {size} bytes, over the {FILE_LIMIT} a file may have; left out"
+                "{label}: {name} has {size} bytes, more than a file may have ({FILE_LIMIT}); left out"
             ));
             return Ok(false);
         }
         if self.total.saturating_add(size) > self.test_limit {
             self.problems.push(format!(
-                "{label}: {name} has {size} bytes, over the {} a case's evidence may have; left out",
+                "{label}: {name} has {size} bytes, more than the case's evidence may still hold \
+                 ({} in all); left out",
                 self.test_limit
             ));
             return Ok(false);
@@ -950,6 +955,7 @@ fn tally_documents(
         if let Some(document) = text(documents.get(key)) {
             capture.step(&label.to_lowercase(), |capture| {
                 let data = capture.fetch_document(event, &document)?;
+                let (name, media_type) = archive_type(name, media_type, &data);
                 capture.add_file(name, kind, label, media_type, &data)
             });
         }
@@ -999,7 +1005,11 @@ fn event_export(capture: &mut Capture<'_>, event: &str) -> Result<(), CaptureErr
         match status.as_deref() {
             Some("SUCCESS") => break,
             Some(ended @ ("FAILED" | "CANCELLED")) => {
-                return Err(CaptureError::new(format!("the export task ended {ended}")));
+                let logs = rows.first().and_then(|row| row.get("logs"));
+                return Err(CaptureError::new(format!(
+                    "the export task ended {ended}{}",
+                    last_log_line(logs)
+                )));
             }
             _ => {}
         }
@@ -1017,13 +1027,69 @@ fn event_export(capture: &mut Capture<'_>, event: &str) -> Result<(), CaptureErr
             "the exported document is not a zip archive",
         ));
     }
+    let (data, left_out) = without_secret_members(data).map_err(|error| {
+        CaptureError::new(format!(
+            "the exported document is not a readable zip archive: {error}"
+        ))
+    })?;
+    let label = if left_out.is_empty() {
+        "Election event export"
+    } else {
+        "Election event export without the protocol manager keys"
+    };
     capture.add_file(
         "election-event-export.zip",
         "event-export",
-        "Election event export",
+        label,
         "application/zip",
         &data,
     )
+}
+
+/// The first line of the task's last log entry after ": ", or an empty string.
+fn last_log_line(logs: Option<&Json>) -> String {
+    list(logs)
+        .iter()
+        .rev()
+        .find_map(|entry| text(entry.get("log_text")))
+        .and_then(|log| log.trim().lines().next().map(|line| format!(": {line}")))
+        .unwrap_or_default()
+}
+
+/// The file name and media type of a downloaded tally document.
+///
+/// Velvet stores the tally archive under the key "tar_gz" as a plain tar, so the
+/// name follows the bytes: gzip data keeps ".tar.gz", anything else becomes ".tar".
+pub fn archive_type<'a>(name: &'a str, media_type: &'a str, data: &[u8]) -> (&'a str, &'a str) {
+    match name.strip_suffix(".gz") {
+        Some(tar) if tar.ends_with(".tar") && !data.starts_with(GZIP) => (tar, "application/x-tar"),
+        _ => (name, media_type),
+    }
+}
+
+/// The export zip without the protocol manager signing keys, and the names left out.
+///
+/// Windmill adds export_protocol_manager_keys-<event>.csv, the boards' private
+/// signing keys, to every export that includes publications (services/export/
+/// export_election_event.rs, both products); evidence never carries them.
+pub fn without_secret_members(data: Vec<u8>) -> zip::result::ZipResult<(Vec<u8>, Vec<String>)> {
+    let mut source = zip::ZipArchive::new(std::io::Cursor::new(&data))?;
+    let left_out: Vec<String> = source
+        .file_names()
+        .filter(|name| SECRET_MEMBER.is_match(name))
+        .map(str::to_string)
+        .collect();
+    if left_out.is_empty() {
+        return Ok((data, left_out));
+    }
+    let mut target = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    for index in 0..source.len() {
+        let member = source.by_index_raw(index)?;
+        if !left_out.iter().any(|name| name == member.name()) {
+            target.raw_copy_file(member)?;
+        }
+    }
+    Ok((target.finish()?.into_inner(), left_out))
 }
 
 /// Every source in turn, cheapest first; each failure is a problem and the next one runs.

@@ -18,8 +18,10 @@ own schema, so a column one product lacks is simply absent.
 
 - election-event-export.zip: harvest's export_election_event, the mutation step-cli
   export-election-event sends (no voters, no encrypted parts), its task polled in
-  sequent_backend_tasks_execution, the document fetched with fetchDocument.
-- tally-results.tar.gz, .db, .xlsx and results-report.html, .pdf, .json: the newest tally's
+  sequent_backend_tasks_execution, the document fetched with fetchDocument, and the
+  protocol manager signing keys taken out of the zip.
+- tally-results.tar (velvet's plain tar; .tar.gz if it is gzip data), .db, .xlsx and
+  results-report.html, .pdf, .json: the newest tally's
   documents: the results event's archive (what step-cli download-tally-results fetches) and
   reports, and the execution's results database and spreadsheet, each fetched with
   fetchDocument and the event (release 10.1 keys event documents by their event).
@@ -36,10 +38,12 @@ Tokens, passwords, keys and Datafix annotations are removed from every JSON file
 """
 
 import hashlib
+import io
 import json
 import os
 import re
 import time
+import zipfile
 from pathlib import Path
 
 from scripts.e2e.journeys import diagnostics
@@ -59,6 +63,9 @@ LOG_PAGE = 500
 LOG_LIMIT = 20_000
 PROBLEM_LENGTH = 300
 NAME = re.compile(r"^[A-Za-z0-9._-]{1,120}$")
+GZIP = b"\x1f\x8b"
+# Export members that hold private keys: windmill's protocol manager signing keys.
+SECRET_MEMBER = re.compile(r"(^|/)export_protocol_manager_keys[^/]*$")
 
 # Roles of the administrator's token, accepted for these actions on both products
 # (hasura/metadata/actions.yaml).
@@ -124,7 +131,7 @@ EXPORT = """mutation ($event: String, $options: ExportOptions) {
   }
 }"""
 TASK_STATUS = """query ($id: uuid!) {
-  rows: sequent_backend_tasks_execution(where: {id: {_eq: $id}}) { execution_status }
+  rows: sequent_backend_tasks_execution(where: {id: {_eq: $id}}) { execution_status logs }
 }"""
 FETCH_DOCUMENT = """query ($event: String, $document: String!) {
   fetchDocument(election_event_id: $event, document_id: $document) { url }
@@ -254,11 +261,14 @@ class Capture:
             raise CaptureError(f"unusable file name {name!r}")
         size = len(data)
         if size > FILE_LIMIT:
-            self.problems.append(f"{label}: {name} has {size} bytes, over the {FILE_LIMIT} a file may have; left out")
+            self.problems.append(
+                f"{label}: {name} has {size} bytes, more than a file may have ({FILE_LIMIT}); left out"
+            )
             return False
         if self.total + size > self.test_limit:
             self.problems.append(
-                f"{label}: {name} has {size} bytes, over the {self.test_limit} a case's evidence may have; left out"
+                f"{label}: {name} has {size} bytes, more than the case's evidence may still hold "
+                f"({self.test_limit} in all); left out"
             )
             return False
         (self.directory / name).write_bytes(data)
@@ -569,13 +579,53 @@ def tally_documents(capture, services, event, tally):
     rows = services.admin(RESULTS_EVENT, {"id": latest["results_event_id"]})["rows"]
     if rows:
         documents["results"] = rows[0].get("documents") or {}
+    def download(name, kind, label, media_type, document):
+        data = fetch_document(services, event, document)
+        name, media_type = archive_type(name, media_type, data)
+        capture.add_file(name, kind, label, media_type, data)
+
     for owner, key, name, kind, label, media_type in TALLY_DOCUMENTS:
         document = documents[owner].get(key)
         if isinstance(document, str) and document:
-            capture.step(
-                label.lower(),
-                lambda: capture.add_file(name, kind, label, media_type, fetch_document(services, event, document)),
-            )
+            capture.step(label.lower(), lambda: download(name, kind, label, media_type, document))
+
+
+def last_log_line(logs):
+    """The first line of the task's last log entry after ": ", or an empty string."""
+    entries = [entry for entry in logs or [] if isinstance(entry, dict) and isinstance(entry.get("log_text"), str)
+               and entry["log_text"]]
+    lines = entries[-1]["log_text"].strip().splitlines() if entries else []
+    return f": {lines[0]}" if lines else ""
+
+
+def archive_type(name, media_type, data):
+    """The file name and media type of a downloaded tally document.
+
+    Velvet stores the tally archive under the key "tar_gz" as a plain tar, so the name
+    follows the bytes: gzip data keeps ".tar.gz", anything else becomes ".tar".
+    """
+    if name.endswith(".tar.gz") and not data.startswith(GZIP):
+        return name[: -len(".gz")], "application/x-tar"
+    return name, media_type
+
+
+def without_secret_members(data):
+    """The export zip without the protocol manager signing keys, and the names left out.
+
+    Windmill adds export_protocol_manager_keys-<event>.csv, the boards' private signing
+    keys, to every export that includes publications (services/export/
+    export_election_event.rs, both products); evidence never carries them.
+    """
+    source = zipfile.ZipFile(io.BytesIO(data))
+    left_out = [info.filename for info in source.infolist() if SECRET_MEMBER.search(info.filename)]
+    if not left_out:
+        return data, []
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as target:
+        for info in source.infolist():
+            if info.filename not in left_out:
+                target.writestr(info, source.read(info))
+    return output.getvalue(), left_out
 
 
 def event_export(capture, services, event):
@@ -590,14 +640,21 @@ def event_export(capture, services, event):
         if status == "SUCCESS":
             break
         if status in ("FAILED", "CANCELLED"):
-            raise CaptureError(f"the export task ended {status}")
+            raise CaptureError(f"the export task ended {status}{last_log_line(rows[0].get('logs'))}")
         if capture.remaining() < EXPORT_POLL_SECONDS + 1:
             raise CaptureError(f"the export task was still {status} when the capture's time ran out")
         services.sleep(EXPORT_POLL_SECONDS)
     data = fetch_document(services, event, document)
     if not data.startswith(b"PK"):
         raise CaptureError("the exported document is not a zip archive")
-    capture.add_file("election-event-export.zip", "event-export", "Election event export", "application/zip", data)
+    try:
+        data, left_out = without_secret_members(data)
+    except zipfile.BadZipFile as error:
+        raise CaptureError(f"the exported document is not a readable zip archive: {error}") from None
+    label = "Election event export"
+    if left_out:
+        label += " without the protocol manager keys"
+    capture.add_file("election-event-export.zip", "event-export", label, "application/zip", data)
 
 
 def collect(capture, services, event):

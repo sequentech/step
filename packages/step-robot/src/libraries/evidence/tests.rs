@@ -55,11 +55,40 @@ fn columns(name: &str) -> Vec<&'static str> {
     }
 }
 
-fn zipped() -> Vec<u8> {
-    // A stored (uncompressed) zip archive with one empty entry: enough for the magic bytes.
-    let mut bytes = b"PK\x03\x04".to_vec();
-    bytes.extend_from_slice(&[0; 26]);
-    bytes
+const SIGNING_KEY: &str = "signing_key = \"c3ludGhldGljIHNpZ25pbmcga2V5\"";
+
+/// An export zip like windmill's: the event, a deflated publication file and the
+/// protocol manager keys, stored so their text is visible in the bytes; with
+/// `padding` zero bytes in one more member.
+fn zipped(padding: usize) -> Vec<u8> {
+    use zip::write::SimpleFileOptions;
+    let stored = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let deflated =
+        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    if padding > 0 {
+        archive.start_file("padding.bin", stored).expect("member");
+        archive.write_all(&vec![0; padding]).expect("write");
+    }
+    archive.start_file("export.json", stored).expect("member");
+    archive
+        .write_all(
+            json!({"election_event": {"id": EVENT}})
+                .to_string()
+                .as_bytes(),
+        )
+        .expect("write");
+    archive
+        .start_file(format!("export_protocol_manager_keys-{EVENT}.csv"), stored)
+        .expect("member");
+    archive
+        .write_all(format!("election_id,key\n,\"{SIGNING_KEY}\"\n").as_bytes())
+        .expect("write");
+    archive
+        .start_file("publication_files/p/event.json", deflated)
+        .expect("member");
+    archive.write_all(b"{}").expect("write");
+    archive.finish().expect("zip").into_inner()
 }
 
 struct FakeStack {
@@ -82,7 +111,7 @@ impl Default for FakeStack {
             ("html", b"<html>results</html>".to_vec()),
             ("pdf", b"%PDF-1.7".to_vec()),
             ("json", b"{}".to_vec()),
-            ("export", zipped()),
+            ("export", zipped(0)),
         ]);
         Self {
             time: 0.0,
@@ -157,13 +186,17 @@ impl FakeStack {
             "sequent_backend_results_event" => vec![
                 json!({"documents": {"tar_gz": "tar", "html": "html", "pdf": "pdf", "json": "json"}}),
             ],
-            "sequent_backend_tasks_execution" if query.contains("execution_status }") => {
+            "sequent_backend_tasks_execution" if query == TASK_STATUS => {
                 let status = if self.export_status.is_empty() {
                     "SUCCESS"
                 } else {
                     self.export_status.remove(0)
                 };
-                vec![json!({"execution_status": status})]
+                let mut logs = vec![json!({"log_text": "Task started"})];
+                if status == "FAILED" {
+                    logs.push(json!({"log_text": "Error: Failed to export election event data: no UUID\n\nStack backtrace:"}));
+                }
+                vec![json!({"execution_status": status, "logs": logs})]
             }
             "sequent_backend_tasks_execution" => vec![json!({
                 "id": "task", "election_event_id": EVENT, "name": "IMPORT",
@@ -486,7 +519,7 @@ fn a_failed_export_task_and_a_document_that_is_no_zip_are_problems() {
         .expect("captured");
     assert_eq!(
         problems(&manifest),
-        ["event export: the export task ended FAILED"]
+        ["event export: the export task ended FAILED: Error: Failed to export election event data: no UUID"]
     );
     let mut stack = FakeStack::default();
     stack.documents.insert("export", b"not a zip".to_vec());
@@ -545,9 +578,7 @@ fn files_over_the_size_limits_are_left_out() {
         .documents
         .insert("pdf", vec![b'x'; FILE_LIMIT.saturating_add(1)]);
     stack.documents.insert("db", vec![b'y'; 10_000]);
-    let mut export = zipped();
-    export.extend(vec![0; 45_000]);
-    stack.documents.insert("export", export);
+    stack.documents.insert("export", zipped(45_000));
     let directory = root.path().join("s1-t1");
     std::fs::create_dir_all(&directory).expect("directory");
     let mut capture = Capture::new(directory.clone(), &mut stack, CAPTURE_SECONDS);
@@ -563,10 +594,10 @@ fn files_over_the_size_limits_are_left_out() {
     let problems = problems(&manifest);
     assert!(problems
         .iter()
-        .any(|p| p.contains("results-report.pdf has") && p.contains("a file may have")));
+        .any(|p| p.contains("results-report.pdf has") && p.contains("more than a file may have")));
     assert!(problems
         .iter()
-        .any(|p| p.contains("a case's evidence may have")));
+        .any(|p| p.contains("more than the case's evidence may still hold")));
     assert!(!directory.join("results-report.pdf").exists());
 }
 
@@ -778,7 +809,7 @@ fn no_evidence_file_carries_a_credential() {
     for entry in std::fs::read_dir(root.path().join("s1-t1")).expect("directory") {
         let path = entry.expect("entry").path();
         let text = String::from_utf8_lossy(&std::fs::read(&path).expect("file")).into_owned();
-        for secret in ["hunter2", "datafix:", JWT, "X-Amz-Signature"] {
+        for secret in ["hunter2", "datafix:", JWT, "X-Amz-Signature", "signing_key"] {
             assert!(!text.contains(secret), "{} holds {secret}", path.display());
         }
     }
@@ -834,4 +865,81 @@ fn the_electoral_log_and_documents_use_the_administrators_roles() {
         );
     }
     assert_eq!(LOG_ROLE, "admin-user");
+}
+
+#[test]
+fn the_export_zip_leaves_out_the_protocol_manager_keys() {
+    let root = Root::new();
+    let (manifest, _) = root.failed();
+    let export = manifest["files"]
+        .as_array()
+        .expect("files")
+        .iter()
+        .find(|entry| entry["kind"] == "event-export")
+        .expect("export")
+        .clone();
+    assert_eq!(
+        export["label"],
+        "Election event export without the protocol manager keys"
+    );
+    let bytes = std::fs::read(root.path().join("s1-s1-t1/election-event-export.zip")).expect("zip");
+    assert!(!bytes.windows(11).any(|window| window == b"signing_key"));
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).expect("zip");
+    let mut members: Vec<&str> = archive.file_names().collect();
+    members.sort_unstable();
+    assert_eq!(members, ["export.json", "publication_files/p/event.json"]);
+    let mut event = String::new();
+    std::io::Read::read_to_string(
+        &mut archive
+            .by_name("publication_files/p/event.json")
+            .expect("member"),
+        &mut event,
+    )
+    .expect("read");
+    assert_eq!(event, "{}");
+    let plain = {
+        let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        archive
+            .start_file("export.json", zip::write::SimpleFileOptions::default())
+            .expect("member");
+        archive.finish().expect("zip").into_inner()
+    };
+    assert_eq!(
+        without_secret_members(plain.clone()).expect("zip"),
+        (plain, Vec::new())
+    );
+    assert!(without_secret_members(b"PK not a zip".to_vec()).is_err());
+}
+
+#[test]
+fn the_tally_archive_is_named_by_its_bytes() {
+    assert_eq!(
+        archive_type("tally-results.tar.gz", "application/gzip", b"\x1f\x8b..."),
+        ("tally-results.tar.gz", "application/gzip")
+    );
+    assert_eq!(
+        archive_type("tally-results.tar.gz", "application/gzip", b"output/"),
+        ("tally-results.tar", "application/x-tar")
+    );
+    assert_eq!(
+        archive_type("results-report.pdf", "application/pdf", b"%PDF"),
+        ("results-report.pdf", "application/pdf")
+    );
+    let root = Root::new();
+    let mut stack = FakeStack::default();
+    let mut tar = b"output/".to_vec();
+    tar.extend(vec![0; 600]);
+    stack.documents.insert("tar", tar);
+    let manifest = root
+        .capture("s1-t1", "FAIL", "a.robot", &mut stack)
+        .expect("captured");
+    let archive = manifest["files"]
+        .as_array()
+        .expect("files")
+        .iter()
+        .find(|entry| entry["label"] == "Tally results archive")
+        .expect("archive")
+        .clone();
+    assert_eq!(archive["file"], "tally-results.tar");
+    assert_eq!(archive["mediaType"], "application/x-tar");
 }
