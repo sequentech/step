@@ -300,6 +300,14 @@ impl Ctx<'_> {
         self.runner.log("INFO", text.into());
     }
 
+    /// Logs HTML at `INFO`, as Robot's `logger.info(html, html=True)`.
+    pub fn info_html(&mut self, html: impl Into<String>) {
+        self.runner.log(
+            "INFO",
+            format!("{}{}", crate::output::HTML_PREFIX, html.into()),
+        );
+    }
+
     /// Logs a message at `WARN`; it also goes to the run's errors.
     pub fn warn(&mut self, text: impl Into<String>) {
         let text = text.into();

@@ -363,6 +363,9 @@ impl SuiteResult {
     }
 }
 
+/// The prefix of a message whose text is HTML, as Robot's logger writes it.
+pub const HTML_PREFIX: &str = "*HTML*";
+
 /// Escapes text for XML content and attributes.
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -440,11 +443,17 @@ impl Xml {
     }
 
     fn message(&mut self, message: &Message) {
+        // Robot's `*HTML*` prefix (`logger.info(..., html=True)`): the text is
+        // HTML, flagged so log viewers render it.
+        let (html, text) = match message.text.strip_prefix(HTML_PREFIX) {
+            Some(text) => (" html=\"true\"", text),
+            None => ("", message.text.as_str()),
+        };
         self.line(&format!(
-            "<msg time=\"{}\" level=\"{}\">{}</msg>",
+            "<msg time=\"{}\" level=\"{}\"{html}>{}</msg>",
             time(&message.time),
             message.level,
-            escape(&message.text)
+            escape(text)
         ));
     }
 
