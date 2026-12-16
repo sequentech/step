@@ -29,6 +29,7 @@ Library-generated internals still use the library's public classes, such as
 | Review               | `.review-screen` (unavailable-ballot fallback: `.review-error-screen`) |
 | Confirmation         | `.confirmation-screen`                                                 |
 | Ballot Locator       | `.ballot-locator-screen`                                               |
+| Public ballot lookup | `.public-ballot-locator-screen`                                        |
 | Audit                | `.audit-screen`                                                        |
 | Support materials    | `.support-materials-screen`                                            |
 | Error                | `.error-screen`                                                        |
@@ -61,6 +62,32 @@ Page-help dialogs have
 `.decline-to-vote-dialog`, `.ballot-validation-dialog`, `.audit-ballot-dialog`,
 `.confirm-cast-ballot-dialog`, `.review-ballot-id-help-dialog`, `.logout-dialog`
 and `.session-expiry-dialog`.
+
+## Branding from the first page
+
+The Voting Portal shows nothing of its default look before it knows the Election
+Event's own. This matters most when voters arrive from an external identity
+provider and should not notice a change of application.
+
+- Until the voter is logged in and the event's presentation has been read, the
+  page is white with one neutral progress indicator: no header, logo, footer or
+  theme colour. The Custom CSS applies to it as soon as the event's public
+  configuration has loaded. Its hooks are `.app-awaiting-login`,
+  `.neutral-loader` and `.neutral-loader-progress`.
+- The event's Custom CSS and logo stay in place through the login, and reach the
+  Error screen too.
+- The page that the login service shows for an instant while it posts a SAML
+  message on carries no header, logo, version or footer. Style it from the event
+  realm's login CSS with `body.saml-post-form-page`, `#kc-saml-post-progress`,
+  `#kc-page-title` and `#kc-saml-post-message`; its two texts are the realm
+  localization keys `saml.post-form.title` and `saml.post-form.message`, hidden
+  from view unless that CSS shows them.
+- The browser tab has no icon until the event is known. It then shows the
+  event's **Browser tab icon URL**, or the platform's icon unless **Platform
+  branding** is set to **Hide**. The tab's title is the event's **Browser tab
+  title**.
+- With **Platform branding** set to **Hide**, the page wrapper also carries
+  `.platform-branding-hidden`.
 
 ## Individual contests
 
@@ -109,6 +136,16 @@ configuration field is required.
 | Review tracker               | `.hash-container`, `.hash-text`, `.hash-actions`, `.hash-copy-button`, `.hash-help-button`, `.hash-copy-status`                                                                                                                                                                                                                                                                                                                                                                              |
 | Locator search/result        | `.ballot-locator-content`, `.ballot-locator-search`, `.ballot-locator-result`, `.ballot-id-field` (whole field), `.ballot-id-input`, `.ballot-id-error`, `.ballot-lookup-status`, `.ballot-content-description`, `.ballot-content`, `.locate-ballot-button`, `.locate-again-button`, `.back-button`                                                                                                                                                                                          |
 | Locator tabs/logs            | `.ballot-locator-tabs`, `.ballot-lookup-tab`, `.ballot-lookup-panel`, `.cast-vote-logs-tab`, `.cast-vote-logs-panel`, `.cast-vote-logs-title`, `.cast-vote-logs-table`, `.cast-vote-logs-pagination`, `.cast-vote-log-copy-button`                                                                                                                                                                                                                                                           |
+
+The public ballot lookup page uses `.public-ballot-locator-content`,
+`.public-ballot-locator-note`, `.public-ballot-locator-status`,
+`.public-ballot-locator-checking`, `.public-ballot-locator-success`,
+`.public-ballot-locator-failure` (with `.public-ballot-locator-failure-text` and
+`.public-ballot-locator-failure-reasons`), `.public-ballot-locator-error`,
+`.public-ballot-locator-unavailable`, `.public-ballot-locator-form`,
+`.public-ballot-locator-input`, `.public-ballot-locator-input-error` and
+`.public-ballot-locator-button`. Its field also has `.ballot-id-field` and
+`.ballot-id-input`, and its button `.locate-ballot-button`.
 
 Validation messages also retain their [message-specific CSS hooks](./08-ballot-errors-custom-css.md).
 

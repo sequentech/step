@@ -40,72 +40,131 @@ impl TryFrom<Row> for BallotStyleWrapper {
     }
 }
 
-#[instrument(err, skip(hasura_transaction, ballot_eml))]
-pub async fn insert_ballot_style(
+/// A generated ballot style, before it is stored.
+#[derive(Debug, Clone)]
+pub struct NewBallotStyle {
+    pub id: Uuid,
+    pub election_id: String,
+    pub area_id: String,
+    pub ballot_eml: String,
+}
+
+/// Inserts the ballot styles of one publication with a single statement.
+#[instrument(err, skip(hasura_transaction, styles), fields(styles = styles.len()))]
+pub async fn insert_ballot_styles(
     hasura_transaction: &Transaction<'_>,
-    ballot_style_id: &str,
-    tenant_id: &str,
-    election_event_id: &str,
-    election_id: &str,
-    area_id: &str,
-    ballot_eml: Option<String>,
-    status: Option<String>,
-    ballot_publication_id: &str,
-) -> Result<BallotStyle> {
-    let statement = hasura_transaction
-        .prepare(
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    ballot_publication_id: Uuid,
+    styles: &[NewBallotStyle],
+) -> Result<()> {
+    let ids: Vec<Uuid> = styles.iter().map(|style| style.id).collect();
+    let election_ids: Vec<&str> = styles
+        .iter()
+        .map(|style| style.election_id.as_str())
+        .collect();
+    let area_ids: Vec<&str> = styles.iter().map(|style| style.area_id.as_str()).collect();
+    let emls: Vec<&str> = styles
+        .iter()
+        .map(|style| style.ballot_eml.as_str())
+        .collect();
+    let inserted = hasura_transaction
+        .execute(
             r#"
                 INSERT INTO
                     sequent_backend.ballot_style
-                (id, tenant_id, election_event_id, election_id, area_id, ballot_eml, status, ballot_publication_id, created_at, last_updated_at)
-                VALUES(
-                    $1,
-                    $2,
-                    $3,
-                    $4,
-                    $5,
-                    $6,
-                    $7,
-                    $8,
-                    NOW(),
-                    NOW()
-                )
-                RETURNING
-                    *;
+                (id, tenant_id, election_event_id, election_id, area_id, ballot_eml, ballot_publication_id, created_at, last_updated_at)
+                SELECT
+                    style.id, $1, $2, style.election_id::uuid, style.area_id::uuid, style.ballot_eml, $3, NOW(), NOW()
+                FROM
+                    UNNEST($4::uuid[], $5::text[], $6::text[], $7::text[])
+                    AS style(id, election_id, area_id, ballot_eml);
             "#,
-        )
-        .await
-        .map_err(|err| anyhow!("Error preparing insert statement: {}", err))?;
-    let rows: Vec<Row> = hasura_transaction
-        .query(
-            &statement,
             &[
-                &parse_uuid_v4(ballot_style_id)?,
-                &parse_uuid_v4(tenant_id)?,
-                &parse_uuid_v4(election_event_id)?,
-                &parse_uuid_v4(election_id)?,
-                &parse_uuid_v4(area_id)?,
-                &ballot_eml,
-                &status,
-                &parse_uuid_v4(ballot_publication_id)?,
+                &tenant_id,
+                &election_event_id,
+                &ballot_publication_id,
+                &ids,
+                &election_ids,
+                &area_ids,
+                &emls,
             ],
         )
         .await
-        .map_err(|err| anyhow!("Error inserting row: {}", err))?;
+        .context("Error inserting ballot styles")?;
+    if inserted != styles.len() as u64 {
+        return Err(anyhow!(
+            "Inserted {inserted} of {} ballot styles",
+            styles.len()
+        ));
+    }
+    Ok(())
+}
 
-    let elements: Vec<BallotStyle> = rows
-        .into_iter()
-        .map(|row| -> Result<BallotStyle> {
-            row.try_into()
-                .map(|res: BallotStyleWrapper| -> BallotStyle { res.0 })
-        })
-        .collect::<Result<Vec<BallotStyle>>>()
-        .with_context(|| "Error converting rows into documents")?;
+/// Collects the ballot styles of one publication and inserts them
+/// `batch_size` at a time.
+pub struct BallotStyleWriter {
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    ballot_publication_id: Uuid,
+    batch_size: usize,
+    pending: Vec<NewBallotStyle>,
+}
 
-    elements
-        .get(0)
-        .map(|val| val.clone())
-        .ok_or(anyhow!("Row not inserted"))
+impl BallotStyleWriter {
+    pub fn new(
+        tenant_id: Uuid,
+        election_event_id: Uuid,
+        ballot_publication_id: Uuid,
+        batch_size: usize,
+    ) -> Self {
+        let batch_size = batch_size.max(1);
+        BallotStyleWriter {
+            tenant_id,
+            election_event_id,
+            ballot_publication_id,
+            batch_size,
+            pending: Vec::with_capacity(batch_size),
+        }
+    }
+
+    /// Queues `styles` and inserts every full batch.
+    pub async fn write(
+        &mut self,
+        hasura_transaction: &Transaction<'_>,
+        styles: Vec<NewBallotStyle>,
+    ) -> Result<()> {
+        self.pending.extend(styles);
+        while self.pending.len() >= self.batch_size {
+            let rest = self.pending.split_off(self.batch_size);
+            let batch = std::mem::replace(&mut self.pending, rest);
+            self.insert(hasura_transaction, &batch).await?;
+        }
+        Ok(())
+    }
+
+    /// Inserts the styles left over from the last full batch.
+    pub async fn finish(self, hasura_transaction: &Transaction<'_>) -> Result<()> {
+        if !self.pending.is_empty() {
+            self.insert(hasura_transaction, &self.pending).await?;
+        }
+        Ok(())
+    }
+
+    async fn insert(
+        &self,
+        hasura_transaction: &Transaction<'_>,
+        styles: &[NewBallotStyle],
+    ) -> Result<()> {
+        insert_ballot_styles(
+            hasura_transaction,
+            self.tenant_id,
+            self.election_event_id,
+            self.ballot_publication_id,
+            styles,
+        )
+        .await
+    }
 }
 
 #[instrument(skip(hasura_transaction), err)]
@@ -219,12 +278,80 @@ pub async fn get_ballot_styles_by_elections(
     Ok(results)
 }
 
+/// One page of the published ballot styles of the elections in id order,
+/// starting after `after_id`: each style's id and stored `ballot_eml`. The
+/// styles are the ones `get_ballot_styles_by_elections` returns, read a page at
+/// a time so that a caller never holds every `ballot_eml` of a large event.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_published_ballot_eml_page(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    election_ids: &[String],
+    after_id: Option<Uuid>,
+    page_size: i64,
+) -> Result<Vec<(Uuid, Option<String>)>> {
+    let election_uuids: Vec<Uuid> = election_ids
+        .iter()
+        .map(|id| parse_uuid_v4(id))
+        .collect::<Result<_, _>>()?;
+    let rows = hasura_transaction
+        .query(
+            include_str!("sql/published_ballot_eml_page.sql"),
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &election_uuids,
+                &after_id,
+                &page_size,
+            ],
+        )
+        .await?;
+
+    rows.into_iter()
+        .map(|row| Ok((row.try_get("id")?, row.try_get("ballot_eml")?)))
+        .collect()
+}
+
+/// One page of a publication's ballot styles in id order, starting after
+/// `after_id`: each style's id and stored `ballot_eml`.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_publication_ballot_eml_page(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    ballot_publication_id: &str,
+    election_id: Option<&str>,
+    after_id: Option<Uuid>,
+    page_size: i64,
+) -> Result<Vec<(Uuid, Option<String>)>> {
+    let election_uuid = election_id.map(parse_uuid_v4).transpose()?;
+    let rows = hasura_transaction
+        .query(
+            include_str!("sql/publication_ballot_eml_page.sql"),
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &parse_uuid_v4(ballot_publication_id)?,
+                &election_uuid,
+                &after_id,
+                &page_size,
+            ],
+        )
+        .await?;
+
+    rows.into_iter()
+        .map(|row| Ok((row.try_get("id")?, row.try_get("ballot_eml")?)))
+        .collect()
+}
+
 #[instrument(skip(hasura_transaction), err)]
 pub async fn get_publication_ballot_styles(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
     ballot_publication_id: &str,
+    area_id: Option<&str>,
     limit: Option<usize>,
 ) -> Result<Vec<BallotStyle>> {
     let limit_clause = if let Some(limit) = limit {
@@ -243,11 +370,13 @@ pub async fn get_publication_ballot_styles(
             election_event_id = $1
             AND tenant_id = $2
             AND ballot_publication_id = $3
+            AND ($4::uuid IS NULL OR area_id = $4)
         ORDER BY election_id ASC, area_id ASC
         {limit_clause}"
     );
 
     let query = hasura_transaction.prepare(query_str.as_str()).await?;
+    let area_uuid = area_id.map(parse_uuid_v4).transpose()?;
 
     let rows: Vec<Row> = hasura_transaction
         .query(
@@ -256,6 +385,7 @@ pub async fn get_publication_ballot_styles(
                 &parse_uuid_v4(election_event_id)?,
                 &parse_uuid_v4(tenant_id)?,
                 &parse_uuid_v4(ballot_publication_id)?,
+                &area_uuid,
             ],
         )
         .await?;
@@ -266,4 +396,128 @@ pub async fn get_publication_ballot_styles(
         .collect::<anyhow::Result<Vec<BallotStyle>>>()?;
 
     Ok(styles)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::database::generate_hasura_pool;
+
+    const BALLOT_STYLE_TABLE: &str = r#"
+        CREATE SCHEMA IF NOT EXISTS sequent_backend;
+        CREATE TABLE IF NOT EXISTS sequent_backend.ballot_style (
+            id UUID PRIMARY KEY,
+            tenant_id UUID NOT NULL,
+            election_event_id UUID NOT NULL,
+            election_id UUID NOT NULL,
+            area_id UUID,
+            ballot_eml TEXT,
+            ballot_publication_id UUID NOT NULL,
+            status TEXT,
+            created_at TIMESTAMPTZ,
+            last_updated_at TIMESTAMPTZ
+        );
+    "#;
+
+    fn style(election_id: Uuid) -> NewBallotStyle {
+        let id = Uuid::new_v4();
+        NewBallotStyle {
+            id,
+            election_id: election_id.to_string(),
+            area_id: Uuid::new_v4().to_string(),
+            ballot_eml: format!(r#"{{"id":"{id}"}}"#),
+        }
+    }
+
+    async fn stored(
+        transaction: &Transaction<'_>,
+    ) -> Result<Vec<(Uuid, Uuid, Uuid, Uuid, String, Option<String>)>> {
+        Ok(transaction
+            .query(
+                "SELECT id, ballot_publication_id, election_id, area_id, ballot_eml, status
+                 FROM sequent_backend.ballot_style ORDER BY id",
+                &[],
+            )
+            .await?
+            .iter()
+            .map(|row| {
+                (
+                    row.get(0),
+                    row.get(1),
+                    row.get(2),
+                    row.get(3),
+                    row.get(4),
+                    row.get(5),
+                )
+            })
+            .collect())
+    }
+
+    /// Styles are written in full batches as they come and the rest when the
+    /// writer finishes, each row with its publication and no status.
+    #[tokio::test]
+    #[ignore = "requires an empty PostgreSQL configured through HASURA_DB__*; exercised by the dedicated CI job"]
+    async fn styles_are_written_in_batches_and_the_rest_on_finish() -> Result<()> {
+        let pool = generate_hasura_pool().await?;
+        let mut client = pool.get().await?;
+        let transaction = client.transaction().await?;
+        transaction.batch_execute(BALLOT_STYLE_TABLE).await?;
+        let (tenant, event, publication) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let election = Uuid::new_v4();
+        let styles: Vec<NewBallotStyle> = (0..5).map(|_| style(election)).collect();
+        let mut writer = BallotStyleWriter::new(tenant, event, publication, 2);
+
+        writer.write(&transaction, styles[..3].to_vec()).await?;
+        assert_eq!(stored(&transaction).await?.len(), 2);
+        writer.write(&transaction, styles[3..].to_vec()).await?;
+        assert_eq!(stored(&transaction).await?.len(), 4);
+        writer.finish(&transaction).await?;
+
+        let mut expected: Vec<_> = styles
+            .iter()
+            .map(|style| {
+                (
+                    style.id,
+                    publication,
+                    election,
+                    Uuid::parse_str(&style.area_id).unwrap(),
+                    style.ballot_eml.clone(),
+                    None,
+                )
+            })
+            .collect();
+        expected.sort();
+        assert_eq!(stored(&transaction).await?, expected);
+        let other_scope: i64 = transaction
+            .query_one(
+                "SELECT count(*) FROM sequent_backend.ballot_style
+                 WHERE tenant_id <> $1 OR election_event_id <> $2",
+                &[&tenant, &event],
+            )
+            .await?
+            .get(0);
+        assert_eq!(other_scope, 0);
+
+        transaction.rollback().await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an empty PostgreSQL configured through HASURA_DB__*; exercised by the dedicated CI job"]
+    async fn a_style_with_an_invalid_id_fails_the_insert() -> Result<()> {
+        let pool = generate_hasura_pool().await?;
+        let mut client = pool.get().await?;
+        let transaction = client.transaction().await?;
+        transaction.batch_execute(BALLOT_STYLE_TABLE).await?;
+        let mut invalid = style(Uuid::new_v4());
+        invalid.area_id = "not-a-uuid".to_string();
+        let mut writer = BallotStyleWriter::new(Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), 2);
+
+        writer.write(&transaction, vec![invalid]).await?;
+        let error = writer.finish(&transaction).await.unwrap_err();
+        assert_eq!(error.to_string(), "Error inserting ballot styles");
+
+        transaction.rollback().await?;
+        Ok(())
+    }
 }
