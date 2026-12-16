@@ -738,6 +738,18 @@
   },
   {
     "scope": "tally.configuration",
+    "field": "vote_weight_batches",
+    "value": "32",
+    "layer": "tally-behaviour",
+    "state": "observed",
+    "kind": "output",
+    "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
+    "case": "A vote weight of 3 under voter-weighted voting counts each North ballot three times",
+    "rationale": "The tally reads the session's recorded batch count to decide which weight batches of each contest area to decrypt and count (packages/windmill/src/services/weight_batches.rs:44-55, called from packages/windmill/src/tasks/execute_tally_session.rs:575). A weight of 3 sets bits 0 and 1, so the North ballots are only counted three times when the tally reads both batches of the 32 recorded.",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "tally.configuration",
     "field": "delegated_voting_policy",
     "value": "enabled",
     "layer": "expected-refusal",
@@ -1028,6 +1040,7 @@
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "A vote weight of 3 under voter-weighted voting counts each North ballot three times",
     "rationale": "Each North ballot of a voter with census vote-weight 3 counts three times: contest Alice 10, Bob 5, Carol 2 by hand count.",
+    "binding": "packages/windmill/src/services/ceremonies/insert_ballots.rs",
     "product": "release-10.1"
   },
   {
@@ -1053,6 +1066,7 @@
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "Without voter-weighted voting each North ballot counts once whatever its voter's vote weight",
     "rationale": "The same census vote-weight 3 is ignored under the event's disabled-weighted-voting: contest Alice 4, Bob 3, Carol 2.",
+    "binding": "packages/windmill/src/services/ceremonies/insert_ballots.rs",
     "product": "release-10.1"
   },
   {
@@ -1517,6 +1531,7 @@
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "Delegating a vote to Alice’s first supporter adds one vote for Alice",
     "rationale": "The absent North voter delegates to voter one and raises Alice from four to five votes without adding a cast.",
+    "binding": "packages/windmill/src/services/ceremonies/insert_ballots.rs",
     "product": "release-10.1"
   },
   {
@@ -1542,6 +1557,7 @@
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "With delegation disabled the absent voter adds no vote for Alice",
     "rationale": "The identical census yields the nine original votes with no extra vote for Alice.",
+    "binding": "packages/windmill/src/services/ceremonies/insert_ballots.rs",
     "product": "release-10.1"
   },
   {
@@ -1567,6 +1583,7 @@
     "suite": "scripts/e2e/robot/battery/tally/tally_configuration_stack.robot",
     "case": "With decoded ballots included an area weight still triples North’s votes",
     "rationale": "North votes count three times, even with decoded ballots included. The tally refuses that combination with voter weights.",
+    "binding": "packages/windmill/src/services/ceremonies/insert_ballots.rs",
     "product": "release-10.1"
   },
   {

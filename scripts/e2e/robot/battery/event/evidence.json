@@ -1189,6 +1189,18 @@
   },
   {
     "scope": "event",
+    "field": "external_id",
+    "value": "*",
+    "layer": "service-behaviour",
+    "state": "unreachable",
+    "kind": "configurable",
+    "reason": "no-behaviour-reader",
+    "rationale": "Declared at packages/sequent-core/src/types/hasura/core.rs:110 and stored by packages/windmill/src/postgres/election_event.rs:89 (read with the record at :42). Release 10.1's event data form has no control for it: packages/admin-portal/src/resources/ElectionEvent/EditElectionEventDataForm.tsx names no external_id, unlike the OVCS form's General section. No service, portal or Keycloak extension reads the event's external id; the Keycloak mapper that reads an external_id reads the election's (packages/keycloak-extensions/conditional-authenticators/src/main/java/sequent/keycloak/protocol/oidc/mappers/AuthorizedElectionsUserAttributeMapper.java:411-414). The tally results database copies the column verbatim (packages/sequent-core/src/sqlite/election_event.rs:37, :93) and nothing decides on the copy.",
+    "reader_search": "packages/windmill/src (including templates and external-bin), packages/harvest/src, packages/velvet/src, packages/sequent-core/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/admin-portal/src, packages/results-portal/src, packages/ballot-verifier/src, packages/keycloak-extensions, packages/step-cli/src; node_modules, generated GraphQL (gql/) and build output excluded; identifiers: external_id, externalId, event.external_id and election_event.external_id",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "event",
     "field": "labels",
     "value": "object",
     "layer": "import-persistence-publication-contract",
@@ -4230,6 +4242,18 @@
   {
     "scope": "event.presentation",
     "field": "publish_policy",
+    "value": "always",
+    "layer": "import-persistence-publication-contract",
+    "state": "unreachable",
+    "kind": "configurable",
+    "reason": "no-behaviour-reader",
+    "rationale": "Behaviour unsupported. Declared only at packages/sequent-core/src/ballot.rs:1195 (field) and packages/sequent-core/src/ballot.rs:2113-2121 (enum Publish), and at packages/ui-core/src/types/ElectionEventPresentation.ts:71-74 and :245 (type only). No release 10.1 code decides on the value. Ballot publication is gated by locked_down instead (packages/harvest/src/routes/ballot_publication.rs:123-144). The presentation is copied whole into the tally results database (packages/sequent-core/src/sqlite/election_event.rs:43-47, :66-70), a storage carry-through, not a decision.",
+    "reader_search": "packages/windmill/src (including external-bin/janitor templates), packages/harvest/src, packages/sequent-core/src, packages/velvet/src, packages/step-cli/src, packages/admin-portal/src, packages/voting-portal/src, packages/results-portal/src, packages/ballot-verifier/src, packages/ui-core/src, packages/ui-essentials/src, packages/keycloak-extensions and hasura/metadata (release 10.1 has no sequent-core election_config and no template-renderer); node_modules, generated GraphQL (gql/) and build output excluded; identifiers: \"publish_policy\", \"EElectionEventPublishPolicy\", \"Publish::\", \"AFTER_LOCKDOWN\", \"after-lockdown\"",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "event.presentation",
+    "field": "publish_policy",
     "value": "after-lockdown",
     "layer": "import-persistence-publication-contract",
     "state": "unreachable",
@@ -4238,6 +4262,18 @@
     "rationale": "Behaviour unsupported. Declared only: packages/sequent-core/src/ballot.rs:1366 (field) and packages/sequent-core/src/ballot.rs:2780-2790 (enum Publish), packages/ui-core/src/types/ElectionEventPresentation.ts:111-114 and packages/ui-core/src/types/ElectionEventPresentation.ts:305 (type only). Searched windmill, harvest, velvet, sequent-core, step-cli, admin-portal, voting-portal, results-portal, ballot-verifier, ui-core, ui-essentials, template-renderer, keycloak-extensions and hasura metadata for the key: no code decides on the value. Publication is gated by locked_down (packages/harvest/src/routes/ballot_publication.rs:169-180). The presentation is copied whole into the tally results database (packages/sequent-core/src/sqlite/election_event.rs:43-47), a storage carry-through, not a decision.",
     "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"publish_policy\", \"EElectionEventPublishPolicy\", \"Publish::\", \"AFTER_LOCKDOWN\", \"after-lockdown\"",
     "product": "ovcs"
+  },
+  {
+    "scope": "event.presentation",
+    "field": "publish_policy",
+    "value": "after-lockdown",
+    "layer": "import-persistence-publication-contract",
+    "state": "unreachable",
+    "kind": "configurable",
+    "reason": "no-behaviour-reader",
+    "rationale": "Behaviour unsupported. Declared only at packages/sequent-core/src/ballot.rs:1195 (field) and packages/sequent-core/src/ballot.rs:2113-2121 (enum Publish), and at packages/ui-core/src/types/ElectionEventPresentation.ts:71-74 and :245 (type only). No release 10.1 code decides on the value. Ballot publication is gated by locked_down instead (packages/harvest/src/routes/ballot_publication.rs:123-144). The presentation is copied whole into the tally results database (packages/sequent-core/src/sqlite/election_event.rs:43-47, :66-70), a storage carry-through, not a decision.",
+    "reader_search": "packages/windmill/src (including external-bin/janitor templates), packages/harvest/src, packages/sequent-core/src, packages/velvet/src, packages/step-cli/src, packages/admin-portal/src, packages/voting-portal/src, packages/results-portal/src, packages/ballot-verifier/src, packages/ui-core/src, packages/ui-essentials/src, packages/keycloak-extensions and hasura/metadata (release 10.1 has no sequent-core election_config and no template-renderer); node_modules, generated GraphQL (gql/) and build output excluded; identifiers: \"publish_policy\", \"EElectionEventPublishPolicy\", \"Publish::\", \"AFTER_LOCKDOWN\", \"after-lockdown\"",
+    "product": "release-10.1"
   },
   {
     "scope": "tenant.settings",
@@ -4253,6 +4289,18 @@
   },
   {
     "scope": "tenant.settings",
+    "field": "sms",
+    "value": "*",
+    "layer": "admin-authoring",
+    "state": "unreachable",
+    "kind": "configurable",
+    "reason": "no-behaviour-reader",
+    "rationale": "Behaviour unsupported. Declared in packages/ui-core/src/types/TenantSettings.ts:23 (ITenantSettings.sms). The only release 10.1 reader is the admin Settings > Templates tab (packages/admin-portal/src/resources/Settings/SettingsTemplates.tsx:37-40 and :61-68, mounted at packages/admin-portal/src/screens/SettingsScreen.tsx:77-82). It shows the stored value on a switch that is always disabled (packages/admin-portal/src/resources/Settings/SettingsTemplates.tsx:80-84). That is an authoring display, not a decision. No windmill, harvest, keycloak-extensions or portal code sends, withholds or routes a text message on it. send_template takes the channel from the request and the template body (packages/windmill/src/tasks/send_template.rs:519-530). The tenant configuration export and import copy the settings whole (packages/windmill/src/services/export/export_tenant.rs:42, packages/windmill/src/services/import/import_tenant.rs:92-94), a storage carry-through, not a decision.",
+    "reader_search": "packages/windmill/src (including external-bin/janitor templates), packages/harvest/src, packages/sequent-core/src, packages/velvet/src, packages/step-cli/src, packages/admin-portal/src, packages/voting-portal/src, packages/results-portal/src, packages/ballot-verifier/src, packages/ui-core/src, packages/ui-essentials/src, packages/keycloak-extensions and hasura/metadata (release 10.1 has no sequent-core election_config and no template-renderer); node_modules, generated GraphQL (gql/) and build output excluded; identifiers: \"sms\", \"settings.sms\", \"settings?.sms\", \".get(\\\"sms\\\")\"",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "tenant.settings",
     "field": "mail",
     "value": "*",
     "layer": "admin-authoring",
@@ -4262,6 +4310,18 @@
     "rationale": "Behaviour unsupported. Declared only in packages/ui-core/src/types/TenantSettings.ts:24 (ITenantSettings.mail). Searched windmill, harvest, velvet, sequent-core, step-cli, admin-portal, voting-portal, results-portal, ballot-verifier, ui-core, ui-essentials, template-renderer, keycloak-extensions and hasura metadata for the key: no code decides on the value. The admin portal audit log viewer names settings.mail in a label map only (packages/admin-portal/src/components/logs/logFieldLabels.ts:20-21), which is not a decision. The tenant configuration export copies the settings whole (packages/windmill/src/services/export/export_tenant.rs:48-82), a storage carry-through, not a decision. election_config reads tenant settings only as an opaque map (packages/sequent-core/src/election_config/tenant_package.rs:61) and its \"sms\" and \"mail\" are message template channels (packages/sequent-core/src/election_config/message_templates.rs:188), not these settings.",
     "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"mail\", \"settings.mail\", \"settings?.mail\", \".get(\\\"mail\\\")\"",
     "product": "ovcs"
+  },
+  {
+    "scope": "tenant.settings",
+    "field": "mail",
+    "value": "*",
+    "layer": "admin-authoring",
+    "state": "unreachable",
+    "kind": "configurable",
+    "reason": "no-behaviour-reader",
+    "rationale": "Behaviour unsupported. Declared in packages/ui-core/src/types/TenantSettings.ts:24 (ITenantSettings.mail). The only release 10.1 reader is the admin Settings > Templates tab (packages/admin-portal/src/resources/Settings/SettingsTemplates.tsx:38 and :64), and it reads `record?.settings?.mail || true`, so its switch, which is always disabled (:80-84), shows on for both true and false. No windmill, harvest, keycloak-extensions or portal code sends or withholds an email on it. send_template takes the channel from the request and the template body (packages/windmill/src/tasks/send_template.rs:519-530). The tenant configuration export and import copy the settings whole (packages/windmill/src/services/export/export_tenant.rs:42, packages/windmill/src/services/import/import_tenant.rs:92-94), a storage carry-through, not a decision.",
+    "reader_search": "packages/windmill/src (including external-bin/janitor templates), packages/harvest/src, packages/sequent-core/src, packages/velvet/src, packages/step-cli/src, packages/admin-portal/src, packages/voting-portal/src, packages/results-portal/src, packages/ballot-verifier/src, packages/ui-core/src, packages/ui-essentials/src, packages/keycloak-extensions and hasura/metadata (release 10.1 has no sequent-core election_config and no template-renderer); node_modules, generated GraphQL (gql/) and build output excluded; identifiers: \"mail\", \"settings.mail\", \"settings?.mail\", \".get(\\\"mail\\\")\"",
+    "product": "release-10.1"
   },
   {
     "scope": "tenant.settings",
@@ -4277,6 +4337,18 @@
   },
   {
     "scope": "tenant.settings",
+    "field": "schedules",
+    "value": "*",
+    "layer": "admin-authoring",
+    "state": "unreachable",
+    "kind": "configurable",
+    "reason": "no-behaviour-reader",
+    "rationale": "Behaviour unsupported. Declared only in packages/ui-core/src/types/TenantSettings.ts:25 (ITenantSettings.schedules). No release 10.1 code reads it. Scheduled voting dates come from the sequent_backend.scheduled_event table (packages/windmill/src/postgres/sql/cast_vote_configuration.sql:4-53, packages/windmill/src/services/election_dates.rs:111-126), not from tenant settings. The tenant configuration export and import copy the settings whole (packages/windmill/src/services/export/export_tenant.rs:42, packages/windmill/src/services/import/import_tenant.rs:92-94), a storage carry-through, not a decision.",
+    "reader_search": "packages/windmill/src (including external-bin/janitor templates), packages/harvest/src, packages/sequent-core/src, packages/velvet/src, packages/step-cli/src, packages/admin-portal/src, packages/voting-portal/src, packages/results-portal/src, packages/ballot-verifier/src, packages/ui-core/src, packages/ui-essentials/src, packages/keycloak-extensions and hasura/metadata (release 10.1 has no sequent-core election_config and no template-renderer); node_modules, generated GraphQL (gql/) and build output excluded; identifiers: \"schedules\", \"settings.schedules\", \"settings?.schedules\", \".get(\\\"schedules\\\")\"",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "tenant.settings",
     "field": "schedulesIds",
     "value": "*",
     "layer": "admin-authoring",
@@ -4286,6 +4358,18 @@
     "rationale": "Behaviour unsupported. Declared only in packages/ui-core/src/types/TenantSettings.ts:26 (ITenantSettings.schedulesIds). Searched windmill, harvest, velvet, sequent-core, step-cli, admin-portal, voting-portal, results-portal, ballot-verifier, ui-core, ui-essentials, template-renderer, keycloak-extensions and hasura metadata for the key: no code decides on the value. The tenant configuration export copies the settings whole (packages/windmill/src/services/export/export_tenant.rs:48-82), a storage carry-through, not a decision. election_config reads tenant settings only as an opaque map (packages/sequent-core/src/election_config/tenant_package.rs:61) and its \"sms\" and \"mail\" are message template channels (packages/sequent-core/src/election_config/message_templates.rs:188), not these settings.",
     "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"schedulesIds\", \"settings.schedulesIds\", \"settings?.schedulesIds\", \".get(\\\"schedulesIds\\\")\"",
     "product": "ovcs"
+  },
+  {
+    "scope": "tenant.settings",
+    "field": "schedulesIds",
+    "value": "*",
+    "layer": "admin-authoring",
+    "state": "unreachable",
+    "kind": "configurable",
+    "reason": "no-behaviour-reader",
+    "rationale": "Behaviour unsupported. Declared only in packages/ui-core/src/types/TenantSettings.ts:26 (ITenantSettings.schedulesIds). No release 10.1 code reads it. Scheduled events are kept in the sequent_backend.scheduled_event table (packages/windmill/src/postgres/sql/cast_vote_configuration.sql:4-53), not in tenant settings. The tenant configuration export and import copy the settings whole (packages/windmill/src/services/export/export_tenant.rs:42, packages/windmill/src/services/import/import_tenant.rs:92-94), a storage carry-through, not a decision.",
+    "reader_search": "packages/windmill/src (including external-bin/janitor templates), packages/harvest/src, packages/sequent-core/src, packages/velvet/src, packages/step-cli/src, packages/admin-portal/src, packages/voting-portal/src, packages/results-portal/src, packages/ballot-verifier/src, packages/ui-core/src, packages/ui-essentials/src, packages/keycloak-extensions and hasura/metadata (release 10.1 has no sequent-core election_config and no template-renderer); node_modules, generated GraphQL (gql/) and build output excluded; identifiers: \"schedulesIds\", \"settings.schedulesIds\", \"settings?.schedulesIds\", \".get(\\\"schedulesIds\\\")\"",
+    "product": "release-10.1"
   },
   {
     "scope": "event",
@@ -4444,6 +4528,18 @@
   },
   {
     "scope": "event",
+    "field": "is_audit",
+    "value": "*",
+    "layer": "import-persistence-publication-contract",
+    "state": "unreachable",
+    "kind": "configurable",
+    "reason": "no-behaviour-reader",
+    "rationale": "Behaviour unsupported: nothing branches on the value. Declared at packages/sequent-core/src/types/hasura/core.rs:106 (ElectionEvent.is_audit). It is copied by the import (packages/windmill/src/services/import/import_election_event.rs:1237) and the insert (packages/windmill/src/postgres/election_event.rs:82). The voting portal and admin portal only type it (packages/voting-portal/src/store/electionEvents/electionEventsSlice.ts:21, packages/admin-portal/src/types/query.ts:342). The other readers only copy it: the tally results database (packages/sequent-core/src/sqlite/election_event.rs:43-47, :85) and the janitor template (packages/windmill/external-bin/janitor/templates/electionEvent.hbs:124).",
+    "reader_search": "packages/windmill/src (including external-bin/janitor templates), packages/harvest/src, packages/sequent-core/src, packages/velvet/src, packages/step-cli/src, packages/admin-portal/src, packages/voting-portal/src, packages/results-portal/src, packages/ballot-verifier/src, packages/ui-core/src, packages/ui-essentials/src, packages/keycloak-extensions and hasura/metadata (release 10.1 has no sequent-core election_config and no template-renderer); node_modules, generated GraphQL (gql/) and build output excluded; identifiers: \"is_audit\", \"isAudit\", \"IS_AUDIT\"",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "event",
     "field": "audit_election_event_id",
     "value": "*",
     "layer": "import-persistence-publication-contract",
@@ -4475,6 +4571,18 @@
     "rationale": "Behaviour unsupported: nothing branches on the value. Declared at packages/sequent-core/src/types/hasura/core.rs:210 and set by the candidate import (packages/windmill/src/tasks/import_candidates.rs:421). election_config only documents it (packages/sequent-core/src/election_config/validate.rs:521); the tally results database copies it (packages/sequent-core/src/sqlite/candidate.rs:46-50).",
     "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"is_public\" on candidates",
     "product": "ovcs"
+  },
+  {
+    "scope": "candidate",
+    "field": "is_public",
+    "value": "*",
+    "layer": "import-persistence-publication-contract",
+    "state": "unreachable",
+    "kind": "configurable",
+    "reason": "no-behaviour-reader",
+    "rationale": "Behaviour unsupported: nothing branches on the value. Declared at packages/sequent-core/src/types/hasura/core.rs:208. The candidate import sets it (packages/windmill/src/tasks/import_candidates.rs:421) and windmill stores it (packages/windmill/src/postgres/candidate.rs:63, :116). The admin candidate form and list only edit and show it (packages/admin-portal/src/resources/Candidate/EditCandidate.tsx:31, packages/admin-portal/src/resources/Candidate/ListCandidate.tsx:57). The ballot style builder does not filter on it. The results publication copies it as a public column (packages/windmill/src/services/results_publication.rs:295), and the results portal only types it (packages/results-portal/src/types/results.ts:111). The tally results database copies it (packages/sequent-core/src/sqlite/candidate.rs:46-50, :107).",
+    "reader_search": "packages/windmill/src (including external-bin/janitor templates), packages/harvest/src, packages/sequent-core/src, packages/velvet/src, packages/step-cli/src, packages/admin-portal/src, packages/voting-portal/src, packages/results-portal/src, packages/ballot-verifier/src, packages/ui-core/src, packages/ui-essentials/src, packages/keycloak-extensions and hasura/metadata (release 10.1 has no sequent-core election_config and no template-renderer); node_modules, generated GraphQL (gql/) and build output excluded; identifiers: \"is_public\" on candidates, \"isPublic\"",
+    "product": "release-10.1"
   },
   {
     "scope": "candidate",
@@ -4542,6 +4650,18 @@
     "rationale": "Behaviour unsupported. Declared only: packages/sequent-core/src/ballot.rs:1366 (field) and packages/sequent-core/src/ballot.rs:2780-2790 (enum Publish), packages/ui-core/src/types/ElectionEventPresentation.ts:111-114 and packages/ui-core/src/types/ElectionEventPresentation.ts:305 (type only). Searched windmill, harvest, velvet, sequent-core, step-cli, admin-portal, voting-portal, results-portal, ballot-verifier, ui-core, ui-essentials, template-renderer, keycloak-extensions and hasura metadata for the key: no code decides on the value. Publication is gated by locked_down (packages/harvest/src/routes/ballot_publication.rs:169-180). The presentation is copied whole into the tally results database (packages/sequent-core/src/sqlite/election_event.rs:43-47), a storage carry-through, not a decision.",
     "reader_search": "packages/sequent-core/src/election_config (validate.rs, architect.rs, plan_from_*.rs, design.rs, wasm.rs, tenant_package.rs, message_templates.rs), packages/windmill/src, packages/harvest/src, packages/velvet/src, packages/voting-portal/src, packages/ui-essentials/src, packages/ui-core/src, packages/keycloak-extensions; identifiers \"publish_policy\", \"EElectionEventPublishPolicy\", \"Publish::\", \"AFTER_LOCKDOWN\", \"after-lockdown\"",
     "product": "ovcs"
+  },
+  {
+    "scope": "event.presentation",
+    "field": "publish_policy",
+    "value": "*",
+    "layer": "import-persistence-publication-contract",
+    "state": "unreachable",
+    "kind": "configurable",
+    "reason": "no-behaviour-reader",
+    "rationale": "Behaviour unsupported. Declared only at packages/sequent-core/src/ballot.rs:1195 (field) and packages/sequent-core/src/ballot.rs:2113-2121 (enum Publish), and at packages/ui-core/src/types/ElectionEventPresentation.ts:71-74 and :245 (type only). No release 10.1 code decides on the value. Ballot publication is gated by locked_down instead (packages/harvest/src/routes/ballot_publication.rs:123-144). The presentation is copied whole into the tally results database (packages/sequent-core/src/sqlite/election_event.rs:43-47, :66-70), a storage carry-through, not a decision.",
+    "reader_search": "packages/windmill/src (including external-bin/janitor templates), packages/harvest/src, packages/sequent-core/src, packages/velvet/src, packages/step-cli/src, packages/admin-portal/src, packages/voting-portal/src, packages/results-portal/src, packages/ballot-verifier/src, packages/ui-core/src, packages/ui-essentials/src, packages/keycloak-extensions and hasura/metadata (release 10.1 has no sequent-core election_config and no template-renderer); node_modules, generated GraphQL (gql/) and build output excluded; identifiers: \"publish_policy\", \"EElectionEventPublishPolicy\", \"Publish::\", \"AFTER_LOCKDOWN\", \"after-lockdown\"",
+    "product": "release-10.1"
   },
   {
     "scope": "candidate.presentation",
@@ -4741,6 +4861,18 @@
     "reason": "no-behaviour-reader",
     "reader_search": "url.kind, url?.kind and candidate URL rendering in ui-essentials, both portals, sequent-core and windmill",
     "product": "ovcs"
+  },
+  {
+    "scope": "candidate.presentation.urls",
+    "field": "kind",
+    "value": "*",
+    "layer": "import-persistence-publication-contract",
+    "state": "unreachable",
+    "kind": "configurable",
+    "reason": "no-behaviour-reader",
+    "rationale": "Declared at packages/sequent-core/src/ballot.rs:456 (CandidateUrl.kind). The voting portal picks a candidate's link by its title and its portrait by the image flag (packages/voting-portal/src/services/ElectionConfigService.ts:12-18, used at packages/voting-portal/src/components/Answer/Answer.tsx:104-105; packages/ui-core/src/services/candidatePresentation.ts:6-7). Changing the kind string neither selects a link nor makes it an image.",
+    "reader_search": "packages/windmill/src (including external-bin/janitor templates), packages/harvest/src, packages/sequent-core/src, packages/velvet/src, packages/step-cli/src, packages/admin-portal/src, packages/voting-portal/src, packages/results-portal/src, packages/ballot-verifier/src, packages/ui-core/src, packages/ui-essentials/src, packages/keycloak-extensions and hasura/metadata (release 10.1 has no sequent-core election_config and no template-renderer); node_modules, generated GraphQL (gql/) and build output excluded; identifiers: url.kind, url?.kind, \"kind\" and candidate URL rendering (presentation.urls) in ui-core, ui-essentials, voting-portal, ballot-verifier, results-portal, sequent-core and windmill",
+    "product": "release-10.1"
   },
   {
     "scope": "election.presentation.planned_voting_close",
@@ -5126,5 +5258,89 @@
     "suite": "scripts/e2e/robot/battery/event/settings-refused-by-ballot-builder.robot",
     "case": "The ballot style builder refuses the credential signing policy where the product does not offer it",
     "rationale": "Core-library refusal reason only; it does not show the import refusal or any service behaviour. sequent-core create_ballot_style, run on the release fixture through the battery_rules example, parses the event presentation as ElectionEventPresentation, the struct the import validates with (sequent-core types/hasura/extra.rs:34-110), and refuses the value; the case asserts serde's reason. It is not an observation of the import or of windmill's publication service; the import refusal itself is settings-refused-at-import.robot."
+  },
+  {
+    "scope": "candidate.presentation",
+    "field": "urls",
+    "value": "information and image",
+    "layer": "portal-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+    "case": "Candidate information leaves Alice's vote unchanged on release 10.1",
+    "rationale": "Only Alice offers the address titled URL as an information link and only her flagged portrait as a picture (voting-portal services/ElectionConfigService.ts:12-18, components/Answer/Answer.tsx:104-105, :277, :290-295; ui-essentials components/Candidate/Candidate.tsx:291-297). Bob has the same picture address with the flag off and a title other than URL, and Carol has none. The challenge must still open to Alice.",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "candidate.presentation.urls",
+    "field": "is_image",
+    "value": "true",
+    "layer": "portal-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+    "case": "Candidate information leaves Alice's vote unchanged on release 10.1",
+    "rationale": "Only Alice offers the address titled URL as an information link and only her flagged portrait as a picture (voting-portal services/ElectionConfigService.ts:12-18, components/Answer/Answer.tsx:104-105, :277, :290-295; ui-essentials components/Candidate/Candidate.tsx:291-297). Bob has the same picture address with the flag off and a title other than URL, and Carol has none. The challenge must still open to Alice.",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "candidate.presentation.urls",
+    "field": "is_image",
+    "value": "false",
+    "layer": "portal-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+    "case": "Candidate information leaves Alice's vote unchanged on release 10.1",
+    "rationale": "Only Alice offers the address titled URL as an information link and only her flagged portrait as a picture (voting-portal services/ElectionConfigService.ts:12-18, components/Answer/Answer.tsx:104-105, :277, :290-295; ui-essentials components/Candidate/Candidate.tsx:291-297). Bob has the same picture address with the flag off and a title other than URL, and Carol has none. The challenge must still open to Alice.",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "candidate.presentation.urls",
+    "field": "title",
+    "value": "URL",
+    "layer": "portal-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+    "case": "Candidate information leaves Alice's vote unchanged on release 10.1",
+    "rationale": "Only Alice offers the address titled URL as an information link and only her flagged portrait as a picture (voting-portal services/ElectionConfigService.ts:12-18, components/Answer/Answer.tsx:104-105, :277, :290-295; ui-essentials components/Candidate/Candidate.tsx:291-297). Bob has the same picture address with the flag off and a title other than URL, and Carol has none. The challenge must still open to Alice.",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "candidate.presentation.urls",
+    "field": "url",
+    "value": "https://example.invalid/alice",
+    "layer": "portal-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+    "case": "Candidate information leaves Alice's vote unchanged on release 10.1",
+    "rationale": "Only Alice offers the address titled URL as an information link and only her flagged portrait as a picture (voting-portal services/ElectionConfigService.ts:12-18, components/Answer/Answer.tsx:104-105, :277, :290-295; ui-essentials components/Candidate/Candidate.tsx:291-297). Bob has the same picture address with the flag off and a title other than URL, and Carol has none. The challenge must still open to Alice.",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "presentation.language_conf",
+    "field": "enabled_language_codes",
+    "value": "English and French",
+    "layer": "portal-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/event/event-branding-in-portal.robot",
+    "case": "The release 10.1 language menu lists the event's two languages",
+    "rationale": "The voting portal passes the published enabled_language_codes to the header (voting-portal App.tsx:92, :114; ui-essentials components/Header/Header.tsx:198-201), whose language menu draws one item per code, named in its own language (ui-essentials components/LanguageMenu/LanguageMenu.tsx:112-119; ui-core translations en.ts:6, fr.ts:8). The open menu lists exactly English and Français, in order.",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "event",
+    "field": "permission_label",
+    "value": "label the reader does not hold",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/event/event-policies-in-service.robot",
+    "case": "An event reader sees a labelled event only while they hold its permission label",
+    "rationale": "Reading with the election-event-read role, the administrator gets the imported event while it has no label and no row once its label is one they do not hold: Hasura's select filter admits only an empty label or one in X-Hasura-Permission-Labels (hasura/metadata/databases/backend-db/tables/sequent_backend_election_event.yaml:287-297). Harvest's routes apply the same rule (packages/harvest/src/services/authorization.rs:59-76).",
+    "product": "release-10.1"
   }
 ]

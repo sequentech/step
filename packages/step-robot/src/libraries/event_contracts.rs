@@ -1505,6 +1505,44 @@ fn kw_realm_voters(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     })
 }
 
+/// Release 10.1's permission label of the event, set on the stored record.
+fn kw_label_event(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let label = args.string("label")?;
+    with(ctx, |_, election, _| {
+        let data = Hasura::admin()?.query(
+            "mutation ($id: uuid!, $label: String!) {
+              update: update_sequent_backend_election_event(where: {id: {_eq: $id}},
+                _set: {permission_label: $label}) { affected_rows }
+            }",
+            json!({"id": election.event()?, "label": label}),
+        )?;
+        equal(
+            py::at(&data, "update")?.get("affected_rows"),
+            &json!(1),
+            "Events given the permission label",
+        )
+    })
+}
+
+/// Whether the administrator, reading as an event reader, gets the event's row.
+fn kw_event_reader_sees(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let expected = args.string("outcome")? == "see";
+    with(ctx, |_, election, _| {
+        let reader = Hasura::with_token(&voting::admin_token()?, Some("election-event-read"));
+        let rows = reader.rows(
+            "query ($id: uuid!) {
+              rows: sequent_backend_election_event(where: {id: {_eq: $id}}) { id }
+            }",
+            json!({"id": election.event()?}),
+        )?;
+        equal(
+            Some(&json!(rows.len())),
+            &json!(usize::from(expected)),
+            "Events the event reader sees",
+        )
+    })
+}
+
 /// The library definition.
 pub fn library() -> LibraryDef {
     LibraryDef {
@@ -1539,6 +1577,8 @@ pub fn library() -> LibraryDef {
             KeywordDef::native("the import task should have failed", &[], kw_import_task_failed),
             KeywordDef::native("no election event from this case should be stored", &[], kw_no_event_stored),
             KeywordDef::native("an election event from this case should be stored", &[], kw_event_stored),
+            KeywordDef::native("the stored event's permission label becomes \"${label}\"", &[], kw_label_event),
+            KeywordDef::native("an event reader should ${outcome:see|not see} the event", &[], kw_event_reader_sees),
             KeywordDef::native("the administrator tries to publish the ballot", &[], kw_try_publish),
             KeywordDef::native("the publication should be refused", &[], kw_publication_refused),
             KeywordDef::native("the publication should be accepted", &[], kw_publication_accepted),

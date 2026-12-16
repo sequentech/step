@@ -28,6 +28,18 @@ The administrator sets a candidate's type in the candidate form
     When the administrator publishes the ballot
     Then the published ballot style setting "contests.0.candidates[Alice].candidate_type" should be "robot-admin-type"
 
+The candidate form shows the picture of the candidate's image document
+    [Documentation]    Release 10.1's candidate form draws the picture of the document named by
+    ...                image_document_id (admin-portal resources/Candidate/CandidateDataForm.tsx:115-118,
+    ...                :369-373, :493-499), at tenant-<tenant>/document-<id>/<name> (hooks/useGetDocumentUrl.ts).
+    ...                The import gives the document a new id, so the picture is matched against
+    ...                the id the stored candidate holds.
+    [Tags]    nightly    scope:candidate    product:release-10.1
+    Given the election event is imported with candidate Alice setting "image_document_id" as "6f1f5b0e-0000-4000-8000-0000000000a1"
+    When the administrator opens the data form of candidate Alice
+    And the administrator opens the "Image" section
+    Then the form should show the picture of the stored image document of candidate Alice
+
 The administrator marks a candidate as a category list in the candidate form
     [Tags]    nightly    scope:candidate.presentation
     Given the election event is imported with candidate Alice setting "presentation.is_category_list" as false

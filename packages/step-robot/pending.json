@@ -14,6 +14,11 @@
     "doc": ""
    },
    {
+    "name": "the Keys tab should list the ceremony named \"${name}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
     "name": "the admin browser keeps time in ${zone}",
     "args": [],
     "doc": "Pin the page's time zone so datetime fields read the same on every machine."
@@ -161,15 +166,15 @@
     "doc": ""
    },
    {
+    "name": "the form should show the picture of the stored image document of ${owner}",
+    "args": [],
+    "doc": ""
+   },
+   {
     "name": "the form should show the settings",
     "args": [
      "**settings"
     ],
-    "doc": ""
-   },
-   {
-    "name": "the Keys tab should list the ceremony named \"${name}\"",
-    "args": [],
     "doc": ""
    },
    {
@@ -1609,6 +1614,13 @@
     "doc": ""
    },
    {
+    "name": "the language menu should list",
+    "args": [
+     "*expected"
+    ],
+    "doc": "Release 10.1's menu: the open menu's item names, in order (its items carry no lang attribute)."
+   },
+   {
     "name": "the language menu should offer",
     "args": [
      "*expected"
@@ -1640,6 +1652,11 @@
     "name": "an election event from this case should be stored",
     "args": [],
     "doc": ""
+   },
+   {
+    "name": "an event reader should ${outcome:see|not see} the event",
+    "args": [],
+    "doc": "Read the event's row with the election-event-read role, whose select filter admits only an unlabelled event or one whose label the reader holds."
    },
    {
     "name": "configured event ${name} is imported and published",
@@ -1848,6 +1865,11 @@
    },
    {
     "name": "the request should be refused",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the stored event's permission label becomes \"${label}\"",
     "args": [],
     "doc": ""
    },

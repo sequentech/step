@@ -1226,6 +1226,41 @@ impl AdminPortal {
         Ok(())
     }
 
+    /// "the form should show the picture of the stored image document of ${owner}": the
+    /// edited form draws an image whose address names the document the stored record
+    /// points to (`tenant-<tenant>/document-<id>/<name>`, admin-portal
+    /// hooks/useGetDocumentUrl.ts). The import gives the document a new id, so the id
+    /// is read from the stored record.
+    ///
+    /// # Errors
+    /// The record has no image document, or no such image appears in the edited form.
+    pub fn check_document_picture(
+        &mut self,
+        case: &mut dyn Case,
+        owner: &str,
+    ) -> Result<(), Failure> {
+        let id = case.stored_id(owner)?;
+        let rows = Hasura::admin()?.rows(
+            "query ($id: uuid!) {
+              rows: sequent_backend_candidate(where: {id: {_eq: $id}}) { image_document_id }
+            }",
+            json!({"id": id}),
+        )?;
+        let document = rows
+            .first()
+            .and_then(|row| row.get("image_document_id"))
+            .and_then(Json::as_str)
+            .filter(|document| !document.is_empty())
+            .ok_or_else(|| assertion(format!("The stored {owner} has no image document")))?
+            .to_string();
+        let page = self.page_for("locator")?;
+        let form = self.edited_form(&page)?;
+        form.locator(&format!("img[src*=\"/document-{document}/\"]"))
+            .first()
+            .wait_for()?;
+        Ok(())
+    }
+
     /// "the event form should omit the paper voting switch".
     ///
     /// # Errors
@@ -1858,6 +1893,11 @@ fn kw_set_in_form(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     on_case(ctx, |me, _| me.set_in_form(&settings))
 }
 
+fn kw_document_picture(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let owner = args.string("owner")?;
+    on_case(ctx, |me, case| me.check_document_picture(case, &owner))
+}
+
 fn kw_event_channels(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
     on_case(ctx, |me, _| me.check_event_channels())
 }
@@ -2040,6 +2080,10 @@ pub fn page_keywords() -> Vec<KeywordDef> {
         keyword(
             "the event form should omit the paper voting switch",
             kw_event_channels,
+        ),
+        keyword(
+            "the form should show the picture of the stored image document of ${owner}",
+            kw_document_picture,
         ),
         KeywordDef::native(
             "the form should show the settings",
@@ -2712,7 +2756,7 @@ mod tests {
         let mut unique = names.clone();
         unique.sort();
         unique.dedup();
-        assert_eq!(names.len(), 40);
-        assert_eq!(unique.len(), 40);
+        assert_eq!(names.len(), 41);
+        assert_eq!(unique.len(), 41);
     }
 }

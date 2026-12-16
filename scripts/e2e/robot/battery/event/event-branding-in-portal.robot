@@ -151,6 +151,22 @@ Candidate information and language choices leave Alice’s vote unchanged
     And the information link and picture for Carol should be    none    none
     And the voter chooses Alice and the challenged ballot selects her by candidate ID
 
+Candidate information leaves Alice's vote unchanged on release 10.1
+    [Documentation]    The links half of the case above. The portal offers the address titled URL as
+    ...    a link and the first address flagged as an image as the picture (voting-portal
+    ...    services/ElectionConfigService.ts:12-18, components/Answer/Answer.tsx:104-105, :290-295).
+    ...    Bob has the same picture address without that flag and Carol has no addresses.
+    [Tags]    pr    scope:candidate.presentation.urls    product:release-10.1
+    Given an event whose voter chooses Alice alone
+    And the candidate Alice setting "presentation.urls" is [{"url":"https://example.invalid/alice","title":"URL","is_image":false},{"url":"portrait.png","title":"Portrait","is_image":true,"kind":"image"}]
+    And the candidate Bob setting "presentation.urls" is [{"url":"portrait.png","title":"Portrait","is_image":false,"kind":"image"}]
+    And the fixture leaves out the candidate Carol setting "presentation.urls"
+    When the ballot of the imported event is open for its voter
+    Then the information link and picture for Alice should be    https://example.invalid/alice    /public/portrait.png
+    And the information link and picture for Bob should be    none    none
+    And the information link and picture for Carol should be    none    none
+    And the voter chooses Alice and the challenged ballot selects her by candidate ID
+
 The ballot list shows the planned close in Dubai on the next day while voting stays open
     [Documentation]    A display-only close at 20:15 UTC falls at 00:15 the next day in Dubai.
     ...    No automatic close is scheduled. Both the event and the election use UTC. Time zones
@@ -169,3 +185,14 @@ The ballot list shows the planned close in Dubai on the next day while voting st
     And the voter signs in to the voting portal
     Then the election card should show the planned close "2038-04-10 00:15"
     And the stored online voting status of the election should be OPEN
+
+The release 10.1 language menu lists the event's two languages
+    [Documentation]    The portal passes the published enabled_language_codes to the header (voting-portal
+    ...    App.tsx:92, :114), whose menu names each language in its own language (ui-essentials
+    ...    LanguageMenu.tsx:112-119; ui-core translations en.ts:6, fr.ts:8).
+    [Tags]    pr    scope:presentation.language_conf    product:release-10.1
+    Given an event whose voter chooses Alice alone
+    And the event setting "presentation.language_conf" is {"enabled_language_codes":["en","fr"],"default_language_code":"en"}
+    When the ballot of the imported event is open for its voter
+    Then the language menu should list    English    Français
+    And the voter chooses Alice and the challenged ballot selects her by candidate ID
