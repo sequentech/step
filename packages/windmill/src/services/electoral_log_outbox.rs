@@ -570,7 +570,6 @@ pub struct OutboxStats {
     pub dispatched: AtomicU64,
     pub delivered: AtomicU64,
     pub permits_exhausted: AtomicU64,
-    pub unavailable: AtomicU64,
     pub publish_failed: AtomicU64,
     pub deleted: AtomicU64,
     pub delete_flushes: AtomicU64,
@@ -582,12 +581,11 @@ impl OutboxStats {
         counter.fetch_add(count, Ordering::Relaxed);
     }
 
-    pub fn snapshot(&self) -> [u64; 8] {
+    pub fn snapshot(&self) -> [u64; 7] {
         [
             &self.dispatched,
             &self.delivered,
             &self.permits_exhausted,
-            &self.unavailable,
             &self.publish_failed,
             &self.deleted,
             &self.delete_flushes,
@@ -605,17 +603,16 @@ async fn log_stats(stats: Arc<OutboxStats>) {
         if now == last {
             continue;
         }
-        let [dispatched, delivered, permits_exhausted, unavailable, publish_failed, deleted, delete_flushes, delete_dropped] =
+        let [dispatched, delivered, permits_exhausted, publish_failed, deleted, delete_flushes, delete_dropped] =
             now;
-        let left_for_relay = permits_exhausted + unavailable + publish_failed + delete_dropped;
-        let left_before = last[2] + last[3] + last[4] + last[7];
+        let left_for_relay = permits_exhausted + publish_failed + delete_dropped;
+        let left_before = last[2] + last[3] + last[6];
         let message = "Electoral log outbox deliveries since start";
         if left_for_relay > left_before {
             warn!(
                 dispatched,
                 delivered,
                 permits_exhausted,
-                unavailable,
                 publish_failed,
                 deleted,
                 delete_flushes,
@@ -627,7 +624,6 @@ async fn log_stats(stats: Arc<OutboxStats>) {
                 dispatched,
                 delivered,
                 permits_exhausted,
-                unavailable,
                 publish_failed,
                 deleted,
                 delete_flushes,
