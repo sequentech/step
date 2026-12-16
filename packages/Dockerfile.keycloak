@@ -109,6 +109,33 @@ ENV NODE_OPTIONS=--max-old-space-size=12288
 RUN apt-get update \
  && apt-get install -y --no-install-recommends maven openjdk-17-jdk-headless \
  && rm -rf /var/lib/apt/lists/*
+# Fetch the Maven plugins of keycloakify's jar build here, before any source is
+# copied, so the layer stays cached and the theme build needs no download.
+# Keycloakify 11's pom for this theme (no account v1 theme, hence no shade
+# plugin or extension) is a plain jar project built with `clean install`; this
+# one matches it. Maven Central answers shared CI addresses with 429s, hence the
+# retries.
+RUN mkdir -p /tmp/maven-warmup/src/main/resources \
+ && echo warmup > /tmp/maven-warmup/src/main/resources/warmup.txt \
+ && printf '%s\n' \
+    '<project xmlns="http://maven.apache.org/POM/4.0.0">' \
+    '  <modelVersion>4.0.0</modelVersion>' \
+    '  <groupId>local.warmup</groupId>' \
+    '  <artifactId>warmup</artifactId>' \
+    '  <version>0</version>' \
+    '  <packaging>jar</packaging>' \
+    '  <properties>' \
+    '    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>' \
+    '  </properties>' \
+    '</project>' > /tmp/maven-warmup/pom.xml \
+ && for attempt in 1 2 3 4 5; do \
+        mvn -B -ntp -f /tmp/maven-warmup/pom.xml clean install && break; \
+        [ "$attempt" -lt 5 ] || exit 1; \
+        sleep $((attempt * 30)); \
+    done \
+ && rm -rf /tmp/maven-warmup /root/.m2/repository/local/warmup
+# Keycloakify then builds against the fetched repository (~/.m2).
+ENV KEYCLOAKIFY_USE_DEFAULT_MAVEN_REPO=true
 WORKDIR /build/repo/packages
 COPY ./package.json ./yarn.lock ./
 COPY ./ui-core ./ui-core
