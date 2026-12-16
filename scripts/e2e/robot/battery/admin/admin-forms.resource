@@ -4,8 +4,8 @@
 *** Settings ***
 Documentation    Shared steps of the admin form suites: one imported election event per case,
 ...              one administrator browser session, and cleanup of both.
-Library          ../common/BatteryElection.py
-Library          AdminPortal.py
+Library          BatteryElection
+Library          AdminPortal
 
 *** Keywords ***
 The election event is imported with ${owner} setting "${setting}" as ${start}

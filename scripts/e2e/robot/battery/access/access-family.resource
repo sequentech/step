@@ -3,7 +3,7 @@
 
 *** Settings ***
 Documentation    One voter's fixed intention against five election access settings.
-Library          ../common/BatteryElection.py
+Library          BatteryElection
 
 *** Keywords ***
 An election with these access settings

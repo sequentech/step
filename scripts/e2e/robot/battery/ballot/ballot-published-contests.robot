@@ -17,7 +17,7 @@ Documentation     The published ballot carries the write-in, cumulative and rank
 ...               voting portal (requests/ballot-portal-1.md).
 ...
 ...               One event, two elections, one import, one key ceremony, one publication, no tally.
-Library           BallotService.py
+Library           BallotService
 Suite Setup       Two elections publish opposite contest settings
 Suite Teardown    Archive the event and remove the local fixture
 Test Template     The published ballot of the row carries

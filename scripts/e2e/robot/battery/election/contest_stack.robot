@@ -7,8 +7,8 @@ Documentation    Contest settings on the stack: what import stores and refuses, 
 ...              ballots. Totals are written by hand from the ballots each case casts.
 ...              Read-back cases read the named configurations of stack-events.json, each
 ...              imported once per run.
-Library          ../common/BatteryElection.py
-Library          ElectionStack.py
+Library          BatteryElection
+Library          ElectionStack
 Test Teardown    Remove the local fixture and CLI session
 Test Timeout     10 minutes
 Test Tags        lane-stack

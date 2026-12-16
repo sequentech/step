@@ -10,7 +10,7 @@ Documentation    The tenant administrator edits the tenant's settings in the adm
 ...              opens it again, and reads the tenant row the product
 ...              stored; the teardown puts the tenant back as it was.
 Resource         admin-forms.resource
-Library          ../event/EventContracts.py
+Library          EventContracts
 Test Setup       Sign in with the tenant settings kept
 Test Teardown    Close the admin session and restore the tenant
 Suite Teardown   The sign-in code step is back to its normal mode

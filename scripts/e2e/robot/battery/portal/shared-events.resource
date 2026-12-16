@@ -5,9 +5,9 @@
 Documentation    Cases that read their own election inside a shared event. The suite that uses
 ...              these defines `The <name> event`, the fixture steps of that event; it is
 ...              imported, keyed and published once per run (see README.md, "Shared events").
-Library          BallotLayout.py
-Library          BallotBehaviour.py
-Library          PortalVoter.py
+Library          BallotLayout
+Library          BallotBehaviour
+Library          PortalVoter
 
 
 *** Keywords ***

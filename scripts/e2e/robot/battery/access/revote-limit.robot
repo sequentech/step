@@ -8,7 +8,7 @@ Documentation    How many ballots one voter may cast in an election, from import
 ...              ballot (OVCS windmill ballot_box.rs get_allowed_votes; release 10.1
 ...              the check_revote_limit trigger, COALESCE(num_allowed_revotes, 1)),
 ...              and only the voter's latest ballot is counted.
-Library          ../common/BatteryElection.py
+Library          BatteryElection
 Test Teardown    Remove the local fixture and CLI session
 Test Tags        lane-stack    scope:election    family:access
 

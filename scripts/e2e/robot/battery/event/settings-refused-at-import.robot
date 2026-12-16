@@ -28,8 +28,8 @@ Documentation    An administrator who imports an event file with a value the pro
 ...              settings-refused-by-ballot-builder.robot shows the reason. Values OVCS refuses when
 ...              the file is checked but 10.1 refuses in the import task have one tagged case per
 ...              product; refusals of OVCS-only settings are tagged product:ovcs.
-Library          ../common/BatteryElection.py
-Library          EventContracts.py
+Library          BatteryElection
+Library          EventContracts
 Test Teardown    Remove the local fixture and CLI session
 Test Timeout     5 minutes
 Test Tags        lane-stack    expected-refusal    layer:expected-refusal

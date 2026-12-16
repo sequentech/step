@@ -20,7 +20,7 @@ Documentation    Companion P8: the event's branding as the voter sees it in the 
 ...              product:release-10.1. Without the policy the 10.1 portal shows the platform's branding.
 Resource         ../portal/voter-ballot.resource
 Resource         ../portal/voter-review.resource
-Library          EventBranding.py
+Library          EventBranding
 Test Teardown    Close the voter ballot
 Test Timeout     10 minutes
 Test Tags        lane-browser    layer:portal-behaviour    scope:event.presentation

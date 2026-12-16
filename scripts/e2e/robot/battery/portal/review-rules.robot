@@ -14,7 +14,7 @@ Documentation    All 32 combinations of the review family's five settings, decid
 ...              screen's unfilled positions dialog lists (services/UnfilledContests.ts); which
 ...              dialog appears at cast is decided in the portal and observed only in the
 ...              browser cases (cast-dialogs.robot, matched-companions.robot).
-Library          ReviewRules.py
+Library          ReviewRules
 Suite Teardown   Remove the private rule files
 Test Template    Review rules for Alice alone
 Test Tags        lane-core    family:portal-review    layer:core-library

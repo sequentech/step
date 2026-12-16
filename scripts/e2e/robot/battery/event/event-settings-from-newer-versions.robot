@@ -11,8 +11,8 @@ Documentation    An event exported by another version can carry settings the pro
 ...              the stored event and publishes no policy (product:release-10.1 cases). Configured
 ...              event G in configured-events.json carries them.
 ...              Import, storage and publication contracts.
-Library          ../common/BatteryElection.py
-Library          EventContracts.py
+Library          BatteryElection
+Library          EventContracts
 Test Timeout     10 minutes
 Test Tags        lane-stack    contract    layer:import-persistence-publication-contract
 

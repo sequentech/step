@@ -16,7 +16,7 @@ Documentation    The configuration a tally session records when the administrato
 ...              (windmill services/ceremonies/tally_ceremony.rs:563-565) and has no batch anonymity
 ...              policy, so there the recorded configuration must carry no batch_anonymity_policy.
 Resource         fixed_intention.resource
-Library          TallyStack.py
+Library          TallyStack
 Test Teardown    Archive the election event and remove the local fixture
 Test Timeout     30 minutes
 Test Tags        lane-stack    scope:tally.configuration

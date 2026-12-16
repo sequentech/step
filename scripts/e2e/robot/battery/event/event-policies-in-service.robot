@@ -7,8 +7,8 @@ Documentation    Event settings the services act on. Each case imports its own s
 ...              whether a voter may read the cast vote log, which language the voter sign-in uses,
 ...              whether an archived event takes ballots and who may import a labelled event. Every
 ...              refusal has a matched case that differs only in that one setting and is accepted.
-Library          ../common/BatteryElection.py
-Library          EventContracts.py
+Library          BatteryElection
+Library          EventContracts
 Test Teardown    Remove the local fixture and CLI session
 Test Timeout     15 minutes
 Test Tags        lane-stack    service-behaviour    layer:service-behaviour

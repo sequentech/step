@@ -12,7 +12,7 @@ Documentation     A disposable challenge ballot verifies only against its own op
 ...               meaningful. The swapped ciphertext, second Naor-Yung ciphertext and proof
 ...               cases, and the legacy packed layout case, need the OVCS ballot cryptography
 ...               and audit tool operations (product:ovcs).
-Library           BallotAudit.py
+Library           BallotAudit
 Test Tags         lane-core    family:ballot-meaning    layer:core-library
 
 *** Variables ***

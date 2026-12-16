@@ -7,7 +7,7 @@ Documentation    Each area tally setting and each paper-count channel, one at a 
 ...              The voters are the fixed ones of the tally family (fixed_intention.resource), so
 ...              each case changes one setting against the family's plain rows F01 and F13.
 Resource         fixed_intention.resource
-Library          VelvetCount.py
+Library          VelvetCount
 Test Teardown    Remove the count's working files
 Test Tags        lane-core
 

@@ -25,7 +25,7 @@ Documentation     The ballot meaning family on the stack: contests packed togeth
 ...               Expected counts are literal per row: valid ballots, explicit and implicit blank
 ...               votes, explicit invalid votes, the totals of A, B, the blank option and the
 ...               invalid option, declined ballots and the election's whole blank ballot count.
-Library           BallotService.py
+Library           BallotService
 Suite Setup       The packed service rows are cast and counted
 Suite Teardown    Archive the event and remove the local fixture
 Test Template     The service row

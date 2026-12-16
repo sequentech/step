@@ -3,7 +3,7 @@
 
 *** Settings ***
 Documentation    Five voters may choose up to two council members each.
-Library          PluralityElection.py
+Library          PluralityElection
 Test Teardown    Remove the local voter fixture and CLI session
 Test Tags        smoke    plurality-at-large    online    automatic-ceremonies
 

@@ -14,7 +14,7 @@ Documentation    Area settings as stored after import and as published in each a
 ...              family_count.robot, area_settings_count.robot, family_stack.robot and
 ...              area_operations_stack.robot. The ballot box key and voter credential issuer cases
 ...              need OVCS-only event policies (signed receipts, voter credentials): product:ovcs.
-Library          TallyStack.py
+Library          TallyStack
 Test Teardown    Remove the local fixture and CLI session
 Test Timeout     20 minutes
 Test Tags        lane-stack
@@ -77,7 +77,7 @@ The published ballot styles carry no ballot box key while receipts are not signe
 Every area's published ballot style carries the one ballot box key when receipts are signed by the ballot box
     [Tags]    product:ovcs    scope:published_style    layer:import-persistence-publication-contract
     [Documentation]    Each key id is recomputed from its public key as the first 8 bytes of the SHA-256 of
-    ...    the key's RFC 8410 SubjectPublicKeyInfo (tally_oracles.py), not by the product's code.
+    ...    the key's RFC 8410 SubjectPublicKeyInfo (step-robot's TallyStack oracle), not by the product's code.
     Given the shared "receipts signed by the ballot box" event
     Then the ballot styles published for North and South carry the same ballot box key
 

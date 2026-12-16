@@ -7,8 +7,8 @@ Documentation    Candidate settings from import to the published ballot. The con
 ...              of Alice, Bob or Carol back from the stored candidate and, where the product carries
 ...              it, from the published ballot style. Import, storage and publication contracts only:
 ...              how blank, invalid and write-in options change a ballot is the ballot family's concern.
-Library          ../common/BatteryElection.py
-Library          EventContracts.py
+Library          BatteryElection
+Library          EventContracts
 Test Timeout     10 minutes
 Test Tags        lane-stack    contract    layer:import-persistence-publication-contract
 

@@ -5,7 +5,7 @@
 Documentation    Status changes the product refuses because of an election setting.
 ...              The ballot box seal cases need the event's Ballot Box Seal Policy, which only
 ...              OVCS has (release 10.1 has no ballot box seals).
-Library          ../common/BatteryElection.py
+Library          BatteryElection
 Test Teardown    Remove the local fixture and CLI session
 Test Tags        lane-stack    family:access    scope:election.presentation
 

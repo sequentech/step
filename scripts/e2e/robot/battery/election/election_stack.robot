@@ -10,8 +10,8 @@ Documentation    Election settings on the stack: what import stores, which value
 ...              in the import file is read from the stored election row. They do not show
 ...              voter-facing behaviour. They read the named configurations of
 ...              stack-events.json, each imported once per run.
-Library          ../common/BatteryElection.py
-Library          ElectionStack.py
+Library          BatteryElection
+Library          ElectionStack
 Test Teardown    Remove the local fixture and CLI session
 Test Timeout     10 minutes
 Test Tags        lane-stack

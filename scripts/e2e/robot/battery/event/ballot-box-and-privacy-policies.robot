@@ -11,8 +11,8 @@ Documentation    OVCS-only event policies the services act on: ballot box seals,
 ...              so the cases that need one observe the refusal OVCS gives without it.
 ...              Release 10.1 has none of these policies (no seals, receipts, credentials or
 ...              ballot identity), so the whole suite is tagged product:ovcs.
-Library          ../common/BatteryElection.py
-Library          EventContracts.py
+Library          BatteryElection
+Library          EventContracts
 Test Teardown    Archive the election event and remove the local fixture
 Test Timeout     15 minutes
 Test Tags        lane-stack    service-behaviour    layer:service-behaviour    product:ovcs

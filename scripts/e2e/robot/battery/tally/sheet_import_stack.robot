@@ -13,7 +13,7 @@ Documentation    Paper counts imported from a canonical CSV, as the import previ
 ...              (packages/windmill/src/services/tally_sheet_import/validation.rs:25-36;
 ...              packages/sequent-core/src/services/tally_sheet_validation.rs:131-149,207-233).
 ...              Hand count for each case: two unblank valid ballots and max_votes 1.
-Library          TallyStack.py
+Library          TallyStack
 Test Teardown    Archive the election event and remove the local fixture
 Test Timeout     15 minutes
 Test Tags        lane-stack    scope:tally_sheet

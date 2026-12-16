@@ -18,8 +18,8 @@ Documentation     Display settings do not change what a ballot means.
 ...               A seed picks the backgrounds from the fixed list of combinations. Replay a run
 ...               with `--variable BACKGROUND_SEED:<seed>`; the seed is in the suite metadata,
 ...               in each case name and in its tags.
-Library           BallotAudit.py
-Library           BallotBackgrounds.py
+Library           BallotAudit
+Library           BallotBackgrounds
 Test Tags         lane-core    family:ballot-background    layer:core-library
 
 *** Variables ***

@@ -12,8 +12,8 @@ Documentation     Ballots cast on the isolated stack and counted by the product'
 ...               nothing. Blank votes are allowed, the contest takes 0 to 1 choices and whole
 ...               blank ballots stay disabled in every case. Ballots are cast unopened.
 ...               The two tracker cases need the OVCS ballot tracker policy (product:ovcs).
-Library           ../common/BatteryElection.py
-Library           BallotStack.py
+Library           BatteryElection
+Library           BallotStack
 Test Teardown     Remove the local fixture and CLI session
 Test Tags         lane-stack    family:ballot-meaning    layer:tally-behaviour
 

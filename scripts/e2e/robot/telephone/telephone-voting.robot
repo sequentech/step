@@ -8,8 +8,8 @@ Documentation    Opt-in: telephone voters call the pinned Beyond IVR simulator (
 ...              public telephone load test driver (step-cli scripts/run_telephone_load_test.py) with
 ...              the operator's ivr-cli; no client is substituted. Outside the battery, in no default
 ...              lane, shard or coverage account; see README.md for how to run it and for its status.
-Library          ../battery/common/BatteryElection.py
-Library          TelephoneVoting.py
+Library          BatteryElection
+Library          TelephoneVoting
 Test Setup       The operator has supplied the pinned Beyond telephone simulator
 Test Teardown    Remove the local fixture and CLI session
 Test Timeout     30 minutes

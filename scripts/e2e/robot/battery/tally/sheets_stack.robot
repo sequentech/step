@@ -8,7 +8,7 @@ Documentation    Paper tally sheets as a clerk enters them and a supervisor revi
 ...              `step-cli step tally-sheet review` (harvest /create-new-tally-sheet and
 ...              /review-tally-sheet). What the product stored is read back from Hasura.
 Resource         fixed_intention.resource
-Library          TallyStack.py
+Library          TallyStack
 Test Setup       An imported mayoral election with North and South side by side
 Test Teardown    Remove the local fixture and CLI session
 Test Timeout     15 minutes

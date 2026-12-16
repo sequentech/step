@@ -9,8 +9,8 @@ Documentation    The channels an election offers decide which ballots it accepts
 ...              early voting need their own sign-in clients, and OVCS acts on no paper flag
 ...              (sequent-core election_config/validate.rs:138-147; tally sheets are entered by the
 ...              administrator).
-Library          ../common/BatteryElection.py
-Library          EventContracts.py
+Library          BatteryElection
+Library          EventContracts
 Test Teardown    Remove the local fixture and CLI session
 Test Timeout     15 minutes
 Test Tags        lane-stack    scope:voting_channels

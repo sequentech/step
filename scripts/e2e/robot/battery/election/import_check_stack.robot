@@ -18,8 +18,8 @@ Documentation    Election and contest values the OVCS import check refuses befor
 ...              OVCS only (product:ovcs): release 10.1 has no sequent-core election_config, so
 ...              harvest checks only the zip and JSON shape and these values fail inside the
 ...              import task instead.
-Library          ../common/BatteryElection.py
-Library          ElectionStack.py
+Library          BatteryElection
+Library          ElectionStack
 Test Teardown    Remove the local fixture and CLI session
 Test Timeout     5 minutes
 Test Tags        lane-stack    product:ovcs

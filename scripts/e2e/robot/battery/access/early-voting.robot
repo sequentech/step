@@ -10,7 +10,7 @@ Documentation    An online ballot cast while early voting is open and online vot
 ...              and needs an eligible area for an open early-voting channel, so a second area
 ...              offers early voting; release 10.1 keeps the channel in the cast vote's annotations
 ...              and opens the channel without that area.
-Library          ../common/BatteryElection.py
+Library          BatteryElection
 Test Teardown    Remove the local fixture and CLI session
 Test Tags        lane-stack    family:access    scope:area.presentation    field:allow_early_voting
 

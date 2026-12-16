@@ -9,7 +9,7 @@ Documentation    A corrected paper count replaces the one it corrects in the tal
 ...              the correction approved. Counting only the correction gives Alice 5, Bob 3, Carol 2;
 ...              counting both would give Alice 5, Bob 5, Carol 2.
 Resource         fixed_intention.resource
-Library          TallyStack.py
+Library          TallyStack
 Test Teardown    Archive the election event and remove the local fixture
 Test Timeout     45 minutes
 Test Tags        lane-stack    scope:tally_sheet    family:tally-rollup

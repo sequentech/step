@@ -8,8 +8,8 @@ Documentation    Texts, addresses and grouped settings of an election event, fro
 ...              contracts only: what a voter sees is the portal family's concern. Receipts, time
 ...              zones and lifecycle policies are OVCS settings (product:ovcs); the browser tab icon
 ...              and title are release 10.1 settings (product:release-10.1).
-Library          ../common/BatteryElection.py
-Library          EventContracts.py
+Library          BatteryElection
+Library          EventContracts
 Test Timeout     10 minutes
 Test Tags        lane-stack    contract    layer:import-persistence-publication-contract
 

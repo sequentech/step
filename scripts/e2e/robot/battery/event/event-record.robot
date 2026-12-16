@@ -7,8 +7,8 @@ Documentation    The election event record itself: identifiers, labels, audit li
 ...              style, so these are import and storage contracts read from the product database.
 ...              The election's own channels, which decide whether a ballot is accepted, are
 ...              exercised with real ballots in voting-channels.robot.
-Library          ../common/BatteryElection.py
-Library          EventContracts.py
+Library          BatteryElection
+Library          EventContracts
 Test Timeout     10 minutes
 Test Tags        lane-stack    contract    layer:import-persistence-publication-contract
 
