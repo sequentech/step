@@ -22,6 +22,7 @@ pub mod event_branding;
 pub mod event_contracts;
 pub mod evidence;
 pub mod fixtures;
+pub mod framing;
 pub mod instructions;
 pub mod journeys;
 pub mod lane_guard;
