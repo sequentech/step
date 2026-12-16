@@ -600,6 +600,15 @@ const frenchTranslation: TranslationType = {
                 css: "CSS personnalisé",
                 skipElectionList: "Passer l'écran pour choisir l'élection",
                 showUserProfile: "Afficher le profil utilisateur",
+                publicBallotLookupPolicy: {
+                    policyLabel: "Consultation publique des bulletins",
+                    helperText:
+                        "Avec Activée, toute personne disposant d'un identifiant de bulletin peut vérifier sans se connecter si ce bulletin est dans l'urne. La réponse est seulement trouvé ou non trouvé. Le lien et le code QR du reçu mènent alors à cette page publique. Après l'avoir modifié, générez et publiez à nouveau les bulletins pour que la page publique en tienne compte.",
+                    options: {
+                        disabled: "Désactivée",
+                        enabled: "Activée",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Afficher les logs de vote",
                     options: {

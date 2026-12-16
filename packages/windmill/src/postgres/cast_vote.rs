@@ -6,6 +6,9 @@ use anyhow::{anyhow, Result};
 use deadpool_postgres::Transaction;
 use sequent_core::ballot::VotingStatusChannel;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
+use sequent_core::types::public_ballot_lookup::{
+    PublicBallotLookupPolicy, PUBLIC_BALLOT_LOOKUP_POLICY_KEY,
+};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -401,6 +404,67 @@ pub async fn has_valid_cast_vote(
         )
         .await
         .map_err(|err| anyhow!("Error checking for valid cast votes: {}", err))?;
+
+    Ok(row.get("found"))
+}
+
+/// Answers the public "Locate your ballot" check: whether a ballot with this
+/// exact Ballot ID is recorded in the ballot box of the election. <br/>
+/// Only `valid` and `in-progress` ballots count: both are in the ballot box,
+/// and answering the same for them keeps a re-vote private. A `discarded`
+/// ballot is not found. <br/>
+/// The election event's `public_ballot_lookup_policy` is checked in the same
+/// query, so a disabled policy, an unknown event and a wrong election are all
+/// plain "not found" and cost one round trip.
+#[instrument(skip(hasura_transaction, ballot_id), err)]
+pub async fn is_ballot_publicly_recorded(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    election_id: &Uuid,
+    ballot_id: &str,
+) -> Result<bool> {
+    let statuses = vec![
+        CastVoteStatus::Valid.to_string(),
+        CastVoteStatus::InProgress.to_string(),
+    ];
+    let enabled = PublicBallotLookupPolicy::Enabled.to_string();
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM sequent_backend.cast_vote cv
+                    JOIN sequent_backend.election_event ee ON
+                        ee.id = cv.election_event_id AND
+                        ee.tenant_id = cv.tenant_id
+                    WHERE
+                        cv.election_event_id = $2 AND
+                        cv.election_id = $3 AND
+                        cv.ballot_id = $4 AND
+                        cv.tenant_id = $1 AND
+                        cv.status = ANY($5) AND
+                        ee.presentation->>$7 = $6
+                ) AS found
+            "#,
+        )
+        .await?;
+
+    let row = hasura_transaction
+        .query_one(
+            &statement,
+            &[
+                tenant_id,
+                election_event_id,
+                election_id,
+                &ballot_id,
+                &statuses,
+                &enabled,
+                &PUBLIC_BALLOT_LOOKUP_POLICY_KEY,
+            ],
+        )
+        .await
+        .map_err(|err| anyhow!("Error looking up a ballot: {}", err))?;
 
     Ok(row.get("found"))
 }

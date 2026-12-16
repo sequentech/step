@@ -597,6 +597,15 @@ const galegoTranslation: TranslationType = {
                 css: "CSS Personalizado",
                 skipElectionList: "Omitir Pantalla de Lista de Eleccións",
                 showUserProfile: "Mostrar Perfil do Usuario",
+                publicBallotLookupPolicy: {
+                    policyLabel: "Consulta pública de papeletas",
+                    helperText:
+                        "Con Activada, calquera persoa cun ID de papeleta pode comprobar sen iniciar sesión se esa papeleta está na urna. A resposta é só atopada ou non atopada. A ligazón e o código QR do xustificante levan entón a esa páxina pública. Despois de cambialo, xera e publica de novo as papeletas para que a páxina pública o teña en conta.",
+                    options: {
+                        disabled: "Desactivada",
+                        enabled: "Activada",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Mostrar Tab de Logs de Votación",
                     options: {
