@@ -2444,7 +2444,7 @@ mod tests {
 
     /// A page that goes to `lands_on` when a URL is awaited, and records what it waits for.
     struct UrlWaiter {
-        url: String,
+        url: RefCell<String>,
         lands_on: Option<String>,
         waited: RefCell<Vec<Predicate>>,
         elements: RefCell<Vec<String>>,
@@ -2452,11 +2452,14 @@ mod tests {
 
     impl Router for UrlWaiter {
         fn address(&self) -> String {
-            self.url.clone()
+            self.url.borrow().clone()
         }
 
         fn wait_until(&self, predicate: fn(&str) -> bool, _: f64) -> Result<(), Error> {
             self.waited.borrow_mut().push(predicate);
+            if let Some(landed) = &self.lands_on {
+                *self.url.borrow_mut() = landed.clone();
+            }
             Ok(())
         }
 
@@ -2468,7 +2471,7 @@ mod tests {
 
     fn waiter(path: &str) -> UrlWaiter {
         UrlWaiter {
-            url: format!("{ORIGIN}{path}"),
+            url: RefCell::new(format!("{ORIGIN}{path}")),
             lands_on: None,
             waited: RefCell::default(),
             elements: RefCell::default(),
@@ -2527,8 +2530,11 @@ mod tests {
     fn once_on_an_event_page_its_record_is_awaited_before_anything_is_clicked() {
         let mut page = waiter("/");
         page.lands_on = Some(format!("{ORIGIN}/sequent_backend_election_event/e-1"));
-        page.url = page.lands_on.clone().unwrap_or_default();
         // Landed through the redirect: the URL is awaited, then the event's record.
+        await_event_list_redirect(&page).expect("awaited");
+        assert_eq!(page.waited.borrow().len(), 1);
+        assert_eq!(*page.elements.borrow(), [".events-box"]);
+        let page = waiter("/sequent_backend_election_event/e-1?tabIndex=1");
         await_event_list_redirect(&page).expect("awaited");
         assert_eq!(*page.elements.borrow(), [".events-box"]);
         for path in ["/settings", "/sequent_backend_election/x"] {
