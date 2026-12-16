@@ -281,6 +281,8 @@ def election_event_exists(event_id: str) -> bool:
         "query($id:uuid!){sequent_backend_election_event_by_pk(id:$id){id}}",
         {"id": event_id},
     )
+    if result.get("errors"):
+        raise RuntimeError(f"could not look up election event {event_id}: {errors(result)}")
     return data(result, "sequent_backend_election_event_by_pk") is not None
 
 
