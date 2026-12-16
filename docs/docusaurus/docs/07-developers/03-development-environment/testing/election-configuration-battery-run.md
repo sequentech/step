@@ -63,6 +63,32 @@ directory of its own, so it does not touch a developer stack.
    `robot/<lane>/output.xml` is Robot's schema 5 for any other result tool; the browser lane also
    writes `log.html` and `report.html`.
 
+### Evidence, downloads and portal views
+
+Every failed case, and the first passing case with an election event in each suite file, keeps
+its evidence in `robot/<lane>/evidence/<test id>/`: the election event export (without the
+bulletin boards' signing keys), the tally results and reports, the electoral log, the event's task
+logs, and the data the Explorer renders as the **event and the tally in the admin portal** and
+the **ballot in the voting portal**, with the portals' own code. The Explorer lists the files
+under **Downloads** and shows the views as tabs beside the story. Set `STEP_E2E_EVIDENCE=` (empty)
+to turn capture off. To see the views live rather than as tables, build the embeds once and hand
+them to the Explorer:
+
+```bash
+scripts/e2e/build-explorer-embeds.sh .cache/explorer-embeds
+node packages/election-test-explorer/index.mjs serve <results directory>/robot --embeds .cache/explorer-embeds
+```
+
+On this branch the admin embed is `packages/admin-portal/embed.html` (`src/embed/`, protocol
+`sequent.admin-preview` version 1) and the voter embed is `packages/voting-portal/embed.html`
+(`src/embed/`, protocol `sequent.voter-preview` version 2): the voting portal's own
+`PreviewPublicationEvent` screens, fed the document the framing window sends instead of a
+fetched publication. Both build with Vite into one self-contained file that opens from `file://`.
+
+The Explorer also lists every tag with its count, suggests tags, suites and files as you search
+(`tag:`, `suite:` and `file:` terms combine), and explains a failure: the step that failed, the
+error, expected against actual, and what such an error usually means.
+
 Before each stack lane, `run.sh` also stops with the names of any service that is unhealthy,
 restarting or exited with an error, rather than letting the cases fail one by one.
 
@@ -222,7 +248,8 @@ The work is too long for one hosted job, so the workflow splits it:
 | `checks` | The Explorer and step-robot tests, a step-robot dry run of the core, stack and plurality lanes that requires every keyword to be ported, every harness unit-test module, the plan tests, a Robot dry run and `check_harness.py` |
 | `build` | Builds the service images, the release binaries, step-robot and the examples once, uploads them for the shards and saves the cargo cache |
 | `battery` | Eight shards on separate runners, each with its own stack from the build job's images and binaries: `core`, `plurality`, `stack-event`, `stack-election-access-ballot`, `stack-tally`, `browser-admin-event`, `browser-portal-layout` and `browser-portal-voter` |
-| `coverage` | Strict coverage over every shard's `output.xml`, and one Election Test Explorer for every shard; runs even when a shard failed, but not when the run was cancelled |
+| `embeds` | Builds the voting-portal and admin-portal embeds the Explorer frames for a test's ballot, event and tally |
+| `coverage` | Strict coverage over every shard's `output.xml`, and one Election Test Explorer for every shard, with its evidence and the embeds; runs even when a shard or the embeds failed, but not when the run was cancelled |
 
 The `checks` job runs every unit-test module under `scripts/e2e` in one process with the pinned
 Robot wheel: `PYTHONPATH=<wheel> python3 -m scripts.e2e.preflight`. It finds the modules by name
@@ -356,6 +383,7 @@ Explorer for every shard, and links it in the run summary. A shard's artifact ho
 | --- | --- |
 | `robot/core/`, `robot/plurality/`, `robot/stack/`, `robot/browser/` | `output.xml` of each lane; `log.html` and `report.html` of the browser lane |
 | `robot/<lane>/explorer/explorer.json` | The lane's Election Test Explorer data |
+| `robot/<lane>/evidence/<test id>/` | Evidence of a failed case and of one passing case per suite file: `evidence.json`, the event export without signing keys, tally results and reports, the electoral log, task logs and the portal views' data |
 | `robot/combined/` | All lanes merged with `rebot` |
 | `robot/browser/browser/*.png` | One screenshot per passing browser case |
 | `robot/browser/browser/demo-PC-08/NN-*.png` | The demo story: one synthetic voter goes from the election list through the voting screen, review and the unfilled-positions dialog to the receipt |
@@ -372,7 +400,11 @@ only if the scan passes. The coverage job scans its report the same way. The sec
 - a configured value that is also a Compose service name (`trustee1`) or is shorter (`admin`) where a
   credential goes: after a password, secret or token key or flag, in URL user information, or in an
   `Authorization` header, Basic credentials included. Elsewhere such values are ordinary names;
-- a downloaded auditable ballot, matched by file name or content, or a ballot `randomness` value.
+- a downloaded auditable ballot, matched by file name or content, or a ballot `randomness` value;
+- a file named like the bulletin boards' protocol manager keys (`export_protocol_manager_keys-*`).
+
+It reads inside zip and tar archives, nested ones included, and inside SQLite databases, so an
+evidence folder's event export and results database are scanned as well as its JSON.
 
 When the scan refuses a shard's report, `scripts/e2e/withheld_summary.py` uploads in its place, under
 the same artifact name, `withheld.md` and `withheld.json`. They list each case's name and status with

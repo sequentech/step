@@ -815,6 +815,21 @@ class WorkflowShardTests(unittest.TestCase):
         self.assertNotIn("pattern:", battery)
         self.assertIn("background-seed.json", battery)
 
+    def test_shards_publish_evidence_and_the_explorer_frames_the_portal_embeds(self):
+        workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
+        battery = workflow[workflow.index("\n  battery:\n"):workflow.index("\n  embeds:\n")]
+        embeds = workflow[workflow.index("\n  embeds:\n"):workflow.index("\n  coverage:\n")]
+        coverage = workflow[workflow.index("\n  coverage:\n"):]
+        self.assertIn("find robot -type f -path 'robot/*/evidence/s*/*'", battery)
+        self.assertIn('scripts/e2e/build-explorer-embeds.sh "$RUNNER_TEMP/embeds"', embeds)
+        self.assertIn("name: election-test-explorer-embeds", embeds)
+        self.assertIn("needs: [plan, battery, embeds]", coverage)
+        self.assertIn('if [[ "${{ needs.embeds.result }}" != success ]]; then', coverage)
+        self.assertIn("name: election-test-explorer-embeds", coverage)
+        self.assertIn('--embeds "$RUNNER_TEMP/embeds"', coverage)
+        run_sh = (fixtures.ROOT / "scripts/e2e/run.sh").read_text()
+        self.assertIn('--env "STEP_E2E_EVIDENCE_DIR=${STEP_E2E_EVIDENCE-/out/robot/$lane/evidence}"', run_sh)
+
     def test_the_coverage_job_requires_the_integration_account(self):
         workflow = (fixtures.ROOT / ".github/workflows/robot-election.yml").read_text()
         self.assertIn("coverage.py --strict --require-integration", workflow)
