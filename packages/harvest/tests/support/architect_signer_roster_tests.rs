@@ -107,6 +107,18 @@ fn roster_admin_requires_a_verified_tenant_realm_portal_access_token() {
 }
 
 #[test]
+fn only_the_subjects_own_human_account_is_accepted() {
+    assert!(is_own_human_account("admin-1", Some("admin-1"), None));
+    assert!(!is_own_human_account("admin-1", Some("admin-2"), None));
+    assert!(!is_own_human_account("admin-1", None, None));
+    assert!(!is_own_human_account(
+        "admin-1",
+        Some("admin-1"),
+        Some("api-key-client")
+    ));
+}
+
+#[test]
 fn human_directory_search_is_a_bounded_quoted_term() {
     assert_eq!(
         human_directory_search("id:admin_100%@example.test").as_deref(),
