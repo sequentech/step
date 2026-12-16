@@ -391,7 +391,9 @@ robot_in() {
     compose run --rm --no-deps --name "$container" ${lane_env[@]+"${lane_env[@]}"} \
         --env "TMPDIR=$scratch_root" --env "STEP_E2E_TMP_ROOT=$scratch_root" \
         --env "STEP_E2E_SUITE_MIN_FREE_MB=${STEP_E2E_SUITE_MIN_FREE_MB:-1024}" \
-        --env "STEP_E2E_TMP_REPORT=${STEP_E2E_TMP_REPORT:-}" --env "STEP_E2E_PRODUCT=$product" "${runner[@]}" \
+        --env "STEP_E2E_TMP_REPORT=${STEP_E2E_TMP_REPORT:-}" \
+        --env "STEP_E2E_EVIDENCE_DIR=${STEP_E2E_EVIDENCE-/out/robot/$lane/evidence}" \
+        --env "STEP_E2E_PRODUCT=$product" "${runner[@]}" \
         --listener scripts.e2e.journeys.lane_guard.LaneGuard \
         --variable "BACKGROUND_SEED:$background_seed" --metadata "Background seed:$background_seed" \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
