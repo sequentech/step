@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io> -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Robot Framework 7.4.2 output of the suite in tests.rs; @DIR@ is the suite's directory. -->
+<robot generator="Robot 7.4.2 (Python 3.11.2 on linux)" generated="2026-12-16T02:20:11.561833" rpa="false" schemaversion="5">
+<suite id="s1" name="Stored" source="@DIR@/stored.robot">
+<test id="s1-t1" name="Stored audit button read back" line="5">
+<kw name="Audit Button Is Read" owner="AuditProbe">
+<status status="PASS" start="2026-12-16T02:20:11.582482" elapsed="0.000105"/>
+</kw>
+<tag>lane-stack</tag>
+<status status="PASS" start="2026-12-16T02:20:11.582028" elapsed="0.000645"/>
+</test>
+<status status="PASS" start="2026-12-16T02:20:11.562536" elapsed="0.020336"/>
+</suite>
+<statistics>
+<total>
+<stat pass="1" fail="0" skip="0">All Tests</stat>
+</total>
+<tag>
+<stat pass="1" fail="0" skip="0">lane-stack</stat>
+</tag>
+<suite>
+<stat name="Stored" id="s1" pass="1" fail="0" skip="0">Stored</stat>
+</suite>
+</statistics>
+<errors>
+</errors>
+</robot>

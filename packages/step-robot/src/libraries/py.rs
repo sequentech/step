@@ -307,7 +307,7 @@ fn ascii_string(out: &mut String, text: &str) {
             '\t' => out.push_str("\\t"),
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
-            c if c.is_ascii() && (c as u32) >= 0x20 => out.push(c),
+            ' '..='~' => out.push(c),
             c => {
                 let mut units = [0u16; 2];
                 for unit in c.encode_utf16(&mut units) {
@@ -643,6 +643,25 @@ pub fn from_value(value: &Value) -> Json {
     }
 }
 
+/// A JSON value as the Python object a keyword returns to Robot.
+pub fn to_value(value: &Json) -> Value {
+    match value {
+        Json::Null => Value::None,
+        Json::Bool(flag) => Value::Bool(*flag),
+        Json::Number(number) => number.as_i64().map_or_else(
+            || Value::Float(number.as_f64().unwrap_or(f64::NAN)),
+            Value::Int,
+        ),
+        Json::String(text) => Value::Str(text.clone()),
+        Json::Array(items) => Value::List(items.iter().map(to_value).collect()),
+        Json::Object(map) => Value::Dict(
+            map.iter()
+                .map(|(key, value)| (key.clone(), to_value(value)))
+                .collect(),
+        ),
+    }
+}
+
 /// `literal(value)` of the Python libraries: strings parsed as JSON when they are JSON.
 pub fn literal_value(value: &Value) -> Json {
     match value {
@@ -772,6 +791,7 @@ mod tests {
             "{\"a\": 1.0, \"b\": \"\\u00e9\\n\"}"
         );
         assert_eq!(Dumps::COMPACT.write(&json!({"a": [1, 2]})), "{\"a\":[1,2]}");
+        assert_eq!(dumps(&json!("\u{7f}\u{1f}~")), "\"\\u007f\\u001f~\"");
     }
 
     #[test]

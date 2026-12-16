@@ -82,6 +82,18 @@ pub fn product() -> Result<String, Failure> {
     resolve(std::env::var(VARIABLE).ok(), &file())
 }
 
+/// The product under test of the checkout at `root`: `STEP_E2E_PRODUCT` when set,
+/// otherwise its `scripts/e2e/product` (the battery tools read the file of their own checkout).
+///
+/// # Errors
+/// `ValueError` when neither names a known product.
+pub fn product_of(root: &Path) -> Result<String, Failure> {
+    resolve(
+        std::env::var(VARIABLE).ok(),
+        &root.join("scripts/e2e/product"),
+    )
+}
+
 /// Whether the product under test is OVCS.
 ///
 /// # Errors

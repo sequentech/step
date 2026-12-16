@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! The libraries the test data can import: native Rust libraries, plus the
-//! catalogue of keywords that are still to be ported.
+//! catalogue of keyword signatures.
 //!
-//! `pending.json` lists the keyword signatures of the original Python
-//! libraries. A pending keyword resolves in a dry run, so the suite structure
-//! can be checked before every keyword is ported, and fails with a clear
-//! message when run. A native keyword with the same name replaces it.
+//! `pending.json` is the frozen signature contract of the battery's keywords,
+//! taken from the Python libraries step-robot replaced (they are gone). Every
+//! native keyword must match a signature there. A keyword without a native
+//! implementation resolves in a dry run and fails with a clear message when
+//! run; `--require-ported` refuses it.
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -18,7 +19,7 @@ use serde::Deserialize;
 use crate::library::{no_state, ArgSpec, Implementation, KeywordDef, LibraryDef, Scope};
 use crate::names::{normalize, Embedded};
 
-/// The signatures of keywords not yet ported, generated from the Python libraries.
+/// The frozen keyword signatures, taken from the replaced Python libraries.
 const PENDING: &str = include_str!("../pending.json");
 
 #[derive(Deserialize)]
@@ -152,8 +153,8 @@ impl Registry {
 mod native_tests {
     use super::*;
 
-    /// Every native keyword replaces a Python keyword of the same name and arguments,
-    /// so a typo cannot leave the Python one pending and the native one unused.
+    /// Every native keyword matches a catalogued signature of the same name and arguments,
+    /// so a typo cannot leave a catalogued keyword pending and the native one unused.
     #[test]
     fn native_keywords_match_the_python_libraries() {
         let pending: Vec<PendingLibrary> = serde_json::from_str(PENDING).expect("pending.json");

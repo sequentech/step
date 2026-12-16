@@ -213,6 +213,9 @@ pub struct BatteryElection {
     pub contest: Option<String>,
     /// Candidate names by id.
     pub names: BTreeMap<String, Json>,
+    /// Whether the shared event being built opens its kiosk channel with online
+    /// voting (`BallotBehaviour`'s `opens_kiosk` attribute of the builder).
+    pub opens_kiosk: bool,
     pub(crate) portal: Option<Portal>,
 }
 
@@ -575,39 +578,13 @@ impl BatteryElection {
         if status == 0 && !ERROR_LINE.is_match(&output) {
             return Err(assertion("The import was accepted"));
         }
-        let lines = diagnostics::error_head(&diagnostics::redact(&output));
         let mut filter = tenant;
         filter["execution_status"] = json!({"_eq": "FAILED"});
         if let Some(first) = before.first() {
             filter["created_at"] = json!({"_gt": py::at(first, "created_at")?});
         }
         let failed = self.tasks(filter, 5)?;
-        let mut reasons = Vec::new();
-        for row in &failed {
-            for entry in row
-                .get("logs")
-                .and_then(Json::as_array)
-                .into_iter()
-                .flatten()
-            {
-                let text = match entry {
-                    Json::String(text) => text.clone(),
-                    other => py::str(other),
-                };
-                if text.contains("Error") {
-                    let message = match entry {
-                        Json::Object(map) => map.get("log_text").map(py::str).unwrap_or_default(),
-                        other => py::str(other),
-                    };
-                    reasons.push(diagnostics::redact(&message));
-                }
-            }
-        }
-        let message = lines
-            .into_iter()
-            .chain(reasons)
-            .collect::<Vec<_>>()
-            .join("\n");
+        let message = refusal_message(&output, &failed);
         self.last_outcome = Some(Outcome::new("Import", false, "import-refused", &message));
         ctx.info(format!(
             "The import was refused. Found {} failed task(s) since it began.",
@@ -1711,6 +1688,38 @@ impl BatteryElection {
     }
 }
 
+/// A refused import's reasons: step-cli's error lines, then the "Error" entries
+/// of the failed import tasks' logs, every one redacted.
+fn refusal_message(output: &str, failed: &[Json]) -> String {
+    let lines = diagnostics::error_head(&diagnostics::redact(output));
+    let mut reasons = Vec::new();
+    for row in failed {
+        for entry in row
+            .get("logs")
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let text = match entry {
+                Json::String(text) => text.clone(),
+                other => py::str(other),
+            };
+            if text.contains("Error") {
+                let message = match entry {
+                    Json::Object(map) => map.get("log_text").map(py::str).unwrap_or_default(),
+                    other => py::str(other),
+                };
+                reasons.push(diagnostics::redact(&message));
+            }
+        }
+    }
+    lines
+        .into_iter()
+        .chain(reasons)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn unpack_message(got: usize, expected: usize) -> String {
     if got < expected {
         format!("not enough values to unpack (expected {expected}, got {got})")
@@ -2488,5 +2497,97 @@ mod tests {
             .collect();
         assert_eq!(sources, [json!("receipt"), json!("box"), json!("hidden")]);
         assert_eq!(rows[0]["ballot_id"], json!("r1"));
+    }
+
+    // Ported from SeveralElectionsTests in scripts/e2e/test_robot.py.
+
+    use crate::library::{Args, KwResult};
+    use crate::output::Status;
+    use crate::test_support::{
+        fragments_left, in_child, run_keyword, SYNTHETIC_JWT, SYNTHETIC_SECRET,
+    };
+    use crate::value::Value;
+
+    #[test]
+    fn the_election_is_only_defined_for_a_single_election_event() {
+        let mut library = BatteryElection {
+            elections: vec![json!({"id": "first", "external_id": "council-a"})],
+            ..BatteryElection::default()
+        };
+        assert_eq!(library.election().expect("one election"), "first");
+        library
+            .elections
+            .push(json!({"id": "second", "external_id": "council-b"}));
+        let failure = library.election().expect_err("two elections");
+        assert!(
+            failure.message.contains("2 elections"),
+            "{}",
+            failure.message
+        );
+    }
+
+    #[test]
+    fn the_lines_an_import_refusal_logs_are_redacted() {
+        let env = [(
+            "ROBOT_PROBE_PASSWORD",
+            std::ffi::OsStr::new(SYNTHETIC_SECRET),
+        )];
+        if !in_child(
+            module_path!(),
+            "the_lines_an_import_refusal_logs_are_redacted",
+            &env,
+        ) {
+            return;
+        }
+        let task = json!({
+            "created_at": "2026-01-01T00:00:00Z",
+            "logs": [{"log_text": format!("Error: bad {SYNTHETIC_JWT}")}],
+        });
+        let output = format!("Error! import failed with {SYNTHETIC_SECRET}\n");
+        // import_refused logs only the number of failed tasks; the outcome holds the lines.
+        let text = refusal_message(&output, &[task]);
+        assert!(text.contains("import failed with <redacted>"), "{text}");
+        assert!(text.contains("Error: bad <redacted token>"), "{text}");
+        assert_eq!(
+            fragments_left(&text, SYNTHETIC_SECRET),
+            Vec::<String>::new()
+        );
+        for segment in SYNTHETIC_JWT.split('.') {
+            assert_eq!(fragments_left(&text, segment), Vec::<String>::new());
+        }
+    }
+
+    #[test]
+    fn an_import_refusal_matches_display_and_debug_formatted_reasons() {
+        fn body(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+            let mut library = BatteryElection::default();
+            let reason = r#"invalid type: string "robot-sometimes", expected a boolean"#;
+            for line in [
+                format!("Error: Error processing election event document: {reason}"),
+                r#"Error checking import: Error("invalid type: string \"robot-sometimes\", expected a boolean")"#
+                    .to_string(),
+            ] {
+                library.last_outcome =
+                    Some(Outcome::new("Import", false, "import-refused", &line));
+                library.import_refusal_reports(ctx, reason)?;
+            }
+            library.last_outcome = Some(Outcome::new(
+                "Import",
+                false,
+                "import-refused",
+                "Error: task failed",
+            ));
+            let failure = library
+                .import_refusal_reports(ctx, reason)
+                .expect_err("an unreported reason");
+            assert!(
+                failure.message.contains("does not report"),
+                "{}",
+                failure.message
+            );
+            Ok(Value::None)
+        }
+        let (status, message) = run_keyword(body);
+        assert_eq!(status, Status::Pass, "{message}");
     }
 }

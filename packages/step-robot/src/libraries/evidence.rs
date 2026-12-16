@@ -3,7 +3,7 @@
 
 //! Downloadable evidence and portal-view data of a battery case, for the
 //! Election Test Explorer. Ported from
-//! `scripts/e2e/robot/battery/common/evidence.py`; both capture the same files.
+//! `scripts/e2e/robot/battery/common/evidence.py`, now removed.
 //!
 //! Contract v1, sections 1-3. With `STEP_E2E_EVIDENCE_DIR` set, the
 //! `end_test` hook of every library that holds a case's election event

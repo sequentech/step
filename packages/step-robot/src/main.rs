@@ -3,8 +3,7 @@
 
 //! `step-robot`: runs STEP's `.robot` test data with Rust keyword libraries.
 //!
-//! The options mirror the Robot Framework options STEP's scripts use, so
-//! `python3 -m robot ARGS` becomes `step-robot ARGS`.
+//! The options mirror the Robot Framework options STEP's scripts use.
 
 use std::io::Write as _;
 use std::path::PathBuf;
@@ -231,8 +230,13 @@ fn run(cli: Cli) -> Result<u8> {
         runner.add_listener(Box::new(LiveExplorer(live)));
     }
     let result = runner.run(&mut root);
+    // Python's atexit handler. Left to the thread-local's destructor, the socket's
+    // close frame would need rand's thread-local generator, already destroyed at
+    // exit, and the process would abort after writing nothing more.
+    step_robot::browser::session::stop();
     step_robot::libraries::election_stack::cleanup_imported();
     step_robot::libraries::event_contracts::cleanup_imported();
+    step_robot::libraries::shared_events::cleanup_ready();
     step_robot::libraries::scratch::remove_process_root();
     let mut errors: Vec<Message> = build_errors
         .0
@@ -311,6 +315,10 @@ fn run(cli: Cli) -> Result<u8> {
 }
 
 fn main() -> ExitCode {
+    // `step-robot TOOL ARGS...` runs a harness tool (see `step_robot::tools`).
+    if let Some(code) = step_robot::tools::dispatch(&std::env::args().collect::<Vec<_>>()) {
+        return ExitCode::from(code);
+    }
     let cli = Cli::parse();
     match run(cli) {
         Ok(code) => ExitCode::from(code),

@@ -300,6 +300,14 @@ impl Ctx<'_> {
         self.runner.log("INFO", text.into());
     }
 
+    /// Logs HTML at `INFO`, as Robot's `logger.info(html, html=True)`.
+    pub fn info_html(&mut self, html: impl Into<String>) {
+        self.runner.log(
+            "INFO",
+            format!("{}{}", crate::output::HTML_PREFIX, html.into()),
+        );
+    }
+
     /// Logs a message at `WARN`; it also goes to the run's errors.
     pub fn warn(&mut self, text: impl Into<String>) {
         let text = text.into();
@@ -1395,9 +1403,9 @@ impl Runner {
             self.pending_used
                 .insert(format!("{}.{}", library.name, keyword.name));
             return Err(Failure::fail(format!(
-                "Keyword '{}.{}' has not been ported to Rust yet. Port it from the Python library {}.py \
-                 into packages/step-robot.",
-                library.name, keyword.name, library.name
+                "Keyword '{}.{}' has not been ported to Rust yet. Port it into packages/step-robot \
+                 with the signature pending.json records.",
+                library.name, keyword.name
             )));
         };
         let mut bound = match &keyword.embedded {

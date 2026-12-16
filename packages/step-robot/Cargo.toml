@@ -17,6 +17,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1.0"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10"
 clap = { version = "4.5", features = ["derive"] }
 indexmap = "2"
 regex = "1"
@@ -26,6 +27,7 @@ csv = "1.1"
 uuid = { version = "1.5", features = ["v4"] }
 tempfile = "3"
 ureq = "2.12"
+tungstenite = { version = "0.21", default-features = false, features = ["handshake"] }
 url = "2.5"
 sha2 = "0.10"
 base64 = "0.22"
@@ -33,5 +35,12 @@ rand = "0.8"
 hex = "0.4"
 rusqlite = { version = "0.32", features = ["bundled"] }
 roxmltree = "0.20"
+quick-xml = "0.41"
 signal-hook = "0.3"
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
+tar = "0.4"
+flate2 = "1"
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1"
+x509-parser = { version = "0.18", default-features = false }

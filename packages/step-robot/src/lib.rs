@@ -6,6 +6,7 @@
 //! keyword library are Rust, and results are written as Robot's
 //! `output.xml` so existing report tools keep working.
 
+pub mod browser;
 pub mod builtin;
 pub mod exec;
 pub mod explorer;
@@ -19,5 +20,8 @@ pub mod parser;
 pub mod registry;
 pub mod select;
 pub mod suite;
+#[cfg(test)]
+mod test_support;
+pub mod tools;
 pub mod value;
 pub mod vars;
