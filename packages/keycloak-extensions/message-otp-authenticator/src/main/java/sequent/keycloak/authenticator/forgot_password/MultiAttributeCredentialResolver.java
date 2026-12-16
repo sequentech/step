@@ -19,6 +19,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import lombok.extern.jbosslog.JBossLog;
 import org.keycloak.common.util.Time;
+import org.keycloak.connections.jpa.JpaConnectionProvider;
 import org.keycloak.credential.hash.PasswordHashProvider;
 import org.keycloak.models.KeycloakContext;
 import org.keycloak.models.KeycloakSession;
@@ -29,7 +30,11 @@ import org.keycloak.models.UserCredentialModel;
 import org.keycloak.models.UserLoginFailureModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.models.credential.PasswordCredentialModel;
+import org.keycloak.models.utils.LoginFailureUtils;
 import org.keycloak.services.managers.BruteForceProtector;
+import org.keycloak.services.managers.DefaultBlockingBruteForceProtector;
+import org.keycloak.services.managers.DefaultBruteForceProtector;
+import org.keycloak.services.managers.DefaultLockingBruteForceProtector;
 
 /**
  * Resolves a user from one or more configured attributes plus a password, without a username.
@@ -437,8 +442,9 @@ public final class MultiAttributeCredentialResolver {
     }
 
     // Keycloak's default brute-force protector holds every account a request asks it about until
-    // that request ends, so asking it about each candidate would make voters who share these
-    // attributes lock each other out of their own accounts whenever they log in at the same time.
+    // that request ends, and other requests for that account wait meanwhile. Asking it about each
+    // candidate would make voters who share these attributes queue behind each other, and two
+    // requests holding one account each while waiting for the other's would never finish.
     // With more than one candidate, screen them against the stored lockout state instead and
     // consult the protector only for the account that actually authenticates - see resolved().
     // src/test/integration/concurrent-shared-dob-login.py checks this against a running Keycloak.
@@ -546,9 +552,10 @@ public final class MultiAttributeCredentialResolver {
   /**
    * Fails a request whose submitted attributes still matched more than one viable candidate. Under
    * {@link SharedCandidateFailurePolicy#CHARGE_VIABLE_CANDIDATES} each of them is charged with the
-   * same {@link BruteForceProtector#failedLogin} call Keycloak makes for a single attributed user;
-   * that call only records the failure and doesn't hold the account, so candidates who share these
-   * attributes still don't block each other's concurrent logins.
+   * same {@link BruteForceProtector#failedLogin} call Keycloak makes for a single attributed user,
+   * made through {@link #chargeUnreservedFailedLogin} since none of them was reserved; that call
+   * only records the failure and doesn't hold the account, so candidates who share these attributes
+   * still don't block each other's concurrent logins.
    */
   private static Resolution sharedFailure(
       KeycloakSession session,
@@ -557,7 +564,7 @@ public final class MultiAttributeCredentialResolver {
       ThrottleConfig throttleConfig) {
     if (throttleConfig.sharedCandidateFailurePolicy()
         == SharedCandidateFailurePolicy.CHARGE_VIABLE_CANDIDATES) {
-      viableCandidates.forEach(candidate -> chargeFailedLogin(session, realm, candidate));
+      viableCandidates.forEach(candidate -> chargeUnreservedFailedLogin(session, realm, candidate));
     }
     return Resolution.failure();
   }
@@ -567,15 +574,47 @@ public final class MultiAttributeCredentialResolver {
     if (!realm.isBruteForceProtected()) {
       return;
     }
+    charge(session, realm, user, session.getProvider(BruteForceProtector.class));
+  }
+
+  /**
+   * Records a failed login against an account this request did NOT reserve through the protector.
+   *
+   * <p>Keycloak's default {@code DefaultLockingBruteForceProtector} holds an account from its first
+   * use until the request ends. Charging several candidates through it would hold them all, and two
+   * requests taking the same accounts in a different order would wait for each other forever. So
+   * the failure is recorded through a plain {@code DefaultBruteForceProtector} on the session
+   * factory, which does it in a transaction of its own per account and holds nothing. The same goes
+   * for {@code DefaultBlockingBruteForceProtector} ({@code login-failures:v1}), whose {@code
+   * failure()} would corrupt the reservation of another request holding the account. Other
+   * providers get the same call as a reserved account.
+   *
+   * <p>This depends on Keycloak's class layout: {@code DefaultBruteForceProtectorFactory} builds
+   * one of those two classes by default, and {@code DefaultBruteForceProtector} has a public
+   * constructor over the session factory. Checked in 26.8.3. Recheck on every Keycloak upgrade.
+   */
+  static void chargeUnreservedFailedLogin(
+      KeycloakSession session, RealmModel realm, UserModel user) {
+    if (!realm.isBruteForceProtected()) {
+      return;
+    }
+    BruteForceProtector protector = session.getProvider(BruteForceProtector.class);
+    if (protector instanceof DefaultLockingBruteForceProtector
+        || protector instanceof DefaultBlockingBruteForceProtector) {
+      protector = new DefaultBruteForceProtector(session.getKeycloakSessionFactory());
+    }
+    charge(session, realm, user, protector);
+  }
+
+  private static void charge(
+      KeycloakSession session, RealmModel realm, UserModel user, BruteForceProtector protector) {
     KeycloakContext context = session.getContext();
-    session
-        .getProvider(BruteForceProtector.class)
-        .failedLogin(
-            realm,
-            user,
-            context.getConnection(),
-            context.getUri(),
-            Set.of(PasswordCredentialModel.TYPE));
+    protector.failedLogin(
+        realm,
+        user,
+        context.getConnection(),
+        context.getUri(),
+        Set.of(PasswordCredentialModel.TYPE));
   }
 
   /**
@@ -716,26 +755,62 @@ public final class MultiAttributeCredentialResolver {
 
   /**
    * Lockout state as recorded in the store, without the side effects of {@link #lockoutStateOf}:
-   * Keycloak's default {@code DefaultBlockingBruteForceProtector} treats an account as disabled
-   * while another in-flight request is authenticating it, and reserves every account it is asked
-   * about. This mirrors {@code DefaultBruteForceProtector}'s own checks so candidates that are
-   * genuinely locked are still never hashed.
+   * Keycloak's default protector holds every account it is asked about until the request ends. This
+   * mirrors {@code DefaultBruteForceProtector}'s own checks so candidates that are genuinely locked
+   * are still never hashed.
    */
   private static LockoutState storedLockoutStateOf(
       KeycloakSession session, RealmModel realm, UserModel user) {
     if (!realm.isBruteForceProtected()) {
       return LockoutState.NONE;
     }
+    if (session.getProvider(BruteForceProtector.class)
+        instanceof DefaultLockingBruteForceProtector) {
+      return databaseLockoutStateOf(session, realm, user);
+    }
     UserLoginFailureModel failure =
         session.loginFailures().getUserLoginFailure(realm, user.getId());
     if (failure == null) {
       return LockoutState.NONE;
     }
-    if (realm.isPermanentLockout()
-        && failure.getNumTemporaryLockouts() > realm.getMaxTemporaryLockouts()) {
+    return lockoutState(
+        realm, failure.getNumTemporaryLockouts(), failure.getFailedLoginNotBefore());
+  }
+
+  /**
+   * {@link #storedLockoutStateOf} for failures kept in the database, the default since 26.8. {@code
+   * session.loginFailures()} remembers its first answer for an account, even "no failures", for the
+   * rest of the request. Asking it here would make the later check through the protector, once the
+   * account is held, miss failures recorded while waiting for it, so parallel guesses would get
+   * past the lockout. A query for plain values leaves nothing behind.
+   */
+  private static LockoutState databaseLockoutStateOf(
+      KeycloakSession session, RealmModel realm, UserModel user) {
+    long now = Time.currentTimeMillis();
+    long expired = LoginFailureUtils.computeExpirationCutOffTimestampMillis(realm, now);
+    return session
+        .getProvider(JpaConnectionProvider.class)
+        .getEntityManager()
+        .createQuery(
+            "select e.numTemporaryLockouts, e.failedLoginNotBefore from LoginFailureEntity e"
+                + " where e.realmId = :realmId and e.userId = :userId"
+                + " and e.lastFailure > 0 and e.lastFailure >= :expired",
+            Object[].class)
+        .setParameter("realmId", realm.getId())
+        .setParameter("userId", user.getId())
+        .setParameter("expired", expired)
+        .getResultStream()
+        .findFirst()
+        .map(row -> lockoutState(realm, (int) row[0], (long) row[1]))
+        .orElse(LockoutState.NONE);
+  }
+
+  private static LockoutState lockoutState(
+      RealmModel realm, int numTemporaryLockouts, long failedLoginNotBefore) {
+    if (realm.isPermanentLockout() && numTemporaryLockouts > realm.getMaxTemporaryLockouts()) {
       return LockoutState.PERMANENT;
     }
-    return Time.currentTimeMillis() / 1000 < failure.getFailedLoginNotBefore()
+    return Time.currentTimeMillis() / 1000 < failedLoginNotBefore
         ? LockoutState.TEMPORARY
         : LockoutState.NONE;
   }

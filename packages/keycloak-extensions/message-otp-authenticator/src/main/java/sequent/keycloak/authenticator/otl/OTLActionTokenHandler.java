@@ -9,7 +9,9 @@ import jakarta.ws.rs.core.Response;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import lombok.extern.jbosslog.JBossLog;
 import org.keycloak.TokenVerifier.Predicate;
 import org.keycloak.authentication.AuthenticationProcessor;
@@ -21,9 +23,13 @@ import org.keycloak.events.Details;
 import org.keycloak.events.Errors;
 import org.keycloak.events.EventBuilder;
 import org.keycloak.events.EventType;
+import org.keycloak.locale.LocaleSelectorProvider;
 import org.keycloak.models.ClientModel;
+import org.keycloak.models.Constants;
+import org.keycloak.models.DefaultActionTokenKey;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
+import org.keycloak.services.managers.AuthenticationManager;
 import org.keycloak.services.managers.AuthenticationSessionManager;
 import org.keycloak.services.messages.Messages;
 import org.keycloak.services.util.AuthenticationFlowURLHelper;
@@ -43,6 +49,14 @@ import sequent.keycloak.authenticator.messaging.MessagingAttributes;
 @JBossLog
 @AutoService(ActionTokenHandlerFactory.class)
 public class OTLActionTokenHandler extends AbstractActionTokenHandler<OTLActionToken> {
+  /** Set by Keycloak's LoginActionsService before it calls {@link #handleToken}. */
+  private static final List<String> ACTION_TOKEN_NOTES =
+      List.of(
+          AuthenticationManager.INVALIDATE_ACTION_TOKEN,
+          DefaultActionTokenKey.ACTION_TOKEN_USER_ID,
+          Constants.KEY,
+          LocaleSelectorProvider.USER_REQUEST_LOCALE);
+
   public OTLActionTokenHandler() {
     super(
         /* id= */ OTLActionToken.TOKEN_TYPE,
@@ -153,6 +167,10 @@ public class OTLActionTokenHandler extends AbstractActionTokenHandler<OTLActionT
         asm.getAuthenticationSessionByIdAndClient(
             realm, compoundId.getRootSessionId(), originalClient, compoundId.getTabId());
 
+    if (isDeferredUser) {
+      deselectUser(authSession);
+    }
+
     // Copy all relevant data from originalSession to targetSession
     originalSession
         .getClientNotes()
@@ -191,10 +209,6 @@ public class OTLActionTokenHandler extends AbstractActionTokenHandler<OTLActionT
     tokenContext.setExecutionId(
         originalSession.getAuthNote(AuthenticationProcessor.LAST_PROCESSED_EXECUTION));
 
-    if (isDeferredUser) {
-      authSession.setAuthenticatedUser(null);
-    }
-
     log.info("setting OTL_VISITED=true");
     authSession.setAuthNote(Utils.OTL_VISITED, "true");
 
@@ -206,6 +220,25 @@ public class OTLActionTokenHandler extends AbstractActionTokenHandler<OTLActionT
     URI redirectUri = helper.getLastExecutionUrl(authSession);
     log.infov("redirectUri={0}", redirectUri.toString());
     return Response.status(Response.Status.FOUND).location(redirectUri).build();
+  }
+
+  /**
+   * Keycloak selects the token's user on the target session before calling this handler, but a
+   * voter who is still registering has no account yet. Since 26.8.3 the selected user can only be
+   * dropped by resetting the session's authentication progress, so this runs before the original
+   * session's progress is copied, and keeps the notes Keycloak set for this token: without
+   * INVALIDATE_ACTION_TOKEN the link could be used more than once.
+   */
+  static void deselectUser(AuthenticationSessionModel authSession) {
+    Map<String, String> tokenNotes = new HashMap<>();
+    for (String name : ACTION_TOKEN_NOTES) {
+      String value = authSession.getAuthNote(name);
+      if (value != null) {
+        tokenNotes.put(name, value);
+      }
+    }
+    authSession.resetAuthentication();
+    tokenNotes.forEach(authSession::setAuthNote);
   }
 
   // to execute again, you will need a new token. it's a one time token

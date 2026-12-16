@@ -34,6 +34,7 @@ import java.util.Set;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.keycloak.authentication.AuthenticationFlowException;
+import org.keycloak.authentication.AuthenticationProcessor;
 import org.keycloak.authentication.FormContext;
 import org.keycloak.authentication.ValidationContext;
 import org.keycloak.authentication.authenticators.browser.AbstractUsernameFormAuthenticator;
@@ -425,6 +426,60 @@ class DeferredRegistrationUserCreationTest {
         .setAuthNote(AbstractUsernameFormAuthenticator.ATTEMPTED_USERNAME, "voter");
     verify(context, never()).success();
     verify(authenticationSession, never()).setAuthNote(eq("PASSWORD_VALIDATED"), any());
+  }
+
+  @Test
+  void correctLoginRecordsThePasswordSoThatEarlierFailuresAreCleared() {
+    ValidationContext context = mock(ValidationContext.class);
+    AuthenticatorConfigModel config = mock(AuthenticatorConfigModel.class);
+    KeycloakSession session = mock(KeycloakSession.class);
+    RealmModel realm = mock(RealmModel.class);
+    HttpRequest request = mock(HttpRequest.class);
+    AuthenticationSessionModel authenticationSession = mock(AuthenticationSessionModel.class);
+    UserProfile profile = mock(UserProfile.class);
+    Attributes attributes = mock(Attributes.class);
+    UserModel user = mock(UserModel.class);
+    SubjectCredentialManager credentialManager = mock(SubjectCredentialManager.class);
+    MultivaluedMap<String, String> formData = new MultivaluedHashMap<>();
+    formData.add(UserModel.USERNAME, "voter");
+    formData.add(RegistrationPage.FIELD_PASSWORD, "12345678");
+
+    when(context.getAuthenticatorConfig()).thenReturn(config);
+    when(config.getConfig())
+        .thenReturn(
+            Map.of(
+                DeferredRegistrationUserCreation.SEARCH_ATTRIBUTES,
+                UserModel.USERNAME,
+                DeferredRegistrationUserCreation.FORM_MODE,
+                DeferredRegistrationUserCreation.FormMode.LOGIN.getValue(),
+                DeferredRegistrationUserCreation.PASSWORD_REQUIRED,
+                "true"));
+    when(context.getSession()).thenReturn(session);
+    when(context.getRealm()).thenReturn(realm);
+    when(realm.getAttributes()).thenReturn(Map.of());
+    when(context.getHttpRequest()).thenReturn(request);
+    when(request.getDecodedFormParameters()).thenReturn(formData);
+    when(context.getEvent()).thenReturn(mock(EventBuilder.class));
+    when(context.getAuthenticationSession()).thenReturn(authenticationSession);
+    when(session.getAttribute("UP_REGISTER")).thenReturn(profile);
+    when(profile.getAttributes()).thenReturn(attributes);
+    when(user.isEnabled()).thenReturn(true);
+    when(user.getUsername()).thenReturn("voter");
+    when(user.credentialManager()).thenReturn(credentialManager);
+    when(credentialManager.isValid(any(CredentialInput.class))).thenReturn(true);
+
+    try (MockedStatic<Utils> utils = mockStatic(Utils.class)) {
+      utils
+          .when(() -> Utils.lookupUserByFormData(context, List.of(UserModel.USERNAME), formData))
+          .thenReturn(user);
+
+      new DeferredRegistrationUserCreation().validate(context);
+    }
+
+    verify(context).setUser(user);
+    verify(authenticationSession)
+        .setAuthNote(AuthenticationProcessor.AUTHN_CREDENTIALS, "[\"password\"]");
+    verify(context).success();
   }
 
   @Test

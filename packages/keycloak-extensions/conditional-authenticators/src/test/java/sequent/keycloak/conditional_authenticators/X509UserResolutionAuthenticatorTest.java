@@ -214,7 +214,8 @@ class X509UserResolutionAuthenticatorTest {
           X509CertHeaderTrust.CONF_TRUST_POLICY,
           X509CertHeaderTrust.Policy.REQUIRE_PROXY_SECRET.name());
       config.put(X509CertHeaderTrust.CONF_PROXY_SECRET, PROXY_SECRET);
-      when(headers.getHeaderString(X509CertHeaderTrust.PROXY_SECRET_HEADER)).thenReturn(PROXY_SECRET);
+      when(headers.getHeaderString(X509CertHeaderTrust.PROXY_SECRET_HEADER))
+          .thenReturn(PROXY_SECRET);
 
       authenticator.authenticate(context);
 

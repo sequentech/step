@@ -175,15 +175,22 @@ public class ChooseUser implements Authenticator, AuthenticatorFactory {
     // we don't want people guessing usernames or emails, so if there is a
     // problem, just continue, but don't set the user a null user will
     // notify further executions, that this was a failure.
-    if (user == null
-        || !Utils.constantTimeIsEqual(user.getEmail().getBytes(), reqEmail.getBytes())) {
+    boolean unknownUser =
+        user == null || !Utils.constantTimeIsEqual(user.getEmail().getBytes(), reqEmail.getBytes());
+    if (unknownUser) {
       event.clone().detail(Details.USERNAME, reqUsername).error(Errors.USER_NOT_FOUND);
-      context.clearUser();
     } else if (!user.isEnabled()) {
       event.clone().detail(Details.USERNAME, reqUsername).user(user).error(Errors.USER_DISABLED);
-      context.clearUser();
     } else {
       context.setUser(user);
+    }
+
+    // Since 26.8.3 a user already selected can't be cleared without restarting the flow, so
+    // continue in a fresh browser flow, as Keycloak's ResetCredentialChooseUser does.
+    boolean invalidUser = unknownUser || !user.isEnabled();
+    if (invalidUser && context.getUser() != null) {
+      context.forkWithSuccessMessage(new FormMessage(Messages.EMAIL_SENT));
+      return;
     }
 
     context.success();

@@ -14,6 +14,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.keycloak.authentication.actiontoken.ActionTokenContext;
 import org.keycloak.common.VerificationException;
+import org.keycloak.models.Constants;
+import org.keycloak.models.DefaultActionTokenKey;
+import org.keycloak.services.managers.AuthenticationManager;
 import org.keycloak.sessions.AuthenticationSessionModel;
 import org.keycloak.util.JsonSerialization;
 import sequent.keycloak.authenticator.Utils;
@@ -105,5 +108,35 @@ class OTLActionTokenHandlerTest {
         JsonSerialization.readValue(
             JsonSerialization.writeValueAsString(token("code-1")), OTLActionToken.class);
     assertEquals("code-1", read.getCodeId());
+  }
+
+  @Test
+  void deselectUser_resetsTheSessionButKeepsTheTokensNotes() {
+    Map<String, String> tokenNotes =
+        Map.of(
+            AuthenticationManager.INVALIDATE_ACTION_TOKEN, "token-key",
+            DefaultActionTokenKey.ACTION_TOKEN_USER_ID, "user-id",
+            Constants.KEY, "token");
+    Map<String, String> sessionNotes = new HashMap<>(tokenNotes);
+    sessionNotes.put("progress", "of the flow");
+    AuthenticationSessionModel authSession = mock(AuthenticationSessionModel.class);
+    when(authSession.getAuthNote(anyString()))
+        .thenAnswer(i -> sessionNotes.get(i.<String>getArgument(0)));
+    doAnswer(i -> sessionNotes.put(i.getArgument(0), i.getArgument(1)))
+        .when(authSession)
+        .setAuthNote(anyString(), anyString());
+    doAnswer(
+            i -> {
+              sessionNotes.clear();
+              return null;
+            })
+        .when(authSession)
+        .resetAuthentication();
+
+    OTLActionTokenHandler.deselectUser(authSession);
+
+    assertEquals(tokenNotes, sessionNotes);
+    // Since Keycloak 26.8.3 this throws once a user is selected.
+    verify(authSession, never()).setAuthenticatedUser(any());
   }
 }
