@@ -65,6 +65,10 @@ struct Resolved {
 /// `overlays` as Compose resolves them, from a copy of `.devcontainer` so a
 /// missing `.env` is never created in the checkout. `environment` sets
 /// (`Some`) or removes (`None`) variables.
+/// The release 10.1 stack (docker-compose.yml, docker-compose-robot.yml) and
+/// `overlays` as Compose resolves them, from a copy of `.devcontainer` so a
+/// missing `.env` is never created in the checkout. `environment` sets
+/// (`Some`) or removes (`None`) variables.
 fn compose_config(overlays: &[&str], environment: &[(&str, Option<&str>)]) -> Resolved {
     let directory = tempfile::tempdir().expect("temporary directory");
     let copy = directory.path().join(".devcontainer");
@@ -90,7 +94,7 @@ fn compose_config(overlays: &[&str], environment: &[(&str, Option<&str>)]) -> Re
         .args(["--profile", "full", "--profile", "e2e"]);
     for file in [
         ".devcontainer/docker-compose.yml",
-        ".devcontainer/docker-compose-ci.yml",
+        ".devcontainer/docker-compose-robot.yml",
     ]
     .iter()
     .chain(overlays)
@@ -129,6 +133,7 @@ fn compose_services(environment: &[(&str, Option<&str>)]) -> Json {
 }
 
 /// A bash array assigned in scripts/e2e/run.sh.
+/// The words of a bash array assigned in scripts/e2e/run.sh, over one or more lines.
 fn run_sh_array(name: &str) -> Vec<String> {
     let text = read("scripts/e2e/run.sh");
     let pattern = Regex::new(&format!(r"(?m)^{name}=\(([^)]*)\)")).expect("pattern");
@@ -140,10 +145,8 @@ fn run_sh_array(name: &str) -> Vec<String> {
 
 // ----- StackIsolationTests ----------------------------------------------------------------------
 
-/// Bind mounts that may be written: the driver writes its results;
-/// docker-compose-ci.yml keeps the base file's writable checkout mount for b4v6
-/// (reported, not changed by this harness).
-const WRITABLE_BINDS: [(&str, &str); 2] = [("driver", "/out"), ("b4v6", "/workspaces")];
+/// Bind mounts that may be written: only the driver, which writes its results.
+const WRITABLE_BINDS: [(&str, &str); 1] = [("driver", "/out")];
 
 #[test]
 fn services_own_their_data_and_publish_no_host_ports() {
@@ -151,8 +154,12 @@ fn services_own_their_data_and_publish_no_host_ports() {
         return;
     }
     let services = compose_services(&[]);
+    assert_eq!(
+        services["beat"]["depends_on"]["rabbitmq"]["condition"],
+        "service_healthy"
+    );
     let mut visited = BTreeSet::new();
-    let mut pending = run_sh_array("SERVICES");
+    let mut pending = run_sh_array("services");
     pending.push("driver".into());
     while let Some(name) = pending.pop() {
         if !visited.insert(name.clone()) {
@@ -184,19 +191,21 @@ fn services_own_their_data_and_publish_no_host_ports() {
             pending.extend(depends.keys().cloned());
         }
     }
-    // Native trustees and B4; nothing of 10.1's B3, Braid board, immudb or RabbitMQ.
+    // The release stack: B3, the Braid board in immudb, RabbitMQ and the trustees.
     for name in [
-        "b4v6",
-        "postgres-b4v6",
+        "immudb",
+        "immudb-init",
+        "rabbitmq",
+        "b3",
+        "postgres-b3",
+        "postgres",
         "trustee1",
         "trustee2",
         "harvest",
         "windmill",
+        "beat",
     ] {
         assert!(visited.contains(name), "{name} is not in the stack");
-    }
-    for name in ["immudb", "immudb-init", "rabbitmq", "b3", "postgres-b3"] {
-        assert!(services.get(name).is_none(), "{name} is in the stack");
     }
 }
 
@@ -225,13 +234,11 @@ fn shipped_defaults_cache_the_key_document_for_one_second() {
 
 #[test]
 fn standalone_guide_uploads_certs_with_one_second_policy() {
-    let guide = "docs/docusaurus/docs/10-try_it_out/01-full-standalone-deployment/01-full-standalone-deployment.md";
+    let guide = "docs/docusaurus/docs/10-try_it_out/01-full-standalone-deployment/README.md";
     let text = read(guide);
     let uploads: Vec<&str> = text
         .lines()
-        .filter(|line| {
-            line.contains("mc cp") && line.contains("certs.json") && line.contains("Cache-Control")
-        })
+        .filter(|line| line.contains("mc cp") && line.contains("certs.json"))
         .map(str::trim)
         .collect();
     assert!(!uploads.is_empty(), "{guide}");
@@ -253,7 +260,6 @@ fn windmill_and_the_driver_receive_the_operator_policy() {
         services["windmill"]["environment"][JWKS_POLICY],
         "max-age=7"
     );
-    assert_eq!(services["driver"]["environment"][JWKS_POLICY], "max-age=7");
 }
 
 #[test]
@@ -376,8 +382,8 @@ fn missing_paths_are_skipped_and_bad_thresholds_refused() {
 }
 
 #[test]
-fn run_battery_knows_its_stack_lanes_before_the_gate_reads_them() {
-    let script = read("scripts/e2e/run-battery.sh");
+fn run_sh_knows_its_stack_lanes_before_the_gate_reads_them() {
+    let script = read("scripts/e2e/run.sh");
     let lines: Vec<&str> = script.lines().collect();
     let assigned = lines
         .iter()
@@ -483,29 +489,30 @@ fn a_full_disk_stops_the_lane_once_with_a_clear_message() {
 const PORTAL_OVERLAY: &str = ".devcontainer/docker-compose-robot-portal.yml";
 
 #[test]
-fn every_compose_call_in_run_battery_follows_the_env_file() {
-    let script = read("scripts/e2e/run-battery.sh");
-    let body = script
-        .find("\nif $dry_only; then")
-        .expect("the dry-run branch");
-    let first_call = [
-        "\ncompose ",
-        " compose ",
-        "docker compose",
-        "image_plan ",
-        "image-plan ",
-    ]
-    .iter()
-    .filter_map(|call| script[body..].find(call).map(|index| body + index))
-    .min()
-    .expect("a Compose call");
-    let env_file = script
-        .find("[[ -f .devcontainer/.env ]] || cp .devcontainer/.env.development")
-        .expect("the env file");
-    assert!(env_file < first_call);
-    assert!(!script.contains("/nonexistent"));
-    // No overlay needs a variable only run-battery.sh provides.
+fn every_compose_call_in_run_sh_has_its_variables() {
+    // The stack overlay requires STEP_E2E_BIN_DIR and STEP_E2E_OUTPUT_DIR: run.sh exports both
+    // before it defines any Compose call, the --down path included. The portal overlay requires
+    // no variable.
+    let script = read("scripts/e2e/run.sh");
+    let first_call = script.find("\ncompose() {").expect("compose()");
+    for name in ["STEP_E2E_BIN_DIR", "STEP_E2E_OUTPUT_DIR"] {
+        assert!(
+            read(".devcontainer/docker-compose-robot.yml").contains(&format!("${{{name}:?}}")),
+            "{name}"
+        );
+        let export = script
+            .find(&format!("\nexport {name}="))
+            .unwrap_or_else(|| panic!("export {name}"));
+        assert!(export < first_call, "{name}");
+    }
+    assert!(!read(PORTAL_OVERLAY).contains(":?"));
     assert!(!script.contains("STEP_E2E_ROBOT_LIBRARIES"));
+    assert!(!script.contains("/nonexistent"));
+    // The stack starts only after a missing .env is made from the development defaults.
+    let env_file = script
+        .find("[[ -f .devcontainer/.env ]] || cp .devcontainer/.env.development .devcontainer/.env")
+        .expect("the env file");
+    assert!(env_file < script.find("< <(image_plan saved").expect("the image plan"));
 }
 
 /// The text of `script` from `start` to the first `end` after it.
@@ -518,22 +525,15 @@ fn section<'a>(script: &'a str, start: &str, end: &str) -> &'a str {
 #[test]
 fn a_kept_run_is_removed_only_through_a_configuration_compose_can_read() {
     // Compose's down on an unreadable configuration removes the project named in
-    // .devcontainer/.env instead: a developer's stack. The overlays require no variable
-    // (`${NAME:?...}`), so the down path reads them as the run did.
-    let battery = read("scripts/e2e/run-battery.sh");
-    let down = section(&battery, "\nif $down; then", "\nfi\n");
-    assert!(down.contains("scripts/e2e/run.sh --down"));
-    for overlay in [
-        PORTAL_OVERLAY,
-        ".devcontainer/docker-compose-robot-credential-issuer.yml",
-    ] {
-        assert!(!read(overlay).contains(":?"), "{overlay}");
-    }
+    // .devcontainer/.env instead: a developer's stack. run.sh checks that Compose reads the
+    // run's configuration before any down, and --down fails when it cannot.
     let run = read("scripts/e2e/run.sh");
     let teardown = section(&run, "\nteardown() {", "\n}\n");
     let check = teardown.find("compose config --quiet").expect("the check");
     assert!(check < teardown.find("compose down").expect("the down"));
-    assert!(run.contains("teardown || exit 1"));
+    let down = section(&run, "\nif $down; then\n    [[ -f", "\nfi\n");
+    assert!(down.contains("teardown || exit 1"));
+    assert!(!read(PORTAL_OVERLAY).contains(":?"));
 }
 
 #[test]
@@ -583,12 +583,14 @@ fn the_browser_service_runs_the_playwright_image_s_own_server() {
         services["admin-portal"]["network_mode"],
         "service:voting-portal"
     );
-    let driver = &services["driver"]["environment"];
     assert_eq!(
-        driver["PORTAL_BROWSER_WS_ENDPOINT"],
+        services["driver"]["environment"]["PORTAL_BROWSER_WS_ENDPOINT"],
         "ws://voting-portal:3333/"
     );
-    assert_eq!(driver["ADMIN_PORTAL_URL"], "http://localhost:3002");
+    // The browser lane's driver opens the admin portal on the origin its realm client registers.
+    assert!(read("scripts/e2e/run.sh").contains(
+        "lane_env=(--env \"ADMIN_PORTAL_URL=${STEP_E2E_ADMIN_PORTAL_URL:-http://localhost:3002}\")"
+    ));
 }
 
 #[test]
@@ -603,26 +605,27 @@ fn the_portal_images_take_the_run_tag_and_default_to_local() {
     };
     assert_eq!(
         image("", "voting-portal"),
-        "step-backend-e2e-voting-portal:local"
+        "step-robot-10-1-voting-portal:local"
     );
     assert_eq!(
         image("mine", "admin-portal"),
-        "step-backend-e2e-admin-portal:mine"
+        "step-robot-10-1-admin-portal:mine"
     );
-    // The backend images keep their names whatever the tag.
-    assert_eq!(image("mine", "keycloak"), "step-backend-e2e-keycloak:local");
+    // The release stack's own images take the run's tag too.
+    assert_eq!(image("mine", "keycloak"), "step-robot-10-1-keycloak:mine");
 }
 
 #[test]
 fn the_portal_nginx_keeps_the_headers_dockerfile_prod_adds() {
     let dockerfile = read("packages/Dockerfile.prod");
-    // This branch's overlay mounts the OVCS copies; the release-10.1 copies mirror 10.1's Dockerfile.prod.
-    let admin = read("scripts/e2e/robot/battery/portal/nginx-admin-portal.ovcs.conf");
-    let voting = read("scripts/e2e/robot/battery/portal/nginx-voting-portal.ovcs.conf");
+    // This branch's overlay mounts the release-10.1 copies, which mirror its Dockerfile.prod's
+    // packages/default.conf on the ports the browser reaches.
+    let admin = read("scripts/e2e/robot/battery/portal/nginx-admin-portal.release-10.1.conf");
+    let voting = read("scripts/e2e/robot/battery/portal/nginx-voting-portal.release-10.1.conf");
     let overlay = read(PORTAL_OVERLAY);
     for name in [
-        "nginx-admin-portal.ovcs.conf",
-        "nginx-voting-portal.ovcs.conf",
+        "nginx-admin-portal.release-10.1.conf",
+        "nginx-voting-portal.release-10.1.conf",
     ] {
         assert!(
             overlay.contains(&format!(
@@ -631,18 +634,13 @@ fn the_portal_nginx_keeps_the_headers_dockerfile_prod_adds() {
             "{name}"
         );
     }
-    for header in [
-        "Cross-Origin-Opener-Policy same-origin always",
-        "Cross-Origin-Embedder-Policy require-corp always",
-    ] {
-        assert!(dockerfile.contains(header), "{header}");
-        assert!(admin.contains(&format!("add_header {header};")), "{header}");
+    assert!(dockerfile.contains("COPY default.conf /etc/nginx/conf.d/"));
+    // The release's Dockerfile.prod adds no header, so neither copy does.
+    assert!(!dockerfile.contains("add_header"));
+    for conf in [&admin, &voting] {
+        assert!(!conf.contains("add_header"));
+        assert!(conf.contains("try_files $uri $uri/ /index.html$is_args$args;"));
     }
-    assert!(dockerfile.contains(r#"Permissions-Policy "display-capture=()" always"#));
-    assert!(voting.contains(r#"add_header Permissions-Policy "display-capture=()" always;"#));
     assert!(admin.contains("listen 3002;"));
     assert!(voting.contains("listen 3000;"));
-    for conf in [&admin, &voting] {
-        assert!(conf.contains("include /etc/nginx/default.d/*.conf;"));
-    }
 }

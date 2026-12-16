@@ -3,7 +3,7 @@
 
 //! The battery's harness tools as the runner and the workflow call them: the
 //! step-robot binary's `select`, `retry`, `withheld-summary`, `coverage` and
-//! `scan-artifacts`, and what scripts/e2e/run-battery.sh and
+//! `scan-artifacts`, and what scripts/e2e/run.sh and
 //! .github/workflows/robot-election.yml promise about them. Ported from
 //! EmptySelectionTests, ShardSelectionTests, WorkflowShardTests,
 //! WithheldSummaryTests and the script and workflow halves of
@@ -532,21 +532,10 @@ fn the_real_plan_lists_every_family_and_lane() {
         .flat_map(|shard| shard["lanes"].as_str().unwrap().split(','))
         .collect();
     assert_eq!(lanes, ["browser", "core", "plurality", "stack"].into());
-    for shard in &shards {
-        let issuer = shard
-            .get("credential_issuer")
-            .and_then(Json::as_str)
-            .unwrap_or("none");
-        assert!(["none", "test"].contains(&issuer));
-    }
-    let issuers: BTreeSet<&str> = shards
+    // The release 10.1 stack has no test voter credential issuer: no shard asks for one.
+    assert!(shards
         .iter()
-        .filter(|shard| shard.get("credential_issuer").and_then(Json::as_str) == Some("test"))
-        .map(|shard| shard["shard"].as_str().unwrap())
-        .collect();
-    assert_eq!(issuers, ["browser-portal-voter", "stack-tally"].into());
-    // The refusal without an issuer keeps a shard without one.
-    assert!(!issuers.contains("stack-event"));
+        .all(|shard| shard.get("credential_issuer").is_none()));
 }
 
 #[test]
@@ -579,43 +568,41 @@ fn the_plurality_shard_has_its_own_stack_and_a_thousand_voters() {
     assert_eq!(with_electorate, [plurality]);
     let workflow = workflow();
     assert!(workflow.contains("STEP_ROBOT_ELECTORATE: ${{ matrix.electorate }}"));
-    assert!(workflow.contains("STEP_E2E_CREDENTIAL_ISSUER: ${{ matrix.credential_issuer }}"));
-    assert!(workflow.contains("--electorate"));
-    let backend = read(".github/workflows/backend-e2e.yml");
-    assert!(backend.contains("scripts/e2e/run.sh --skip-images --skip-build --suite all"));
-    assert!(!backend.contains("STEP_ROBOT_ELECTORATE"));
+    assert!(!workflow.contains("STEP_E2E_CREDENTIAL_ISSUER"));
+    let runner = read("scripts/e2e/run.sh");
+    assert!(runner.contains("--variable \"ELECTORATE:${STEP_ROBOT_ELECTORATE:-5}\""));
 }
 
 #[test]
 fn the_plan_job_selects_with_the_dispatch_filters_and_browser_set() {
-    let plan = job(&workflow(), "plan", "checks");
-    for option in [
-        "--include \"$INCLUDE\"",
-        "--exclude \"$EXCLUDE\"",
-        "--test \"$TEST\"",
-        "--browser-set \"$BROWSER_SET\"",
-    ] {
-        assert!(plan.contains(option), "{option}");
-    }
-    // Adapted: the plan job selects with the tools job's step-robot, not the Robot wheel.
+    let workflow = workflow();
+    let plan = job(&workflow, "plan", "checks");
+    assert!(plan.contains("--browser-set \"$BROWSER_SET\""));
+    // The plan job selects with the tools job's step-robot, not the Robot wheel.
     assert!(plan.contains("needs: [tools]"));
-    assert!(plan.contains("name: robot-election-step-robot"));
+    assert!(plan.contains("name: robot-election-10-1-step-robot"));
     assert!(plan.contains("select --plan scripts/e2e/battery-shards.json"));
     assert!(!plan.contains("robotframework-"));
+    for name in ["battery", "coverage"] {
+        let header = &workflow[workflow.find(&format!("\n  {name}:\n")).unwrap()..];
+        let header = &header[..header.find("\n    steps:").unwrap()];
+        assert!(
+            header.contains("needs: [") && header.contains("plan, "),
+            "{name}"
+        );
+    }
 }
 
 #[test]
 fn pull_requests_run_every_browser_case_and_strict_coverage_only_when_full() {
+    // Release 10.1 runs the whole battery on every pull request and on the schedule: its
+    // coverage is always strict.
     let workflow = workflow();
     assert!(workflow.contains("BROWSER_SET: ${{ inputs.browser_set || 'all' }}"));
     assert!(workflow.contains("if [[ $BROWSER_SET == all ]]; then args+=(--nightly); fi"));
-    assert!(workflow
-        .contains("mode=(--strict --require-integration --require-lanes core,stack,browser)"));
-    // A pr browser set is never a full run: its skipped browser cases would read as out of scope.
-    assert!(workflow.contains(
-        "if [[ -z $LANES$PATHS$FILTERED && $BROWSER_SET == all ]]; then echo full=true;"
-    ));
-    assert!(!workflow.contains("schedule:"));
+    assert!(workflow.contains("coverage --strict --require-integration"));
+    assert!(workflow.contains("--require-lanes core,stack,browser --browser-set \"$BROWSER_SET\""));
+    assert!(workflow.contains("schedule:"));
 }
 
 // WorkflowShardTests (the no-Python case is in src/tools/check_harness/tests.rs)
@@ -631,28 +618,26 @@ fn the_matrix_and_the_aggregate_derive_from_the_plan() {
 
 #[test]
 fn the_aggregate_reports_every_unsuccessful_dependency() {
+    // test_the_coverage_job_runs_after_failures_but_not_after_a_cancellation on release 10.1.
     let workflow = workflow();
     let header = Regex::new(r"\n  coverage:\n((?:    .*\n)+?)    steps:")
         .unwrap()
         .captures(&workflow)
         .unwrap()[1]
         .to_string();
-    assert!(header.contains("if: ${{ always() }}"));
-    // Adapted: the tools job that builds step-robot is a dependency too.
-    assert!(header.contains("needs: [tools, plan, checks, build, battery, embeds]"));
+    assert!(header.contains("if: ${{ !cancelled() }}"));
+    assert!(!header.contains("always()"));
+    // The tools job that builds step-robot is a dependency too.
+    assert!(header.contains("needs: [tools, plan, battery, embeds]"));
     let aggregate = workflow.split_once("\n  coverage:\n").unwrap().1;
-    // After the dependency check fails, GitHub skips steps with the default success condition.
-    assert!(
-        aggregate.find("actions/checkout@").unwrap() < aggregate.find("RESULTS: tools=").unwrap()
-    );
-    for job in ["tools", "plan", "checks", "build", "battery", "embeds"] {
+    for job in ["battery", "embeds"] {
         assert!(
-            aggregate.contains(&format!("{job}=${{{{ needs.{job}.result }}}}")),
+            aggregate.contains(&format!(
+                "if [[ \"${{{{ needs.{job}.result }}}}\" != success ]]; then"
+            )),
             "{job}"
         );
     }
-    assert!(aggregate.contains("${entry#*=} != success"));
-    assert!(aggregate.contains("exit \"$status\""));
 }
 
 /// fnmatch with `*` only, as the artifact patterns use.
@@ -676,7 +661,7 @@ fn the_coverage_job_downloads_shard_reports_and_nothing_else() {
         .collect();
     let coverage = &workflow[workflow.find("\n  coverage:\n").unwrap()..];
     let battery = job(&workflow, "battery", "coverage");
-    let uploaded: Vec<String> = Regex::new(r"name: (robot-election-[\w${}. -]+)")
+    let uploaded: Vec<String> = Regex::new(r"name: (robot-election-10-1-[\w${}. -]+)")
         .unwrap()
         .captures_iter(&workflow)
         .map(|capture| capture[1].to_string())
@@ -703,13 +688,14 @@ fn the_coverage_job_downloads_shard_reports_and_nothing_else() {
         .map(String::as_str)
         .collect();
     assert_eq!(reports.len(), shards.len());
-    // Adapted: the tools job's step-robot is an artifact of its own, never a shard report.
+    // The tools job's step-robot is an artifact of its own, never a shard report.
     assert_eq!(
         builds,
         [
-            "robot-election-binaries",
-            "robot-election-images",
-            "robot-election-step-robot"
+            "robot-election-10-1-binaries",
+            "robot-election-10-1-overlay-images",
+            "robot-election-10-1-stack-images",
+            "robot-election-10-1-step-robot"
         ]
         .into()
     );
@@ -731,6 +717,7 @@ fn the_coverage_job_downloads_shard_reports_and_nothing_else() {
         .map(|shard| format!("{prefix}{shard}"))
         .collect();
     assert_eq!(prefixed, reports);
+    assert!(coverage.contains("ROBOT_SHARDS: ${{ needs.plan.outputs.shards }}"));
     let downloads: Vec<String> = Regex::new(r"download-artifact@\S+.*\n\s+with:\n\s+name: (\S+)")
         .unwrap()
         .captures_iter(&battery)
@@ -738,7 +725,11 @@ fn the_coverage_job_downloads_shard_reports_and_nothing_else() {
         .collect();
     assert_eq!(
         downloads,
-        ["robot-election-binaries", "robot-election-images"]
+        [
+            "robot-election-10-1-binaries",
+            "robot-election-10-1-stack-images",
+            "robot-election-10-1-overlay-images"
+        ]
     );
     assert!(!battery.contains("pattern:"));
     assert!(battery.contains("background-seed.json"));
@@ -747,11 +738,11 @@ fn the_coverage_job_downloads_shard_reports_and_nothing_else() {
 #[test]
 fn the_coverage_job_requires_the_integration_account_and_every_planned_shard() {
     let workflow = workflow();
-    assert!(workflow
-        .contains("mode=(--strict --require-integration --require-lanes core,stack,browser)"));
-    assert!(workflow.contains("echo \"::error::No report from planned shard(s): ${missing[*]}\""));
-    // Adapted: selection.py --require is step-robot select --require.
-    assert!(workflow.contains("step-robot\" select --require"));
+    let coverage = &workflow[workflow.find("\n  coverage:\n").unwrap()..];
+    // coverage.py --strict --require-integration is step-robot's coverage.
+    assert!(coverage.contains("step-robot\" coverage --strict --require-integration"));
+    assert!(coverage
+        .contains("for shard in $ROBOT_SHARDS; do shards+=(--expect-shard \"$shard\"); done"));
 }
 
 #[test]
@@ -760,10 +751,8 @@ fn only_image_fetches_retry_and_no_shard_continues_on_error() {
     let battery = job(&workflow, "battery", "coverage");
     assert!(!battery.contains("continue-on-error"));
     assert!(!workflow.contains("--rerunfailed"));
-    // The one continue-on-error is the optional registry login for the layer cache.
-    assert_eq!(workflow.matches("continue-on-error").count(), 1);
+    assert!(!workflow.contains("continue-on-error"));
     assert!(battery.contains("STEP_E2E_PULL_ATTEMPTS"));
-    assert!(!workflow.contains("schedule:"));
     assert!(workflow.contains("pull_request:"));
 }
 
@@ -841,13 +830,17 @@ fn the_helper_runs_from_anywhere() {
 
 #[test]
 fn the_pull_takes_its_own_bound_and_jitter_while_builds_keep_the_defaults() {
-    // The option half is src/tools/retry/tests.rs; here what the runner and the workflow pass.
-    let script = read("scripts/e2e/run-battery.sh");
+    // The option half is src/tools/retry/tests.rs; here what run.sh and the workflow pass.
+    let script = read("scripts/e2e/run.sh");
     let workflow = workflow();
-    // Only image pulls go through the retry helper; builds and Robot never do.
+    // Only image builds and pulls go through the retry helper; Robot never does.
     assert!(script.contains("then pulling --quiet \"${pulled[@]}\""));
+    assert!(script.contains("fetching build \"${buildable[@]}\""));
     assert_eq!(script.matches("\"$STEP_ROBOT\" retry").count(), 1);
-    assert!(!script[script.find("robot_in() {").unwrap()..].contains("\"$STEP_ROBOT\" retry"));
+    assert!(!script[script.find("robot_in() {").unwrap()..].contains("retrying"));
+    let fetching =
+        &script[script.find("fetching() {").unwrap()..script.find("pulling() {").unwrap()];
+    assert!(!fetching.contains("PULL"));
     let battery = job(&workflow, "battery", "coverage");
     for line in [
         "STEP_E2E_PULL_ATTEMPTS: \"5\"",
@@ -869,13 +862,14 @@ fn pull_requests_use_a_fixed_seed_and_other_runs_record_theirs() {
     assert!(workflow.contains(
         "STEP_ROBOT_BACKGROUND_SEED: ${{ github.event_name == 'pull_request' && '1' || inputs.background_seed || github.run_id }}"
     ));
-    assert!(workflow.contains("for file in bootstrap.json background-seed.json services.txt; do"));
+    assert!(workflow
+        .contains("for file in bootstrap.json background-seed.json services.txt down.log; do"));
     assert!(workflow.contains("cat \"$seed_file\""));
-    let runner = read("scripts/e2e/run-battery.sh");
+    let runner = read("scripts/e2e/run.sh");
     assert!(runner.contains(
         "--variable \"BACKGROUND_SEED:$background_seed\" --metadata \"Background seed:$background_seed\""
     ));
-    assert!(runner.contains("--record \"$OUTPUT/background-seed.json\""));
+    assert!(runner.contains("--record \"$STEP_E2E_OUTPUT_DIR/background-seed.json\""));
 }
 
 // WithheldSummaryTests (the cases that need no Robot run are in src/tools/withheld_summary/tests.rs)
@@ -1080,10 +1074,114 @@ fn the_workflow_uploads_the_summary_under_the_shard_name_only_after_a_refusal() 
     assert!(
         workflow[summary..upload].contains("if: always() && steps.collect.outcome == 'failure'")
     );
-    // Adapted: the summary is step-robot's withheld-summary.
+    // The summary is step-robot's withheld-summary.
     assert!(workflow[summary..upload].contains("withheld-summary --shard \"$SHARD\""));
     let after = &workflow[upload..];
     assert!(after[..300].contains("if: always() && steps.withheld.outcome == 'success'"));
-    assert!(after[..400].contains("name: robot-election-shard-${{ matrix.shard }}"));
+    assert!(after[..400].contains("name: robot-election-10-1-shard-${{ matrix.shard }}"));
     assert!(after[..400].contains("path: ${{ runner.temp }}/robot-withheld/"));
+}
+
+// StepRobotLaneTests: every lane, the browser lane included, runs on step-robot.
+
+/// `bash scripts/e2e/run.sh ARGS...` with `env` added, its harness tools this build's step-robot.
+fn run_sh(args: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut command = Command::new("bash");
+    command
+        .arg(root().join("scripts/e2e/run.sh"))
+        .args(args)
+        .env("STEP_E2E_STEP_ROBOT", env!("CARGO_BIN_EXE_step-robot"))
+        .current_dir(root());
+    for (key, value) in env {
+        command.env(key, value);
+    }
+    command.output().expect("running run.sh")
+}
+
+#[test]
+fn the_native_suites_and_an_unknown_product_are_refused() {
+    let result = run_sh(&["--suite", "rust-plurality"], &[]);
+    assert_eq!(status(&result), 2);
+    assert!(stderr(&result).contains("Use --suite robot"));
+    assert_eq!(read("scripts/e2e/product").trim(), "release-10.1");
+    let result = run_sh(&["--dry-run-only"], &[("STEP_E2E_PRODUCT", "nope")]);
+    assert_eq!(status(&result), 2);
+    assert!(stderr(&result).contains("must name ovcs or release-10.1"));
+    let result = run_sh(
+        &["--dry-run-only"],
+        &[("STEP_E2E_STEP_ROBOT", "/nonexistent/step-robot")],
+    );
+    assert_eq!(status(&result), 2);
+    assert!(stderr(&result).contains("No step-robot at /nonexistent/step-robot"));
+}
+
+#[test]
+fn every_lane_runs_step_robot_and_leaves_out_the_other_products_cases() {
+    let script = read("scripts/e2e/run.sh");
+    assert!(script.contains("filters+=(--exclude \"$exclusion\")"));
+    assert!(script.contains("export STEP_E2E_PRODUCT=$product"));
+    assert!(
+        script.find("filters+=(--exclude \"$exclusion\")").unwrap()
+            < script.find("lane_filters() {").unwrap()
+    );
+    let robot_in =
+        &script[script.find("robot_in() {").unwrap()..script.find("\nreport() {").unwrap()];
+    assert!(robot_in.contains(
+        "local runner=(--entrypoint /opt/step-e2e/bin/step-robot \"$service\" --explorer \"/out/robot/$lane/explorer\")"
+    ));
+    assert!(robot_in.contains("--env \"STEP_E2E_PRODUCT=$product\" \"${runner[@]}\""));
+    assert!(robot_in.contains("--listener LaneGuard"));
+    assert!(!robot_in.contains("--explorer-from"));
+    // Every lane is checked before it runs, and a missing step-robot stops the run.
+    assert!(script.contains("for lane in core plurality stack browser; do"));
+    assert!(script.contains("--dryrun --require-ported"));
+    assert!(script.contains(
+        "step_robot_dry_run compose run --rm --no-deps -T --env \"STEP_E2E_PRODUCT=$product\" \\\n    --entrypoint /opt/step-e2e/bin/step-robot driver"
+    ));
+    assert!(
+        script
+            .find("[[ ! -x \"$STEP_E2E_BIN_DIR/step-robot\" ]]")
+            .unwrap()
+            < script.find("$build_only && exit 0").unwrap()
+    );
+    // No Robot Framework, pip or Python tool is left: only the base project lock runs python3.
+    for gone in [
+        "-m robot",
+        "pip install",
+        "rebot",
+        "STEP_E2E_ROBOT_LIBRARIES",
+        "requirements",
+        ".py\"",
+    ] {
+        assert!(!script.contains(gone), "{gone}");
+    }
+    assert_eq!(
+        script
+            .lines()
+            .filter(|line| line.contains("python3"))
+            .map(str::trim)
+            .collect::<Vec<_>>(),
+        [
+            "if ! python3 scripts/e2e/project_lock.py --check \"$STEP_E2E_PROJECT\"; then",
+            "exec python3 scripts/e2e/project_lock.py \"$STEP_E2E_PROJECT\" \"$root/scripts/e2e/run.sh\" ${original[@]+\"${original[@]}\"}"
+        ]
+    );
+}
+
+#[test]
+fn ci_tests_step_robot_and_dry_runs_every_lane_with_it() {
+    let workflow = workflow();
+    let checks = job(&workflow, "checks", "build");
+    assert!(checks.contains("cargo test --locked -p step-robot\n"));
+    assert!(checks.contains("cargo test --locked -p e2e --example step-record-pc08\n"));
+    assert!(checks.contains("exclusion=$(\"$robot\" product --exclude)"));
+    assert!(checks.contains("for lane in core stack browser; do"));
+    assert!(checks.contains("--require-ported"));
+    assert!(checks.contains("scripts/e2e/run.sh --suite robot --dry-run-only"));
+    let battery = job(&workflow, "battery", "coverage");
+    assert!(battery.contains("-o -name explorer.json"));
+    assert!(!battery.contains("log.html"));
+    for gone in ["python3", "pip ", "robotframework", "PIP_", "wheel"] {
+        assert!(!workflow.contains(gone), "{gone}");
+    }
 }
