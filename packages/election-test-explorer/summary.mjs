@@ -4,6 +4,7 @@
 import {realpath} from "node:fs/promises"
 import {pathToFileURL} from "node:url"
 import {snapshot} from "./index.mjs"
+import {comparison, failedPath, interpret} from "./interpret.mjs"
 
 const NAMES = {passed: "Passed", failed: "Failed", skipped: "Skipped", "not-run": "Not run", running: "Incomplete"}
 const LIMIT = 500 * 1024
@@ -12,13 +13,6 @@ const LIMIT = 500 * 1024
 export function cell(value) {
     return String(value).replace(/[\r\n\t]+/g, " ").replace(/[^\p{L}\p{N} .,;?!()+=−–→]/gu,
         char => "&#" + char.codePointAt(0) + ";")
-}
-
-// The deepest failed step on the path to a test's failure: the sentence a reader acts on.
-function failedPath(steps, path = []) {
-    const failed = steps.find(step => step.status === "failed")
-    if (!failed) return path
-    return failedPath(failed.steps || [], path.concat(failed))
 }
 
 export function summarize(report) {
@@ -45,7 +39,22 @@ export function summarize(report) {
             "- **Suite:** " + cell(test.suite) + (test.source ? " (" + cell(test.source + (test.line ? ":" + test.line : "")) + ")" : "")]
         const path = failedPath(test.steps)
         if (path.length) section.push("- **Failed step:** " + path.map(step => cell(step.title)).join(" → "))
-        if (test.message) section.push("- **Message:** " + cell(test.message.slice(0, 600)))
+        const message = test.message || [...path].reverse().find(step => step.message)?.message
+        if (message) {
+            section.push("- **Message:** " + cell(message.slice(0, 600)))
+            const compared = comparison(message)
+            if (compared?.kind === "pair") {
+                const shown = value => cell(value.slice(0, 200) || "(empty)")
+                section.push("- **Expected:** " + shown(compared.expected) + " · **Actual:** " + shown(compared.actual))
+            }
+            const found = interpret(message)
+            if (found) {
+                section.push("- **What it usually means:** " + cell(found.title + ". " + found.meaning),
+                    "- **Where to look next:** " + cell(found.next))
+            }
+        }
+        const captured = [...(test.files || []), ...(test.views || [])].map(item => item.label)
+        if (captured.length) section.push("- **Evidence in the Explorer:** " + cell(captured.join(", ").slice(0, 400)))
         section.push("")
         const size = Buffer.byteLength(section.join("\n")) + 1
         if (bytes + size > LIMIT) break
