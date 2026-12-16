@@ -32,6 +32,7 @@
 //!   ([`super::observations`] for the shared ones).
 
 use super::portal_voter::PortalVoter;
+use crate::browser::session::{Elements, Surface};
 use crate::exec::Ctx;
 use crate::library::Failure;
 
@@ -67,7 +68,7 @@ pub fn voter_page(ctx: &mut Ctx<'_>) -> Result<Page, Failure> {
 ///
 /// # Errors
 /// The driver's error.
-pub fn texts(page: &Page, selector: &str) -> Result<Vec<String>, Failure> {
+pub fn texts<P: Surface>(page: &P, selector: &str) -> Result<Vec<String>, Failure> {
     Ok(page
         .locator(selector)
         .all_inner_texts()?

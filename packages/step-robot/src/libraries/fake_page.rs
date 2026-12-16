@@ -26,6 +26,10 @@ pub struct Shown {
     pub visible: bool,
     /// Their inner text.
     pub text: String,
+    /// Their attributes.
+    pub attributes: HashMap<String, String>,
+    /// Whether they are checked.
+    pub checked: bool,
 }
 
 /// A change the page makes after an action.
@@ -49,6 +53,8 @@ pub struct State {
     pub on_click: HashMap<String, Step>,
     /// A step run on each `wait_for_timeout`.
     pub on_wait: Option<Step>,
+    /// Steps run when the selector is waited for, before it is read.
+    pub on_wait_visible: HashMap<String, Step>,
     /// Steps run after the selector's visibility was read, with the number of reads so far.
     pub on_visible: HashMap<String, ReadStep>,
     /// How often each selector's visibility was read.
@@ -68,6 +74,7 @@ impl State {
                 count: 1,
                 visible: true,
                 text: text.to_string(),
+                ..Shown::default()
             },
         );
     }
@@ -79,7 +86,7 @@ impl State {
             Shown {
                 count: 1,
                 visible: false,
-                text: String::new(),
+                ..Shown::default()
             },
         );
     }
@@ -226,17 +233,56 @@ impl Elements for FakeFound {
             .insert(self.selector.clone(), text.to_string());
         Ok(())
     }
+    /// Fails as Playwright does when the wait times out.
     fn wait_visible(&self, _timeout: f64) -> Result<(), Error> {
         self.page.log(format!("wait {}", self.selector));
+        let step = self
+            .page
+            .state
+            .borrow()
+            .on_wait_visible
+            .get(&self.selector)
+            .cloned();
+        if let Some(step) = step {
+            step(&mut self.page.state.borrow_mut());
+        }
         if self.shown().visible {
             Ok(())
         } else {
-            Err(Error::new(format!("{} is not visible", self.selector)))
+            Err(Error::timeout(format!("{} is not visible", self.selector)))
         }
     }
     fn evaluate(&self, expression: &str) -> Result<Value, Error> {
         self.page.log(format!("evaluate {expression}"));
         Ok(json!(format!("element \"{}\"", self.selector)))
+    }
+    /// The selector `<these> >> <selector>`.
+    fn locator(&self, selector: &str) -> Self {
+        let scope = match self.index {
+            Some(index) => format!("{} >> nth={index}", self.selector),
+            None => self.selector.clone(),
+        };
+        Self {
+            page: self.page.clone(),
+            selector: format!("{scope} >> {selector}"),
+            index: None,
+        }
+    }
+    fn all(&self) -> Result<Vec<Self>, Error> {
+        Ok((0..self.shown().count)
+            .map(|index| self.nth(index))
+            .collect())
+    }
+    fn all_inner_texts(&self) -> Result<Vec<String>, Error> {
+        let shown = self.shown();
+        Ok(vec![shown.text; shown.count])
+    }
+    fn get_attribute(&self, name: &str) -> Result<Option<String>, Error> {
+        self.page.log(format!("attribute {} {name}", self.selector));
+        Ok(self.one()?.attributes.get(name).cloned())
+    }
+    fn is_checked(&self) -> Result<bool, Error> {
+        Ok(self.one()?.checked)
     }
 }
 
@@ -248,6 +294,22 @@ impl Surface for FakePage {
             selector: selector.to_string(),
             index: None,
         }
+    }
+    /// The selector `<selector> >> has-text=<text>`.
+    fn locator_has_text(&self, selector: &str, text: &str) -> FakeFound {
+        self.locator(&format!("{selector} >> has-text={text}"))
+    }
+    /// The visible selectors, sorted.
+    fn shown(&self, _selector: &str) -> String {
+        let state = self.state.borrow();
+        let mut visible: Vec<&String> = state
+            .shown
+            .iter()
+            .filter(|(_, shown)| shown.visible)
+            .map(|(selector, _)| selector)
+            .collect();
+        visible.sort();
+        format!("visible {visible:?}")
     }
     fn wait_for_timeout(&self, _timeout: f64) -> Result<(), Error> {
         self.log("timeout".into());

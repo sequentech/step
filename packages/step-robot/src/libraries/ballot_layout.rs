@@ -12,7 +12,6 @@
 //! library's state, which the checks below compare.
 
 use std::collections::BTreeSet;
-use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value as Json};
 
@@ -26,7 +25,7 @@ use super::py::{self, assertion, repr, repr_str};
 use super::settings::{english_name, is_falsy};
 use super::shared_events::with_target;
 use super::{fixtures, product};
-use crate::browser::session::{self, the_one, ACTION_MS, TRANSITION_MS};
+use crate::browser::session::{self, the_one, Elements, Surface, ACTION_MS, TRANSITION_MS};
 use crate::browser::{Filter, Locator, TextMatch, Viewport, Wait, WaitFor, WaitState};
 use crate::exec::Ctx;
 use crate::library::{Args, Failure, KeywordDef, KwResult, Library, LibraryDef, Scope};
@@ -1001,6 +1000,68 @@ pub fn select_through_pages(
     names_text: &str,
     timeout_ms: f64,
 ) -> Result<(), Failure> {
+    let mut walk = OnPage {
+        page,
+        ctx,
+        timeout_ms,
+    };
+    walk_pages(me, page, &mut walk, names_text)
+}
+
+/// What the page walk does beyond reading and marking the voting page: Next and
+/// what it leads to, and what its failures describe.
+pub trait Walk {
+    /// Presses Next and returns what it led to (see [`after_next`]).
+    ///
+    /// # Errors
+    /// When Next cannot be pressed or nothing changes.
+    fn next(&mut self, contests: &[String]) -> Result<&'static str, Failure>;
+    /// The validation dialog shown at Next.
+    fn warning(&mut self) -> String;
+    /// [`selection_controls`].
+    ///
+    /// # Errors
+    /// The driver's error.
+    fn controls(&mut self) -> Result<String, Failure>;
+    /// [`published_contests`].
+    fn published(&mut self) -> String;
+    /// Logs `message`.
+    fn info(&mut self, message: String);
+}
+
+/// The walk on the voter's page.
+struct OnPage<'a, 'c> {
+    page: &'a Page,
+    ctx: &'a mut Ctx<'c>,
+    timeout_ms: f64,
+}
+
+impl Walk for OnPage<'_, '_> {
+    fn next(&mut self, contests: &[String]) -> Result<&'static str, Failure> {
+        session::click(self.page, NEXT, "Next on the voting page", ACTION_MS)?;
+        after_next(self.page, contests, self.timeout_ms)
+    }
+    fn warning(&mut self) -> String {
+        session::shown(self.page, NEXT_WARNING)
+    }
+    fn controls(&mut self) -> Result<String, Failure> {
+        selection_controls(self.page)
+    }
+    fn published(&mut self) -> String {
+        published_contests(self.ctx)
+    }
+    fn info(&mut self, message: String) {
+        self.ctx.info(message);
+    }
+}
+
+/// [`select_through_pages`] on `page`, with Next and the descriptions from `walk`.
+fn walk_pages<P: Surface>(
+    me: &mut BallotLayout,
+    page: &P,
+    walk: &mut impl Walk,
+    names_text: &str,
+) -> Result<(), Failure> {
     let wanted: BTreeSet<String> = names(names_text).into_iter().collect();
     me.pages.clear();
     let mut offered: Vec<String> = Vec::new();
@@ -1008,9 +1069,9 @@ pub fn select_through_pages(
     for _ in 0..10 {
         me.pages.push(texts(page, VOTING_CONTEST_TITLE)?);
         let items = page.locator(VOTING_ITEM);
-        let mut here: Vec<(String, Locator)> = Vec::new();
+        let mut here: Vec<(String, P::Found)> = Vec::new();
         for index in 0..items.count()? {
-            let item = items.nth(index as i64);
+            let item = items.nth(index);
             let title = item.locator(ITEM_TITLE);
             let name = title.inner_text()?.trim().to_string();
             offered.push(name.clone());
@@ -1024,7 +1085,7 @@ pub fn select_through_pages(
                 if !item.locator(ITEM_INPUT).is_checked()? {
                     return Err(assertion(format!(
                         "Could not select {name}; {}",
-                        selection_controls(page)?
+                        walk.controls()?
                     )));
                 }
             }
@@ -1046,28 +1107,27 @@ pub fn select_through_pages(
                 } else {
                     kept_text
                 },
-                selection_controls(page)?
+                walk.controls()?
             )));
         }
         marked.extend(kept);
-        session::click(page, NEXT, "Next on the voting page", ACTION_MS)?;
         let contests = me.pages.last().cloned().unwrap_or_default();
-        match after_next(page, &contests, timeout_ms)? {
+        match walk.next(&contests)? {
             "warning" => {
                 return Err(assertion(format!(
                     "A warning appeared at Next: {}",
-                    session::shown(page, NEXT_WARNING)
+                    walk.warning()
                 )))
             }
             "review" => {
-                ctx.info(format!("Voting pages: {}", lists(&me.pages)));
+                walk.info(format!("Voting pages: {}", lists(&me.pages)));
                 let missing: Vec<String> = wanted.difference(&marked).cloned().collect();
                 if !missing.is_empty() {
                     return Err(assertion(format!(
                         "{} never appeared on the voting pages, which offered {}; {}",
                         missing.join(", "),
                         strings(&offered),
-                        published_contests(ctx)
+                        walk.published()
                     )));
                 }
                 return Ok(());
@@ -1195,13 +1255,13 @@ fn describe_published(styles: &[Json]) -> Result<String, Failure> {
 ///
 /// # Errors
 /// When nothing changes within `timeout_ms`, or the driver fails.
-pub fn after_next(
-    page: &Page,
+pub fn after_next<P: Surface>(
+    page: &P,
     contests: &[String],
     timeout_ms: f64,
 ) -> Result<&'static str, Failure> {
-    let deadline = Instant::now() + Duration::from_secs_f64(timeout_ms / 1000.0);
-    while Instant::now() < deadline {
+    let deadline = page.monotonic() + timeout_ms / 1000.0;
+    while page.monotonic() < deadline {
         if page.locator(REVIEW_CAST).first().is_visible()? {
             return Ok("review");
         }
@@ -1218,7 +1278,7 @@ pub fn after_next(
         "Next stayed on the voting page of {} for {}s; the page shows {}",
         strings(contests),
         seconds(timeout_ms),
-        session::shown(page, NEXT)
+        page.shown(NEXT)
     )))
 }
 
@@ -1318,17 +1378,14 @@ fn kw_candidate_visible(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
 ///
 /// # Errors
 /// When the candidate is not in the state, with what hides it.
-pub fn candidate_visible(
-    page: &Page,
+pub fn candidate_visible<P: Surface>(
+    page: &P,
     name: &str,
     state: &str,
     timeout_ms: f64,
 ) -> Result<(), Failure> {
     let title = page
-        .locator_with(
-            &format!("{VOTING_ITEM} {ITEM_TITLE}"),
-            Filter::default().has_text(name),
-        )
+        .locator_has_text(&format!("{VOTING_ITEM} {ITEM_TITLE}"), name)
         .first();
     if title.count()? == 0 {
         return Err(assertion(format!(
@@ -1336,11 +1393,7 @@ pub fn candidate_visible(
         )));
     }
     if state == "visible" {
-        return match title.wait_for_with(
-            WaitFor::default()
-                .state(WaitState::Visible)
-                .timeout(timeout_ms),
-        ) {
+        return match title.wait_visible(timeout_ms) {
             Ok(()) => Ok(()),
             Err(error) if error.is_timeout() => Err(assertion(format!(
                 "{name} stayed hidden for {}s, expected visible; {}",
@@ -1365,7 +1418,7 @@ pub fn candidate_visible(
     Ok(())
 }
 
-fn visibility(page: &Page, title: &Locator) -> Result<String, Failure> {
+fn visibility<P: Surface>(page: &P, title: &P::Found) -> Result<String, Failure> {
     let mut expanded = Vec::new();
     for toggle in page.locator(LIST_TOGGLE).all()? {
         expanded.push(toggle.get_attribute("aria-expanded")?);
@@ -1923,6 +1976,305 @@ mod tests {
             )
             .expect("statuses"),
             vec![Json::Null, json!("OPEN")]
+        );
+    }
+}
+
+/// Ported from the AfterNext, PageWalk and CandidateVisibility tests of
+/// portal/test_ballot_layout.py, on the scripted [`FakePage`].
+#[cfg(test)]
+mod pages {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use super::*;
+    use crate::libraries::fake_page::{FakePage, Shown, State};
+
+    /// One step of the voting page: the contest titles shown, and whether the
+    /// review's cast button is visible.
+    type Step = (&'static [&'static str], bool);
+
+    fn show(state: &mut State, (titles, review): Step, warning: bool) {
+        state.shown.insert(
+            VOTING_CONTEST_TITLE.into(),
+            Shown {
+                count: titles.len(),
+                visible: true,
+                text: titles.first().copied().unwrap_or_default().into(),
+                ..Shown::default()
+            },
+        );
+        for (selector, visible) in [
+            (REVIEW_CAST, review),
+            (NEXT_WARNING, warning),
+            (NEXT, !review),
+        ] {
+            state.attach(selector);
+            state.shown.get_mut(selector).unwrap().visible = visible;
+        }
+    }
+
+    /// Python's `ScriptedPage`: the state moves one step per wait.
+    fn scripted(steps: &'static [Step], warning: bool) -> FakePage {
+        let page = FakePage::default();
+        show(&mut page.state.borrow_mut(), steps[0], warning);
+        let waited = Rc::new(Cell::new(0));
+        page.state.borrow_mut().on_wait = Some(Rc::new(move |state: &mut State| {
+            waited.set(waited.get() + 1);
+            show(state, steps[waited.get().min(steps.len() - 1)], warning);
+        }));
+        page.state.borrow_mut().tick = 0.03;
+        page
+    }
+
+    fn after(page: &FakePage) -> Result<&'static str, Failure> {
+        after_next(page, &["Council seats".to_string()], TRANSITION_MS)
+    }
+
+    const COUNCIL: Step = (&["Council seats"], false);
+
+    /// From `AfterNext.test_the_review_after_a_slow_encryption_is_not_read_as_the_same_page`.
+    #[test]
+    fn the_review_after_a_slow_encryption_is_not_read_as_the_same_page() {
+        let page = scripted(
+            &[COUNCIL, COUNCIL, COUNCIL, COUNCIL, COUNCIL, (&[], true)],
+            false,
+        );
+        assert_eq!(after(&page).unwrap(), "review");
+    }
+
+    /// From `AfterNext.test_a_new_page_of_contests_is_the_next_page`.
+    #[test]
+    fn a_new_page_of_contests_is_the_next_page() {
+        let page = scripted(&[COUNCIL, (&["Board seats"], false)], false);
+        assert_eq!(after(&page).unwrap(), "page");
+    }
+
+    /// From `AfterNext.test_a_validation_dialog_is_reported`.
+    #[test]
+    fn a_validation_dialog_is_reported() {
+        assert_eq!(after(&scripted(&[COUNCIL], true)).unwrap(), "warning");
+    }
+
+    /// From `AfterNext.test_a_page_that_never_moves_fails_with_what_it_shows`: a
+    /// clock that moves 30 ms a read.
+    #[test]
+    fn a_page_that_never_moves_fails_with_what_it_shows() {
+        let page = scripted(&[COUNCIL], false);
+        let message = after(&page).unwrap_err().message;
+        assert_eq!(
+            message,
+            format!(
+                "Next stayed on the voting page of ['Council seats'] for {}s; the page shows {}",
+                seconds(TRANSITION_MS),
+                page.shown(NEXT)
+            )
+        );
+    }
+
+    /// Python's `Candidate` rows: a checkbox that follows clicks on the title;
+    /// clicking `drops` row's title unmarks row `drops.1`.
+    fn voting_page(names: &[&str], drops: Option<(usize, usize)>) -> FakePage {
+        let page = FakePage::default();
+        let mut state = page.state.borrow_mut();
+        state.shown.insert(
+            VOTING_ITEM.into(),
+            Shown {
+                count: names.len(),
+                visible: true,
+                ..Shown::default()
+            },
+        );
+        for (index, name) in names.iter().enumerate() {
+            state.show(
+                &format!("{VOTING_ITEM} >> nth={index} >> {ITEM_TITLE}"),
+                name,
+            );
+            state.attach(&input(index));
+        }
+        state.show(VOTING_CONTEST_TITLE, "Council seats");
+        drop(state);
+        for index in 0..names.len() {
+            page.on_click(
+                &format!("{VOTING_ITEM} >> nth={index} >> {ITEM_TITLE}"),
+                move |state| {
+                    let input = state.shown.get_mut(&input(index)).unwrap();
+                    input.checked = !input.checked;
+                    if let Some((_, dropped)) = drops.filter(|(row, _)| *row == index) {
+                        state
+                            .shown
+                            .get_mut(&super::pages::input(dropped))
+                            .unwrap()
+                            .checked = false;
+                    }
+                },
+            );
+        }
+        page
+    }
+
+    fn input(index: usize) -> String {
+        format!("{VOTING_ITEM} >> nth={index} >> {ITEM_INPUT}")
+    }
+
+    fn checked(page: &FakePage, index: usize) -> bool {
+        page.state.borrow().shown[&input(index)].checked
+    }
+
+    /// The Python test's mocks: Next leads to the review.
+    struct ToReview;
+
+    impl Walk for ToReview {
+        fn next(&mut self, _contests: &[String]) -> Result<&'static str, Failure> {
+            Ok("review")
+        }
+        fn warning(&mut self) -> String {
+            String::new()
+        }
+        fn controls(&mut self) -> Result<String, Failure> {
+            Ok("the page shows max 2".into())
+        }
+        fn published(&mut self) -> String {
+            "the published max_votes 2".into()
+        }
+        fn info(&mut self, _message: String) {}
+    }
+
+    fn walk(page: &FakePage, names: &str) -> Result<(), Failure> {
+        walk_pages(&mut BallotLayout::default(), page, &mut ToReview, names)
+    }
+
+    /// From `PageWalk.test_both_marks_kept_reach_the_review`.
+    #[test]
+    fn both_marks_kept_reach_the_review() {
+        let page = voting_page(&["Alice", "Bob"], None);
+        walk(&page, "Alice, Bob").unwrap();
+        assert!(checked(&page, 0) && checked(&page, 1));
+    }
+
+    /// From `PageWalk.test_a_candidate_never_offered_fails_with_what_was_published`.
+    #[test]
+    fn a_candidate_never_offered_fails_with_what_was_published() {
+        let page = voting_page(&["Bob", "Carol"], None);
+        assert_eq!(
+            walk(&page, "Alice, Bob").unwrap_err().message,
+            "Alice never appeared on the voting pages, which offered ['Bob', 'Carol']; the published max_votes 2"
+        );
+    }
+
+    /// From `PageWalk.test_a_mark_lost_before_next_fails_with_the_page_controls`.
+    #[test]
+    fn a_mark_lost_before_next_fails_with_the_page_controls() {
+        let page = voting_page(&["Alice", "Bob"], Some((1, 0)));
+        assert_eq!(
+            walk(&page, "Alice, Bob").unwrap_err().message,
+            "After marking Alice, Bob only Bob stayed marked; the page shows max 2"
+        );
+    }
+
+    const TITLE: &str =
+        ".voting-screen .contest .candidate-item .candidate-title >> has-text=Alice";
+
+    /// Python's `Title`: Alice's title, present or not, that becomes visible
+    /// when waited for if `visible_after_wait`, or is visible from the start;
+    /// its own list's toggle and the page's one toggle read `toggle`.
+    fn title_page(
+        present: bool,
+        visible: bool,
+        visible_after_wait: bool,
+        toggle: &str,
+    ) -> FakePage {
+        let page = FakePage::default();
+        let mut state = page.state.borrow_mut();
+        if present {
+            state.attach(TITLE);
+            state.shown.get_mut(TITLE).unwrap().visible = visible;
+        }
+        for selector in [
+            format!("{TITLE} >> nth=0 >> {OWN_LIST_TOGGLE}"),
+            LIST_TOGGLE.to_string(),
+        ] {
+            state.attach(&selector);
+            state
+                .shown
+                .get_mut(&selector)
+                .unwrap()
+                .attributes
+                .insert("aria-expanded".into(), toggle.into());
+        }
+        if visible_after_wait {
+            state.on_wait_visible.insert(
+                TITLE.into(),
+                Rc::new(|state: &mut State| state.shown.get_mut(TITLE).unwrap().visible = true),
+            );
+        }
+        drop(state);
+        page
+    }
+
+    fn check(page: &FakePage, state: &str) -> Result<(), Failure> {
+        candidate_visible(page, "Alice", state, ACTION_MS)
+    }
+
+    /// From `CandidateVisibility.test_a_candidate_that_becomes_visible_after_a_transition_passes`.
+    #[test]
+    fn a_candidate_that_becomes_visible_after_a_transition_passes() {
+        let page = title_page(true, false, true, "true");
+        check(&page, "visible").unwrap();
+        assert!(page.calls().contains(&format!("wait {TITLE}")));
+    }
+
+    /// From `CandidateVisibility.test_a_candidate_that_stays_hidden_fails_with_what_hides_it`.
+    #[test]
+    fn a_candidate_that_stays_hidden_fails_with_what_hides_it() {
+        let page = title_page(true, false, false, "true");
+        assert_eq!(
+            check(&page, "visible").unwrap_err().message,
+            format!(
+                "Alice stayed hidden for 30s, expected visible; the list toggles read aria-expanded ['true']; element \"{TITLE}\""
+            )
+        );
+        assert!(page.calls().contains(&format!("evaluate {HIDDEN_BY}")));
+    }
+
+    /// From `CandidateVisibility.test_hidden_fails_when_the_candidate_is_absent`.
+    #[test]
+    fn hidden_fails_when_the_candidate_is_absent() {
+        assert_eq!(
+            check(&title_page(false, false, false, "false"), "hidden")
+                .unwrap_err()
+                .message,
+            "Alice is not on the voting screen, expected hidden"
+        );
+    }
+
+    /// From `CandidateVisibility.test_hidden_passes_when_present_and_hidden_in_a_collapsed_list`.
+    #[test]
+    fn hidden_passes_when_present_and_hidden_in_a_collapsed_list() {
+        check(&title_page(true, false, false, "false"), "hidden").unwrap();
+    }
+
+    /// From `CandidateVisibility.test_hidden_fails_when_its_list_reads_expanded`.
+    #[test]
+    fn hidden_fails_when_its_list_reads_expanded() {
+        let message = check(&title_page(true, false, false, "true"), "hidden")
+            .unwrap_err()
+            .message;
+        assert!(
+            message.starts_with("Alice is not hidden in a collapsed list"),
+            "{message}"
+        );
+    }
+
+    /// From `CandidateVisibility.test_hidden_fails_when_the_candidate_is_visible`.
+    #[test]
+    fn hidden_fails_when_the_candidate_is_visible() {
+        let message = check(&title_page(true, true, false, "false"), "hidden")
+            .unwrap_err()
+            .message;
+        assert!(
+            message.starts_with("Alice is not hidden in a collapsed list"),
+            "{message}"
         );
     }
 }
