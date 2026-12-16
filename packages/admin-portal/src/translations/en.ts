@@ -588,6 +588,15 @@ const englishTranslation = {
                 css: "Custom CSS",
                 skipElectionList: "Skip Election List Screen",
                 showUserProfile: "Show User Profile",
+                publicBallotLookupPolicy: {
+                    policyLabel: "Public ballot lookup",
+                    helperText:
+                        "With Enabled, anyone holding a Ballot ID can check without logging in whether that ballot is in the ballot box. The answer is only found or not found. The receipt link and QR code then point to that public page. After changing it, generate and publish the ballots again so the public page picks it up.",
+                    options: {
+                        disabled: "Disabled",
+                        enabled: "Enabled",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Show Cast Vote Logs Tab",
                     options: {

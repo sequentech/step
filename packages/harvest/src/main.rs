@@ -56,6 +56,13 @@ async fn rocket() -> _ {
             ],
         )
         .mount(
+            "/api/public",
+            routes![
+                routes::public_ballot_lookup::public_locate_ballot,
+                routes::public_ballot_lookup::public_locate_ballot_preflight,
+            ],
+        )
+        .mount(
             "/",
             routes![
                 routes::ballot_publication::get_ballot_publication_changes,

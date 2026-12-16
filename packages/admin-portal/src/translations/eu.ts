@@ -592,6 +592,15 @@ const basqueTranslation: TranslationType = {
                 css: "CSS Pertsonalizatua",
                 skipElectionList: "Saltatu Hauteskunde Zerrenda Pantaila",
                 showUserProfile: "Erakutsi Erabiltzaile Profila",
+                publicBallotLookupPolicy: {
+                    policyLabel: "Botoen kontsulta publikoa",
+                    helperText:
+                        "Gaituta aukerarekin, bozketa ID bat duen edonork egiaztatu dezake, saioa hasi gabe, boto hori hautestontzian dagoen. Erantzuna aurkitua edo ez aurkitua da soilik. Ziurtagiriaren estekak eta QR kodeak orri publiko horretara eramaten dute orduan. Aldatu ondoren, sortu eta argitaratu berriro bozketak, orri publikoak aldaketa jaso dezan.",
+                    options: {
+                        disabled: "Desgaituta",
+                        enabled: "Gaituta",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Erakutsi Logs Bozketa Taba",
                     options: {
