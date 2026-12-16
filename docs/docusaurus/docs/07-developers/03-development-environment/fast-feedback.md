@@ -316,6 +316,18 @@ WebAssembly as `data:` URLs, which the network guard reads. It is the voter view
 Election Test Explorer's reports, which open from `file://`, where no module or other file
 can be loaded; `scripts/e2e/build-explorer-embeds.sh` builds it with the admin portal's
 embed.
+`packages/admin-portal/embed.html` (`src/embed/`) is its admin counterpart: the admin
+portal's own layout, event tree and event tabs for a test's election event, or the Tally
+tab open on a tally session's ceremony and results, from rows of the portal's tables the
+framing window sends (protocol `sequent.admin-preview`, version 1: the embed answers
+`ready`, the parent sends `{kind: "event" | "tally", data}`, the embed answers `rendered`
+or `error` with a `detail`). It has no backend: react-admin reads an in-memory data
+provider over the rows, an Apollo link answers each query from them through the portal's
+GraphQL schema, and `ResultsDataLoader` queries a SQLite results database made in the
+browser with sql.js. The viewer holds read roles only and writes are refused.
+`yarn --cwd packages/admin-portal build:embed` writes it as one file,
+`dist/embed/embed.html`; `scripts/e2e/build-explorer-embeds.sh OUTPUT_DIR` builds both
+embeds into `OUTPUT_DIR/voter/` and `OUTPUT_DIR/admin/` for the Election Test Explorer.
 The story `embedded-voter-preview--vote` shows a screen inside the chrome, the
 `embedded-voter-preview-telephone-call--*` stories a call over a stand-in emulator
 (`preview/fakeIvrEmulator.ts`), and
