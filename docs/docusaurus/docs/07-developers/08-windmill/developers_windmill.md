@@ -282,6 +282,8 @@ already has as many deliveries in flight as allowed, or when it stops before
 the event is confirmed. The `relay_electoral_log_outbox` beat task publishes
 such events, oldest first, in transactions of up to
 `WINDMILL_ELECTORAL_LOG_RELAY_BATCH` rows, and deletes those RabbitMQ confirms.
+A run stops at a batch of which none is confirmed, and the next run tries it
+again.
 While RabbitMQ is down, votes are still accepted and the outbox grows. The relay
 logs `oldest_age_secs`, and warns when events wait longer than a relay run. It
 does not run while RabbitMQ is down, so that warning cannot report an outage:

@@ -768,6 +768,43 @@ async fn relay_removes_only_the_confirmed_events() {
     assert_eq!(left, HashSet::from([ids[1]]));
 }
 
+/// A full batch of which nothing is sent ends the run instead of being
+/// selected again until the budget is spent. The rows behind it wait.
+#[tokio::test]
+#[ignore = "requires the disposable database fixture"]
+async fn a_full_batch_that_sends_nothing_ends_the_run() {
+    let mut client = test_client().await;
+    empty_outbox(&client).await;
+    let fixture = open_election(&mut client).await;
+    let signing_key = StrandSignatureSk::gen().unwrap();
+    let (_, _, pending) = cast(&mut client, &fixture, &signing_key).await.unwrap();
+    let ids = aged_events(&mut client, &fixture, &pending, 2).await;
+    client
+        .execute(
+            "UPDATE sequent_backend.electoral_log_outbox SET input = '{}' WHERE id = ANY($1)",
+            &[&ids],
+        )
+        .await
+        .unwrap();
+    let publisher = ScriptedPublisher {
+        rejected: HashSet::new(),
+    };
+
+    let budget = Duration::from_secs(10);
+    let started = Instant::now();
+    let relayed = relay_log_events(&mut client, &publisher, &relay_now(2, budget)).await;
+    let elapsed = started.elapsed();
+    let left = outbox_ids(&client, &fixture).await;
+    println!("unreadable full batch: {relayed:?} after {elapsed:?}; left {left:?}");
+    remove(&client, &fixture).await;
+
+    let report = relayed.expect("unreadable rows do not fail the run");
+    assert_eq!(report.unreadable, 2);
+    assert_eq!(report.relayed, 0);
+    assert!(elapsed < budget / 2, "the run took {elapsed:?}");
+    assert_eq!(left, ids.into_iter().collect());
+}
+
 /// Signals each publish, which the relay makes while it holds its rows, and
 /// confirms it once released.
 struct GatedPublisher {

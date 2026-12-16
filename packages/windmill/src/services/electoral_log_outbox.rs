@@ -857,9 +857,9 @@ pub struct RelayReport {
 /// in transactions of up to `settings.batch` rows, and removes those
 /// RabbitMQ confirms. Rows are locked while they are published, so
 /// concurrent relays take different events. A run stops when no rows are
-/// left, when a publish fails or when its budget is spent; an event that is
-/// rejected or not confirmed in time stays in the outbox for the next run,
-/// and the run fails once it is done.
+/// left, when a batch has none confirmed, when a publish fails or when its
+/// budget is spent; an event that is rejected or not confirmed in time stays
+/// in the outbox for the next run, and the run fails once it is done.
 pub async fn relay_log_events<P: LogEventPublisher>(
     client: &mut DbClient,
     publisher: &P,
@@ -951,7 +951,8 @@ pub async fn relay_log_events<P: LogEventPublisher>(
         })
         .await?;
         report.relayed += confirmed.len();
-        if selected < settings.batch as usize {
+        // A batch of which nothing was confirmed would be selected again.
+        if selected < settings.batch as usize || confirmed.is_empty() {
             break;
         }
     }
