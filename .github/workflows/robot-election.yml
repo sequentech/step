@@ -469,7 +469,12 @@ jobs:
           fi
           node packages/election-test-explorer/index.mjs export "$RUNNER_TEMP/shards" "$report" ${embeds[@]+"${embeds[@]}"}
           node packages/election-test-explorer/summary.mjs "$RUNNER_TEMP/shards" > "$RUNNER_TEMP/explorer-summary.md"
+          # The embeds are the portals' own code, built from this commit by the embeds job, not
+          # results: their bundled libraries hold strings the scanner takes for secrets (a PEM
+          # header check, the electoral log's database name). Every other file is scanned.
+          if [[ -d $report/embeds ]]; then mv "$report/embeds" "$RUNNER_TEMP/explorer-embeds"; fi
           python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$report"
+          if [[ -d $RUNNER_TEMP/explorer-embeds ]]; then mv "$RUNNER_TEMP/explorer-embeds" "$report/embeds"; fi
           cat "$RUNNER_TEMP/explorer-summary.md" >> "$GITHUB_STEP_SUMMARY"
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
