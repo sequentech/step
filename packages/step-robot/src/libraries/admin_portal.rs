@@ -23,7 +23,7 @@ use std::cell::RefCell;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Offset, TimeZone, Utc};
 use chrono_tz::Tz;
 use regex::Regex;
-use serde_json::{json, Value as Json};
+use serde_json::{json, Map, Value as Json};
 
 use super::battery_election::BatteryElection;
 use super::browser::Page;
@@ -568,6 +568,12 @@ thread_local! {
     static NORMAL_MODE: RefCell<Option<Json>> = const { RefCell::new(None) };
 }
 
+/// The settings of Keycloak's authenticator config representation: `config["config"]`,
+/// where the email code step keeps `test-mode` and `test-mode-code`.
+fn email_code_settings(config: &mut Json) -> Result<&mut Map<String, Json>, Failure> {
+    py::object(py::at_mut(config, "config")?, "config[\"config\"]")
+}
+
 /// The tenant's email code step put in its test mode for one sign-in, as the
 /// stack bootstrap enrolls it; [`CodeStep::restore`] puts the mode back. The
 /// driver's sign-in keyword wraps the Keycloak login in it, as the Python
@@ -592,7 +598,7 @@ impl CodeStep {
             tenant_realm()?,
             py::str(py::at(&config, "id")?)
         );
-        let settings = py::object(&mut config, "config")?;
+        let settings = email_code_settings(&mut config)?;
         let original = settings
             .get("test-mode")
             .cloned()
@@ -624,7 +630,7 @@ impl CodeStep {
     /// # Errors
     /// When Keycloak refuses.
     pub fn restore(mut self) -> Result<(), Failure> {
-        py::object(&mut self.config, "config")?.insert("test-mode".into(), self.original);
+        email_code_settings(&mut self.config)?.insert("test-mode".into(), self.original);
         self.keycloak
             .admin("PUT", &self.path, Some(&self.config), &[204])?;
         Ok(())
@@ -830,7 +836,7 @@ fn kw_restore_code_step(_: &mut Ctx<'_>, _: &Args) -> KwResult {
     };
     let mut keycloak = Keycloak::new();
     let mut config = voting::email_otp_config(&mut keycloak)?;
-    let settings = py::object(&mut config, "config")?;
+    let settings = email_code_settings(&mut config)?;
     if settings.get("test-mode") != Some(&normal) {
         settings.insert("test-mode".into(), normal);
         let path = format!(
@@ -893,6 +899,24 @@ mod tests {
 
     const ORIGIN: &str = "http://127.0.0.1:3002";
     const URL: &str = "http://localhost:3002/v1/graphql";
+
+    #[test]
+    fn the_code_step_mode_is_written_in_the_authenticator_settings() {
+        // Keycloak refuses a representation with unknown top-level fields.
+        let mut config = json!({"id": "c1", "alias": "email-otp", "config": {"test-mode": "false"}});
+        email_code_settings(&mut config)
+            .unwrap()
+            .insert("test-mode".into(), json!("true"));
+        assert_eq!(
+            config,
+            json!({"id": "c1", "alias": "email-otp", "config": {"test-mode": "true"}})
+        );
+        let mut bare = json!({"id": "c1"});
+        assert_eq!(
+            email_code_settings(&mut bare).unwrap_err().message,
+            "KeyError: 'config'"
+        );
+    }
 
     #[test]
     fn selectors_are_bound_to_the_react_admin_source() {
