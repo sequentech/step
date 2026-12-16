@@ -499,3 +499,291 @@ fn a_second_curl_user_after_a_first_credential_is_found() {
         ]
     );
 }
+
+// Failing closed: whatever the scanner cannot inspect is refused, never passed as clean.
+
+const TOKEN: &str = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ2b3RlciJ9.c2lnbmF0dXJl";
+
+fn zip_of(members: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    {
+        let mut archive = zip::ZipWriter::new(&mut buffer);
+        for (member, content) in members {
+            archive
+                .start_file(
+                    *member,
+                    zip::write::SimpleFileOptions::default()
+                        .compression_method(zip::CompressionMethod::Stored),
+                )
+                .unwrap();
+            archive.write_all(content).unwrap();
+        }
+        archive.finish().unwrap();
+    }
+    buffer.into_inner()
+}
+
+fn gzip_of(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+impl Scan {
+    /// The findings after writing these bytes under `name`.
+    fn bytes(&self, name: &str, data: &[u8]) -> Vec<Finding> {
+        let path = self.results.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, data).unwrap();
+        findings(&self.results, &self.secrets, &BTreeSet::new())
+    }
+}
+
+fn descriptions(found: &[Finding]) -> Vec<&str> {
+    found.iter().map(|(_, what)| what.as_str()).collect()
+}
+
+fn unreadable_parts(found: &[Finding]) -> Vec<&Finding> {
+    found
+        .iter()
+        .filter(|(_, what)| what.starts_with(UNREADABLE))
+        .collect()
+}
+
+#[test]
+fn a_file_the_scanner_cannot_read_is_refused() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scan = Scan::new();
+    let path = scan.results.join("output.xml");
+    std::fs::write(&path, format!("<msg>{TOKEN}</msg>")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = std::fs::read(&path).is_ok(); // root reads it anyway
+    let found = findings(&scan.results, &scan.secrets, &BTreeSet::new());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    if !readable {
+        assert_eq!(unreadable_parts(&found).len(), 1, "{found:?}");
+        assert!(found[0].0.ends_with("output.xml"));
+    }
+}
+
+#[test]
+fn a_directory_the_scanner_cannot_list_is_refused() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scan = Scan::new();
+    let hidden = scan.results.join("robot");
+    std::fs::create_dir(&hidden).unwrap();
+    std::fs::write(hidden.join("output.xml"), TOKEN).unwrap();
+    std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let listable = std::fs::read_dir(&hidden).is_ok();
+    let found = findings(&scan.results, &scan.secrets, &BTreeSet::new());
+    std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !listable {
+        assert_eq!(unreadable_parts(&found).len(), 1, "{found:?}");
+        assert!(found[0].0.ends_with("robot"));
+    }
+}
+
+#[test]
+fn a_dangling_link_is_refused() {
+    let scan = Scan::new();
+    std::os::unix::fs::symlink(scan.results.join("absent"), scan.results.join("link.txt")).unwrap();
+    let found = findings(&scan.results, &scan.secrets, &BTreeSet::new());
+    assert_eq!(unreadable_parts(&found).len(), 1, "{found:?}");
+}
+
+#[test]
+fn a_missing_directory_fails_the_scan() {
+    let scan = Scan::new();
+    let missing = scan.results.join("absent").display().to_string();
+    assert!(run(&[missing]).is_err());
+    assert!(!findings(
+        &scan.results.join("absent"),
+        &scan.secrets,
+        &BTreeSet::new()
+    )
+    .is_empty());
+}
+
+#[test]
+fn options_are_read_in_any_order_and_unknown_ones_fail() {
+    let strings = |args: &[&str]| args.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        arguments_of(&strings(&["out", "--redact-diagnostics"])),
+        Ok((true, vec!["out"]))
+    );
+    assert_eq!(
+        arguments_of(&strings(&["--redact-diagnostics", "a", "b"])),
+        Ok((true, vec!["a", "b"]))
+    );
+    assert_eq!(arguments_of(&strings(&["a"])), Ok((false, vec!["a"])));
+    assert_eq!(
+        arguments_of(&strings(&["--", "--redact-diagnostics"])),
+        Ok((false, vec!["--redact-diagnostics"]))
+    );
+    assert!(arguments_of(&strings(&["out", "--redact"])).is_err());
+    assert!(arguments_of(&strings(&["--redact-diagnostics"])).is_err());
+    assert_eq!(run(&strings(&["out", "--bogus"])).unwrap(), 2);
+}
+
+#[test]
+fn every_file_is_read_whatever_its_name() {
+    let scan = Scan::new();
+    assert_eq!(
+        descriptions(&scan.bytes("keys/board.pem", b"-----BEGIN PRIVATE KEY-----\nAAAA\n")),
+        ["private key"]
+    );
+    std::fs::remove_dir_all(scan.results.join("keys")).unwrap();
+    assert_eq!(
+        descriptions(&scan.bytes("token", TOKEN.as_bytes())),
+        ["JSON web token"]
+    );
+    std::fs::remove_file(scan.results.join("token")).unwrap();
+    assert_eq!(
+        descriptions(&scan.bytes(
+            "results.sqlite3",
+            b"SQLite format 3\x00\x01\x02synthetic-admin-value-0003\x00"
+        )),
+        ["value of KEYCLOAK_ADMIN_PASSWORD"]
+    );
+    std::fs::remove_file(scan.results.join("results.sqlite3")).unwrap();
+    let mut png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+    png.extend_from_slice(b"tEXtComment\x00Bearer abcdefghijklmnopqrstuvwxyz0123");
+    assert_eq!(
+        descriptions(&scan.bytes("shot.png", &png)),
+        ["bearer authorization"]
+    );
+}
+
+#[test]
+fn binary_files_without_secrets_pass() {
+    let scan = Scan::new();
+    // Deterministic noise, as compressed screenshots and databases look.
+    let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+    let noise: Vec<u8> = (0..200_000)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state.to_le_bytes()[0]
+        })
+        .collect();
+    for name in ["shot.png", "results.sqlite3", "blob", "report.pdf"] {
+        assert!(scan.bytes(name, &noise).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_secret_in_a_compressed_pdf_stream_is_refused() {
+    let scan = Scan::new();
+    let mut compressed =
+        flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    compressed
+        .write_all(b"BT /F1 12 Tf (password: synthetic-admin-value-0003) Tj ET")
+        .unwrap();
+    let stream = compressed.finish().unwrap();
+    let mut pdf = b"%PDF-1.7\n1 0 obj\n<< /Length 0 /Filter /FlateDecode >>\nstream\r\n".to_vec();
+    pdf.extend_from_slice(&stream);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+    assert_eq!(
+        descriptions(&scan.bytes("results-report.pdf", &pdf)),
+        ["value of KEYCLOAK_ADMIN_PASSWORD"]
+    );
+}
+
+#[test]
+fn a_spreadsheet_is_read_as_the_archive_it_is() {
+    let scan = Scan::new();
+    let xlsx = zip_of(&[("xl/sharedStrings.xml", format!("<t>{TOKEN}</t>").as_bytes())]);
+    let found = scan.bytes("tally-results.xlsx", &xlsx);
+    assert_eq!(descriptions(&found), ["JSON web token"]);
+    assert!(found[0]
+        .0
+        .ends_with("tally-results.xlsx!xl/sharedStrings.xml"));
+}
+
+#[test]
+fn a_plain_gzip_file_is_read() {
+    let scan = Scan::new();
+    let found = scan.bytes("step-cli.log.gz", &gzip_of(TOKEN.as_bytes()));
+    assert_eq!(descriptions(&found), ["JSON web token"]);
+    assert!(
+        found[0].0.ends_with("step-cli.log.gz!step-cli.log"),
+        "{found:?}"
+    );
+    std::fs::remove_file(scan.results.join("step-cli.log.gz")).unwrap();
+    assert!(scan
+        .bytes("clean.log.gz", &gzip_of(b"all good\n"))
+        .is_empty());
+}
+
+#[test]
+fn an_archive_the_scanner_cannot_parse_is_refused() {
+    let scan = Scan::new();
+    for (name, data) in [
+        ("export.zip", &b"not a zip at all"[..]),
+        ("results.tar", &[b'x'; 1024][..]),
+        ("results.tar.gz", &b"\x1f\x8b\x08\x00broken"[..]),
+        ("logs.gz", &b"not gzip"[..]),
+    ] {
+        let found = scan.bytes(name, data);
+        assert_eq!(unreadable_parts(&found).len(), 1, "{name}: {found:?}");
+        assert!(found[0].0.ends_with(name), "{found:?}");
+        std::fs::remove_file(scan.results.join(name)).unwrap();
+    }
+    // A zip whose member fails its checksum when read.
+    let mut damaged = zip_of(&[("event.json", b"{\"name\": \"Council\"}")]);
+    let at = damaged
+        .windows(7)
+        .position(|window| window == b"Council")
+        .unwrap();
+    damaged[at] = b'K';
+    let found = scan.bytes("export.zip", &damaged);
+    assert_eq!(unreadable_parts(&found).len(), 1, "{found:?}");
+    assert!(found[0].0.ends_with("export.zip!event.json"), "{found:?}");
+}
+
+#[test]
+fn an_archive_nested_beyond_the_limit_is_refused() {
+    let scan = Scan::new();
+    let mut nested = zip_of(&[("deepest.json", TOKEN.as_bytes())]);
+    for level in 0..ARCHIVE_DEPTH {
+        nested = zip_of(&[(&format!("level{level}.zip"), &nested)]);
+    }
+    let found = scan.bytes("bundle.zip", &nested);
+    assert_eq!(unreadable_parts(&found).len(), 1, "{found:?}");
+    assert!(found[0].1.contains("nested more than 3 deep"), "{found:?}");
+    // One level less is read through to the token.
+    std::fs::remove_file(scan.results.join("bundle.zip")).unwrap();
+    let mut nested = zip_of(&[("deepest.json", TOKEN.as_bytes())]);
+    for level in 0..ARCHIVE_DEPTH - 1 {
+        nested = zip_of(&[(&format!("level{level}.zip"), &nested)]);
+    }
+    assert_eq!(
+        descriptions(&scan.bytes("bundle.zip", &nested)),
+        ["JSON web token"]
+    );
+}
+
+#[test]
+fn a_member_over_the_size_limit_is_refused() {
+    let scan = Scan::new();
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    {
+        let mut archive = zip::ZipWriter::new(&mut buffer);
+        archive
+            .start_file(
+                "huge.bin",
+                zip::write::SimpleFileOptions::default().large_file(true),
+            )
+            .unwrap();
+        let chunk = vec![0u8; 1024 * 1024];
+        for _ in 0..=MEMBER_LIMIT / (1024 * 1024) {
+            archive.write_all(&chunk).unwrap();
+        }
+        archive.finish().unwrap();
+    }
+    let found = scan.bytes("export.zip", &buffer.into_inner());
+    assert_eq!(unreadable_parts(&found).len(), 1, "{found:?}");
+    assert!(found[0].0.ends_with("export.zip!huge.bin"));
+    assert!(found[0].1.contains("larger than 64 MiB"), "{found:?}");
+}

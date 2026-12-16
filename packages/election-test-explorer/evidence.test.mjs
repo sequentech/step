@@ -11,7 +11,7 @@ import {test} from "node:test"
 import {fileURLToPath} from "node:url"
 import {Script, createContext, runInContext} from "node:vm"
 import {readManifest, robotIds, safeName} from "./evidence.mjs"
-import {build, classicModule, parseArgs, serve, snapshot} from "./index.mjs"
+import {build, classicModule, parseArgs, serve, serveActions, snapshot} from "./index.mjs"
 
 const here = fileURLToPath(new URL(".", import.meta.url))
 const fixtures = join(here, "fixtures")
@@ -215,6 +215,20 @@ test("the live server serves evidence as downloads only, and the embeds it was g
     assert.equal(embed.headers.get("content-type"), "text/html; charset=utf-8")
     assert.match(await embed.text(), /sequent\.admin-preview/)
     assert.equal((await fetch(url + "downloads/0/s1-s1-t2/admin-event.json", {method: "POST"})).status, 405)
+})
+
+test("an Actions run served locally keeps its portal views in the page", async t => {
+    const {dir} = await fixture(t)
+    const server = await serveActions("1", 0, {loadRun: (id, collect) => collect(dir)})
+    t.after(() => server.close())
+    if (!server.listening) await once(server, "listening")
+    const html = await (await fetch("http://127.0.0.1:" + server.address().port + "/")).text()
+    const report = JSON.parse(html.match(/id="data">([\s\S]*?)<\/script>/)[1])
+    // A saved report does not poll, so its views must not depend on a fetch.
+    const views = testNamed(report, "Two ballots").views
+    assert.equal(views.length, 3)
+    for (const view of views) assert.notEqual(view.data, undefined, view.kind)
+    assert.equal(views[0].data.version, 1)
 })
 
 test("the --embeds option must name a folder with an embed", async t => {

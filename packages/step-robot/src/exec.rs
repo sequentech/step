@@ -8,6 +8,8 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::Local;
@@ -15,8 +17,8 @@ use indexmap::IndexMap;
 
 use crate::expr;
 use crate::library::{
-    bind, check_count, pairs, split_raw, ArgSpec, Failure, FailureKind, Implementation, KwResult,
-    Library, LibraryDef, Scope as LibraryScope,
+    bind, bind_with, check_count, pairs, split_raw, ArgSpec, Failure, FailureKind, Implementation,
+    KwResult, Library, LibraryDef, Scope as LibraryScope,
 };
 use crate::model::{BranchKind, Call, File, FileKind, Fixture, ForLoop, Import, Step, UserKeyword};
 use crate::names::{normalize, strip_bdd_prefix, Embedded};
@@ -24,18 +26,18 @@ use crate::output::{
     BranchResult, ErrorResult, ForResult, IfResult, Item, Iteration, KeywordResult, Message,
     ReturnResult, Status, SuiteResult, TestResult, Timing,
 };
-use crate::parser::{parse_file, resolve_relative};
+use crate::parser::{parse_file, resolve_relative, RETURN_OUTSIDE_KEYWORD};
 use crate::registry::Registry;
 use crate::select::{format_time, parse_time};
 use crate::suite::{normalize_tags, SuiteNode, TestCase};
 use crate::value::Value;
 use crate::vars::{bare_name, contains_variable, Arg, Scope, Variables};
 
-/// Set by SIGINT or SIGTERM: like Robot, stop gracefully at the next keyword, fail the
-/// running test and the rest, and still write the results.
-pub fn stop_requested() -> &'static std::sync::Arc<std::sync::atomic::AtomicBool> {
-    static FLAG: std::sync::OnceLock<std::sync::Arc<std::sync::atomic::AtomicBool>> =
-        std::sync::OnceLock::new();
+/// Set by SIGINT or SIGTERM: like Robot, stop gracefully at the next keyword outside a
+/// teardown, fail the running test and the rest, still run the teardowns of the running
+/// test and suites, and write the results.
+pub fn stop_requested() -> &'static Arc<AtomicBool> {
+    static FLAG: std::sync::OnceLock<Arc<AtomicBool>> = std::sync::OnceLock::new();
     FLAG.get_or_init(Default::default)
 }
 
@@ -178,6 +180,8 @@ pub struct Runner {
     /// Teardowns being run: inside one, failures do not stop the steps after them.
     teardown_depth: usize,
     listeners: Vec<Box<dyn RunListener>>,
+    /// Requests a graceful stop: [`stop_requested`], or a test's own flag.
+    stop: Arc<AtomicBool>,
     /// Pending keywords the run reached, as `Library.Keyword`.
     pub pending_used: BTreeSet<String>,
 }
@@ -222,13 +226,21 @@ impl SuiteStart<'_> {
         });
     }
 
-    /// Logs an informational message to the suite.
+    /// Logs an informational message to the suite: the console shows it, and so
+    /// does the suite setup in output.xml when the suite has one.
     pub fn info(&mut self, text: impl Into<String>) {
-        self.messages.push(Message {
-            time: Local::now(),
-            level: "INFO",
-            text: text.into(),
-        });
+        self.messages.push(now_message("INFO", text.into()));
+    }
+
+    /// Logs a warning: it goes to the run's errors, as a listener's warning does.
+    pub fn warn(&mut self, text: impl Into<String>) {
+        self.messages.push(now_message("WARN", text.into()));
+    }
+
+    /// Logs an error: it goes to the run's errors and fails the suite before its
+    /// setup, so none of its tests run.
+    pub fn error(&mut self, text: impl Into<String>) {
+        self.messages.push(now_message("ERROR", text.into()));
     }
 }
 
@@ -542,24 +554,27 @@ impl TestOutcome {
     }
 }
 
+/// The kind several failures take together: fatal, then skip, timeout, syntax, fail.
+fn dominant(kinds: impl IntoIterator<Item = FailureKind>) -> FailureKind {
+    let kinds: Vec<FailureKind> = kinds.into_iter().collect();
+    [
+        FailureKind::Fatal,
+        FailureKind::Skip,
+        FailureKind::Timeout,
+        FailureKind::Syntax,
+    ]
+    .into_iter()
+    .find(|kind| kinds.contains(kind))
+    .unwrap_or(FailureKind::Fail)
+}
+
 /// Several failures as one, as Robot's `ExecutionFailures`.
 fn combine(failures: Vec<Failure>) -> Option<Failure> {
     match failures.len() {
         0 => None,
         1 => failures.into_iter().next(),
         _ => {
-            let any = |kind| failures.iter().any(|f: &Failure| f.kind == kind);
-            let kind = if any(FailureKind::Fatal) {
-                FailureKind::Fatal
-            } else if any(FailureKind::Skip) {
-                FailureKind::Skip
-            } else if any(FailureKind::Timeout) {
-                FailureKind::Timeout
-            } else if any(FailureKind::Syntax) {
-                FailureKind::Syntax
-            } else {
-                FailureKind::Fail
-            };
+            let kind = dominant(failures.iter().map(|f| f.kind));
             let mut messages: Vec<&str> = failures.iter().map(|f| f.message.as_str()).collect();
             let mut prefix = "Several failures occurred:".to_string();
             if let Some(index) = failures.iter().position(|f| f.kind == FailureKind::Skip) {
@@ -660,6 +675,7 @@ impl Runner {
             depth: 0,
             teardown_depth: 0,
             listeners: Vec::new(),
+            stop: stop_requested().clone(),
             pending_used: BTreeSet::new(),
         }
     }
@@ -1123,7 +1139,8 @@ impl Runner {
         kind: Option<&'static str>,
         frame: &Frame,
     ) -> KwResult {
-        if self.fatal.is_none() && stop_requested().load(std::sync::atomic::Ordering::Relaxed) {
+        // As Robot's signal handler: a keyword in a teardown still runs.
+        if self.fatal.is_none() && self.teardown_depth == 0 && self.stop.load(Ordering::Relaxed) {
             return Err(Failure::fatal("Execution terminated by signal"));
         }
         let mut timing = Timing::start();
@@ -1181,7 +1198,14 @@ impl Runner {
                         }
                     }
                 }
-                self.execute(&resolved, args, frame)
+                let result = self.execute(&resolved, args, frame);
+                // A keyword that returns after the test or keyword timeout fails as
+                // Robot's would have when the timeout interrupted it.
+                match (result, self.check_deadline()) {
+                    (Err(failure), _) if failure.kind == FailureKind::Timeout => Err(failure),
+                    (_, Err(timeout)) => Err(timeout),
+                    (result, Ok(())) => result,
+                }
             }
             Err(failure) => Err(failure),
         };
@@ -1291,7 +1315,7 @@ impl Runner {
                     namespace: frame.namespace.clone(),
                     file: keywords.file.path.clone(),
                 };
-                self.run_user_keyword(&keyword, resolved, args, frame, &inner)
+                self.run_user_keyword(&keyword, resolved, args, &inner)
             }
             Target::Library { library, index } => {
                 let library = library.clone();
@@ -1464,7 +1488,6 @@ impl Runner {
         keyword: &UserKeyword,
         resolved: &Resolved,
         args: CallArgs<'_>,
-        caller: &Frame,
         inner: &Frame,
     ) -> KwResult {
         self.depth += 1;
@@ -1506,21 +1529,17 @@ impl Runner {
                 CallArgs::Values(values) => Self::value_pairs(values.clone(), &spec),
             };
             let owner = resolved.owner().unwrap_or_default();
-            let mut bound = bind(&owner, &keyword.name, pairs, &spec)
-                .map_err(|message| Failure::syntax(message.replace("Keyword '.", "Keyword '")))?;
+            // Defaults are written as Robot data: `${f}=False` binds the string
+            // 'False', and a default resolves its variables like any cell.
+            let vars = &self.vars;
+            let mut bound = bind_with(&owner, &keyword.name, pairs, &spec, &mut |default| {
+                vars.replace_scalar(default)
+            })
+            .map_err(|message| Failure::syntax(message.replace("Keyword '.", "Keyword '")))?;
             let mut decorated = decorated.into_iter();
-            for (name, default) in spec.positional.iter().chain(spec.named_only.iter()) {
+            for (name, _) in spec.positional.iter().chain(spec.named_only.iter()) {
                 let variable = decorated.next().unwrap_or_else(|| format!("${{{name}}}"));
                 let value = bound.values.shift_remove(name).unwrap_or(Value::None);
-                // Defaults are written as Robot data: resolve them like any cell.
-                let value = match (&value, default) {
-                    (Value::Str(text), Some(default))
-                        if text == default.trim_matches(|c| c == '\'' || c == '"') =>
-                    {
-                        self.vars.replace_scalar(default).map_err(Failure::fail)?
-                    }
-                    _ => value,
-                };
                 bindings.push((variable, value));
             }
             if let Some(name) = &spec.varargs {
@@ -1541,7 +1560,6 @@ impl Runner {
             self.depth -= 1;
             return Err(failure);
         }
-        let _ = caller;
         let mut scope = Scope::default();
         for (variable, value) in bindings {
             if let Some((_, name)) = bare_name(&variable) {
@@ -1566,7 +1584,25 @@ impl Runner {
             },
             _ => false,
         };
-        let outcome = self.run_body(&keyword.body, inner, false);
+        // Robot 7's keyword setup: when it fails, the body does not run, the teardown does.
+        let setup = match keyword.setup.call() {
+            Some(setup) => {
+                let setup = setup.clone();
+                self.call(
+                    &setup.name,
+                    CallArgs::Raw(&setup.args),
+                    &[],
+                    Some("SETUP"),
+                    inner,
+                )
+                .err()
+            }
+            None => None,
+        };
+        let outcome = match setup {
+            Some(failure) => Err(Stop::Failed(failure)),
+            None => self.run_body(&keyword.body, inner, false),
+        };
         let mut result = match outcome {
             Ok(()) => {
                 if keyword.legacy_return.is_empty() {
@@ -1594,10 +1630,12 @@ impl Runner {
                         original.message, failure.message
                     ),
                 };
-                result = Err(Failure {
-                    message,
-                    kind: failure.kind,
-                });
+                // The more severe kind wins: a fatal body failure stays fatal.
+                let kind = match &result {
+                    Ok(_) => failure.kind,
+                    Err(original) => dominant([original.kind, failure.kind]),
+                };
+                result = Err(Failure { message, kind });
             }
         }
         if pushed_timeout {
@@ -1953,12 +1991,24 @@ impl Runner {
                 BranchKind::ElseIf => "ELSE IF",
                 BranchKind::Else => "ELSE",
             };
-            let run_this = if self.options.dry_run {
+            let condition = branch
+                .condition
+                .as_deref()
+                .filter(|condition| !condition.trim().is_empty());
+            let run_this = if branch.kind != BranchKind::Else && condition.is_none() {
+                // Robot raises a DataError, in a dry run too.
+                if outcome.is_ok() {
+                    outcome = Err(Stop::Failed(Failure::syntax(format!(
+                        "{kind} must have a condition."
+                    ))));
+                }
+                false
+            } else if self.options.dry_run {
                 true
             } else if taken || outcome.is_err() {
                 false
             } else {
-                match &branch.condition {
+                match condition {
                     None => true,
                     Some(condition) => match expr::evaluate(condition, &self.vars) {
                         Ok(value) => value.truthy(),
@@ -2121,8 +2171,12 @@ impl Runner {
         );
         self.vars.suites.push(scope);
         let _ = writeln!(std::io::stdout(), "{long}");
+        // After a fatal error or a graceful stop, a suite that has not started yet runs
+        // neither its setup nor its teardown, and its tests are failed without running.
+        let started = self.fatal.is_none();
 
         let mut namespace = None;
+        let mut suite_messages = Vec::new();
         if let Some(file) = node.file.clone() {
             let built = Rc::new(self.namespace(file.clone()));
             self.suite_variables(&file, &built);
@@ -2144,11 +2198,33 @@ impl Runner {
                     instance.start_suite(&mut hook);
                 };
             }
-            let _ = messages;
+            suite_messages = messages;
             namespace = Some(built);
         }
 
         let mut failure = parent_failure.clone();
+        // What library `start_suite` hooks logged: the console shows it, warnings and
+        // errors go to the run's errors, and an error fails the suite before its setup.
+        let mut start_error = None;
+        for message in &suite_messages {
+            match message.level {
+                "WARN" | "ERROR" => self.errors.push(message.clone()),
+                _ => {
+                    let _ = writeln!(std::io::stdout(), "{}", message.text);
+                }
+            }
+            if message.level == "ERROR" && start_error.is_none() {
+                start_error = Some(message.text.clone());
+            }
+        }
+        let mut teardown_allowed = started;
+        if let Some(text) = start_error {
+            if failure.is_none() && started {
+                result.message = format!("Suite setup failed:\n{text}");
+                failure = Some(format!("Parent suite setup failed:\n{text}"));
+                teardown_allowed = false;
+            }
+        }
         let has_tests = !node.tests.is_empty();
         if has_tests && parent_failure.is_none() && self.fatal.is_none() {
             let mut stop = None;
@@ -2165,11 +2241,19 @@ impl Runner {
                 self.fatal = Some(message);
             }
         }
-        if failure.is_none() {
+        if failure.is_none() && started {
             if let (Some(namespace), Some(file)) = (&namespace, &node.file) {
                 let frame = self.suite_frame(namespace.clone(), &file.path);
-                let (setup, setup_failure) =
+                let (mut setup, setup_failure) =
                     self.fixture(&file.settings.suite_setup, "SETUP", &frame);
+                if let Some(setup) = setup.as_mut() {
+                    let logged = suite_messages
+                        .iter()
+                        .filter(|message| message.level == "INFO")
+                        .cloned()
+                        .map(Item::Message);
+                    setup.body.splice(0..0, logged);
+                }
                 result.setup = setup;
                 if let Some(setup_failure) = setup_failure {
                     result.message = format!("Suite setup failed:\n{}", setup_failure.message);
@@ -2198,7 +2282,7 @@ impl Runner {
                     namespace.clone(),
                     &file.as_ref().map(|f| f.path.clone()).unwrap_or_default(),
                 );
-                let test_result = self.run_test(test, &test_id, &long, failure.as_deref(), &frame);
+                let test_result = self.run_test(test, &test_id, failure.as_deref(), &frame);
                 for listener in &mut self.listeners {
                     listener.end_test(&long, result.source.as_deref(), &test_result);
                 }
@@ -2206,7 +2290,7 @@ impl Runner {
             }
         }
 
-        if parent_failure.is_none() {
+        if parent_failure.is_none() && teardown_allowed {
             if let (Some(namespace), Some(file)) = (&namespace, &node.file) {
                 let frame = self.suite_frame(namespace.clone(), &file.path);
                 let (teardown, teardown_failure) =
@@ -2347,7 +2431,6 @@ impl Runner {
         &mut self,
         test: &TestCase,
         id: &str,
-        suite_long: &str,
         parent_failure: Option<&str>,
         frame: &Frame,
     ) -> TestResult {
@@ -2374,8 +2457,7 @@ impl Runner {
                 result.timing = timing;
                 result
             };
-        if let Some(fatal) = &self.fatal {
-            let _ = fatal;
+        if self.fatal.is_some() {
             let result = finish(
                 result,
                 timing,
@@ -2448,6 +2530,12 @@ impl Runner {
         if let Some(early) = failure.take() {
             outcome.record_test(early);
         }
+        // Robot fails a test without a body before its setup, in a dry run too, and
+        // runs neither its setup nor its teardown.
+        let empty = test.body.is_empty();
+        if empty && outcome.is_empty() {
+            outcome.record_test(Failure::syntax("Test cannot be empty."));
+        }
         if outcome.is_empty() {
             let (setup, setup_failure) = self.fixture(&test.setup, "SETUP", frame);
             result.setup = setup;
@@ -2461,7 +2549,10 @@ impl Runner {
             let body = self.run_body(&test.body, frame, templated);
             result.body = self.recording.pop().unwrap_or_default();
             match body {
-                Ok(()) | Err(Stop::Return(_)) => {}
+                Ok(()) => {}
+                Err(Stop::Return(_)) => {
+                    outcome.record_test(Failure::syntax(RETURN_OUTSIDE_KEYWORD));
+                }
                 Err(Stop::Failed(body_failure)) => outcome.record_test(body_failure),
             }
         }
@@ -2470,7 +2561,7 @@ impl Runner {
             scope.set("TEST STATUS", Value::str(outcome.status().as_str()));
             scope.set("TEST MESSAGE", Value::str(outcome.message()));
         }
-        if test.teardown.call().is_some() {
+        if test.teardown.call().is_some() && !empty {
             // A timeout does not stop the teardown.
             if let Some(state) = self.test.as_mut() {
                 state.deadline = None;
@@ -2516,7 +2607,6 @@ impl Runner {
         if failure {
             self.fatal = Some(message.clone());
         }
-        let _ = suite_long;
         let result = finish(result, timing, status, message);
         self.console_test(&result);
         result
@@ -2589,7 +2679,7 @@ fn template_call(template: &str, row: &[String]) -> (String, Vec<String>) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::library::{KeywordDef, Library, LibraryDef, Scope as LibraryScope};
 
@@ -2672,5 +2762,409 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    /// A run of `.robot` files written under one directory, the top suite.
+    pub(crate) struct Run {
+        pub result: SuiteResult,
+        pub errors: Vec<Message>,
+    }
+
+    impl Run {
+        /// Every test in report order.
+        pub fn tests(&self) -> Vec<TestResult> {
+            let mut tests = Vec::new();
+            self.result
+                .visit_tests(&mut |test| tests.push(test.clone()));
+            tests
+        }
+
+        /// The test of that name.
+        #[allow(clippy::panic)]
+        pub fn test(&self, name: &str) -> TestResult {
+            self.tests()
+                .into_iter()
+                .find(|test| test.name == name)
+                .unwrap_or_else(|| panic!("no test '{name}'"))
+        }
+    }
+
+    fn block(_ctx: &mut Ctx<'_>, args: &crate::library::Args) -> KwResult {
+        let millis: u64 = args.string("ms")?.parse().map_err(|_| "not a number")?;
+        // A blocking keyword that never looks at the timeout.
+        std::thread::sleep(Duration::from_millis(millis));
+        Ok(Value::None)
+    }
+
+    fn request_stop(ctx: &mut Ctx<'_>, _args: &crate::library::Args) -> KwResult {
+        ctx.runner.stop.store(true, Ordering::Relaxed);
+        Ok(Value::None)
+    }
+
+    /// Logs from its `start_suite` hook: an error when the suite sets `${HOOK ERROR}`.
+    #[derive(Default)]
+    struct Hooked;
+
+    impl Library for Hooked {
+        fn as_any(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+
+        fn start_suite(&mut self, suite: &mut SuiteStart<'_>) {
+            match suite.variable("HOOK ERROR") {
+                Some(error) => suite.error(error.to_robot_string()),
+                None => suite.info("hooked"),
+            }
+            suite.warn("a warning from the hook");
+        }
+    }
+
+    fn steps() -> Vec<LibraryDef> {
+        vec![
+            LibraryDef {
+                name: "Steps".into(),
+                scope: LibraryScope::Global,
+                create: crate::library::no_state,
+                keywords: vec![
+                    KeywordDef::native("Block", &["ms"], block),
+                    KeywordDef::native("Request Stop", &[], request_stop),
+                ],
+            },
+            LibraryDef {
+                name: "Hooked".into(),
+                scope: LibraryScope::Suite,
+                create: || Box::new(Hooked),
+                keywords: Vec::new(),
+            },
+        ]
+    }
+
+    /// Runs `files` (`name.robot` and its text) from one directory with BuiltIn,
+    /// `Steps` and `Hooked`; the stop flag is the run's own.
+    #[allow(clippy::expect_used)]
+    pub(crate) fn run_files(files: &[(&str, &str)], dry_run: bool) -> Run {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let mut paths = Vec::new();
+        for (name, text) in files {
+            let path = directory.path().join(name);
+            std::fs::write(&path, text).expect("suite file");
+            paths.push(path);
+        }
+        let target = if paths.len() == 1 {
+            paths.remove(0)
+        } else {
+            directory.path().to_path_buf()
+        };
+        let registry = Rc::new(Registry::standard(steps()));
+        let mut build_errors = crate::suite::BuildErrors::default();
+        let mut root = crate::suite::build(&[target], None, &mut build_errors).expect("builds");
+        let mut runner = Runner::new(
+            registry,
+            RunOptions {
+                dry_run,
+                output_dir: directory.path().to_path_buf(),
+                ..RunOptions::default()
+            },
+        );
+        runner.stop = Arc::new(AtomicBool::new(false));
+        let result = runner.run(&mut root);
+        Run {
+            result,
+            errors: runner.errors().to_vec(),
+        }
+    }
+
+    fn statuses(run: &Run) -> Vec<(String, Status, String)> {
+        run.tests()
+            .into_iter()
+            .map(|test| (test.name, test.status, test.message))
+            .collect()
+    }
+
+    #[test]
+    fn a_test_without_a_body_fails_as_empty_without_its_setup_or_teardown() {
+        let suite = "*** Test Cases ***\nName Only\nOnly Tags\n    [Tags]    x\n\
+                     Commented Out\n    # Log    x\nNo Rows\n    [Template]    Log\n\
+                     Only Fixtures\n    [Setup]    Fail    setup ran\n    [Teardown]    Fail    teardown ran\n\
+                     Has A Step\n    No Operation\n";
+        for dry_run in [false, true] {
+            let run = run_files(&[("empty.robot", suite)], dry_run);
+            let empty = (Status::Fail, "Test cannot be empty.".to_string());
+            for name in [
+                "Name Only",
+                "Only Tags",
+                "Commented Out",
+                "No Rows",
+                "Only Fixtures",
+            ] {
+                let test = run.test(name);
+                assert_eq!(
+                    (test.status, test.message),
+                    empty,
+                    "{name}, dry run {dry_run}"
+                );
+            }
+            let fixtures = run.test("Only Fixtures");
+            assert!(fixtures.setup.is_none() && fixtures.teardown.is_none());
+            assert_eq!(run.test("Has A Step").status, Status::Pass);
+        }
+    }
+
+    #[test]
+    fn a_return_in_a_test_fails_it_and_stops_its_steps() {
+        let suite = "*** Test Cases ***\nReturns\n    Log    before\n    RETURN\n    Fail    not reached\n\
+                     Returns In An If\n    IF    True\n        RETURN    value\n    END\n    Fail    not reached\n\
+                     A Keyword Returns\n    ${value}=    Give\n    Should Be Equal    ${value}    given\n\n\
+                     *** Keywords ***\nGive\n    RETURN    given\n    Fail    not reached\n";
+        for dry_run in [false, true] {
+            let run = run_files(&[("return.robot", suite)], dry_run);
+            for name in ["Returns", "Returns In An If"] {
+                let test = run.test(name);
+                assert_eq!(
+                    (test.status, test.message.as_str()),
+                    (Status::Fail, RETURN_OUTSIDE_KEYWORD),
+                    "{name}, dry run {dry_run}"
+                );
+            }
+            assert_eq!(run.test("A Keyword Returns").status, Status::Pass);
+        }
+    }
+
+    #[test]
+    fn a_graceful_stop_runs_the_running_teardowns_and_starts_nothing_more() {
+        let first = "*** Settings ***\nLibrary    Steps\nSuite Setup    Log    first setup\n\
+                     Suite Teardown    Log    first teardown\n\n*** Test Cases ***\n\
+                     Stopped\n    Request Stop\n    Log    not reached\n    [Teardown]    Log    teardown ran\n\
+                     Not Started\n    [Setup]    Log    setup\n    Log    body\n    [Teardown]    Log    teardown\n";
+        let second = "*** Settings ***\nSuite Setup    Log    second setup\n\
+                      Suite Teardown    Log    second teardown\n\n*** Test Cases ***\nLater\n    Log    body\n";
+        let run = run_files(
+            &[("a_first.robot", first), ("b_second.robot", second)],
+            false,
+        );
+        let stopped = "Test execution stopped due to a fatal error.".to_string();
+        assert_eq!(
+            statuses(&run),
+            [
+                (
+                    "Stopped".into(),
+                    Status::Fail,
+                    "Execution terminated by signal".into()
+                ),
+                ("Not Started".into(), Status::Fail, stopped.clone()),
+                ("Later".into(), Status::Fail, stopped),
+            ]
+        );
+        let running = run.test("Stopped");
+        assert_eq!(
+            running.teardown.map(|teardown| teardown.status),
+            Some(Status::Pass),
+            "the running test's teardown runs"
+        );
+        let not_started = run.test("Not Started");
+        assert!(not_started.setup.is_none() && not_started.teardown.is_none());
+        let first = &run.result.suites[0];
+        assert_eq!(first.setup.as_ref().map(|k| k.status), Some(Status::Pass));
+        assert_eq!(
+            first.teardown.as_ref().map(|k| k.status),
+            Some(Status::Pass),
+            "the running suite's teardown runs"
+        );
+        let second = &run.result.suites[1];
+        assert!(
+            second.setup.is_none() && second.teardown.is_none(),
+            "a suite that had not started runs neither its setup nor its teardown"
+        );
+    }
+
+    #[test]
+    fn a_skip_is_not_ignored_by_the_keywords_that_ignore_errors() {
+        let suite = "*** Test Cases ***\nIgnore Error\n    Run Keyword And Ignore Error    Skip    first\n    Fail    not reached\n\
+                     Return Status\n    Run Keyword And Return Status    Skip    second\n    Fail    not reached\n\
+                     Failure Ignored\n    ${status}    ${message}=    Run Keyword And Ignore Error    Fail    ignored\n\
+                     \x20   Should Be Equal    ${status}    FAIL\n";
+        let run = run_files(&[("skip.robot", suite)], false);
+        assert_eq!(
+            statuses(&run),
+            [
+                ("Ignore Error".into(), Status::Skip, "first".into()),
+                ("Return Status".into(), Status::Skip, "second".into()),
+                ("Failure Ignored".into(), Status::Pass, String::new()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_keyword_that_returns_after_the_timeout_fails_the_test() {
+        let suite = "*** Settings ***\nLibrary    Steps\n\n*** Test Cases ***\n\
+                     Test Timeout\n    [Timeout]    0.1 s\n    Block    300\n\
+                     Keyword Timeout\n    Slow\n\
+                     In Time\n    [Timeout]    10 s\n    Block    1\n\n\
+                     *** Keywords ***\nSlow\n    [Timeout]    0.1 s\n    Block    300\n";
+        let run = run_files(&[("timeout.robot", suite)], false);
+        assert_eq!(
+            statuses(&run),
+            [
+                (
+                    "Test Timeout".into(),
+                    Status::Fail,
+                    "Test timeout 100 milliseconds exceeded.".into()
+                ),
+                (
+                    "Keyword Timeout".into(),
+                    Status::Fail,
+                    "Keyword timeout 100 milliseconds exceeded.".into()
+                ),
+                ("In Time".into(), Status::Pass, String::new()),
+            ]
+        );
+    }
+
+    #[test]
+    fn start_suite_messages_are_logged_and_an_error_fails_the_suite() {
+        let failing = "*** Settings ***\nLibrary    Hooked\nSuite Setup    Log    setup\n\
+                       Suite Teardown    Log    teardown\n\n*** Variables ***\n${HOOK ERROR}    invalid seed\n\n\
+                       *** Test Cases ***\nCase\n    No Operation\n";
+        let passing = "*** Settings ***\nLibrary    Hooked\nSuite Setup    Log    setup\n\n\
+                       *** Test Cases ***\nOther Case\n    No Operation\n";
+        let run = run_files(
+            &[("a_failing.robot", failing), ("b_passing.robot", passing)],
+            false,
+        );
+        let failed = &run.result.suites[0];
+        assert_eq!(failed.message, "Suite setup failed:\ninvalid seed");
+        assert!(failed.setup.is_none() && failed.teardown.is_none());
+        assert_eq!(
+            statuses(&run),
+            [
+                (
+                    "Case".into(),
+                    Status::Fail,
+                    "Parent suite setup failed:\ninvalid seed".into()
+                ),
+                ("Other Case".into(), Status::Pass, String::new()),
+            ]
+        );
+        let logged: Vec<(&str, &str)> = run
+            .errors
+            .iter()
+            .map(|message| (message.level, message.text.as_str()))
+            .collect();
+        assert_eq!(
+            logged,
+            [
+                ("ERROR", "invalid seed"),
+                ("WARN", "a warning from the hook"),
+                ("WARN", "a warning from the hook"),
+            ]
+        );
+        let setup = run.result.suites[1].setup.as_ref().expect("the setup ran");
+        assert!(
+            matches!(&setup.body[0], Item::Message(m) if m.level == "INFO" && m.text == "hooked"),
+            "the hook's info is in the suite setup: {:?}",
+            setup.body
+        );
+    }
+
+    #[test]
+    fn a_keyword_setup_runs_before_its_body_and_a_failing_one_skips_the_body() {
+        let suite = "*** Test Cases ***\nReady\n    With Setup\n\
+                     Setup Fails\n    Failing Setup\n\
+                     After\n    No Operation\n\n\
+                     *** Keywords ***\nWith Setup\n    [Setup]    Set Test Variable    \\${ready}    yes\n\
+                     \x20   Should Be Equal    ${ready}    yes\n\
+                     Failing Setup\n    [Setup]    Fail    setup failed\n    Fatal Error    the body ran\n\
+                     \x20   [Teardown]    Log    teardown\n";
+        let run = run_files(&[("setup.robot", suite)], false);
+        assert_eq!(
+            statuses(&run),
+            [
+                ("Ready".into(), Status::Pass, String::new()),
+                ("Setup Fails".into(), Status::Fail, "setup failed".into()),
+                ("After".into(), Status::Pass, String::new()),
+            ]
+        );
+        let Item::Keyword(keyword) = &run.test("Setup Fails").body[0] else {
+            panic!("a keyword")
+        };
+        let kinds: Vec<Option<&str>> = keyword
+            .body
+            .iter()
+            .filter_map(|item| match item {
+                Item::Keyword(child) => Some(child.kind),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(kinds, [Some("SETUP"), Some("TEARDOWN")]);
+        let dry = run_files(&[("setup.robot", suite)], true);
+        assert!(dry.tests().iter().all(|test| test.status == Status::Pass));
+    }
+
+    #[test]
+    fn argument_defaults_bind_the_text_robot_data_gives() {
+        let suite = "*** Test Cases ***\nDefaults\n    Defaults\n\
+                     Given\n    Given    ${7}\n\n\
+                     *** Keywords ***\nDefaults\n    [Arguments]    ${flag}=False    ${count}=5    ${empty}=${EMPTY}\n\
+                     \x20   Should Be Equal    ${flag}    False\n\
+                     \x20   Should Be Equal    ${count}    5\n\
+                     \x20   Should Be Equal    ${empty}    ${EMPTY}\n\
+                     Given\n    [Arguments]    ${count}=5\n    Should Be Equal    ${count}    ${7}\n";
+        let run = run_files(&[("defaults.robot", suite)], false);
+        assert_eq!(
+            statuses(&run),
+            [
+                ("Defaults".into(), Status::Pass, String::new()),
+                ("Given".into(), Status::Pass, String::new()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failing_keyword_teardown_keeps_a_fatal_body_failure_fatal() {
+        let suite = "*** Test Cases ***\nFatal\n    Fatal Body\nNext\n    No Operation\n\n\
+                     *** Keywords ***\nFatal Body\n    Fatal Error    boom\n    [Teardown]    Fail    teardown failed\n";
+        let run = run_files(&[("fatal.robot", suite)], false);
+        assert_eq!(
+            statuses(&run),
+            [
+                (
+                    "Fatal".into(),
+                    Status::Fail,
+                    "boom\n\nAlso keyword teardown failed:\nteardown failed".into()
+                ),
+                (
+                    "Next".into(),
+                    Status::Fail,
+                    "Test execution stopped due to a fatal error.".into()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_if_without_a_condition_is_a_syntax_error() {
+        let suite = "*** Test Cases ***\nNo Condition\n    IF\n        Log    x\n    END\n    Log    not reached\n\
+                     No Else If Condition\n    IF    False\n        Log    x\n    ELSE IF\n        Log    y\n    END\n\
+                     With Else\n    IF    False\n        Fail    no\n    ELSE\n        Log    yes\n    END\n";
+        for dry_run in [false, true] {
+            let run = run_files(&[("if.robot", suite)], dry_run);
+            assert_eq!(
+                statuses(&run),
+                [
+                    (
+                        "No Condition".into(),
+                        Status::Fail,
+                        "IF must have a condition.".into()
+                    ),
+                    (
+                        "No Else If Condition".into(),
+                        Status::Fail,
+                        "ELSE IF must have a condition.".into()
+                    ),
+                    ("With Else".into(), Status::Pass, String::new()),
+                ],
+                "dry run {dry_run}"
+            );
+        }
     }
 }

@@ -8,7 +8,7 @@ import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {promisify} from "node:util"
 import {MAX_FILE_BYTES, TEST_ID, readFileSafely, safeName} from "./evidence.mjs"
-import {BALLOT_CAPTURE, BALLOT_CASE} from "./index.mjs"
+import {BALLOT_CAPTURE, BALLOT_CASE, CAPTURE_RUN} from "./capture.mjs"
 
 const api = "repos/sequentech/step/actions"
 // The battery's Explorer and the PC-08 browser capture, as robot-election.yml uploads them.
@@ -41,7 +41,7 @@ export async function unpack(archive, work, prefix) {
         const dir = join(work, prefix + "-" + index, ...(shard ? ["robot-election-shard-" + shard] : []))
         await mkdir(dir, {recursive: true})
         const tests = report.tests.filter(test => test.run === index)
-        if (run.name === "Voting Portal capture") {
+        if (run.name === CAPTURE_RUN) {
             const [test] = tests
             if (!test || test.id !== BALLOT_CASE) throw new Error("Unexpected scenario")
             const artifacts = []

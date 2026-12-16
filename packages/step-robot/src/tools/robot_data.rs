@@ -3,11 +3,11 @@
 
 //! The test data and results the tools read: the cases of a suite file or
 //! directory with their tags (as Robot's `TestSuite.from_file_system` gives
-//! them) and the parts of `output.xml` the checks count.
+//! them).
 
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
+use anyhow::Result;
 
 use crate::suite::{self, BuildErrors, SuiteNode};
 
@@ -66,17 +66,4 @@ pub fn collect(node: &SuiteNode, found: &mut Vec<Case>) {
     for child in &node.children {
         collect(child, found);
     }
-}
-
-/// The parsed root of an `output.xml`.
-///
-/// # Errors
-/// When the file cannot be read or is not XML.
-pub fn read_xml(path: &Path) -> Result<String> {
-    let text =
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-    if roxmltree::Document::parse(&text).is_err() {
-        bail!("{} is not XML", path.display());
-    }
-    Ok(text)
 }

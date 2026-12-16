@@ -313,7 +313,8 @@ if $bootstrap_only; then
     exit 0
 fi
 
-# step-robot runs the .robot election without Robot Framework or Python.
+# step-robot runs the .robot election without Robot Framework or Python. The tally
+# benchmark in the same file needs the battery's benchmark overlay: run-battery.sh runs it.
 run_robot() {
     [[ -x "$STEP_E2E_BIN_DIR/step-robot" ]] || {
         echo "Missing $STEP_E2E_BIN_DIR/step-robot; build the binaries (without --skip-build)." >&2
@@ -321,7 +322,8 @@ run_robot() {
     }
     compose run --rm --no-deps --entrypoint /opt/step-e2e/bin/step-robot driver \
         --outputdir /out/robot --explorer /out/robot/explorer \
-        --variable "ELECTORATE:${STEP_ROBOT_ELECTORATE:-5}" scripts/e2e/robot/plurality.robot
+        --variable "ELECTORATE:${STEP_ROBOT_ELECTORATE:-5}" --exclude benchmark \
+        scripts/e2e/robot/plurality.robot
 }
 
 status=0

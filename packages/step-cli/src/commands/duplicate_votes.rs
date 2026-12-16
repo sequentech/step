@@ -50,6 +50,21 @@ fn like_literal(text: &str) -> String {
         .replace('_', "\\_")
 }
 
+/// The LIKE pattern of the voters whose username starts with `prefix`, or of every voter.
+fn voter_pattern(prefix: Option<&str>) -> String {
+    format!("{}%", like_literal(prefix.unwrap_or_default()))
+}
+
+/// The LIMIT and OFFSET of `count` voters after the first `offset`, as Postgres bigints.
+fn voter_page(count: usize, offset: usize) -> anyhow::Result<(i64, i64)> {
+    Ok((i64::try_from(count)?, i64::try_from(offset)?))
+}
+
+/// The ballot to copy: `--ballot-id`, else the configured row.
+fn source_ballot_id(ballot_id: Option<&str>, configured: String) -> String {
+    ballot_id.map_or(configured, str::to_string)
+}
+
 /// The ballot each voter casts a copy of.
 struct SourceBallot {
     election_id: String,
@@ -86,10 +101,10 @@ impl DuplicateVotes {
         let realm_name = config.realm_name;
         let tenant_id = config.tenant_id;
         let election_event_id = config.election_event_id;
-        let ballot_to_clone = self
-            .ballot_id
-            .clone()
-            .unwrap_or(config.duplicate_votes.row_id_to_clone);
+        let ballot_to_clone = source_ballot_id(
+            self.ballot_id.as_deref(),
+            config.duplicate_votes.row_id_to_clone,
+        );
 
         let kc_client = get_keyckloak_pool()
             .await?
@@ -97,20 +112,10 @@ impl DuplicateVotes {
             .await
             .map_err(|e| anyhow!("Error getting hasura client: {}", e.to_string()))?;
 
-        let prefix = format!(
-            "{}%",
-            like_literal(self.username_prefix.as_deref().unwrap_or_default())
-        );
+        let prefix = voter_pattern(self.username_prefix.as_deref());
+        let (limit, offset) = voter_page(num_votes, self.offset)?;
         let kc_rows = kc_client
-            .query(
-                VOTERS_QUERY,
-                &[
-                    &realm_name,
-                    &prefix,
-                    &(num_votes as i64),
-                    &(self.offset as i64),
-                ],
-            )
+            .query(VOTERS_QUERY, &[&realm_name, &prefix, &limit, &offset])
             .await?;
         let existing_user_ids: Vec<String> = kc_rows
             .iter()
@@ -245,13 +250,33 @@ mod sealed_source_tests {
 
 #[cfg(test)]
 mod voter_selection_tests {
-    use super::{like_literal, VOTERS_QUERY};
+    use super::{like_literal, source_ballot_id, voter_page, voter_pattern, VOTERS_QUERY};
 
     #[test]
     fn a_username_prefix_matches_only_itself() {
         assert_eq!(like_literal("e2e-ab12-c"), "e2e-ab12-c");
         assert_eq!(like_literal("e2e_1%"), "e2e\\_1\\%");
         assert_eq!(like_literal("a\\b"), "a\\\\b");
+    }
+
+    #[test]
+    fn without_a_prefix_every_voter_matches() {
+        assert_eq!(voter_pattern(None), "%");
+        assert_eq!(voter_pattern(Some("e2e_a")), "e2e\\_a%");
+    }
+
+    #[test]
+    fn pages_that_postgres_cannot_hold_are_refused() {
+        assert_eq!(voter_page(10_000, 30).expect("fits"), (10_000, 30));
+        assert!(voter_page(usize::MAX, 0).is_err());
+        assert!(voter_page(1, usize::MAX).is_err());
+    }
+
+    #[test]
+    fn the_ballot_argument_wins_over_the_configured_row() {
+        let configured = "configured-row".to_string();
+        assert_eq!(source_ballot_id(Some("given"), configured.clone()), "given");
+        assert_eq!(source_ballot_id(None, configured), "configured-row");
     }
 
     #[test]

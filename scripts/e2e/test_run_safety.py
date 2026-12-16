@@ -890,6 +890,7 @@ class BatteryRunSafety(unittest.TestCase):
         (devcontainer / ".env.development").write_text("# synthetic test environment\n")
         (devcontainer / "docker-compose-robot-portal.yml").write_text("services: {}\n")
         (devcontainer / "docker-compose-robot-credential-issuer.yml").write_text("services: {}\n")
+        (devcontainer / "docker-compose-robot-benchmark.yml").write_text("services: {}\n")
         bin_dir = self.root / "fakebin"
         bin_dir.mkdir()
         (bin_dir / "python3").write_text(FAKE_PYTHON)

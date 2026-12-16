@@ -369,7 +369,10 @@ window.addEventListener("message", event => frameHandler?.(event))
 
 async function viewData(view) {
     if (view.data !== undefined) return view.data
-    if (!live) throw new Error("This view's data is too large to keep inside the saved report; download it instead.")
+    // Only a file:// page cannot fetch its downloads; a served saved report can.
+    if (!live && location.protocol === "file:") {
+        throw new Error("This view's data is too large to keep inside the saved report; download it instead.")
+    }
     const response = await fetch(view.href, {cache: "no-store"})
     if (!response.ok) throw new Error("The view's data could not be read (HTTP " + response.status + ").")
     return JSON.parse(await response.text())

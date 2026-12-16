@@ -20,6 +20,9 @@ use crate::model::{
     UserKeyword, VariableDef,
 };
 
+/// The error of a `RETURN` in a test, as Robot 7 gives it.
+pub const RETURN_OUTSIDE_KEYWORD: &str = "RETURN can only be used inside a user keyword.";
+
 /// A row of cells from one physical line.
 #[derive(Debug)]
 struct Row {
@@ -432,6 +435,8 @@ fn inline_if(line: usize, cells: &[String]) -> Step {
 /// Builds the body of a test or keyword from its statements, handling blocks.
 struct BodyBuilder {
     templated: bool,
+    /// A user keyword's body, where `RETURN` is allowed.
+    keyword: bool,
     /// Open blocks: the steps collected so far for each nesting level.
     stack: Vec<Frame>,
 }
@@ -458,9 +463,10 @@ impl Frame {
 }
 
 impl BodyBuilder {
-    fn new(templated: bool) -> Self {
+    fn new(templated: bool, keyword: bool) -> Self {
         Self {
             templated,
+            keyword,
             stack: vec![Frame::Root(Vec::new())],
         }
     }
@@ -553,9 +559,13 @@ impl BodyBuilder {
                 };
                 self.push(step);
             }
-            "RETURN" => self.push(Step::Return {
+            "RETURN" if self.keyword => self.push(Step::Return {
                 line,
                 values: cells.into_iter().skip(1).collect(),
+            }),
+            "RETURN" => self.push(Step::Invalid {
+                line,
+                message: RETURN_OUTSIDE_KEYWORD.into(),
             }),
             "WHILE" | "TRY" | "EXCEPT" | "FINALLY" | "BREAK" | "CONTINUE" | "VAR" | "GROUP" => {
                 self.push(Step::Invalid {
@@ -658,7 +668,7 @@ fn test_case(
         Some(own) => (!own.eq_ignore_ascii_case("NONE")).then_some(own),
         None => suite_template.filter(|t| !t.eq_ignore_ascii_case("NONE")),
     };
-    let mut builder = BodyBuilder::new(template.is_some());
+    let mut builder = BodyBuilder::new(template.is_some(), false);
     for (line, cells, invalid_setting) in body {
         if invalid_setting {
             let name = cells.first().cloned().unwrap_or_default();
@@ -687,7 +697,7 @@ fn user_keyword(name: String, line: usize, statements: Vec<Statement>) -> UserKe
         legacy_return: Vec::new(),
         body: Vec::new(),
     };
-    let mut builder = BodyBuilder::new(false);
+    let mut builder = BodyBuilder::new(false, true);
     for statement in statements {
         let cells = statement.cells();
         let first = cells.first().map(String::as_str).unwrap_or_default();

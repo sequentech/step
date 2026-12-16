@@ -10,7 +10,8 @@
 //! for the same code. A tally fails when its work exceeds the median work of
 //! the recorded runs by more than the tolerance: 10%, or the spread of the
 //! recorded runs when that is wider, so a noisy baseline cannot fail a run
-//! that is as fast as the runs it was recorded from.
+//! that is as fast as the runs it was recorded from. The spread counts up to
+//! 20%, so one slow recorded run cannot hide a large slowdown.
 
 use std::path::Path;
 use std::time::Instant;
@@ -19,6 +20,8 @@ use serde_json::{json, Value as Json};
 
 /// The least slowdown that fails a tally.
 pub const TOLERANCE: f64 = 0.10;
+/// The most a noisy baseline widens the tolerance to.
+pub const MAX_TOLERANCE: f64 = 0.20;
 /// How many recorded runs a baseline keeps.
 pub const KEPT_RUNS: usize = 5;
 /// How long each calibration round signs for.
@@ -93,7 +96,7 @@ pub fn judge(run: &Run, recorded: &[Run]) -> Verdict {
     let mut works: Vec<f64> = recorded.iter().map(Run::work).collect();
     let typical = median(&mut works);
     let spread = works[works.len() - 1] / works[0] - 1.0;
-    let tolerance = TOLERANCE.max(spread);
+    let tolerance = TOLERANCE.max(spread.min(MAX_TOLERANCE));
     let allowed = typical / run.calibration * (1.0 + tolerance);
     if run.seconds > allowed {
         Verdict::Slower { allowed, tolerance }
@@ -222,12 +225,22 @@ mod tests {
 
     #[test]
     fn a_noisy_baseline_widens_the_tolerance_to_its_spread() {
-        let recorded = [run(100.0, 1000.0), run(125.0, 1000.0), run(110.0, 1000.0)];
-        let Verdict::Within { allowed, tolerance } = judge(&run(135.0, 1000.0), &recorded) else {
+        let recorded = [run(100.0, 1000.0), run(115.0, 1000.0), run(110.0, 1000.0)];
+        let Verdict::Within { allowed, tolerance } = judge(&run(125.0, 1000.0), &recorded) else {
             panic!("within the spread");
         };
-        assert!((tolerance - 0.25).abs() < 1e-9);
-        assert!((allowed - 137.5).abs() < 1e-9);
+        assert!((tolerance - 0.15).abs() < 1e-9);
+        assert!((allowed - 126.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn one_slow_recorded_run_widens_the_tolerance_to_twenty_percent_at_most() {
+        let recorded = [run(100.0, 1000.0), run(150.0, 1000.0), run(110.0, 1000.0)];
+        let Verdict::Slower { allowed, tolerance } = judge(&run(140.0, 1000.0), &recorded) else {
+            panic!("slower than the capped tolerance allows");
+        };
+        assert!((tolerance - MAX_TOLERANCE).abs() < 1e-9);
+        assert!((allowed - 132.0).abs() < 1e-9);
     }
 
     #[test]

@@ -15,8 +15,9 @@
 //! whose `product` is the other product, are left out: that product's run
 //! checks them. Each evidence entry names a Robot case; its verdict comes from
 //! the executed output.xml files: PASS, FAIL, SKIP, NOT RUN (the case exists
-//! but no output holds it, or no library keyword below it ran, as in a
-//! --dryrun output) or MISSING (no such case).
+//! but no output holds it, or it passed without any library keyword below it
+//! running, as in a --dryrun output) or MISSING (no such case). A FAIL or SKIP
+//! stands even when no keyword below the case ran (a failed parent setup).
 //!
 //! A row is verified only by a PASS of an observed or read-back case.
 //! Unreachable rows are their own class, never verified. Cases outside the

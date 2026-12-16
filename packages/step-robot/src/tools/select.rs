@@ -107,7 +107,8 @@ fn children<'a, 'input>(
         .filter(move |child| child.has_tag_name(name))
 }
 
-/// Cases each output's statistics count, summed over the lanes.
+/// Cases that ran (passed or failed) in each output's statistics, summed over
+/// the lanes: skipped cases do not count, so an all-skipped lane selected nothing.
 ///
 /// # Errors
 /// When an output cannot be read.
@@ -122,7 +123,7 @@ pub fn selected(outputs: &[PathBuf]) -> Result<u64> {
             .and_then(|statistics| children(statistics, "total").next())
             .and_then(|totals| children(totals, "stat").next());
         if let Some(stat) = stat {
-            for key in ["pass", "fail", "skip"] {
+            for key in ["pass", "fail"] {
                 total += stat
                     .attribute(key)
                     .unwrap_or("0")
@@ -305,7 +306,7 @@ pub fn case_count(
     tests: &[String],
 ) -> Result<usize> {
     let mut root = robot_data::suite(target)?;
-    suite::filter(
+    suite::try_filter(
         &mut root,
         &Selection {
             include: includes.to_vec(),
@@ -313,7 +314,7 @@ pub fn case_count(
             tests: tests.to_vec(),
             suites: Vec::new(),
         },
-    );
+    )?;
     Ok(root.test_count())
 }
 

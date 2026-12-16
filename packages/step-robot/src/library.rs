@@ -88,9 +88,10 @@ impl Failure {
         }
     }
 
-    /// Whether `Run Keyword And Ignore Error` may swallow this failure.
+    /// Whether `Run Keyword And Ignore Error` may swallow this failure. A skip
+    /// is not: in Robot it propagates through the keywords that ignore errors.
     pub fn ignorable(&self) -> bool {
-        matches!(self.kind, FailureKind::Fail | FailureKind::Skip)
+        self.kind == FailureKind::Fail
     }
 }
 
@@ -353,7 +354,9 @@ pub fn check_count(
     Ok(())
 }
 
-/// Binds replaced arguments to a spec.
+/// Binds replaced arguments to a spec; a missing argument takes its default as
+/// a Python literal (`None`, `True`, `False`, an integer or a string), as a Rust
+/// library's signature gives it.
 ///
 /// # Errors
 /// When the arguments do not fit the spec.
@@ -362,6 +365,23 @@ pub fn bind(
     keyword: &str,
     args: Vec<(Option<String>, Value)>,
     spec: &ArgSpec,
+) -> Result<Args, String> {
+    bind_with(owner, keyword, args, spec, &mut |default| {
+        Ok(default_value(default))
+    })
+}
+
+/// Binds replaced arguments to a spec; a missing argument takes the value
+/// `default` gives for its default's text.
+///
+/// # Errors
+/// When the arguments do not fit the spec or a default cannot be resolved.
+pub fn bind_with(
+    owner: &str,
+    keyword: &str,
+    args: Vec<(Option<String>, Value)>,
+    spec: &ArgSpec,
+    resolve_default: &mut dyn FnMut(&str) -> Result<Value, String>,
 ) -> Result<Args, String> {
     let mut bound = Args::default();
     let mut positional = Vec::new();
@@ -410,8 +430,8 @@ pub fn bind(
             bound.values.insert(name.clone(), value);
         } else if let Some(value) = named.shift_remove(name) {
             bound.values.insert(name.clone(), value);
-        } else if let Some(default) = default {
-            bound.values.insert(name.clone(), default_value(default));
+        } else if let Some(text) = default {
+            bound.values.insert(name.clone(), resolve_default(text)?);
         } else {
             let given = bound.values.len();
             return Err(format!(
@@ -424,8 +444,8 @@ pub fn bind(
     for (name, default) in &spec.named_only {
         if let Some(value) = named.shift_remove(name) {
             bound.values.insert(name.clone(), value);
-        } else if let Some(default) = default {
-            bound.values.insert(name.clone(), default_value(default));
+        } else if let Some(text) = default {
+            bound.values.insert(name.clone(), resolve_default(text)?);
         } else {
             return Err(format!(
                 "Keyword '{owner}.{keyword}' missing named-only argument '{name}'."

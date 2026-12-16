@@ -170,6 +170,24 @@ fn the_plurality_output_must_record_the_expected_electorate() {
 }
 
 #[test]
+fn a_lane_whose_cases_were_all_skipped_selected_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("output.xml");
+    std::fs::write(
+        &path,
+        "<robot><statistics><total><stat pass=\"0\" fail=\"0\" skip=\"3\">All Tests</stat></total></statistics></robot>",
+    )
+    .unwrap();
+    let path = path.display().to_string();
+    let output = step_robot(
+        &["select", "--require", "--lanes", "stack", &path],
+        &[],
+        &root(),
+    );
+    assert_eq!(status(&output), 1, "{}", stderr(&output));
+}
+
+#[test]
 fn a_required_selection_fails_without_cases_and_names_the_selection() {
     let (code, printed) = run_check(
         &[("stack", 0)],
@@ -615,7 +633,8 @@ fn pull_requests_run_every_browser_case_and_strict_coverage_only_when_full() {
     assert!(workflow.contains(
         "if [[ -z $LANES$PATHS$FILTERED && $BROWSER_SET == all ]]; then echo full=true;"
     ));
-    assert!(!workflow.contains("schedule:"));
+    // The nightly run is the full battery with the run id as its seed.
+    assert!(workflow.contains("schedule:\n    - cron: '17 2 * * *'"));
 }
 
 // WorkflowShardTests (the no-Python case is in src/tools/check_harness/tests.rs)
@@ -637,7 +656,8 @@ fn the_aggregate_reports_every_unsuccessful_dependency() {
         .captures(&workflow)
         .unwrap()[1]
         .to_string();
-    assert!(header.contains("if: ${{ always() }}"));
+    // Pushes run only the plurality shard to record the benchmark, and are no pull request's check.
+    assert!(header.contains("if: ${{ always() && github.event_name != 'push' }}"));
     // Adapted: the tools job that builds step-robot is a dependency too.
     assert!(header.contains("needs: [tools, plan, checks, build, battery, embeds]"));
     let aggregate = workflow.split_once("\n  coverage:\n").unwrap().1;
@@ -763,7 +783,6 @@ fn only_image_fetches_retry_and_no_shard_continues_on_error() {
     // The one continue-on-error is the optional registry login for the layer cache.
     assert_eq!(workflow.matches("continue-on-error").count(), 1);
     assert!(battery.contains("STEP_E2E_PULL_ATTEMPTS"));
-    assert!(!workflow.contains("schedule:"));
     assert!(workflow.contains("pull_request:"));
 }
 

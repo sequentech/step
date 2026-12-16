@@ -13,6 +13,7 @@ import {constants} from "node:fs"
 import {lstat, mkdir, open, readFile, readdir, realpath, writeFile} from "node:fs/promises"
 import {dirname, join, relative} from "node:path"
 import {pathToFileURL} from "node:url"
+import {BALLOT_CAPTURE, BALLOT_CASE, CAPTURE_RUN} from "./capture.mjs"
 import {MAX_FILE_BYTES, attachEvidence, readFileSafely} from "./evidence.mjs"
 
 const STATUSES = ["passed", "failed", "skipped", "not-run"]
@@ -20,8 +21,7 @@ const MAX_RUN_BYTES = 128 * 1024 * 1024
 const MAX_TESTS = 20000
 const MAX_DEPTH = 12
 
-export const BALLOT_CASE = "pc08-voting-portal-ballot"
-export const BALLOT_CAPTURE = "ballot-screen.png"
+export {BALLOT_CAPTURE, BALLOT_CASE}
 
 function requireValid(ok) {
     if (!ok) throw new Error("Invalid or unsupported election test report")
@@ -230,7 +230,7 @@ async function readCapture(dir, attachments) {
     const data = parseJson((await readBytes(join(dir, "run.json"), 1024 * 1024)).toString("utf8"))
     requireValid(data.schemaVersion === 1 && data.caseId === BALLOT_CASE && Array.isArray(data.steps)
         && Array.isArray(data.artifacts) && Object.hasOwn(legacyStatus, data.status))
-    const run = {name: "Voting Portal capture", complete: data.status !== "running", metadata: {}}
+    const run = {name: CAPTURE_RUN, complete: data.status !== "running", metadata: {}}
     run.status = run.complete ? legacyStatus[data.status] : "running"
     const test = {
         id: BALLOT_CASE,
@@ -241,8 +241,8 @@ async function readCapture(dir, attachments) {
         durationMs: duration(data.durationMs),
         steps: data.steps.map(item => {
             requireValid(Object.hasOwn(legacyStatus, item.status))
-            const message = [item.detail, item.expected && "Expected: " + item.expected,
-                item.actual && "Observed: " + item.actual].filter(Boolean).join("\n")
+            const [detail, expected, actual] = [item.detail, item.expected, item.actual].map(text => optionalText(text))
+            const message = [detail, expected && "Expected: " + expected, actual && "Observed: " + actual].filter(Boolean).join("\n")
             return {title: label(item.title), status: legacyStatus[item.status], message: message || undefined,
                 durationMs: duration(item.durationMs)}
         }),
@@ -254,7 +254,8 @@ async function readCapture(dir, attachments) {
         attachments.set(BALLOT_CAPTURE, bytes)
         test.preview = {label: "Actual browser capture", path: "./downloads/" + BALLOT_CAPTURE}
     }
-    return {run, tests: [test]}
+    // Built field by field from validated values above: the capture's own validation.
+    return {run, tests: [test], capture: true}
 }
 
 function counts(tests) {
@@ -282,10 +283,11 @@ async function collectReport(root) {
             const shard = /(?:^|[\\/])robot-election-(?:[a-z0-9.-]+?-)?shard-([a-z0-9._-]+)(?:[\\/]|$)/i.exec(relative(root, dir))?.[1]
             found.run.label = shard ? shard + " · " + found.run.name : found.run.name
             const index = runs.length
-            const caseTests = found.run.name === "Voting Portal capture" ? found.tests :
-                found.tests.map(data => testCase(data, index))
+            // Only run.json is the capture, whatever a lane names itself: every other run's
+            // tests go through testCase, so no unvalidated field (files, hrefs) reaches the page.
+            const caseTests = found.capture ? found.tests : found.tests.map(data => testCase(data, index))
             for (const test of caseTests) test.run = index
-            if (found.run.name !== "Voting Portal capture") {
+            if (!found.capture) {
                 for (const [href, item] of await attachEvidence(dir, caseTests, index)) downloads.set(href, item)
             }
             found.run.counts = counts(caseTests)
@@ -364,16 +366,9 @@ export async function build(root, out, options = {}) {
     return write(report, attachments, downloads, out, options)
 }
 
-async function write(report, attachments, downloads, out, options) {
-    requireValid(report.tests.length > 0)
-    const embeds = options.embeds ? await embedPaths(options.embeds) : new Map()
-    report.embeds = embedFlags(embeds)
-    // A relative file:// image is blocked by some browsers' CSP interpretation.
-    // Keep the offline preview self-contained and retain the original PNG alongside it.
-    for (const test of report.tests) {
-        if (test.preview) test.preview.dataUrl = "data:image/png;base64," + attachments.get(BALLOT_CAPTURE).toString("base64")
-    }
-    // A file:// page cannot fetch its own files: the views travel inside the page.
+// A file:// page cannot fetch its own files, and a fixed (saved) report never polls:
+// the views travel inside the page.
+function inlineViews(report, downloads) {
     let inline = 0
     for (const test of report.tests) {
         for (const view of test.views || []) {
@@ -384,6 +379,18 @@ async function write(report, attachments, downloads, out, options) {
             }
         }
     }
+}
+
+async function write(report, attachments, downloads, out, options) {
+    requireValid(report.tests.length > 0)
+    const embeds = options.embeds ? await embedPaths(options.embeds) : new Map()
+    report.embeds = embedFlags(embeds)
+    // A relative file:// image is blocked by some browsers' CSP interpretation.
+    // Keep the offline preview self-contained and retain the original PNG alongside it.
+    for (const test of report.tests) {
+        if (test.preview) test.preview.dataUrl = "data:image/png;base64," + attachments.get(BALLOT_CAPTURE).toString("base64")
+    }
+    inlineViews(report, downloads)
     const html = await page(report)
     // Never mix a failed run with a stale report from another job.
     await mkdir(out)
@@ -412,17 +419,26 @@ export async function serve(root, port = 4178, options = {}) {
     return serveReport(() => collectReport(root), port, null, embeds)
 }
 
+// The Actions reader, loaded only when a command needs gh and unzip. `options.loadRun`
+// stands in for it in tests.
+async function actionsLoader(options) {
+    return options.loadRun ?? (await import("./actions.mjs")).loadRun
+}
+
 export async function serveActions(id, port = 4178, options = {}) {
-    const {loadRun} = await import("./actions.mjs")
+    const loadRun = await actionsLoader(options)
     const embeds = options.embeds ? await embedPaths(options.embeds) : new Map()
     const loaded = await loadRun(id, collectReport)
     loaded.report.embeds = embedFlags(embeds)
+    // The page shows this fixed report as saved, so it does not poll: give it the views
+    // too (the server still answers their downloads for any view left out).
+    inlineViews(loaded.report, loaded.downloads)
     return serveReport(() => loaded, port, loaded.report, embeds)
 }
 
 /** Saves an Actions run's Explorer as a new local report, with its evidence. */
 export async function exportActions(id, out, options = {}) {
-    const {loadRun} = await import("./actions.mjs")
+    const loadRun = await actionsLoader(options)
     const {report, attachments, downloads} = await loadRun(id, collectReport)
     return write(report, attachments, downloads, out, options)
 }
