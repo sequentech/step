@@ -1255,4 +1255,160 @@ mod tests {
         apply_parts(&mut battery, &source, "tenant").unwrap();
         check_parts(&battery, &source, "tenant").unwrap();
     }
+
+    // Ported from test_ivr_fixture.py: the telephone case's event carries the public
+    // telephone fixture's IVR parts, field for field.
+
+    fn battery_event() -> Json {
+        fixtures::council_event("http://127.0.0.1:3000", "telephone-test").unwrap()
+    }
+
+    /// CanonicalParts.test_the_battery_event_alone_lacks_the_service_account
+    #[test]
+    fn the_battery_event_alone_lacks_the_service_account() {
+        assert!(check_parts(&battery_event(), &canonical().unwrap(), "tenant").is_err());
+    }
+
+    /// CanonicalParts.test_the_prepared_event_matches_the_canonical_parts
+    #[test]
+    fn the_prepared_event_matches_the_canonical_parts() {
+        let source = canonical().unwrap();
+        let mut document = battery_event();
+        apply_parts(&mut document, &source, "tenant").unwrap();
+        check_parts(&document, &source, "tenant").unwrap();
+        let users: Vec<&Json> = document["keycloak_event_realm"]["users"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|user| user["username"] == json!(SERVICE_USER))
+            .collect();
+        assert_eq!(users.len(), 1);
+        assert_eq!(users[0]["attributes"]["tenant-id"], json!(["tenant"]));
+        assert_eq!(
+            users[0]["realmRoles"],
+            service_user(&source).unwrap()["realmRoles"]
+        );
+        let annotations = &document["election_event"]["annotations"];
+        for key in EVENT_ANNOTATIONS {
+            assert_eq!(
+                annotations[key], source["election_event"]["annotations"][key],
+                "{key}"
+            );
+        }
+    }
+
+    /// CanonicalParts.test_drift_in_a_service_role_fails
+    #[test]
+    fn drift_in_a_service_role_fails() {
+        let source = canonical().unwrap();
+        let mut document = battery_event();
+        apply_parts(&mut document, &source, "tenant").unwrap();
+        let mut drifted = source.clone();
+        let user = drifted["keycloak_event_realm"]["users"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|user| user["username"] == json!(SERVICE_USER))
+            .unwrap();
+        let roles = user["realmRoles"].as_array_mut().unwrap();
+        let read = roles
+            .iter()
+            .position(|role| role == "election-event-read")
+            .expect("the canonical service account reads election events");
+        roles.remove(read);
+        assert!(check_parts(&document, &drifted, "tenant").is_err());
+    }
+
+    /// CanonicalParts.test_no_client_secret_is_carried
+    #[test]
+    fn no_client_secret_is_carried() {
+        let mut document = battery_event();
+        apply_parts(&mut document, &canonical().unwrap(), "tenant").unwrap();
+        for client in ivr_clients(&document) {
+            let secret = client
+                .get("secret")
+                .filter(|secret| !super::super::settings::is_falsy(secret))
+                .map_or("*".to_string(), py::str);
+            assert!(secret.chars().all(|c| c == '*'), "{}", client["clientId"]);
+        }
+        assert!(service_user(&document)
+            .unwrap_or_else(|| json!({}))
+            .get("credentials")
+            .is_none());
+    }
+
+    // Ported from CensusTests and KeysTests in test_telephone_voting.py.
+
+    /// CensusTests.test_telephone_voters_have_numeric_usernames_pins_and_distinct_birth_dates
+    #[test]
+    fn telephone_voters_have_numeric_usernames_pins_and_distinct_birth_dates() {
+        let voters = telephone_voters(3).unwrap();
+        let field = |read: fn(&Voter) -> &str| voters.iter().map(read).collect::<Vec<_>>();
+        assert_eq!(field(|v| &v.username), ["9001", "9002", "9003"]);
+        assert_eq!(field(|v| &v.password), ["4801", "4802", "4803"]);
+        assert_eq!(
+            field(|v| &v.date_of_birth),
+            ["1970-01-01", "1970-01-02", "1970-01-03"]
+        );
+    }
+
+    /// CensusTests.test_the_census_file_has_the_columns_import_voters_and_the_public_driver_read
+    #[test]
+    fn the_census_file_has_the_columns_import_voters_and_the_public_driver_read() {
+        let text = census_csv(&telephone_voters(1).unwrap(), "Area", "e1|e2");
+        let mut reader = csv::Reader::from_reader(text.as_bytes());
+        let header = reader.headers().unwrap().clone();
+        let rows: Vec<std::collections::BTreeMap<String, String>> = reader
+            .records()
+            .map(|record| {
+                header
+                    .iter()
+                    .zip(record.unwrap().iter())
+                    .map(|(key, value)| (key.to_string(), value.to_string()))
+                    .collect()
+            })
+            .collect();
+        let expected: std::collections::BTreeMap<String, String> = [
+            ("username", "9001"),
+            ("area_name", "Area"),
+            ("email", "9001@example.invalid"),
+            ("email_verified", "true"),
+            ("password", "4801"),
+            ("dateOfBirth", "1970-01-01"),
+            ("authorized-election-ids", "e1|e2"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_string(), value.to_string()))
+        .collect();
+        assert_eq!(rows, [expected]);
+    }
+
+    /// KeysTests.test_candidates_are_numbered_in_alphabetical_order_from_one
+    #[test]
+    fn candidates_are_numbered_in_alphabetical_order_from_one() {
+        let names = ["Carol", "Alice", "Bob"].map(String::from);
+        let keys: Vec<String> = ["Alice", "Bob", "Carol"]
+            .iter()
+            .map(|name| candidate_key(name, &names).unwrap())
+            .collect();
+        assert_eq!(keys, ["1", "2", "3"]);
+        assert!(candidate_key("Dave", &["Alice", "Bob"].map(String::from)).is_err());
+    }
+
+    /// KeysTests.test_one_call_keys_the_documented_steps_with_the_choice_in_the_contest
+    /// and test_the_script_keeps_the_placeholders_the_public_driver_fills
+    #[test]
+    fn one_call_keys_the_documented_steps_with_the_choice_in_the_contest() {
+        let script = call_script("2");
+        let keys: Vec<&str> = script
+            .lines()
+            .filter(|line| !line.is_empty() && !line.starts_with("//"))
+            .collect();
+        assert_eq!(
+            keys,
+            ["1", "{{DOB}}", "{{PIN}}", "2", "1", "1", "2", "1", "0", "1"]
+        );
+        let script = call_script("1");
+        assert!(script.contains("{{DOB}}") && script.contains("{{PIN}}"));
+    }
 }
