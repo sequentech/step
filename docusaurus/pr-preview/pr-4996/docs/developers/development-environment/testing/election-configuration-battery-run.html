@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4996/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4996/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.c7253b98.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.d264d721.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4996/assets/js/main.ce7f8661.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -111,14 +111,17 @@ default is two per CPU, too few for the import), and gives the driver the databa
 signatures per second on one core. A run&#x27;s work is its time multiplied by that rate, about the same
 on any runner for the same code. <code>STEP_ROBOT_TALLY_BASELINE</code> names a history of recorded runs, a
 path in the checkout. The case fails when its work exceeds their median by more than 10%, or by
-their own spread when that is wider. Only runs of the same benchmark count: same product,
+their own spread when that is wider, up to 20%. Only runs of the same benchmark count: same product,
 electorate, areas and ballots. With no such run it passes and reports its time. Each run writes
 <code>tally-benchmark/run.json</code> and <code>tally-benchmark/history.json</code> (the history with this run, five runs
 per benchmark) to the results directory.</p>
-<p>In CI, a push to the base branch runs only the plurality shard. When it passes, it saves its
-history as the Actions cache <code>tally-benchmark-&lt;product&gt;-&lt;run id&gt;</code>, and pull requests restore the
-newest one. The job summary shows each run&#x27;s time. A cache nobody reads for seven days expires;
-the next push records a new history.</p>
+<p>In CI, a push to the base branch runs only the plurality shard, without the coverage and Explorer
+jobs. When it reached the benchmark, it saves its history as the Actions cache
+<code>tally-benchmark-&lt;product&gt;-&lt;run id&gt;</code>, and pull requests restore the newest one. A push that was
+slower is recorded too, so a slowdown that was merged becomes the baseline within three pushes; to
+accept it at once, delete the product&#x27;s <code>tally-benchmark-</code> caches (<code>gh cache delete</code>). A newer push
+waits for the running one instead of cancelling it. The job summary shows each run&#x27;s time. A cache
+nobody reads for seven days expires; the next push records a new history.</p>
 <p>Measured on a 16-CPU development host on 16 December 2026, both products&#x27; debug builds, under the
 limits above:</p>
 <table><thead><tr><th>Step</th><th>OVCS</th><th>10.1</th></tr></thead><tbody><tr><td>Import of 100,000 voters in ten areas</td><td>55 s</td><td>48 s</td></tr><tr><td>100,000 ballots into the ballot box</td><td>109 s</td><td>24 s</td></tr><tr><td>Tally</td><td>231 s</td><td>334 s</td></tr><tr><td>Whole case</td><td>about 7 minutes</td><td>about 7.5 minutes</td></tr></tbody></table>
@@ -132,7 +135,8 @@ build. Only the forty voters who cast through the portal ever sign in.</p>
 <table><thead><tr><th>Subcommand</th><th>What it does</th></tr></thead><tbody><tr><td><code>select</code></td><td>Fails a selection that chose no case (naming the closest case names); with <code>--plan</code>, the CI shards a request selects</td></tr><tr><td><code>product</code></td><td>The product line this checkout tests; with <code>--exclude</code>, the <code>product:</code> tag every lane leaves out</td></tr><tr><td><code>check-harness</code></td><td>The stack-free checks: tags, shard partition, workflow derivation, Bash 3.2, workspaces, formatting</td></tr><tr><td><code>coverage</code></td><td>The coverage report and its strict gate</td></tr><tr><td><code>scan-artifacts</code></td><td>Refuses to publish results that hold credentials, tokens, keys or ballot openings</td></tr><tr><td><code>withheld-summary</code></td><td>The scrubbed summary of a shard whose report the scan withheld</td></tr><tr><td><code>image-plan</code></td><td>Which images a run builds, reuses or pulls, from <code>docker compose config --format json</code></td></tr><tr><td><code>retry</code></td><td>Repeats an image pull only after a transient registry error</td></tr><tr><td><code>background-seed</code></td><td>Resolves and records the seed of the seeded background suites</td></tr><tr><td><code>tree-tag</code></td><td>The portal image tag of <code>STEP_E2E_IMAGE_TAG=tree</code></td></tr><tr><td><code>plan-configurations</code></td><td>The configuration plan of <a class="" href="/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-batteries">the batteries</a></td></tr><tr><td><code>credential-issuer</code></td><td>The stack&#x27;s test voter credential issuer (a Compose service)</td></tr></tbody></table>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="continuous-integration">Continuous integration<a href="#continuous-integration" class="hash-link" aria-label="Direct link to Continuous integration" title="Direct link to Continuous integration" translate="no">​</a></h2>
 <p><code>.github/workflows/robot-election.yml</code> runs on pull requests that touch the stack, the packages or
-the harness, and on manual dispatch. <strong>The pull request run is the complete run</strong>: every core,
+the harness, on manual dispatch, and nightly at 02:17 UTC with the run id as the background seed.
+GitHub fires the nightly schedule only from the default branch&#x27;s copy of the workflow. <strong>The pull request run is the complete run</strong>: every core,
 plurality and stack case and every browser combination, with strict coverage. A push to <code>ovcs</code> that
 touches the same paths runs only the plurality shard, to record the tally benchmark&#x27;s time (see
 &quot;Tally benchmark&quot; above); it takes effect once the workflow is on <code>ovcs</code>.</p>
