@@ -24,6 +24,11 @@ The scripts run against the running dev environment, create their own test data 
 the end. They never restart the dev container: only `rebuild_keycloak.py` recreates a container,
 `keycloak`, with `--no-deps`.
 
+They log in to the admin portal as a temporary administrator, `upgrade-tests-admin`, which they
+create in the tenant realm and delete with the rest. It has no email or mobile number, and it owns an
+authenticator app credential, so the admin login neither sends it a one-time code nor asks it to set
+up a second factor. The tenant's own users, clients and login flow stay untouched.
+
 ## Step by step
 
 All commands run in a terminal inside the dev container, from the repository root, **outside**
@@ -172,16 +177,16 @@ $PY port_forwards.py stop
 | --- | --- |
 | `rebuild_keycloak.py` | Builds the image, recreates only `keycloak` (`--no-deps`, realm import mounted from `$LOCAL_WORKSPACE_FOLDER`), checks the startup log |
 | `port_forwards.py start\|stop\|status` | Local `socat` forwards so a browser in the dev container reaches Keycloak (8090), Hasura (8080), keycloak-nginx (8443) and MinIO (9000, 9002) at the URLs the portals use |
-| `smoke_admin_client.py` | User profile, realm attributes, password policy and roles; creates a voter in each smoke event, resets its password (windmill task), reads it back, checks its roles and the voters list |
+| `smoke_admin_client.py` | User profile, realm attributes, password policy and roles; creates a voter in each smoke event, edits it and sets its password, reads it back, checks its roles and the voters list |
 | `smoke_realm_lifecycle.py` | Creates an election event (realm import), inspects the realm and its login page, deletes it (also after a failure) |
 | `smoke_portals.py` | Admin portal login and Voters tab; voting portal login (username and password, wrong password, enrollment page, date of birth plus structured PIN); checks the Sequent theme and the session polling script on every Keycloak page |
-| `smoke_cleanup.py` | Deletes the smoke voters and the `smoke_realm_lifecycle.py` event if it is still there |
+| `smoke_cleanup.py` | Deletes the smoke voters, the `smoke_realm_lifecycle.py` event if it is still there, and the temporary administrator |
 | `e2e_create_event.py` | Creates the election event both e2e runs use |
 | `e2e_idp_linking_setup.py` | Upstream OIDC realm with four identities; `linked_idp_identities` attribute, first broker login flow with `idp-linking-authenticator` and the IdP in the event realm; three voters |
 | `e2e_idp_linking.py` | Two identities linked to one voter, the link moving between them, and rejection of no match, ambiguous match and a missing claim |
 | `e2e_x509_setup.py` | Test PKI, certificate policy, CA import through harvest, a voter named after the certificate CN, and a readiness check through keycloak-nginx |
 | `e2e_x509_login.py` | Certificate button policy, certificate login, and the "no certificate", "no matching voter" and "access denied" errors |
-| `e2e_cleanup.py` | Deletes the e2e event (realm, voters, IdPs, flows, CA rows), the upstream realm and the test PKI |
+| `e2e_cleanup.py` | Deletes the e2e event (realm, voters, IdPs, flows, CA rows), the upstream realm, the test PKI and the temporary administrator |
 | `run_all.py` | Runs all of the above in order, cleanup included |
 | `common.py`, `browser.py` | Shared settings and helpers |
 
@@ -198,7 +203,6 @@ The defaults match `.devcontainer/.env`; override any of them from the environme
 | `KEYCLOAK_NGINX_HOST` | `keycloak-nginx:8443` |
 | `KEYCLOAK_SELF_URL` | `http://127.0.0.1:8090` |
 | `KEYCLOAK_ADMIN`, `KEYCLOAK_ADMIN_PASSWORD` | `admin`, `admin` |
-| `ADMIN_PORTAL_TEST_USERNAME`, `ADMIN_PORTAL_TEST_PASSWORD` | `admin`, `admin` |
 | `HASURA_ENDPOINT`, `HASURA_GRAPHQL_ADMIN_SECRET` | `http://graphql-engine:8080/v1/graphql`, `admin` |
 | `HARVEST_DOMAIN` | `harvest:8400` |
 | `VOTING_PORTAL_URL`, `ADMIN_PORTAL_URL` | `http://localhost:3000`, `http://localhost:3002` |
@@ -248,6 +252,10 @@ Found on 2026-10-08 with Keycloak 26.8.0. None of them is caused by the upgrade.
   (`KC_HOSTNAME=localhost`) issues `https://localhost:8443/realms/<realm>`, so certificate login
   fails with "Wrong issuer from token". `e2e_x509_setup.py` aligns its own test realm and prints a
   `NOTE`.
+- **Redirects of the certificate client.** Where windmill writes the redirect URIs of
+  `voting-portal-certs` from its public Keycloak URL, a new event allows only that URL, and the
+  certificate login in the dev container fails with "Invalid parameter: redirect_uri".
+  `e2e_x509_setup.py` adds the local URLs to its own test realm and prints a `NOTE`.
 - **Trust anchor cache.** Keycloak's nginx certificate lookup caches trust anchors from the first
   certificate login after Keycloak starts. Each run of the certificate checks creates a new CA, so
   restart Keycloak (`docker restart keycloak`) before running them again.

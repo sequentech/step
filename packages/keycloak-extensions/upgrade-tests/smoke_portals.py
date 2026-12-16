@@ -17,8 +17,6 @@ from playwright.sync_api import Page, sync_playwright
 
 from browser import new_context, screenshot, screenshot_dir
 from common import (
-    ADMIN_PORTAL_TEST_PASSWORD,
-    ADMIN_PORTAL_TEST_USERNAME,
     ADMIN_PORTAL_URL,
     KEYCLOAK_URL,
     TENANT_ID,
@@ -27,6 +25,7 @@ from common import (
     Checks,
     event_realm,
     require_state,
+    test_admin,
 )
 
 SHOTS = screenshot_dir("smoke-portals")
@@ -105,8 +104,9 @@ def main() -> int:
             return f"{shot(admin, '01-admin-portal-login.png')} themes={login_themes(admin)} {session_polling(admin, TENANT_REALM)}"
 
         def admin_login() -> str:
-            admin.fill("#username", ADMIN_PORTAL_TEST_USERNAME)
-            admin.fill("#password", ADMIN_PORTAL_TEST_PASSWORD)
+            username, password = test_admin()
+            admin.fill("#username", username)
+            admin.fill("#password", password)
             admin.click("#kc-login")
             admin.wait_for_url(from_origin(ADMIN_PORTAL_URL), timeout=90000)
             admin.wait_for_timeout(4000)

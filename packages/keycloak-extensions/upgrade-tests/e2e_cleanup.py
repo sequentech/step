@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """Deletes what the e2e scripts created: the e2e election event (its realm, voters, IdPs and flows
-go with it and its CA rows cascade), the upstream realm and the test PKI.
+go with it and its CA rows cascade), the upstream realm, the test PKI and the test admin.
 """
 
 import shutil
@@ -15,6 +15,7 @@ from common import (
     Checks,
     data,
     delete_election_event,
+    delete_test_admin,
     election_event_exists,
     forget_state,
     graphql_admin,
@@ -65,6 +66,7 @@ def main() -> int:
 
     shutil.rmtree(OUT / "pki", ignore_errors=True)
     checks.check("test PKI deleted", not (OUT / "pki").exists(), "")
+    delete_test_admin(checks)
     return checks.finish()
 
 
