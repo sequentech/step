@@ -24,6 +24,7 @@ impl From<GroupRepresentation> for Role {
 impl From<Role> for GroupRepresentation {
     fn from(item: Role) -> Self {
         GroupRepresentation {
+            description: None,
             access: item.access.clone(),
             attributes: item.attributes.clone(),
             client_roles: item.client_roles.clone(),

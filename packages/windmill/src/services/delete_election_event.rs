@@ -25,7 +25,7 @@ pub async fn delete_keycloak_realm(realm: &str) -> Result<()> {
 
     // DELETE is idempotent only when the realm is confirmed absent. A failed
     // existence lookup must never turn authorization or transport errors into success.
-    realm_deletion_result(client.client.realm_delete(realm).await)
+    realm_deletion_result(client.client.realm_delete(realm).await.map(|_| ()))
 }
 
 fn realm_deletion_result(result: std::result::Result<(), KeycloakError>) -> Result<()> {
