@@ -177,6 +177,11 @@ Harvest fetch fails and nothing is cached yet, every voter certificate is
 refused. After a failed fetch, Keycloak logs a warning and tries again on the
 next request.
 
+Only the background refresh replaces a cached list, also an empty one. It is off
+unless `KC_SPI_TRUSTSTORE_URL_REFRESH_INTERVAL_SECONDS` is set. If a refresh
+fails, the cached list stays in use, so a CA that was removed from the event is
+trusted until a refresh succeeds.
+
 The event's CAs are never used for Keycloak's outgoing HTTPS connections. Those
 use the JVM default truststore, or the PEM bundle at
 `KC_SPI_TRUSTSTORE_URL_URL` when it is set.
@@ -195,7 +200,7 @@ Permissions: `ca-read` (view) and `ca-write` (add/remove), scoped by
 `election_event_id`. `election-event-cas-tab` to allow showing the CAs import tab.
 
 When the admin portal updates the CA list, Keycloak picks up the change within
-the next refresh cycle (default: 1 hour) without restart. **The Cloudflare
+the next refresh cycle without restart. **The Cloudflare
 truststore is not updated automatically.**
 
 ### "Login with Certificate" Identity Provider
@@ -329,7 +334,7 @@ sequenceDiagram
     UI->>Hasura: GraphQL mutation (import_certificate_authority)
     Hasura->>Harvest: POST action (ca-write permission check)
     Harvest->>DB: INSERT certificate_authority record
-    Note over DB,KC: Within refresh-interval-seconds (default 1 hour)
+    Note over DB,KC: Within refresh-interval-seconds
     KC->>Harvest: GET /election-event/{id}/certificate-authorities/pem
     Harvest->>DB: SELECT CAs for event
     DB->>Harvest: CA records
