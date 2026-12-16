@@ -244,12 +244,18 @@ coverage_report() {
 }
 
 teardown() {
+    # A configuration Compose cannot read (an overlay's required variable unset) makes down
+    # fall back to the project named in .devcontainer/.env and remove that stack's volumes.
+    if ! compose config --quiet > "$OUTPUT/logs/down.log" 2>&1; then
+        echo "Compose cannot read the configuration of $PROJECT (see $OUTPUT/logs/down.log); nothing was removed" >&2
+        return 1
+    fi
     compose down --volumes --remove-orphans --timeout 20 > "$OUTPUT/logs/down.log" 2>&1 || return
     rm -f "$OWNERSHIP_FILE"
 }
 
 if $down_only; then
-    teardown
+    teardown || exit 1
     exit 0
 fi
 

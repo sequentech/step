@@ -2080,6 +2080,19 @@ class PortalOverlayTests(unittest.TestCase):
         self.assertLess(script.index("[[ -f .devcontainer/.env ]] || cp .devcontainer/.env.development"), first_call)
         self.assertNotIn("/nonexistent", script)
 
+    def test_a_kept_run_is_removed_only_through_a_configuration_compose_can_read(self):
+        # Compose's down on an unreadable configuration removes the project named in
+        # .devcontainer/.env instead: a developer's stack.
+        battery = (fixtures.ROOT / "scripts/e2e/run-battery.sh").read_text()
+        down = battery[battery.index("\nif $down; then"):]
+        down = down[: down.index("\nfi\n")]
+        self.assertLess(down.index("export STEP_E2E_ROBOT_LIBRARIES="), down.index("scripts/e2e/run.sh --down"))
+        run = (fixtures.ROOT / "scripts/e2e/run.sh").read_text()
+        teardown = run[run.index("\nteardown() {"):]
+        teardown = teardown[: teardown.index("\n}\n")]
+        self.assertLess(teardown.index("compose config --quiet"), teardown.index("compose down"))
+        self.assertIn("teardown || exit 1", run)
+
     @needs_docker
     def test_the_browser_service_mounts_the_real_robot_libraries(self):
         self.assertEqual(compose_config(libraries=False)[0], 0)
