@@ -519,8 +519,17 @@ directories outside the output.
 
 `step-robot coverage` reads the field index at run time. It keeps the rows
 whose source marks `[10.1]`. The denominator is pinned at **224 rows in 34 scopes, with 96 finite
-domains and 225 release levels**. If the index changes, the check fails in every mode until the pins
+domains and 233 release levels**. If the index changes, the check fails in every mode until the pins
 are reviewed. Evidence entries never form a denominator.
+
+The coverage gate also checks the field index's levels against the Rust enums: the committed JSON
+Schema of sequent-core's configuration types (`scripts/e2e/robot/battery/coverage/rust-enums/`,
+written by the `battery_enum_schema` example and kept current by a core-lane case) gives each
+enum's serialized variants. A variant without a documented level or an `unreachable` record, or a
+level that names no variant, fails every mode, the dry run included. `enum-variants.json` gives the
+state of each variant (runtime, refused, unreachable, admin-only, storage-only or missing), and
+`coverage.md` lists the levels covered only through the admin form or only by a storage read-back.
+The coverage README (`scripts/e2e/robot/battery/coverage/README.md`) describes both.
 
 Each evidence entry in `battery/*/evidence.json` names a Robot case. The case takes its verdict from
 the lane outputs:
@@ -554,7 +563,7 @@ over the entries whose case passed in this run:
 The integration account asks the same question of the stack and browser lanes only (cases tagged
 `lane-stack` or `lane-browser`). A pass in the core lane never satisfies it, and a field's kind never
 excuses it: output, derived and read-back values need their stack or browser read-back. The report
-first gives the raw counts, rows out of 224 and release levels out of 225 with stack or browser
+first gives the raw counts, rows out of 224 and release levels out of 233 with stack or browser
 evidence. It then lists the inaccessible rows and levels and the remaining gaps by name, and shows
 native (all lanes) and integration level counts in two columns.
 

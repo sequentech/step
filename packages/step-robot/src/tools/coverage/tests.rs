@@ -131,6 +131,7 @@ impl Fixture {
         gate.index = self.index.clone();
         gate.battery = self.battery.clone();
         gate.expected = [4, 1, 3, 7];
+        gate.check_variants = false;
         gate
     }
 
@@ -417,8 +418,8 @@ fn the_real_index_holds_the_ovcs_denominator() {
         return;
     }
     let rows = index_rows(&root.join(INDEX), None, "OVCS").unwrap();
-    assert_eq!(real_counts(&rows), [246, 38, 113, 260]);
-    assert_eq!(expected_for("ovcs"), [246, 38, 113, 260]);
+    assert_eq!(real_counts(&rows), [246, 38, 113, 268]);
+    assert_eq!(expected_for("ovcs"), [246, 38, 113, 268]);
     let signing = rows
         .iter()
         .find(|row| row.field == "voter_signing_policy")
@@ -1137,7 +1138,7 @@ fn the_reviewed_index_pins_rows_scopes_domains_and_levels() {
         assert_eq!((rows.len(), scopes.len(), domains.len()), (224, 34, 96));
         assert_eq!(
             domains.iter().map(|row| row.discrete.len()).sum::<usize>(),
-            225
+            233
         );
         assert_eq!(excluded.values().sum::<usize>(), 31);
         return;
@@ -1210,7 +1211,18 @@ fn mixed_prose_and_branch_labelled_cells_keep_their_branch_levels() {
     );
     assert_eq!(
         ovcs[&key("contest", "counting_algorithm")],
-        ["plurality-at-large", "instant-runoff"]
+        [
+            "plurality-at-large",
+            "instant-runoff",
+            "borda-nauru",
+            "borda",
+            "borda-mas-madrid",
+            "pairwise-beta",
+            "desborda3",
+            "desborda2",
+            "desborda",
+            "cumulative"
+        ]
     );
     assert!(ovcs[&key("election", "num_allowed_revotes")].is_empty());
     assert_eq!(branch_levels("`object`", "10.1"), (vec![], String::new()));
@@ -2221,4 +2233,142 @@ boom</status>
     assert_eq!(verdict("Skipped before running"), "SKIP");
     assert_eq!(verdict("Passed in a dry run"), "NOT RUN");
     assert!(matches!(executed.values().next(), Some(Executed::Count(3))));
+}
+
+// The variant check and the credit split through the command
+
+fn fixture_schema(policy: &[&str]) -> Json {
+    json!({"version": 1, "roots": {"fam": {"type": "object", "properties": {
+        "policy": {"anyOf": [{"$ref": "#/definitions/Policy"}, {"type": "null"}]},
+        "label": {"type": ["string", "null"]},
+        "signing": {"$ref": "#/definitions/Signing"},
+        "order": {"$ref": "#/definitions/Order"}},
+        "definitions": {
+            "Policy": {"type": "string", "enum": policy},
+            "Signing": {"type": "string", "enum": ["none", "signed", "credential"]},
+            "Order": {"type": "string", "enum": ["asc", "desc"]}}}}, "types": {}})
+}
+
+#[test]
+fn a_variant_the_index_does_not_document_fails_every_mode() {
+    let fx = Fixture::new();
+    passing_suite(&fx, &[], &[]);
+    fx.evidence(&full_evidence(vec![]));
+    let output = fx.run_lane("browser");
+    let report_dir = fx.root.join("r");
+    let shown = report_dir.display().to_string();
+    let args = [
+        "--report-only",
+        "--report-dir",
+        shown.as_str(),
+        "--require-lanes",
+        "browser",
+        "--robot-output",
+        output.as_str(),
+    ];
+    let mut gate = fx.gate();
+    gate.check_variants = true;
+    let schema = variants::schema_path(&fx.battery, "ovcs");
+    write(&schema, &py::dumps(&fixture_schema(&["on", "off", "auto"])));
+    assert_eq!(main_of(&gate, &args), 1);
+    let written: Json = serde_json::from_str(
+        &std::fs::read_to_string(report_dir.join("enum-variants.json")).unwrap(),
+    )
+    .unwrap();
+    let policy = &written["enums"][0];
+    assert_eq!(policy["enum"], "Policy");
+    assert_eq!(policy["rows"], json!(["fam.policy"]));
+    assert_eq!(policy["variants"][2]["variant"], "auto");
+    assert_eq!(policy["variants"][2]["documented"], false);
+    assert_eq!(policy["variants"][2]["state"], "missing");
+    assert_eq!(policy["variants"][0]["state"], "runtime");
+    assert_eq!(
+        policy["variants"][0]["cases"],
+        json!([{"source": SUITE, "name": "On"}])
+    );
+    let report: Json =
+        serde_json::from_str(&std::fs::read_to_string(report_dir.join("coverage.json")).unwrap())
+            .unwrap();
+    assert!(any(&report["enum_variant_problems"], |p| p
+        .contains("Policy has the variant auto")));
+    let markdown = std::fs::read_to_string(report_dir.join("coverage.md")).unwrap();
+    assert!(markdown.contains("## Rust enum variants"));
+    assert!(markdown.contains("- fam.policy: Policy has the variant auto"));
+
+    write(&schema, &py::dumps(&fixture_schema(&["on", "off"])));
+    assert_eq!(main_of(&gate, &args), 0);
+    write(&schema, &py::dumps(&fixture_schema(&["on"])));
+    assert_eq!(main_of(&gate, &args), 1);
+    let report: Json =
+        serde_json::from_str(&std::fs::read_to_string(report_dir.join("coverage.json")).unwrap())
+            .unwrap();
+    assert!(any(&report["enum_variant_problems"], |p| p.contains(
+        "the documented level off is not a variant of Policy"
+    )));
+}
+
+#[test]
+fn row_states_split_each_levels_credits_and_coverage_md_lists_admin_only_levels() {
+    let fx = Fixture::new();
+    passing_suite(&fx, &[], &[]);
+    fx.evidence(&full_evidence(vec![
+        (
+            ("policy", "on"),
+            Some(json!({"case": "On", "layer": "admin-authoring"})),
+        ),
+        (
+            ("policy", "off"),
+            Some(json!({"case": "Off", "state": "read-back",
+                        "layer": "import-persistence-publication-contract"})),
+        ),
+    ]));
+    let output = fx.run_lane("browser");
+    let report_dir = fx.root.join("r");
+    let shown = report_dir.display().to_string();
+    let gate = fx.gate();
+    main_of(
+        &gate,
+        &[
+            "--report-only",
+            "--report-dir",
+            shown.as_str(),
+            "--require-lanes",
+            "browser",
+            "--robot-output",
+            output.as_str(),
+        ],
+    );
+    let states: Json =
+        serde_json::from_str(&std::fs::read_to_string(report_dir.join("row-states.json")).unwrap())
+            .unwrap();
+    let policy = states["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["field"] == "policy")
+        .unwrap();
+    // The keys readers already use are kept; the split is added beside them.
+    assert!(policy["values"].is_object() && policy["value_credits"].is_object());
+    assert_eq!(
+        policy["level_credits"],
+        json!({"on": {"credits": ["admin"], "state": "admin-only"},
+               "off": {"credits": ["storage"], "state": "storage-only"}})
+    );
+    assert_eq!(policy["credits"], json!(["admin", "storage"]));
+    assert_eq!(states["credit_split"]["admin-only"], 1);
+    assert_eq!(states["credit_split"]["storage-only"], 1);
+    assert_eq!(states["credit_split"]["runtime"], 5);
+    assert!(!report_dir.join("enum-variants.json").exists());
+    let markdown = std::fs::read_to_string(report_dir.join("coverage.md")).unwrap();
+    let admin = markdown
+        .split("## Covered only through the admin form")
+        .nth(1)
+        .unwrap();
+    let (admin, storage) = admin
+        .split_once("## Covered only by storage read-back")
+        .unwrap();
+    assert!(
+        admin.contains("| `fam.policy` | `on` | On (scripts/e2e/robot/battery/fam/fam.robot) |")
+    );
+    assert!(storage.contains("| `fam.policy` | `off` | Off"));
 }

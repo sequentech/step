@@ -143,6 +143,113 @@ fn state_lines(report: &Json) -> Vec<String> {
     lines
 }
 
+fn only_lines(title: &str, intro: &str, levels: &Json) -> Vec<String> {
+    let mut lines = vec![
+        format!("## {title}"),
+        String::new(),
+        intro.to_string(),
+        String::new(),
+    ];
+    let listed = items(levels);
+    if listed.is_empty() {
+        lines.extend(["None.".to_string(), String::new()]);
+        return lines;
+    }
+    lines.extend(["| Row | Level | Cases |".to_string(), separator(3)]);
+    for item in listed {
+        let cases: Vec<String> = items(&item["cases"])
+            .into_iter()
+            .map(|c| format!("{} ({})", s(&c["case"]), s(&c["suite"])))
+            .collect();
+        lines.push(format!(
+            "| `{}` | `{}` | {} |",
+            s(&item["row"]),
+            s(&item["level"]),
+            cases.join("; ").replace('|', "/")
+        ));
+    }
+    lines.push(String::new());
+    lines
+}
+
+/// The credit split: levels per kind of case, then the admin-only and storage-only levels.
+fn split_lines(report: &Json) -> Vec<String> {
+    let split = &report["credit_split"];
+    let counts = pairs(&split["levels"]);
+    let mut lines = vec![
+        "## Credit split".into(),
+        String::new(),
+        "Each finite level by the strongest kind of case the evidence names for it, whatever the verdict: runtime (a portal, service, tally or core-library case observes it), refused, unreachable (a record proves no behaviour), admin-only (only the admin form observes it), storage-only (only a read-back), missing. The split never changes a row state.".into(),
+        String::new(),
+        format!("| {} |", counts.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(" | ")),
+        separator(counts.len()),
+        format!("| {} |", counts.iter().map(|(_, v)| s(v)).collect::<Vec<_>>().join(" | ")),
+        String::new(),
+    ];
+    lines.extend(only_lines(
+        "Covered only through the admin form",
+        "Levels whose only cases save them in the admin form; no portal, service, tally or core-library case observes what they change.",
+        &split["admin_only"],
+    ));
+    lines.extend(only_lines(
+        "Covered only by storage read-back",
+        "Levels whose only cases write them and read them back; nothing observes what they change, and no record proves there is nothing to observe.",
+        &split["storage_only"],
+    ));
+    lines
+}
+
+/// The variant check: problems, then each enum and the state of each variant.
+fn variant_lines(report: &Json) -> Vec<String> {
+    if report["enum_variants"].is_null() {
+        return Vec::new();
+    }
+    let mut lines = vec![
+        "## Rust enum variants".into(),
+        String::new(),
+        "Each row of finite levels against the serialized variants of its Rust enum (`coverage/rust-enums/<product>.json`, mapped through the struct field or `coverage/enum-map.json`). A variant without a level needs an unreachable record; a level that names no variant is an error. Either fails every mode.".into(),
+        String::new(),
+    ];
+    let problems = items(&report["enum_variant_problems"]);
+    if problems.is_empty() {
+        lines.extend(["Every variant is documented or recorded as unreachable, and every level names a variant.".to_string(), String::new()]);
+    } else {
+        for problem in problems {
+            lines.push(format!("- {}", s(problem)));
+        }
+        lines.push(String::new());
+    }
+    lines.extend([
+        "| Enum | Rows | Variants (state) |".to_string(),
+        separator(3),
+    ]);
+    for item in items(&report["enum_variants"]["enums"]) {
+        let rows: Vec<String> = items(&item["rows"])
+            .into_iter()
+            .map(|r| format!("`{}`", s(r)))
+            .collect();
+        let variants: Vec<String> = items(&item["variants"])
+            .into_iter()
+            .map(|v| {
+                let documented = if v["documented"].as_bool().unwrap_or(false) {
+                    ""
+                } else {
+                    ", undocumented"
+                };
+                format!("`{}` {}{documented}", s(&v["variant"]), s(&v["state"]))
+            })
+            .collect();
+        lines.push(format!(
+            "| `{}` | {} | {} |",
+            s(&item["enum"]),
+            rows.join(", "),
+            variants.join(", ")
+        ));
+    }
+    lines.push(String::new());
+    lines
+}
+
 /// coverage.md.
 pub fn markdown(report: &Json) -> String {
     let index = &report["index"];
@@ -172,6 +279,8 @@ pub fn markdown(report: &Json) -> String {
         String::new(),
     ];
     lines.extend(state_lines(report));
+    lines.extend(split_lines(report));
+    lines.extend(variant_lines(report));
     lines.extend([
         format!(
             "Run scope: **{}**. Cases outside it are NOT RUN in their own column.",
