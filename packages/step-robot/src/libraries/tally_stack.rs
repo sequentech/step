@@ -2640,4 +2640,441 @@ mod tests {
         ));
         assert!(batch_anonymity_refusal(5).is_err());
     }
+
+    // Ported from test_tally_background.py.
+
+    fn suite_text() -> String {
+        std::fs::read_to_string(super::super::fixtures::repository_root().join(SUITE)).unwrap()
+    }
+
+    /// BackgroundTests.test_the_same_seed_always_gives_the_same_background
+    #[test]
+    fn the_same_seed_always_gives_the_same_background() {
+        for seed in [1, 2, 4711] {
+            assert_eq!(background(seed), background(seed));
+        }
+    }
+
+    /// BackgroundTests.test_each_setting_takes_one_of_its_declared_levels
+    #[test]
+    fn each_setting_takes_one_of_its_declared_levels() {
+        let paths: Vec<&str> = BACKGROUND.iter().map(|(path, _)| *path).collect();
+        for seed in 0..50 {
+            let chosen = background(seed);
+            assert_eq!(
+                chosen.iter().map(|(path, _)| *path).collect::<Vec<_>>(),
+                paths
+            );
+            for ((_, value), (_, levels)) in chosen.iter().zip(BACKGROUND.iter()) {
+                assert!(levels.contains(value), "{seed}: {value:?}");
+            }
+        }
+    }
+
+    /// BackgroundTests.test_seeds_reach_both_levels_of_every_setting
+    #[test]
+    fn seeds_reach_both_levels_of_every_setting() {
+        let mut seen: Vec<BTreeSet<Option<&str>>> = vec![BTreeSet::new(); BACKGROUND.len()];
+        for seed in 0..50 {
+            for (index, (_, value)) in background(seed).into_iter().enumerate() {
+                seen[index].insert(value);
+            }
+        }
+        assert_eq!(
+            seen.iter().map(BTreeSet::len).collect::<Vec<_>>(),
+            vec![2; BACKGROUND.len()]
+        );
+    }
+
+    /// BackgroundTests.test_five_area_settings_none_of_them_a_vote_weight_or_count_setting
+    #[test]
+    fn five_area_settings_none_of_them_a_vote_weight_or_count_setting() {
+        let paths: BTreeSet<&str> = BACKGROUND.iter().map(|(path, _)| *path).collect();
+        assert_eq!(paths.len(), 5);
+        let counting = Regex::new("weight|counting|parent|tally_sheet|max_votes").unwrap();
+        for path in paths {
+            assert!(!counting.is_match(path), "{path}");
+        }
+        for (_, levels) in BACKGROUND {
+            for level in levels {
+                assert!(!level.unwrap_or_default().contains("weight"), "{level:?}");
+            }
+        }
+    }
+
+    /// BackgroundTests.test_the_expected_tally_is_written_in_the_suite_and_never_derived_from_the_seed
+    #[test]
+    fn the_expected_tally_is_written_in_the_suite_and_never_derived_from_the_seed() {
+        let text = suite_text();
+        for line in [
+            "Then the stored contest totals read Alice 4, Bob 3, Carol 2",
+            "And the stored winner is Alice",
+            "And the stored results of North alone read Alice 3, Bob 1, Carol 0",
+            "And the stored results of South alone read Alice 1, Bob 2, Carol 2",
+        ] {
+            assert!(text.contains(line), "{line}");
+        }
+        let expected = Regex::new(r"Alice \d").unwrap();
+        for line in text.lines().filter(|line| expected.is_match(line)) {
+            assert!(!line.contains("${"), "{line}");
+        }
+    }
+
+    /// BackgroundTests.test_the_replay_command_names_the_seed_and_the_case
+    #[test]
+    fn the_replay_command_names_the_seed_and_the_case() {
+        let command = replay_command(4711);
+        assert!(
+            command.contains("--variable BACKGROUND_SEED:4711"),
+            "{command}"
+        );
+        assert!(command.contains(&format!("--test '{CASE}'")), "{command}");
+        assert!(suite_text().contains(CASE));
+    }
+
+    // Ported from test_tally_oracles.py.
+
+    fn voters(areas: &[(&str, Option<&[&str]>)]) -> VoterAreas {
+        areas
+            .iter()
+            .map(|(area, preference)| {
+                (
+                    (*area).to_string(),
+                    preference.map(|names| names.iter().map(|n| (*n).to_string()).collect()),
+                )
+            })
+            .collect()
+    }
+
+    /// CensusRowsTests.VOTERS
+    fn three_voters() -> VoterAreas {
+        voters(&[
+            ("North", Some(&["Alice"])),
+            ("North", Some(&["Bob"])),
+            ("South", Some(&["Carol", "Bob"])),
+        ])
+    }
+
+    /// DelegationTests.VOTERS
+    fn four_voters() -> VoterAreas {
+        voters(&[
+            ("North", Some(&["Alice"])),
+            ("North", Some(&["Bob"])),
+            ("North", None),
+            ("South", Some(&["Carol"])),
+        ])
+    }
+
+    fn weights(items: &[(&str, i64)]) -> IndexMap<String, i64> {
+        items
+            .iter()
+            .map(|(area, weight)| ((*area).to_string(), *weight))
+            .collect()
+    }
+
+    fn column(rows: &[Vec<String>], index: usize) -> Vec<&str> {
+        rows.iter().map(|row| row[index].as_str()).collect()
+    }
+
+    fn last(rows: &[Vec<String>]) -> Vec<&str> {
+        rows.iter()
+            .map(|row| row.last().unwrap().as_str())
+            .collect()
+    }
+
+    /// CensusRowsTests.test_rows_place_each_voter_in_their_area_without_a_weight_column
+    #[test]
+    fn rows_place_each_voter_in_their_area_without_a_weight_column() {
+        let (header, rows) =
+            census_rows("t1", &three_voters(), "mayor", &IndexMap::new(), &[]).unwrap();
+        assert_eq!(
+            header,
+            [
+                "username",
+                "area_name",
+                "email",
+                "email_verified",
+                "password",
+                "authorized-election-ids"
+            ]
+        );
+        assert_eq!(column(&rows, 0), ["e2e-t1-a1", "e2e-t1-a2", "e2e-t1-a3"]);
+        assert_eq!(column(&rows, 1), ["North", "North", "South"]);
+        assert_eq!(rows[0][2], "e2e-t1-a1@example.invalid");
+        assert_eq!(
+            column(&rows, 5).into_iter().collect::<BTreeSet<_>>(),
+            ["mayor"].into()
+        );
+    }
+
+    /// CensusRowsTests.test_vote_weights_add_the_vote_weight_column_with_one_for_unweighted_areas
+    #[test]
+    fn vote_weights_add_the_vote_weight_column_with_one_for_unweighted_areas() {
+        let (header, rows) = census_rows(
+            "t1",
+            &three_voters(),
+            "mayor",
+            &weights(&[("North", 3)]),
+            &[],
+        )
+        .unwrap();
+        assert_eq!(header.last().map(String::as_str), Some("vote-weight"));
+        assert_eq!(last(&rows), ["3", "3", "1"]);
+    }
+
+    /// CensusRowsTests.test_a_weight_below_one_is_refused_before_import
+    #[test]
+    fn a_weight_below_one_is_refused_before_import() {
+        let refused = census_rows(
+            "t1",
+            &three_voters(),
+            "mayor",
+            &weights(&[("North", 0)]),
+            &[],
+        );
+        assert!(refused.unwrap_err().message.starts_with("ValueError: "));
+    }
+
+    const RAW: [u8; 32] = {
+        let mut raw = [0u8; 32];
+        let mut index = 0;
+        while index < 32 {
+            raw[index] = index as u8;
+            index += 1;
+        }
+        raw
+    };
+
+    fn raw_key() -> String {
+        base64::engine::general_purpose::STANDARD.encode(RAW)
+    }
+
+    /// BallotBoxKeyTests.test_key_id_is_the_first_eight_bytes_of_the_sha256_of_the_ed25519_spki
+    #[test]
+    fn key_id_is_the_first_eight_bytes_of_the_sha256_of_the_ed25519_spki() {
+        let mut spki = hex::decode("302a300506032b6570032100").unwrap();
+        spki.extend(RAW);
+        assert_eq!(spki.len(), 44);
+        let digest = sha2::Sha256::digest(&spki);
+        assert_eq!(
+            ballot_box_key_id(&raw_key()).unwrap(),
+            hex::encode(&digest[..8])
+        );
+    }
+
+    /// BallotBoxKeyTests.test_a_public_key_that_is_not_32_bytes_is_rejected
+    #[test]
+    fn a_public_key_that_is_not_32_bytes_is_rejected() {
+        let short = base64::engine::general_purpose::STANDARD.encode(b"short");
+        assert!(ballot_box_key_id(&short).is_err());
+    }
+
+    /// BallotBoxKeyTests.test_a_published_key_whose_id_does_not_match_is_rejected
+    #[test]
+    fn a_published_key_whose_id_does_not_match_is_rejected() {
+        let good = ballot_box_key_id(&raw_key()).unwrap();
+        check_ballot_box_key(Some(&json!({"key_id": good, "public_key": raw_key()}))).unwrap();
+        assert!(check_ballot_box_key(Some(
+            &json!({"key_id": "00".repeat(8), "public_key": raw_key()})
+        ))
+        .is_err());
+        assert!(check_ballot_box_key(None).is_err());
+    }
+
+    /// BatchAnonymityTests.test_an_area_below_five_voters_is_refused_with_its_own_count
+    #[test]
+    fn an_area_below_five_voters_is_refused_with_its_own_count() {
+        assert_eq!(MIN_BATCH_VOTERS, 5);
+        let expected = batch_anonymity_refusal(4).unwrap();
+        assert!(expected[0].contains("under the refuse batch anonymity policy"));
+        assert_eq!(
+            expected[1],
+            "batch offset 0 holds the ballots of 4 voter(s), fewer than 5"
+        );
+    }
+
+    /// BatchAnonymityTests.test_five_voters_or_none_are_never_a_refusal
+    #[test]
+    fn five_voters_or_none_are_never_a_refusal() {
+        for voters in [0, 5, 9] {
+            assert!(batch_anonymity_refusal(voters)
+                .unwrap_err()
+                .message
+                .starts_with("ValueError: "));
+        }
+    }
+
+    /// BatchAnonymityTests.test_refusal_found_only_in_a_log_naming_the_area
+    #[test]
+    fn refusal_found_only_in_a_log_naming_the_area() {
+        let texts = batch_anonymity_refusal(4).unwrap();
+        let log =
+            "Refusing to extract the ballots of election E area NORTH under the refuse batch \
+                   anonymity policy: batch offset 0 holds the ballots of 4 voter(s), fewer than 5";
+        assert!(log_refuses_area(
+            &[json!({"log_text": log})],
+            "NORTH",
+            &texts
+        ));
+        assert!(!log_refuses_area(
+            &[json!({"log_text": log})],
+            "SOUTH",
+            &texts
+        ));
+        assert!(!log_refuses_area(
+            &[json!({"log_text": "Tally started"})],
+            "NORTH",
+            &texts
+        ));
+    }
+
+    /// ImportCsvTests.test_a_count_of_unblank_valid_ballots_writes_every_required_field
+    #[test]
+    fn a_count_of_unblank_valid_ballots_writes_every_required_field() {
+        let text = import_csv(
+            "PAPER",
+            "North",
+            "mayor",
+            &[("alice".into(), 4), ("bob".into(), 2)],
+            2,
+        )
+        .unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[0],
+            "channel,area_name,contest_external_id,field,candidate_external_id,value"
+        );
+        let mut rest = lines[1..].to_vec();
+        rest.sort_unstable();
+        let mut expected = vec![
+            "PAPER,North,mayor,candidate_votes,alice,4",
+            "PAPER,North,mayor,candidate_votes,bob,2",
+            "PAPER,North,mayor,total_blank_votes,,0",
+            "PAPER,North,mayor,implicit_invalid,,0",
+            "PAPER,North,mayor,explicit_invalid,,0",
+            "PAPER,North,mayor,total_valid_votes,,2",
+            "PAPER,North,mayor,total_votes,,2",
+            "PAPER,North,mayor,census,,2",
+        ];
+        expected.sort_unstable();
+        assert_eq!(rest, expected);
+    }
+
+    /// ImportCsvTests.test_a_count_without_ballots_or_with_an_unknown_channel_is_refused
+    #[test]
+    fn a_count_without_ballots_or_with_an_unknown_channel_is_refused() {
+        let alice = [("alice".to_string(), 1)];
+        assert!(import_csv("PAPER", "North", "mayor", &alice, 0).is_err());
+        assert!(import_csv("ONLINE", "North", "mayor", &alice, 1).is_err());
+    }
+
+    /// ImportCsvTests.test_the_preview_json_is_read_after_step_cli_success_line
+    #[test]
+    fn the_preview_json_is_read_after_step_cli_success_line() {
+        let output =
+            "noise\n\x1b[32mSuccess! Tally sheet import preview:\x1b[0m\n{\n  \"items\": []\n}\n";
+        assert_eq!(
+            json_after(output, PREVIEW_SUCCESS).unwrap(),
+            json!({"items": []})
+        );
+        assert!(json_after(
+            "Error! Failed to preview tally sheet import: x\n",
+            PREVIEW_SUCCESS
+        )
+        .is_err());
+    }
+
+    /// DelegationTests.test_a_delegator_names_its_delegate_and_other_rows_leave_the_column_empty
+    #[test]
+    fn a_delegator_names_its_delegate_and_other_rows_leave_the_column_empty() {
+        let (header, rows) =
+            census_rows("t1", &four_voters(), "mayor", &IndexMap::new(), &[(3, 2)]).unwrap();
+        assert_eq!(header.last().map(String::as_str), Some("delegate-vote-to"));
+        assert_eq!(last(&rows), ["", "", "e2e-t1-a2", ""]);
+    }
+
+    /// DelegationTests.test_a_delegation_to_oneself_across_areas_or_beyond_the_census_is_refused
+    #[test]
+    fn a_delegation_to_oneself_across_areas_or_beyond_the_census_is_refused() {
+        for delegation in [(3, 3), (3, 4), (3, 9)] {
+            let refused = census_rows(
+                "t1",
+                &four_voters(),
+                "mayor",
+                &IndexMap::new(),
+                &[delegation],
+            );
+            assert!(
+                refused.unwrap_err().message.starts_with("ValueError: "),
+                "{delegation:?}"
+            );
+        }
+    }
+
+    /// DelegationTests.test_weights_and_delegations_give_both_columns_in_that_order
+    #[test]
+    fn weights_and_delegations_give_both_columns_in_that_order() {
+        let (header, rows) = census_rows(
+            "t1",
+            &four_voters(),
+            "mayor",
+            &weights(&[("North", 2)]),
+            &[(3, 1)],
+        )
+        .unwrap();
+        assert_eq!(
+            header[header.len() - 2..],
+            ["vote-weight", "delegate-vote-to"]
+        );
+        assert_eq!(rows[2][rows[2].len() - 2..], ["2", "e2e-t1-a1"]);
+    }
+
+    /// DelegationTests.test_the_realm_profile_declares_an_attribute_once_for_administrators_only
+    #[test]
+    fn the_realm_profile_declares_an_attribute_once_for_administrators_only() {
+        let profile = json!({"attributes": [{"name": "area-id"}]});
+        let mut realm = json!({"components": {USER_PROFILE_PROVIDER: [
+            {"config": {USER_PROFILE_CONFIG: [profile.to_string()]}}]}});
+        declare_profile_attribute(&mut realm, "delegate-vote-to").unwrap();
+        declare_profile_attribute(&mut realm, "delegate-vote-to").unwrap();
+        let components = realm["components"][USER_PROFILE_PROVIDER]
+            .as_array()
+            .unwrap();
+        assert_eq!(components.len(), 1);
+        let stored: Json = serde_json::from_str(
+            components[0]["config"][USER_PROFILE_CONFIG][0]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        let names: Vec<&Json> = stored["attributes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|attribute| &attribute["name"])
+            .collect();
+        assert_eq!(names, [&json!("area-id"), &json!("delegate-vote-to")]);
+        assert_eq!(
+            stored["attributes"][1]["permissions"],
+            json!({"view": ["admin"], "edit": ["admin"]})
+        );
+    }
+
+    /// DelegationTests.test_a_realm_without_a_user_profile_is_refused
+    #[test]
+    fn a_realm_without_a_user_profile_is_refused() {
+        let mut realm = json!({"components": {}});
+        assert!(declare_profile_attribute(&mut realm, "delegate-vote-to").is_err());
+    }
+
+    /// StepCliJsonTests.test_the_json_after_a_named_success_line_is_read
+    #[test]
+    fn the_json_after_a_named_success_line_is_read() {
+        let output = "Success! Created tally sheet import:\n{\"id\": \"i1\"}\n";
+        assert_eq!(
+            json_after(output, "Success! Created tally sheet import:").unwrap(),
+            json!({"id": "i1"})
+        );
+        assert!(json_after(output, "Success! Tally sheet import preview:").is_err());
+    }
 }
