@@ -37,6 +37,7 @@
       "reason": "Stored as a JSON string in the election's annotations and read as the slates configuration, which has no JSON Schema."
     },
     {
+      "product": "ovcs",
       "row": "tally.configuration.batch_anonymity_policy",
       "enum": "BatchAnonymityPolicy",
       "reason": "A field of the tally session's TallySessionConfiguration (packages/sequent-core/src/types/hasura/core.rs), which has no JSON Schema; the enum is the event presentation's."
