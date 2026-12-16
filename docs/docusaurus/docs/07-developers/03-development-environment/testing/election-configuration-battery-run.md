@@ -255,6 +255,20 @@ history as the Actions cache `tally-benchmark-<product>-<run id>`, and pull requ
 newest one. The job summary shows each run's time. A cache nobody reads for seven days expires;
 the next push records a new history.
 
+Measured on a 16-CPU development host on 16 December 2026, both products' debug builds, under the
+limits above:
+
+| Step | OVCS | 10.1 |
+| --- | --- | --- |
+| Import of 100,000 voters in ten areas | 55 s | 48 s |
+| 100,000 ballots into the ballot box | 109 s | 24 s |
+| Tally | 231 s | 334 s |
+| Whole case | about 7 minutes | about 7.5 minutes |
+
+The census arrives with each voter's password already hashed, with one PBKDF2 round
+(`fixtures::write_prehashed_rows`): the import's own 27,500 rounds per voter take hours in a debug
+build. Only the forty voters who cast through the portal ever sign in.
+
 ```bash
 scripts/e2e/run.sh --suite robot --lanes plurality --test 'A hundred thousand*'
 # Compare with a recorded history
@@ -398,7 +412,7 @@ the time after the stack is up, and a hosted runner can be slower than the local
 | --- | --- | --- |
 | `build`, cold cache | none | estimated 2 to 4 hours; warm cache 10 to 20 minutes |
 | `core` | 460 core cases | estimated 10 to 25 minutes, no stack |
-| `plurality` | the plurality smoke test with 1,000 eligible voters | estimated 5 to 10 minutes |
+| `plurality` | the plurality smoke test with 1,000 eligible voters, and the 100,000-ballot tally benchmark | estimated 5 to 10 minutes, plus about 7.5 measured for the benchmark |
 | `stack-event` | 243 stack cases, mostly import and read-back | measured 9.6 minutes, upper bound 27.9 |
 | `stack-election-access-ballot` | 142 stack cases with key ceremonies, casts and tallies | measured 28.9 minutes for the 63 cases of that run, upper bound 36.3; the later cases unmeasured |
 | `stack-tally` | 41 stack cases with ceremonies, sheets and tallies | measured 20.2 minutes for the 37 cases of that run, upper bound 21.7; the later cases unmeasured |
