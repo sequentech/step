@@ -87,6 +87,8 @@ public final class MultiAttributeCredentialResolver {
 
   private static final String TUPLE_THROTTLE_KEY_PREFIX =
       "multi-attribute-password:tuple-throttle:";
+  private static final String SOURCE_THROTTLE_KEY_PREFIX =
+      "multi-attribute-identify:source-throttle:";
   private static final String FAILURE_COUNT_NOTE = "failures";
 
   /** Brute-force lockout state of a resolved candidate. */
@@ -367,54 +369,13 @@ public final class MultiAttributeCredentialResolver {
       return dummyFailure(session, realm);
     }
 
-    // username is always resolved by its own dedicated, always-at-most-one-result lookup - it
-    // never needs the DoS-bounding below, since a username match can never be more than one row.
-    // Every other attribute (including email) is ANDed together into a single store query, so the
-    // store computes the true multi-attribute intersection itself - see
-    // ThrottleConfig#maxAttributeLookupResults. Because the rows returned are already the true
-    // intersection, bounding the query's result count can only ever discard results in the
-    // genuinely pathological case (more true combined matches than the ceiling); it can never
-    // exclude a legitimate candidate, since attributes are never queried independently.
-    Map<String, UserModel> candidatesById = null;
-
-    List<String> nonUsernameAttributes =
-        matchAttributes.stream()
-            .filter(attribute -> !"username".equalsIgnoreCase(attribute))
-            .toList();
-    if (!nonUsernameAttributes.isEmpty()) {
-      Map<String, String> queryParams = new LinkedHashMap<>();
-      for (String attribute : nonUsernameAttributes) {
-        String key = "email".equalsIgnoreCase(attribute) ? UserModel.EMAIL : attribute;
-        queryParams.put(key, trimmedValues.get(attribute));
-      }
-      // Exact match, not the store's default partial/LIKE behavior for some fields - see
-      // UserQueryMethodsProvider#searchForUserStream's javadoc on UserModel#EXACT. Custom
-      // attributes still match case-insensitively, since the store lower-cases both sides of the
-      // comparison before comparing.
-      queryParams.put(UserModel.EXACT, Boolean.TRUE.toString());
-
-      candidatesById =
-          session
-              .users()
-              .searchForUserStream(
-                  realm, queryParams, 0, throttleConfig.maxAttributeLookupResults())
-              .collect(Collectors.toMap(UserModel::getId, Function.identity(), (a, b) -> a));
-    }
-
-    Optional<String> usernameAttribute =
-        matchAttributes.stream()
-            .filter(attribute -> "username".equalsIgnoreCase(attribute))
-            .findFirst();
-    if (usernameAttribute.isPresent()) {
-      UserModel user =
-          session.users().getUserByUsername(realm, trimmedValues.get(usernameAttribute.get()));
-      Map<String, UserModel> usernameMatch = user == null ? Map.of() : Map.of(user.getId(), user);
-      if (candidatesById == null) {
-        candidatesById = usernameMatch;
-      } else {
-        candidatesById.keySet().retainAll(usernameMatch.keySet());
-      }
-    }
+    Map<String, UserModel> candidatesById =
+        findCandidates(
+            session,
+            realm,
+            matchAttributes,
+            trimmedValues,
+            throttleConfig.maxAttributeLookupResults());
 
     if (candidatesById.isEmpty()) {
       recordTupleFailure(session, tupleKey, throttleConfig.tupleFailureWindowSeconds());
@@ -552,6 +513,177 @@ public final class MultiAttributeCredentialResolver {
   }
 
   /**
+   * Identifies, without any credential, the single user matching every configured attribute - for
+   * the passwordless authenticators, which leave authentication to later steps in the flow.
+   *
+   * <p>Succeeds only when exactly one enabled candidate matches and it is not locked out by Brute
+   * Force Detection. Any other outcome fails with nothing attributed to an account, since no secret
+   * was checked: charging the candidates would let anyone who knows a voter's attribute values lock
+   * that voter out. A locked-out sole candidate is reported through {@link
+   * Resolution#lockoutState()} for the event log only; callers show it the same generic error.
+   *
+   * <p>Every failure on a complete submission counts against the per-tuple throttle and, when
+   * {@code sourceAddress} is known, against the per-source throttle, which bounds how many
+   * different combinations one client can try. Neither is cleared on success: a combination that
+   * identifies someone would otherwise reset the counters an enumeration attempt has built up.
+   * Every failure performs the same dummy hash, so its outcome doesn't show in response time.
+   */
+  public static Resolution resolveIdentifiedUser(
+      KeycloakSession session,
+      RealmModel realm,
+      List<String> matchAttributes,
+      Map<String, String> submittedValues,
+      ThrottleConfig throttleConfig,
+      SourceThrottleConfig sourceThrottleConfig,
+      String sourceAddress) {
+    if (matchAttributes == null || matchAttributes.isEmpty()) {
+      log.errorv(
+          "resolveIdentifiedUser(): misconfigured - no matchAttributes configured, realm={0}",
+          realm.getName());
+      return dummyFailure(session, realm);
+    }
+
+    Map<String, String> trimmedValues = new LinkedHashMap<>();
+    for (String attribute : matchAttributes) {
+      String value = submittedValues.get(attribute);
+      if (value == null || value.isBlank()) {
+        return dummyFailure(session, realm);
+      }
+      trimmedValues.put(attribute, value.trim());
+    }
+
+    Optional<String> sourceKey =
+        sourceThrottleConfig.enabled() ? sourceThrottleKey(realm, sourceAddress) : Optional.empty();
+    if (sourceKey.isPresent()
+        && isThrottled(session, sourceKey.get(), sourceThrottleConfig.maxFailures())) {
+      // Never log the address itself.
+      log.warnv("resolveIdentifiedUser(): source throttled, realm={0}", realm.getName());
+      return dummyFailure(session, realm);
+    }
+    String tupleKey = tupleThrottleKey(realm, matchAttributes, trimmedValues);
+    if (isTupleThrottled(session, tupleKey, throttleConfig.tupleMaxFailures())) {
+      log.warnv(
+          "resolveIdentifiedUser(): tuple throttled, realm={0}, key={1}",
+          realm.getName(), tupleKey);
+      return dummyFailure(session, realm);
+    }
+
+    List<UserModel> enabledCandidates =
+        findCandidates(
+                session,
+                realm,
+                matchAttributes,
+                trimmedValues,
+                throttleConfig.maxAttributeLookupResults())
+            .values()
+            .stream()
+            .filter(UserModel::isEnabled)
+            .toList();
+
+    if (enabledCandidates.size() != 1) {
+      if (enabledCandidates.size() > 1) {
+        log.warnv(
+            "resolveIdentifiedUser(): ambiguous match, realm={0}, {1} enabled candidates",
+            realm.getName(), enabledCandidates.size());
+      }
+      recordTupleFailure(session, tupleKey, throttleConfig.tupleFailureWindowSeconds());
+      sourceKey.ifPresent(
+          key -> recordFailure(session, key, sourceThrottleConfig.failureWindowSeconds()));
+      return dummyFailure(session, realm);
+    }
+
+    UserModel candidate = enabledCandidates.get(0);
+    // The stored state, not the protector: nothing is verified here, so there is no concurrent
+    // guessing to serialize, and the protector would hold the account for this whole request.
+    LockoutState lockoutState = storedLockoutStateOf(session, realm, candidate);
+    if (lockoutState != LockoutState.NONE) {
+      recordTupleFailure(session, tupleKey, throttleConfig.tupleFailureWindowSeconds());
+      sourceKey.ifPresent(
+          key -> recordFailure(session, key, sourceThrottleConfig.failureWindowSeconds()));
+      performDummyHash(session, realm);
+      return new Resolution(Optional.empty(), Optional.empty(), lockoutState);
+    }
+    return Resolution.success(candidate);
+  }
+
+  /**
+   * Per-source failure throttle for the passwordless authenticators, read from each caller's own
+   * {@code AuthenticatorConfigModel} via {@link Utils#getSourceThrottleConfig}.
+   *
+   * @param maxFailures failures allowed from one client address within {@code
+   *     failureWindowSeconds}; {@code 0} or less disables the throttle.
+   * @param failureWindowSeconds rolling window, in seconds; each new failure resets it.
+   */
+  public record SourceThrottleConfig(int maxFailures, int failureWindowSeconds) {
+    public static SourceThrottleConfig defaults() {
+      return new SourceThrottleConfig(
+          Integer.parseInt(Utils.SOURCE_MAX_FAILURES_DEFAULT),
+          Integer.parseInt(Utils.SOURCE_FAILURE_WINDOW_SECONDS_DEFAULT));
+    }
+
+    boolean enabled() {
+      return maxFailures > 0 && failureWindowSeconds > 0;
+    }
+  }
+
+  private static Map<String, UserModel> findCandidates(
+      KeycloakSession session,
+      RealmModel realm,
+      List<String> matchAttributes,
+      Map<String, String> trimmedValues,
+      int maxAttributeLookupResults) {
+    // username is always resolved by its own dedicated, always-at-most-one-result lookup - it
+    // never needs the DoS-bounding below, since a username match can never be more than one row.
+    // Every other attribute (including email) is ANDed together into a single store query, so the
+    // store computes the true multi-attribute intersection itself - see
+    // ThrottleConfig#maxAttributeLookupResults. Because the rows returned are already the true
+    // intersection, bounding the query's result count can only ever discard results in the
+    // genuinely pathological case (more true combined matches than the ceiling); it can never
+    // exclude a legitimate candidate, since attributes are never queried independently.
+    Map<String, UserModel> candidatesById = null;
+
+    List<String> nonUsernameAttributes =
+        matchAttributes.stream()
+            .filter(attribute -> !"username".equalsIgnoreCase(attribute))
+            .toList();
+    if (!nonUsernameAttributes.isEmpty()) {
+      Map<String, String> queryParams = new LinkedHashMap<>();
+      for (String attribute : nonUsernameAttributes) {
+        String key = "email".equalsIgnoreCase(attribute) ? UserModel.EMAIL : attribute;
+        queryParams.put(key, trimmedValues.get(attribute));
+      }
+      // Exact match, not the store's default partial/LIKE behavior for some fields - see
+      // UserQueryMethodsProvider#searchForUserStream's javadoc on UserModel#EXACT. Custom
+      // attributes still match case-insensitively, since the store lower-cases both sides of the
+      // comparison before comparing.
+      queryParams.put(UserModel.EXACT, Boolean.TRUE.toString());
+
+      candidatesById =
+          session
+              .users()
+              .searchForUserStream(realm, queryParams, 0, maxAttributeLookupResults)
+              .collect(Collectors.toMap(UserModel::getId, Function.identity(), (a, b) -> a));
+    }
+
+    Optional<String> usernameAttribute =
+        matchAttributes.stream()
+            .filter(attribute -> "username".equalsIgnoreCase(attribute))
+            .findFirst();
+    if (usernameAttribute.isPresent()) {
+      UserModel user =
+          session.users().getUserByUsername(realm, trimmedValues.get(usernameAttribute.get()));
+      Map<String, UserModel> usernameMatch = user == null ? Map.of() : Map.of(user.getId(), user);
+      if (candidatesById == null) {
+        candidatesById = usernameMatch;
+      } else {
+        candidatesById.keySet().retainAll(usernameMatch.keySet());
+      }
+    }
+
+    return candidatesById;
+  }
+
+  /**
    * With several candidates, only one of which is not locked out, any failure is attributed to that
    * account, and nothing screened it through the protector. Reserving it before its credential is
    * tested keeps concurrent guesses against it serialized, as they are for a single candidate. A
@@ -686,6 +818,18 @@ public final class MultiAttributeCredentialResolver {
     return sha256Hex(raw.toString());
   }
 
+  /**
+   * Same hashing as {@link #tupleThrottleKey}, under its own prefix so a client address can never
+   * collide with an attribute-value combination. Empty when the address is unknown.
+   */
+  private static Optional<String> sourceThrottleKey(RealmModel realm, String sourceAddress) {
+    if (sourceAddress == null || sourceAddress.isBlank()) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        SOURCE_THROTTLE_KEY_PREFIX + sha256Hex(realm.getId() + "|" + sourceAddress.trim()));
+  }
+
   private static String sha256Hex(String input) {
     try {
       MessageDigest digest = MessageDigest.getInstance("SHA-256");
@@ -714,8 +858,11 @@ public final class MultiAttributeCredentialResolver {
 
   private static boolean isTupleThrottled(
       KeycloakSession session, String tupleKey, int tupleMaxFailures) {
-    Map<String, String> notes = session.singleUseObjects().get(tupleThrottleStoreKey(tupleKey));
-    return failureCount(notes) >= tupleMaxFailures;
+    return isThrottled(session, tupleThrottleStoreKey(tupleKey), tupleMaxFailures);
+  }
+
+  private static boolean isThrottled(KeycloakSession session, String storeKey, int maxFailures) {
+    return failureCount(session.singleUseObjects().get(storeKey)) >= maxFailures;
   }
 
   /**
@@ -733,7 +880,11 @@ public final class MultiAttributeCredentialResolver {
    */
   private static void recordTupleFailure(
       KeycloakSession session, String tupleKey, int windowSeconds) {
-    String storeKey = tupleThrottleStoreKey(tupleKey);
+    recordFailure(session, tupleThrottleStoreKey(tupleKey), windowSeconds);
+  }
+
+  /** The counter behind {@link #recordTupleFailure}, also used for the per-source throttle. */
+  private static void recordFailure(KeycloakSession session, String storeKey, int windowSeconds) {
     SingleUseObjectProvider store = session.singleUseObjects();
     int nextCount = failureCount(store.get(storeKey)) + 1;
     store.put(storeKey, windowSeconds, Map.of(FAILURE_COUNT_NOTE, String.valueOf(nextCount)));
