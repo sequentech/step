@@ -42,6 +42,7 @@ pub mod review_rules;
 pub mod scratch;
 pub mod settings;
 pub mod shared_events;
+pub mod tally_benchmark;
 pub mod tally_stack;
 pub mod telephone_voting;
 pub mod velvet_count;

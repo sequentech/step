@@ -30,7 +30,13 @@ pub struct ImportVoters {
 
     #[arg(long, default_value_t = false)]
     is_local: bool,
+
+    /// Seconds to wait for the import task before giving up
+    #[arg(long, default_value_t = DEFAULT_TIMEOUT_SECONDS)]
+    timeout_seconds: u64,
 }
+
+const DEFAULT_TIMEOUT_SECONDS: u64 = 300;
 
 #[derive(GraphQLQuery)]
 #[graphql(
@@ -43,7 +49,12 @@ pub struct ImportUsers;
 impl ImportVoters {
     /// Preserve import failures in the process exit status.
     pub fn run(&self) -> Result<(), Box<dyn std::error::Error>> {
-        import_voters(&self.election_event_id, &self.file_path, self.is_local)?;
+        import_voters_within(
+            &self.election_event_id,
+            &self.file_path,
+            self.is_local,
+            Duration::from_secs(self.timeout_seconds),
+        )?;
         println!("{}", "Success! Voters imported successfully!".green());
         Ok(())
     }
@@ -53,6 +64,20 @@ pub fn import_voters(
     election_event_id: &str,
     file_path: &str,
     is_local: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    import_voters_within(
+        election_event_id,
+        file_path,
+        is_local,
+        Duration::from_secs(DEFAULT_TIMEOUT_SECONDS),
+    )
+}
+
+fn import_voters_within(
+    election_event_id: &str,
+    file_path: &str,
+    is_local: bool,
+    timeout: Duration,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let config = read_config()?;
     let client = reqwest::blocking::Client::new();
@@ -85,7 +110,6 @@ pub fn import_voters(
     let task_execution_id = import_task_id(response_body)?;
 
     let start_time = Instant::now();
-    let timeout = Duration::from_secs(300);
     let polling_interval = Duration::from_secs(3);
 
     loop {
@@ -144,6 +168,26 @@ mod response_tests {
         assert!(import_finished("FAILED", Duration::ZERO, deadline).is_err());
         assert!(!import_finished("IN_PROGRESS", Duration::ZERO, deadline).unwrap());
         assert!(import_finished("IN_PROGRESS", deadline, deadline).is_err());
+    }
+
+    #[test]
+    fn the_wait_defaults_to_five_minutes_and_can_be_raised() {
+        #[derive(clap::Parser)]
+        struct Command {
+            #[command(flatten)]
+            import: ImportVoters,
+        }
+        use clap::Parser;
+        let base = [
+            "import-voters",
+            "--election-event-id",
+            "e",
+            "--file-path",
+            "f",
+        ];
+        assert_eq!(Command::parse_from(base).import.timeout_seconds, 300);
+        let longer = [base.as_slice(), &["--timeout-seconds", "3600"]].concat();
+        assert_eq!(Command::parse_from(longer).import.timeout_seconds, 3600);
     }
 
     #[test]

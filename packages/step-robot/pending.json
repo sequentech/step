@@ -1969,6 +1969,23 @@
     "name": "every receipt should name the event, hold the submitted ciphertext and carry a cast signature",
     "args": [],
     "doc": ""
+   },
+   {
+    "name": "a two-seat plurality-at-large election with ${size} eligible voters in ${areas} areas",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the voters of every area cast these ballots",
+    "args": [
+     "*mix"
+    ],
+    "doc": ""
+   },
+   {
+    "name": "the tally should take no longer than its recorded runs allow",
+    "args": [],
+    "doc": ""
    }
   ]
  },

@@ -1,0 +1,64 @@
+# SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# The plurality lane's tally benchmark (scripts/e2e/robot/plurality.robot).
+# Applied after docker-compose-robot.yml by scripts/e2e/run.sh whenever the
+# plurality lane runs.
+#
+# The services the tally runs on get fixed CPU and memory limits: two CPUs for
+# Windmill and one per trustee, a 4-CPU runner's (GitHub's ubuntu-24.04). They
+# are caps, so a bigger host does not make the tally faster. The
+# driver reaches the databases, because step-cli's duplicate-votes fills the
+# ballot box (sequent_backend.cast_vote) directly, and reads the recorded runs
+# named by STEP_ROBOT_TALLY_BASELINE (a path in the checkout).
+
+services:
+  windmill:
+    # Two CPUs: with one, a long import starves the task-queue lease renewal and
+    # Windmill stops its own worker mid-task.
+    cpus: 2.0
+    mem_limit: 6g
+    environment:
+      # Windmill's database pools default to two connections per CPU it may use,
+      # too few for the import. Eight is a 4-CPU host's.
+      HASURA_DB__POOL__MAX_SIZE: "8"
+      KEYCLOAK_DB__POOL__MAX_SIZE: "8"
+
+  trustee1:
+    cpus: 1.0
+    mem_limit: 4g
+
+  trustee2:
+    cpus: 1.0
+    mem_limit: 4g
+
+  driver:
+    environment:
+      HASURA_PG_HOST: ${HASURA_PG_HOST}
+      HASURA_PG_PORT: ${HASURA_PG_PORT}
+      HASURA_PG_USER: ${HASURA_PG_USER}
+      HASURA_PG_PASSWORD: ${HASURA_PG_PASSWORD}
+      HASURA_PG_DBNAME: ${HASURA_PG_DBNAME}
+      KC_DB_URL_HOST: ${KC_DB_URL_HOST}
+      KC_DB_URL_PORT: ${KC_DB_URL_PORT}
+      KC_DB_USERNAME: ${KC_DB_USERNAME}
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD}
+      KC_DB: ${KC_DB}
+      # Windmill's own database settings, which duplicate-votes reads through Windmill.
+      HASURA_DB__USER: ${HASURA_PG_USER}
+      HASURA_DB__PASSWORD: ${HASURA_PG_PASSWORD}
+      HASURA_DB__HOST: ${HASURA_PG_HOST}
+      HASURA_DB__PORT: ${HASURA_PG_PORT}
+      HASURA_DB__DBNAME: ${HASURA_PG_DBNAME}
+      HASURA_DB__MANAGER__RECYCLING_METHOD: Verified
+      KEYCLOAK_DB__USER: ${KC_DB_USERNAME}
+      KEYCLOAK_DB__PASSWORD: ${KC_DB_PASSWORD}
+      KEYCLOAK_DB__HOST: ${KC_DB_URL_HOST}
+      KEYCLOAK_DB__PORT: ${KC_DB_URL_PORT}
+      KEYCLOAK_DB__DBNAME: ${KC_DB_URL_DATABASE}
+      KEYCLOAK_DB__MANAGER__RECYCLING_METHOD: Verified
+      LOW_SQL_LIMIT: ${LOW_SQL_LIMIT}
+      DEFAULT_SQL_LIMIT: ${DEFAULT_SQL_LIMIT}
+      DEFAULT_SQL_BATCH_SIZE: ${DEFAULT_SQL_BATCH_SIZE}
+      STEP_ROBOT_TALLY_BASELINE: ${STEP_ROBOT_TALLY_BASELINE:-}
+      GITHUB_SHA: ${GITHUB_SHA:-}

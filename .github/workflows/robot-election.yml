@@ -32,6 +32,17 @@ on:
       - 'scripts/e2e/**'
       - 'docs/docusaurus/docs/07-developers/03-development-environment/testing/**'
       - 'rust-toolchain.toml'
+  # A push to the base branch runs only the plurality shard, to record the tally
+  # benchmark's time for the pull requests that follow.
+  push:
+    branches: [release/10.1]
+    paths:
+      - '.github/workflows/robot-election.yml'
+      - '.devcontainer/**'
+      - 'hasura/**'
+      - 'packages/**'
+      - 'scripts/e2e/**'
+      - 'rust-toolchain.toml'
 
 permissions:
   contents: read
@@ -97,10 +108,12 @@ jobs:
       # cases only the other product line supports (scripts/e2e/product), as run.sh does.
       - name: Select the shards from the plan
         id: plan
+        env:
+          LANES: ${{ github.event_name == 'push' && 'plurality' || '' }}
         run: |
           robot="$RUNNER_TEMP/step-robot/step-robot"
           chmod +x "$robot"
-          "$robot" select --plan scripts/e2e/battery-shards.json \
+          "$robot" select --plan scripts/e2e/battery-shards.json --lanes "$LANES" \
             --browser-set "$BROWSER_SET" --github-output "$GITHUB_OUTPUT"
 
   checks:
@@ -277,6 +290,16 @@ jobs:
           done
           df -h / "$(docker info --format '{{.DockerRootDir}}')"
 
+      # The tally benchmark compares its time with the runs pushes to the base branch
+      # recorded (the newest cache of this product); without one it records a first run.
+      - name: Restore the tally benchmark's recorded runs
+        if: contains(matrix.lanes, 'plurality')
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/tally-benchmark/history.json
+          key: tally-benchmark-release-10.1-${{ github.run_id }}
+          restore-keys: tally-benchmark-release-10.1-
+
       - name: Run the ${{ matrix.shard }} shard
         env:
           LANES: ${{ matrix.lanes }}
@@ -288,7 +311,38 @@ jobs:
             export STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml
             if [[ $BROWSER_SET == all ]]; then args+=(--nightly); fi
           fi
+          if [[ -f .cache/tally-benchmark/history.json ]]; then
+            export STEP_ROBOT_TALLY_BASELINE=.cache/tally-benchmark/history.json
+          fi
           scripts/e2e/run.sh "${args[@]}"
+
+      - name: Report the tally benchmark
+        if: always() && contains(matrix.lanes, 'plurality')
+        run: |
+          run="$STEP_E2E_OUTPUT_DIR/tally-benchmark/run.json"
+          if [[ -f $run ]]; then
+            {
+              echo "### Tally benchmark"
+              echo '```json'
+              cat "$run"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      # Only a passing push to the base branch adds its time to the recorded runs.
+      - name: Keep this run among the tally benchmark's recorded runs
+        id: benchmark-history
+        if: success() && github.event_name == 'push' && contains(matrix.lanes, 'plurality')
+        run: |
+          mkdir -p .cache/tally-benchmark
+          cp "$STEP_E2E_OUTPUT_DIR/tally-benchmark/history.json" .cache/tally-benchmark/history.json
+
+      - name: Save the tally benchmark's recorded runs
+        if: success() && steps.benchmark-history.outcome == 'success'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/tally-benchmark/history.json
+          key: tally-benchmark-release-10.1-${{ github.run_id }}
 
       - name: Record the background seed and its replay commands in the summary
         if: always()
@@ -310,7 +364,8 @@ jobs:
           results="$STEP_E2E_OUTPUT_DIR" upload="$RUNNER_TEMP/robot-upload"
           mkdir -p "$upload"
           # Only these files are published: Robot outputs, Explorer data, evidence and screenshots,
-          # the coverage report, bootstrap timings, the background seed and the service diagnostics.
+          # the coverage report, bootstrap timings, the background seed, the tally benchmark
+          # and the service diagnostics.
           (
             cd "$results"
             find robot coverage -type f \( -name output.xml \
@@ -318,6 +373,7 @@ jobs:
             # Evidence of failed tests and of one test per story: the Explorer's downloads and
             # portal views. The scanner below also reads inside its archives and databases.
             find robot -type f -path 'robot/*/evidence/s*/*' 2> /dev/null
+            find tally-benchmark -type f -name '*.json' 2> /dev/null
             for file in bootstrap.json background-seed.json services.txt down.log; do
               if [[ -f $file ]]; then echo "$file"; fi
             done

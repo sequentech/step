@@ -183,6 +183,8 @@ fi
 marker="$STEP_E2E_OUTPUT_DIR/.robot-project"
 files=(-f .devcontainer/docker-compose.yml -f .devcontainer/docker-compose-robot.yml)
 if [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then files+=(-f "$STEP_E2E_COMPOSE_OVERLAY"); fi
+# The plurality lane's tally benchmark: fixed limits on the tally's services.
+if selected plurality; then files+=(-f .devcontainer/docker-compose-robot-benchmark.yml); fi
 compose() {
     docker compose -p "$STEP_E2E_PROJECT" --env-file .devcontainer/.env.development \
         --profile full --profile e2e "${files[@]}" "$@"

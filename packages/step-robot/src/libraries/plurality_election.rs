@@ -5,6 +5,8 @@
 //! Ported from `scripts/e2e/robot/PluralityElection.py`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+use std::time::Instant;
 
 use serde_json::{json, Map, Value as Json};
 
@@ -13,6 +15,7 @@ use super::journeys::client::{self, event_realm, wait_until, Hasura, Keycloak, S
 use super::journeys::voting::{self, Portal};
 use super::py::{self, assertion};
 use super::settings::is_falsy;
+use super::tally_benchmark::{self, Verdict};
 use crate::exec::Ctx;
 use crate::library::{Args, Failure, KeywordDef, KwResult, Library, LibraryDef, Scope};
 use crate::value::Value;
@@ -35,6 +38,68 @@ struct PluralityElection {
     document: Json,
     /// Each cast ballot with its receipt, for the receipt checks.
     receipts: Vec<(Json, Json)>,
+    /// The census tag of the event's voters.
+    tag: String,
+    /// Each area's key with its voters, in byte order.
+    areas: Vec<(String, Vec<String>)>,
+    /// How many ballots reached the ballot box.
+    ballots: i64,
+    /// How long the tally took, in seconds.
+    tally_seconds: Option<f64>,
+}
+
+/// The keys of the benchmark's areas, in order.
+const AREA_KEYS: [&str; 26] = [
+    "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S",
+    "T", "U", "V", "W", "X", "Y", "Z",
+];
+
+/// Parses `CHOICES=COUNT`: the candidates a ballot marks and how many voters of
+/// each area cast it.
+/// The five minutes step-cli waits by default, or a second per 25 voters when that is longer.
+fn import_wait_seconds(size: i64) -> u64 {
+    300.max(u64::try_from(size / 25).unwrap_or(0))
+}
+
+fn ballot_mix(entries: &[String]) -> Result<Vec<(String, i64)>, Failure> {
+    entries
+        .iter()
+        .map(|entry| {
+            let (choices, count) = entry.rsplit_once('=').ok_or_else(|| {
+                Failure::fail(format!(
+                    "Expected CHOICES=COUNT, got {}",
+                    py::repr_str(entry)
+                ))
+            })?;
+            let count: i64 = count.trim().parse().map_err(|_| {
+                Failure::fail(format!(
+                    "The count of {} is not a number",
+                    py::repr_str(entry)
+                ))
+            })?;
+            if count < 1 {
+                return Err(Failure::fail(format!(
+                    "The count of {} must be at least 1",
+                    py::repr_str(entry)
+                )));
+            }
+            Ok((choices.trim().to_string(), count))
+        })
+        .collect()
+}
+
+/// The `duplicate-votes` slices of one area: for each ballot of the mix, the
+/// voter offset (in byte order) of its first copy and how many copies follow
+/// the voter who cast it. The first `mix.len()` voters cast the originals.
+fn copy_slices(mix: &[(String, i64)]) -> Vec<(i64, i64)> {
+    let mut offset = mix.len() as i64;
+    mix.iter()
+        .map(|(_, count)| {
+            let slice = (offset, count - 1);
+            offset += count - 1;
+            slice
+        })
+        .collect()
 }
 
 /// The scheme and authority of a URL, as Python's `urlsplit` gives them.
@@ -199,11 +264,22 @@ impl PluralityElection {
         Ok(cli.run(ctx, &all, true)?.1)
     }
 
-    fn create_election(&mut self, ctx: &mut Ctx<'_>, size: i64) -> Result<(), Failure> {
+    fn create_election(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        size: i64,
+        areas: usize,
+    ) -> Result<(), Failure> {
         if size < 5 {
             return Err(client::named(
                 "ValueError",
                 "The five different voters need at least five census entries",
+            ));
+        }
+        if areas == 0 || areas > AREA_KEYS.len() || size % areas as i64 != 0 {
+            return Err(client::named(
+                "ValueError",
+                format!("{size} voters cannot be split evenly into {areas} areas"),
             ));
         }
         let admin = Hasura::admin()?;
@@ -213,6 +289,20 @@ impl PluralityElection {
         let mut document =
             fixtures::election_event(&client::env("VOTING_PORTAL_URL")?, &tag, &[area])
                 .map_err(|error| Failure::fail(error.to_string()))?;
+        // Further areas share area A's contest.
+        let first = document["areas"][0].clone();
+        let contest_id = document["contests"][0]["id"].clone();
+        for key in &AREA_KEYS[1..areas] {
+            let mut extra = first.clone();
+            extra["id"] = json!(py::uuid4());
+            extra["name"] = json!(format!("E2E area {key}"));
+            let link = json!({"id": py::uuid4(), "area_id": extra["id"], "contest_id": contest_id});
+            document["areas"].as_array_mut().expect("areas").push(extra);
+            document["area_contests"]
+                .as_array_mut()
+                .expect("area links")
+                .push(link);
+        }
         let channels =
             json!({"online": true, "kiosk": false, "telephone": false, "early_voting": false});
         let election = py::single(
@@ -290,15 +380,36 @@ impl PluralityElection {
             "Candidate roster",
         )?;
 
-        let voters = fixtures::census(&tag, &[("A", size as usize)]);
+        let per_area = (size / areas as i64) as usize;
+        let counts: Vec<(&str, usize)> = AREA_KEYS[..areas]
+            .iter()
+            .map(|key| (*key, per_area))
+            .collect();
+        let voters = fixtures::census(&tag, &counts);
         let census = self.cli()?.directory.join("census.csv");
-        fixtures::write_census(
-            &census,
-            &voters,
-            &[("A", py::str(&election["external_id"]))],
-        )
+        if areas == 1 {
+            fixtures::write_census(
+                &census,
+                &voters,
+                &[("A", py::str(&election["external_id"]))],
+            )
+        } else {
+            let authorized = py::str(&election["external_id"]);
+            let rows: Vec<(String, String, String)> = voters
+                .iter()
+                .map(|(username, key)| {
+                    (
+                        username.clone(),
+                        format!("E2E area {key}"),
+                        authorized.clone(),
+                    )
+                })
+                .collect();
+            fixtures::write_rows(&census, &rows, None)
+        }
         .map_err(|error| Failure::fail(error.to_string()))?;
         let census = census.to_string_lossy().into_owned();
+        let wait = import_wait_seconds(size).to_string();
         self.step(
             ctx,
             &[
@@ -308,17 +419,32 @@ impl PluralityElection {
                 "--file-path",
                 &census,
                 "--is-local",
+                "--timeout-seconds",
+                &wait,
             ],
         )?;
         let realm = event_realm(&event)?;
         let count = Keycloak::new().admin(
             "GET",
-            &format!("{realm}/users/count?search=e2e-{tag}-a"),
+            &format!("{realm}/users/count?search=e2e-{tag}-"),
             None,
             &[200],
         )?;
         equal(&count, &json!(size), "Imported synthetic voters")?;
         self.electorate = size;
+        self.tag = tag.clone();
+        self.areas = AREA_KEYS[..areas]
+            .iter()
+            .map(|key| {
+                let mut names: Vec<String> = voters
+                    .iter()
+                    .filter(|(_, area)| area == key)
+                    .map(|(username, _)| username.clone())
+                    .collect();
+                names.sort();
+                ((*key).to_string(), names)
+            })
+            .collect();
         self.voters = voters
             .into_iter()
             .take(5)
@@ -580,69 +706,14 @@ impl PluralityElection {
         let mut cast = Vec::new();
         let storage = origin(&client::s3_url()?);
         for (voter, choices) in self.voters.iter().zip(ballots) {
-            let token = portal.login(ctx, voter)?;
-            let files = py::at(
-                py::at(&portal.status(&token)?, "get_ballot_files_urls")?,
-                "files",
-            )?
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-            equal(
-                &json!(files.len()),
-                &json!(1),
-                &format!("Published ballot styles for voter {}", receipts.len() + 1),
+            let (ballot, receipt) = Self::cast_one(
+                ctx,
+                (portal, cli, &storage),
+                (&event, &election, &contest),
+                voter,
+                choices,
+                receipts.len() + 1,
             )?;
-            for name in ["event_url", "style_url"] {
-                let url = py::str(py::at(py::at(&files[0], "urls")?, name)?);
-                if origin(&url) != storage {
-                    return Err(assertion(format!(
-                        "Ballot file {name} is not served by the event's object storage"
-                    )));
-                }
-            }
-            let (style, _) = Portal::ballot_style(&files[0])?;
-            let marks = choices.split(',').map(str::to_string).collect();
-            let ballot = Portal::encrypt(ctx, cli, &style, &[(contest.clone(), marks)])?;
-            equal(
-                py::at(&ballot, "electionId")?,
-                &json!(election),
-                "Encrypted ballot election",
-            )?;
-            let (receipt, errors) = Portal::cast(&token, &ballot)?;
-            let refused = errors.as_ref().is_some_and(|e| !is_falsy(e));
-            let Some(receipt) = receipt.filter(|r| !refused && !is_falsy(r)) else {
-                return Err(assertion(format!(
-                    "Ballot {} was refused: {}",
-                    receipts.len() + 1,
-                    errors.as_ref().map_or_else(|| "None".into(), py::str)
-                )));
-            };
-            equal(
-                py::at(&receipt, "election_id")?,
-                &json!(election),
-                "Receipt election",
-            )?;
-            equal(
-                py::at(&receipt, "ballot_id")?,
-                py::at(&ballot, "ballotId")?,
-                "Receipt ballot",
-            )?;
-            let mut own = Vec::new();
-            for vote in py::at(&portal.status(&token)?, "cast_votes")?
-                .as_array()
-                .into_iter()
-                .flatten()
-            {
-                own.push(json!([
-                    py::at(vote, "id")?,
-                    py::at(vote, "election_event_id")?,
-                    py::at(vote, "election_id")?,
-                    py::at(vote, "status")?
-                ]));
-            }
-            let expected = json!([[py::at(&receipt, "id")?, event, election, "valid"]]);
-            equal(&Json::Array(own), &expected, "Voter's stored ballot")?;
             receipts.insert(py::str(py::at(&receipt, "ballot_id")?));
             cast.push((ballot, receipt));
         }
@@ -659,9 +730,261 @@ impl PluralityElection {
         Ok(())
     }
 
+    /// One voter signs in, encrypts `choices` with the published style and
+    /// casts it; the ballot and its receipt, checked against the voter's own
+    /// stored ballot.
+    fn cast_one(
+        ctx: &mut Ctx<'_>,
+        (portal, cli, storage): (&Portal, &StepCli, &(String, String)),
+        (event, election, contest): (&str, &str, &str),
+        voter: &str,
+        choices: &str,
+        number: usize,
+    ) -> Result<(Json, Json), Failure> {
+        let token = portal.login(ctx, voter)?;
+        let files = py::at(
+            py::at(&portal.status(&token)?, "get_ballot_files_urls")?,
+            "files",
+        )?
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+        equal(
+            &json!(files.len()),
+            &json!(1),
+            &format!("Published ballot styles for voter {number}"),
+        )?;
+        for name in ["event_url", "style_url"] {
+            let url = py::str(py::at(py::at(&files[0], "urls")?, name)?);
+            if origin(&url) != *storage {
+                return Err(assertion(format!(
+                    "Ballot file {name} is not served by the event's object storage"
+                )));
+            }
+        }
+        let (style, _) = Portal::ballot_style(&files[0])?;
+        let marks = choices.split(',').map(str::to_string).collect();
+        let ballot = Portal::encrypt(ctx, cli, &style, &[(contest.to_string(), marks)])?;
+        equal(
+            py::at(&ballot, "electionId")?,
+            &json!(election),
+            "Encrypted ballot election",
+        )?;
+        let (receipt, errors) = Portal::cast(&token, &ballot)?;
+        let refused = errors.as_ref().is_some_and(|e| !is_falsy(e));
+        let Some(receipt) = receipt.filter(|r| !refused && !is_falsy(r)) else {
+            return Err(assertion(format!(
+                "Ballot {number} was refused: {}",
+                errors.as_ref().map_or_else(|| "None".into(), py::str)
+            )));
+        };
+        equal(
+            py::at(&receipt, "election_id")?,
+            &json!(election),
+            "Receipt election",
+        )?;
+        equal(
+            py::at(&receipt, "ballot_id")?,
+            py::at(&ballot, "ballotId")?,
+            "Receipt ballot",
+        )?;
+        let mut own = Vec::new();
+        for vote in py::at(&portal.status(&token)?, "cast_votes")?
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            own.push(json!([
+                py::at(vote, "id")?,
+                py::at(vote, "election_event_id")?,
+                py::at(vote, "election_id")?,
+                py::at(vote, "status")?
+            ]));
+        }
+        let expected = json!([[py::at(&receipt, "id")?, event, election, "valid"]]);
+        equal(&Json::Array(own), &expected, "Voter's stored ballot")?;
+        Ok((ballot, receipt))
+    }
+
+    /// In every area, the first voters (in byte order) cast one ballot of each
+    /// kind of `mix`, and step-cli copies each into the ballot box for the
+    /// next voters until the area has `count` of that kind.
+    fn cast_mix(&mut self, ctx: &mut Ctx<'_>, mix: &[(String, i64)]) -> Result<(), Failure> {
+        let per_area: i64 = mix.iter().map(|(_, count)| count).sum();
+        let (event, election, contest) = (
+            self.event()?,
+            self.election.clone().unwrap_or_default(),
+            self.contest.clone().unwrap_or_default(),
+        );
+        let storage = origin(&client::s3_url()?);
+        let realm = event_realm(&event)?;
+        let directory = self.cli()?.directory.join("duplicates");
+        self.write_duplicate_config(&directory, &realm, &event)?;
+        let inserted_pattern =
+            regex::Regex::new(r"Inserted (\d+) duplicate votes").expect("a valid pattern");
+        let started = Instant::now();
+        let mut ballots = 0;
+        for (key, voters) in &self.areas {
+            if per_area > voters.len() as i64 {
+                return Err(Failure::fail(format!(
+                    "Area {key} has {} voters, fewer than the {per_area} ballots of the mix",
+                    voters.len()
+                )));
+            }
+            let slices = copy_slices(mix);
+            for (index, ((choices, _), (offset, copies))) in mix.iter().zip(slices).enumerate() {
+                let (_, receipt) = Self::cast_one(
+                    ctx,
+                    (self.portal()?, self.cli()?, &storage),
+                    (&event, &election, &contest),
+                    &voters[index],
+                    choices,
+                    index + 1,
+                )?;
+                ballots += 1;
+                if copies == 0 {
+                    continue;
+                }
+                let source = py::str(py::at(&receipt, "id")?);
+                let output = self.cli()?.run(
+                    ctx,
+                    &[
+                        "step".into(),
+                        "duplicate-votes".into(),
+                        "--working-directory".into(),
+                        directory.to_string_lossy().into_owned(),
+                        "--num-votes".into(),
+                        copies.to_string(),
+                        "--ballot-id".into(),
+                        source,
+                        "--username-prefix".into(),
+                        format!("e2e-{}-{}", self.tag, key.to_lowercase()),
+                        "--offset".into(),
+                        offset.to_string(),
+                    ],
+                    true,
+                )?;
+                let inserted = inserted_pattern
+                    .captures(&output.1)
+                    .and_then(|found| found[1].parse::<i64>().ok());
+                equal(
+                    &json!(inserted),
+                    &json!(copies),
+                    &format!("Copies of {choices} in area {key}"),
+                )?;
+                ballots += copies;
+            }
+        }
+        self.ballots = ballots;
+        ctx.info(format!(
+            "{} ballots reached the ballot box of {} areas in {:.0} seconds.",
+            grouped(&json!(ballots)),
+            self.areas.len(),
+            started.elapsed().as_secs_f64()
+        ));
+        Ok(())
+    }
+
+    /// The `external_config.json` step-cli's `duplicate-votes` reads.
+    fn write_duplicate_config(
+        &self,
+        directory: &std::path::Path,
+        realm: &str,
+        event: &str,
+    ) -> Result<(), Failure> {
+        let config = json!({
+            "election_event_json_file": "",
+            "realm_name": realm,
+            "tenant_id": client::tenant_id()?,
+            "election_event_id": event,
+            "area_id": "",
+            "election_id": self.election.clone().unwrap_or_default(),
+            "generate_voters": {
+                "csv_file_name": "", "fields": [], "excluded_columns": [], "email_prefix": "",
+                "domain": "", "sequence_email_number": false, "sequence_start_number": 0,
+                "voter_password": "", "password_salt": "", "hashed_password": "",
+                "overseas_reference": "", "min_age": 0, "max_age": 0,
+                "authorized_elections_count": 0, "email_verified": false,
+            },
+            "duplicate_votes": {"row_id_to_clone": ""},
+            "generate_applications": {"applicant_data": {}, "annotations": {}},
+        });
+        std::fs::create_dir_all(directory)
+            .and_then(|()| {
+                std::fs::write(directory.join("external_config.json"), py::dumps(&config))
+            })
+            .map_err(|error| client::named("OSError", error))
+    }
+
+    /// Times the tally against the runs the baseline recorded, and records this one.
+    fn check_benchmark(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+        let seconds = self
+            .tally_seconds
+            .ok_or_else(|| Failure::fail("No tally was timed"))?;
+        let calibration = tally_benchmark::calibrate();
+        let product = super::product::product()?;
+        let benchmark =
+            tally_benchmark::key(&product, self.electorate, self.areas.len(), self.ballots);
+        let baseline = std::env::var("STEP_ROBOT_TALLY_BASELINE")
+            .ok()
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from);
+        let history = tally_benchmark::read_history(baseline.as_deref())
+            .map_err(|error| Failure::fail(error.to_string()))?;
+        let recorded = tally_benchmark::recorded(&history, &benchmark);
+        let run = tally_benchmark::Run {
+            seconds,
+            calibration,
+        };
+        let entry = json!({
+            "benchmark": benchmark,
+            "seconds": seconds,
+            "calibration": calibration,
+            "runner": tally_benchmark::runner(),
+            "commit": std::env::var("GITHUB_SHA").unwrap_or_default(),
+            "recorded_at": chrono::Utc::now().to_rfc3339(),
+        });
+        if let Ok(output) = client::env("STEP_E2E_OUTPUT_DIR") {
+            let directory = PathBuf::from(output).join("tally-benchmark");
+            std::fs::create_dir_all(&directory)
+                .and_then(|()| std::fs::write(directory.join("run.json"), py::dumps(&entry)))
+                .and_then(|()| {
+                    std::fs::write(
+                        directory.join("history.json"),
+                        py::dumps(&tally_benchmark::with_run(&history, entry.clone())),
+                    )
+                })
+                .map_err(|error| client::named("OSError", error))?;
+        }
+        let measured = format!(
+            "The tally of {} ballots took {seconds:.1} seconds on a runner signing {calibration:.0} Ed25519 signatures per second",
+            grouped(&json!(self.ballots))
+        );
+        match tally_benchmark::judge(&run, &recorded) {
+            Verdict::NoBaseline => {
+                ctx.info(format!("{measured}. No baseline has recorded this benchmark yet."));
+                Ok(())
+            }
+            Verdict::Within { allowed, tolerance } => {
+                ctx.info(format!(
+                    "{measured}, within the {allowed:.1} seconds its {} recorded runs allow ({:.0}% tolerance).",
+                    recorded.len(),
+                    tolerance * 100.0
+                ));
+                Ok(())
+            }
+            Verdict::Slower { allowed, tolerance } => Err(assertion(format!(
+                "{measured}, more than the {allowed:.1} seconds its {} recorded runs allow ({:.0}% tolerance).",
+                recorded.len(),
+                tolerance * 100.0
+            ))),
+        }
+    }
+
     fn tally(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
         self.set_voting(ctx, "CLOSED")?;
         let event = self.event()?;
+        let started = Instant::now();
         let session = StepCli::last_id(&self.step(
             ctx,
             &[
@@ -677,8 +1000,11 @@ impl PluralityElection {
             "sequent_backend_tally_session",
             &session,
             "Electoral results tally",
-            900,
+            900.max(u64::try_from(self.electorate / 40).unwrap_or(0)),
         )?;
+        let seconds = started.elapsed().as_secs_f64();
+        self.tally_seconds = Some(seconds);
+        ctx.info(format!("The tally took {seconds:.1} seconds."));
         let admin = Hasura::admin()?;
         let execution = py::single(
             admin.query(
@@ -731,7 +1057,24 @@ fn integer(args: &Args, name: &str) -> Result<i64, Failure> {
 
 fn kw_create(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let size = integer(args, "size")?;
-    on(ctx, |me, ctx| me.create_election(ctx, size))
+    on(ctx, |me, ctx| me.create_election(ctx, size, 1))
+}
+
+fn kw_create_areas(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let size = integer(args, "size")?;
+    let areas = usize::try_from(integer(args, "areas")?)
+        .map_err(|_| Failure::fail("The number of areas cannot be negative"))?;
+    on(ctx, |me, ctx| me.create_election(ctx, size, areas))
+}
+
+fn kw_cast_mix(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let entries: Vec<String> = args.varargs.iter().map(Value::to_robot_string).collect();
+    let mix = ballot_mix(&entries)?;
+    on(ctx, |me, ctx| me.cast_mix(ctx, &mix))
+}
+
+fn kw_benchmark(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on(ctx, PluralityElection::check_benchmark)
 }
 
 fn kw_import(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
@@ -881,6 +1224,11 @@ pub fn library() -> LibraryDef {
         keywords: vec![
             KeywordDef::native("a two-seat plurality-at-large election with ${size} eligible voters", &[], kw_create),
             KeywordDef::native(
+                "a two-seat plurality-at-large election with ${size} eligible voters in ${areas} areas",
+                &[],
+                kw_create_areas,
+            ),
+            KeywordDef::native(
                 "the import should keep the area, the area's contest, the titles and a revote limit of ${limit}",
                 &[],
                 kw_import,
@@ -893,6 +1241,7 @@ pub fn library() -> LibraryDef {
             KeywordDef::native("two trustees complete the automatic key ceremony", &[], kw_keys),
             KeywordDef::native("the administrator publishes the ballot and opens online voting", &[], kw_open),
             KeywordDef::native("five different voters cast these ballots", &["*ballots"], kw_cast),
+            KeywordDef::native("the voters of every area cast these ballots", &["*mix"], kw_cast_mix),
             KeywordDef::native("the administrator closes voting and completes the tally", &[], kw_tally),
             KeywordDef::native(
                 "there should be ${valid} valid ballots, ${blank} blank ballots and ${invalid} invalid ballots",
@@ -901,6 +1250,11 @@ pub fn library() -> LibraryDef {
             ),
             KeywordDef::native("the candidate totals should be", &["**expected"], kw_candidates),
             KeywordDef::native("the elected candidates in order should be", &["*expected"], kw_winners),
+            KeywordDef::native(
+                "the tally should take no longer than its recorded runs allow",
+                &[],
+                kw_benchmark,
+            ),
             KeywordDef::native("remove the local voter fixture and CLI session", &[], kw_cleanup),
         ],
     }
@@ -909,6 +1263,31 @@ pub fn library() -> LibraryDef {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_censuses_wait_longer_for_their_import() {
+        assert_eq!(import_wait_seconds(1_000), 300);
+        assert_eq!(import_wait_seconds(100_000), 4_000);
+    }
+
+    #[test]
+    fn a_ballot_mix_names_choices_and_counts() {
+        let mix = ballot_mix(&["Alice,Bob=4000".into(), " Carol = 1 ".into()]).unwrap();
+        assert_eq!(
+            mix,
+            [("Alice,Bob".to_string(), 4000), ("Carol".to_string(), 1)]
+        );
+        assert!(ballot_mix(&["Alice".into()]).is_err());
+        assert!(ballot_mix(&["Alice=many".into()]).is_err());
+        assert!(ballot_mix(&["Alice=0".into()]).is_err());
+    }
+
+    #[test]
+    fn copies_follow_the_voters_who_cast_the_originals_without_overlap() {
+        let mix = ballot_mix(&["A=4".into(), "B=1".into(), "C=3".into()]).unwrap();
+        // Voters 0, 1 and 2 cast the originals; 3..6 copy A, none copy B, 6..8 copy C.
+        assert_eq!(copy_slices(&mix), [(3, 3), (6, 0), (6, 2)]);
+    }
 
     #[test]
     fn python_formatting() {

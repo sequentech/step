@@ -26,7 +26,7 @@ npm when it starts.
 | Lane | Tag | Needs | What runs |
 | --- | --- | --- | --- |
 | core | `lane-core` | step-robot and the cargo examples and binaries in `scripts/e2e/robot/battery/common/core-tools.txt` | Release crates (`sequent-core`, `velvet`) without services |
-| plurality | none (`plurality.robot`) | The isolated stack | The original plurality election smoke test |
+| plurality | none (`plurality.robot`) | The isolated stack | The original plurality election smoke test and the 100,000-ballot tally benchmark |
 | stack | `lane-stack` | The isolated Compose stack | Import, key ceremony, publication, casts and tally through `step-cli`, Hasura and harvest |
 | browser | `lane-browser` | The stack and `.devcontainer/docker-compose-robot-portal.yml` | The release voting and admin portals in headless Chromium |
 
@@ -224,8 +224,43 @@ scripts/e2e/run.sh --suite robot --lanes core --paths ballot --seed 24751 --incl
 ```
 
 In CI the seed is fixed at 1 for pull requests, so they stay reproducible. Only pull requests run
-the workflow today (see "Which triggers run" below). For a run with another seed, use the replay
+the whole workflow today (see "Which triggers run" below). For a run with another seed, use the replay
 commands above with an explicit `--seed`.
+
+### Tally benchmark
+
+`plurality.robot` also holds the tally benchmark, "A hundred thousand ballots in ten areas are
+tallied no slower than the recorded runs" (tag `benchmark`). It imports 100,000 voters in ten areas
+of one two-seat contest. In every area four voters cast through the voting portal, and `step-cli
+step duplicate-votes --ballot-id ID --username-prefix PREFIX --offset N --num-votes M` copies each
+of their ballots to the next voters of the area, in username order, through the ballot box's own
+code. The tally must give Alice 70,000, Bob 60,000 and Carol 40,000.
+
+Every plurality run applies `.devcontainer/docker-compose-robot-benchmark.yml`. It limits Windmill
+to two CPUs and each trustee to one, sets Windmill's database pools to eight connections (their
+default is two per CPU, too few for the import), and gives the driver the database settings
+`duplicate-votes` needs.
+
+The case times the tally from `start-tally` to its success, then measures the runner: Ed25519
+signatures per second on one core. A run's work is its time multiplied by that rate, about the same
+on any runner for the same code. `STEP_ROBOT_TALLY_BASELINE` names a history of recorded runs, a
+path in the checkout. The case fails when its work exceeds their median by more than 10%, or by
+their own spread when that is wider. Only runs of the same benchmark count: same product,
+electorate, areas and ballots. With no such run it passes and reports its time. Each run writes
+`tally-benchmark/run.json` and `tally-benchmark/history.json` (the history with this run, five runs
+per benchmark) to the results directory.
+
+In CI, a push to the base branch runs only the plurality shard. When it passes, it saves its
+history as the Actions cache `tally-benchmark-<product>-<run id>`, and pull requests restore the
+newest one. The job summary shows each run's time. A cache nobody reads for seven days expires;
+the next push records a new history.
+
+```bash
+scripts/e2e/run.sh --suite robot --lanes plurality --test 'A hundred thousand*'
+# Compare with a recorded history
+STEP_ROBOT_TALLY_BASELINE=.cache/tally-benchmark/history.json scripts/e2e/run.sh --suite robot --lanes plurality \
+  --test 'A hundred thousand*'
+```
 
 ## Deterministic configuration tables
 
@@ -396,6 +431,9 @@ neither `main` nor `release/10.1`. It comes with the pull request that adds it.
 
 - **What runs now:** `pull_request`. The workflow runs on that pull request and on later pull
   requests to `release/10.1` that touch its paths, with the fixed background seed 1.
+- **`push`:** once the workflow is on `release/10.1`, a push to it that touches the same paths runs
+  only the plurality shard, to record the tally benchmark's time for later pull requests (see
+  "Tally benchmark" above).
 - **`schedule`:** GitHub fires a schedule only from the workflow file on the default branch
   (`main`). The nightly run, with a seed taken from the run id, therefore does not exist until the
   file is on `main`. That holds even after this pull request merges into `release/10.1`.

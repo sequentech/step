@@ -21,6 +21,32 @@ pub struct DuplicateVotes {
 
     #[arg(long)]
     num_votes: usize,
+
+    /// Ballot to copy, instead of `duplicate_votes.row_id_to_clone` in the config.
+    #[arg(long)]
+    ballot_id: Option<String>,
+
+    /// Only voters whose username starts with this prefix.
+    #[arg(long)]
+    username_prefix: Option<String>,
+
+    /// Voters to skip, in username order, before the first one that gets a copy.
+    #[arg(long, default_value_t = 0)]
+    offset: usize,
+}
+
+/// The realm's voters whose username starts with a prefix, in a fixed order.
+const VOTERS_QUERY: &str = "\
+    SELECT ue.id FROM user_entity AS ue \
+    JOIN realm AS r ON ue.realm_id = r.id \
+    WHERE r.name = $1 AND ue.username LIKE $2 \
+    ORDER BY ue.username COLLATE \"C\" LIMIT $3 OFFSET $4";
+
+/// `text` with LIKE's wildcards escaped.
+fn like_literal(text: &str) -> String {
+    text.replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
 }
 
 impl DuplicateVotes {
@@ -29,7 +55,10 @@ impl DuplicateVotes {
         let runtime = tokio::runtime::Runtime::new().expect("Failed to create Tokio runtime");
         match runtime.block_on(self.run_duplicate_votes(&self.working_directory, self.num_votes)) {
             Ok(_) => println!("{}", "Successfully duplicate vote".green()),
-            Err(err) => eprintln!("Error! Failed to duplicate vote: {err:?}"),
+            Err(err) => {
+                eprintln!("Error! Failed to duplicate vote: {err:?}");
+                std::process::exit(1);
+            }
         }
     }
 
@@ -42,7 +71,10 @@ impl DuplicateVotes {
         let realm_name = config.realm_name;
 
         let duplicate_votes_config = config.duplicate_votes;
-        let row_id_to_clone = duplicate_votes_config.row_id_to_clone;
+        let row_id_to_clone = self
+            .ballot_id
+            .clone()
+            .unwrap_or(duplicate_votes_config.row_id_to_clone);
 
         let kc_client = get_keyckloak_pool()
             .await?
@@ -50,13 +82,20 @@ impl DuplicateVotes {
             .await
             .map_err(|e| anyhow::anyhow!("Error getting hasura client: {}", e.to_string()))?;
 
-        let keycloak_query = "\
-            SELECT ue.id FROM user_entity AS ue \
-            JOIN realm AS r ON ue.realm_id = r.id \
-            WHERE r.name = $1 LIMIT $2 OFFSET 0";
-
+        let prefix = format!(
+            "{}%",
+            like_literal(self.username_prefix.as_deref().unwrap_or_default())
+        );
         let kc_rows = kc_client
-            .query(keycloak_query, &[&realm_name, &(num_votes as i64)])
+            .query(
+                VOTERS_QUERY,
+                &[
+                    &realm_name,
+                    &prefix,
+                    &(num_votes as i64),
+                    &(self.offset as i64),
+                ],
+            )
             .await?;
         let existing_user_ids: Vec<String> = kc_rows
             .iter()
@@ -90,11 +129,9 @@ async fn insert_votes(
     let base_row = hasura_transaction
         .query_opt(base_query, &[&Uuid::parse_str(&row_id_to_clone)?])
         .await?;
-    if base_row.is_none() {
-        println!("No row found to clone.");
-        return Ok(());
-    }
-    let row = base_row.unwrap();
+    let Some(row) = base_row else {
+        return Err(anyhow::anyhow!("No ballot {row_id_to_clone} to clone"));
+    };
     let tenant_id = row.try_get::<_, Uuid>(0)?;
     let election_event_id = row.try_get::<_, Uuid>(1)?;
     let election_id = row.try_get::<_, Uuid>(2)?;
@@ -150,4 +187,22 @@ async fn insert_votes(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod voter_selection_tests {
+    use super::{like_literal, VOTERS_QUERY};
+
+    #[test]
+    fn a_username_prefix_matches_only_itself() {
+        assert_eq!(like_literal("e2e-ab12-c"), "e2e-ab12-c");
+        assert_eq!(like_literal("e2e_1%"), "e2e\\_1\\%");
+        assert_eq!(like_literal("a\\b"), "a\\\\b");
+    }
+
+    #[test]
+    fn voters_come_in_byte_order_so_offsets_select_disjoint_slices() {
+        assert!(VOTERS_QUERY.contains("ORDER BY ue.username COLLATE \"C\""));
+        assert!(VOTERS_QUERY.contains("LIMIT $3 OFFSET $4"));
+    }
 }
