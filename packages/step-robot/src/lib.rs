@@ -19,5 +19,6 @@ pub mod parser;
 pub mod registry;
 pub mod select;
 pub mod suite;
+pub mod tools;
 pub mod value;
 pub mod vars;
