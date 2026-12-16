@@ -234,7 +234,9 @@ unacknowledged long enough for RabbitMQ's `consumer_timeout` to close its
 channel. The next run continues where it stopped. While events arrive faster
 than they are written, the log lags behind and catches up afterwards. Batches
 queued by an earlier version get at most half of a run, so a backlog of them
-cannot keep new events from being read.
+cannot keep new events from being read. Each holds up to
+`DEFAULT_SQL_BATCH_SIZE` events, so they are written one at a time, with 10
+sent ahead.
 
 A batch that is not written within 30 seconds, for example because immudb
 accepts connections but does not answer, is abandoned and ends the run. Its

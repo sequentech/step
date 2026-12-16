@@ -892,6 +892,7 @@ impl LogEventQueue for AmqpLogEventQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::celery_app::Queue;
     use crate::tasks::electoral_log::{LogEventBody, LogMessageType};
     use std::collections::{HashSet, VecDeque};
 
@@ -1006,6 +1007,8 @@ mod tests {
         persisted: Vec<String>,
         /// How long preparing a batch takes.
         prepare_delay: Duration,
+        /// How much longer preparing a batch takes for each of its events.
+        prepare_delay_per_event: Duration,
         /// Writes never answer, as with an immudb that accepts connections
         /// but is frozen.
         stalled: bool,
@@ -1023,7 +1026,8 @@ mod tests {
             &mut self,
             events: &[LogEventInput],
         ) -> Result<Vec<LogEventPreparation<String>>> {
-            tokio::time::sleep(self.prepare_delay).await;
+            let per_event = self.prepare_delay_per_event * u32::try_from(events.len())?;
+            tokio::time::sleep(self.prepare_delay + per_event).await;
             self.prepared += events.len();
             ensure!(!self.unavailable, "database unavailable");
             Ok(events
@@ -1743,6 +1747,53 @@ mod tests {
             env_value(RUN_BUDGET_ENV_VAR, Ok("60".to_string())).unwrap(),
             Some("60".to_string())
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn legacy_batches_too_large_to_write_together_are_written_one_by_one() {
+        let bodies: Vec<Vec<(String, String)>> = (0..5)
+            .map(|batch| {
+                (0..100)
+                    .map(|index| ("ee1".to_string(), format!("b{batch}-e{index}")))
+                    .collect()
+            })
+            .collect();
+        let mut queue = FakeQueue::with(
+            bodies
+                .iter()
+                .map(|events| {
+                    let events: Vec<(&str, &str)> = events
+                        .iter()
+                        .map(|(election_event_id, body)| {
+                            (election_event_id.as_str(), body.as_str())
+                        })
+                        .collect();
+                    legacy_batch(&events)
+                })
+                .collect(),
+        );
+        // One legacy delivery takes 1 s to prepare; all five together, 5 s.
+        let mut store = FakeStore {
+            prepare_delay_per_event: Duration::from_millis(10),
+            ..Default::default()
+        };
+        let (batch_size, _) =
+            crate::tasks::electoral_log::queue_batching(&Queue::ElectoralLogBatch, 1000);
+
+        let report = drain_log_event_queue_until(
+            &mut queue,
+            &mut store,
+            batch_size,
+            None,
+            Duration::from_secs(3),
+        )
+        .await
+        .expect("every legacy batch written within the store limit");
+
+        assert_eq!(report.acked, 5);
+        assert_eq!(store.persisted.len(), 500);
+        assert!(queue.ready.is_empty());
+        assert!(queue.unacked.is_empty());
     }
 
     #[tokio::test(start_paused = true)]

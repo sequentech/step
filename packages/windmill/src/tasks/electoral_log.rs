@@ -669,6 +669,23 @@ fn queue_deadline(
     }
 }
 
+/// Deliveries RabbitMQ sends ahead from the queue of batches queued by an
+/// earlier version.
+const LEGACY_BATCH_PREFETCH: u16 = 10;
+
+/// How many deliveries a batch from `source` holds, and how many RabbitMQ
+/// sends ahead. A batch queued by an earlier version holds up to
+/// `DEFAULT_SQL_BATCH_SIZE` events, so each one is written on its own to stay
+/// within the store limit. Few are sent ahead: those a run does not read go
+/// back to the queue when it ends, which counts towards the delivery limit
+/// without reaching the republish.
+pub(crate) fn queue_batching(source: &Queue, batch_size: usize) -> (usize, u16) {
+    match source {
+        Queue::ElectoralLogBatch => (1, LEGACY_BATCH_PREFETCH),
+        _ => (batch_size, u16::try_from(batch_size).unwrap_or(u16::MAX)),
+    }
+}
+
 async fn dispatch_queued_log_events(
     slug: &str,
     settings: &DispatcherSettings,
@@ -683,6 +700,7 @@ async fn dispatch_queued_log_events(
     let mut failed_queues = Vec::new();
     for source in [Queue::ElectoralLogBatch, Queue::ElectoralLogEvent] {
         let deadline = queue_deadline(&source, started, settings.run_budget);
+        let (source_batch_size, prefetch) = queue_batching(&source, batch_size);
         let queue_name = source.queue_name(slug);
         // Each queue has its own channel: dropping it returns the deliveries
         // left unacknowledged to their queue.
@@ -696,11 +714,11 @@ async fn dispatch_queued_log_events(
             Queue::ElectoralLogDeadLetter.queue_name(slug),
         )
         .await?
-        .with_prefetch(u16::try_from(batch_size).unwrap_or(u16::MAX));
+        .with_prefetch(prefetch);
         if let Err(err) = drain_log_event_queue_until(
             &mut queue,
             &mut boards,
-            batch_size,
+            source_batch_size,
             Some(deadline),
             BATCH_STORE_LIMIT,
         )
@@ -821,6 +839,19 @@ mod chunk_tests {
         assert_eq!(
             queue_deadline(&Queue::ElectoralLogEvent, started, budget),
             started + budget
+        );
+    }
+
+    #[test]
+    fn legacy_batches_are_read_one_at_a_time_with_a_small_window() {
+        assert_eq!(queue_batching(&Queue::ElectoralLogBatch, 1000), (1, 10));
+        assert_eq!(
+            queue_batching(&Queue::ElectoralLogEvent, 1000),
+            (1000, 1000)
+        );
+        assert_eq!(
+            queue_batching(&Queue::ElectoralLogEvent, 100_000),
+            (100_000, u16::MAX)
         );
     }
 }
