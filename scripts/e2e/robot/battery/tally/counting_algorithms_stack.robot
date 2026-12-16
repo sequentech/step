@@ -51,5 +51,5 @@ The tally of a contest counted by an algorithm velvet does not implement is held
     And the administrator sets online voting to OPEN
     And every voter casts their preference
     And the administrator closes voting and starts the tally
-    Then the tally is held with a log mentioning "TallyTypeNotImplemented("${algorithm}")"
+    Then the tally is held with a log mentioning "TallyTypeNotImplemented(\\"${algorithm}\\")"
     And the tally stores no results
