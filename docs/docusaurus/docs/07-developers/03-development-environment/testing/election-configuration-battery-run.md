@@ -176,6 +176,20 @@ history as the Actions cache `tally-benchmark-<product>-<run id>`, and pull requ
 newest one. The job summary shows each run's time. A cache nobody reads for seven days expires;
 the next push records a new history.
 
+Measured on a 16-CPU development host on 16 December 2026, both products' debug builds, under the
+limits above:
+
+| Step | OVCS | 10.1 |
+| --- | --- | --- |
+| Import of 100,000 voters in ten areas | 55 s | 48 s |
+| 100,000 ballots into the ballot box | 109 s | 24 s |
+| Tally | 231 s | 334 s |
+| Whole case | about 7 minutes | about 7.5 minutes |
+
+The census arrives with each voter's password already hashed, with one PBKDF2 round
+(`fixtures::write_prehashed_rows`): the import's own 27,500 rounds per voter take hours in a debug
+build. Only the forty voters who cast through the portal ever sign in.
+
 ```bash
 scripts/e2e/run-battery.sh --lanes plurality --test 'A hundred thousand*'
 # Compare with a recorded history
@@ -227,7 +241,7 @@ case runs in exactly one shard and every shard selects a case.
 | Shard | Lane | Paths |
 | --- | --- | --- |
 | `core` | core | whole battery |
-| `plurality` | plurality | `plurality.robot`, 1,000 registered voters |
+| `plurality` | plurality | `plurality.robot`: 1,000 registered voters, and the 100,000-ballot tally benchmark |
 | `stack-access`, `stack-ballot`, `stack-election`, `stack-event`, `stack-tally` | stack | the family directory |
 | `browser-admin`, `browser-event` | browser | the family directory |
 | `browser-portal-layout` | browser | `portal/ballot-layout.robot` |
