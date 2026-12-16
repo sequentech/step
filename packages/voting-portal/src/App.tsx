@@ -50,6 +50,7 @@ import {
     useEventCss,
 } from "./components/EventBranding/EventBranding"
 import {hidesPlatformBranding, usePageBranding} from "@sequentech/ui-core"
+import {isPublicBallotLocatorPath} from "./utils/ballotTrackerUrl"
 const StyledApp = styled(Stack)`
     min-height: 100vh;
 
@@ -76,7 +77,12 @@ const StyledMain = styled(`main`)`
     flex: 1;
 `
 
-const HeaderWithContext: React.FC = () => {
+interface HeaderWithContextProps {
+    // Public pages have no voter session, so no profile, logout or countdown.
+    isPublicPage: boolean
+}
+
+const HeaderWithContext: React.FC<HeaderWithContextProps> = ({isPublicPage}) => {
     const authContext = useContext(AuthContext)
     const {globalSettings} = useContext(SettingsContext)
     const {eventId} = useParams<TenantEventType>()
@@ -105,22 +111,31 @@ const HeaderWithContext: React.FC = () => {
         <Header
             appVersion={{main: globalSettings.APP_VERSION}}
             appHash={{main: globalSettings.APP_HASH}}
-            userProfile={{
-                firstName: authContext.firstName,
-                username: authContext.username,
-                email: authContext.email,
-                openLink: showUserProfile ? authContext.openProfileLink : undefined,
-            }}
+            userProfile={
+                isPublicPage
+                    ? undefined
+                    : {
+                          firstName: authContext.firstName,
+                          username: authContext.username,
+                          email: authContext.email,
+                          openLink: showUserProfile ? authContext.openProfileLink : undefined,
+                      }
+            }
             languagesList={languagesList}
-            logoutFn={authContext.isAuthenticated ? authContext.logout : undefined}
+            logoutFn={!isPublicPage && authContext.isAuthenticated ? authContext.logout : undefined}
             logoUrl={eventLogo(presentation)}
-            expiry={{
-                alertAt: countdownPolicy?.countdown_alert_anticipation_secs,
-                countdown: countdownPolicy?.policy ?? EVotingPortalCountdownPolicy.NO_COUNTDOWN,
-                countdownAt: countdownPolicy?.countdown_anticipation_secs,
-                endTime: authContext.getExpiry(),
-                duration: countdownPolicy?.countdown_anticipation_secs,
-            }}
+            expiry={
+                isPublicPage
+                    ? undefined
+                    : {
+                          alertAt: countdownPolicy?.countdown_alert_anticipation_secs,
+                          countdown:
+                              countdownPolicy?.policy ?? EVotingPortalCountdownPolicy.NO_COUNTDOWN,
+                          countdownAt: countdownPolicy?.countdown_anticipation_secs,
+                          endTime: authContext.getExpiry(),
+                          duration: countdownPolicy?.countdown_anticipation_secs,
+                      }
+            }
             onChangeLanguage={onChangeLanguage}
         />
     )
@@ -133,6 +148,9 @@ const App = () => {
     const location = useLocation()
     const {tenantId, eventId} = useParams<TenantEventType>()
     const {isAuthenticated, authInitFailed, setTenantEvent} = useContext(AuthContext)
+    // Public pages of an event are read without a voter session: they never
+    // start a login and don't query the voter API.
+    const isPublicPage = isPublicBallotLocatorPath(location.pathname)
     const dispatch = useAppDispatch()
     const [loadElectionEventConfig] = useState(createElectionEventConfigLoader)
     const [settledEventConfigUrl, setSettledEventConfigUrl] = useState<string>()
@@ -291,7 +309,7 @@ const App = () => {
     }, [tenantId, eventId, electionEventConfigUrl, loadElectionEventConfig, dispatch])
 
     useEffect(() => {
-        if (isAuthenticated) {
+        if (isAuthenticated || isPublicPage) {
             return
         }
 
@@ -312,13 +330,20 @@ const App = () => {
         return () => {
             active = false
         }
-    }, [isAuthenticated, globalSettings.DISABLE_AUTH, navigate, tenantId, setupTenantEvent])
+    }, [
+        isAuthenticated,
+        isPublicPage,
+        globalSettings.DISABLE_AUTH,
+        navigate,
+        tenantId,
+        setupTenantEvent,
+    ])
 
     // Event routes always end in a login. Until it completes, the voter may be
     // bounced through the identity provider several times, so show one page
     // without the default header, footer or colours across those loads, and
     // keep it until the event's own presentation has been looked up.
-    const awaitingLogin = !globalSettings.DISABLE_AUTH && !isAuthenticated
+    const awaitingLogin = !globalSettings.DISABLE_AUTH && !isAuthenticated && !isPublicPage
     if (awaitingLogin && authInitFailed) {
         throw new VotingPortalError(VotingPortalErrorType.INTERNAL_ERROR)
     }
@@ -338,6 +363,20 @@ const App = () => {
         )
     }
 
+    const pageContent = (
+        <PageBanner
+            marginBottom="auto"
+            sx={{display: "flex", position: "relative", flex: 1}}
+            className="main"
+            component="main"
+            id="main-content"
+            tabIndex={-1}
+        >
+            <WatermarkBackground />
+            <Outlet />
+        </PageBanner>
+    )
+
     return (
         <EventStyles className={eventStylesClassName(presentation)} customCss={customCss}>
             <StyledApp className="voting-portal app-root">
@@ -347,20 +386,17 @@ const App = () => {
                         {t("a11y.skipToContent")}
                     </a>
                 </nav>
-                <ApolloWrapper>
-                    <HeaderWithContext />
-                    <PageBanner
-                        marginBottom="auto"
-                        sx={{display: "flex", position: "relative", flex: 1}}
-                        className="main"
-                        component="main"
-                        id="main-content"
-                        tabIndex={-1}
-                    >
-                        <WatermarkBackground />
-                        <Outlet />
-                    </PageBanner>
-                </ApolloWrapper>
+                {isPublicPage ? (
+                    <>
+                        <HeaderWithContext isPublicPage />
+                        {pageContent}
+                    </>
+                ) : (
+                    <ApolloWrapper>
+                        <HeaderWithContext isPublicPage={false} />
+                        {pageContent}
+                    </ApolloWrapper>
+                )}
                 {showFooter && <Footer />}
             </StyledApp>
         </EventStyles>

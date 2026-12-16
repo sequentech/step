@@ -48,6 +48,7 @@ pub mod miru_plugin;
 pub mod permissions;
 pub mod phone_blacklist;
 pub mod plugins;
+pub mod public_ballot_lookup;
 pub mod realm_attributes;
 pub mod realm_password_policy;
 pub mod reports;

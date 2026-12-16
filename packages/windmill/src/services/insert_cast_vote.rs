@@ -13,7 +13,9 @@ use crate::services::datafix::utils::{
 };
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::electoral_log::ElectoralLog;
-use crate::services::electoral_log_outbox::{deliver_log_event, store_log_event, PendingLogEvent};
+use crate::services::electoral_log_outbox::{
+    dispatch_log_event, store_log_event, Dispatch, PendingLogEvent,
+};
 use crate::services::pg_lock::PgLock;
 use crate::services::protocol_manager::get_protocol_manager;
 use crate::services::vote_notifications::marker::Marker;
@@ -581,7 +583,10 @@ pub async fn try_insert_cast_vote(
     let _audit_phase = CastVotePhase::start("audit");
     match result {
         Ok((inserted_cast_vote, _, pending_audit)) => {
-            deliver_log_event(&pending_audit).await;
+            let outbox_id = pending_audit.id;
+            if let Dispatch::LeftForRelay(reason) = dispatch_log_event(pending_audit) {
+                debug!(%outbox_id, ?reason, "Electoral log event left in the outbox for the relay");
+            }
             // The hook of vote notifications: the vote is committed with its
             // marker, and the task finds out whether a notification is due
             // for it. A task that cannot be sent is sent by the review task.

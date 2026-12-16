@@ -602,6 +602,15 @@ const tagalogTranslation: TranslationType = {
                 css: "Custom CSS",
                 skipElectionList: "Laktawan ang Screen ng Listahan ng Halalan",
                 showUserProfile: "Ipakita ang Profile ng Gumagamit",
+                publicBallotLookupPolicy: {
+                    policyLabel: "Pampublikong paghahanap ng balota",
+                    helperText:
+                        "Kapag Naka-enable, sinumang may Ballot ID ay makakasuri nang hindi nagla-log in kung nasa ballot box ang balotang iyon. Ang sagot ay natagpuan o hindi natagpuan lamang. Ang link at QR code sa resibo ay tumuturo na sa pampublikong pahinang iyon. Pagkatapos itong baguhin, i-generate at i-publish muli ang mga balota para makita ito ng pampublikong pahina.",
+                    options: {
+                        disabled: "Naka-disable",
+                        enabled: "Naka-enable",
+                    },
+                },
                 showCastVoteLogs: {
                     policyLabel: "Patakaran sa Ipakita ng mga Log ng Pagboto",
                     options: {
