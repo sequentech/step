@@ -28,6 +28,8 @@ refusal uses SQLSTATE `42501`.
 | --- | --- | --- |
 | `ballot_box_seal_guard` | `ballot_box_ballot` (cloned to each event's partition) | Any insert, update or delete of a ballot whose ballot box (the old or new election and area) has a seal, sealed or failed: `ballot_box_sealed`. It also refuses writes from a transaction that is not at READ COMMITTED: `ballot_box_seal_requires_read_committed`. A stricter isolation level could read a snapshot older than the seal. |
 | `ballot_box_seal_guard_truncate` | `ballot_box_ballot` and each event's partition | A truncate while the table (or the event) holds a sealed box. |
+| `ballot_box_write_guard` | `ballot_box_ballot` and `ballot_box_received` (cloned to each event's partition) | Sealed or not: deleting a stored or received ballot, any change to a stored ballot but its status, any status step but `pending` to `valid` or `rejected` and `valid` to `rejected`, and any change to a received ballot but its single step to `cast` (with its cast time and signatures) or `audited`: `ballot_box_append_only`. It fires after `ballot_box_seal_guard`. |
+| `ballot_box_write_guard_truncate` | `ballot_box_ballot`, `ballot_box_received` and each event's partitions | Any truncate: `ballot_box_append_only`. |
 | `ballot_box_seal_permanence` | `ballot_box_seal` | Any update or delete of a seal: `ballot_box_seal_permanent`. |
 | `ballot_box_seal_permanence_truncate` | `ballot_box_seal` | Any truncate. |
 
@@ -93,6 +95,18 @@ role that may only read and write the rows, while another role owns the
 schema, is a planned follow-up.
 
 What remains is **detection**, not prevention:
+
+- **Every stored ballot matches its cast-vote record.** The box seal and the
+  tally of every box, sealed or not, refuse a box with a ballot whose
+  `CastVote` record on the board is missing or names another election, area
+  or Ballot ID. The seal also recomputes each ballot's Ballot ID from its
+  content. So a ballot changed, replaced or moved to another area before the
+  seal, past `ballot_box_write_guard`, fails the seal or stops the tally. The
+  record's fields are part of its leaf commitment, so changing the record too
+  breaks the board's Merkle root, which the checkpoints catch.
+- **Every cast-vote record has its ballot.** The ballot database seal isn't
+  made while a `CastVote` record of the event's ballots has no ballot in the
+  ballot box, so a ballot deleted before the seal is caught there.
 
 - **The tally re-verifies every sealed box.** Before counting, it reads the
   box's seal, its signed `BallotBoxSealed` record and every stored ballot of

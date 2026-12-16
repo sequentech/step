@@ -33,7 +33,7 @@ mkdir -p "$OUT"
 RESULTS="$OUT/results.tsv"
 [[ -f "$RESULTS" ]] || printf 'variant\tround\tclients\tbytes\tvotes_per_s\taccept_line\tsequenced_per_s\tsequence_line\n' > "$RESULTS"
 
-cleanup() { docker rm -f "$CONTAINER" >/dev/null 2>&1 || true; }
+cleanup() { docker rm -fv "$CONTAINER" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 
 run_one() { # name tool schema round

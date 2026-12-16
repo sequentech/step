@@ -25,6 +25,7 @@ use tokio::runtime::Runtime;
 use uuid::Uuid;
 use voting_crypto::signing::SigningKey;
 use windmill::services::ballot_box::ballot_record;
+use windmill::services::ballot_box_seal::seal::computed_hashes;
 use windmill::services::electoral_log_board::{get_event_board, get_event_databases};
 
 /// The slug of the boards the tests create.
@@ -50,6 +51,31 @@ pub fn run<F: Future>(test: F) -> F::Output {
 /// The board of an event, named as the services name it.
 pub fn board_name(tenant: Uuid, event: Uuid) -> String {
     get_event_board(&tenant.to_string(), &event.to_string(), BOARD_SLUG)
+}
+
+/// The cast-vote hash a ballot is stored with. A cast stores the hash its
+/// Ballot ID is the first half of, in hexadecimal, and the sequencer's record
+/// carries it: the ballot's own when its content is a ballot whose Ballot ID
+/// it is, else (a ballot changed after its cast) the Ballot ID's bytes
+/// followed by the second half of the content's SHA-512. A test's Ballot ID
+/// that is not such a half (`"rejected"`) is stored with the content's
+/// SHA-512, and no record matches it.
+pub fn stored_ballot_hash(vote: &Vote<'_>) -> Vec<u8> {
+    if let Ok(hashes) = computed_hashes(vote.content, FORMAT) {
+        if hashes.ballot_id == vote.ballot_id {
+            return hashes.cast_vote_hash.to_vec();
+        }
+    }
+    let content = ballot_hash(vote.content).unwrap();
+    let half = content.len() / 2;
+    let id = vote.ballot_id;
+    if id.len() != 2 * half || !id.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')) {
+        return content.to_vec();
+    }
+    (0..half)
+        .map(|i| u8::from_str_radix(&id[2 * i..2 * i + 2], 16).unwrap())
+        .chain(content[half..].iter().copied())
+        .collect()
 }
 
 /// A ballot to cast.
@@ -109,7 +135,7 @@ impl EventDatabase {
                 content: vote.content,
                 voter_signature: None,
                 pseudonym_hash: &ballot_hash(vote.voter).unwrap(),
-                ballot_hash: &ballot_hash(vote.content).unwrap(),
+                ballot_hash: &stored_ballot_hash(vote),
                 voting_channel: vote.channel,
                 status,
                 voter_ip: None,

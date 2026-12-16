@@ -106,6 +106,18 @@ SELECT seq, id FROM ballot;
 - **What is durable when the voter gets the receipt:** the ballot, the voter's count and the queue entry, in the event's database, with synchronous commit. Until the sequencer appends the vote, no checkpoint covers it.
 - **Schema upgrades:** the tables are part of `schema.sql`, which the backend applies when it creates an event's database.
 
+### 4.1 Stored ballots are append-only
+
+A stored ballot is evidence, so `ballot_box_ballot` and `ballot_box_received` only grow (meta#15967). Their `ballot_box_write_guard` row triggers, cloned to each event's partitions, and their `ballot_box_write_guard_truncate` statement triggers, on the tables and each event's partitions, refuse with `ballot_box_append_only` (SQLSTATE `42501`):
+
+- any `DELETE` or `TRUNCATE`;
+- any `UPDATE` of a stored ballot other than its status, and any status step other than `pending` to `valid` or `rejected`, and `valid` to `rejected`: the Datafix outcomes and the rejection of a disabled voter's ballots;
+- any `UPDATE` of a received ballot other than its status and its cast, and any step other than `received` to `cast` (which sets the cast time and signatures, once) or to `audited`.
+
+Inserts fire none of these triggers, so the accept path costs the same (section 9.6). Dropping an event's ballot box (`drop_ballot_box`, with the event) detaches and drops its partitions whole, which no row or statement trigger sees; it still refuses a box with a seal. The guards fire after the seal guard, so a write to a sealed box is refused as `ballot_box_sealed`.
+
+The services' role owns the event's database and can disable these triggers, as the [database role page](../../05-reference/05-cryptography_security/02-security/03-ballot-box-seal-database-role.md) explains. What catches a change made past them is the log: every stored ballot must match its cast-vote record, and every record its stored ballot (section 6.1).
+
 ## 5. The sequencer
 
 - **Scheduling:** Windmill beat runs `schedule_ballot_box_sequencers` every `--ballot-box-interval` seconds (2 by default) on `electoral_log_beat_queue`. It visits the events the catalog marks as having ballot activity, reads each one's queue in its database, and queues one `sequence_ballot_box` task per event with queued ballots on `electoral_log_batch_queue`.
@@ -143,10 +155,11 @@ For each election and area it tallies, the tally reads one row per voter with th
 
 - **One area at a time:** the area index gives the area's ballots in voter order without reading the rest of the event: 3 ms for an area of 250 voters among 1.3 million ballots, against 132 ms for a scan of the event (section 9.3).
 - **Only ballots in the log:** the input takes ballots the sequencer has appended. Before reading it, the tally waits up to 60 seconds for the sequencer to append the area's queued ballots, then refuses the area if any still wait, so that a ballot accepted before the closure is not left out silently. Run the tally again once the sequencer has caught up.
-- **Every ballot has its record:** the tally refuses the area if a valid ballot the sequencer appended has no cast-vote record on the board, because the record was deleted or never written.
+- **Every ballot matches its record:** the tally refuses the area if a ballot the sequencer appended, in any status, doesn't match a `CastVote` record on the board: none is stored under its delivery ID, or the record names another election, area or Ballot ID. A record was deleted or never written, or the ballot was changed, moved to another area or replaced since. A voter-ID record names the ballot's area and Ballot ID; a pseudonymous record names no area, and its Ballot ID is the receipt's short one of the received ballot the vote cast. These fields are part of the record's leaf commitment, so they can't be changed on the board without breaking its Merkle root. The box seal makes the same check, and fails the seal when it doesn't hold.
+- **Every record has its ballot:** before it signs the event's ballot database seal, Windmill checks that every `CastVote` record of the event's ballots (delivery ID `ballot-box:<event>:<sequence number>`) has its ballot in the ballot box. A ballot deleted from the box, past its guard, keeps the database seal from being made.
 - **Pending outcomes:** the tally refuses an area with ballots whose outcome is pending.
 - **Deterministic once voting is closed:** with voting closed and the queue empty, the ballot box no longer changes, so reading an area again yields the same rows in the same order.
-- **Not checked:** that a ballot's content still hashes to the hash in its signed record. Someone who can write the event's database can change the content of a stored ballot without the tally noticing.
+- **Not checked by the tally of a box without a seal:** that a ballot's content still hashes to its Ballot ID. The box seal and the tally of a sealed box recompute it; in an event that doesn't seal its boxes, a ballot whose content was changed past its guard, but not its Ballot ID, is counted.
 
 ## 7. VoteSecure compatibility
 
@@ -246,7 +259,21 @@ The load tool's `sequence` command does what Windmill's sequencer does, in a rel
 - **Voters:** 300 voters of the voting load tool, 20 at a time, voted through the development stack, with debug builds of Harvest and Windmill: all 300 journeys passed, at 21.9 votes/s. Casting a vote took 93 ms at the median and 198 ms at p95, and a whole journey 840 ms at the median. All 300 receipts matched ballots of the event's ballot box: the load tool's database audit reads the ballot box when given the electoral-log database.
 - **Census (fixed):** the event's election had no external ID, so its voters are authorized by the election's ID, as Keycloak's mapper reads it. The tally's census query found none of the 300 voters before the fix and all 300 after it.
 
-### 9.6 Not measured
+### 9.6 Append-only ballots and record checks
+
+`bench/ballot-box/compare.sh` measured the accept path and the sequencer before and after the append-only guards and the stricter record checks (meta#15967), with release builds of the load tool and each build's `schema.sql`. Each run had a new PostgreSQL 18 container pinned to 4 CPUs of its own, 32 clients accepted 2 KB ballots for 60 seconds, and the `sequence` command then appended those ballots' records for up to 60 seconds. The builds' runs alternated, the second set in the other order.
+
+| Build | Votes accepted per second, by run | Sequencer records per second, by run |
+| --- | --- | --- |
+| Before | 12,188; 11,542; 12,500; 12,050; 12,381; 12,299; 11,713 | 5,348; 5,263; 5,150; 5,096; 5,265; 5,259; 5,228 |
+| After | 12,249; 12,033; 12,058; 12,213; 11,842 | 5,276; 5,268; 5,236; 5,179; 4,726 |
+
+- **Accepting votes costs the same:** 12,096 votes/s on average before, 12,079 after, a difference well inside the spread of either build. Inserts fire none of the new triggers, and the statement is unchanged.
+- **The sequencer** runs the same statements as before. Its runs overlap but for one of 4,726 records/s; the averages are 5,230 before and 5,137 after, or 5,240 after without that run.
+- **Left out:** two runs of the after build, 7,786 and 8,853 votes/s, during which another development stack on the host was working: their throughput fell to 3,800 to 4,400 votes/s for 10 seconds at a time and recovered, and their p95 latency rose to 11 to 13 ms. The other runs of that set, three before and one after, didn't stall.
+- **The checks of the seal and the tally** look each ballot's record up by its delivery ID, as before, and compare three more fields; the check of the ballot database seal reads the event's cast-vote records once.
+
+### 9.7 Not measured
 
 - 20,000 votes/s, which needs larger hardware than the test VM.
 - Events with more than 1.5 million ballots, and boards with more than 1.7 million records.

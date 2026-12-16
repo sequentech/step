@@ -51,7 +51,8 @@ tool() {
         rust-local-target/release/examples/ballot_box_load $*"
 }
 wanted() { [[ " $SCENARIOS " == *" $1 "* ]]; }
-reset() { psql -c "TRUNCATE ballot_box_ballot, ballot_box_voter, ballot_box_pending;" -c "CHECKPOINT;"; }
+# Stored ballots are append-only: the bench, as superuser, resets past the guards.
+reset() { psql -c "SET session_replication_role = replica; TRUNCATE ballot_box_ballot, ballot_box_voter, ballot_box_pending;" -c "CHECKPOINT;"; }
 event_of() { grep -o '^event [0-9a-f-]*' "$1" | cut -d' ' -f2; }
 activity() { # what the server did since the given time
     local logs
