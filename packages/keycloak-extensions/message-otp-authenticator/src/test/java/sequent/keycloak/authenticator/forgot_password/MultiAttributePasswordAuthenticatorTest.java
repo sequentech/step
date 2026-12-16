@@ -51,6 +51,7 @@ import org.keycloak.models.UserModel;
 import org.keycloak.models.UserProvider;
 import org.keycloak.models.UserSessionModel;
 import org.keycloak.models.UserSessionProvider;
+import org.keycloak.models.credential.PasswordCredentialModel;
 import org.keycloak.provider.ProviderConfigProperty;
 import org.keycloak.representations.userprofile.config.UPAttribute;
 import org.keycloak.representations.userprofile.config.UPConfig;
@@ -483,11 +484,8 @@ class MultiAttributePasswordAuthenticatorTest {
         authenticator.resolveAuthenticatedUser(
             session, realm, List.of("nationalId"), valuesOf("nationalId", "X123"), "wrong");
 
-    // Even though authentication failed, the single candidate is reported so the caller can
-    // context.setUser() it before signaling failure - otherwise Keycloak's brute-force counters
-    // never engage (DefaultAuthenticationFlow.processResult() ->
-    // AuthenticationProcessor.logFailure()
-    // can only find a user via authenticationSession.getAuthenticatedUser()).
+    // Even though authentication failed, the single candidate is reported so the caller can have
+    // the failure charged to it - otherwise Keycloak's brute-force counters never engage.
     assertTrue(result.attributableUser().isPresent());
     assertEquals(user, result.attributableUser().get());
     assertEquals(LockoutState.NONE, result.lockoutState());
@@ -590,10 +588,10 @@ class MultiAttributePasswordAuthenticatorTest {
   }
 
   /**
-   * Mirrors Keycloak's default DefaultBlockingBruteForceProtector: a request holds every account it
-   * asks about until it ends, and other requests asking about a held account see it as temporarily
-   * disabled. src/test/integration/concurrent-shared-dob-login.py runs the same scenario against
-   * the real protector with concurrent logins.
+   * Mirrors Keycloak's DefaultBlockingBruteForceProtector (login-failures:v1): a request holds
+   * every account it asks about until it ends, and other requests asking about a held account see
+   * it as temporarily disabled. src/test/integration/concurrent-shared-dob-login.py runs the same
+   * scenario against the real protector with concurrent logins.
    */
   private static final class ClaimingProtector {
     private final Map<String, String> claims = new HashMap<>();
@@ -1528,7 +1526,7 @@ class MultiAttributePasswordAuthenticatorTest {
   // ── Browser authentication-session user lifecycle ───────────────────────
 
   @Test
-  void action_clearsStaleUserBeforeSettingResolvedUser() {
+  void action_successSelectsTheResolvedUser() {
     AuthenticationFlowContext context = mockActionContext();
     UserModel resolvedUser = mock(UserModel.class);
     MultiAttributePasswordAuthenticator actionAuthenticator =
@@ -1537,9 +1535,29 @@ class MultiAttributePasswordAuthenticatorTest {
     actionAuthenticator.action(context);
 
     InOrder inOrder = inOrder(context);
-    inOrder.verify(context).clearUser();
     inOrder.verify(context).setUser(resolvedUser);
-    inOrder.verify(context).success();
+    inOrder.verify(context).success(PasswordCredentialModel.TYPE);
+    verify(context, never()).clearUser();
+  }
+
+  /**
+   * Since Keycloak 26.8.3 the selected user can't be changed, and clearing it restarts the flow. A
+   * failed attempt must therefore select nobody: the next one may be for another voter.
+   */
+  @Test
+  void action_failureNeitherSelectsNorClearsAUser() {
+    for (Resolution resolution :
+        List.of(
+            Resolution.failureAttributedTo(mock(UserModel.class)),
+            Resolution.failure(),
+            Resolution.lockedOut(mock(UserModel.class), LockoutState.TEMPORARY))) {
+      AuthenticationFlowContext context = mockActionContext();
+
+      actionAuthenticator(resolution, mock(Response.class)).action(context);
+
+      verify(context, never()).setUser(any());
+      verify(context, never()).clearUser();
+    }
   }
 
   @Test
@@ -1611,7 +1629,7 @@ class MultiAttributePasswordAuthenticatorTest {
   }
 
   @Test
-  void action_failureClearsAttributedUserAfterSignalingFailure() {
+  void action_attributedFailureSignalsInvalidCredentials() {
     AuthenticationFlowContext context = mockActionContext();
     UserModel attributableUser = mock(UserModel.class);
     Response challengeResponse = mock(Response.class);
@@ -1620,15 +1638,10 @@ class MultiAttributePasswordAuthenticatorTest {
 
     actionAuthenticator.action(context);
 
-    InOrder inOrder = inOrder(context);
-    inOrder.verify(context).clearUser();
-    inOrder.verify(context).setUser(attributableUser);
-    inOrder
-        .verify(context)
+    verify(context)
         .failureChallenge(
             org.keycloak.authentication.AuthenticationFlowError.INVALID_CREDENTIALS,
             challengeResponse);
-    inOrder.verify(context).clearUser();
   }
 
   @Test
