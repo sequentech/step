@@ -112,6 +112,10 @@ jobs:
       - name: Test the Election Test Explorer
         run: node --test packages/election-test-explorer/*.test.mjs
 
+      # The driver bootstraps the stack with these modules before step-robot runs the lanes.
+      - name: Test the stack bootstrap's runtime client
+        run: python3 -m unittest scripts.e2e.journeys.test_runtime_client -v
+
       # step-robot's tests include the harness tools' and the checks of run.sh, the Compose
       # overlays and this workflow (the battery examples' format check needs rustfmt).
       - name: Test step-robot, the Rust runner of the .robot suites and its harness tools, and the PC-08 importer

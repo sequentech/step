@@ -1521,10 +1521,10 @@ fn kw_no_review_notes(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
     })
 }
 
-fn kw_review_note(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
-    // Exactly one note: `severity`, `message` and optionally `key` (the message key).
-    // The message quotes the OVCS text; another product's own wording is compared (P8).
-    let given = py::kwargs_text(args);
+/// The note `given` describes: `severity`, `message` and optionally `key` (the
+/// message key). The message quotes the OVCS text; another product's own wording
+/// is compared (P8).
+fn expected_note(given: &[(String, String)]) -> Result<Map<String, Json>, Failure> {
     let parts: BTreeSet<&str> = given.iter().map(|(part, _)| part.as_str()).collect();
     let known = ["severity", "message", "key"];
     if parts.iter().any(|part| !known.contains(part))
@@ -1537,7 +1537,7 @@ fn kw_review_note(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
         )));
     }
     let mut expected = Map::new();
-    for (part, value) in &given {
+    for (part, value) in given {
         let value = if part == "message" {
             seen::portal_text(value)?
         } else {
@@ -1545,33 +1545,43 @@ fn kw_review_note(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
         };
         expected.insert(part.clone(), json!(value));
     }
+    Ok(expected)
+}
+
+/// The review must show exactly one note, as `expected` describes it.
+fn check_review_note(notes: &[Json], expected: &Map<String, Json>) -> Result<(), Failure> {
+    if notes.len() != 1 {
+        return Err(assertion(format!(
+            "The review shows {} notes, expected exactly 1: {}",
+            notes.len(),
+            repr(&json!(notes))
+        )));
+    }
+    let note = &notes[0];
+    let mut wrong = Map::new();
+    let mut wanted = Map::new();
+    for (part, value) in expected {
+        let read = note.get(part).cloned().unwrap_or(Json::Null);
+        if read != *value {
+            wrong.insert(part.clone(), read);
+            wanted.insert(part.clone(), value.clone());
+        }
+    }
+    if !wrong.is_empty() {
+        return Err(assertion(format!(
+            "The review note reads {}, expected {}",
+            repr(&Json::Object(wrong)),
+            repr(&Json::Object(wanted))
+        )));
+    }
+    Ok(())
+}
+
+fn kw_review_note(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // Exactly one note: `severity`, `message` and optionally `key` (the message key).
+    let expected = expected_note(&py::kwargs_text(args))?;
     with_page(ctx, |page, ctx| {
-        let notes = review_notes(page, ctx)?;
-        if notes.len() != 1 {
-            return Err(assertion(format!(
-                "The review shows {} notes, expected exactly 1: {}",
-                notes.len(),
-                repr(&json!(notes))
-            )));
-        }
-        let note = &notes[0];
-        let mut wrong = Map::new();
-        let mut wanted = Map::new();
-        for (part, value) in &expected {
-            let read = note.get(part).cloned().unwrap_or(Json::Null);
-            if read != *value {
-                wrong.insert(part.clone(), read);
-                wanted.insert(part.clone(), value.clone());
-            }
-        }
-        if !wrong.is_empty() {
-            return Err(assertion(format!(
-                "The review note reads {}, expected {}",
-                repr(&Json::Object(wrong)),
-                repr(&Json::Object(wanted))
-            )));
-        }
-        Ok(())
+        check_review_note(&review_notes(page, ctx)?, &expected)
     })
 }
 
@@ -2238,5 +2248,296 @@ mod tests {
             counts_repr(&[(json!("A"), 1), (Json::Null, 2)]),
             "{'A': 1, None: 2}"
         );
+    }
+}
+
+/// Ported from the kiosk, SharedEvent and ProductWording tests of
+/// portal/test_ballot_behaviour.py. The stack is a fake Hasura and step-cli a
+/// shell script; each test runs in a child process as its product.
+#[cfg(test)]
+mod logic {
+    use std::ffi::OsStr;
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::output::Status;
+    use crate::test_support::{
+        fake_step_cli, in_child, run_suite, run_with_ctx, step_cli_lane, FakeHttp, Outcome, Probe,
+        Request,
+    };
+
+    fn product(name: &str) -> [(&'static str, &OsStr); 1] {
+        [("STEP_E2E_PRODUCT", OsStr::new(name))]
+    }
+
+    /// The council event with Offered offering the kiosk and Withheld not.
+    fn kiosk_event() -> BatteryElection {
+        let mut election = BatteryElection {
+            document: fixtures::council_event("http://localhost:3000", "t").unwrap(),
+            event: Some("event".into()),
+            ..BatteryElection::default()
+        };
+        let mut me = BallotBehaviour::default();
+        for (title, value) in [("Offered", "true"), ("Withheld", "false")] {
+            let (index, _) = me.election_for(&mut election, title, None).unwrap();
+            write(
+                &mut election.document["elections"][index],
+                "voting_channels.kiosk",
+                &py::literal(value),
+            )
+            .unwrap();
+        }
+        offer_kiosk(&mut election).unwrap();
+        election
+    }
+
+    fn row(election: &Json, status: &str) -> Json {
+        json!({"presentation": election["presentation"], "status": {"kiosk_voting_status": status}})
+    }
+
+    /// `open_kiosk` with Hasura answering `rows`; its result and the fields read.
+    fn open_with(election: &BatteryElection, rows: Json) -> (Result<(), String>, Vec<String>) {
+        let http =
+            FakeHttp::serve(move |_: &Request| (200, json!({"data": {"rows": rows}}).to_string()));
+        http.point_the_stack_here();
+        let mut builder = BatteryElection {
+            document: election.document.clone(),
+            event: election.event.clone(),
+            ..BatteryElection::default()
+        };
+        let result = Arc::new(Mutex::new(None));
+        let kept = result.clone();
+        let outcome = run_with_ctx(move |ctx| {
+            *kept.lock().unwrap() = Some(open_kiosk(ctx, &mut builder).map_err(|f| f.message));
+            Ok(())
+        });
+        assert_eq!(outcome.status, Status::Pass, "{}", outcome.message);
+        let result = result.lock().unwrap().take().unwrap();
+        (result, http.queries())
+    }
+
+    fn fake_cli(directory: &std::path::Path) {
+        fake_step_cli(
+            &directory.join("bin").join("step-cli"),
+            &directory.join("step-cli-calls"),
+            "",
+        );
+    }
+
+    /// From `Fixture.test_opening_the_kiosk_matches_each_election_even_if_rows_are_reordered`.
+    #[test]
+    fn opening_the_kiosk_matches_each_election_even_if_rows_are_reordered() {
+        let Some(directory) = step_cli_lane(
+            module_path!(),
+            "opening_the_kiosk_matches_each_election_even_if_rows_are_reordered",
+            &product("ovcs"),
+        ) else {
+            return;
+        };
+        fake_cli(&directory);
+        let election = kiosk_event();
+        let elections = election.document["elections"].as_array().unwrap().clone();
+        let (offered, withheld) = (&elections[0], &elections[1]);
+        assert_eq!(english_name(offered), Some(json!("Offered")));
+        let (result, queries) = open_with(
+            &election,
+            json!([row(withheld, "NOT_STARTED"), row(offered, "OPEN")]),
+        );
+        result.unwrap();
+        assert!(
+            queries.last().unwrap().contains("{ presentation status }"),
+            "{queries:?}"
+        );
+        let calls = std::fs::read_to_string(directory.join("step-cli-calls")).unwrap();
+        assert!(
+            calls.contains(
+                "step update-event-voting-status --election-event-id event --voting-status OPEN --voting-channel KIOSK"
+            ),
+            "{calls}"
+        );
+        for wrong in [
+            json!([row(withheld, "OPEN"), row(offered, "NOT_STARTED")]),
+            json!([row(withheld, "OPEN"), row(offered, "OPEN")]),
+            json!([row(offered, "OPEN")]),
+            json!([]),
+        ] {
+            let (result, _) = open_with(&election, wrong.clone());
+            assert!(result.is_err(), "{wrong}");
+        }
+    }
+
+    /// From `Fixture.test_release_opens_the_kiosk_channel_in_every_election`.
+    #[test]
+    fn release_opens_the_kiosk_channel_in_every_election() {
+        let Some(directory) = step_cli_lane(
+            module_path!(),
+            "release_opens_the_kiosk_channel_in_every_election",
+            &product("release-10.1"),
+        ) else {
+            return;
+        };
+        fake_cli(&directory);
+        let election = kiosk_event();
+        let open = json!({"status": {"kiosk_voting_status": "OPEN"}});
+        let (result, queries) = open_with(&election, json!([open, open]));
+        result.unwrap();
+        assert!(
+            queries.last().unwrap().contains("{ status }"),
+            "{queries:?}"
+        );
+        let (result, _) = open_with(
+            &election,
+            json!([open, {"status": {"kiosk_voting_status": "NOT_STARTED"}}]),
+        );
+        assert!(result.is_err());
+    }
+
+    /// From `SharedEvent.test_a_failed_preparation_fails_every_case_that_needs_it_with_the_reason`.
+    #[test]
+    fn a_failed_preparation_fails_every_case_that_needs_it_with_the_reason() {
+        let runs = Arc::new(Mutex::new(0));
+        let counted = runs.clone();
+        let authored: Probe = Box::new(move |_| {
+            *counted.lock().unwrap() += 1;
+            Err(Failure::fail("import refused"))
+        });
+        let outcomes: Vec<Outcome> = run_suite(
+            "*** Settings ***\nLibrary    BatteryElection\nLibrary    BallotBehaviour\n\
+             Library    Probes\n\n*** Test Cases ***\nRound\n    \
+             The shared looks event is prepared for \"Round icons\"\nSquare\n    \
+             The shared looks event is prepared for \"Square icons\"\n\n\
+             *** Keywords ***\nThe looks event\n    Probe authored\n",
+            vec![("authored", authored)],
+        );
+        assert_eq!(outcomes[0].status, Status::Fail);
+        assert!(
+            outcomes[0]
+                .message
+                .starts_with("The shared looks event could not be prepared: ")
+                && outcomes[0].message.contains("import refused"),
+            "{}",
+            outcomes[0].message
+        );
+        assert_eq!(outcomes[1].status, Status::Fail);
+        assert!(
+            outcomes[1]
+                .message
+                .contains("'Square icons' cannot be checked: ")
+                && outcomes[1].message.contains("import refused"),
+            "{}",
+            outcomes[1].message
+        );
+        assert_eq!(*runs.lock().unwrap(), 1);
+        assert!(!shared_events::building());
+    }
+
+    /// Runs `Next should lead to ${expected}` after Next led to `seen_title`.
+    fn check_next(seen_title: &'static str, expected: &str) -> Outcome {
+        let seen_next: Probe = Box::new(move |ctx| {
+            ctx.with_library::<BallotBehaviour, _>("BallotBehaviour", |me, _| {
+                me.next_seen = Some(seen::next_outcome(Some(seen_title), false));
+            })
+        });
+        run_suite(
+            &format!(
+                "*** Settings ***\nLibrary    BallotBehaviour\nLibrary    Probes\n\n\
+                 *** Test Cases ***\nCase\n    Probe seen\n    Next should lead to {expected}\n"
+            ),
+            vec![("seen", seen_next)],
+        )
+        .remove(0)
+    }
+
+    const REFUSAL: &str = "a refusal \"Your vote is invalid or blank\"";
+
+    /// From `ProductWording.test_ovcs_compares_the_quoted_title`.
+    #[test]
+    fn ovcs_compares_the_quoted_title() {
+        if !in_child(
+            module_path!(),
+            "ovcs_compares_the_quoted_title",
+            &product("ovcs"),
+        ) {
+            return;
+        }
+        let passed = check_next("Your vote is invalid or blank", REFUSAL);
+        assert_eq!(passed.status, Status::Pass, "{}", passed.message);
+        assert_eq!(
+            check_next("Invalid or blank vote", REFUSAL).status,
+            Status::Fail
+        );
+    }
+
+    /// From `ProductWording.test_release_compares_its_own_title`.
+    #[test]
+    fn release_compares_its_own_title() {
+        if !in_child(
+            module_path!(),
+            "release_compares_its_own_title",
+            &product("release-10.1"),
+        ) {
+            return;
+        }
+        let passed = check_next("Invalid or blank vote", REFUSAL);
+        assert_eq!(passed.status, Status::Pass, "{}", passed.message);
+        assert_eq!(
+            check_next("Your vote is invalid or blank", REFUSAL).status,
+            Status::Fail
+        );
+    }
+
+    fn note(message: &str) -> Vec<Json> {
+        vec![json!({"severity": "Information", "message": message, "key": "errors.explicit.alert"})]
+    }
+
+    fn given(parts: &[(&str, &str)]) -> Vec<(String, String)> {
+        parts
+            .iter()
+            .map(|(part, value)| ((*part).to_string(), (*value).to_string()))
+            .collect()
+    }
+
+    const COUNTED_INVALID: &str = "This selection will be counted as an invalid vote";
+
+    /// From `ProductWording.test_release_reads_its_own_review_note`.
+    #[test]
+    fn release_reads_its_own_review_note() {
+        if !in_child(
+            module_path!(),
+            "release_reads_its_own_review_note",
+            &product("release-10.1"),
+        ) {
+            return;
+        }
+        let expected = expected_note(&given(&[
+            ("severity", "Information"),
+            ("message", COUNTED_INVALID),
+            ("key", "errors.explicit.alert"),
+        ]))
+        .unwrap();
+        check_review_note(
+            &note("Selection marked will be considered invalid vote."),
+            &expected,
+        )
+        .unwrap();
+        assert!(check_review_note(&note(COUNTED_INVALID), &expected).is_err());
+    }
+
+    /// From `ProductWording.test_ovcs_reads_the_quoted_review_note`.
+    #[test]
+    fn ovcs_reads_the_quoted_review_note() {
+        if !in_child(
+            module_path!(),
+            "ovcs_reads_the_quoted_review_note",
+            &product("ovcs"),
+        ) {
+            return;
+        }
+        let expected = expected_note(&given(&[
+            ("severity", "Information"),
+            ("message", COUNTED_INVALID),
+        ]))
+        .unwrap();
+        check_review_note(&note(COUNTED_INVALID), &expected).unwrap();
     }
 }

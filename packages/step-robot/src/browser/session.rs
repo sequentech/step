@@ -28,7 +28,7 @@ use super::client::{
     Browser, ContextOptions, EventKind, Listener, Page, PageEvent, Response, Viewport,
 };
 use super::error::Error;
-use super::locator::{Click, Locator, Screenshot, WaitFor};
+use super::locator::{Click, Filter, Locator, Screenshot, WaitFor};
 use super::protocol::{RoleOptions, TextMatch};
 use crate::exec::Ctx;
 use crate::libraries::journeys::diagnostics::redact;
@@ -184,6 +184,33 @@ pub trait Elements: Sized + Clone {
     /// # Errors
     /// The driver's error.
     fn evaluate(&self, expression: &str) -> Result<Value, Error>;
+    /// `locator(selector)` within these elements.
+    fn locator(&self, selector: &str) -> Self;
+    /// `all()`: each matching element.
+    ///
+    /// # Errors
+    /// The driver's error.
+    fn all(&self) -> Result<Vec<Self>, Error>;
+    /// `all_inner_texts()`.
+    ///
+    /// # Errors
+    /// The driver's error.
+    fn all_inner_texts(&self) -> Result<Vec<String>, Error>;
+    /// `get_attribute(name)`.
+    ///
+    /// # Errors
+    /// The driver's error.
+    fn get_attribute(&self, name: &str) -> Result<Option<String>, Error>;
+    /// `is_checked()`.
+    ///
+    /// # Errors
+    /// The driver's error.
+    fn is_checked(&self) -> Result<bool, Error>;
+    /// `press(key)`.
+    ///
+    /// # Errors
+    /// The driver's error.
+    fn press(&self, key: &str) -> Result<(), Error>;
 }
 
 /// What the session's helpers need from a page.
@@ -192,6 +219,15 @@ pub trait Surface {
     type Found: Elements;
     /// `locator(selector)`.
     fn locator(&self, selector: &str) -> Self::Found;
+    /// `locator(selector, has_text=text)`.
+    fn locator_has_text(&self, selector: &str, text: &str) -> Self::Found;
+    /// [`shown`]: what the page shows of `selector`, for a failure text.
+    fn shown(&self, selector: &str) -> String;
+    /// `keyboard.press(key)`.
+    ///
+    /// # Errors
+    /// The driver's error.
+    fn press_key(&self, key: &str) -> Result<(), Error>;
     /// `wait_for_timeout(ms)`.
     ///
     /// # Errors
@@ -240,12 +276,39 @@ impl Elements for Locator {
     fn evaluate(&self, expression: &str) -> Result<Value, Error> {
         Locator::evaluate(self, expression)
     }
+    fn locator(&self, selector: &str) -> Self {
+        Locator::locator(self, selector)
+    }
+    fn all(&self) -> Result<Vec<Self>, Error> {
+        Locator::all(self)
+    }
+    fn all_inner_texts(&self) -> Result<Vec<String>, Error> {
+        Locator::all_inner_texts(self)
+    }
+    fn get_attribute(&self, name: &str) -> Result<Option<String>, Error> {
+        Locator::get_attribute(self, name)
+    }
+    fn is_checked(&self) -> Result<bool, Error> {
+        Locator::is_checked(self)
+    }
+    fn press(&self, key: &str) -> Result<(), Error> {
+        Locator::press(self, key)
+    }
 }
 
 impl Surface for Page {
     type Found = Locator;
     fn locator(&self, selector: &str) -> Locator {
         Page::locator(self, selector)
+    }
+    fn locator_has_text(&self, selector: &str, text: &str) -> Locator {
+        Page::locator_with(self, selector, Filter::default().has_text(text))
+    }
+    fn shown(&self, selector: &str) -> String {
+        shown(self, selector)
+    }
+    fn press_key(&self, key: &str) -> Result<(), Error> {
+        self.keyboard().press(key)
     }
     fn wait_for_timeout(&self, timeout: f64) -> Result<(), Error> {
         Page::wait_for_timeout(self, timeout)
@@ -1135,6 +1198,29 @@ mod tests {
             assert!(expression.contains("aria-labelledby"));
             Ok(json!(self.one()?.name))
         }
+        fn locator(&self, _selector: &str) -> Self {
+            Self {
+                elements: Vec::new(),
+                index: None,
+            }
+        }
+        fn all(&self) -> Result<Vec<Self>, Error> {
+            Ok((0..self.elements.len())
+                .map(|index| self.nth(index))
+                .collect())
+        }
+        fn all_inner_texts(&self) -> Result<Vec<String>, Error> {
+            Ok(self.elements.iter().map(|e| e.text.clone()).collect())
+        }
+        fn get_attribute(&self, _name: &str) -> Result<Option<String>, Error> {
+            Ok(None)
+        }
+        fn is_checked(&self) -> Result<bool, Error> {
+            Ok(false)
+        }
+        fn press(&self, _key: &str) -> Result<(), Error> {
+            Ok(())
+        }
     }
 
     struct FakePage {
@@ -1182,6 +1268,15 @@ mod tests {
                 elements: self.elements.get(selector).cloned().unwrap_or_default(),
                 index: None,
             }
+        }
+        fn locator_has_text(&self, selector: &str, _text: &str) -> Found {
+            self.locator(selector)
+        }
+        fn shown(&self, selector: &str) -> String {
+            selector.to_string()
+        }
+        fn press_key(&self, _key: &str) -> Result<(), Error> {
+            Ok(())
         }
         fn wait_for_timeout(&self, _timeout: f64) -> Result<(), Error> {
             Ok(())

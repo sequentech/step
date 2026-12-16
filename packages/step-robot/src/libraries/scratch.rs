@@ -178,7 +178,11 @@ fn link_with(
 /// The SHA-256 of a file, computed once per path, inode, size, modification
 /// and change time: hashing the 450 MB step-cli for every session took seconds
 /// in a debug build. The change time, which no one can set back, tells a
-/// rewrite that kept the size and modification time from the file hashed before.
+/// rewrite that kept the size and modification time from the file hashed before,
+/// but only once its clock has moved on: Linux stamps it from a clock that
+/// advances once a tick (4 ms at 250 Hz), and some file systems keep whole
+/// seconds. A file changed less than [`SETTLED`] before it was hashed could be
+/// rewritten with the same change time, so its digest is not kept.
 fn digest(source: &Path) -> std::io::Result<String> {
     use sha2::Digest;
     use std::collections::HashMap;
@@ -198,6 +202,7 @@ fn digest(source: &Path) -> std::io::Result<String> {
     if let Some(known) = digests.lock().ok().and_then(|map| map.get(&key).cloned()) {
         return Ok(known);
     }
+    let hashed_at = std::time::SystemTime::now();
     let mut sha = sha2::Sha256::new();
     let mut file = std::fs::File::open(source)?;
     let mut buffer = vec![0u8; 1 << 20];
@@ -209,10 +214,28 @@ fn digest(source: &Path) -> std::io::Result<String> {
         sha.update(&buffer[..read]);
     }
     let value = hex::encode(sha.finalize());
-    if let Ok(mut map) = digests.lock() {
-        map.insert(key, value.clone());
+    if settled(key.4, hashed_at) {
+        if let Ok(mut map) = digests.lock() {
+            map.insert(key, value.clone());
+        }
     }
     Ok(value)
+}
+
+/// How long before hashing a file must have last changed for its change time
+/// to tell any later rewrite apart: more than a clock tick or a whole-second stamp.
+const SETTLED: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Whether a change time of `(seconds, nanoseconds)` lies [`SETTLED`] before `hashed_at`.
+fn settled((seconds, nanoseconds): (i64, i64), hashed_at: std::time::SystemTime) -> bool {
+    let (Ok(seconds), Ok(nanoseconds)) = (u64::try_from(seconds), u32::try_from(nanoseconds))
+    else {
+        return false;
+    };
+    let changed = std::time::UNIX_EPOCH + std::time::Duration::new(seconds, nanoseconds);
+    changed
+        .checked_add(SETTLED)
+        .is_some_and(|settled| settled <= hashed_at)
 }
 
 fn shared_copy(source: &Path) -> std::io::Result<PathBuf> {
@@ -393,7 +416,8 @@ mod tests {
                 std::fs::read(&other).expect("other")
             ]
         );
-        // A rebuild in place with the same size and time is another build.
+        // A rebuild in place with the same size and time is another build, even
+        // when it lands in the clock tick of the first build's change time.
         let mut rebuilt = b"\x7fELF".to_vec();
         rebuilt.extend([b'2'; 4096]);
         std::fs::write(&binary, &rebuilt).expect("rebuild");
@@ -491,6 +515,17 @@ mod tests {
         // What the runner does when the run ends, as scratch.py's atexit hook.
         remove_process_root();
         assert!(!root.exists());
+    }
+
+    #[test]
+    fn only_a_change_older_than_a_tick_or_a_second_is_trusted() {
+        use std::time::{Duration, UNIX_EPOCH};
+        let at = |seconds: u64, nanoseconds: u32| UNIX_EPOCH + Duration::new(seconds, nanoseconds);
+        assert!(settled((100, 0), at(101, 0)));
+        assert!(!settled((100, 0), at(100, 999_999_999)));
+        assert!(!settled((100, 500), at(100, 500)));
+        assert!(!settled((200, 0), at(100, 0)));
+        assert!(!settled((-1, 0), at(100, 0)));
     }
 
     #[test]

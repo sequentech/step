@@ -968,6 +968,32 @@ mod tests {
         assert_eq!(SAVE, "form [role=\"toolbar\"] button");
     }
 
+    /// The selector checks of SelectorTests and AddressTests in test_admin_portal.py
+    /// the tests above leave out.
+    #[test]
+    fn selectors_avoid_what_react_admin_derives() {
+        let selector = select_box("presentation.under_vote_policy", "form");
+        assert!(!selector.contains("mui-component-select"), "{selector}");
+        assert!(!selector.contains("ra-input-"), "{selector}");
+        assert!(!SAVE.contains("RaToolbar-root"));
+        assert_eq!(TOOLBAR, "[role=\"toolbar\"]");
+        assert_eq!(FORM_TOOLBAR, "form [role=\"toolbar\"]");
+        let forms: std::collections::BTreeSet<&str> =
+            SAVE_PERMISSION.iter().map(|(form, _)| *form).collect();
+        assert_eq!(
+            forms,
+            [
+                "event",
+                "election",
+                "contest",
+                "candidate",
+                "area",
+                "settings"
+            ]
+            .into()
+        );
+    }
+
     #[test]
     fn no_scoped_selector_starts_with_its_own_scope_element() {
         let link = tree_link("sequent_backend_election", "e-1");
@@ -1231,5 +1257,184 @@ mod tests {
         assert!(text.contains("dialogs: ['Leave? <n>']"), "{text}");
         assert!(text.contains("no alerts"));
         assert!(text.contains("selected tab 'Data'"));
+    }
+}
+
+/// The cases of test_admin_portal.py the consolidated tests above lack.
+#[cfg(test)]
+mod more {
+    use std::ffi::OsStr;
+
+    use super::*;
+    use crate::test_support::in_child;
+
+    const JWT: &str = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.c3ludGhldGljLXNpZ25hdHVyZQ";
+    const URL: &str = "http://localhost:3002/v1/graphql";
+
+    fn bearer() -> String {
+        format!("Bearer {}", "synthetic".repeat(4))
+    }
+
+    fn body(text: &str) -> String {
+        format!("{{\"query\":\"{text}\"}}")
+    }
+
+    /// From `AddressTests.test_the_ovcs_candidate_form_saves_with_candidate_write`.
+    #[test]
+    fn the_ovcs_candidate_form_saves_with_candidate_write() {
+        let env = [("STEP_E2E_PRODUCT", OsStr::new("ovcs"))];
+        if !in_child(
+            module_path!(),
+            "the_ovcs_candidate_form_saves_with_candidate_write",
+            &env,
+        ) {
+            return;
+        }
+        assert_eq!(save_permission("candidate").unwrap(), "candidate-write");
+        assert_eq!(save_permission("contest").unwrap(), "contest-write");
+    }
+
+    /// From `AddressTests.test_the_release_candidate_form_saves_with_contest_write`
+    /// (release-10.1 CandidateDataForm.tsx:95).
+    #[test]
+    fn the_release_candidate_form_saves_with_contest_write() {
+        let env = [("STEP_E2E_PRODUCT", OsStr::new("release-10.1"))];
+        if !in_child(
+            module_path!(),
+            "the_release_candidate_form_saves_with_contest_write",
+            &env,
+        ) {
+            return;
+        }
+        assert_eq!(save_permission("candidate").unwrap(), "contest-write");
+        for (form, permission) in SAVE_PERMISSION {
+            if form != "candidate" {
+                assert_eq!(save_permission(form).unwrap(), permission, "{form}");
+            }
+        }
+    }
+
+    /// From `ToggleTests.test_a_boolean_input_is_clicked_through_its_label_from_the_page`.
+    #[test]
+    fn a_boolean_input_is_clicked_through_its_label_from_the_page() {
+        assert_eq!(
+            switch_label("presentation.is_category_list"),
+            "form label:has(input[name=\"presentation.is_category_list\"])"
+        );
+    }
+
+    /// From `LeaveForTheEventListTests.test_only_the_event_list_route_itself_is_the_list_view`.
+    #[test]
+    fn only_the_event_list_route_itself_is_the_list_view() {
+        let list = "http://localhost:3002/sequent_backend_election_event";
+        assert!(is_event_list(list));
+        assert!(is_event_list(&format!("{list}/?page=1")));
+        assert!(!is_event_list(&format!("{list}/e-1")));
+        assert!(!is_event_list("http://localhost:3002/settings"));
+    }
+
+    /// From `RedactionTests.test_token_shapes_are_masked_by_the_shared_diagnostics_redaction`.
+    #[test]
+    fn token_shapes_are_masked_by_the_shared_diagnostics_redaction() {
+        let text = redact(&format!("token {JWT} header {}", bearer()));
+        assert!(!text.contains("eyJ"), "{text}");
+        assert!(!text.contains("synthetic"), "{text}");
+        assert!(text.contains("<redacted token>"), "{text}");
+    }
+
+    /// From `RedactionTests.test_a_quote_is_redacted_before_it_is_cut`.
+    #[test]
+    fn a_quote_is_redacted_before_it_is_cut() {
+        let quoted = quote(&format!("{} {JWT} tail", "x".repeat(150)), QUOTE_LIMIT);
+        assert!(quoted.chars().count() <= QUOTE_LIMIT);
+        assert!(!quoted.contains("eyJ"));
+        assert!(quoted.ends_with("<redacted"), "{quoted}");
+    }
+
+    /// From `RedactionTests.test_the_page_description_masks_a_token_in_a_dialog`.
+    #[test]
+    fn the_page_description_masks_a_token_in_a_dialog() {
+        let seen = json!({"path": "/x", "edited_form_connected": false, "forms_with_toolbar": 0,
+                          "tab": "", "dialogs": [format!("Session {JWT}")], "alerts": [bearer()]});
+        let text = describe_page(&seen);
+        assert!(!text.contains("eyJ"), "{text}");
+        assert!(!text.contains("synthetic"), "{text}");
+    }
+
+    /// From `ReopenTests.test_a_mutation_or_another_record_is_not_a_fresh_read`.
+    #[test]
+    fn a_mutation_or_another_record_is_not_a_fresh_read() {
+        let save = "{\"query\":\"mutation { update_sequent_backend_contest_by_pk }\",\"variables\":{\"id\":\"c-1\"}}";
+        let other =
+            "{\"query\":\"query { sequent_backend_contest }\",\"variables\":{\"id\":\"c-2\"}}";
+        assert!(!reads_record(
+            "POST",
+            URL,
+            Some(save),
+            "sequent_backend_contest",
+            "c-1"
+        ));
+        assert!(!reads_record(
+            "POST",
+            URL,
+            Some(other),
+            "sequent_backend_contest",
+            "c-1"
+        ));
+        assert!(!reads_record(
+            "POST",
+            URL,
+            None,
+            "sequent_backend_contest",
+            "c-1"
+        ));
+    }
+
+    /// From `SaveMutationTests.test_other_mutations_of_the_event_form_are_not_its_save`.
+    #[test]
+    fn other_mutations_of_the_event_form_are_not_its_save() {
+        for text in [
+            "mutation SetCustomUrls { set_custom_urls(key: login) { success } }",
+            "mutation { manage_election_event_realm_attributes { id } }",
+        ] {
+            assert!(
+                !writes_record("POST", URL, Some(&body(text)), "event").unwrap(),
+                "{text}"
+            );
+        }
+    }
+
+    /// From `SaveMutationTests.test_tenant_screens_save_the_tenant_row`.
+    #[test]
+    fn tenant_screens_save_the_tenant_row() {
+        let text = body("mutation { update_sequent_backend_tenant(where: {}) { affected_rows } }");
+        assert!(writes_record("POST", URL, Some(&text), "settings").unwrap());
+    }
+
+    /// From `FixtureAreaTests.test_a_new_area_copies_the_first_with_a_new_id_and_no_parent_or_contests`:
+    /// the new area is appended and the links are untouched.
+    #[test]
+    fn a_new_area_is_appended_and_the_links_are_untouched() {
+        let mut document = json!({
+            "areas": [{"id": "a1", "name": "Council district", "parent_id": null,
+                       "annotations": {"weight": 2}, "presentation": {}}],
+            "area_contests": [{"id": "l1", "area_id": "a1", "contest_id": "c1"}],
+        });
+        let index = add_area(&mut document, "Robot second area").unwrap();
+        assert_eq!(index, 1);
+        let names: Vec<&Json> = document["areas"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|a| &a["name"])
+            .collect();
+        assert_eq!(
+            names,
+            [&json!("Council district"), &json!("Robot second area")]
+        );
+        assert_eq!(
+            document["area_contests"],
+            json!([{"id": "l1", "area_id": "a1", "contest_id": "c1"}])
+        );
     }
 }

@@ -159,6 +159,23 @@ impl PluralityElection {
         })
     }
 
+    /// The persisted ballot totals, which must be the expected counts; blank
+    /// ballots are among the valid ones.
+    fn check_turnout(&self, valid: i64, blank: i64, invalid: i64) -> Result<Json, Failure> {
+        let totals = py::single(
+            py::at(self.results()?, "contests")?
+                .as_array()
+                .cloned()
+                .unwrap_or_default(),
+        )?;
+        let expected = json!({
+            "eligible": self.electorate, "total_votes": valid + invalid, "total_valid_votes": valid,
+            "total_blank_votes": blank, "total_invalid_votes": invalid,
+        });
+        equal(&totals, &expected, "Persisted ballot totals")?;
+        Ok(totals)
+    }
+
     fn results(&self) -> Result<&Json, Failure> {
         self.results.as_ref().ok_or_else(|| {
             Failure::fail("AttributeError: 'PluralityElection' object has no attribute 'results'")
@@ -754,17 +771,7 @@ fn kw_turnout(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
         integer(args, "invalid")?,
     );
     on(ctx, |me, ctx| {
-        let totals = py::single(
-            py::at(me.results()?, "contests")?
-                .as_array()
-                .cloned()
-                .unwrap_or_default(),
-        )?;
-        let expected = json!({
-            "eligible": me.electorate, "total_votes": valid + invalid, "total_valid_votes": valid,
-            "total_blank_votes": blank, "total_invalid_votes": invalid,
-        });
-        equal(&totals, &expected, "Persisted ballot totals")?;
+        let totals = me.check_turnout(valid, blank, invalid)?;
         ctx.info(format!(
             "The tally recorded {} ballots from {} eligible voters. It classified {} as valid, including {} blank. \
              It classified {} as invalid.",
@@ -914,6 +921,35 @@ mod tests {
         assert_eq!(
             repr(&json!([[1, "Alice"], [2, "Bob"]])),
             "[(1, 'Alice'), (2, 'Bob')]"
+        );
+    }
+
+    /// From test_turnout.py `test_two_blanks_are_already_among_the_three_valid_votes`.
+    #[test]
+    fn two_blanks_are_already_among_the_three_valid_votes() {
+        let mut stored = json!({
+            "eligible": 5,
+            "total_votes": 4,
+            "total_valid_votes": 3,
+            "total_blank_votes": 2,
+            "total_invalid_votes": 1,
+        });
+        let mut election = PluralityElection {
+            electorate: 5,
+            results: Some(json!({"contests": [stored.clone()]})),
+            ..PluralityElection::default()
+        };
+        assert!(election.check_turnout(3, 2, 1).is_ok());
+
+        stored["total_votes"] = json!(6);
+        election.results = Some(json!({"contests": [stored]}));
+        let failure = election.check_turnout(3, 2, 1).unwrap_err();
+        assert!(
+            failure
+                .message
+                .starts_with("Persisted ballot totals: expected"),
+            "{}",
+            failure.message
         );
     }
 }

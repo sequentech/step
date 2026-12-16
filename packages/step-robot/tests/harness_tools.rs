@@ -1181,7 +1181,16 @@ fn ci_tests_step_robot_and_dry_runs_every_lane_with_it() {
     let battery = job(&workflow, "battery", "coverage");
     assert!(battery.contains("-o -name explorer.json"));
     assert!(!battery.contains("log.html"));
-    for gone in ["python3", "pip ", "robotframework", "PIP_", "wheel"] {
+    for gone in ["pip ", "robotframework", "PIP_", "wheel"] {
         assert!(!workflow.contains(gone), "{gone}");
     }
+    // Python runs only the unit tests of the stack bootstrap the driver uses.
+    assert_eq!(
+        workflow
+            .lines()
+            .filter(|line| line.contains("python3"))
+            .map(str::trim)
+            .collect::<Vec<_>>(),
+        ["run: python3 -m unittest scripts.e2e.journeys.test_runtime_client -v"]
+    );
 }

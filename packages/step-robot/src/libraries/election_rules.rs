@@ -1415,6 +1415,188 @@ pub fn library() -> LibraryDef {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::output::Status;
+    use crate::test_support::{in_child, is_child, run_suite, Outcome, Probe};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    // Ported from WorkingDirectoryTests in election/test_election_rules.py: each
+    // case runs in a child process whose run root (STEP_E2E_TMP_ROOT) is a fresh directory.
+
+    /// The run root in the child; `None` in the parent once the child passed.
+    fn run_root(test: &str) -> Option<PathBuf> {
+        if is_child() {
+            return std::env::var_os(scratch::ROOT_VARIABLE).map(PathBuf::from);
+        }
+        let root = tempfile::tempdir().unwrap();
+        in_child(
+            module_path!(),
+            test,
+            &[(scratch::ROOT_VARIABLE, root.path().as_os_str())],
+        );
+        None
+    }
+
+    /// The cases with `ElectionRules` and the probes.
+    fn run(cases: &str, probes: Vec<(&str, Probe)>) -> Vec<Outcome> {
+        run_suite(
+            &format!(
+                "*** Settings ***\nLibrary    ElectionRules\nLibrary    Probes\n\n\
+                 *** Test Cases ***\n{cases}"
+            ),
+            probes,
+        )
+    }
+
+    const CONTEST: &str = "    A council contest with the candidates Alice, Bob and Carol\n";
+
+    /// A probe that keeps the case's working directory in `seen`.
+    fn remember(seen: &Rc<RefCell<Vec<Option<PathBuf>>>>) -> Probe {
+        let seen = seen.clone();
+        Box::new(move |ctx| {
+            let directory = ctx
+                .with_library::<ElectionRules, _>("ElectionRules", |me, _| me.directory.clone())?;
+            seen.borrow_mut().push(directory);
+            Ok(())
+        })
+    }
+
+    fn entries(root: &Path) -> Vec<PathBuf> {
+        std::fs::read_dir(root)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect()
+    }
+
+    /// From `test_the_directory_is_made_under_the_run_root`.
+    #[test]
+    fn the_directory_is_made_under_the_run_root() {
+        let Some(root) = run_root("the_directory_is_made_under_the_run_root") else {
+            return;
+        };
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let outcomes = run(
+            &format!("Case\n{CONTEST}    Probe remember\n"),
+            vec![("remember", remember(&seen))],
+        );
+        assert_eq!(outcomes[0].status, Status::Pass, "{}", outcomes[0].message);
+        let directory = seen.borrow()[0].clone().unwrap();
+        assert_eq!(directory.parent(), Some(root.as_path()));
+        assert!(directory
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("battery-rules-"));
+    }
+
+    /// From `test_a_passing_case_removes_its_directory`.
+    #[test]
+    fn a_passing_case_removes_its_directory() {
+        if run_root("a_passing_case_removes_its_directory").is_none() {
+            return;
+        }
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let write = remember(&seen);
+        let mut remember_and_write = write;
+        let kept = seen.clone();
+        let probe: Probe = Box::new(move |ctx| {
+            remember_and_write(ctx)?;
+            let directory = kept.borrow().last().cloned().flatten().unwrap();
+            std::fs::write(directory.join("result.json"), "{}").unwrap();
+            Ok(())
+        });
+        let ended = Rc::new(RefCell::new(None));
+        let after = ended.clone();
+        let end: Probe = Box::new(move |ctx| {
+            // What the runner does when the case ends, as `_end_test` did.
+            let left = ctx.with_library::<ElectionRules, _>("ElectionRules", |me, ctx| {
+                me.end_test(ctx);
+                me.directory.clone()
+            })?;
+            *after.borrow_mut() = Some(left);
+            Ok(())
+        });
+        let outcomes = run(
+            &format!("Ended by hand\n{CONTEST}    Probe write\n    Probe end\n\nEnded by the runner\n{CONTEST}    Probe write\n"),
+            vec![("write", probe), ("end", end)],
+        );
+        assert!(
+            outcomes.iter().all(|o| o.status == Status::Pass),
+            "{outcomes:?}"
+        );
+        assert_eq!(*ended.borrow(), Some(None));
+        let seen = seen.borrow();
+        assert_eq!(seen.len(), 2);
+        for directory in seen.iter() {
+            assert!(!directory.as_ref().unwrap().exists());
+        }
+    }
+
+    /// From `test_a_failing_case_removes_its_directory`.
+    #[test]
+    fn a_failing_case_removes_its_directory() {
+        if run_root("a_failing_case_removes_its_directory").is_none() {
+            return;
+        }
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let outcomes = run(
+            &format!("Case\n{CONTEST}    Probe remember\n    Fail    on purpose\n"),
+            vec![("remember", remember(&seen))],
+        );
+        assert_eq!(outcomes[0].status, Status::Fail);
+        assert!(!seen.borrow()[0].as_ref().unwrap().exists());
+    }
+
+    /// From `test_a_second_contest_in_one_case_replaces_the_first_directory`.
+    #[test]
+    fn a_second_contest_in_one_case_replaces_the_first_directory() {
+        let Some(root) = run_root("a_second_contest_in_one_case_replaces_the_first_directory")
+        else {
+            return;
+        };
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let listed = Rc::new(RefCell::new(Vec::new()));
+        let (list, under) = (listed.clone(), root.clone());
+        let list: Probe = Box::new(move |_| {
+            list.borrow_mut().extend(entries(&under));
+            Ok(())
+        });
+        let outcomes = run(
+            &format!("Case\n{CONTEST}    Probe first\n{CONTEST}    Probe second\n    Probe list\n"),
+            vec![
+                ("first", remember(&seen)),
+                ("second", remember(&seen)),
+                ("list", list),
+            ],
+        );
+        assert_eq!(outcomes[0].status, Status::Pass, "{}", outcomes[0].message);
+        let seen = seen.borrow();
+        let (first, second) = (seen[0].clone().unwrap(), seen[1].clone().unwrap());
+        assert!(!first.exists());
+        assert_eq!(*listed.borrow(), [second]);
+        assert_eq!(entries(&root), Vec::<PathBuf>::new());
+    }
+
+    /// From `test_a_case_that_made_no_directory_ends_cleanly`.
+    #[test]
+    fn a_case_that_made_no_directory_ends_cleanly() {
+        if run_root("a_case_that_made_no_directory_ends_cleanly").is_none() {
+            return;
+        }
+        let ended = Rc::new(RefCell::new(None));
+        let after = ended.clone();
+        let end: Probe = Box::new(move |ctx| {
+            let left = ctx.with_library::<ElectionRules, _>("ElectionRules", |me, ctx| {
+                me.end_test(ctx);
+                me.directory.clone()
+            })?;
+            *after.borrow_mut() = Some(left);
+            Ok(())
+        });
+        let outcomes = run("Case\n    Probe end\n", vec![("end", end)]);
+        assert_eq!(outcomes[0].status, Status::Pass, "{}", outcomes[0].message);
+        assert_eq!(*ended.borrow(), Some(None));
+    }
 
     #[test]
     fn names_read_like_the_test_data() {

@@ -652,4 +652,130 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0]["authorized-election-ids"], "council-a|council-b");
     }
+
+    // Ported from FixtureFormsTests in test_battery_election.py.
+
+    /// The checkout's own product, as Python read `scripts/e2e/product` by absolute path.
+    fn checkout_product() -> std::ffi::OsString {
+        std::env::var_os(super::super::product::VARIABLE).unwrap_or_else(|| {
+            std::fs::read_to_string(repository_root().join("scripts/e2e/product"))
+                .expect("scripts/e2e/product")
+                .trim()
+                .into()
+        })
+    }
+
+    #[test]
+    fn robot_uses_one_council_and_journeys_keep_their_elections() {
+        let product = checkout_product();
+        let env = [("STEP_E2E_PRODUCT", product.as_os_str())];
+        if !crate::test_support::in_child(
+            module_path!(),
+            "robot_uses_one_council_and_journeys_keep_their_elections",
+            &env,
+        ) {
+            return;
+        }
+        let names = |document: &Json, key: &str| -> Vec<String> {
+            document[key]
+                .as_array()
+                .expect("list")
+                .iter()
+                .map(|item| item["name"].as_str().expect("name").to_string())
+                .collect()
+        };
+        let council = council_event("http://localhost:3000", "t").expect("fixture");
+        let elections: Vec<_> = council["elections"]
+            .as_array()
+            .expect("elections")
+            .iter()
+            .map(display_name)
+            .collect();
+        assert_eq!(elections, [Some("City council")]);
+        assert_eq!(names(&council, "areas"), [AREA_NAME]);
+        let journeys =
+            election_event("http://localhost:3000", "t", &[area("A").expect("A")]).expect("event");
+        assert_eq!(names(&journeys, "areas"), ["E2E area A"]);
+        let standard = election_event("http://localhost:3000", "t", &AREAS).expect("event");
+        assert_eq!(
+            standard["elections"].as_array().expect("elections").len(),
+            2
+        );
+        assert_eq!(
+            standard["areas"].as_array().expect("areas").len(),
+            AREAS.len()
+        );
+    }
+
+    /// The journeys event's seal policy on the product `STEP_E2E_PRODUCT` names.
+    fn seal_policy() -> Json {
+        let event = election_event("http://localhost:3000", "t", &AREAS).expect("event");
+        event["election_event"]["presentation"]
+            .get("ballot_box_seal_policy")
+            .cloned()
+            .unwrap_or(Json::Null)
+    }
+
+    /// test_only_the_ovcs_journeys_event_says_it_does_not_seal, on OVCS.
+    #[test]
+    fn only_the_ovcs_journeys_event_says_it_does_not_seal() {
+        let env = [("STEP_E2E_PRODUCT", std::ffi::OsStr::new("ovcs"))];
+        if !crate::test_support::in_child(
+            module_path!(),
+            "only_the_ovcs_journeys_event_says_it_does_not_seal",
+            &env,
+        ) {
+            return;
+        }
+        assert_eq!(seal_policy(), json!("do-not-seal"));
+    }
+
+    /// test_only_the_ovcs_journeys_event_says_it_does_not_seal, on release 10.1, which
+    /// has no ballot box seals.
+    #[test]
+    fn the_release_journeys_event_carries_no_seal_policy() {
+        let env = [("STEP_E2E_PRODUCT", std::ffi::OsStr::new("release-10.1"))];
+        if !crate::test_support::in_child(
+            module_path!(),
+            "the_release_journeys_event_carries_no_seal_policy",
+            &env,
+        ) {
+            return;
+        }
+        assert_eq!(seal_policy(), Json::Null);
+    }
+
+    #[test]
+    fn both_census_forms_write_the_platform_columns() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let council = directory.path().join("council.csv");
+        let names = write_council_census(&council, "t", 2, "council-t").expect("census");
+        let journeys = directory.path().join("journeys.csv");
+        let voters = census("t", &[("B", 1)]);
+        write_census(&journeys, &voters, &[("B", "main".to_string())]).expect("census");
+        assert_eq!(names, ["e2e-t-a1", "e2e-t-a2"]);
+        let areas: std::collections::BTreeSet<String> = census_records(&council)
+            .into_iter()
+            .map(|record| record["area_name"].clone())
+            .collect();
+        assert_eq!(areas, [AREA_NAME.to_string()].into());
+        let rows: Vec<(String, String, String)> = census_records(&journeys)
+            .into_iter()
+            .map(|record| {
+                (
+                    record["username"].clone(),
+                    record["area_name"].clone(),
+                    record["authorized-election-ids"].clone(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            [(
+                "e2e-t-b1".to_string(),
+                "E2E area B".to_string(),
+                "main".to_string()
+            )]
+        );
+    }
 }

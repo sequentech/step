@@ -20,7 +20,7 @@ use super::portal_voter::PortalVoter;
 use super::py::{self, assertion, repr_str};
 use super::settings::is_falsy;
 use crate::browser::session::{self, Elements, Surface, ACTION_MS, TRANSITION_MS};
-use crate::browser::{Filter, Locator, TextMatch, WaitFor, WaitState};
+use crate::browser::{Filter, TextMatch, WaitFor, WaitState};
 use crate::exec::Ctx;
 use crate::library::{no_state, Args, Failure, KeywordDef, KwResult, LibraryDef, Scope};
 use crate::value::Value;
@@ -394,7 +394,7 @@ fn kw_receipt(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
 ///
 /// # Errors
 /// The driver's error.
-pub fn toggle_paper(checkbox: &Locator) -> Result<(), Failure> {
+pub fn toggle_paper<E: Elements>(checkbox: &E) -> Result<(), Failure> {
     Ok(checkbox.press("Space")?)
 }
 
@@ -625,14 +625,17 @@ fn kw_screenshot_reminder(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
 }
 
 fn kw_no_screenshot_reminder(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
-    with_page(ctx, |page, _| {
-        page.keyboard().press("PrintScreen")?;
-        settle(page, VOTING_SCREEN)?;
-        if page.locator(CAPTURE_REMINDER).count()? > 0 {
-            return Err(assertion("A capture reminder appeared"));
-        }
-        Ok(())
-    })
+    with_page(ctx, |page, _| no_screenshot_reminder(page))
+}
+
+/// After the screenshot key and a settled render, no capture reminder is shown.
+fn no_screenshot_reminder<P: Surface>(page: &P) -> Result<(), Failure> {
+    page.press_key("PrintScreen")?;
+    settle(page, VOTING_SCREEN)?;
+    if page.locator(CAPTURE_REMINDER).count()? > 0 {
+        return Err(assertion("A capture reminder appeared"));
+    }
+    Ok(())
 }
 
 fn close_reminders(page: &Page) -> Result<(), Failure> {
@@ -956,6 +959,61 @@ pub fn library() -> LibraryDef {
 mod tests {
     use super::*;
     use crate::libraries::fake_page::FakePage;
+
+    /// From `PaperCells.test_a_missing_candidate_fails`: names compare as written.
+    #[test]
+    fn a_missing_candidate_fails() {
+        let cells = [(1, "ALICE".to_string()), (2, "Bob".to_string())];
+        assert_eq!(
+            pick(&cells, "Alice").unwrap_err().message,
+            "0 paper cells are named 'Alice': ['ALICE', 'Bob']"
+        );
+    }
+
+    /// From `PaperCells.test_a_duplicated_candidate_fails`.
+    #[test]
+    fn a_duplicated_candidate_fails() {
+        let cells = [(1, "Alice".to_string()), (2, "Alice".to_string())];
+        assert_eq!(
+            pick(&cells, "Alice").unwrap_err().message,
+            "2 paper cells are named 'Alice': ['Alice', 'Alice']"
+        );
+    }
+
+    /// From `PaperCells.test_the_marks_must_be_exactly_the_choice`.
+    #[test]
+    fn the_marks_must_be_exactly_the_choice() {
+        let cells = [(1, "Alice".to_string()), (2, "Bob".to_string())];
+        check_marks(&cells, &[true, false], "Alice").unwrap();
+        for marks in [[false, false], [true, true], [false, true]] {
+            assert!(check_marks(&cells, &marks, "Alice").is_err(), "{marks:?}");
+        }
+    }
+
+    /// From `PaperToggle.test_a_cell_is_toggled_from_the_keyboard_not_by_a_click`: the
+    /// cell's details summary sits over the invisible checkbox (PaperBallot.tsx:158-166).
+    #[test]
+    fn a_cell_is_toggled_from_the_keyboard_not_by_a_click() {
+        let page = FakePage::showing(&[("input.cell", "")]);
+        toggle_paper(&page.locator("input.cell")).unwrap();
+        assert_eq!(page.calls(), ["press input.cell Space"]);
+    }
+
+    /// From `AbsenceAfterAnchor.test_no_reminder_is_read_after_the_key_and_a_settled_render`.
+    #[test]
+    fn no_reminder_is_read_after_the_key_and_a_settled_render() {
+        let page = FakePage::showing(&[(VOTING_SCREEN, "")]);
+        no_screenshot_reminder(&page).unwrap();
+        let calls = page.calls();
+        let at = |call: &str| calls.iter().position(|c| c == call).unwrap();
+        assert!(at("key PrintScreen") < at(&format!("evaluate {SETTLE}")));
+        assert!(at(&format!("evaluate {SETTLE}")) < at(&format!("count {CAPTURE_REMINDER}")));
+        page.state.borrow_mut().show(CAPTURE_REMINDER, "");
+        assert_eq!(
+            no_screenshot_reminder(&page).unwrap_err().message,
+            "A capture reminder appeared"
+        );
+    }
 
     #[test]
     fn an_absence_is_read_only_after_the_screen_and_a_render_settle() {

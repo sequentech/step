@@ -384,3 +384,42 @@ pub fn library() -> LibraryDef {
         ],
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn document() -> Json {
+        json!({
+            "election_event": {"id": "event"},
+            "elections": [{"id": "election", "keys_ceremony_id": null}],
+            "contests": [{"id": "contest"}],
+            "areas": [{"id": "area"}],
+            "candidates": [{"id": "alice"}],
+        })
+    }
+
+    /// From test_review_rules.py `test_a_real_key_comes_with_a_synthetic_keys_ceremony`.
+    #[test]
+    fn a_real_key_comes_with_a_synthetic_keys_ceremony() {
+        let request = publish_request(&document(), &json!("PK"), "style").unwrap();
+        assert_eq!(
+            request["election"]["keys_ceremony_id"],
+            json!(KEYS_CEREMONY_ID)
+        );
+        assert_eq!(request["public_key"], json!("PK"));
+    }
+
+    /// From test_review_rules.py `test_the_ceremony_id_is_fixed_and_the_fixture_is_untouched`.
+    #[test]
+    fn the_ceremony_id_is_fixed_and_the_fixture_is_untouched() {
+        let document = document();
+        let first = publish_request(&document, &json!("PK"), "style").unwrap();
+        let second = publish_request(&document, &json!("PK"), "style").unwrap();
+        assert_eq!(
+            first["election"]["keys_ceremony_id"],
+            second["election"]["keys_ceremony_id"]
+        );
+        assert_eq!(document["elections"][0]["keys_ceremony_id"], Json::Null);
+    }
+}

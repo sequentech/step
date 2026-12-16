@@ -627,4 +627,231 @@ mod tests {
         assert_eq!(tuple_repr(&[json!("a")]), "('a',)");
         assert_eq!(tuples_repr(&[vec![json!("a"), json!(1)]]), "[('a', 1)]");
     }
+
+    // Ported from PortalText in test_observations.py: each product's English wording
+    // of the texts the stories quote from OVCS (P8).
+
+    /// PortalText.test_release_reads_its_own_wording
+    #[test]
+    fn release_reads_its_own_wording() {
+        assert_eq!(
+            portal_text_for(
+                "a warning \"Your vote is invalid or blank\" the voter may continue past",
+                "release-10.1"
+            ),
+            "a warning \"Invalid or blank vote\" the voter may continue past"
+        );
+        assert_eq!(
+            portal_text_for(
+                "This selection will be counted as an invalid vote",
+                "release-10.1"
+            ),
+            "Selection marked will be considered invalid vote."
+        );
+        assert_eq!(
+            portal_text_for("a warning \"Review your ballot\"", "release-10.1"),
+            "a warning \"Review your ballot\""
+        );
+    }
+
+    /// PortalText.test_each_wording_is_in_the_checkouts_translations: on an OVCS
+    /// checkout the quoted texts are its English translations; on a release 10.1
+    /// checkout the mapped texts are.
+    #[test]
+    fn each_wording_is_in_the_checkouts_translations() {
+        let root = super::super::fixtures::repository_root();
+        let checkout = std::fs::read_to_string(root.join("scripts/e2e/product"))
+            .expect("scripts/e2e/product")
+            .trim()
+            .to_string();
+        let english: String = [
+            "packages/voting-portal/src/translations/en.ts",
+            "packages/ui-core/src/translations/en.ts",
+        ]
+        .iter()
+        .map(|path| root.join(path))
+        .filter(|path| path.is_file())
+        .map(|path| std::fs::read_to_string(path).expect("translations"))
+        .collect();
+        for (quoted, own) in RELEASE_TEXTS {
+            let text = if checkout == "ovcs" { quoted } else { own };
+            assert!(english.contains(&format!("\"{text}\"")), "{text}");
+        }
+    }
+}
+
+/// The cases of test_observations.py its consolidated tests above lack.
+#[cfg(test)]
+mod more {
+    use std::ffi::OsStr;
+
+    use super::*;
+    use crate::test_support::{in_child, run_with_ctx};
+
+    const KEYCLOAK: &str = "http://keycloak:8090/";
+    const PORTAL: &str = "http://localhost:3000/tenant/t/event/e";
+
+    /// Both copies of the capture guard, which must agree.
+    fn refusal(url: &str) -> Option<&'static str> {
+        let here = capture_refusal(url, KEYCLOAK, 0);
+        assert_eq!(
+            here,
+            crate::browser::session::capture_refusal(url, KEYCLOAK, 0)
+        );
+        here
+    }
+
+    /// From `Dialogs.test_unfilled_entry_with_nothing_selected`.
+    #[test]
+    fn unfilled_entry_with_nothing_selected() {
+        assert_eq!(
+            unfilled_entry("Council seats", "0 of 2 selected · No vote for this office").unwrap(),
+            "Council seats 0 of 2"
+        );
+    }
+
+    /// From `Dialogs.test_audit_placement`.
+    #[test]
+    fn audit_placement_names_each_place() {
+        assert_eq!(audit_placement(true, false), "action-row");
+        assert_eq!(audit_placement(false, true), "help-dialog");
+        assert_eq!(audit_placement(false, false), "absent");
+        assert_eq!(audit_placement(true, true), "both");
+    }
+
+    /// From `CaptureGuard.test_portal_screens_may_be_captured`.
+    #[test]
+    fn portal_screens_may_be_captured() {
+        assert_eq!(refusal(&format!("{PORTAL}/election-chooser?lang=en")), None);
+        assert_eq!(refusal(&format!("{PORTAL}/election/x/audit")), None);
+    }
+
+    /// From `CaptureGuard.test_oauth_parameters_in_the_address_are_refused`.
+    #[test]
+    fn oauth_parameters_in_the_address_are_refused() {
+        for suffix in [
+            "/login#state=s&code=c",
+            "/login?session_state=x",
+            "#access_token=t",
+        ] {
+            assert_eq!(
+                refusal(&format!("{PORTAL}{suffix}")),
+                Some("the address carries authentication parameters"),
+                "{suffix}"
+            );
+        }
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|item| (*item).to_string()).collect()
+    }
+
+    /// From `MarkedChoice.test_a_wanted_name_not_on_the_ballot_fails`: names compare as written.
+    #[test]
+    fn a_wanted_name_not_on_the_ballot_fails() {
+        assert!(require_marked(&strings(&["ALICE", "Bob"]), &[], &strings(&["Alice"])).is_err());
+    }
+
+    /// From `MarkedChoice.test_a_wrong_or_missing_mark_fails`.
+    #[test]
+    fn a_wrong_or_missing_mark_fails() {
+        let names = strings(&["Alice", "Bob"]);
+        require_marked(&names, &strings(&["Alice"]), &strings(&["Alice"])).unwrap();
+        for checked in [vec![], strings(&["Bob"]), strings(&["Alice", "Bob"])] {
+            assert!(
+                require_marked(&names, &checked, &strings(&["Alice"])).is_err(),
+                "{checked:?}"
+            );
+        }
+    }
+
+    /// From `PortalText.test_the_product_under_test_is_the_default`, on release 10.1.
+    #[test]
+    fn release_is_the_default_product_wording() {
+        let env = [("STEP_E2E_PRODUCT", OsStr::new("release-10.1"))];
+        if !in_child(
+            module_path!(),
+            "release_is_the_default_product_wording",
+            &env,
+        ) {
+            return;
+        }
+        assert_eq!(
+            portal_text("Your vote is invalid or blank").unwrap(),
+            "Invalid or blank vote"
+        );
+    }
+
+    /// From `PortalText.test_the_product_under_test_is_the_default`, on OVCS.
+    #[test]
+    fn ovcs_is_the_default_product_wording() {
+        let env = [("STEP_E2E_PRODUCT", OsStr::new("ovcs"))];
+        if !in_child(module_path!(), "ovcs_is_the_default_product_wording", &env) {
+            return;
+        }
+        assert_eq!(
+            portal_text("Your vote is invalid or blank").unwrap(),
+            "Your vote is invalid or blank"
+        );
+    }
+
+    /// From `Tool.test_missing_tool_is_reported`: no tool in the environment, the
+    /// bin directory or the checkout.
+    #[test]
+    fn missing_tool_is_reported() {
+        let empty = tempfile::tempdir().unwrap();
+        let env = [
+            ("STEP_BALLOT_AUDIT_BIN", OsStr::new("")),
+            ("STEP_E2E_BIN_DIR", empty.path().as_os_str()),
+            ("STEP_E2E_REPO_ROOT", empty.path().as_os_str()),
+        ];
+        if !in_child(module_path!(), "missing_tool_is_reported", &env) {
+            return;
+        }
+        let failure = super::super::audit_tool::binary().unwrap_err();
+        assert!(
+            failure
+                .message
+                .starts_with("The battery_audit_ballot tool is missing"),
+            "{}",
+            failure.message
+        );
+    }
+
+    /// From `Tool.test_failed_command_raises_with_the_tool_error`.
+    #[test]
+    fn failed_command_raises_with_the_tool_error() {
+        let directory = tempfile::tempdir().unwrap();
+        let tool = directory.path().join("tool");
+        let env = [("STEP_BALLOT_AUDIT_BIN", tool.as_os_str())];
+        // The parent writes the tool; the child runs it.
+        if !crate::test_support::is_child() {
+            std::fs::write(
+                &tool,
+                "#!/bin/sh\nprintf '{\"ok\":false,\"error\":\"Unknown command\"}' > \"$5\"\nexit 1\n",
+            )
+            .unwrap();
+            let mut permissions = std::fs::metadata(&tool).unwrap().permissions();
+            std::os::unix::fs::PermissionsExt::set_mode(&mut permissions, 0o755);
+            std::fs::set_permissions(&tool, permissions).unwrap();
+        }
+        if !in_child(
+            module_path!(),
+            "failed_command_raises_with_the_tool_error",
+            &env,
+        ) {
+            return;
+        }
+        let work = tempfile::tempdir().unwrap();
+        let outcome = run_with_ctx(move |ctx| {
+            super::super::audit_tool::run(ctx, "nothing", &serde_json::json!({}), work.path())
+                .map(|_| ())
+        });
+        assert_eq!(outcome.status, crate::output::Status::Fail);
+        assert!(
+            outcome.message.contains("Unknown command"),
+            "{}",
+            outcome.message
+        );
+    }
 }

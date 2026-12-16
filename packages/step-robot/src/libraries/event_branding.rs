@@ -301,20 +301,37 @@ fn kw_logo_kind(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     })
 }
 
+/// The tab title must be `title`.
+fn check_title(actual: &str, title: &str) -> Result<(), Failure> {
+    if actual != title {
+        return Err(assertion(format!(
+            "The tab title is {}, not {}",
+            repr_str(actual),
+            repr_str(title)
+        )));
+    }
+    Ok(())
+}
+
 fn kw_title(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let title = args.string("title")?;
     with_page(ctx, |page, ctx| {
-        let actual = page.title()?;
-        if actual != title {
-            return Err(assertion(format!(
-                "The tab title is {}, not {}",
-                repr_str(&actual),
-                repr_str(&title)
-            )));
-        }
+        check_title(&page.title()?, &title)?;
         ctx.info(format!("The tab title is {}.", repr_str(&title)));
         Ok(())
     })
+}
+
+/// The first branding icon's address, `None` without one, must be `address`.
+fn check_icon(actual: Option<&str>, address: &str) -> Result<(), Failure> {
+    if actual != Some(address) {
+        return Err(assertion(format!(
+            "The tab icon is {}, not {}",
+            actual.map_or_else(|| "None".into(), repr_str),
+            repr_str(address)
+        )));
+    }
+    Ok(())
 }
 
 fn kw_icon(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
@@ -327,16 +344,21 @@ fn kw_icon(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
         } else {
             None
         };
-        if actual.as_deref() != Some(address.as_str()) {
-            return Err(assertion(format!(
-                "The tab icon is {}, not {}",
-                actual.as_deref().map_or_else(|| "None".into(), repr_str),
-                repr_str(&address)
-            )));
-        }
+        check_icon(actual.as_deref(), &address)?;
         ctx.info(format!("The tab icon is {}.", repr_str(&address)));
         Ok(())
     })
+}
+
+/// The application version shown with CSS `display` must be `state`: hidden or shown.
+fn check_version(display: &str, state: &str) -> Result<(), Failure> {
+    let actual = if display == "none" { "hidden" } else { "shown" };
+    if actual != state {
+        return Err(assertion(format!(
+            "The application version is {actual} (display {display})"
+        )));
+    }
+    Ok(())
 }
 
 fn kw_version(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
@@ -348,12 +370,7 @@ fn kw_version(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
                 .first()
                 .evaluate("element => getComputedStyle(element).display")?,
         );
-        let actual = if display == "none" { "hidden" } else { "shown" };
-        if actual != state {
-            return Err(assertion(format!(
-                "The application version is {actual} (display {display})"
-            )));
-        }
+        check_version(&display, &state)?;
         ctx.info(format!("The application version is {state}."));
         Ok(())
     })
@@ -367,18 +384,34 @@ fn letter_spacing(page: &Page, name: &str) -> Result<Json, Failure> {
     Ok(title.evaluate("element => getComputedStyle(element).letterSpacing")?)
 }
 
+/// Candidate `name`'s title must show letter spacing `value`.
+fn check_spacing(name: &str, actual: &Json, value: &str) -> Result<(), Failure> {
+    if *actual != json!(value) {
+        return Err(assertion(format!(
+            "{name}'s title has letter spacing {}, not {}",
+            repr(actual),
+            repr_str(value)
+        )));
+    }
+    Ok(())
+}
+
+/// Candidate `name`'s title must not show letter spacing `value`.
+fn check_not_spacing(name: &str, actual: &Json, value: &str) -> Result<(), Failure> {
+    if *actual == json!(value) {
+        return Err(assertion(format!(
+            "{name}'s title has letter spacing {}, which it must not have",
+            repr_str(value)
+        )));
+    }
+    Ok(())
+}
+
 fn kw_spacing(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let name = args.string("name")?;
     let value = args.string("value")?;
     with_page(ctx, |page, ctx| {
-        let actual = letter_spacing(page, &name)?;
-        if actual != json!(value) {
-            return Err(assertion(format!(
-                "{name}'s title has letter spacing {}, not {}",
-                repr(&actual),
-                repr_str(&value)
-            )));
-        }
+        check_spacing(&name, &letter_spacing(page, &name)?, &value)?;
         ctx.info(format!("{name}'s title has letter spacing {value}."));
         Ok(())
     })
@@ -389,12 +422,7 @@ fn kw_not_spacing(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let value = args.string("value")?;
     with_page(ctx, |page, ctx| {
         let actual = letter_spacing(page, &name)?;
-        if actual == json!(value) {
-            return Err(assertion(format!(
-                "{name}'s title has letter spacing {}, which it must not have",
-                repr_str(&value)
-            )));
-        }
+        check_not_spacing(&name, &actual, &value)?;
         ctx.info(format!(
             "{name}'s title has letter spacing {}, not {value}.",
             py::str(&actual)
@@ -403,26 +431,51 @@ fn kw_not_spacing(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     })
 }
 
+/// How a branding screenshot is framed: the region its element is kept clear of,
+/// and the regions masked.
+struct Framing {
+    clear_of: &'static str,
+    what: &'static str,
+    mask: &'static [&'static str],
+}
+
+/// The header logo, clear of the header's voter details, which are masked.
+const LOGO_SHOT: Framing = Framing {
+    clear_of: VOTER_DETAILS,
+    what: "header's voter details",
+    mask: &[VOTER_DETAILS],
+};
+
+/// A candidate's title, clear of the page header, whose voter details are masked.
+const TITLE_SHOT: Framing = Framing {
+    clear_of: HEADER,
+    what: "page header",
+    mask: &[VOTER_DETAILS],
+};
+
+/// Saves a screenshot of `element` alone, framed as `framing` says.
+fn shoot(page: &Page, element: &Locator, framing: &Framing, shot: &str) -> Result<(), Failure> {
+    framing::clear_of(page, element, framing.clear_of, framing.what)?;
+    session::screenshot(
+        page,
+        &format!("browser/{shot}"),
+        Shot {
+            element: Some(element),
+            mask: framing.mask,
+            ..Shot::default()
+        },
+    )
+}
+
 fn kw_screenshot_logo(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
-    // Only the header logo, clear of the header's voter details, which are masked.
     let shot = args.string("shot")?;
     with_page(ctx, |page, _| {
         let logo = the_one(&page.locator(HEADER_LOGO), "The header logo")?;
-        framing::clear_of(page, &logo, VOTER_DETAILS, "header's voter details")?;
-        session::screenshot(
-            page,
-            &format!("browser/{shot}"),
-            Shot {
-                element: Some(&logo),
-                mask: &[VOTER_DETAILS],
-                ..Shot::default()
-            },
-        )
+        shoot(page, &logo, &LOGO_SHOT, &shot)
     })
 }
 
 fn kw_screenshot_title(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
-    // Only the candidate's title, clear of the page header, whose voter details are masked.
     let name = args.string("name")?;
     let shot = args.string("shot")?;
     with_page(ctx, |page, _| {
@@ -430,16 +483,7 @@ fn kw_screenshot_title(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
             &page.locator_with(voting_title()?, Filter::default().has_text(name.as_str())),
             &format!("{name}'s title"),
         )?;
-        framing::clear_of(page, &title, HEADER, "page header")?;
-        session::screenshot(
-            page,
-            &format!("browser/{shot}"),
-            Shot {
-                element: Some(&title),
-                mask: &[VOTER_DETAILS],
-                ..Shot::default()
-            },
-        )
+        shoot(page, &title, &TITLE_SHOT, &shot)
     })
 }
 
@@ -581,5 +625,86 @@ mod tests {
             "the platform logo"
         );
         assert_eq!(logo_name(b"<svg/>", &known), "an unknown image");
+    }
+
+    /// From `BrandingScreenshotTests.test_the_logo_is_kept_clear_of_the_voter_details_which_are_masked`.
+    #[test]
+    fn the_logo_is_kept_clear_of_the_voter_details_which_are_masked() {
+        assert_eq!(LOGO_SHOT.clear_of, VOTER_DETAILS);
+        assert_eq!(LOGO_SHOT.mask, [VOTER_DETAILS]);
+    }
+
+    /// From `BrandingScreenshotTests.test_a_title_is_kept_clear_of_the_page_header`; the
+    /// element framed is the element shot, as `shoot` takes one for both.
+    #[test]
+    fn a_title_is_kept_clear_of_the_page_header() {
+        assert_eq!(TITLE_SHOT.clear_of, HEADER);
+        assert_eq!(TITLE_SHOT.mask, [VOTER_DETAILS]);
+    }
+
+    /// From `SpacingTests.test_the_spacing_shown_must_equal_the_expected_value`.
+    #[test]
+    fn the_spacing_shown_must_equal_the_expected_value() {
+        check_spacing("Alice", &json!("0.15008px"), "0.15008px").unwrap();
+        assert!(check_spacing("Alice", &json!("0.15008px"), "normal").is_err());
+    }
+
+    /// From `SpacingTests.test_a_spacing_that_must_not_be_shown_fails_when_it_is`.
+    #[test]
+    fn a_spacing_that_must_not_be_shown_fails_when_it_is() {
+        check_not_spacing("Alice", &json!("0.15008px"), "7px").unwrap();
+        let failure = check_not_spacing("Alice", &json!("7px"), "7px").unwrap_err();
+        assert!(failure.message.contains("7px"), "{}", failure.message);
+    }
+
+    /// From `ReleaseTabTests.test_the_tab_title_must_be_the_event_title`.
+    #[test]
+    fn the_tab_title_must_be_the_event_title() {
+        check_title("Robot Council Vote 2026", "Robot Council Vote 2026").unwrap();
+        assert!(check_title("Voting portal", "Robot Council Vote 2026").is_err());
+    }
+
+    /// From `ReleaseTabTests.test_the_tab_icon_is_the_first_branding_icon_and_none_without_one`;
+    /// the keyword reads the first icon's address, or none without one.
+    #[test]
+    fn the_tab_icon_is_the_first_branding_icon_and_none_without_one() {
+        check_icon(Some("/favicon-96x96.png"), "/favicon-96x96.png").unwrap();
+        assert!(check_icon(None, "data:,").is_err());
+    }
+
+    /// From `ReleaseTabTests.test_a_version_without_display_is_hidden`.
+    #[test]
+    fn a_version_without_display_is_hidden() {
+        check_version("none", "hidden").unwrap();
+        check_version("block", "shown").unwrap();
+        assert!(check_version("none", "shown").is_err());
+    }
+
+    /// VotingTitleTests.test_each_product_reads_its_own_voting_screen (test_event_branding.py), on OVCS.
+    #[test]
+    fn ovcs_reads_its_own_voting_screen() {
+        let env = [("STEP_E2E_PRODUCT", std::ffi::OsStr::new("ovcs"))];
+        if !crate::test_support::in_child(module_path!(), "ovcs_reads_its_own_voting_screen", &env)
+        {
+            return;
+        }
+        assert_eq!(voting_title().unwrap(), ".candidate-item .candidate-title");
+    }
+
+    /// VotingTitleTests.test_each_product_reads_its_own_voting_screen, on release 10.1.
+    #[test]
+    fn release_reads_its_own_voting_screen() {
+        let env = [("STEP_E2E_PRODUCT", std::ffi::OsStr::new("release-10.1"))];
+        if !crate::test_support::in_child(
+            module_path!(),
+            "release_reads_its_own_voting_screen",
+            &env,
+        ) {
+            return;
+        }
+        assert_eq!(
+            voting_title().unwrap(),
+            ".voting-screen .contest .candidate-item .candidate-title"
+        );
     }
 }

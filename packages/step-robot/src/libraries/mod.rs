@@ -31,6 +31,8 @@ pub mod lane_guard;
 mod live_pages;
 pub mod observations;
 pub mod plurality_election;
+#[cfg(test)]
+mod portal_offline_tests;
 pub mod portal_voter;
 pub mod process;
 pub mod product;

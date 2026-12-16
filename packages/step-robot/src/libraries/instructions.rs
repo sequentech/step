@@ -242,6 +242,17 @@ pub fn library() -> LibraryDef {
 mod tests {
     use super::*;
 
+    /// The OVCS wording comes from the voting portal's translations, which only an
+    /// OVCS checkout has (`scripts/e2e/product`), as test_instructions.py skipped.
+    fn ovcs_checkout() -> bool {
+        let path = fixtures::repository_root().join("scripts/e2e/product");
+        let ovcs = std::fs::read_to_string(path).is_ok_and(|text| text.trim() == product::OVCS);
+        if !ovcs {
+            eprintln!("skipped: needs the OVCS voting portal translations");
+        }
+        ovcs
+    }
+
     fn contest(max_votes: i64, description: &str, french: &str) -> Json {
         json!({
             "max_votes": max_votes,
@@ -251,19 +262,6 @@ mod tests {
                 "fr": {"name": "Maire", "description": french},
             }},
         })
-    }
-
-    /// The OVCS wording comes from the voting portal's translations, which only an OVCS
-    /// checkout has.
-    fn ovcs_checkout() -> bool {
-        let named =
-            std::fs::read_to_string(fixtures::repository_root().join("scripts/e2e/product"))
-                .unwrap_or_default();
-        if named.trim() == product::OVCS {
-            return true;
-        }
-        eprintln!("skipped: needs the OVCS voting portal translations");
-        false
     }
 
     #[test]
@@ -309,11 +307,18 @@ mod tests {
 
     #[test]
     fn authored_descriptions_are_kept_and_contradictions_listed() {
+        if !ovcs_checkout() {
+            return;
+        }
         let mut document = json!({"contests": [contest(2, "Choose one councillor.", "Choisissez un conseiller.")]});
         follow_for(true, &mut document).expect("follow");
         assert_eq!(
             document["contests"][0]["description"],
             json!("Choose one councillor.")
+        );
+        assert_eq!(
+            document["contests"][0]["presentation"]["i18n"]["fr"]["description"],
+            json!("Choisissez un conseiller.")
         );
         let document =
             json!({"contests": [contest(2, "Vote for no more than 1", "Votez pour 2 au maximum")]});
@@ -339,5 +344,85 @@ mod tests {
         assert!(!contradictions(&document).is_empty());
         follow_for(true, &mut document).expect("follow");
         assert!(contradictions(&document).is_empty());
+    }
+
+    // Ported from test_instructions.py.
+
+    /// Instructions.test_one_selection_reads_as_the_ovcs_translation_says
+    #[test]
+    fn one_selection_reads_as_the_ovcs_translation_says() {
+        if !ovcs_checkout() {
+            return;
+        }
+        let mut document =
+            json!({"contests": [contest(1, "Vote for no more than 1", "Votez pour au plus 1")]});
+        follow_for(true, &mut document).expect("follow");
+        assert_eq!(
+            document["contests"][0]["presentation"]["i18n"]["fr"]["description"],
+            json!("Votez pour 1 au maximum")
+        );
+        assert_eq!(
+            document["contests"][0]["description"],
+            json!("Vote for no more than 1")
+        );
+    }
+
+    /// Instructions.test_wording_comes_from_the_ovcs_portal_translations
+    #[test]
+    fn wording_comes_from_the_ovcs_portal_translations() {
+        if !ovcs_checkout() {
+            return;
+        }
+        assert_eq!(
+            wording_for(true, "en", "3").ok(),
+            Some("Vote for no more than 3".into())
+        );
+        assert_eq!(
+            wording_for(true, "fr", "3").ok(),
+            Some("Votez pour 3 au maximum".into())
+        );
+    }
+
+    /// ReleaseInstructions.test_wording_is_the_fixtures_own
+    #[test]
+    fn release_wording_is_the_fixtures_own() {
+        assert_eq!(
+            wording_for(false, "en", "2").ok(),
+            Some("Vote for no more than 2".into())
+        );
+        assert_eq!(
+            wording_for(false, "fr", "3").ok(),
+            Some("Votez pour au plus 3".into())
+        );
+    }
+
+    /// ReleaseInstructions.test_the_inherited_instruction_follows_two_selections
+    #[test]
+    fn release_inherited_instruction_follows_two_selections() {
+        let mut document =
+            json!({"contests": [contest(2, "Vote for no more than 1", "Votez pour au plus 1")]});
+        follow_for(false, &mut document).expect("follow");
+        let changed = &document["contests"][0];
+        assert_eq!(changed["description"], json!("Vote for no more than 2"));
+        assert_eq!(
+            changed["presentation"]["i18n"]["en"]["description"],
+            json!("Vote for no more than 2")
+        );
+        assert_eq!(
+            changed["presentation"]["i18n"]["fr"]["description"],
+            json!("Votez pour au plus 2")
+        );
+        assert!(contradictions(&document).is_empty());
+    }
+
+    /// ReleaseInstructions.test_an_authored_description_is_kept
+    #[test]
+    fn release_keeps_an_authored_description() {
+        let mut document = json!({"contests": [contest(2, "Choose one councillor.", "Choisissez un conseiller.")]});
+        follow_for(false, &mut document).expect("follow");
+        assert_eq!(
+            document["contests"][0]["description"],
+            json!("Choose one councillor.")
+        );
     }
 }
