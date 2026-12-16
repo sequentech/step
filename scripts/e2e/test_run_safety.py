@@ -1375,14 +1375,17 @@ class BatteryRunSafety(unittest.TestCase):
 
     def test_the_test_credential_issuer_needs_step_robot_in_the_binaries(self):
         result = self.run_battery("--lanes", "browser", "--skip-images", "--skip-build",
-                                  STEP_E2E_PROJECT="battery-issuer-tool", STEP_E2E_CREDENTIAL_ISSUER="test")  # fmt: skip
+                                  STEP_E2E_PROJECT="battery-issuer-tool",
+                                  STEP_E2E_CREDENTIAL_ISSUER="test")  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         (self.root / ".cache/backend-e2e/bin/step-robot").unlink()
         self.log.unlink()
         result = self.run_battery("--lanes", "browser", "--skip-images", "--skip-build",
-                                  STEP_E2E_PROJECT="battery-issuer-tool", STEP_E2E_CREDENTIAL_ISSUER="test")  # fmt: skip
+                                  STEP_E2E_PROJECT="battery-issuer-tool",
+                                  STEP_E2E_CREDENTIAL_ISSUER="test")  # fmt: skip
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Missing battery tool(s): " + str(self.root / ".cache/backend-e2e/bin/step-robot"), result.stderr)
+        missing = self.root / ".cache/backend-e2e/bin/step-robot"
+        self.assertIn(f"Missing battery tool(s): {missing}", result.stderr)
         self.assertEqual(self.compose("up"), [])
         # Without the issuer the browser lane needs no step-robot binary.
         result = self.run_battery("--lanes", "browser", "--skip-images", "--skip-build",

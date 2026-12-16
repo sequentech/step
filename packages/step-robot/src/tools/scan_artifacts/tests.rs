@@ -109,6 +109,8 @@ fn the_signer_policy_and_its_source_links_are_public_references() {
         format!("unrelated_{field}"),
         format!("{stem}_board.rs"),
         format!("{stem}_signers"),
+        // A reply clipped inside the field (BatteryElection's import refusal used to be).
+        format!("x {}", &field[..field.len() - 3]),
     ] {
         assert_eq!(
             scan.found("coverage.md", &format!("{refs} {extra}")),

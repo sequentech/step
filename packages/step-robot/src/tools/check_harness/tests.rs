@@ -369,3 +369,320 @@ fn the_preflight_runs_while_python_unit_tests_remain() {
         )]
     );
 }
+
+// test_check_harness.py: the rules on a synthetic workflow and battery.
+
+const SUITE: &str = "*** Test Cases ***\nCore case\n    [Tags]    lane-core\n    No Operation\n\nStack case\n    [Tags]    lane-stack\n    No Operation\n";
+const PLURALITY: &str = "*** Test Cases ***\nFive ballots\n    No Operation\n";
+
+/// A workflow that derives its matrix and the aggregate's expected shards from the plan.
+fn derived_workflow(plan: &str) -> String {
+    format!(
+        "jobs:\n  plan:\n    steps:\n      - run: step-robot select --plan {plan} --github-output \"$GITHUB_OUTPUT\"\n  battery:\n    strategy:\n      matrix:\n        include: ${{{{ fromJSON(needs.plan.outputs.matrix) }}}}\n\n  coverage:\n    env:\n      ROBOT_SHARDS: ${{{{ needs.plan.outputs.shards }}}}\n    steps:\n      - run: step-robot coverage --strict\n"
+    )
+}
+
+struct Shards {
+    _directory: tempfile::TempDir,
+    base: PathBuf,
+    plurality: PathBuf,
+    plan: PathBuf,
+    workflow: PathBuf,
+    shards: Vec<Json>,
+}
+
+impl Shards {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().to_path_buf();
+        let base = root.join("battery");
+        std::fs::create_dir_all(base.join("fam")).unwrap();
+        std::fs::write(base.join("fam/fam.robot"), SUITE).unwrap();
+        std::fs::create_dir(base.join("other")).unwrap();
+        std::fs::write(
+            base.join("other/other.robot"),
+            SUITE
+                .replace("lane-stack", "lane-core")
+                .replace("Stack", "More"),
+        )
+        .unwrap();
+        let plurality = root.join("plurality.robot");
+        std::fs::write(&plurality, PLURALITY).unwrap();
+        Self {
+            _directory: directory,
+            base,
+            plurality,
+            plan: root.join("battery-shards.json"),
+            workflow: root.join("robot-election.yml"),
+            shards: vec![
+                serde_json::json!({"shard": "core-fam", "lanes": "core", "paths": ["fam"]}),
+                serde_json::json!({"shard": "stack-fam", "lanes": "stack", "paths": ["fam"]}),
+                serde_json::json!({"shard": "core-other", "lanes": "core", "paths": ["other"]}),
+            ],
+        }
+    }
+
+    fn with(&self, extra: &[Json]) -> Vec<Json> {
+        self.shards.iter().chain(extra).cloned().collect()
+    }
+
+    fn problems(&self, shards: Option<&[Json]>, workflow: Option<&str>) -> Vec<String> {
+        let shards = shards.unwrap_or(&self.shards);
+        std::fs::write(
+            &self.plan,
+            serde_json::json!({ "shards": shards }).to_string(),
+        )
+        .unwrap();
+        let workflow =
+            workflow.map_or_else(|| derived_workflow("battery-shards.json"), String::from);
+        std::fs::write(&self.workflow, workflow).unwrap();
+        shard_problems(
+            &checkout(),
+            &self.plan,
+            &self.workflow,
+            &self.base,
+            &self.plurality,
+        )
+    }
+
+    fn plan_name(&self) -> String {
+        checkout().relative(&self.plan)
+    }
+}
+
+#[test]
+fn a_complete_plan_and_a_derived_workflow_pass() {
+    assert_eq!(Shards::new().problems(None, None), Vec::<String>::new());
+}
+
+#[test]
+fn each_case_in_exactly_one_shard() {
+    let shards = Shards::new();
+    let found = shards.problems(Some(&shards.shards[..2]), None);
+    assert!(found
+        .iter()
+        .any(|p| p.contains("other.robot") && p.contains("'Core case'") && p.contains("0 shards")));
+    let twice = shards.problems(
+        Some(
+            &shards.with(&[serde_json::json!({"shard": "core-all", "lanes": "core", "paths": []})]),
+        ),
+        None,
+    );
+    assert!(twice.iter().any(|p| p.contains("runs in 2 shards")));
+}
+
+#[test]
+fn a_shard_that_selects_no_case_fails() {
+    let shards = Shards::new();
+    let found = shards.problems(
+        Some(&shards.with(&[
+            serde_json::json!({"shard": "browser-fam", "lanes": "browser", "paths": ["fam"]}),
+        ])),
+        None,
+    );
+    assert_eq!(
+        found,
+        [format!(
+            "{}: shard browser-fam selects no case",
+            shards.plan_name()
+        )]
+    );
+}
+
+#[test]
+fn the_plurality_shard_runs_the_plurality_story_with_its_electorate() {
+    let shards = Shards::new();
+    let all = shards.with(&[serde_json::json!({"shard": "plurality", "lanes": "plurality", "paths": [], "electorate": 1000})]);
+    assert_eq!(shards.problems(Some(&all), None), Vec::<String>::new());
+    std::fs::write(&shards.plurality, "*** Test Cases ***\n").unwrap();
+    assert_eq!(
+        shards.problems(Some(&all), None),
+        [format!(
+            "{}: shard plurality selects no case",
+            shards.plan_name()
+        )]
+    );
+}
+
+#[test]
+fn a_malformed_or_duplicate_shard_fails() {
+    let shards = Shards::new();
+    for (extra, wanted) in [
+        (shards.shards[0].clone(), "core-fam is listed twice"),
+        (
+            serde_json::json!({"shard": "x", "lanes": "core,nightly", "paths": []}),
+            "unknown lane",
+        ),
+        (
+            serde_json::json!({"shard": "x", "lanes": "core", "paths": ["absent"]}),
+            "does not exist",
+        ),
+        (
+            serde_json::json!({"shard": "x", "lanes": "core", "paths": "fam"}),
+            "paths must be a list",
+        ),
+    ] {
+        let found = shards.problems(Some(&shards.with(&[extra])), None);
+        assert!(
+            found.iter().any(|p| p.contains(wanted)),
+            "{wanted}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_workflow_matrix_that_is_not_the_plan_fails() {
+    let shards = Shards::new();
+    let workflow = derived_workflow("battery-shards.json");
+    let fixed = workflow.replace(
+        "include: ${{ fromJSON(needs.plan.outputs.matrix) }}",
+        "include:\n          - shard: core-fam\n            lanes: core\n            paths: 'fam'",
+    );
+    assert!(shards
+        .problems(None, Some(&fixed))
+        .iter()
+        .any(|p| p.contains("matrix")));
+    let listed = workflow.replace(
+        "${{ needs.plan.outputs.shards }}",
+        "core-fam=core stack-fam=stack",
+    );
+    assert!(shards
+        .problems(None, Some(&listed))
+        .iter()
+        .any(|p| p.contains("ROBOT_SHARDS")));
+    let other = derived_workflow("other-plan.json");
+    assert!(shards
+        .problems(None, Some(&other))
+        .iter()
+        .any(|p| p.contains("--plan")));
+}
+
+#[test]
+fn a_missing_plan_or_workflow_is_a_problem_not_a_crash() {
+    let shards = Shards::new();
+    let missing = shards.workflow.with_file_name("absent.yml");
+    let checkout = checkout();
+    assert_eq!(
+        preflight_problems(&checkout, &missing),
+        [format!("{}: no such workflow", missing.display())]
+    );
+    std::fs::write(&shards.workflow, derived_workflow("battery-shards.json")).unwrap();
+    assert_eq!(
+        shard_problems(
+            &checkout,
+            &missing,
+            &shards.workflow,
+            &shards.base,
+            &shards.plurality
+        ),
+        [format!("{}: no such shard plan", missing.display())]
+    );
+    std::fs::write(
+        &shards.plan,
+        serde_json::json!({ "shards": shards.shards }).to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        shard_problems(
+            &checkout,
+            &shards.plan,
+            &missing,
+            &shards.base,
+            &shards.plurality
+        ),
+        [format!("{}: no such workflow", missing.display())]
+    );
+}
+
+#[test]
+fn each_product_selection_is_partitioned_on_its_own() {
+    // A case only one product runs still lands in one shard of that product's selection, and a
+    // shard whose only cases belong to the other product selects nothing for this one.
+    let shards = Shards::new();
+    std::fs::write(
+        shards.base.join("fam/fam.robot"),
+        SUITE.replace("lane-stack", "lane-stack    product:ovcs"),
+    )
+    .unwrap();
+    assert_eq!(
+        shards.problems(None, None),
+        [format!(
+            "release-10.1 selection: {}: shard stack-fam selects no case",
+            shards.plan_name()
+        )]
+    );
+    let both =
+        shards.with(&[serde_json::json!({"shard": "stack-all", "lanes": "stack", "paths": []})]);
+    let found = shards.problems(Some(&both), None);
+    assert!(
+        found
+            .iter()
+            .any(|p| p.starts_with("ovcs selection: ") && p.contains("runs in 2 shards")),
+        "{found:?}"
+    );
+}
+
+fn product_tag_problems(tags: &str) -> Vec<String> {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::create_dir(directory.path().join("fam")).unwrap();
+    std::fs::write(
+        directory.path().join("fam/fam.robot"),
+        format!("*** Test Cases ***\nTagged case\n    [Tags]    lane-core    layer:core-library    {tags}\n    No Operation\n"),
+    )
+    .unwrap();
+    let (mut lanes, layers) = lane_problems(directory.path());
+    lanes.extend(layers);
+    lanes
+}
+
+#[test]
+fn no_tag_or_one_known_product_tag_passes() {
+    for tags in ["", "product:ovcs", "product:release-10.1"] {
+        assert_eq!(product_tag_problems(tags), Vec::<String>::new(), "{tags}");
+    }
+}
+
+#[test]
+fn two_or_unknown_product_tags_fail() {
+    for tags in ["product:ovcs    product:release-10.1", "product:10.1"] {
+        let found = product_tag_problems(tags);
+        assert!(found.iter().any(|p| p.contains("product tag")), "{found:?}");
+    }
+}
+
+#[test]
+fn the_product_file_names_a_known_product() {
+    use std::ffi::OsStr;
+    if crate::test_support::in_child(
+        module_path!(),
+        "the_product_file_names_a_known_product",
+        &[("STEP_E2E_PRODUCT", OsStr::new("release-10.1"))],
+    ) {
+        assert_eq!(product_problems(&checkout().root), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn an_unknown_product_is_a_problem() {
+    use std::ffi::OsStr;
+    if crate::test_support::in_child(
+        module_path!(),
+        "an_unknown_product_is_a_problem",
+        &[("STEP_E2E_PRODUCT", OsStr::new("10.1"))],
+    ) {
+        assert!(!product_problems(&checkout().root).is_empty());
+    }
+}
+
+#[test]
+fn every_runner_script_is_checked() {
+    // Each product branch has its own runner scripts; every one of them is checked.
+    let checkout = checkout();
+    let names: BTreeSet<String> = scripts(&checkout)
+        .iter()
+        .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    for name in ["run.sh", "build.sh", "free_space.sh", "run-battery.sh"] {
+        assert!(names.contains(name), "{name}");
+    }
+}
