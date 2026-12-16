@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Developers Windmill | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5030/docs/developers/windmill/developers_windmill"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Developers Windmill | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5030/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5030/docs/developers/windmill/developers_windmill"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5030/docs/developers/windmill/developers_windmill" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5030/docs/developers/windmill/developers_windmill" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Developers Windmill","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5030/docs/developers/windmill/developers_windmill"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5030/assets/css/styles.fc78c976.css">
-<script src="/docusaurus/pr-preview/pr-5030/assets/js/runtime~main.4890bd49.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5030/assets/js/runtime~main.83a5385f.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5030/assets/js/main.86c7da54.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -202,12 +202,16 @@ already has as many deliveries in flight as allowed, or when it stops before
 the event is confirmed. The <code>relay_electoral_log_outbox</code> beat task publishes
 such events, oldest first, in transactions of up to
 <code>WINDMILL_ELECTORAL_LOG_RELAY_BATCH</code> rows, and deletes those RabbitMQ confirms.
+A run stops at a batch of which none is confirmed, and the next run tries it
+again.
 While RabbitMQ is down, votes are still accepted and the outbox grows. The relay
-logs <code>oldest_age_secs</code>, and warns when events wait longer than a relay run:
-alert on that warning.</p>
+logs <code>oldest_age_secs</code>, and warns when events wait longer than a relay run. It
+does not run while RabbitMQ is down, so that warning cannot report an outage:
+alert on Harvest&#x27;s &quot;some left for the relay&quot; warning, or on the age of the
+oldest row in <code>sequent_backend.electoral_log_outbox</code>.</p>
 <p>Harvest logs its delivery counters every 10 seconds, when they changed.
-<code>permits_exhausted</code>, <code>unavailable</code>, <code>publish_failed</code> and <code>delete_dropped</code>
-count the events left to the relay.</p>
+<code>permits_exhausted</code>, <code>publish_failed</code> and <code>delete_dropped</code> count the events
+left to the relay.</p>
 <table><thead><tr><th>Variable</th><th>Default</th><th>Read by</th><th>Meaning</th></tr></thead><tbody><tr><td><code>HARVEST_ELECTORAL_LOG_DELIVERY_PERMITS</code></td><td>512</td><td>Harvest, Windmill</td><td>Most deliveries in flight per process (at most 65,536)</td></tr><tr><td><code>HARVEST_ELECTORAL_LOG_DELIVERY_TIMEOUT_MS</code></td><td>5000</td><td>Harvest, Windmill</td><td>Longest a delivery waits for RabbitMQ</td></tr><tr><td><code>HARVEST_ELECTORAL_LOG_DELETE_FLUSH_MS</code></td><td>100</td><td>Harvest, Windmill</td><td>Longest a confirmed row waits for its batch delete</td></tr><tr><td><code>HARVEST_ELECTORAL_LOG_DELETE_FLUSH_MAX</code></td><td>512</td><td>Harvest, Windmill</td><td>Most rows per delete</td></tr><tr><td><code>HARVEST_ELECTORAL_LOG_DELETE_QUEUE</code></td><td>4096</td><td>Harvest, Windmill</td><td>Most confirmed rows waiting to be deleted (at most 1,048,576)</td></tr><tr><td><code>WINDMILL_ELECTORAL_LOG_RELAY_DELAY_SECS</code></td><td>15</td><td>Windmill</td><td>Age before the relay publishes an event (at most 3,600)</td></tr><tr><td><code>WINDMILL_ELECTORAL_LOG_RELAY_BATCH</code></td><td>1024</td><td>Windmill</td><td>Most rows per relay transaction</td></tr><tr><td><code>WINDMILL_ELECTORAL_LOG_RELAY_CONFIRM_WINDOW</code></td><td>512</td><td>Windmill</td><td>Most relayed events waiting for their confirmation (at most 65,536)</td></tr><tr><td><code>WINDMILL_ELECTORAL_LOG_RELAY_BUDGET_SECS</code></td><td>30</td><td>Windmill</td><td>Longest a relay run publishes (at most 600)</td></tr></tbody></table>
 <p>Values must be positive integers within the limits shown, and Harvest and
 Windmill refuse to start otherwise. The delivery timeout plus the delete flush interval must not exceed
