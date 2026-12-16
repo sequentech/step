@@ -817,6 +817,11 @@ async fn upgrading_an_event_database_completes_its_ballot_box() -> Result<()> {
              DROP TRIGGER ballot_box_seal_guard_truncate ON ballot_box_ballot_{suffix};
              DROP TRIGGER ballot_box_seal_guard_truncate ON ballot_box_ballot;
              DROP TRIGGER ballot_box_seal_guard ON ballot_box_ballot;
+             DROP TRIGGER ballot_box_write_guard_truncate ON ballot_box_ballot_{suffix};
+             DROP TRIGGER ballot_box_write_guard_truncate ON ballot_box_ballot;
+             DROP TRIGGER ballot_box_write_guard ON ballot_box_ballot;
+             DROP TRIGGER ballot_box_write_guard_truncate ON ballot_box_received;
+             DROP TRIGGER ballot_box_write_guard ON ballot_box_received;
              DROP TABLE ballot_box_seal;"
         ))
         .await?;
@@ -839,8 +844,30 @@ async fn upgrading_an_event_database_completes_its_ballot_box() -> Result<()> {
         [
             "ballot_box_seal_guard",
             "ballot_box_seal_guard_truncate",
+            "ballot_box_write_guard",
+            "ballot_box_write_guard_truncate",
             "ballot_privacy_guard",
             "ballot_privacy_participation"
+        ]
+    );
+    let received_triggers: Vec<String> = store
+        .client()
+        .await?
+        .query(
+            "SELECT tgname::text FROM pg_trigger WHERE tgrelid = $1::text::regclass ORDER BY 1",
+            &[&format!("ballot_box_received_{suffix}")],
+        )
+        .await?
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert_eq!(
+        received_triggers,
+        [
+            "ballot_box_write_guard",
+            "ballot_box_write_guard_truncate",
+            "received_privacy_evidence",
+            "received_privacy_guard"
         ]
     );
     assert!(!store.has_ballot_box_seals(&event_id).await?);

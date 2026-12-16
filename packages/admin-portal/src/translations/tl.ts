@@ -1657,7 +1657,7 @@ const tagalogTranslation: TranslationType = {
                         "Nasa bulletin board na ang isang seal para sa ballot box na ito.",
                     noBoard: "Walang bulletin board ang election event.",
                     unknownChannel: "May balotang hindi kilala ang voting channel.",
-                    unrecorded: "May balotang walang cast-vote record sa bulletin board.",
+                    unrecorded: "May balotang walang katugmang cast-vote record sa bulletin board.",
                 },
                 incident: {
                     title_one: "{{count}} ballot box ang hindi na-seal",
