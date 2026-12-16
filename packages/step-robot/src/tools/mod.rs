@@ -15,8 +15,12 @@ use std::path::{Path, PathBuf};
 
 pub mod coverage;
 pub mod credential_issuer;
+pub mod difflib;
 pub mod plan_configurations;
+pub mod product;
 pub mod robot_data;
+pub mod scan_artifacts;
+pub mod select;
 pub mod stories;
 
 /// One subcommand: its name and its entry point, given the arguments after the name.
@@ -27,6 +31,9 @@ const TOOLS: &[(&str, Tool)] = &[
     ("coverage", coverage::run),
     ("credential-issuer", credential_issuer::run),
     ("plan-configurations", plan_configurations::run),
+    ("product", product::run),
+    ("scan-artifacts", scan_artifacts::run),
+    ("select", select::run),
 ];
 
 /// The names of the tools, for help text.
