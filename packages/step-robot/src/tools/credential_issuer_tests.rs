@@ -28,7 +28,13 @@ fn make_certs() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/e2e/credential_issuer/make-certs.sh")
 }
 
+/// The certificates come from the OVCS stack's make-certs.sh and the openssl command; a
+/// release 10.1 checkout has no test credential issuer.
 fn have_openssl() -> bool {
+    if !make_certs().is_file() {
+        eprintln!("skipped: needs scripts/e2e/credential_issuer/make-certs.sh");
+        return false;
+    }
     let found = Command::new("openssl")
         .arg("version")
         .output()

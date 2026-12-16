@@ -25,9 +25,10 @@ fn the_runner_scripts_run_under_bash_3_2() {
         bash_problems(&checkout, &scripts(&checkout)),
         Vec::<String>::new()
     );
-    assert!(scripts(&checkout)
-        .iter()
-        .any(|s| s.ends_with("run-battery.sh")));
+    // This checkout's battery runner: run-battery.sh on OVCS, run.sh on release 10.1.
+    let named = crate::libraries::product::product_of(&checkout.root).unwrap();
+    let runner = crate::tools::product::runner_script(&named);
+    assert!(scripts(&checkout).iter().any(|s| s.ends_with(runner)));
     let directory = tempfile::tempdir().unwrap();
     let script = directory.path().join("run.sh");
     std::fs::write(

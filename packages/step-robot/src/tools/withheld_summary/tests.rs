@@ -12,6 +12,12 @@ fn repo() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// This checkout's battery runner: run-battery.sh on OVCS, run.sh on release 10.1.
+fn runner() -> PathBuf {
+    let named = crate::libraries::product::product_of(&repo()).unwrap();
+    repo().join(super::super::product::runner_script(&named))
+}
+
 const OUTPUT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <robot generator="Robot 7.1" rpa="false" schemaversion="5">
 <suite id="s1" name="Shard" source="/x/shard.robot">
@@ -42,7 +48,7 @@ fn browser() -> Vec<String> {
 
 #[test]
 fn the_default_lanes_are_read_from_run_battery() {
-    let lanes = lanes(&repo().join("scripts/e2e/run-battery.sh")).unwrap();
+    let lanes = lanes(&runner()).unwrap();
     assert_eq!(lanes, ["core", "plurality", "stack", "browser"]);
     for lane in super::super::coverage::LANES {
         assert!(lanes.iter().any(|l| l == lane), "{lane}");
@@ -91,7 +97,7 @@ fn the_combined_rebot_output_is_never_counted_again() {
     lane_dir(results, "browser", OUTPUT);
     lane_dir(results, "combined", OUTPUT);
     lane_dir(results, "stray", "<robot><suite");
-    let lanes = lanes(&repo().join("scripts/e2e/run-battery.sh")).unwrap();
+    let lanes = lanes(&runner()).unwrap();
     let (found, unreadable) = cases(results, &lanes).unwrap();
     assert_eq!(
         found

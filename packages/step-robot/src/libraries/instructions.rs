@@ -253,8 +253,24 @@ mod tests {
         })
     }
 
+    /// The OVCS wording comes from the voting portal's translations, which only an OVCS
+    /// checkout has.
+    fn ovcs_checkout() -> bool {
+        let named =
+            std::fs::read_to_string(fixtures::repository_root().join("scripts/e2e/product"))
+                .unwrap_or_default();
+        if named.trim() == product::OVCS {
+            return true;
+        }
+        eprintln!("skipped: needs the OVCS voting portal translations");
+        false
+    }
+
     #[test]
     fn ovcs_follows_the_portal_translations() {
+        if !ovcs_checkout() {
+            return;
+        }
         let mut document =
             json!({"contests": [contest(2, "Vote for no more than 1", "Votez pour au plus 1")]});
         follow_for(true, &mut document).expect("follow");
@@ -312,6 +328,9 @@ mod tests {
 
     #[test]
     fn the_fixture_contest_is_consistent_once_followed() {
+        if !ovcs_checkout() {
+            return;
+        }
         let mut document =
             fixtures::council_event("http://127.0.0.1:3000", "unit").expect("fixture");
         for item in document["contests"].as_array_mut().expect("contests") {

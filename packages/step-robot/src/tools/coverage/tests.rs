@@ -1127,6 +1127,21 @@ fn stated(pattern: &str) -> usize {
 #[test]
 fn the_reviewed_index_pins_rows_scopes_domains_and_levels() {
     let index = crate::tools::root().join(INDEX);
+    // A release 10.1 checkout's index holds the release rows only, pinned as its checker states.
+    let named = crate::libraries::product::product_of(&crate::tools::root()).unwrap();
+    if named != crate::libraries::product::OVCS {
+        let mut excluded = IndexMap::new();
+        let rows = index_rows(&index, Some(&mut excluded), branch_of(&named)).unwrap();
+        let domains: Vec<_> = rows.iter().filter(|row| !row.discrete.is_empty()).collect();
+        let scopes: BTreeSet<&Option<String>> = rows.iter().map(|row| &row.scope).collect();
+        assert_eq!((rows.len(), scopes.len(), domains.len()), (224, 34, 96));
+        assert_eq!(
+            domains.iter().map(|row| row.discrete.len()).sum::<usize>(),
+            225
+        );
+        assert_eq!(excluded.values().sum::<usize>(), 31);
+        return;
+    }
     let mut excluded = IndexMap::new();
     let rows = index_rows(&index, Some(&mut excluded), "OVCS").unwrap();
     let domains = rows.iter().filter(|row| !row.discrete.is_empty()).count();
