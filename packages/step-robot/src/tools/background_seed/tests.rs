@@ -29,7 +29,7 @@ fn an_explicit_seed_wins_over_the_environment_and_the_default() {
 
 #[test]
 fn the_seed_is_recorded_with_one_line_replays_of_both_background_suites() {
-    let text = record(24751, "environment");
+    let text = record(24751, "environment", "scripts/e2e/run-battery.sh");
     let recorded: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(
         (recorded["seed"].as_u64(), recorded["source"].as_str()),
@@ -78,4 +78,21 @@ fn the_replayed_suites_exist_where_the_shards_run_them() {
         .map(|row| row["paths"].clone())
         .collect();
     assert_eq!(cores, [serde_json::json!([])]);
+}
+
+#[test]
+fn the_replay_names_each_product_lines_runner() {
+    use crate::tools::product::{runner_command, runner_script};
+    assert_eq!(runner_script("ovcs"), "scripts/e2e/run-battery.sh");
+    assert_eq!(runner_script("release-10.1"), "scripts/e2e/run.sh");
+    let release = replay(7, runner_command("release-10.1"));
+    assert_eq!(
+        release["core"],
+        "scripts/e2e/run.sh --suite robot --lanes core --paths ballot --seed 7 --include family:ballot-background"
+    );
+    let ovcs = replay(7, runner_command("ovcs"));
+    assert!(ovcs["stack"]
+        .as_str()
+        .unwrap()
+        .starts_with("scripts/e2e/run-battery.sh --lanes stack --paths tally --seed 7 --test \""));
 }

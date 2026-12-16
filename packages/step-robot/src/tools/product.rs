@@ -10,6 +10,25 @@ use anyhow::Result;
 
 use crate::libraries::product;
 
+/// The battery runner of a product line, from the checkout root: `run-battery.sh` on OVCS,
+/// `run.sh` on release 10.1.
+pub fn runner_script(named: &str) -> &'static str {
+    if named == "release-10.1" {
+        "scripts/e2e/run.sh"
+    } else {
+        "scripts/e2e/run-battery.sh"
+    }
+}
+
+/// The command that runs the battery on a product line, ahead of its lane options.
+pub fn runner_command(named: &str) -> &'static str {
+    if named == "release-10.1" {
+        "scripts/e2e/run.sh --suite robot"
+    } else {
+        "scripts/e2e/run-battery.sh"
+    }
+}
+
 /// `step-robot product ARGS...`.
 ///
 /// # Errors

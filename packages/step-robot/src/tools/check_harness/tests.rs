@@ -682,7 +682,7 @@ fn every_runner_script_is_checked() {
         .iter()
         .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
-    for name in ["run.sh", "build.sh", "free_space.sh", "run-battery.sh"] {
+    for name in ["run.sh", "build.sh", "free_space.sh"] {
         assert!(names.contains(name), "{name}");
     }
 }

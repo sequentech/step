@@ -516,7 +516,9 @@ pub fn run(arguments: &[String]) -> Result<u8> {
     };
     let root = super::root();
     let (secrets, services) = scan_artifacts::checkout_secrets(&root)?;
-    let lanes = lanes(&root.join("scripts/e2e/run-battery.sh"))?;
+    let named = crate::libraries::product::product_of(&root)
+        .map_err(|error| anyhow::anyhow!(error.message))?;
+    let lanes = lanes(&root.join(super::product::runner_script(&named)))?;
     let scanner = Scanner { secrets, services };
     match write(
         &args.shard,

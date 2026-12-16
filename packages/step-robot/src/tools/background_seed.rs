@@ -60,23 +60,24 @@ pub fn resolve(
     Ok((DEFAULT, "default"))
 }
 
-/// One-line commands that rerun both seeded background suites with this seed from a checkout.
-pub fn replay(seed: u64) -> serde_json::Value {
+/// One-line commands that rerun both seeded background suites with this seed from a checkout
+/// whose battery runs with `runner` (`super::product::runner_command`).
+pub fn replay(seed: u64, runner: &str) -> serde_json::Value {
     json!({
-        "core": format!("scripts/e2e/run-battery.sh --lanes core --paths ballot --seed {seed} --include family:ballot-background"),
-        "stack": format!("scripts/e2e/run-battery.sh --lanes stack --paths tally --seed {seed} --test \"{STACK_CASE}\""),
+        "core": format!("{runner} --lanes core --paths ballot --seed {seed} --include family:ballot-background"),
+        "stack": format!("{runner} --lanes stack --paths tally --seed {seed} --test \"{STACK_CASE}\""),
     })
 }
 
 /// The record run-battery.sh leaves in the results directory, as `json.dumps(indent=2)` writes it.
-pub fn record(seed: u64, source: &str) -> String {
+pub fn record(seed: u64, source: &str, runner: &str) -> String {
     let indented = Dumps {
         item: ",",
         key: ": ",
         sort_keys: false,
         indent: Some(2),
     };
-    indented.write(&json!({"seed": seed, "source": source, "replay": replay(seed)})) + "\n"
+    indented.write(&json!({"seed": seed, "source": source, "replay": replay(seed, runner)})) + "\n"
 }
 
 #[derive(Parser)]
@@ -114,8 +115,13 @@ pub fn run(args: &[String]) -> Result<u8> {
         }
     };
     if let Some(path) = &args.record {
-        std::fs::write(path, record(seed, source))
-            .with_context(|| format!("writing {}", path.display()))?;
+        let named = crate::libraries::product::product_of(&super::root())
+            .map_err(|error| anyhow::anyhow!(error.message))?;
+        std::fs::write(
+            path,
+            record(seed, source, super::product::runner_command(&named)),
+        )
+        .with_context(|| format!("writing {}", path.display()))?;
     }
     println!("{seed} {source}");
     Ok(0)
