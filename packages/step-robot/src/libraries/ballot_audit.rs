@@ -147,6 +147,25 @@ fn run_example(ctx: &mut Ctx<'_>, command: &str, request: &Json) -> Result<Json,
 /// PublicKeyConfig (ballot.rs) also serialises `configuration_id`, which the tool
 /// leaves unset (windmill fills it from the DKG board). The release 10.1
 /// PublicKeyConfig has only `public_key` and `is_demo`.
+/// The town hall ballot the audit rows publish.
+fn fixture() -> PathBuf {
+    fixtures::repository_root().join("scripts/e2e/robot/battery/ballot/fixtures/town-hall.json")
+}
+
+/// Sets the over-vote policy of every contest of the fixture rows.
+fn apply_over_votes(rows: &mut Json, policy: &str) -> Result<(), Failure> {
+    if !OVER_VOTE_POLICIES.contains(&policy) {
+        return Err(assertion(format!(
+            "Unknown over-vote policy {}",
+            repr_str(policy)
+        )));
+    }
+    for contest in py::list_mut(py::at_mut(rows, "contests")?)? {
+        presentation_set(contest, "over_vote_policy", json!(policy))?;
+    }
+    Ok(())
+}
+
 fn expected_ballot_key(rows: &Json, public_key: &Json) -> Result<Json, Failure> {
     if !is_ovcs()? {
         return Ok(json!({"public_key": public_key, "is_demo": false}));
@@ -286,8 +305,7 @@ impl BallotAudit {
         let mut known: Vec<&str> = SETTINGS.iter().map(|(name, _)| *name).collect();
         known.sort_unstable();
         equal(&json!(given), &json!(known), "Ballot settings given")?;
-        let fixture = fixtures::repository_root()
-            .join("scripts/e2e/robot/battery/ballot/fixtures/town-hall.json");
+        let fixture = fixture();
         let text = std::fs::read_to_string(&fixture)
             .map_err(|e| assertion(format!("reading {}: {e}", fixture.display())))?;
         let mut rows: Json = py::json_loads(&text)?;
@@ -295,16 +313,7 @@ impl BallotAudit {
             apply_background(&mut rows, background)?;
         }
         if let Some(policy) = over_votes.as_ref().filter(|o| !is_falsy(o)) {
-            let policy = py::str(policy);
-            if !OVER_VOTE_POLICIES.contains(&policy.as_str()) {
-                return Err(assertion(format!(
-                    "Unknown over-vote policy {}",
-                    repr_str(&policy)
-                )));
-            }
-            for contest in py::list_mut(py::at_mut(&mut rows, "contests")?)? {
-                presentation_set(contest, "over_vote_policy", json!(policy))?;
-            }
+            apply_over_votes(&mut rows, &py::str(policy))?;
         }
         let setting = |key: &str| settings.get(key).cloned().ok_or_else(|| py::key_error(key));
         for contest in py::list_mut(py::at_mut(&mut rows, "contests")?)? {
@@ -1249,5 +1258,99 @@ pub fn library() -> LibraryDef {
             KeywordDef::native("the challenge ballot should be in the ${layout} layout", &[], check_layout),
             KeywordDef::native("a different trustee key should not decrypt the challenge ballot", &[], wrong_key),
         ],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    use super::*;
+    use crate::test_support::in_child;
+
+    fn rows() -> Json {
+        serde_json::from_str(&std::fs::read_to_string(fixture()).unwrap()).unwrap()
+    }
+
+    // Ported from test_ballot_audit.py: what the published ballot style must carry.
+
+    /// BallotKey.test_the_town_hall_key_names_its_key_ceremony: OVCS PublicKeyConfig
+    /// (sequent-core ballot.rs) serialises four fields, and encryption refuses a real
+    /// key without a ceremony (encrypt.rs ballot_configuration_id).
+    #[test]
+    fn the_town_hall_key_names_its_key_ceremony() {
+        let env = [("STEP_E2E_PRODUCT", OsStr::new("ovcs"))];
+        if !in_child(
+            module_path!(),
+            "the_town_hall_key_names_its_key_ceremony",
+            &env,
+        ) {
+            return;
+        }
+        assert_eq!(
+            expected_ballot_key(&rows(), &json!("pk")).unwrap(),
+            json!({"public_key": "pk", "is_demo": false,
+                   "keys_ceremony_id": "7b1c0000-0000-4000-8000-0000000000e1",
+                   "configuration_id": null})
+        );
+    }
+
+    /// BallotKey.test_the_key_names_the_election_key_ceremony
+    #[test]
+    fn the_key_names_the_election_key_ceremony() {
+        let env = [("STEP_E2E_PRODUCT", OsStr::new("ovcs"))];
+        if !in_child(
+            module_path!(),
+            "the_key_names_the_election_key_ceremony",
+            &env,
+        ) {
+            return;
+        }
+        let rows = json!({"election": {"id": "e", "keys_ceremony_id": "k"}});
+        assert_eq!(
+            expected_ballot_key(&rows, &json!("pk")).unwrap()["keys_ceremony_id"],
+            json!("k")
+        );
+    }
+
+    /// ReleaseBallotKey.test_the_town_hall_key_is_the_real_key_alone: the release 10.1
+    /// PublicKeyConfig serialises only the key and is_demo.
+    #[test]
+    fn the_town_hall_key_is_the_real_key_alone() {
+        let env = [("STEP_E2E_PRODUCT", OsStr::new("release-10.1"))];
+        if !in_child(
+            module_path!(),
+            "the_town_hall_key_is_the_real_key_alone",
+            &env,
+        ) {
+            return;
+        }
+        assert_eq!(
+            expected_ballot_key(&rows(), &json!("pk")).unwrap(),
+            json!({"public_key": "pk", "is_demo": false})
+        );
+    }
+
+    /// OverVotes.test_every_contest_gets_the_policy
+    #[test]
+    fn every_contest_gets_the_policy() {
+        let mut rows = rows();
+        apply_over_votes(&mut rows, "not-allowed-with-msg-and-alert").unwrap();
+        let policies: std::collections::BTreeSet<String> = rows["contests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|contest| contest["presentation"]["over_vote_policy"].to_string())
+            .collect();
+        assert_eq!(
+            policies,
+            [json!("not-allowed-with-msg-and-alert").to_string()].into()
+        );
+    }
+
+    /// OverVotes.test_an_unknown_policy_is_refused
+    #[test]
+    fn an_unknown_policy_is_refused() {
+        assert!(apply_over_votes(&mut rows(), "sometimes").is_err());
     }
 }
