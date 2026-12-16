@@ -73,6 +73,26 @@ or another run's project.
    `node packages/election-test-explorer/index.mjs serve <output dir>/robot`. Each lane's
    `robot/<lane>/output.xml` is Robot's schema 5 for any other result tool.
 
+### Evidence, downloads and portal views
+
+Every failed case, and the first passing case with an election event in each suite file, keeps
+its evidence in `robot/<lane>/evidence/<test id>/`: the election event export (without the
+bulletin boards' signing keys), the tally results and reports, the electoral log, the event's task
+logs, and the data the Explorer renders as the **event and the tally in the admin portal** and
+the **ballot in the voting portal**, with the portals' own code. The Explorer lists the files
+under **Downloads** and shows the views as tabs beside the story. Set `STEP_E2E_EVIDENCE=` (empty)
+to turn capture off. To see the views live rather than as tables, build the embeds once and hand
+them to the Explorer:
+
+```bash
+scripts/e2e/build-explorer-embeds.sh .cache/explorer-embeds
+node packages/election-test-explorer/index.mjs serve <output dir>/robot --embeds .cache/explorer-embeds
+```
+
+The Explorer also lists every tag with its count, suggests tags, suites and files as you search
+(`tag:`, `suite:` and `file:` terms combine), and explains a failure: the step that failed, the
+error, expected against actual, and what such an error usually means.
+
 A stack run needs free space for Docker's data and the results: below `STEP_E2E_MIN_FREE_GB`
 (20 GB by default) the run stops before the stack starts and before each lane.
 
@@ -133,7 +153,8 @@ plurality and stack case and every browser combination, with strict coverage.
 | `checks` | The Explorer, step-robot and harness unit tests, a step-robot dry run that requires every keyword to be ported, the planning tests, the preflight and a dry run |
 | `build` | Builds step-robot, the native tools, the binaries and the images once and uploads them |
 | `battery` | One job per shard, each with its own stack from the build job's images and binaries |
-| `coverage` | Checks the expected reports and strict coverage across the shards, including when a dependency fails, and publishes one Election Test Explorer for every shard |
+| `embeds` | Builds the voting-portal and admin-portal embeds the Explorer frames for a test's ballot, event and tally |
+| `coverage` | Checks the expected reports and strict coverage across the shards, including when a dependency fails, and publishes one Election Test Explorer for every shard, with its evidence and the embeds |
 
 The shard plan is the only list of shards: the matrix, the coverage job's expected shards and
 `check_harness.py` all read it. `check_harness.py` fails unless every lane-tagged case runs in

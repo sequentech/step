@@ -113,6 +113,10 @@ function testCase(data, run) {
         tags: [],
         steps: [],
     }
+    if (data.robotId !== undefined) {
+        requireValid(typeof data.robotId === "string" && /^s\d+(-s\d+)*-t\d+$/.test(data.robotId))
+        out.robotId = data.robotId
+    }
     const source = optionalText(data.source, 400)
     if (source) {
         requireValid(/^[\w./ -]+$/.test(source) && !source.split("/").includes(".."))

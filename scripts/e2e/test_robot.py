@@ -975,11 +975,11 @@ class WorkflowShardTests(unittest.TestCase):
 
         header = re.search(r"\n  coverage:\n((?:    .*\n)+?)    steps:", self.workflow()).group(1)
         self.assertIn("if: ${{ always() }}", header)
-        self.assertIn("needs: [plan, checks, build, battery]", header)
+        self.assertIn("needs: [plan, checks, build, battery, embeds]", header)
         aggregate = self.workflow().split("\n  coverage:\n", 1)[1]
         # After the dependency check fails, GitHub skips steps with the default success condition.
         self.assertLess(aggregate.index("actions/checkout@"), aggregate.index("RESULTS: plan="))
-        for job in ("plan", "checks", "build", "battery"):
+        for job in ("plan", "checks", "build", "battery", "embeds"):
             self.assertIn(job + "=${{ needs." + job + ".result }}", aggregate)
         self.assertIn("${entry#*=} != success", aggregate)
         self.assertIn('exit "$status"', aggregate)
@@ -1034,6 +1034,9 @@ class WorkflowShardTests(unittest.TestCase):
         import re
 
         for action in re.findall(r"uses: (\S+)", self.workflow()):
+            # A local action (./.github/actions/...) is versioned with the commit that uses it.
+            if action.startswith("./"):
+                continue
             self.assertRegex(action, r"@[0-9a-f]{40}$")
 
 

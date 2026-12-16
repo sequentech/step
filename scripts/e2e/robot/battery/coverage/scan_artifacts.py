@@ -23,9 +23,12 @@ name is distinguished from a bare credential of the same name.
 import base64
 import binascii
 import html
+import io
 import re
 import sys
+import tarfile
 import urllib.parse
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[5]
@@ -45,6 +48,12 @@ BALLOT_OPENING = [re.compile(r'"issue_date"\s*:'), re.compile(r'"ballot_hash"\s*
 RANDOMNESS = re.compile(r'"randomness"\s*:')
 OPENING_NAME = re.compile(r"auditable[-_ ]?ballot|ballot[-_ ]?opening", re.I)
 TEXT = {".xml", ".json", ".md", ".txt", ".log", ".csv", ".yml", ".yaml", ".html"}
+# Evidence carries exports: their members are read like files, and a database's text as it is stored.
+DATABASES = {".db", ".sqlite"}
+ARCHIVE_DEPTH = 3
+MEMBER_LIMIT = 64 * 1024 * 1024
+# The election event export carries the bulletin boards' private signing keys under this name.
+KEY_MATERIAL_NAME = re.compile(r"protocol[-_ ]?manager[-_ ]?keys", re.I)
 MINIMUM_SECRET = 8
 MINIMUM_POSITIONED_SECRET = 4
 COMPOSE_FILES = ROOT / ".devcontainer"
@@ -165,29 +174,72 @@ def contains_secret(text, value, name):
     return True
 
 
+def archive_members(name, data):
+    """(name, bytes) of a zip or tar archive's files, or None when the bytes are neither."""
+    if zipfile.is_zipfile(io.BytesIO(data)):
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            return [(info.filename, archive.read(info)) for info in archive.infolist()
+                    if not info.is_dir() and info.file_size <= MEMBER_LIMIT]
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            return [(member.name, archive.extractfile(member).read()) for member in archive.getmembers()
+                    if member.isfile() and member.size <= MEMBER_LIMIT]
+    except (tarfile.TarError, EOFError, OSError):
+        return None
+
+
+def documents(name, data, depth=0):
+    """(where, text or None) for a file and, inside archives, for each member it holds."""
+    yield name, None
+    lower = name.lower()
+    suffix = Path(lower).suffix
+    if suffix in TEXT or suffix in DATABASES:
+        yield name, data.decode("utf-8", errors="replace")
+        return
+    if depth < ARCHIVE_DEPTH and (suffix in {".zip", ".tar", ".tgz", ".gz"} or lower.endswith(".tar.gz")):
+        for member, content in archive_members(name, data) or []:
+            yield from documents(f"{name}!{member}", content, depth + 1)
+
+
 def findings(directory, secrets, services=frozenset()):
-    anywhere, everywhere_positioned = split_secrets(secrets, services)
     for path in sorted(Path(directory).rglob("*")):
         if not path.is_file():
             continue
-        if OPENING_NAME.search(path.name):
-            yield path, "file named like an auditable ballot"
-        if path.suffix.lower() not in TEXT:
+        suffix = path.suffix.lower()
+        if suffix not in TEXT | DATABASES | {".zip", ".tar", ".tgz", ".gz"}:
+            if OPENING_NAME.search(path.name):
+                yield path, "file named like an auditable ballot"
+            if KEY_MATERIAL_NAME.search(path.name):
+                yield path, "file named like the bulletin boards' signing keys"
             continue
-        text = path.read_text(errors="replace")
-        if all(pattern.search(text) for pattern in BALLOT_OPENING):
-            yield path, "auditable ballot"
-        if RANDOMNESS.search(text):
-            yield path, "ballot encryption randomness"
-        values_text = checked_text(path, text)
-        found = {name for value, name in anywhere.items() if contains_secret(values_text, value, name)}
-        for name in sorted(found):
-            yield path, f"value of {name}"
-        for name in sorted(positioned(text, everywhere_positioned) - found):
-            yield path, f"value of {name} where a credential goes"
-        for description, pattern in PATTERNS.items():
-            if pattern.search(text):
-                yield path, description
+        for where, text in documents(str(path), path.read_bytes()):
+            shown = Path(where) if where == str(path) else where
+            member = where.rsplit("!", 1)[-1]
+            if text is None:
+                if OPENING_NAME.search(Path(member).name):
+                    yield shown, "file named like an auditable ballot"
+                if KEY_MATERIAL_NAME.search(Path(member).name):
+                    yield shown, "file named like the bulletin boards' signing keys"
+                continue
+            yield from text_findings(shown, Path(member), text, secrets, services)
+
+
+def text_findings(where, source, text, secrets, services):
+    """What `text` (from the file or archive member `source`) must not carry."""
+    anywhere, everywhere_positioned = split_secrets(secrets, services)
+    if all(pattern.search(text) for pattern in BALLOT_OPENING):
+        yield where, "auditable ballot"
+    if RANDOMNESS.search(text):
+        yield where, "ballot encryption randomness"
+    values_text = checked_text(source, text)
+    found = {name for value, name in anywhere.items() if contains_secret(values_text, value, name)}
+    for name in sorted(found):
+        yield where, f"value of {name}"
+    for name in sorted(positioned(text, everywhere_positioned) - found):
+        yield where, f"value of {name} where a credential goes"
+    for description, pattern in PATTERNS.items():
+        if pattern.search(text):
+            yield where, description
 
 
 def main(arguments):

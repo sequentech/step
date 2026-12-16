@@ -176,6 +176,22 @@ test("ids that disagree with the lane fall back to a unique test name", async t 
     assert.deepEqual(testNamed(report, "Alice wins").evidence, {id: "s1-s1-t7", reason: "failed", problems: []})
 })
 
+test("step-robot's robotId decides, even where names repeat and the order would not", async t => {
+    const dir = await mkdtemp(join(tmpdir(), "election-test-evidence-"))
+    t.after(() => rm(dir, {recursive: true, force: true}))
+    const twins = [story("Stack lane.Access", "Same name", {robotId: "s1-s1-t1"}),
+        story("Stack lane.Tally", "Same name", {robotId: "s1-s2-t5"})]
+    await mkdir(join(dir, "stack", "explorer"), {recursive: true})
+    await writeFile(join(dir, "stack", "explorer", "explorer.json"), JSON.stringify({...lane, tests: twins}))
+    const evidence = join(dir, "stack", "evidence", "s1-s2-t5")
+    await mkdir(evidence, {recursive: true})
+    await writeFile(join(evidence, "evidence.json"), JSON.stringify({...manifest("s1-s2-t5", "Same name"), files: [], views: [], problems: []}))
+    const report = await snapshot(dir)
+    const [access, tally] = report.tests
+    assert.equal(access.evidence, undefined)
+    assert.deepEqual(tally.evidence, {id: "s1-s2-t5", reason: "failed", problems: []})
+})
+
 test("the live server serves evidence as downloads only, and the embeds it was given", async t => {
     const {dir} = await fixture(t)
     const server = await serve(dir, 0, {embeds: join(fixtures, "embeds")})

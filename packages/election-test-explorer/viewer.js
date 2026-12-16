@@ -530,8 +530,10 @@ async function viewPanel(test, view, panel) {
     const embed = Views.embedFor(view.kind)
     const fallback = make("details", null, "fallback")
     fallback.append(make("summary", "Captured data as a table"), outline(view.kind, data, names))
-    if (report.embeds?.[embed.name] && Views.viewMessage(view.kind, data)) {
-        portalFrame(view, data, panel, fallback)
+    // The admin embed names a tally's elections and candidates from the event it is given.
+    const sent = view.kind === "admin-tally" && names && !data.event ? {...data, event: names} : data
+    if (report.embeds?.[embed.name] && Views.viewMessage(view.kind, sent)) {
+        portalFrame(view, sent, panel, fallback)
         panel.append(fallback)
     } else {
         panel.append(make("p", "The live " + PORTALS[embed.name] + " view is not in this report (it has no " + embed.path +

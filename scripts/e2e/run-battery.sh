@@ -505,6 +505,7 @@ robot_in() {
         --env "STEP_E2E_SUITE_MIN_FREE_MB=${STEP_E2E_SUITE_MIN_FREE_MB:-1024}" \
         --env "STEP_E2E_TMP_REPORT=${STEP_E2E_TMP_REPORT:-}" \
         --env "STEP_E2E_CREDENTIAL_ISSUER=$credential_issuer" --env "STEP_E2E_PRODUCT=$product" \
+        --env "STEP_E2E_EVIDENCE_DIR=${STEP_E2E_EVIDENCE-/out/robot/$lane/evidence}" \
         "${runner[@]}" \
         --listener scripts.e2e.journeys.lane_guard.LaneGuard \
         --variable "BACKGROUND_SEED:$background_seed" --metadata "Background seed:$background_seed" \

@@ -325,12 +325,15 @@ jobs:
         run: |
           results="$STEP_E2E_OUTPUT_DIR" upload="$RUNNER_TEMP/robot-upload"
           mkdir -p "$upload"
-          # Only these files are published: Robot outputs, Explorer data and screenshots,
-          # the coverage report, the background seed and the service status.
+          # Only these files are published: Robot outputs, Explorer data, evidence and
+          # screenshots, the coverage report, the background seed and the service status.
           (
             cd "$results"
             find robot coverage -type f \( -name output.xml -o -name log.html -o -name report.html \
               -o -name '*.png' -o -name 'coverage.md' -o -name 'coverage.json' -o -name explorer.json \) 2> /dev/null
+            # Evidence of failed tests and of one test per story: the Explorer's downloads and
+            # portal views. The scanner below also reads inside its archives and databases.
+            find robot -type f -path 'robot/*/evidence/s*/*' 2> /dev/null
             for file in bootstrap.json background-seed.json services.txt; do
               if [[ -f $file ]]; then echo "$file"; fi
             done
@@ -404,8 +407,27 @@ jobs:
         run: |
           printf '[Download the Voting Portal ballot preview](%s). Extract and open index.html.\n' "$ARTIFACT_URL" >> "$GITHUB_STEP_SUMMARY"
 
+  # The portal screens the Explorer frames to show a test's ballot, event and tally,
+  # built with the portals' own code. The coverage job requires them.
+  embeds:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-frontend
+      - name: Build the Explorer's voter and admin embeds
+        run: scripts/e2e/build-explorer-embeds.sh "$RUNNER_TEMP/embeds"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: election-test-explorer-embeds
+          path: ${{ runner.temp }}/embeds/
+          if-no-files-found: error
+          retention-days: 1
+
   coverage:
-    needs: [plan, checks, build, battery]
+    needs: [plan, checks, build, battery, embeds]
     # Always runs, so that a failed plan, check or build, a cancellation or skipped shards
     # fail this required check instead of skipping it (a skipped check passes).
     if: ${{ always() }}
@@ -421,10 +443,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Require the plan, the checks, the build and every shard to have succeeded
+      - name: Require the plan, the checks, the build, every shard and the embeds to have succeeded
         if: always()
         env:
-          RESULTS: plan=${{ needs.plan.result }} checks=${{ needs.checks.result }} build=${{ needs.build.result }} battery=${{ needs.battery.result }}
+          RESULTS: plan=${{ needs.plan.result }} checks=${{ needs.checks.result }} build=${{ needs.build.result }} battery=${{ needs.battery.result }} embeds=${{ needs.embeds.result }}
         run: |
           status=0
           for entry in $RESULTS; do
@@ -480,16 +502,27 @@ jobs:
             --browser-set "$BROWSER_SET" --shards-dir "$RUNNER_TEMP/shards" \
             --shard-prefix robot-election-shard- "${shards[@]}" --report-dir "$RUNNER_TEMP/coverage/coverage"
 
+      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        if: always() && needs.embeds.result == 'success'
+        with:
+          name: election-test-explorer-embeds
+          path: ${{ runner.temp }}/embeds
+
       - name: Build the Election Test Explorer for every shard
         id: explorer
         if: always()
         run: |
-          report="$RUNNER_TEMP/election-test-explorer"
+          report="$RUNNER_TEMP/election-test-explorer" embeds=()
+          if [[ -f $RUNNER_TEMP/embeds/admin/embed.html && -f $RUNNER_TEMP/embeds/voter/embed.html ]]; then
+            embeds=(--embeds "$RUNNER_TEMP/embeds")
+          else
+            echo "::warning::No portal embeds: the Explorer shows portal views as tables"
+          fi
           if ! find "$RUNNER_TEMP/shards" -name explorer.json -print -quit 2> /dev/null | grep -q .; then
             printf '### Election Test Explorer\n\nNo shard recorded Explorer data.\n' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          node packages/election-test-explorer/index.mjs export "$RUNNER_TEMP/shards" "$report"
+          node packages/election-test-explorer/index.mjs export "$RUNNER_TEMP/shards" "$report" ${embeds[@]+"${embeds[@]}"}
           node packages/election-test-explorer/summary.mjs "$RUNNER_TEMP/shards" > "$RUNNER_TEMP/explorer-summary.md"
           python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$report"
           cat "$RUNNER_TEMP/explorer-summary.md" >> "$GITHUB_STEP_SUMMARY"

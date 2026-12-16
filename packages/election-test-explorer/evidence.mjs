@@ -199,8 +199,9 @@ export async function attachEvidence(laneDir, tests, run) {
     } catch {
         return downloads
     }
+    // step-robot records Robot's id; older reports only have the lane's order to go by.
     const ids = robotIds(tests)
-    const byId = new Map(ids.map((id, index) => [id, tests[index]]))
+    const byId = new Map(ids.map((id, index) => [tests[index].robotId || id, tests[index]]))
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
         if (!TEST_ID.test(entry.name)) continue
         const id = entry.name
