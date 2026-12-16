@@ -7,7 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 # Keycloak upgrade tests
 
 Python scripts to check a Keycloak upgrade end to end in the dev container, plus a step-by-step
-guide for running them. They were written for the 26.6.1 → 26.8.0 upgrade and check:
+guide for running them. They check:
 
 - **Keycloak itself:** the image builds (the extensions' tests run inside the build) and Keycloak
   starts without errors.
