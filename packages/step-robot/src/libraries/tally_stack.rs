@@ -3078,3 +3078,263 @@ mod tests {
         assert!(json_after(output, "Success! Tally sheet import preview:").is_err());
     }
 }
+
+/// Ported from election/tally/test_tally_stack.py: the keywords whose check
+/// differs by product, against a fake Hasura answering with fixed rows. Each
+/// runs in a child process as the product named.
+#[cfg(test)]
+mod product_checks {
+    use super::*;
+    use crate::output::Status;
+    use crate::test_support::{in_child, run_suite, Answer, FakeHttp, Outcome, Probe};
+
+    const OVCS: &str = "ovcs";
+    const RELEASE: &str = "release-10.1";
+
+    /// Answers the tally session and key ceremony queries with fixed rows.
+    #[derive(Clone, Default)]
+    struct Admin {
+        configuration: Json,
+        ceremony_status: Json,
+        styles: Vec<Json>,
+    }
+
+    impl Admin {
+        fn configuration(configuration: Json) -> Self {
+            Self {
+                configuration,
+                ..Self::default()
+            }
+        }
+
+        fn ceremony_status(status: Json) -> Self {
+            Self {
+                ceremony_status: status,
+                ..Self::default()
+            }
+        }
+
+        fn answer(self) -> Answer {
+            Box::new(move |request| {
+                let query = request.query();
+                let rows = if query.contains("sequent_backend_tally_session(") {
+                    json!([{"configuration": self.configuration}])
+                } else if query.contains("sequent_backend_keys_ceremony(") {
+                    json!([{"trustee_ids": ["i1", "i2"], "execution_status": "SUCCESS",
+                            "status": self.ceremony_status}])
+                } else if query.contains("sequent_backend_trustee(") {
+                    json!([{"name": "t1"}, {"name": "t2"}])
+                } else if query.contains("sequent_backend_ballot_publication(") {
+                    json!([{"id": "p1"}])
+                } else if query.contains("sequent_backend_ballot_style(") {
+                    Json::Array(
+                        self.styles
+                            .iter()
+                            .map(|style| json!({"ballot_eml": style.to_string()}))
+                            .collect(),
+                    )
+                } else {
+                    return (200, json!({"errors": [{"message": query}]}).to_string());
+                };
+                (200, json!({"data": {"rows": rows}}).to_string())
+            })
+        }
+    }
+
+    /// Whether this is the child running as `product`.
+    fn as_product(test: &str, product: &str) -> bool {
+        in_child(
+            module_path!(),
+            test,
+            &[("STEP_E2E_PRODUCT", std::ffi::OsStr::new(product))],
+        )
+    }
+
+    /// Runs `keyword` against `admin`, with session s1, ceremony k1 and area North.
+    fn run(admin: Admin, keyword: &str) -> Outcome {
+        let http = FakeHttp::serve(admin.answer());
+        http.point_the_stack_here();
+        let set_up: Probe = Box::new(|ctx| {
+            ctx.with_library::<TallyStack, _>("TallyStack", |me, _| {
+                me.base.event = Some("ev".into());
+                me.session = Some("s1".into());
+                me.ceremony = Some("k1".into());
+                me.area_ids.insert("North".into(), json!("a-north"));
+            })
+        });
+        run_suite(
+            &format!(
+                "*** Settings ***\nLibrary    TallyStack\nLibrary    Probes\n\n\
+                 *** Test Cases ***\nCase\n    Probe set up\n    {keyword}\n"
+            ),
+            vec![("set up", set_up)],
+        )
+        .remove(0)
+    }
+
+    fn passes(admin: Admin, keyword: &str) {
+        let outcome = run(admin, keyword);
+        assert_eq!(
+            outcome.status,
+            Status::Pass,
+            "{keyword}: {}",
+            outcome.message
+        );
+    }
+
+    /// An assertion fails the keyword, its message starting with `start`.
+    fn fails(admin: Admin, keyword: &str, start: &str) {
+        let outcome = run(admin, keyword);
+        assert_eq!(outcome.status, Status::Fail, "{keyword} passed");
+        assert!(
+            outcome.message.starts_with(start),
+            "{keyword}: {}",
+            outcome.message
+        );
+    }
+
+    fn recorded() -> Json {
+        json!({"weighted_voting_policy": "disabled-weighted-voting", "batch_anonymity_policy": "warn"})
+    }
+
+    const CONFIGURATION: &str = "The recorded tally configuration has";
+
+    /// From `RecordedConfiguration.test_ovcs_compares_the_batch_anonymity_policy`.
+    #[test]
+    fn ovcs_compares_the_batch_anonymity_policy() {
+        if !as_product("ovcs_compares_the_batch_anonymity_policy", OVCS) {
+            return;
+        }
+        passes(
+            Admin::configuration(recorded()),
+            &format!("{CONFIGURATION}    batch_anonymity_policy=warn"),
+        );
+        fails(
+            Admin::configuration(recorded()),
+            &format!("{CONFIGURATION}    batch_anonymity_policy=refuse"),
+            "Recorded tally configuration: expected",
+        );
+    }
+
+    /// From `RecordedConfiguration.test_release_requires_no_batch_anonymity_policy`.
+    #[test]
+    fn release_requires_no_batch_anonymity_policy() {
+        if !as_product("release_requires_no_batch_anonymity_policy", RELEASE) {
+            return;
+        }
+        passes(
+            Admin::configuration(json!({"weighted_voting_policy": "disabled-weighted-voting"})),
+            &format!(
+                "{CONFIGURATION}    weighted_voting_policy=disabled-weighted-voting    \
+                 batch_anonymity_policy=warn"
+            ),
+        );
+        fails(
+            Admin::configuration(recorded()),
+            &format!("{CONFIGURATION}    batch_anonymity_policy=warn"),
+            "Recorded tally configuration: expected",
+        );
+    }
+
+    /// From `RecordedConfiguration.test_release_still_compares_the_other_fields`.
+    #[test]
+    fn release_still_compares_the_other_fields() {
+        if !as_product("release_still_compares_the_other_fields", RELEASE) {
+            return;
+        }
+        fails(
+            Admin::configuration(recorded()),
+            &format!("{CONFIGURATION}    weighted_voting_policy=voters-weighted-voting"),
+            "Recorded tally configuration: expected",
+        );
+    }
+
+    fn trustees() -> Json {
+        json!([{"name": "t1", "status": "KEY_GENERATED"}, {"name": "t2", "status": "KEY_CHECKED"}])
+    }
+
+    const DERIVED: &str = "Every trustee of the key ceremony derived the joint public key";
+
+    /// From `CeremonyKey.test_ovcs_needs_the_joint_key_hash`.
+    #[test]
+    fn ovcs_needs_the_joint_key_hash() {
+        if !as_product("ovcs_needs_the_joint_key_hash", OVCS) {
+            return;
+        }
+        passes(
+            Admin::ceremony_status(json!({"trustees": trustees(), "public_key_hash": "h"})),
+            DERIVED,
+        );
+        fails(
+            Admin::ceremony_status(json!({"trustees": trustees(), "public_key": "pk"})),
+            DERIVED,
+            "The key ceremony holds no joint public key",
+        );
+    }
+
+    /// From `CeremonyKey.test_release_needs_the_joint_public_key`.
+    #[test]
+    fn release_needs_the_joint_public_key() {
+        if !as_product("release_needs_the_joint_public_key", RELEASE) {
+            return;
+        }
+        passes(
+            Admin::ceremony_status(json!({"trustees": trustees(), "public_key": "pk"})),
+            DERIVED,
+        );
+        let waiting = json!([{"name": "t1", "status": "WAITING"}, trustees()[1]]);
+        fails(
+            Admin::ceremony_status(json!({"trustees": waiting, "public_key": "pk"})),
+            DERIVED,
+            "Trustees that did not derive the joint public key: expected",
+        );
+    }
+
+    const STYLE: &str = "The ballot style published for North encrypts to the started key ceremony";
+
+    /// From `CeremonyKey.test_ovcs_style_names_the_ceremony`.
+    #[test]
+    fn ovcs_style_names_the_ceremony() {
+        if !as_product("ovcs_style_names_the_ceremony", OVCS) {
+            return;
+        }
+        let style = |ceremony: &str| Admin {
+            styles: vec![
+                json!({"area_id": "a-north", "public_key": {"public_key": "pk", "keys_ceremony_id": ceremony}}),
+            ],
+            ..Admin::default()
+        };
+        passes(style("k1"), STYLE);
+        fails(
+            style("k2"),
+            STYLE,
+            "Key ceremony of the ballot published for North: expected",
+        );
+    }
+
+    /// From `CeremonyKey.test_release_style_carries_the_ceremony_key`.
+    #[test]
+    fn release_style_carries_the_ceremony_key() {
+        if !as_product("release_style_carries_the_ceremony_key", RELEASE) {
+            return;
+        }
+        let admin = |status: Json| Admin {
+            ceremony_status: status,
+            styles: vec![
+                json!({"area_id": "a-north", "public_key": {"public_key": "pk", "is_demo": false}}),
+            ],
+            ..Admin::default()
+        };
+        passes(admin(json!({"public_key": "pk"})), STYLE);
+        fails(
+            admin(json!({"public_key": "other"})),
+            STYLE,
+            "Public key of the ballot published for North: expected",
+        );
+        fails(
+            admin(json!({})),
+            STYLE,
+            "The started key ceremony holds no joint public key",
+        );
+    }
+}
