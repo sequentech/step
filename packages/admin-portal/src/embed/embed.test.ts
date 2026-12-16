@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {readFileSync} from "fs"
 import {join} from "path"
-import {gql} from "@apollo/client"
+// parse, not the gql tag: codegen collects tagged documents into src/gql, and these are
+// the test's own queries, not the portal's.
+import {parse} from "graphql"
 import {
     ADMIN_PREVIEW_PROTOCOL,
     AdminPreviewError,
@@ -158,7 +160,7 @@ test("queries are answered from the rows through the portal's schema", async () 
         introspection
     )
     const {data} = await client.query({
-        query: gql`
+        query: parse(`
             query Tree($tenantId: uuid!) {
                 sequent_backend_election(where: {tenant_id: {_eq: $tenantId}}) {
                     id
@@ -184,7 +186,7 @@ test("queries are answered from the rows through the portal's schema", async () 
                     }
                 }
             }
-        `,
+        `),
         variables: {tenantId: TENANT},
     })
     expect(data.sequent_backend_election).toEqual([
@@ -212,13 +214,13 @@ test("queries are answered from the rows through the portal's schema", async () 
     expect(data.sequent_backend_contest_by_pk.election.id).toBe("e1")
     await expect(
         client.mutate({
-            mutation: gql`
+            mutation: parse(`
                 mutation Delete {
                     delete_sequent_backend_area(where: {}) {
                         affected_rows
                     }
                 }
-            `,
+            `),
         })
     ).rejects.toThrow("read-only")
 })
