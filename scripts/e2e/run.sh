@@ -221,13 +221,19 @@ pulling() {
 # configuration and every service the given ones depend on.
 image_plan() { compose config --format json | python3 scripts/e2e/image_plan.py "$@"; }
 teardown() {
+    # A configuration Compose cannot read (an overlay's required variable unset) makes down
+    # fall back to the project named in .devcontainer/.env and remove that stack's volumes.
+    if ! compose config --quiet > /dev/null; then
+        echo "Compose cannot read the configuration of $STEP_E2E_PROJECT; nothing was removed" >&2
+        return 1
+    fi
     compose down --volumes --remove-orphans --timeout 20 && rm -f -- "$marker"
 }
 if $down; then
     [[ -f "$marker" && $(cat "$marker") == "$STEP_E2E_PROJECT" ]] || {
         echo "No retained Robot run for $STEP_E2E_PROJECT in $STEP_E2E_OUTPUT_DIR" >&2; exit 1;
     }
-    teardown
+    teardown || exit 1
     exit 0
 fi
 
