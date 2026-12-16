@@ -206,6 +206,11 @@ pub trait Elements: Sized + Clone {
     /// # Errors
     /// The driver's error.
     fn is_checked(&self) -> Result<bool, Error>;
+    /// `press(key)`.
+    ///
+    /// # Errors
+    /// The driver's error.
+    fn press(&self, key: &str) -> Result<(), Error>;
 }
 
 /// What the session's helpers need from a page.
@@ -218,6 +223,11 @@ pub trait Surface {
     fn locator_has_text(&self, selector: &str, text: &str) -> Self::Found;
     /// [`shown`]: what the page shows of `selector`, for a failure text.
     fn shown(&self, selector: &str) -> String;
+    /// `keyboard.press(key)`.
+    ///
+    /// # Errors
+    /// The driver's error.
+    fn press_key(&self, key: &str) -> Result<(), Error>;
     /// `wait_for_timeout(ms)`.
     ///
     /// # Errors
@@ -281,6 +291,9 @@ impl Elements for Locator {
     fn is_checked(&self) -> Result<bool, Error> {
         Locator::is_checked(self)
     }
+    fn press(&self, key: &str) -> Result<(), Error> {
+        Locator::press(self, key)
+    }
 }
 
 impl Surface for Page {
@@ -293,6 +306,9 @@ impl Surface for Page {
     }
     fn shown(&self, selector: &str) -> String {
         shown(self, selector)
+    }
+    fn press_key(&self, key: &str) -> Result<(), Error> {
+        self.keyboard().press(key)
     }
     fn wait_for_timeout(&self, timeout: f64) -> Result<(), Error> {
         Page::wait_for_timeout(self, timeout)
@@ -1202,6 +1218,9 @@ mod tests {
         fn is_checked(&self) -> Result<bool, Error> {
             Ok(false)
         }
+        fn press(&self, _key: &str) -> Result<(), Error> {
+            Ok(())
+        }
     }
 
     struct FakePage {
@@ -1255,6 +1274,9 @@ mod tests {
         }
         fn shown(&self, selector: &str) -> String {
             selector.to_string()
+        }
+        fn press_key(&self, _key: &str) -> Result<(), Error> {
+            Ok(())
         }
         fn wait_for_timeout(&self, _timeout: f64) -> Result<(), Error> {
             Ok(())

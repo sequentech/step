@@ -45,7 +45,8 @@ pub struct State {
     pub shown: HashMap<String, Shown>,
     /// Every call, in order: `count <selector>`, `click <selector>`,
     /// `fill <selector>`, `type <selector>`, `wait <selector>`,
-    /// `visible <selector>`, `evaluate <expression>`, `timeout`.
+    /// `visible <selector>`, `evaluate <expression>`, `timeout`,
+    /// `attribute <selector> <name>`, `press <selector> <key>`, `key <key>`.
     pub calls: Vec<String>,
     /// What each filled field holds.
     pub values: HashMap<String, String>,
@@ -284,6 +285,11 @@ impl Elements for FakeFound {
     fn is_checked(&self) -> Result<bool, Error> {
         Ok(self.one()?.checked)
     }
+    fn press(&self, key: &str) -> Result<(), Error> {
+        self.one()?;
+        self.page.log(format!("press {} {key}", self.selector));
+        Ok(())
+    }
 }
 
 impl Surface for FakePage {
@@ -298,6 +304,10 @@ impl Surface for FakePage {
     /// The selector `<selector> >> has-text=<text>`.
     fn locator_has_text(&self, selector: &str, text: &str) -> FakeFound {
         self.locator(&format!("{selector} >> has-text={text}"))
+    }
+    fn press_key(&self, key: &str) -> Result<(), Error> {
+        self.log(format!("key {key}"));
+        Ok(())
     }
     /// The visible selectors, sorted.
     fn shown(&self, _selector: &str) -> String {
