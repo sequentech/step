@@ -34,6 +34,8 @@ BROAD_QUERY = """
     WHERE tenant_id = %s AND election_event_id = %s AND archived_at IS NULL
 """
 # Compare the same election fields and dates as the production endpoint query.
+# The production query also returns the event-wide close; only its first
+# five columns are compared.
 # This measures selection cost on valid configuration; it does not replace the
 # database constraints that validate configuration and reject duplicate endpoints.
 DIRECT_QUERY = """
@@ -170,7 +172,7 @@ def main():
                 connection = database.connection
                 assert (
                     connection.execute(DIRECT_QUERY, direct_parameters).fetchone()
-                    == connection.execute(CONFIGURATION_QUERY, fixture.scope).fetchone()
+                    == connection.execute(CONFIGURATION_QUERY, fixture.scope).fetchone()[:5]
                 ), "Aggregate and scalar endpoint reads must agree on the fixture"
                 queries = {
                     "broad_event": (BROAD_QUERY, (fixture.tenant, fixture.event)),
@@ -187,7 +189,7 @@ def main():
                 # Both query shapes must observe the rescheduled deadline.
                 assert (
                     connection.execute(DIRECT_QUERY, direct_parameters).fetchone()
-                    == connection.execute(CONFIGURATION_QUERY, fixture.scope).fetchone()
+                    == connection.execute(CONFIGURATION_QUERY, fixture.scope).fetchone()[:5]
                 )
                 report["scenarios"].append(
                     {

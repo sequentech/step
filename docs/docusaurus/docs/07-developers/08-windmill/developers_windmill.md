@@ -224,10 +224,22 @@ beat task reads them in batches of `DEFAULT_SQL_BATCH_SIZE`, writes them to the
 election event's board and acknowledges each event only after its board's
 immudb transaction is committed.
 
+Windmill queues its own entries ("internal" events) already signed. One is
+stored only if both of its signatures verify, the system one with the election
+event's protocol-manager key, it was sent by that key, its statement belongs to
+the election event the queue entry names, and its `user_id` matches the voter
+pseudonym in the statement. Its `election_id` and `ballot_id` are taken from the
+statement.
+
+Known limit: the signatures cover the statement only, so an internal entry's
+`username` and `area_id` are stored as queued, unverified. Its `user_id` is
+checked against the signed pseudonym, so a changed username or area shows up
+against the voter's account.
+
 An event that can never be written is copied to the durable
 `<ENV_SLUG>_electoral_log_dead_letter_queue` and removed from the event queue.
-This covers messages that cannot be decoded, invalid tenant or election event
-IDs, election events that no longer exist or have no board, entries that
+This covers messages that cannot be decoded, internal entries that do not
+verify, invalid tenant or election event IDs, election events that no longer exist or have no board, entries that
 cannot be built, and entries with a value longer than its board column
 (`statement_kind`, `user_id`, `election_id`, `area_id` or `ballot_id`). Windmill logs the reason as
 `Moving electoral log event to the dead-letter queue`. Nothing consumes the
