@@ -60,8 +60,8 @@ adds what the public telephone fixture
 (`packages/step-cli/scripts/telephone-load-test-inputs/election-event.json`) has: that user, with
 the realm roles `ivr-config-read`, `phone-blacklist-read`, `election-event-read` and `ivr-service`
 and this tenant's `tenant-id`, and the event annotations `ivr:config`, `ivr:prompts` and
-`ivr:phone-number` (`ivr_fixture.py`). It checks, field for field, that the clients, the flows they
-bind and the service account equal the canonical fixture's; `test_ivr_fixture.py` fails on drift.
+`ivr:phone-number` (`TelephoneVoting` in step-robot). It checks, field for field, that the clients,
+the flows they bind and the service account equal the canonical fixture's, and fails on drift.
 Client secrets stay masked in both files.
 
 Before the first call the case reads the event as the IVR does: a client-credentials token for
@@ -100,16 +100,16 @@ the driver's own marker, "ballot locator", is in the call's output.
 
 ## How to run it
 
-Only with an `ivr-cli` built from the pinned Beyond revision (see Status), on a host where the battery's stack runs and Robot has the stack lane's
+Only with an `ivr-cli` built from the pinned Beyond revision (see Status), on a host where the battery's stack runs and step-robot has the stack lane's
 environment (`HASURA_ENDPOINT`, `KEYCLOAK_URL`, `SUPER_ADMIN_TENANT_ID` and the rest that
-`scripts/e2e/journeys/client.py` reads):
+step-robot's `libraries/journeys/client.rs` reads):
 
 ```
 STEP_ROBOT_IVR_CLI=/path/to/ivr-cli \
 KEYCLOAK_IVR_SERVICE_CLIENT_SECRET=<the stack's ivr-service secret> \
 KEYCLOAK_IVR_VOTING_CLIENT_SECRET=<the stack's ivr-voting secret> \
 VALKEY_URL=redis://<isolated-valkey-host>:6379 \
-python3 -m robot --include opt-in-telephone --outputdir <out> scripts/e2e/robot/telephone
+step-robot --include opt-in-telephone --outputdir <out> scripts/e2e/robot/telephone
 ```
 
 - `STEP_ROBOT_IVR_CLI`: the compatible `ivr-cli` binary. Nothing from Beyond is copied into STEP.

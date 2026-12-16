@@ -21,7 +21,7 @@ suites:
 - `step-robot --explorer DIR …` writes `DIR/explorer.jsonl` while it runs, one line
   per finished test, then `DIR/explorer.json` when it ends.
 - `step-robot --explorer-from output.xml --explorer DIR` converts any Robot
-  `output.xml`, including the browser lane's, which Robot Framework still runs.
+  `output.xml`.
 
 Only the story is kept: log messages and variable values never reach the Explorer.
 A failed suite teardown marks the tests below it, as Robot's own result readers do.

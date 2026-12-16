@@ -20,7 +20,7 @@ CARGO_TARGET_DIR=../.cache/battery-target CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREM
 # binary: ../.cache/battery-target/debug/examples/battery_audit_ballot
 ```
 
-`BallotAudit.py` looks for the binary in `$STEP_BALLOT_AUDIT_BIN`, then
+`BallotAudit` (step-robot) looks for the binary in `$STEP_BALLOT_AUDIT_BIN`, then
 `$STEP_E2E_BIN_DIR/battery_audit_ballot`, then `.cache/battery-target/debug/examples/`.
 
 ### Calling convention
@@ -128,13 +128,12 @@ ballot style" case. A later change removed the example's copy of the wasm single
 | `ballot-published-contests.robot` | `lane-stack` | The published ballot carries write-in, cumulative and ranking contest settings (contract only) |
 | `packed-codec.robot` | `lane-core` | Matched pairs: Ada's same selection encodes differently with decline or whole blank ballots flipped, the same with a display-only setting flipped |
 | `ballot-backgrounds.robot` | `lane-core` | Non-interference: seeded display backgrounds (candidate order, listing order, audit button, cast confirmation) leave every voter's ballot meaning unchanged |
-| `ballot-stack.robot` | `lane-stack` | Encryption x decline corners on the isolated stack: ordinary unopened casts (`BatteryElection.py`, `BallotStack.py`) and the OVCS tally's literal counts |
+| `ballot-stack.robot` | `lane-stack` | Encryption x decline corners on the isolated stack: ordinary unopened casts (`BatteryElection`, `BallotStack`) and the OVCS tally's literal counts |
 
 Run the core lane (no stack), after building the example:
 
 ```bash
-python3 -m pip install --target "$SCRATCH/robot" -r scripts/e2e/robot/requirements.txt
-PYTHONPATH="$SCRATCH/robot" python3 -m robot --pythonpath . --include lane-core \
+packages/target/debug/step-robot --include lane-core \
   --outputdir "$SCRATCH/out" scripts/e2e/robot/battery/ballot
 ```
 
@@ -142,7 +141,7 @@ Replay the background suite with another seed (default 1; the seed is in the sui
 names and tags):
 
 ```bash
-PYTHONPATH="$SCRATCH/robot" python3 -m robot --pythonpath . --variable BACKGROUND_SEED:4711 \
+packages/target/debug/step-robot --variable BACKGROUND_SEED:4711 \
   --outputdir "$SCRATCH/out" scripts/e2e/robot/battery/ballot/ballot-backgrounds.robot
 ```
 
@@ -173,9 +172,8 @@ answers an empty contest in its own way", "BB2 Each invalid vote policy answers 
 invalid option in its own way", "BB3 Packed contests: whole blank ballots and the decline control
 follow the election").
 
-`BallotService.py` drives the service rows (one event per encryption layout; one import, key
-ceremony, publication and tally each). Its pure parts are unit-tested in `test_ballot_service.py`
-(`python3 -m unittest scripts.e2e.robot.battery.ballot.test_ballot_service`). Every family row has a
+`BallotService` drives the service rows (one event per encryption layout; one import, key
+ceremony, publication and tally each). Every family row has a
 `layer`: `core` for the 128 per-voter lane-core rows, `service` for the 20 stack rows, which together
 carry all 86 level pairs. Carrying a pair does not mean observing it. At service level, only whole
 blank ballots shows an effect of its own setting. So `service_layer.pairs` marks each pair as one of:
@@ -200,17 +198,12 @@ the Hasura migration `1791308916074`); the service rows count stored ballots wit
 voters who cast and, for rows whose ballot ID the box itself returned (`ballot_id_source` "box"),
 the ballot ID of each receipt. A "receipt" row's ID was recorded at cast, so it is not compared.
 
-## Independent oracle
+## Expectations
 
-`test_ballot_oracle.py` states the rules in its docstring, with the OVCS source of each, and
-recomputes from them every expected cell of `ballot-meaning.robot`, both service tables and the
-`expected` text of every `family.json` row. It never calls the code under test. When a table,
-`family.json` or an OVCS rule changes, regenerate the expectation from the stated rule, change the
-table by hand and rerun:
-
-```bash
-python3 -m unittest scripts.e2e.robot.battery.ballot.test_ballot_oracle
-```
+Every expected cell of `ballot-meaning.robot`, both service tables and the `expected` text of every
+`family.json` row is derived from the OVCS rules (`expected_source` in `family.json`), never from
+STEP output. When a table, `family.json` or an OVCS rule changes, derive the expectation again from
+the rule and change the table by hand.
 
 `family.json` lists the factors, levels, fixed intentions, rows, pairs, matched controls,
 interactions and what is unreachable in this lane. `evidence.json` maps inventory fields and

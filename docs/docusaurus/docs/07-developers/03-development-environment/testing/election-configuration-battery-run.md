@@ -41,9 +41,11 @@ expected rule is unsettled. They cannot establish that a particular policy is co
 
 Every case carries exactly one lane tag and one `layer:` tag. Every lane runs with **step-robot**
 (`packages/step-robot`): it reads the `.robot` and `.resource` files and implements Robot
-Framework's execution rules and the battery's keyword libraries in Rust, so no lane needs Robot
-Framework to run its cases. The browser lane's keywords drive headless Chromium through
-step-robot's own client of the Playwright server in the `portal-browser` service.
+Framework's execution rules and the battery's keyword libraries in Rust. No lane needs Robot
+Framework or Python. The browser lane's keywords drive headless Chromium through step-robot's
+own Playwright client. The `portal-browser` service runs the Playwright server in Microsoft's
+pinned Playwright image; it fetches `playwright-core` of the image's version from npm when it
+starts.
 
 | Lane | Tag | Needs | What runs |
 | --- | --- | --- | --- |
@@ -173,7 +175,7 @@ plurality and stack case and every browser combination, with strict coverage.
 | --- | --- |
 | `tools` | Builds step-robot, which runs the harness tools of the plan, build and coverage jobs |
 | `plan` | Reads the shard plan `scripts/e2e/battery-shards.json` with `step-robot select` and writes the matrix and the expected shards |
-| `checks` | The Explorer tests, step-robot's tests (its harness tools and the planning tests included), a step-robot dry run that requires every keyword to be ported, the runner's safety tests, the Python libraries' unit tests (`scripts.e2e.preflight`) and a dry run |
+| `checks` | The Explorer tests, step-robot's tests (its harness tools and the planning tests included), a step-robot dry run that requires every keyword to be ported, the runner's safety tests and a dry run |
 | `build` | Builds step-robot, the native tools, the binaries and the images once and uploads them |
 | `battery` | One job per shard, each with its own stack from the build job's images and binaries |
 | `embeds` | Builds the voting-portal and admin-portal embeds the Explorer frames for a test's ballot, event and tally |

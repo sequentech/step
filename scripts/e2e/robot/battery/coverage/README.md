@@ -172,8 +172,8 @@ all four cells. Pairs only in open rules and infeasible pairs are never counted 
 ## Other checks
 
 `step-robot check-harness` needs no stack: lane, layer and product tags, one CI shard per case for
-each product, stray cargo workspaces, Bash 3.2 syntax, battery example formatting, and, while Python
-unit tests remain under `scripts/e2e`, that the workflow runs `scripts.e2e.preflight`.
+each product, stray cargo workspaces, Bash 3.2 syntax, battery example formatting, and that no Python file
+or pip requirements file lives under `scripts/e2e/robot`.
 `step-robot scan-artifacts` refuses to publish results that hold
 configured credentials, token shapes, private keys, auditable-ballot openings or encryption
 randomness, inside zip and tar archives and databases too. The battery records service names,

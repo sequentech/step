@@ -17,8 +17,8 @@ permission to edit the field but holds no labels to assign. Hasura rejects the s
 stays null. This counts as `expected-refusal`, separate from successful `admin-authoring` cases.
 
 Lane `lane-browser`; tag `pr` marks the small pull-request subset, `nightly` the rest. The browser,
-its session handling and screenshot rules come from `../portal/browser_session.py` and
-`../portal/observations.py` (imported, not changed). The admin portal is served by the portal
+its session handling and screenshot rules are step-robot's shared browser session
+(`packages/step-robot/src/browser/session.rs`, `src/libraries/observations.rs`). The admin portal is served by the portal
 stream's overlay at `ADMIN_PORTAL_URL`. After sign-in the page is never loaded by address: the
 portal starts Keycloak with `login-required` and the current address as `redirect_uri`
 (`providers/AuthContextProvider.tsx`), and only the portal's own links are followed.
@@ -36,7 +36,7 @@ Paths are under `packages/admin-portal/src/` unless noted.
 
 | What | Selector or action | Source |
 |---|---|---|
-| Sign-in page | `#kc-login`, `input[name=username]`, `input[name=password]` | `../portal/browser_session.py` `keycloak_login` |
+| Sign-in page | `#kc-login`, `input[name=username]`, `input[name=password]` | step-robot's browser session, `keycloak_login` |
 | Email code step | `#kc-message-code-login-form`, first `.otp-input`, `#kc-form-submit` | `packages/keycloak-extensions/message-otp-authenticator/src/main/resources/theme-resources/templates/message-otp.login.ftl:102`, `:122`, `:134` |
 | Event search | sidebar text field labelled `Search` (`sideMenu.search`), filled with the event's English name; the filter is debounced | `components/menu/items/ElectionEvents.tsx:680-690`, `:741`; `translations/en.ts` `sideMenu.search` |
 | Tree links | `a[href="/<resource>/<id>"]` for the event, then its election, contest and candidate | `components/menu/items/election-events/TreeMenu.tsx:556-569` |
@@ -58,7 +58,7 @@ Paths are under `packages/admin-portal/src/` unless noted.
 | Tenant settings | `/settings/`, tab `Look & Feel`, `Integrations` or `LANGUAGES` (`electionTypeScreen.tabs.*`) | `screens/SettingsScreen.tsx:93-109` |
 | Language switches | the n-th `input.MuiSwitch-input` on the Languages tab, n from the order en, es, cat, fr, tl, gl, nl, eu; a toggle saves at once | `resources/Settings/SettingsLanguages.tsx:164-176`; order `services/i18n.ts:24-31` |
 | Languages tab selects | plain MUI Selects found by role and label ("Default Language", "Language Detection Policy"); their value is read from the MUI native input next to the combobox; a choice saves at once | `resources/Settings/SettingsLanguages.tsx:72-110`, `:177-212` |
-| Save | first button in the form's toolbar, `form [role="toolbar"] button`; done when the GraphQL mutation that writes the edited record answers without errors (`update_<table>`, the area's `upsert_area`), then once no GraphQL request is open | `AdminPortal.py` `WRITES`; the event form sends custom URL, voter authentication, realm attribute and results website mutations before its update (`EditElectionEventDataForm.tsx:1400-1456`) and the lifecycle policies after it (`:1358-1391`) |
+| Save | first button in the form's toolbar, `form [role="toolbar"] button`; done when the GraphQL mutation that writes the edited record answers without errors (`update_<table>`, the area's `upsert_area`), then once no GraphQL request is open | `AdminPortal` `WRITES`; the event form sends custom URL, voter authentication, realm attribute and results website mutations before its update (`EditElectionEventDataForm.tsx:1400-1456`) and the lifecycle policies after it (`:1358-1391`) |
 
 ## Who is offered Save
 

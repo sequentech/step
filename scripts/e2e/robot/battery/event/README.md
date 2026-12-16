@@ -25,7 +25,7 @@ needs a pseudonymous event, signed receipts and signed ballots. Event B keeps un
 
 ## Two products
 
-The same suites serve `ovcs` and `release-10.1` (`../common/product.py`). Cases only one
+The same suites serve `ovcs` and `release-10.1` (step-robot's `libraries/product.rs`). Cases only one
 product supports carry `product:ovcs` or `product:release-10.1`, and each lane excludes the other
 product's tag. In `configured-events.json` a configured event's `product:<name>` block holds the
 settings only that product declares (OVCS receipts, time zones, lifecycle and other P5 policies;

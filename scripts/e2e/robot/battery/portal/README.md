@@ -27,7 +27,7 @@ Fixed intention: one election with one council contest (Alice, Bob, Carol; at le
 Contest instructions: the fixture contest's description is the instruction "Vote for no more
 than 1" (French "Votez pour au plus 1"), which the portal shows as written
 (`.contest-description`, `Question.tsx:410-418`). Before every import in this directory
-(`instructions.py`, keyword `Each contest's instruction follows its selection limit`), each such
+(step-robot's `instructions` library, keyword `Each contest's instruction follows its selection limit`), each such
 inherited instruction is rewritten for its contest's `max_votes` in the portal's own wording
 (`contest.paperBallot.voteForNoMoreThan` in `voting-portal/src/translations/en.ts:263-265` and
 `fr.ts:217-219`). A description a case authors is never touched, and the import fails if an
@@ -49,7 +49,7 @@ authenticator. The OVCS theme renders one text field per match attribute
 (`sequent.admin-portal/login/match-attributes.ftl:48`, `name="${name}"`), a `password` field
 (`sequent.voting-portal/login/login.ftl:52`) and the `#kc-login` button (`:193`); the structured
 PIN widget, when shown, is `#structured-password` (`sequent.admin-portal/login/resources/js/structured-credential.js:169`).
-The battery fixture sets the match attribute to `username` (`scripts/e2e/journeys/fixtures.py`).
+The battery fixture sets the match attribute to `username` (step-robot's `libraries/fixtures.rs`).
 The field order the realm asks for does not matter: fields are filled by name. The login helper
 fails before submitting if a named field is missing, or if the realm shows the PIN field and the
 password is not digits. If the election list does not appear after sign-in, the failure names the
@@ -63,13 +63,13 @@ dialog first; accepting it casts directly (`:357-362`); otherwise the cast confi
 ## Products
 
 The same suites and libraries serve OVCS and release 10.1 (`scripts/e2e/product`, overridden by
-`STEP_E2E_PRODUCT`; see `../common/product.py`). Stories quote the OVCS portal; keywords compare
+`STEP_E2E_PRODUCT`; see step-robot's `libraries/product.rs`). Stories quote the OVCS portal; keywords compare
 what the product under test shows:
 
 - Next's dialog title and the explicit-invalid review note: `observations.portal_text` maps
   "Your vote is invalid or blank" to "Invalid or blank vote" and "This selection will be counted
   as an invalid vote" to "Selection marked will be considered invalid vote." on release 10.1.
-- Contest instructions: release 10.1 has no `voteForNoMoreThan` translation, so `instructions.py`
+- Contest instructions: release 10.1 has no `voteForNoMoreThan` translation, so the `instructions` library
   rewrites the inherited instruction in the fixture's own wording there.
 - The unfilled-positions dialog's paper (`PortalVoter.dialog_paper`) and the applied-slate notice
   (`BallotLayout`) use each product's own class.
@@ -114,29 +114,22 @@ the box withholds it, so VO-2 checks voter, election and status, and the on-scre
 Core lane (needs only the `battery_audit_ballot` example binary, found through
 `STEP_BALLOT_AUDIT_BIN`, `$STEP_E2E_BIN_DIR` or `.cache/battery-target/debug/examples`):
 
-    python3 -m robot --pythonpath . --include lane-core scripts/e2e/robot/battery/portal
-    python3 -m unittest scripts.e2e.robot.battery.portal.test_observations \
-        scripts.e2e.robot.battery.portal.test_ballot_layout \
-        scripts.e2e.robot.battery.portal.test_ballot_behaviour \
-        scripts.e2e.robot.battery.portal.test_schema_shape \
-        scripts.e2e.robot.battery.portal.test_shared_fixtures \
-        scripts.e2e.robot.battery.portal.test_browser_session
+    packages/target/debug/step-robot --include lane-core scripts/e2e/robot/battery/portal
+    (cd packages && cargo test -p step-robot)
 
-Browser lane: `scripts/e2e/run.sh --lanes browser` with
-`STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml`. The overlay
-builds the OVCS voting and admin portals with `packages/Dockerfile.prod` and starts the
-pinned Playwright image's `run-server`. The browser shares the voting portal's network
+Browser lane: `scripts/e2e/run-battery.sh --lanes browser`, which adds
+`.devcontainer/docker-compose-robot-portal.yml`. The overlay builds the OVCS voting and admin
+portals with `packages/Dockerfile.prod` and starts a Playwright server in Microsoft's pinned
+Playwright image (`npx playwright-core@<the image's version> run-server`). The browser shares the voting portal's network
 namespace, so it reaches the portals at `http://localhost:3000` and `http://127.0.0.1:3002`
 (the `.env.development` URLs the realms accept, and secure contexts for keycloak-js), and
-Keycloak, Hasura and MinIO by their Compose names. Robot runs in `driver` and connects through
-`PORTAL_BROWSER_WS_ENDPOINT`. Without that variable the session launches a local Chromium
-(`CHROMIUM_EXECUTABLE_PATH` optional). `requirements-browser.txt` pins the Playwright client
-and greenlet by hash.
+Keycloak, Hasura and MinIO by their Compose names. step-robot runs in `driver` and connects
+through `PORTAL_BROWSER_WS_ENDPOINT`, which it requires.
 
 ## Screenshots
 
 Kept in the Robot output directory only when the case passes, each taken after the step
-before it asserted the state shown, and embedded in `log.html` at case teardown:
+before it asserted the state shown, and linked from `output.xml` at case teardown:
 
 | Case | File | Taken after |
 |---|---|---|
@@ -160,7 +153,7 @@ paints that element over. It also shows that ballot's ID.
 ## Secrets and artifacts
 
 - The synthetic census sets each voter's password to the username; `keycloak_login` takes it
-  as a Python value. No credential is a Robot argument or variable, and none is logged.
+  as a value of the library. No credential is a Robot argument or variable, and none is logged.
 - Screenshots are refused (`observations.capture_refusal`, unit-tested) on any Keycloak host
   or `/realms/` path, with a password field on the page, or with `code`, `state`, `token`,
   `session_state` or `password` in the address. Failure messages name the page path only,
@@ -171,9 +164,9 @@ paints that element over. It also shows that ballot's ID.
   and the verification verdict are logged. The cast ballot is never opened; only its ballot
   ID as shown on the receipt and in `sequent_backend_cast_vote` is compared.
 
-## Shared browser session (`browser_session.py`)
+## Shared browser session (`packages/step-robot/src/browser/session.rs`)
 
-The admin lane imports these; their signatures are stable:
+The admin lane uses these:
 
 | Function | Purpose |
 |---|---|
@@ -204,8 +197,8 @@ first synthetic voter, in a fresh browser context:
 
 The screenshot lands in `browser/<case>-<state>.png` under the Robot output.
 DOM reads go by ARIA role and visible text (`texts_by_role`, `shows_text` in
-`browser_session.py`), not by styling classes. From Python, `PortalVoter.open_ballot()`
-returns the Playwright page.
+the browser session), not by styling classes. `PortalVoter`'s `open_ballot` opens the page
+other libraries read.
 
 ## Presentation companions (`ballot-layout.robot`)
 
@@ -250,7 +243,7 @@ nightly `lane-browser` set.
 | P22a/P22b | `types_presentation.name`, `subtypes_presentation.name` (no `name_i18n`) | list and subtype headings: the keys `north`, `south`, `incumbent` with or without a configured name (`AnswersList.tsx:162-172`, `:186`, `:222`; ui-core `translate.ts:9-26`) |
 | S1a/S1b | `election.annotations.sequent.slates.mobile_candidate_lists` | at 390 px, each slate card's list toggle (`aria-expanded`) and list visibility (`SlateCandidateList.tsx:68-90`) |
 | K1a/K1b | `voting_channels.kiosk` (event on; election on / off) | signing in at `login?kiosk` (client `voting-portal-kiosk`, `AuthContextProvider.tsx:276-320`): the kiosk election is Open and casts; one ballot is stored for it and its one voter is counted on the KIOSK channel and no other (`BatteryElection.voters_by_channel`); the withheld election reads Not started and has no vote button (`ElectionSelectionScreen.tsx:197-199`, `VotingAvailability.ts:27-32`) and, with no way to cast, stores nothing (the service's own channel check is not exercised) |
-| S2 | slate `id`, `name` | each card's `data-slate-id` and `.slate-name` (`SlateChooser.tsx:236-252`); in a French-default election an English reader sees the French name of a slate with no English one (`ui-core services/slates.ts:13-31`); import refuses a slate with no name in its election's default language (`sequent-core election_config/slates/election.rs:85-112`), which `test_shared_fixtures.py` checks offline; choosing the slate selects its member |
+| S2 | slate `id`, `name` | each card's `data-slate-id` and `.slate-name` (`SlateChooser.tsx:236-252`); in a French-default election an English reader sees the French name of a slate with no English one (`ui-core services/slates.ts:13-31`); import refuses a slate with no name in its election's default language (`sequent-core election_config/slates/election.rs:85-112`); choosing the slate selects its member |
 
 The random orders (P16b, P20c, P21a) are unseeded, so no single order is asserted. P16b and P21a
 open the voting screen 8 times from the start screen and require the same set every time and at
@@ -268,7 +261,7 @@ options stream's. P8, event branding, belongs to the contracts stream.
 suite keyword `The <name> event` (one import, key ceremony and publication), then the case reads
 that event as its own and opens its election by its exact title. Every added election, contest
 and candidate is copied from the fixture as it was before any setting, so no election inherits
-another's values. A failed preparation is remembered (`shared_events.py`): the case that
+another's values. A failed preparation is remembered (`shared_events.rs`): the case that
 prepared it and every later case that needs it fail with the same reason; none is skipped. Run
 alone, a case prepares its event itself. The first case of each event carries the preparation,
 so the suite's `Test Timeout` is 25 minutes. Only K1a casts, once, in its own election, so the one voter of a shared event can open
@@ -402,8 +395,8 @@ cast; no case here opens the locator), so those rows stay open.
 | `.confirmation-screen .ballot-id-value-desktop` | `ui-essentials/src/ballot/ConfirmationLayout.tsx:195`, `:287` |
 | `.contest-description`, `.candidates-legend` | `ui-essentials/src/ballot/Question.tsx:412`, `:473` |
 
-`test_selectors.py` checks offline that every class the libraries select is rendered by the OVCS
-voting portal, ui-essentials or the Keycloak theme.
+The table lists where the OVCS voting portal, ui-essentials or the Keycloak theme renders each
+class the libraries select.
 
 ## Execution record
 

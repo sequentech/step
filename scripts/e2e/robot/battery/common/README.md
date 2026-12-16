@@ -3,14 +3,14 @@
 
 # Shared battery keywords
 
-`BatteryElection.py` drives one synthetic election event per Robot case on the
-isolated OVCS stack (lane `lane-stack`): native trustees, the B4 board and the
+`BatteryElection` (`packages/step-robot/src/libraries/battery_election.rs`)
+drives one synthetic election event per Robot case on the isolated OVCS stack (lane `lane-stack`): native trustees, the B4 board and the
 OVCS GraphQL schema and step-cli. Import it
 from a suite in `battery/<dir>/`:
 
 ```robotframework
 *** Settings ***
-Library          ../common/BatteryElection.py
+Library          BatteryElection
 Test Teardown    Remove the local fixture and CLI session
 ```
 
@@ -18,8 +18,8 @@ Test Teardown    Remove the local fixture and CLI session
 
 The stories and libraries are the same files on the `ovcs` and `release/10.1`
 branches. `scripts/e2e/product` (one line: `ovcs` or `release-10.1`) names the
-branch's product; `STEP_E2E_PRODUCT` overrides it, and `product.py` reads it
-(`product()`, `is_ovcs()`). A case only one product supports carries the tag
+branch's product; `STEP_E2E_PRODUCT` overrides it, and step-robot's
+`libraries/product.rs` reads it (`product()`, `is_ovcs()`). A case only one product supports carries the tag
 `product:ovcs` or `product:release-10.1` (a whole suite through `Test Tags`);
 an untagged case runs on both. `scripts/e2e/run-battery.sh` and
 `step-robot select` exclude `product:<the other product>` in every lane
@@ -39,7 +39,7 @@ OVCS only).
 
 `A synthetic election event with 3 eligible voters` builds the platform's
 exported fixture (`packages/voting-load/fixtures/election.json`) through
-`scripts/e2e/journeys/fixtures.py`: one election "City council", one
+step-robot's `libraries/fixtures.rs`: one election "City council", one
 plurality contest "Council seats" (1 of Alice, Bob, Carol), one area "Council
 district", synthetic voters numbered from 1. The baseline enables only the
 online channel and disables the grace period. Every other setting keeps the
@@ -93,22 +93,12 @@ they parse (`2`, `true`, `null`, `"text"`), otherwise plain text.
 | `Remove the local fixture and CLI session` | Teardown |
 | `Archive the election event and remove the local fixture` | Teardown for a case that leaves a key ceremony or tally running on an event it imported itself: archives the event so the trustees' board review skips it. Never use it for events shared between cases |
 
-## From another Python library
+## From another library
 
-```python
-from robot.libraries.BuiltIn import BuiltIn
-election = BuiltIn().get_library_instance("BatteryElection")
-election.document          # fixture JSON before import; edit freely
-election.event, election.election, election.contest   # IDs after import
-election.stored(owner, path)          # stored value or settings.MISSING
-election.published_style()            # published BallotStyle JSON
-election.cast(voter_number, "Alice")  # Outcome(accepted, code, message)
-election.step(*step_cli_args, check=False)  # (exit status, output)
-election.stored_ballots()             # accepted ballots of the event, see below
-election.ballot_box_ballots(election_id)
-election.voters_by_channel(election_id)  # {"ONLINE": 2}
-election.wait_for_ballot_box_seals()
-```
+The family libraries in `packages/step-robot/src/libraries/` build on
+`battery_election.rs`: the fixture document, the imported IDs, stored values,
+the published style, casts, step-cli calls, stored ballots, ballot-box ballots,
+voters by channel and the seal wait.
 
 ## OVCS interface notes
 
@@ -135,19 +125,17 @@ import the same names. What differs underneath:
   `services/cast_votes.rs:351-370`, electoral-log
   `adapters/ballot_box_reads.rs:345-369`). It counts voters, not ballots.
 - Voter status. OVCS `GetVoterStatus` names the voter's ballots `cast_votes`;
-  `voting.Portal.status()` also returns them as `sequent_backend_cast_vote`.
+  step-robot's `libraries/journeys/voting.rs` also returns them as
+  `sequent_backend_cast_vote`.
 - Ballot box seals. OVCS seals ballot boxes at close unless the event says
   `presentation.ballot_box_seal_policy = "do-not-seal"`, and refuses a tally
   until every published box's seal is on the board (windmill
   `services/ceremonies/tally_ceremony.rs:394-430`). The council fixture keeps the
   platform default; the tally keywords wait for the seals
   (`wait_for_ballot_box_seals`) and fail on a `failed` seal.
-- Fixtures. `fixtures.council_event(url, tag)` is the council event and
-  `fixtures.write_census(path, tag, count, external_id)` its census, as in the
-  release. The OVCS journeys and development scenarios use
-  `fixtures.election_event(url, tag)` with optional `area_specs`, and `write_census(path, voters,
-  authorization)` its census.
-- step-cli sessions use `client.StepCli()` with `close()`, hard-linked under the
+- Fixtures. `libraries/fixtures.rs` builds the council event (`council_event`)
+  and its census (`write_census`), as in the release.
+- step-cli sessions (`libraries/journeys/client.rs`) are hard-linked under the
   lane's scratch root as in the release; output and logs are redacted.
 
 ## Native tools

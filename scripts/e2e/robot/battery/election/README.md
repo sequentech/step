@@ -11,7 +11,7 @@ value to its cases.
 
 The same suites serve OVCS and release 10.1. A case only one product supports
 carries `product:ovcs` or `product:release-10.1` (`import_check_stack.robot` is
-OVCS only), and `ElectionStack.py` branches on the product where the refusal
+OVCS only), and `ElectionStack` branches on the product where the refusal
 wording or the published fields differ. A configuration of `stack-events.json`
 may add product-only settings under `products.<product>`.
 
@@ -38,16 +38,16 @@ with the lock file:
 cd packages && cargo build --locked -p sequent-core --features default_features --example battery_rules
 ```
 
-`ElectionRules.py` looks for the binary in `$STEP_E2E_BATTERY_RULES`, then
+`ElectionRules` (step-robot) looks for the binary in `$STEP_E2E_BATTERY_RULES`, then
 `$STEP_E2E_BIN_DIR/battery_rules`, then
 `.cache/battery-target/debug/examples/battery_rules`. Then, from the repository
 root:
 
 ```bash
-python3 -m robot --pythonpath . --include lane-core scripts/e2e/robot/battery/election
+packages/target/debug/step-robot --include lane-core scripts/e2e/robot/battery/election
 ```
 
-`lane-stack` suites use `../common/BatteryElection.py` and run on the stack
+`lane-stack` suites use `BatteryElection` and run on the stack
 that `scripts/e2e/run.sh` starts.
 
 ## What the runner does
@@ -153,7 +153,7 @@ read-back cases of settings no OVCS code decides with (`election.is_kiosk`,
 unsupported-behaviour record with its reader search, and where cheap an
 ignored-path case showing the behaviour does not change.
 `tally_results_database_stack.robot` shows the columns the tally copies into its
-results database (`tally_results_database_rows` in `ElectionStack.py`), also a
+results database (`tally_results_database_rows` in `ElectionStack`), also a
 storage contract. The election column `initialization_report_generated` does
 decide: import resets it to false (windmill
 `services/import/import_election_event.rs:1884`), and an initialization report

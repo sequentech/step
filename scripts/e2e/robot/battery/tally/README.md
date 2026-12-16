@@ -10,7 +10,7 @@ whose totals are counted by hand in that file.
 ## lane-core: the OVCS velvet count
 
 `family_count.robot` and `area_settings_count.robot` drive the stock OVCS
-`velvet` binary through `VelvetCount.py`. No cargo example is involved. Build it
+`velvet` binary through the `VelvetCount` library. No cargo example is involved. Build it
 from `packages/` with the checkout's lock (scripts/e2e/build.sh does this in CI
 through `common/core-tools.txt`):
 
@@ -51,7 +51,7 @@ Only approved, reviewed sheets are handed to velvet by windmill
 approved sheets only; the review status itself is observed on the stack.
 
 ```bash
-PYTHONPATH=<robot dir>:<checkout> python3 -m robot --include lane-core scripts/e2e/robot/battery/tally
+packages/target/debug/step-robot --include lane-core scripts/e2e/robot/battery/tally
 ```
 
 F17 to F20 ("Recorded behaviour: ...") are not counted as coverage; they wait for a product decision:
@@ -61,7 +61,7 @@ F17 to F20 ("Recorded behaviour: ...") are not counted as coverage; they wait fo
 
 ## lane-stack: full elections on the isolated stack
 
-`TallyStack.py` extends `common/BatteryElection.py`: it imports the synthetic
+`TallyStack` builds on `BatteryElection`: it imports the synthetic
 fixture with the case's areas, places each voter in an area, casts encrypted
 ballots (ranked ones through `step-cli load encrypt`), enters and reviews paper
 counts with `step-cli step tally-sheet create|review` (harvest
@@ -71,7 +71,7 @@ and tallies (`create_tally_ceremony`,
 `packages/windmill/src/services/ceremonies/tally_ceremony.rs:490-596`). Everything
 asserted is read back from Hasura: stored sheets, ceremonies, areas, published
 ballot styles, the tally session configuration and the stored results.
-Connection settings come only from the environment (`scripts/e2e/journeys/client.py`).
+Connection settings come only from the environment (step-robot's `libraries/journeys/client.rs`).
 
 ### Service-level family rows, counted by hand
 
@@ -123,27 +123,27 @@ an approved paper count, is held only by the open rules F17 to F20.
 - `ceremony_stack.robot`: native trustees; the automated policy completes and allows publication,
   the manual policy waits for custody proofs and publication is refused meanwhile.
 - `areas_stack.robot`: the published ballot box key (checked by an RFC 8410 key-id oracle in
-  `tally_oracles.py`) and the absent voter credential issuer, which needs an HSM the stack lacks.
+  `TallyStack`) and the absent voter credential issuer, which needs an HSM the stack lacks.
 - Stack tallies wait for the ballot box seals first when the event seals at close
-  (`common/BatteryElection.py` `wait_for_ballot_box_seals`).
+  (`BatteryElection`'s `wait_for_ballot_box_seals`).
 
 ### Cross-background scenario and its replay
 
 `background_stack.robot` is a non-interference check: one full election whose North and South areas carry a seeded
-background of five persisted area settings (`tally_background.py`): type, description, labels,
+background of five persisted area settings (chosen in `TallyStack`): type, description, labels,
 early voting, and the area tally operation left out or set to its plurality default. The votes and
 the expected tally (contest Alice 4, Bob 3, Carol 2; North Alice 3, Bob 1; South Alice 1, Bob 2,
 Carol 2) are written in the suite and do not depend on the seed. The seed is the Robot variable
 `BACKGROUND_SEED`, default 1; the log prints the chosen background and the replay command:
 
 ```bash
-python3 -m robot --pythonpath . --variable BACKGROUND_SEED:<seed> \
+step-robot --variable BACKGROUND_SEED:<seed> \
     --test 'A seeded background of five area settings leaves the mayoral tally unchanged' \
     scripts/e2e/robot/battery/tally/background_stack.robot
 ```
 
-run with the stack environment that `scripts/e2e/run.sh` exports. `test_tally_background.py`
-checks that a seed always gives the same background and never touches the expected tally.
+run with the stack environment that `scripts/e2e/run.sh` exports, or
+`scripts/e2e/run-battery.sh --lanes stack --paths tally --seed <seed>`.
 
 ### Review dispositions
 
