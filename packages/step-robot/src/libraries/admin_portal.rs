@@ -968,6 +968,32 @@ mod tests {
         assert_eq!(SAVE, "form [role=\"toolbar\"] button");
     }
 
+    /// The selector checks of SelectorTests and AddressTests in test_admin_portal.py
+    /// the tests above leave out.
+    #[test]
+    fn selectors_avoid_what_react_admin_derives() {
+        let selector = select_box("presentation.under_vote_policy", "form");
+        assert!(!selector.contains("mui-component-select"), "{selector}");
+        assert!(!selector.contains("ra-input-"), "{selector}");
+        assert!(!SAVE.contains("RaToolbar-root"));
+        assert_eq!(TOOLBAR, "[role=\"toolbar\"]");
+        assert_eq!(FORM_TOOLBAR, "form [role=\"toolbar\"]");
+        let forms: std::collections::BTreeSet<&str> =
+            SAVE_PERMISSION.iter().map(|(form, _)| *form).collect();
+        assert_eq!(
+            forms,
+            [
+                "event",
+                "election",
+                "contest",
+                "candidate",
+                "area",
+                "settings"
+            ]
+            .into()
+        );
+    }
+
     #[test]
     fn no_scoped_selector_starts_with_its_own_scope_element() {
         let link = tree_link("sequent_backend_election", "e-1");

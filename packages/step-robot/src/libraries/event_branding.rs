@@ -582,4 +582,32 @@ mod tests {
         );
         assert_eq!(logo_name(b"<svg/>", &known), "an unknown image");
     }
+
+    /// VotingTitleTests.test_each_product_reads_its_own_voting_screen (test_event_branding.py), on OVCS.
+    #[test]
+    fn ovcs_reads_its_own_voting_screen() {
+        let env = [("STEP_E2E_PRODUCT", std::ffi::OsStr::new("ovcs"))];
+        if !crate::test_support::in_child(module_path!(), "ovcs_reads_its_own_voting_screen", &env)
+        {
+            return;
+        }
+        assert_eq!(voting_title().unwrap(), ".candidate-item .candidate-title");
+    }
+
+    /// VotingTitleTests.test_each_product_reads_its_own_voting_screen, on release 10.1.
+    #[test]
+    fn release_reads_its_own_voting_screen() {
+        let env = [("STEP_E2E_PRODUCT", std::ffi::OsStr::new("release-10.1"))];
+        if !crate::test_support::in_child(
+            module_path!(),
+            "release_reads_its_own_voting_screen",
+            &env,
+        ) {
+            return;
+        }
+        assert_eq!(
+            voting_title().unwrap(),
+            ".voting-screen .contest .candidate-item .candidate-title"
+        );
+    }
 }

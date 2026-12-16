@@ -627,4 +627,55 @@ mod tests {
         assert_eq!(tuple_repr(&[json!("a")]), "('a',)");
         assert_eq!(tuples_repr(&[vec![json!("a"), json!(1)]]), "[('a', 1)]");
     }
+
+    // Ported from PortalText in test_observations.py: each product's English wording
+    // of the texts the stories quote from OVCS (P8).
+
+    /// PortalText.test_release_reads_its_own_wording
+    #[test]
+    fn release_reads_its_own_wording() {
+        assert_eq!(
+            portal_text_for(
+                "a warning \"Your vote is invalid or blank\" the voter may continue past",
+                "release-10.1"
+            ),
+            "a warning \"Invalid or blank vote\" the voter may continue past"
+        );
+        assert_eq!(
+            portal_text_for(
+                "This selection will be counted as an invalid vote",
+                "release-10.1"
+            ),
+            "Selection marked will be considered invalid vote."
+        );
+        assert_eq!(
+            portal_text_for("a warning \"Review your ballot\"", "release-10.1"),
+            "a warning \"Review your ballot\""
+        );
+    }
+
+    /// PortalText.test_each_wording_is_in_the_checkouts_translations: on an OVCS
+    /// checkout the quoted texts are its English translations; on a release 10.1
+    /// checkout the mapped texts are.
+    #[test]
+    fn each_wording_is_in_the_checkouts_translations() {
+        let root = super::super::fixtures::repository_root();
+        let checkout = std::fs::read_to_string(root.join("scripts/e2e/product"))
+            .expect("scripts/e2e/product")
+            .trim()
+            .to_string();
+        let english: String = [
+            "packages/voting-portal/src/translations/en.ts",
+            "packages/ui-core/src/translations/en.ts",
+        ]
+        .iter()
+        .map(|path| root.join(path))
+        .filter(|path| path.is_file())
+        .map(|path| std::fs::read_to_string(path).expect("translations"))
+        .collect();
+        for (quoted, own) in RELEASE_TEXTS {
+            let text = if checkout == "ovcs" { quoted } else { own };
+            assert!(english.contains(&format!("\"{text}\"")), "{text}");
+        }
+    }
 }
