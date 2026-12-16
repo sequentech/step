@@ -219,10 +219,14 @@ data.
 
 ## Troubleshooting
 
+The commands below run from `packages/keycloak-extensions/upgrade-tests`, with `PY` set as in step 2.
+
 | Symptom | Cause and fix |
 | --- | --- |
 | `ImportError: libstdc++.so.6` when importing Playwright | The virtualenv was created with devenv's Nix Python. Recreate it with the system `python3`, outside `devenv shell` |
-| `port_forwards.py` reports a forward that did not start | Something else uses the port, or `socat` is missing (`sudo apt-get install -y socat`). Inside `devenv shell` the system `socat` needs devenv's `LD_LIBRARY_PATH` removed; the script already does that |
+| `port_forwards.py` reports a forward that did not start | The message shows `socat`'s output. Inside `devenv shell` the system `socat` needs devenv's `LD_LIBRARY_PATH` removed; the script already does that |
+| `port_forwards.py` stops with `FileNotFoundError: … 'socat'` | `socat` is missing: `sudo apt-get install -y socat` |
+| `port_forwards.py` says a port is `already served locally`, but the browser reaches something else | Another process uses the port, so it wasn't forwarded. Find it with `sudo ss -ltnp 'sport = :8090'` and stop it |
 | Browser steps fail with `net::ERR_CONNECTION_REFUSED` | The port forwards are down: `$PY port_forwards.py status` |
 | The voting portal shows "There was a problem fetching the data" | MinIO (9000) isn't forwarded |
 | Admin portal statistics fail with `time zone "Etc/Unknown"` | A browser context without `timezone_id`; `browser.new_context()` sets it |
