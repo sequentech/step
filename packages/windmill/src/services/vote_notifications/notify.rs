@@ -14,14 +14,15 @@ use crate::services::vote_notifications::keys::KeyRing;
 use crate::services::vote_notifications::marker::{Marker, Status};
 use crate::services::vote_notifications::settings::{self, DEFAULT_RETRY_WINDOW_SECS};
 use crate::services::vote_notifications::webhook::{
-    classify, notification_claims, Notification, Outcome, Response, JWS_CONTENT_TYPE, JWT_TYPE,
-    NAME, REQUEST_TIMEOUT,
+    classify, notification_claims, Notification, Outcome, Response, WebhookConfig,
+    JWS_CONTENT_TYPE, JWT_TYPE, NAME, REQUEST_TIMEOUT,
 };
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Pool;
 use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::time::Duration;
 use tracing::{error, info, instrument, warn};
 use uuid::Uuid;
@@ -32,10 +33,33 @@ const RESPONSE_BODY_LIMIT: usize = 64 * 1024;
 /// The HTTP client notifications are sent with. Redirects are not followed:
 /// a signed notification goes to the configured endpoint only.
 pub(crate) fn http_client() -> Result<reqwest::Client> {
-    reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
+    client_builder()
         .build()
         .context("Error creating the HTTP client")
+}
+
+fn client_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder().redirect(reqwest::redirect::Policy::none())
+}
+
+/// The HTTP client for a tenant's endpoint: the shared one, or, when the
+/// settings trust certificates of their own, one that trusts them too.
+pub(super) fn endpoint_client<'a>(
+    shared: &'a reqwest::Client,
+    webhook: &WebhookConfig,
+) -> Result<Cow<'a, reqwest::Client>> {
+    let certificates = webhook.trusted_certificates()?;
+    if certificates.is_empty() {
+        return Ok(Cow::Borrowed(shared));
+    }
+    let client = certificates
+        .into_iter()
+        .fold(client_builder(), |builder, certificate| {
+            builder.add_root_certificate(certificate)
+        })
+        .build()
+        .context("Error creating the HTTP client")?;
+    Ok(Cow::Owned(client))
 }
 
 /// The ID of a voter's notification in an election event. It is made of
@@ -295,7 +319,14 @@ async fn attempt_once(
             return Ok(retry_until(window_ends, backoff(attempt, None)));
         }
     };
-    let response = match send(http, &settings.webhook.endpoint, jws).await {
+    let http = match endpoint_client(http, &settings.webhook) {
+        Ok(http) => http,
+        Err(err) => {
+            detail.error = Some(format!("build_error: {err:#}"));
+            return Ok(retry_until(window_ends, backoff(attempt, None)));
+        }
+    };
+    let response = match send(&http, &settings.webhook.endpoint, jws).await {
         Ok(response) => response,
         Err(err) => {
             detail.error = Some(format!("network_error: {err:#}"));
@@ -330,7 +361,7 @@ fn backoff(attempt: u32, requested: Option<Duration>) -> Duration {
 }
 
 #[instrument(skip_all, err)]
-async fn send(http: &reqwest::Client, endpoint: &str, jws: String) -> Result<Response> {
+pub(super) async fn send(http: &reqwest::Client, endpoint: &str, jws: String) -> Result<Response> {
     // The URL is the tenant's own configuration and may carry a
     // secret path, so errors are reported without it.
     let mut response = http

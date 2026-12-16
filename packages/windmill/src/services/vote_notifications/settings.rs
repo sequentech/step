@@ -55,6 +55,10 @@ impl Settings {
             other => serde_json::from_value(other.clone()),
         }
         .with_context(|| format!("Error reading the tenant's {SETTINGS_KEY} settings"))?;
+        settings
+            .webhook
+            .trusted_certificates()
+            .with_context(|| format!("Error reading the tenant's {SETTINGS_KEY} settings"))?;
         if settings.retry_window_secs > MAX_RETRY_WINDOW_SECS {
             bail!(
                 "{SETTINGS_KEY}: retry_window_secs is {}, more than the {MAX_RETRY_WINDOW_SECS} allowed",

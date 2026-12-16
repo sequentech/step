@@ -6,6 +6,7 @@
 //! has cast all their ballots, posted as a signed JWT. What is sent, and how
 //! the answer is read.
 
+use anyhow::{anyhow, bail, Result};
 use chrono::{DateTime, SecondsFormat, Utc};
 use sequent_core::services::keycloak::get_event_realm;
 use serde::Deserialize;
@@ -35,6 +36,29 @@ pub struct WebhookConfig {
     /// final.
     #[serde(default)]
     pub retryable_unauthorized_codes: Option<Vec<String>>,
+    /// Certificates, in PEM, the endpoint is trusted with besides the public
+    /// certificate authorities: for an endpoint whose certificate is
+    /// self-signed or issued by a private authority.
+    #[serde(default)]
+    pub trusted_certificates: Option<String>,
+}
+
+impl WebhookConfig {
+    /// The certificates of `trusted_certificates`. Setting it without a
+    /// certificate in it is an error.
+    pub(super) fn trusted_certificates(&self) -> Result<Vec<reqwest::Certificate>> {
+        let Some(pem) = &self.trusted_certificates else {
+            return Ok(Vec::new());
+        };
+        let certificates =
+            reqwest::Certificate::from_pem_bundle(pem.as_bytes()).map_err(|err| {
+                anyhow!("webhook.trusted_certificates is not PEM certificates: {err}")
+            })?;
+        if certificates.is_empty() {
+            bail!("webhook.trusted_certificates has no certificate");
+        }
+        Ok(certificates)
+    }
 }
 
 /// The notification of a voter who has cast all their ballots. It names the

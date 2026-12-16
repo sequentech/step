@@ -50,6 +50,7 @@ object, or the same JSON written as a string:
 | `webhook.issuer` | The `iss` claim: a name agreed with the receiver, not the realm's URL. |
 | `webhook.audience` | The `aud` claim. |
 | `webhook.retryable_unauthorized_codes` | Optional. The `code`s of the `401` answers that are sent again, for example `["bad_signature", "signature_expired"]`. Without it every `401` is sent again. |
+| `webhook.trusted_certificates` | Optional. One or more certificates in PEM that the endpoint is trusted with, besides the public certificate authorities. For an endpoint whose certificate is self-signed or issued by a private authority. |
 
 Unknown fields are refused. There is one configuration per tenant: it
 applies to every election event of the tenant, and so do its
@@ -59,6 +60,14 @@ The settings are in the tenant's `settings` because voters cannot read
 them. They are not in the election event's annotations, because those are
 copied into the ballot styles the election event publishes, which voters
 download, nor in its presentation, which voters can read.
+
+An endpoint is verified like any HTTPS server: its certificate must be valid
+for the endpoint's host and issued by an authority the platform trusts.
+Verification cannot be turned off. For an endpoint with a self-signed
+certificate, put that certificate in `webhook.trusted_certificates`, with
+its line breaks written as `\n` in the JSON. The certificate must still name
+the endpoint's host or IP address, and only this tenant's notifications
+trust it.
 
 To turn notifications on, import the keys first (see [Keys](#keys)), then
 add `vote_notification` to the tenant's settings without replacing their
