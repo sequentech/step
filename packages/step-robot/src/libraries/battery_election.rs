@@ -213,6 +213,9 @@ pub struct BatteryElection {
     pub contest: Option<String>,
     /// Candidate names by id.
     pub names: BTreeMap<String, Json>,
+    /// Whether the shared event being built opens its kiosk channel with online
+    /// voting (`BallotBehaviour`'s `opens_kiosk` attribute of the builder).
+    pub opens_kiosk: bool,
     pub(crate) portal: Option<Portal>,
 }
 

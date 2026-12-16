@@ -1,0 +1,53 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The seam between the browser lane's libraries and the browser driver.
+//!
+//! The browser lane's Python libraries (`PortalVoter`, `BallotBehaviour`,
+//! `BallotLayout`, `VoterOptions`, `EventBranding`, `AdminPortal`) mix keywords
+//! that drive a Playwright page with keywords that only author the fixture,
+//! read the stack or check what the page keywords recorded. The second kind is
+//! ported: each library is a native struct holding all of the Python
+//! instance's state, page state included, and its native keywords replace the
+//! pending ones of the same name ([`crate::registry::Registry::merge`]). The
+//! page keywords stay pending (`pending.json`) until the browser driver adds
+//! them.
+//!
+//! How the driver plugs in:
+//!
+//! - [`Page`] is the page handle. It is a placeholder: the driver replaces the
+//!   alias with its own page type. A library that owns a page (`PortalVoter`,
+//!   `AdminPortal`) keeps it in a `page: Option<Page>` field, `None` until the
+//!   driver's "fresh browser session" keyword opens one; the libraries that
+//!   read the voter's page (`BallotBehaviour`, `BallotLayout`, `VoterOptions`,
+//!   `EventBranding`) borrow `PortalVoter`'s with `ctx.with_library`, as the
+//!   Python ones read `PortalVoter.page`.
+//! - Each library module has a `page_keywords()` function, empty for now, that
+//!   its `library()` appends to the native keywords. The driver puts its page
+//!   keywords there, in the same module, so they share the struct.
+//! - The fields the page keywords set and the ported keywords read
+//!   (`review_id`, `challenged`, `next_seen`, `visits`, ...) are public, named
+//!   and typed as the Python attributes, and documented where they are
+//!   declared; a page keyword fills them exactly as its Python original does.
+//! - The selectors, product-specific selectors and pure readings the page
+//!   keywords need are ported as constants and functions next to them
+//!   ([`super::observations`] for the shared ones).
+
+use crate::library::Failure;
+
+/// The browser driver's page handle. A placeholder until the driver lands:
+/// the driver replaces this alias with its page type.
+pub type Page = Box<dyn std::any::Any>;
+
+/// The page a library holds, failing as the Python libraries do when none is
+/// open (`'NoneType' object has no attribute ...`).
+///
+/// # Errors
+/// When no browser session is open.
+pub fn open<'a>(page: &'a mut Option<Page>, attribute: &str) -> Result<&'a mut Page, Failure> {
+    page.as_mut().ok_or_else(|| {
+        Failure::fail(format!(
+            "AttributeError: 'NoneType' object has no attribute '{attribute}'"
+        ))
+    })
+}
