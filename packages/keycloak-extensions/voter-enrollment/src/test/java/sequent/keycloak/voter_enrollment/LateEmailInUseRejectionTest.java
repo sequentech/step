@@ -408,8 +408,10 @@ class LateEmailInUseRejectionTest {
       server.start();
     }
 
-    String domain() {
-      return "127.0.0.1:" + server.getAddress().getPort();
+    String url() {
+      return "http://127.0.0.1:"
+          + server.getAddress().getPort()
+          + LookupAndUpdateUser.REJECT_EMAIL_IN_USE_PATH;
     }
 
     @Override
@@ -424,7 +426,7 @@ class LateEmailInUseRejectionTest {
     try (Harvest harvest = new Harvest()) {
       int status =
           LookupAndUpdateUser.sendEmailInUseRejection(
-              harvest.domain(), "service-token", "tenant-1", "event-1", "session-1", REJECTION);
+              harvest.url(), "service-token", "tenant-1", "event-1", "session-1", REJECTION);
 
       assertEquals(OK, status);
       assertEquals("POST", harvest.received.get("method"));
@@ -452,7 +454,7 @@ class LateEmailInUseRejectionTest {
       doAnswer(
               call ->
                   LookupAndUpdateUser.sendEmailInUseRejection(
-                      harvest.domain(), "token", "tenant-1", "event-1", "session-1", REJECTION))
+                      harvest.url(), "token", "tenant-1", "event-1", "session-1", REJECTION))
           .when(authenticator)
           .postEmailInUseRejection(any(), any());
 
@@ -471,14 +473,14 @@ class LateEmailInUseRejectionTest {
   /** Harvest not listening is a failure, never a recorded rejection. */
   @Test
   void anUnreachableHarvestIsNotARecordedRejection() throws Exception {
-    String domain;
+    String url;
     try (Harvest harvest = new Harvest()) {
-      domain = harvest.domain();
+      url = harvest.url();
     }
     doAnswer(
             call ->
                 LookupAndUpdateUser.sendEmailInUseRejection(
-                    domain, "token", "tenant-1", "event-1", "session-1", REJECTION))
+                    url, "token", "tenant-1", "event-1", "session-1", REJECTION))
         .when(authenticator)
         .postEmailInUseRejection(any(), any());
 

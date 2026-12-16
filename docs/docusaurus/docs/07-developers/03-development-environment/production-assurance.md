@@ -62,7 +62,7 @@ Consult each package’s ESLint configuration for its production and test scopes
 From the repository root:
 
 ```sh
-mvn -B verify --file packages/keycloak-extensions/url-truststore-provider/pom.xml
+mvn -B verify --file packages/keycloak-extensions/pom.xml -pl url-truststore-provider -am
 ```
 
 The existing Java Test workflow also reaches this check through its aggregate

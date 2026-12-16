@@ -11,10 +11,13 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
+import java.util.function.UnaryOperator;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.keycloak.util.JsonSerialization;
 import sequent.keycloak.authenticator.harvest.ServiceAccountTokenClient;
+import sequent.keycloak.harvest.HarvestEndpoint;
 
 /**
  * The signing authority is Harvest, never a browser, bearer-role label or caller-provided realm.
@@ -73,14 +76,21 @@ final class ManualVerificationAuthority {
   }
 
   static boolean call(String tenant, Map<String, String> body) throws Exception {
-    String domain = System.getenv("HARVEST_DOMAIN");
-    if (domain == null || domain.isBlank()) return false;
-    String token =
-        ServiceAccountTokenClient.shared()
-            .fetchAccessToken(ServiceAccountTokenClient.tenantRealmName(tenant));
-    // The deployment supplies HARVEST_DOMAIN, not the request. Never follow redirects.
+    return call(tenant, body, System::getenv, ServiceAccountTokenClient.shared());
+  }
+
+  static boolean call(
+      String tenant,
+      Map<String, String> body,
+      UnaryOperator<String> environment,
+      ServiceAccountTokenClient tokens)
+      throws Exception {
+    Optional<HarvestEndpoint> harvest = HarvestEndpoint.fromEnvironment(environment);
+    if (harvest.isEmpty()) return false;
+    String token = tokens.fetchAccessToken(ServiceAccountTokenClient.tenantRealmName(tenant));
+    // The deployment supplies harvest's address, not the request. Never follow redirects.
     HttpRequest request =
-        HttpRequest.newBuilder(URI.create("http://" + domain + "/manual-verification-authority"))
+        HttpRequest.newBuilder(URI.create(harvest.get().url("/manual-verification-authority")))
             .timeout(Duration.ofSeconds(8))
             .header("Authorization", "Bearer " + token)
             .header("Content-Type", "application/json")
