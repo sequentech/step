@@ -231,6 +231,10 @@ fn run(cli: Cli) -> Result<u8> {
         runner.add_listener(Box::new(LiveExplorer(live)));
     }
     let result = runner.run(&mut root);
+    // Python's atexit handler. Left to the thread-local's destructor, the socket's
+    // close frame would need rand's thread-local generator, already destroyed at
+    // exit, and the process would abort after writing nothing more.
+    step_robot::browser::session::stop();
     step_robot::libraries::election_stack::cleanup_imported();
     step_robot::libraries::event_contracts::cleanup_imported();
     step_robot::libraries::shared_events::cleanup_ready();
