@@ -17,8 +17,12 @@ export const META = {
 }
 export const PRODUCTS = ["ovcs", "release-10.1"]
 export const LANES = ["core", "plurality", "stack", "browser"]
-// Each product's battery runner, from the checkout root (step-robot's tools/product.rs).
-const RUNNERS = {ovcs: "scripts/e2e/run-battery.sh", "release-10.1": "scripts/e2e/run.sh --suite robot"}
+// Each product's battery runner, from the checkout root (step-robot's tools/product.rs), and
+// whether it leaves out the cases tagged needs-credential-issuer unless told there is one.
+const RUNNERS = {
+    ovcs: {command: "scripts/e2e/run-battery.sh", credentialIssuer: true},
+    "release-10.1": {command: "scripts/e2e/run.sh --suite robot", credentialIssuer: false},
+}
 // The lane suites' names, for runs that predate the Lane metadata.
 const LANE_NAMES = {"Core lane": "core", Plurality: "plurality", "Stack lane": "stack", "Browser lane": "browser"}
 const DEFAULT_ELECTORATE = "5"
@@ -57,12 +61,13 @@ export function replayCommand(test, run) {
     const metadata = run.metadata || {}
     const env = []
     const tags = test.tags || []
-    if (tags.includes("needs-credential-issuer")) env.push("STEP_E2E_CREDENTIAL_ISSUER=test")
+    const runner = RUNNERS[product]
+    if (runner.credentialIssuer && tags.includes("needs-credential-issuer")) env.push("STEP_E2E_CREDENTIAL_ISSUER=test")
     const electorate = metadata[META.electorate]
     if (lane === "plurality" && SEED.test(electorate || "") && electorate !== DEFAULT_ELECTORATE) {
         env.push("STEP_ROBOT_ELECTORATE=" + electorate)
     }
-    const words = [...env, RUNNERS[product], "--lanes", lane]
+    const words = [...env, runner.command, "--lanes", lane]
     const paths = metadata[META.paths]
     // The plurality lane runs plurality.robot alone, whatever the paths.
     if (lane !== "plurality" && PATHS.test(paths || "") && !paths.split(/[,/]/).includes("..")) words.push("--paths", paths)

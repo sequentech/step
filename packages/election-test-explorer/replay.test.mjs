@@ -41,6 +41,9 @@ test("browser cases outside the pr set, credential-issuer cases and a larger ele
     const browser = replayCommand({name: "B", tags: ["lane-browser", "needs-credential-issuer"]},
         run({Product: "ovcs", Lane: "browser", "Background seed": "1"}))
     assert.equal(browser.command, "STEP_E2E_CREDENTIAL_ISSUER=test scripts/e2e/run-battery.sh --lanes browser --test 'B' --seed 1 --nightly")
+    // release/10.1's runner has no credential-issuer switch.
+    assert.equal(replayCommand({name: "B", tags: ["lane-browser", "needs-credential-issuer", "pr"]},
+        run({Product: "release-10.1", Lane: "browser"})).command, "scripts/e2e/run.sh --suite robot --lanes browser --test 'B'")
     const pr = replayCommand({name: "B", tags: ["lane-browser", "pr"]}, run({Product: "ovcs", Lane: "browser"}))
     assert.equal(pr.command, "scripts/e2e/run-battery.sh --lanes browser --test 'B'")
     // The plurality lane runs plurality.robot whatever the paths.

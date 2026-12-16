@@ -78,9 +78,9 @@ scripts/e2e/run-battery.sh --lanes stack --paths tally --test 'NAME' --seed 4711
 scripts/e2e/run.sh --suite robot --lanes stack --paths tally --test 'NAME' --seed 4711           # release/10.1
 ```
 
-A browser test outside the `pr` set adds `--nightly`, a test tagged
+A browser test outside the `pr` set adds `--nightly`, on ovcs a test tagged
 `needs-credential-issuer` sets `STEP_E2E_CREDENTIAL_ISSUER=test`, and the plurality lane
-keeps its electorate. The test name is single-quoted for the shell; paths, seeds and
+keeps its electorate when the run recorded it. The test name is single-quoted for the shell; paths, seeds and
 electorates that are not plain values are left out. A failed test has the command in its
 failure panel and in the CI job summary. Older runs without the `Product` metadata take
 it from the CI shard directory name or the checkout's `scripts/e2e/product`.
@@ -202,7 +202,8 @@ per run its id, commit, date and `[test, p|f|s|n, ms]` for each test), replacing
 with the same id, and keeps the newest `--keep` runs. The run id and commit default to
 the lanes' `Run id` and `Commit` metadata. An unreadable file is replaced rather than
 stopping the job. In CI the coverage job restores the file from the Actions cache on
-every run, and the nightly run on the base branch records itself and saves it.
+every run, adds each full run to it, and saves it after a scheduled run of the base
+branch (on release/10.1, whose schedule GitHub never fires, after a full dispatch run).
 
 ### Comparing two runs
 
