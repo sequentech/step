@@ -19,6 +19,8 @@ pub mod parser;
 pub mod registry;
 pub mod select;
 pub mod suite;
+#[cfg(test)]
+mod test_support;
 pub mod tools;
 pub mod value;
 pub mod vars;
