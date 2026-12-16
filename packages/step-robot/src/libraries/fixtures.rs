@@ -513,9 +513,123 @@ pub fn write_rows(
     Ok(())
 }
 
+/// PBKDF2 rounds of [`write_prehashed_rows`]' passwords. One, so a census of 100,000
+/// voters hashes in about a second, where the import's own 27,500 rounds per voter take
+/// hours in a debug build. Keycloak checks a password with the rounds stored beside it.
+pub const PREHASHED_ITERATIONS: u32 = 1;
+
+/// [`write_rows`] with each voter's password, their username, already hashed as
+/// Keycloak stores it: PBKDF2-SHA256 over a random salt, both base64.
+///
+/// # Errors
+/// When the file cannot be written.
+pub fn write_prehashed_rows(path: &Path, rows: &[(String, String, String)]) -> Result<()> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use rand::RngCore as _;
+    let rounds = std::num::NonZeroU32::new(PREHASHED_ITERATIONS)
+        .ok_or_else(|| anyhow!("PBKDF2 needs at least one round"))?;
+    let rounds_text = PREHASHED_ITERATIONS.to_string();
+    let mut writer = csv::WriterBuilder::new()
+        .terminator(csv::Terminator::CRLF)
+        .from_path(path)?;
+    writer.write_record([
+        "username",
+        "area_name",
+        "email",
+        "email_verified",
+        "password_salt",
+        "hashed_password",
+        "num_of_iterations",
+        "authorized-election-ids",
+    ])?;
+    let mut random = rand::thread_rng();
+    for (username, area, authorized) in rows {
+        let mut salt = [0u8; 32];
+        random.fill_bytes(&mut salt);
+        let mut hash = [0u8; 32];
+        ring::pbkdf2::derive(
+            ring::pbkdf2::PBKDF2_HMAC_SHA256,
+            rounds,
+            &salt,
+            username.as_bytes(),
+            &mut hash,
+        );
+        let email = format!("{username}@example.invalid");
+        writer.write_record([
+            username.as_str(),
+            area.as_str(),
+            email.as_str(),
+            "true",
+            STANDARD.encode(salt).as_str(),
+            STANDARD.encode(hash).as_str(),
+            rounds_text.as_str(),
+            authorized.as_str(),
+        ])?;
+    }
+    writer.flush()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prehashed_rows_hold_each_username_as_its_password() {
+        use base64::{engine::general_purpose::STANDARD, Engine as _};
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("census.csv");
+        let rows = vec![
+            (
+                "e2e-t-a0".to_string(),
+                "E2E area A".to_string(),
+                "e1".to_string(),
+            ),
+            (
+                "e2e-t-b0".to_string(),
+                "E2E area B".to_string(),
+                "e1".to_string(),
+            ),
+        ];
+        write_prehashed_rows(&path, &rows).expect("written");
+        let mut reader = csv::Reader::from_path(&path).expect("readable");
+        let header: Vec<String> = reader
+            .headers()
+            .expect("header")
+            .iter()
+            .map(str::to_string)
+            .collect();
+        assert!(!header.contains(&"password".to_string()));
+        let column = |name: &str| header.iter().position(|h| h == name).expect(name);
+        let records: Vec<csv::StringRecord> = reader.records().map(|r| r.expect("row")).collect();
+        assert_eq!(records.len(), 2);
+        let mut salts = Vec::new();
+        for (record, (username, area, _)) in records.iter().zip(&rows) {
+            assert_eq!(&record[column("username")], username);
+            assert_eq!(&record[column("area_name")], area);
+            assert_eq!(&record[column("num_of_iterations")], "1");
+            let salt = STANDARD
+                .decode(&record[column("password_salt")])
+                .expect("salt");
+            let hash = STANDARD
+                .decode(&record[column("hashed_password")])
+                .expect("hash");
+            let rounds = std::num::NonZeroU32::new(PREHASHED_ITERATIONS).expect("rounds");
+            let verify = |password: &str| {
+                ring::pbkdf2::verify(
+                    ring::pbkdf2::PBKDF2_HMAC_SHA256,
+                    rounds,
+                    &salt,
+                    password.as_bytes(),
+                    &hash,
+                )
+            };
+            assert!(verify(username).is_ok());
+            assert!(verify("not-the-username").is_err());
+            salts.push(salt);
+        }
+        assert_ne!(salts[0], salts[1], "every voter gets its own salt");
+    }
 
     #[test]
     fn council_event_has_three_named_candidates_in_the_contest() {

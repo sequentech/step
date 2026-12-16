@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value as Json};
 
@@ -405,24 +405,27 @@ impl PluralityElection {
                     )
                 })
                 .collect();
-            fixtures::write_rows(&census, &rows, None)
+            fixtures::write_prehashed_rows(&census, &rows)
         }
         .map_err(|error| Failure::fail(error.to_string()))?;
         let census = census.to_string_lossy().into_owned();
-        let wait = import_wait_seconds(size).to_string();
-        self.step(
-            ctx,
-            &[
-                "import-voters",
-                "--election-event-id",
-                &event,
-                "--file-path",
-                &census,
-                "--is-local",
-                "--timeout-seconds",
-                &wait,
-            ],
-        )?;
+        let wait = import_wait_seconds(size);
+        let cli = self.cli()?;
+        voting::configure_step_cli(ctx, cli)?;
+        let args = [
+            "step",
+            "import-voters",
+            "--election-event-id",
+            &event,
+            "--file-path",
+            &census,
+            "--is-local",
+            "--timeout-seconds",
+            &wait.to_string(),
+        ]
+        .map(String::from);
+        // A minute beyond step-cli's own wait, so its error is the one reported.
+        cli.run_within(ctx, &args, true, Duration::from_secs(wait + 60))?;
         let realm = event_realm(&event)?;
         let count = Keycloak::new().admin(
             "GET",
