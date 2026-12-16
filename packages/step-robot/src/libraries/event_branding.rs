@@ -15,9 +15,9 @@ use std::path::PathBuf;
 use base64::Engine;
 use serde_json::{json, Value as Json};
 
+use super::admin_portal::framing;
 use super::browser::Page;
 use super::fixtures::repository_root;
-use super::framing;
 use super::observations::tuple_repr;
 use super::portal_voter::PortalVoter;
 use super::product::is_ovcs;
