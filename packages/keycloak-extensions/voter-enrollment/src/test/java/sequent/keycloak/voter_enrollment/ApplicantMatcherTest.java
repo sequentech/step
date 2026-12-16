@@ -114,6 +114,25 @@ class ApplicantMatcherTest {
             List.of(UserModel.FIRST_NAME, UserModel.LAST_NAME, DATE_OF_BIRTH, ID_CARD_NUMBER)));
   }
 
+  /** Harvest finds users by the attributes other than the embassy, so one of them must match. */
+  @Test
+  void rejectsUserWithoutAnyMatchBesidesTheEmbassy() {
+    Map<String, String> otherCardApplicant = applicant(CARD_TYPE_PHILSYS);
+    otherCardApplicant.put(ID_CARD_NUMBER, "9999-0000");
+
+    assertFalse(
+        ApplicantMatcher.matchesApplicant(
+            registeredVoter(), otherCardApplicant, List.of(ID_CARD_NUMBER)));
+    assertFalse(
+        ApplicantMatcher.matchesApplicant(
+            registeredVoter(),
+            applicant(CARD_TYPE_PHILSYS),
+            List.of(ApplicantMatcher.EMBASSY_ATTRIBUTE)));
+    assertTrue(
+        ApplicantMatcher.matchesApplicant(
+            registeredVoter(), applicant(CARD_TYPE_PHILSYS), List.of(ID_CARD_NUMBER)));
+  }
+
   @Test
   void comparesFirstAndMiddleNameTogetherForCombinedNameCardTypes() {
     Map<String, String> seamanBookApplicant = applicant(CARD_TYPE_SEAMAN_BOOK);
