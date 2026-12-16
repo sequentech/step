@@ -380,3 +380,220 @@ mod schema_shape {
         );
     }
 }
+
+/// Ported from `test_shared_fixtures.py`: the shared events of the browser
+/// suites pass the OVCS ballot-style checks before any stack.
+///
+/// Each `The <name> event` keyword runs offline on a fresh synthetic event, and
+/// the document is published with the sequent-core example `battery_rules
+/// publish`, which builds every election's ballot style through
+/// `create_ballot_style` and so runs the slate checks import runs
+/// (sequent-core election_config/slates/election.rs:251-267, ballot_style.rs:194-203).
+/// Skipped, as in Python, when `battery_rules` is not built.
+mod shared_fixtures {
+    use std::collections::BTreeMap;
+    use std::rc::Rc;
+
+    use serde_json::Value as Json;
+
+    use super::*;
+    use crate::exec::{Ctx, RunOptions, Runner};
+    use crate::libraries::battery_election::BatteryElection;
+    use crate::libraries::election_rules;
+    use crate::library::{no_state, Args, Failure, KeywordDef, KwResult, LibraryDef, Scope};
+    use crate::output::Status;
+    use crate::registry::Registry;
+    use crate::value::Value;
+
+    const EVENTS: [(&str, [&str; 3]); 2] = [
+        (
+            "ballot-behaviour.robot",
+            ["blank-policies", "invalid-policies", "rank-policies"],
+        ),
+        (
+            "ballot-layout.robot",
+            ["contest-looks", "orders-and-languages", "slates"],
+        ),
+    ];
+
+    fn portal() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/e2e/robot/battery/portal")
+    }
+
+    fn save_the_event_document_to(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+        let path = args.string("path")?;
+        let document = ctx
+            .with_library::<BatteryElection, _>("BatteryElection", |election, _| {
+                election.document.clone()
+            })?;
+        std::fs::write(&path, document.to_string())
+            .map_err(|error| Failure::fail(format!("{path}: {error}")))?;
+        Ok(Value::None)
+    }
+
+    fn saver() -> LibraryDef {
+        LibraryDef {
+            name: "Saver".into(),
+            scope: Scope::Global,
+            create: no_state,
+            keywords: vec![KeywordDef::native(
+                "Save the event document to",
+                &["path"],
+                save_the_event_document_to,
+            )],
+        }
+    }
+
+    /// Runs every shared-event keyword offline; returns {event name: document path}.
+    fn build_documents(directory: &Path) -> BTreeMap<String, PathBuf> {
+        let portal = portal();
+        let mut paths = BTreeMap::new();
+        for (suite, events) in EVENTS {
+            let text = std::fs::read_to_string(portal.join(suite)).unwrap();
+            let stem = suite.split('.').next().unwrap();
+            let keywords = &text[text.find("*** Keywords ***").unwrap()..];
+            std::fs::write(
+                directory.join(format!("{stem}.resource")),
+                format!(
+                    "*** Settings ***\nResource    {portal}/voter-review.resource\n\
+                     Resource    {portal}/shared-events.resource\nLibrary    BallotLayout\n\
+                     Library    BallotBehaviour\nLibrary    Saver\n\n{keywords}",
+                    portal = portal.display()
+                ),
+            )
+            .unwrap();
+            let mut cases = String::new();
+            for event in events {
+                let path = directory.join(format!("{event}.json"));
+                cases.push_str(&format!(
+                    "{event}\n    A synthetic election event with 1 eligible voters\n    \
+                     The event realm asks voters for a plain password\n    The {event} event\n    \
+                     Save the event document to    {}\n",
+                    path.display()
+                ));
+                paths.insert(event.to_string(), path);
+            }
+            let robot = directory.join(format!("{stem}.robot"));
+            std::fs::write(
+                &robot,
+                format!(
+                    "*** Settings ***\nResource    {stem}.resource\n\n*** Test Cases ***\n{cases}"
+                ),
+            )
+            .unwrap();
+            let mut native = crate::libraries::all();
+            native.push(saver());
+            let registry = Rc::new(Registry::standard(native));
+            let mut errors = crate::suite::BuildErrors::default();
+            let mut root = crate::suite::build(std::slice::from_ref(&robot), None, &mut errors)
+                .expect("the suite builds");
+            let mut runner = Runner::new(
+                registry,
+                RunOptions {
+                    dry_run: false,
+                    variables: Vec::new(),
+                    metadata: Vec::new(),
+                    output_dir: directory.to_path_buf(),
+                    output_file: None,
+                    require_ported: false,
+                    verbose_console: false,
+                },
+            );
+            let result = runner.run(&mut root);
+            let failed: Vec<String> = result
+                .tests
+                .iter()
+                .filter(|test| test.status != Status::Pass)
+                .map(|test| format!("{}: {}", test.name, test.message))
+                .collect();
+            assert!(
+                failed.is_empty(),
+                "shared event(s) of {suite} could not be authored offline: {failed:?}"
+            );
+        }
+        paths
+    }
+
+    fn publish(runner: &Path, path: &Path, directory: &Path) -> Json {
+        let stem = path.file_stem().unwrap().to_string_lossy();
+        let out = directory.join(format!("{stem}.out"));
+        let _ = std::process::Command::new(runner)
+            .arg("--out")
+            .arg(&out)
+            .arg("publish")
+            .arg(path)
+            .output()
+            .expect("running battery_rules");
+        let text = std::fs::read_to_string(&out)
+            .unwrap_or_else(|error| panic!("{}: {error}", out.display()));
+        let document: Json = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            document.get("ok"),
+            Some(&Json::Bool(true)),
+            "battery_rules publish failed for {stem}: {}",
+            &text[..text.len().min(500)]
+        );
+        document["result"].clone()
+    }
+
+    fn runner() -> Option<PathBuf> {
+        match election_rules::runner() {
+            Ok(path) => Some(path),
+            Err(missing) => {
+                eprintln!("skipped: {}", missing.message);
+                None
+            }
+        }
+    }
+
+    fn document(path: &Path) -> Json {
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn every_shared_event_publishes_a_ballot_style_per_election() {
+        let Some(runner) = runner() else { return };
+        let directory = tempfile::tempdir().unwrap();
+        for (event, path) in build_documents(directory.path()) {
+            let elections = document(&path)["elections"].as_array().unwrap().len();
+            let result = publish(&runner, &path, directory.path());
+            assert!(
+                result.get("refused").is_none(),
+                "{event}: {}",
+                result["refused"]
+            );
+            assert_eq!(
+                result["styles"].as_array().map(Vec::len),
+                Some(elections),
+                "{event}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_slate_without_a_name_in_the_default_language_is_refused() {
+        let Some(runner) = runner() else { return };
+        let directory = tempfile::tempdir().unwrap();
+        let paths = build_documents(directory.path());
+        let mut slates = document(&paths["slates"]);
+        let named: Vec<&mut Json> = slates["elections"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .filter(|election| election["presentation"]["i18n"]["en"]["name"] == "Slate names")
+            .collect();
+        let [election] = <[&mut Json; 1]>::try_from(named).expect("one election named Slate names");
+        election["presentation"]["language_conf"]["default_language_code"] = Json::from("en");
+        let refused = directory.path().join("slates-default-en.json");
+        std::fs::write(&refused, slates.to_string()).unwrap();
+        let result = publish(&runner, &refused, directory.path());
+        assert!(
+            result
+                .get("refused")
+                .and_then(Json::as_str)
+                .unwrap_or_default()
+                .contains("slate 'green' has no name in the election's default language 'en'"),
+            "{result}"
+        );
+    }
+}
