@@ -3,8 +3,7 @@
 
 //! `VoterOptions`: what the voter observes of the OVCS-only event and contest
 //! options in the real portal. Ported from
-//! `scripts/e2e/robot/battery/portal/VoterOptions.py`, without the keywords that
-//! drive the page (see [`super::browser`]).
+//! `scripts/e2e/robot/battery/portal/VoterOptions.py`.
 //!
 //! The page is `PortalVoter`'s; this library only reads it, and reads the
 //! challenged ballot `PortalVoter` downloaded. Nothing here logs a field value,
@@ -15,10 +14,13 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{json, Value as Json};
 
-use super::observations as seen;
+use super::browser::{flat, voter_page, Page};
+use super::observations::{self as seen, tuples_repr};
 use super::portal_voter::PortalVoter;
 use super::py::{self, assertion, repr_str};
 use super::settings::is_falsy;
+use crate::browser::session::{self, Elements, Surface, ACTION_MS, TRANSITION_MS};
+use crate::browser::{Filter, Locator, TextMatch, WaitFor, WaitState};
 use crate::exec::Ctx;
 use crate::library::{no_state, Args, Failure, KeywordDef, KwResult, LibraryDef, Scope};
 use crate::value::Value;
@@ -210,10 +212,6 @@ pub fn seen_as(dom_text: &str, transform: &str) -> Result<String, Failure> {
     }
 }
 
-fn flat(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 /// `(dom_text, rendered_text, text_transform)` per paper cell name, as read from
 /// the page, into `(number, name)` from the DOM text. The rendered text (what
 /// the voter sees) must be the DOM text under the cell's computed transform.
@@ -386,10 +384,543 @@ fn kw_receipt(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     })
 }
 
-/// The keywords that read the voter's page: the browser driver adds them here
-/// (see [`super::browser`]). Until then they stay pending.
+// ----- Page keywords ---------------------------------------------------------------------------
+
+/// Toggles a paper cell's checkbox the way a keyboard voter does: focus it and
+/// press Space. The checkbox is an invisible input over the whole cell
+/// (ui-essentials PaperBallot.tsx:158-166) and the cell's "more information"
+/// details sit above it (:197-199, z-index 1), so a click at the cell's centre
+/// can land on the summary and open the details instead of marking.
+///
+/// # Errors
+/// The driver's error.
+pub fn toggle_paper(checkbox: &Locator) -> Result<(), Failure> {
+    Ok(checkbox.press("Space")?)
+}
+
+/// The sync point before reading an absence: the screen's own anchor is
+/// visible, then two animation frames pass, so React has committed whatever
+/// the last action rendered. Not a sleep: both waits end on an event of the page.
+///
+/// # Errors
+/// The driver's error.
+pub fn settle<P: Surface>(page: &P, anchor: &str) -> Result<(), Failure> {
+    // `wait_for(state="visible")` with the page's default timeout.
+    page.locator(anchor).first().wait_visible(ACTION_MS)?;
+    page.evaluate(SETTLE)?;
+    Ok(())
+}
+
+fn with_page(
+    ctx: &mut Ctx<'_>,
+    f: impl FnOnce(&Page, &mut Ctx<'_>) -> Result<(), Failure>,
+) -> KwResult {
+    let page = voter_page(ctx)?;
+    f(&page, ctx).map(|()| Value::None)
+}
+
+/// Whether some element matching `selector` is visible.
+fn shown(page: &Page, selector: &str) -> Result<bool, Failure> {
+    let found = page.locator(selector);
+    for index in 0..found.count()? {
+        if found.nth(index as i64).is_visible()? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn kw_capture_notice(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // `.capture-notice` with its title (CaptureProtection/CaptureNotice.tsx:15-36).
+    let title = args.string("title")?;
+    let expected = yes_no(&args.string("flag")?, "capture notice")?;
+    with_page(ctx, |page, _| {
+        settle(page, START_SCREEN)?;
+        let notice = page.locator_with(
+            &format!("{CAPTURE_NOTICE} .capture-notice-title"),
+            Filter::default().has_text(title.as_str()),
+        );
+        let actual = notice.count()? > 0 && notice.first().is_visible()?;
+        if actual != expected {
+            return Err(assertion(format!(
+                "The start screen notice {} is {}",
+                repr_str(&title),
+                if actual { "shown" } else { "absent" }
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_no_audio(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with_page(ctx, |page, _| {
+        settle(page, START_SCREEN)?;
+        if page.locator(AUDIO).count()? > 0 {
+            return Err(assertion("The start screen offers audio instructions"));
+        }
+        Ok(())
+    })
+}
+
+/// The flattened inner texts under `selector`.
+fn flat_texts(page: &Page, selector: &str) -> Result<Vec<String>, Failure> {
+    Ok(page
+        .locator(selector)
+        .all_inner_texts()?
+        .iter()
+        .map(|text| flat(text))
+        .collect())
+}
+
+fn kw_audio_transcript(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // The transcript of the start screen's instructions (ui-essentials
+    // AudioInstructions.tsx:195-219); with a voice it can also be played.
+    let text = args.string("text")?;
+    with_page(ctx, |page, ctx| {
+        session::click(
+            page,
+            AUDIO_TRANSCRIPT_TOGGLE,
+            "The audio instructions' transcript toggle",
+            ACTION_MS,
+        )?;
+        let actual = flat_texts(page, AUDIO_TEXT)?;
+        if actual != [text.clone()] {
+            return Err(assertion(format!(
+                "The transcript reads {}, expected {}",
+                py::repr_list(&actual),
+                py::repr_list(&[&text])
+            )));
+        }
+        let player = if page.locator(AUDIO_PLAY).count()? > 0 {
+            "with a play button"
+        } else {
+            "as a transcript only"
+        };
+        ctx.info(format!(
+            "The start screen offers its audio instructions {player}."
+        ));
+        Ok(())
+    })
+}
+
+fn kw_accessibility_button(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let expected = yes_no(&args.string("flag")?, "accessibility settings")?;
+    with_page(ctx, |page, _| {
+        settle(page, START_SCREEN)?;
+        if shown(page, A11Y_BUTTON)? != expected {
+            return Err(assertion(format!(
+                "The accessibility settings button is {}",
+                if expected { "absent" } else { "shown" }
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_text_size(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // The menu applies the choice to the document (ui-core accessibilitySettings.ts:131-143).
+    let label = args.string("label")?;
+    let value = args.string("value")?;
+    with_page(ctx, |page, _| {
+        session::click(
+            page,
+            A11Y_BUTTON,
+            "The accessibility settings button",
+            ACTION_MS,
+        )?;
+        let dialog = page.locator(A11Y_DIALOG);
+        dialog.locator(".dialog-paper").wait_for()?;
+        dialog
+            .locator_with(
+                A11Y_OPTION,
+                Filter::default().has_text(TextMatch::trimmed_exact(&label)),
+            )
+            .click()?;
+        let actual =
+            page.evaluate("document.documentElement.getAttribute('data-a11y-text-size')")?;
+        dialog.locator(".ok-button").click()?;
+        dialog
+            .locator(".dialog-paper")
+            .wait_for_with(WaitFor::default().state(WaitState::Hidden))?;
+        if actual != Json::String(value.clone()) {
+            return Err(assertion(format!(
+                "The page text size is {}, expected {}",
+                py::repr(&actual),
+                repr_str(&value)
+            )));
+        }
+        Ok(())
+    })
+}
+
+/// Fails with `<what> is absent|present` unless the voting screen, settled,
+/// holds `selector` exactly when `expected`.
+fn presence(page: &Page, selector: &str, expected: bool, what: &str) -> Result<(), Failure> {
+    settle(page, VOTING_SCREEN)?;
+    if (page.locator(selector).count()? > 0) != expected {
+        return Err(assertion(format!(
+            "{what} is {}",
+            if expected { "absent" } else { "present" }
+        )));
+    }
+    Ok(())
+}
+
+fn kw_watermark(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let expected = yes_no(&args.string("flag")?, "watermark")?;
+    with_page(ctx, |page, _| {
+        presence(page, CAPTURE_WATERMARK, expected, "The capture watermark")
+    })
+}
+
+fn kw_print_block(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // The print block puts its notice in the page (CaptureGuard.tsx:116-128).
+    let expected = yes_no(&args.string("flag")?, "print block")?;
+    with_page(ctx, |page, _| {
+        presence(page, PRINT_NOTICE, expected, "The print block")
+    })
+}
+
+fn kw_cover(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // The window losing the focus is what the mask follows (useWindowUse.ts:56-80).
+    let expected = yes_no(&args.string("flag")?, "cover")?;
+    with_page(ctx, |page, _| {
+        page.evaluate("window.dispatchEvent(new FocusEvent('blur'))")?;
+        if expected {
+            page.locator(CAPTURE_COVER)
+                .wait_for_with(WaitFor::default().timeout(ACTION_MS))?;
+        } else {
+            settle(page, VOTING_SCREEN)?;
+        }
+        let covered = shown(page, CAPTURE_COVER)?;
+        page.evaluate("window.dispatchEvent(new FocusEvent('focus'))")?;
+        if covered != expected {
+            return Err(assertion(format!(
+                "Leaving the window {} the ballot",
+                if expected { "did not hide" } else { "hid" }
+            )));
+        }
+        if expected {
+            page.locator(CAPTURE_COVER).wait_for_with(
+                WaitFor::default()
+                    .state(WaitState::Detached)
+                    .timeout(ACTION_MS),
+            )?;
+        }
+        close_reminders(page)
+    })
+}
+
+fn kw_screenshot_reminder(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let text = args.string("text")?;
+    with_page(ctx, |page, _| {
+        page.keyboard().press("PrintScreen")?;
+        let reminder =
+            page.locator_with(CAPTURE_REMINDER, Filter::default().has_text(text.as_str()));
+        reminder
+            .first()
+            .wait_for_with(WaitFor::default().timeout(ACTION_MS))?;
+        close_reminders(page)
+    })
+}
+
+fn kw_no_screenshot_reminder(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with_page(ctx, |page, _| {
+        page.keyboard().press("PrintScreen")?;
+        settle(page, VOTING_SCREEN)?;
+        if page.locator(CAPTURE_REMINDER).count()? > 0 {
+            return Err(assertion("A capture reminder appeared"));
+        }
+        Ok(())
+    })
+}
+
+fn close_reminders(page: &Page) -> Result<(), Failure> {
+    let selector = format!("{CAPTURE_REMINDER} button");
+    for index in 0..page.locator(&selector).count()? {
+        let button = page.locator(&selector).nth(index as i64);
+        if button.is_visible()? {
+            button.click()?;
+        }
+    }
+    Ok(())
+}
+
+/// Each cell name of the paper grid under `scope` as (DOM text, rendered text,
+/// computed text-transform); the cell's uppercase is CSS (PaperBallot.tsx:132),
+/// so the DOM keeps the candidate's name (`{title}`, PaperBallot.tsx:316-318).
+fn read_paper_cells(page: &Page, scope: &str) -> Result<Vec<(String, String, String)>, Failure> {
+    let names = page.locator(&format!("{scope} .paper-candidate {PAPER_NAME}"));
+    let mut cells = Vec::new();
+    for index in 0..names.count()? {
+        let name = names.nth(index as i64);
+        cells.push((
+            name.text_content()?.unwrap_or_default(),
+            name.inner_text()?,
+            py::str(&name.evaluate("node => getComputedStyle(node).textTransform")?),
+        ));
+    }
+    Ok(cells)
+}
+
+fn kw_paper_grid(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // `candidates_layout` paper-grid (ui-essentials ballot/paperGrid.ts:68-74,
+    // Question.tsx:394-405; PaperBallot.tsx:291-318). Cells are named as authored
+    // ("1. Alice"); the voter sees them in capitals, through the cell's CSS
+    // text-transform, which is checked.
+    let expected: Vec<String> = args.varargs.iter().map(Value::to_robot_string).collect();
+    with_page(ctx, |page, ctx| {
+        if page.locator(PAPER_GRID).count()? == 0 {
+            return Err(assertion("The contest is not drawn as a paper grid"));
+        }
+        let raw = read_paper_cells(page, ".voting-screen .contest")?;
+        let actual: Vec<String> = paper_cells(&raw)?
+            .into_iter()
+            .map(|(number, name)| format!("{number}. {name}"))
+            .collect();
+        if actual != expected {
+            return Err(assertion(format!(
+                "The paper grid reads {}, expected {}",
+                py::repr_list(&actual),
+                py::repr_list(&expected)
+            )));
+        }
+        let rendered: Vec<String> = raw.iter().map(|(_, rendered, _)| flat(rendered)).collect();
+        ctx.info(format!("The voter sees {}.", py::repr_list(&rendered)));
+        Ok(())
+    })
+}
+
+fn kw_paper_subtitle(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // The subtitle sets no text-transform of its own (PaperBallot.tsx:75-80; the
+    // uppercase at :67 is the contest title's), so the rendered text is compared as it is.
+    let text = args.string("text")?;
+    with_page(ctx, |page, _| {
+        let actual = flat_texts(page, PAPER_SUBTITLE)?;
+        if actual != [text.clone()] {
+            return Err(assertion(format!(
+                "The paper grid heading reads {}, expected {}",
+                py::repr_list(&actual),
+                py::repr_list(&[&text])
+            )));
+        }
+        let transform = page
+            .locator(PAPER_SUBTITLE)
+            .first()
+            .evaluate("node => getComputedStyle(node).textTransform")?;
+        if transform != json!("none") {
+            return Err(assertion(format!(
+                "The paper grid heading has text-transform {}",
+                py::str(&transform)
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_descriptions(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // `Name=text` per candidate, in screen order; an empty text means no
+    // description. The voting screen shows the English i18n description, or the
+    // plain description when there is none (sequent-core ballot_style.rs:265-290;
+    // ui-core translate.ts:9-24; ui-essentials ballot/Answer.tsx:274, Candidate.tsx:250).
+    let expected: Vec<Vec<Json>> = args
+        .varargs
+        .iter()
+        .map(|pair| {
+            pair.to_robot_string()
+                .splitn(2, '=')
+                .map(|part| json!(part.trim()))
+                .collect()
+        })
+        .collect();
+    with_page(ctx, |page, _| {
+        let items = page.locator(LIST_ITEM);
+        let mut actual = Vec::new();
+        for index in 0..items.count()? {
+            let item = items.nth(index as i64);
+            let name = flat(&item.locator(".candidate-title").first().inner_text()?);
+            let found = item.locator(".candidate-description");
+            let text = if found.count()? > 0 {
+                flat(&found.first().inner_text()?)
+            } else {
+                String::new()
+            };
+            actual.push(vec![json!(name), json!(text)]);
+        }
+        if actual != expected {
+            return Err(assertion(format!(
+                "The candidates and descriptions read {}, expected {}",
+                tuples_repr(&actual),
+                tuples_repr(&expected)
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_list(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with_page(ctx, |page, _| {
+        if page.locator(PAPER_GRID).count()? > 0 {
+            return Err(assertion("The contest is drawn as a paper grid"));
+        }
+        if page.locator(LIST_ITEM).count()? == 0 {
+            return Err(assertion("The contest lists no candidate"));
+        }
+        Ok(())
+    })
+}
+
+fn kw_mark_paper(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // Mark the one cell named `name` and clear the others, require exactly that
+    // mark, then Next. Fails when the cell is missing, repeated or not marked.
+    let name = args.string("name")?;
+    let page = voter_page(ctx)?;
+    let review_id = mark_paper(&page, &name)?;
+    voter(ctx, |me, _| {
+        me.review_id = Some(review_id);
+        Ok(())
+    })
+}
+
+/// "the voter marks only ${name} on the paper grid and continues to review";
+/// returns the review's ballot ID.
+fn mark_paper(page: &Page, name: &str) -> Result<String, Failure> {
+    let cells = paper_cells(&read_paper_cells(page, ".voting-screen .contest")?)?;
+    let target = pick(&cells, name)?;
+    let boxes = page.locator(&format!("{PAPER_CELL} {PAPER_INPUT}"));
+    let count = boxes.count()?;
+    if count != cells.len() {
+        return Err(assertion(format!(
+            "{count} paper checkboxes for {} cells",
+            cells.len()
+        )));
+    }
+    for index in 0..cells.len() {
+        let checkbox = boxes.nth(index as i64);
+        if checkbox.is_checked()? != (index == target) {
+            toggle_paper(&checkbox)?;
+        }
+    }
+    let mut marks = Vec::new();
+    for index in 0..cells.len() {
+        marks.push(boxes.nth(index as i64).is_checked()?);
+    }
+    check_marks(&cells, &marks, name)?;
+    session::click(page, NEXT, "Next on the voting page", ACTION_MS)?;
+    let reached = session::first_visible(
+        page,
+        &[("warning", NEXT_WARNING), ("review", REVIEW_CAST)],
+        TRANSITION_MS,
+    )?;
+    if reached != "review" {
+        return Err(assertion(format!(
+            "After Next the voter met a {reached} dialog"
+        )));
+    }
+    session::first_visible(
+        page,
+        &[("ready", &format!("{REVIEW_CAST}:enabled"))],
+        TRANSITION_MS,
+    )?;
+    seen::ballot_id(&page.locator(REVIEW_BALLOT_ID).inner_text()?)
+}
+
+fn kw_paper_review(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // The review draws the paper grid too and lists only the checked cells
+    // (Question.tsx:260; Answer.tsx:237-240), in the same uppercase cells.
+    let name = args.string("name")?;
+    with_page(ctx, |page, _| {
+        let cells = paper_cells(&read_paper_cells(page, ".review-screen .contest")?)?;
+        if cells.len() != 1 || cells[0].1 != name {
+            let rows: Vec<Vec<Json>> = cells
+                .iter()
+                .map(|(number, shown)| vec![json!(number), json!(shown)])
+                .collect();
+            return Err(assertion(format!(
+                "The review shows {}, expected only {name}",
+                tuples_repr(&rows)
+            )));
+        }
+        Ok(())
+    })
+}
+
+/// The keywords that read the voter's page.
 fn page_keywords() -> Vec<KeywordDef> {
-    Vec::new()
+    vec![
+        KeywordDef::native(
+            "the start screen should tell the voter \"${title}\": ${flag}",
+            &[],
+            kw_capture_notice,
+        ),
+        KeywordDef::native(
+            "the start screen should offer no audio instructions",
+            &[],
+            kw_no_audio,
+        ),
+        KeywordDef::native(
+            "the start screen audio instructions should read \"${text}\"",
+            &[],
+            kw_audio_transcript,
+        ),
+        KeywordDef::native(
+            "the header should offer accessibility settings: ${flag}",
+            &[],
+            kw_accessibility_button,
+        ),
+        KeywordDef::native(
+            "choosing the text size \"${label}\" should set the page text size to ${value}",
+            &[],
+            kw_text_size,
+        ),
+        KeywordDef::native(
+            "the ballot should carry the capture watermark: ${flag}",
+            &[],
+            kw_watermark,
+        ),
+        KeywordDef::native("printing should be blocked: ${flag}", &[], kw_print_block),
+        KeywordDef::native(
+            "leaving the window should hide the ballot: ${flag}",
+            &[],
+            kw_cover,
+        ),
+        KeywordDef::native(
+            "a screenshot key should remind the voter \"${text}\"",
+            &[],
+            kw_screenshot_reminder,
+        ),
+        KeywordDef::native(
+            "a screenshot key should bring no reminder",
+            &[],
+            kw_no_screenshot_reminder,
+        ),
+        KeywordDef::native(
+            "the candidates should be drawn as a paper grid numbered",
+            &["*cells"],
+            kw_paper_grid,
+        ),
+        KeywordDef::native(
+            "the paper grid heading should read \"${text}\"",
+            &[],
+            kw_paper_subtitle,
+        ),
+        KeywordDef::native(
+            "the candidate descriptions should be",
+            &["*pairs"],
+            kw_descriptions,
+        ),
+        KeywordDef::native("the candidates should be drawn as a list", &[], kw_list),
+        KeywordDef::native(
+            "the voter marks only ${name} on the paper grid and continues to review",
+            &[],
+            kw_mark_paper,
+        ),
+        KeywordDef::native(
+            "the paper-grid review should show only ${name}",
+            &[],
+            kw_paper_review,
+        ),
+    ]
 }
 
 /// The library definition.

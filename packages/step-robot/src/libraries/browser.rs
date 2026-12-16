@@ -33,10 +33,60 @@
 //!   keywords need are ported as constants and functions next to them
 //!   ([`super::observations`] for the shared ones).
 
+use super::portal_voter::PortalVoter;
+use crate::exec::Ctx;
 use crate::library::Failure;
 
 /// The browser driver's page handle.
 pub type Page = crate::browser::client::Page;
+
+/// Python's error for an attribute of a page that is not open.
+pub fn none_attribute(attribute: &str) -> Failure {
+    Failure::fail(format!(
+        "AttributeError: 'NoneType' object has no attribute '{attribute}'"
+    ))
+}
+
+/// A copy of the page handle a library holds (handles share the page), failing
+/// as [`open`] does when none is open.
+///
+/// # Errors
+/// When no browser session is open.
+pub fn page_of(page: &Option<Page>, attribute: &str) -> Result<Page, Failure> {
+    page.clone().ok_or_else(|| none_attribute(attribute))
+}
+
+/// `PortalVoter`'s page, which `BallotBehaviour`, `BallotLayout` and
+/// `VoterOptions` read as `BuiltIn().get_library_instance("PortalVoter").page`.
+///
+/// # Errors
+/// When `PortalVoter` is not imported or no browser session is open.
+pub fn voter_page(ctx: &mut Ctx<'_>) -> Result<Page, Failure> {
+    ctx.with_library::<PortalVoter, _>("PortalVoter", |voter, _| page_of(&voter.page, "locator"))?
+}
+
+/// The visible texts of the elements matching `selector`, each stripped.
+///
+/// # Errors
+/// The driver's error.
+pub fn texts(page: &Page, selector: &str) -> Result<Vec<String>, Failure> {
+    Ok(page
+        .locator(selector)
+        .all_inner_texts()?
+        .into_iter()
+        .map(|text| text.trim().to_string())
+        .collect())
+}
+
+/// `" ".join(text.split())`: runs of white space as one space, none at the ends.
+pub fn flat(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// `timeout_ms // 1000`, as the failure texts print a wait.
+pub fn seconds(timeout_ms: f64) -> i64 {
+    (timeout_ms / 1000.0).floor() as i64
+}
 
 /// The page a library holds, failing as the Python libraries do when none is
 /// open (`'NoneType' object has no attribute ...`).
@@ -44,9 +94,5 @@ pub type Page = crate::browser::client::Page;
 /// # Errors
 /// When no browser session is open.
 pub fn open<'a>(page: &'a mut Option<Page>, attribute: &str) -> Result<&'a mut Page, Failure> {
-    page.as_mut().ok_or_else(|| {
-        Failure::fail(format!(
-            "AttributeError: 'NoneType' object has no attribute '{attribute}'"
-        ))
-    })
+    page.as_mut().ok_or_else(|| none_attribute(attribute))
 }

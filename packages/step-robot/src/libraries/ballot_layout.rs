@@ -3,8 +3,7 @@
 
 //! `BallotLayout`: what the voting portal shows for read-back-only ballot
 //! presentation fields. Ported from
-//! `scripts/e2e/robot/battery/portal/BallotLayout.py`, without the keywords that
-//! drive the page (see [`super::browser`]).
+//! `scripts/e2e/robot/battery/portal/BallotLayout.py`.
 //!
 //! Fixture steps extend the case's own event before import (a second contest,
 //! an explicit invalid option), or the shared event being built
@@ -13,17 +12,22 @@
 //! library's state, which the checks below compare.
 
 use std::collections::BTreeSet;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value as Json};
 
 use super::battery_election::BatteryElection;
+use super::browser::{flat, page_of, seconds, texts, voter_page, Page};
+use super::journeys::client::env;
 use super::journeys::client::wait_until;
 use super::observations::tuples_repr;
-use super::portal_voter::PortalVoter;
-use super::py::{self, assertion, repr};
+use super::portal_voter::{self, PortalVoter};
+use super::py::{self, assertion, repr, repr_str};
 use super::settings::{english_name, is_falsy};
 use super::shared_events::with_target;
 use super::{fixtures, product};
+use crate::browser::session::{self, the_one, ACTION_MS, TRANSITION_MS};
+use crate::browser::{Filter, Locator, TextMatch, Viewport, Wait, WaitFor, WaitState};
 use crate::exec::Ctx;
 use crate::library::{Args, Failure, KeywordDef, KwResult, Library, LibraryDef, Scope};
 use crate::value::Value;
@@ -628,10 +632,1089 @@ fn kw_check_selection(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     })
 }
 
-/// The keywords that drive the voter's page: the browser driver adds them here
-/// (see [`super::browser`]). Until then they stay pending.
+// ----- Page keywords ---------------------------------------------------------------------------
+
+/// The page of an element whose box and outermost hidden ancestor it describes.
+pub const HIDDEN_BY: &str = r#"(element) => {
+    const box = element.getBoundingClientRect();
+    let hider = null;
+    for (let node = element; node; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (style.display === "none" || style.visibility !== "visible") {
+            hider = `${node.tagName.toLowerCase()}.${[...node.classList].filter((c) => !c.startsWith("css-")).join(".")}`
+                + ` (display ${style.display}, visibility ${style.visibility})`;
+        }
+    }
+    return `its box is ${Math.round(box.width)}x${Math.round(box.height)}, outermost hidden ancestor ${hider || "none"}`;
+}"#;
+
+fn first_visible<'a>(page: &Page, choices: &[(&'a str, &str)]) -> Result<&'a str, Failure> {
+    session::first_visible(page, choices, TRANSITION_MS)
+}
+
+/// Runs a page keyword with this library's state and the voter's page.
+fn on_page(
+    ctx: &mut Ctx<'_>,
+    f: impl FnOnce(&mut BallotLayout, &Page, &mut Ctx<'_>) -> Result<(), Failure>,
+) -> KwResult {
+    let page = voter_page(ctx)?;
+    on(ctx, |me, ctx| f(me, &page, ctx))
+}
+
+/// Runs a page keyword that keeps no state.
+fn with_page(
+    ctx: &mut Ctx<'_>,
+    f: impl FnOnce(&Page, &mut Ctx<'_>) -> Result<(), Failure>,
+) -> KwResult {
+    let page = voter_page(ctx)?;
+    f(&page, ctx).map(|()| Value::None)
+}
+
+fn kw_election_list(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let expected = titles(args);
+    with_page(ctx, |page, _| {
+        first_visible(page, &[("list", ELECTION_TITLE)])?;
+        let actual = texts(page, ELECTION_TITLE)?;
+        if actual != expected {
+            return Err(assertion(format!(
+                "The election list reads {}, expected {}",
+                strings(&actual),
+                strings(&expected)
+            )));
+        }
+        Ok(())
+    })
+}
+
+/// The election cards titled exactly `title`.
+fn election_items(page: &Page, title: &str) -> Locator {
+    page.locator(ELECTION_ITEM)
+        .filter(Filter::default().has(page.locator_with(
+            ".election-title",
+            Filter::default().has_text(TextMatch::trimmed_exact(title)),
+        )))
+}
+
+/// "the voter opens the election \"${title}\"": its card's vote button, then
+/// the start screen.
+///
+/// # Errors
+/// When not exactly one election has the title, or the start screen does not appear.
+pub fn open_election(page: &Page, title: &str) -> Result<(), Failure> {
+    let item = election_items(page, title);
+    let count = item.count()?;
+    if count != 1 {
+        return Err(assertion(format!(
+            "{count} elections are titled {}",
+            repr_str(title)
+        )));
+    }
+    item.locator(".click-to-vote-button").click()?;
+    first_visible(page, &[("start", START_BUTTON)])?;
+    Ok(())
+}
+
+fn kw_open_election(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let title = args.string("title")?;
+    with_page(ctx, |page, _| open_election(page, &title))
+}
+
+fn kw_kiosk_sign_in(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    // The portal signs in with the `voting-portal-kiosk` client when the login
+    // address carries `kiosk` (voting-portal AuthContextProvider.tsx:173-215); with
+    // KIOSK_VOTING_PORTAL_URL and KIOSK_KEYCLOAK_URL empty it stays on the same
+    // portal and Keycloak (global-settings.json:8-9, utils/kioskUrls.ts:5-30).
+    let (page, language) = ctx.with_library::<PortalVoter, _>("PortalVoter", |voter, _| {
+        Ok::<_, Failure>((page_of(&voter.page, "goto")?, voter.language.clone()))
+    })??;
+    let (username, event) = with_target(ctx, |election, _| {
+        Ok((election.voter(1)?, election.event()?))
+    })?;
+    let tenant = env("SUPER_ADMIN_TENANT_ID")?;
+    let portal = env("VOTING_PORTAL_URL")?.trim_end_matches('/').to_string();
+    page.goto(&format!(
+        "{portal}/tenant/{tenant}/event/{event}/login?kiosk&lang={language}"
+    ))?;
+    if first_visible(&page, &[("login", "#kc-login"), ("chooser", ELECTION_ITEM)])? == "login" {
+        // The synthetic census sets each voter's password to the username.
+        session::keycloak_login(&page, &[("username", &username)], &username)?;
+    }
+    first_visible(&page, &[("chooser", ELECTION_ITEM)])?;
+    let client = page.evaluate("() => new URLSearchParams(window.location.search).has('kiosk')")?;
+    ctx.info(format!(
+        "Signed in through the kiosk entry; the election list address keeps kiosk: {}",
+        py::str(&client)
+    ));
+    Ok(Value::None)
+}
+
+/// The one election card titled exactly `title`.
+fn election_item(page: &Page, title: &str) -> Result<Locator, Failure> {
+    the_one(
+        &election_items(page, title),
+        &format!("The election {}", repr_str(title)),
+    )
+}
+
+fn kw_check_listed(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // Both the status label and the vote button on this election card. OVCS reads
+    // Open, Paused, Closed or Not started (ui-essentials SelectElection.tsx:382-392);
+    // release 10.1 only Open or Closed (SelectElection.tsx:367-368).
+    let title = args.string("title")?;
+    let state = args.string("state")?;
+    let buttons = args.string("buttons")?;
+    with_page(ctx, |page, _| {
+        let item = election_item(page, &title)?;
+        let shown = item
+            .locator(".election-open-status")
+            .inner_text()?
+            .trim()
+            .to_string();
+        let count = item.locator(".click-to-vote-button").count()?;
+        let offered = match count {
+            1 => "a".to_string(),
+            0 => "no".to_string(),
+            other => other.to_string(),
+        };
+        if (shown.as_str(), offered.as_str()) != (state.as_str(), buttons.as_str()) {
+            return Err(assertion(format!(
+                "{title} is listed as {shown} with {offered} vote button, expected {state} with {buttons} vote button"
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_check_listed_status(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // Open or Closed follows the channel and voting status only, not the voter's casts.
+    let title = args.string("title")?;
+    let state = args.string("state")?;
+    with_page(ctx, |page, _| {
+        let item = election_item(page, &title)?;
+        let shown = item
+            .locator(".election-open-status")
+            .inner_text()?
+            .trim()
+            .to_string();
+        if shown != state {
+            return Err(assertion(format!(
+                "{title} shows the status {shown}, expected {state}"
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_start_title(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let text = args.string("text")?;
+    with_page(ctx, |page, _| {
+        let actual = page.locator(START_TITLE).inner_text()?.trim().to_string();
+        if actual != text {
+            return Err(assertion(format!(
+                "The start screen title reads {}, expected {}",
+                repr_str(&actual),
+                repr_str(&text)
+            )));
+        }
+        Ok(())
+    })
+}
+
+/// Fails unless the texts under `selector` are exactly `[text]`, with `what`.
+fn one_text(page: &Page, selector: &str, text: &str, what: &str) -> Result<(), Failure> {
+    let actual = texts(page, selector)?;
+    if actual != [text] {
+        return Err(assertion(format!(
+            "{what} reads {}, expected {}",
+            strings(&actual),
+            py::repr_list(&[text])
+        )));
+    }
+    Ok(())
+}
+
+fn kw_start_description(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let text = args.string("text")?;
+    with_page(ctx, |page, _| {
+        one_text(
+            page,
+            START_DESCRIPTION,
+            &text,
+            "The start screen description",
+        )
+    })
+}
+
+fn kw_declaration_required(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with_page(ctx, |page, _| {
+        if !page.locator(DECLARATION).is_visible()? {
+            return Err(assertion("No declaration checkbox on the start screen"));
+        }
+        if page.locator(START_BUTTON).is_enabled()? {
+            return Err(assertion(
+                "Start Voting is enabled before the declaration is ticked",
+            ));
+        }
+        Ok(())
+    })
+}
+
+fn kw_no_declaration(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with_page(ctx, |page, _| {
+        if page.locator(DECLARATION).count()? > 0 {
+            return Err(assertion("The start screen shows a declaration checkbox"));
+        }
+        if !page.locator(START_BUTTON).is_enabled()? {
+            return Err(assertion("Start Voting is disabled"));
+        }
+        Ok(())
+    })
+}
+
+fn kw_page_contests(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let expected = names(&args.string("titles")?);
+    with_page(ctx, |page, _| {
+        let actual = texts(page, VOTING_CONTEST_TITLE)?;
+        if actual != expected {
+            return Err(assertion(format!(
+                "The voting page shows {}, expected {}",
+                strings(&actual),
+                strings(&expected)
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_contest_description(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let text = args.string("text")?;
+    with_page(ctx, |page, _| {
+        one_text(page, CONTEST_DESCRIPTION, &text, "The contest description")
+    })
+}
+
+fn kw_no_contest_description(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with_page(ctx, |page, _| {
+        let actual = texts(page, CONTEST_DESCRIPTION)?;
+        if !actual.is_empty() {
+            return Err(assertion(format!(
+                "The contest description reads {}, expected none",
+                strings(&actual)
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_checkbox_shape(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let shape = args.string("shape")?;
+    with_page(ctx, |page, _| {
+        let items = page.locator(VOTING_ITEM);
+        let total = items.count()?;
+        let mut rounded = 0;
+        for index in 0..total {
+            if items.nth(index as i64).locator(ROUND_ICON).count()? > 0 {
+                rounded += 1;
+            }
+        }
+        let actual = if total > 0 && rounded == total {
+            "round".to_string()
+        } else if rounded == 0 {
+            "square".to_string()
+        } else {
+            format!("mixed ({rounded} of {total} round)")
+        };
+        if actual != shape {
+            return Err(assertion(format!(
+                "The candidates show {actual} checkboxes, expected {shape}"
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_columns(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let count = args.string("count")?;
+    with_page(ctx, |page, _| {
+        let singles = the_one(&page.locator(SINGLES), "The candidate list")?;
+        let actual = singles.evaluate("element => getComputedStyle(element).columnCount")?;
+        if actual != Json::String(count.clone()) {
+            return Err(assertion(format!(
+                "The candidates are laid out with column-count {}, expected {count}",
+                py::str(&actual)
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_visit_voting_screen(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // Record the list headings and candidates, then go back to the start screen and start again.
+    let times: usize = args.string("times")?.parse().map_err(py::value_error)?;
+    on_page(ctx, |me, page, ctx| {
+        me.visits.clear();
+        me.visited_candidates.clear();
+        for visit in 0..times {
+            if visit > 0 {
+                page.locator(BACK).click()?;
+                first_visible(page, &[("start", START_BUTTON)])?;
+                portal_voter::start_voting(page)?;
+            }
+            first_visible(page, &[("lists", LIST_TITLE)])?;
+            me.visits.push(texts(page, LIST_TITLE)?);
+            me.visited_candidates
+                .push(texts(page, &format!("{VOTING_ITEM} {ITEM_TITLE}"))?);
+        }
+        ctx.info(format!("List headings per visit: {}", lists(&me.visits)));
+        ctx.info(format!(
+            "Candidates per visit: {}",
+            lists(&me.visited_candidates)
+        ));
+        Ok(())
+    })
+}
+
+fn kw_select_through_pages(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let names = args.string("names")?;
+    on_page(ctx, |me, page, ctx| {
+        select_through_pages(me, page, ctx, &names, TRANSITION_MS)
+    })
+}
+
+/// "the voter selects ${names} on each page until the review": on each voting
+/// page marks the named candidates it offers, checks that every one of them is
+/// still marked before Next, and at the review checks that every name was
+/// offered. `timeout_ms` bounds the wait after each Next.
+///
+/// # Errors
+/// When a mark does not hold, a warning appears, a name was never offered, or
+/// no review appears after ten pages.
+pub fn select_through_pages(
+    me: &mut BallotLayout,
+    page: &Page,
+    ctx: &mut Ctx<'_>,
+    names_text: &str,
+    timeout_ms: f64,
+) -> Result<(), Failure> {
+    let wanted: BTreeSet<String> = names(names_text).into_iter().collect();
+    me.pages.clear();
+    let mut offered: Vec<String> = Vec::new();
+    let mut marked: BTreeSet<String> = BTreeSet::new();
+    for _ in 0..10 {
+        me.pages.push(texts(page, VOTING_CONTEST_TITLE)?);
+        let items = page.locator(VOTING_ITEM);
+        let mut here: Vec<(String, Locator)> = Vec::new();
+        for index in 0..items.count()? {
+            let item = items.nth(index as i64);
+            let title = item.locator(ITEM_TITLE);
+            let name = title.inner_text()?.trim().to_string();
+            offered.push(name.clone());
+            if !wanted.contains(&name) {
+                continue;
+            }
+            here.retain(|(known, _)| *known != name);
+            here.push((name.clone(), item.clone()));
+            if !item.locator(ITEM_INPUT).is_checked()? {
+                title.click()?;
+                if !item.locator(ITEM_INPUT).is_checked()? {
+                    return Err(assertion(format!(
+                        "Could not select {name}; {}",
+                        selection_controls(page)?
+                    )));
+                }
+            }
+        }
+        let mut kept = BTreeSet::new();
+        for (name, item) in &here {
+            if item.locator(ITEM_INPUT).is_checked()? {
+                kept.insert(name.clone());
+            }
+        }
+        let here_names: BTreeSet<String> = here.iter().map(|(name, _)| name.clone()).collect();
+        if kept != here_names {
+            let kept_text = kept.iter().cloned().collect::<Vec<_>>().join(", ");
+            return Err(assertion(format!(
+                "After marking {} only {} stayed marked; {}",
+                here_names.iter().cloned().collect::<Vec<_>>().join(", "),
+                if kept_text.is_empty() {
+                    "nobody".to_string()
+                } else {
+                    kept_text
+                },
+                selection_controls(page)?
+            )));
+        }
+        marked.extend(kept);
+        session::click(page, NEXT, "Next on the voting page", ACTION_MS)?;
+        let contests = me.pages.last().cloned().unwrap_or_default();
+        match after_next(page, &contests, timeout_ms)? {
+            "warning" => {
+                return Err(assertion(format!(
+                    "A warning appeared at Next: {}",
+                    session::shown(page, NEXT_WARNING)
+                )))
+            }
+            "review" => {
+                ctx.info(format!("Voting pages: {}", lists(&me.pages)));
+                let missing: Vec<String> = wanted.difference(&marked).cloned().collect();
+                if !missing.is_empty() {
+                    return Err(assertion(format!(
+                        "{} never appeared on the voting pages, which offered {}; {}",
+                        missing.join(", "),
+                        strings(&offered),
+                        published_contests(ctx)
+                    )));
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+    Err(assertion(
+        "The review did not appear after ten voting pages",
+    ))
+}
+
+/// The contests on the page as the voter sees them: maximum, minimum and the
+/// kind of control each candidate has (Question.tsx renders data-min and
+/// data-max on the title).
+fn selection_controls(page: &Page) -> Result<String, Failure> {
+    let mut described = Vec::new();
+    for contest in page.locator(".voting-screen .contest").all()? {
+        let title = contest
+            .locator(".contest-title-text")
+            .inner_text()?
+            .trim()
+            .to_string();
+        let limits = contest.locator(".contest-title");
+        let attribute = |name: &str| -> Result<String, Failure> {
+            Ok(limits.get_attribute(name)?.unwrap_or_else(|| "None".into()))
+        };
+        let kinds: BTreeSet<String> = py::list(
+            &contest
+                .locator(ITEM_INPUT)
+                .evaluate_all("(inputs) => inputs.map((i) => i.type)")?,
+        )?
+        .iter()
+        .map(py::str)
+        .collect();
+        described.push(format!(
+            "{} min {} max {} with controls {}",
+            repr_str(&title),
+            attribute("data-min")?,
+            attribute("data-max")?,
+            py::repr_list(&kinds.into_iter().collect::<Vec<_>>())
+        ));
+    }
+    Ok(format!("the page shows {}", described.join("; ")))
+}
+
+/// What the published ballot styles say of each contest: maximum, per-type
+/// limit, list and subtype of each candidate, and the configured list
+/// presentation.
+fn published_contests(ctx: &mut Ctx<'_>) -> String {
+    let styles = match ctx
+        .with_library::<BatteryElection, _>("BatteryElection", |election, _| {
+            election.published_styles().map_err(Failure::from)
+        })
+        .and_then(|styles| styles)
+    {
+        Ok(styles) => styles,
+        Err(error) => {
+            return format!(
+                "the published ballot styles could not be read ({})",
+                py::exception_parts(&error).0
+            )
+        }
+    };
+    describe_published(&styles).unwrap_or_else(|error| {
+        format!(
+            "the published ballot styles could not be read ({})",
+            py::exception_parts(&error).0
+        )
+    })
+}
+
+/// [`published_contests`]' reading of the styles.
+fn describe_published(styles: &[Json]) -> Result<String, Failure> {
+    let get = |value: &Json, key: &str| value.get(key).cloned().unwrap_or(Json::Null);
+    let mut described = Vec::new();
+    for style in styles {
+        for contest in py::list(py::at(py::at(style, "ballot_eml")?, "contests")?)? {
+            let presentation = contest
+                .get("presentation")
+                .filter(|value| !is_falsy(value))
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+            let candidates: Vec<String> = contest
+                .get("candidates")
+                .and_then(Json::as_array)
+                .map(|candidates| {
+                    candidates
+                        .iter()
+                        .map(|candidate| {
+                            let subtype = candidate
+                                .get("presentation")
+                                .filter(|value| !is_falsy(value))
+                                .map_or(Json::Null, |presentation| get(presentation, "subtype"));
+                            format!(
+                                "{} (type {}, subtype {})",
+                                py::str(&english_name(candidate).unwrap_or(Json::Null)),
+                                py::str(&get(candidate, "candidate_type")),
+                                py::str(&subtype)
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            described.push(format!(
+                "{} max_votes {}, max_selections_per_type {}, types_presentation {}, candidates {}",
+                repr(&english_name(contest).unwrap_or(Json::Null)),
+                py::str(&get(contest, "max_votes")),
+                py::str(&get(&presentation, "max_selections_per_type")),
+                py::dumps(&get(&presentation, "types_presentation")),
+                candidates.join(", ")
+            ));
+        }
+    }
+    Ok(format!(
+        "the published contests are {}",
+        described.join("; ")
+    ))
+}
+
+/// Waits for what Next leads to: the review, a validation dialog, or the next
+/// page, whose contests differ (VotingScreen.tsx handleNext). The voting page
+/// and its Next button stay on screen while the ballot is encrypted for the
+/// review, so Next being visible is not an outcome.
+///
+/// # Errors
+/// When nothing changes within `timeout_ms`, or the driver fails.
+pub fn after_next(
+    page: &Page,
+    contests: &[String],
+    timeout_ms: f64,
+) -> Result<&'static str, Failure> {
+    let deadline = Instant::now() + Duration::from_secs_f64(timeout_ms / 1000.0);
+    while Instant::now() < deadline {
+        if page.locator(REVIEW_CAST).first().is_visible()? {
+            return Ok("review");
+        }
+        if page.locator(NEXT_WARNING).first().is_visible()? {
+            return Ok("warning");
+        }
+        let shown = texts(page, VOTING_CONTEST_TITLE)?;
+        if !shown.is_empty() && shown != contests && page.locator(NEXT).first().is_visible()? {
+            return Ok("page");
+        }
+        page.wait_for_timeout(250.0)?;
+    }
+    Err(assertion(format!(
+        "Next stayed on the voting page of {} for {}s; the page shows {}",
+        strings(contests),
+        seconds(timeout_ms),
+        session::shown(page, NEXT)
+    )))
+}
+
+fn kw_review_repeats_pages(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    // OVCS draws a random contest order once per ballot and browser session and the
+    // review repeats it (voting-portal services/ContestsOrder.ts:38-53, :66-71).
+    on_page(ctx, |me, page, ctx| {
+        let shown: Vec<String> = me.pages.iter().flatten().cloned().collect();
+        let actual = texts(page, ".review-screen .contest .contest-title-text")?;
+        if shown.is_empty() || actual != shown {
+            return Err(assertion(format!(
+                "The review lists {}, the voting pages showed {}",
+                strings(&actual),
+                strings(&shown)
+            )));
+        }
+        ctx.info(format!(
+            "The review repeats the voting pages' order {}.",
+            strings(&shown)
+        ));
+        Ok(())
+    })
+}
+
+fn kw_go_back(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on_page(ctx, |me, page, _| {
+        page.locator(BACK).click()?;
+        me.landed = Some(
+            first_visible(
+                page,
+                &[
+                    ("the start screen", START_BUTTON),
+                    ("the election list", CLICK_TO_VOTE),
+                ],
+            )?
+            .to_string(),
+        );
+        Ok(())
+    })
+}
+
+fn kw_invalid_place(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let place = args.string("place")?;
+    with_page(ctx, |page, _| {
+        let (top, bottom) = (texts(page, INVALID_TOP)?, texts(page, INVALID_BOTTOM)?);
+        let actual = match (top.is_empty(), bottom.is_empty()) {
+            (false, true) => "top".to_string(),
+            (true, false) => "bottom".to_string(),
+            _ => format!("top {}, bottom {}", strings(&top), strings(&bottom)),
+        };
+        if actual != place {
+            return Err(assertion(format!(
+                "The explicit invalid option is at the {actual}, expected the {place}"
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_toggle(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let state = args.string("state")?;
+    with_page(ctx, |page, _| {
+        let toggles = page.locator(LIST_TOGGLE);
+        let actual = if toggles.count()? == 0 {
+            "absent"
+        } else {
+            match toggles.first().get_attribute("aria-expanded")?.as_deref() {
+                Some("true") => "expanded",
+                Some("false") => "collapsed",
+                Some(other) => return Err(py::key_error(other)),
+                None => return Err(Failure::fail("KeyError: None")),
+            }
+        };
+        if actual != state {
+            return Err(assertion(format!(
+                "The list toggle is {actual}, expected {state}"
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_candidate_visible(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let name = args.string("name")?;
+    let state = args.string("state")?;
+    with_page(ctx, |page, _| {
+        candidate_visible(page, &name, &state, ACTION_MS)
+    })
+}
+
+/// "${name} should be ${state} on the voting screen". Visible: waits, up to
+/// `timeout_ms`, for the candidate itself to become visible, since an opening
+/// list shows its panel before the candidate rows finish their transition.
+/// Hidden: reads once, at a settled state, that the candidate is on the page,
+/// that its own list's toggle reads aria-expanded false, and that the
+/// candidate is not visible.
+///
+/// # Errors
+/// When the candidate is not in the state, with what hides it.
+pub fn candidate_visible(
+    page: &Page,
+    name: &str,
+    state: &str,
+    timeout_ms: f64,
+) -> Result<(), Failure> {
+    let title = page
+        .locator_with(
+            &format!("{VOTING_ITEM} {ITEM_TITLE}"),
+            Filter::default().has_text(name),
+        )
+        .first();
+    if title.count()? == 0 {
+        return Err(assertion(format!(
+            "{name} is not on the voting screen, expected {state}"
+        )));
+    }
+    if state == "visible" {
+        return match title.wait_for_with(
+            WaitFor::default()
+                .state(WaitState::Visible)
+                .timeout(timeout_ms),
+        ) {
+            Ok(()) => Ok(()),
+            Err(error) if error.is_timeout() => Err(assertion(format!(
+                "{name} stayed hidden for {}s, expected visible; {}",
+                seconds(timeout_ms),
+                visibility(page, &title)?
+            ))),
+            Err(error) => Err(error.into()),
+        };
+    }
+    let toggle = title.locator(OWN_LIST_TOGGLE);
+    let expanded = if toggle.count()? == 1 {
+        toggle.get_attribute("aria-expanded")?
+    } else {
+        None
+    };
+    if expanded.as_deref() != Some("false") || title.is_visible()? {
+        return Err(assertion(format!(
+            "{name} is not hidden in a collapsed list; {}",
+            visibility(page, &title)?
+        )));
+    }
+    Ok(())
+}
+
+fn visibility(page: &Page, title: &Locator) -> Result<String, Failure> {
+    let mut expanded = Vec::new();
+    for toggle in page.locator(LIST_TOGGLE).all()? {
+        expanded.push(toggle.get_attribute("aria-expanded")?);
+    }
+    Ok(format!(
+        "the list toggles read aria-expanded {}; {}",
+        repr(&json!(expanded)),
+        py::str(&title.evaluate(HIDDEN_BY)?)
+    ))
+}
+
+fn kw_expand(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    // Press each collapsed list's toggle and wait until it reads aria-expanded true and
+    // the panel it controls (aria-controls) is visible (ui-essentials
+    // CandidatesList.tsx:196-216, :275-283). Only toggles reading false are pressed, so
+    // an open list is never collapsed.
+    with_page(ctx, |page, _| {
+        let toggles = page.locator(LIST_TOGGLE);
+        for index in 0..toggles.count()? {
+            let toggle = toggles.nth(index as i64);
+            if toggle.get_attribute("aria-expanded")?.as_deref() != Some("false") {
+                continue;
+            }
+            toggle.click()?;
+            let controls = toggle
+                .get_attribute("aria-controls")?
+                .unwrap_or_else(|| "None".into());
+            let panel = page.locator(&format!("[id=\"{controls}\"]"));
+            let opened = (|| -> Result<(), crate::browser::Error> {
+                let handle = toggle.element_handle()?;
+                page.wait_for_function(
+                    "(toggle) => toggle.getAttribute('aria-expanded') === 'true'",
+                    Some((&handle).into()),
+                    Wait::default(),
+                )?;
+                panel.wait_for_with(WaitFor::default().state(WaitState::Visible))
+            })();
+            if let Err(error) = opened {
+                return Err(assertion(format!(
+                    "The candidate list did not open after its toggle was pressed ({}); \
+                     the toggle reads aria-expanded {}, the page shows {}",
+                    error.name,
+                    toggle
+                        .get_attribute("aria-expanded")?
+                        .unwrap_or_else(|| "None".into()),
+                    session::shown(page, LIST_TOGGLE)
+                )));
+            }
+        }
+        Ok(())
+    })
+}
+
+fn kw_list_checkbox(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let verb = args.string("verb")?;
+    with_page(ctx, |page, _| {
+        let present = page.locator(LIST_CHECKBOX).count()? > 0;
+        if present != (verb == "have") {
+            return Err(assertion(format!(
+                "The list checkbox is {}",
+                if present { "present" } else { "absent" }
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_list_titles(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let expected = titles(args);
+    with_page(ctx, |page, _| {
+        let actual = texts(page, LIST_TITLE)?;
+        if actual != expected {
+            return Err(assertion(format!(
+                "List headings read {}, expected {}",
+                strings(&actual),
+                strings(&expected)
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_subtype_titles(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let expected = titles(args);
+    with_page(ctx, |page, _| {
+        let actual = texts(page, SUBTYPE_TITLE)?;
+        if actual != expected {
+            return Err(assertion(format!(
+                "Subtype headings read {}, expected {}",
+                strings(&actual),
+                strings(&expected)
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_phone(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    // 390 px is below the theme's `sm` breakpoint (ui-essentials theme.ts:134, 750 px),
+    // where SlateCandidateList offers its toggle.
+    with_page(ctx, |page, _| {
+        page.set_viewport_size(Viewport {
+            width: PHONE.0,
+            height: PHONE.1,
+        })?;
+        Ok(())
+    })
+}
+
+fn slate_cards(page: &Page) -> Result<Locator, Failure> {
+    first_visible(page, &[("slates", SLATE_CARD)])?;
+    Ok(page.locator(SLATE_CARD))
+}
+
+fn kw_slate_lists(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let state = args.string("state")?;
+    with_page(ctx, |page, ctx| {
+        let cards = slate_cards(page)?;
+        let mut seen = Vec::new();
+        for index in 0..cards.count()? {
+            let card = cards.nth(index as i64);
+            let toggle = the_one(
+                &card.locator(SLATE_TOGGLE),
+                &format!("The candidate list toggle of slate {}", index + 1),
+            )?;
+            let expanded = toggle.get_attribute("aria-expanded")?;
+            let visible = card.locator(SLATE_LIST).is_visible()?;
+            seen.push(json!({
+                "slate": card.get_attribute("data-slate-id")?,
+                "aria-expanded": expanded,
+                "list shown": visible,
+            }));
+        }
+        let seen = Json::Array(seen);
+        ctx.info(format!("Slate candidate lists: {}", repr(&seen)));
+        let wanted = match state.as_str() {
+            "collapsed" => ("false", false),
+            "expanded" => ("true", true),
+            other => return Err(py::key_error(other)),
+        };
+        let entries = py::list(&seen)?;
+        let wrong = entries.iter().any(|entry| {
+            (
+                entry["aria-expanded"].as_str(),
+                entry["list shown"].as_bool(),
+            ) != (Some(wanted.0), Some(wanted.1))
+        });
+        if entries.is_empty() || wrong {
+            return Err(assertion(format!(
+                "Expected every slate list {state}; read {}",
+                repr(&seen)
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_slate_cards(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // Each card reads `<id> titled <name>`, in the order shown.
+    let mut expected = Vec::new();
+    for card in titles(args) {
+        let Some((slate, name)) = card.split_once(" titled ") else {
+            return Err(py::value_error(format!(
+                "Write {} as '<id> titled <name>'",
+                repr_str(&card)
+            )));
+        };
+        expected.push(json!({"id": slate.trim(), "name": name.trim()}));
+    }
+    with_page(ctx, |page, _| {
+        let located = slate_cards(page)?;
+        let mut actual = Vec::new();
+        for index in 0..located.count()? {
+            let card = located.nth(index as i64);
+            actual.push(json!({
+                "id": card.get_attribute("data-slate-id")?,
+                "name": card.locator(SLATE_NAME).inner_text()?.trim(),
+            }));
+        }
+        if actual != expected {
+            return Err(assertion(format!(
+                "The slate cards read {}, expected {}",
+                repr(&Json::Array(actual)),
+                repr(&Json::Array(expected))
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_choose_slate(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let name = args.string("name")?;
+    with_page(ctx, |page, ctx| {
+        let card = the_one(
+            &slate_cards(page)?.filter(Filter::default().has(page.locator_with(
+                SLATE_NAME,
+                Filter::default().has_text(TextMatch::trimmed_exact(&name)),
+            ))),
+            &format!("The slate card {}", repr_str(&name)),
+        )?;
+        card.locator(SLATE_APPLY).click()?;
+        let applied = slate_applied()?;
+        let status = if product::is_ovcs()? {
+            card.locator(applied)
+                .filter(Filter::default().has_text(TextMatch::regex(r"\S")))
+        } else {
+            page.locator(applied)
+        };
+        status.wait_for_with(WaitFor::default().timeout(TRANSITION_MS))?;
+        ctx.info(format!(
+            "Applied slate {name}: {}",
+            flat(&status.inner_text()?)
+        ));
+        Ok(())
+    })
+}
+
+/// The keywords that drive the voter's page.
 fn page_keywords() -> Vec<KeywordDef> {
-    Vec::new()
+    vec![
+        KeywordDef::native(
+            "the election list should read",
+            &["*titles"],
+            kw_election_list,
+        ),
+        KeywordDef::native(
+            "the voter opens the election \"${title}\"",
+            &[],
+            kw_open_election,
+        ),
+        KeywordDef::native(
+            "the voter signs in through the kiosk entry",
+            &[],
+            kw_kiosk_sign_in,
+        ),
+        KeywordDef::native(
+            "the election \"${title}\" should be listed as ${state} with ${buttons} vote button",
+            &[],
+            kw_check_listed,
+        ),
+        KeywordDef::native(
+            "the election \"${title}\" should show the status ${state}",
+            &[],
+            kw_check_listed_status,
+        ),
+        KeywordDef::native(
+            "the start screen title should read \"${text}\"",
+            &[],
+            kw_start_title,
+        ),
+        KeywordDef::native(
+            "the start screen description should read \"${text}\"",
+            &[],
+            kw_start_description,
+        ),
+        KeywordDef::native(
+            "the start screen should ask for the declaration before voting",
+            &[],
+            kw_declaration_required,
+        ),
+        KeywordDef::native(
+            "the start screen should let the voter start without a declaration",
+            &[],
+            kw_no_declaration,
+        ),
+        KeywordDef::native(
+            "the voting page should show the contests ${titles}",
+            &[],
+            kw_page_contests,
+        ),
+        KeywordDef::native(
+            "the council contest description should read \"${text}\"",
+            &[],
+            kw_contest_description,
+        ),
+        KeywordDef::native(
+            "the council contest should show no description",
+            &[],
+            kw_no_contest_description,
+        ),
+        KeywordDef::native(
+            "the candidates should show ${shape} checkboxes",
+            &[],
+            kw_checkbox_shape,
+        ),
+        KeywordDef::native(
+            "the candidate column count should be ${count}",
+            &[],
+            kw_columns,
+        ),
+        KeywordDef::native(
+            "the voter opens the voting screen ${times:\\d+} times from the start screen",
+            &[],
+            kw_visit_voting_screen,
+        ),
+        KeywordDef::native(
+            "the voter selects ${names} on each page until the review",
+            &[],
+            kw_select_through_pages,
+        ),
+        KeywordDef::native(
+            "the review should list the contests in the order the voting pages showed them",
+            &[],
+            kw_review_repeats_pages,
+        ),
+        KeywordDef::native(
+            "the voter goes back from the first voting page",
+            &[],
+            kw_go_back,
+        ),
+        KeywordDef::native(
+            "the explicit invalid option should be listed at the ${place} of the contest",
+            &[],
+            kw_invalid_place,
+        ),
+        KeywordDef::native(
+            "the candidate list toggle should be ${state}",
+            &[],
+            kw_toggle,
+        ),
+        KeywordDef::native(
+            "${name} should be ${state} on the voting screen",
+            &[],
+            kw_candidate_visible,
+        ),
+        KeywordDef::native("the voter expands the candidate lists", &[], kw_expand),
+        KeywordDef::native(
+            "the candidate list should ${verb} a checkbox of its own",
+            &[],
+            kw_list_checkbox,
+        ),
+        KeywordDef::native(
+            "the candidate list headings should read",
+            &["*titles"],
+            kw_list_titles,
+        ),
+        KeywordDef::native(
+            "the subtype headings should read",
+            &["*titles"],
+            kw_subtype_titles,
+        ),
+        KeywordDef::native("the voter uses a phone-sized screen", &[], kw_phone),
+        KeywordDef::native(
+            "every slate candidate list should be ${state}",
+            &[],
+            kw_slate_lists,
+        ),
+        KeywordDef::native("the slate cards should be", &["*cards"], kw_slate_cards),
+        KeywordDef::native(
+            "the voter chooses the slate \"${name}\"",
+            &[],
+            kw_choose_slate,
+        ),
+    ]
 }
 
 /// The library definition.

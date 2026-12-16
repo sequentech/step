@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! `PortalVoter`: one synthetic voter in a real browser on the voting portal.
-//! Ported from `scripts/e2e/robot/battery/portal/PortalVoter.py`, without the
-//! keywords that drive the page (see [`super::browser`]).
+//! Ported from `scripts/e2e/robot/battery/portal/PortalVoter.py`; the page
+//! keywords drive the browser through [`crate::browser`].
 //!
 //! Each case gets a fresh browser context and the first synthetic voter of the
 //! case's own election event (see `BatteryElection`). The challenged ballot is
@@ -12,6 +12,7 @@
 //! portal session; only its meaning and the verification verdict are logged.
 //! The cast ballot is never opened.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -20,11 +21,16 @@ use serde_json::{json, Map, Value as Json};
 
 use super::audit_tool;
 use super::battery_election::BatteryElection;
-use super::browser::Page;
+use super::browser::{self, Page};
+use super::journeys::client::env;
 use super::observations::{self as seen, tuples_repr};
 use super::py::{self, assertion, repr, repr_str};
 use super::settings::is_falsy;
 use super::{fixtures, product};
+use crate::browser::session::{
+    self, the_one, Elements, RequestLog, Shot, Surface, ACTION_MS, TRANSITION_MS,
+};
+use crate::browser::{WaitFor, WaitState};
 use crate::exec::Ctx;
 use crate::library::{Args, Failure, KeywordDef, KwResult, Library, LibraryDef, Scope};
 use crate::value::Value;
@@ -493,37 +499,47 @@ fn kw_check_alert(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
 }
 
 fn kw_check_ballot_id(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
-    on(ctx, |me, ctx| {
-        let audit = me.audit()?;
-        if is_falsy(py::at(audit, "ballot_id_matches_file")?)
-            || is_falsy(py::at(audit, "ballot_id_matches_expected")?)
-        {
-            return Err(assertion(format!(
-                "Recomputed ID {}, file {}, review {}",
-                py::str(py::at(audit, "ballot_id")?),
-                py::str(py::at(audit, "ballot_id_in_file")?),
-                str_option(me.challenged_id.as_ref())
-            )));
-        }
-        let challenged = str_option(me.challenged_id.as_ref());
-        let Some(received) = me.received() else {
-            ctx.info(format!(
-                "The recomputed ballot ID equals the review's {challenged}."
-            ));
-            return Ok(());
-        };
-        let named = received.get("ballot_id").cloned().unwrap_or(Json::Null);
-        if !py::eq(&named, &option_json(me.challenged_id.as_ref())) {
-            return Err(assertion(format!(
-                "The ballot box's receipt names {}, the review showed {challenged}",
-                py::str(&named)
-            )));
-        }
+    on(ctx, check_ballot_id)
+}
+
+/// "its ballot ID should be the one the review screen displayed". Without
+/// signed receipts the review shows the ballot hash, which the tool
+/// recomputes. With them it shows the ballot box's ID, which the box signed
+/// for that same hash: the download's receipt must name both the review's ID
+/// and the recomputed hash.
+///
+/// # Errors
+/// When the IDs differ, or before the ballot was opened.
+pub fn check_ballot_id(me: &mut PortalVoter, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+    let audit = me.audit()?;
+    if is_falsy(py::at(audit, "ballot_id_matches_file")?)
+        || is_falsy(py::at(audit, "ballot_id_matches_expected")?)
+    {
+        return Err(assertion(format!(
+            "Recomputed ID {}, file {}, review {}",
+            py::str(py::at(audit, "ballot_id")?),
+            py::str(py::at(audit, "ballot_id_in_file")?),
+            str_option(me.challenged_id.as_ref())
+        )));
+    }
+    let challenged = str_option(me.challenged_id.as_ref());
+    let Some(received) = me.received() else {
         ctx.info(format!(
-            "The review's ballot-box ID {challenged} is the receipt's, for the recomputed hash."
+            "The recomputed ballot ID equals the review's {challenged}."
         ));
-        Ok(())
-    })
+        return Ok(());
+    };
+    let named = received.get("ballot_id").cloned().unwrap_or(Json::Null);
+    if !py::eq(&named, &option_json(me.challenged_id.as_ref())) {
+        return Err(assertion(format!(
+            "The ballot box's receipt names {}, the review showed {challenged}",
+            py::str(&named)
+        )));
+    }
+    ctx.info(format!(
+        "The review's ballot-box ID {challenged} is the receipt's, for the recomputed hash."
+    ));
+    Ok(())
 }
 
 fn kw_check_altered(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
@@ -688,10 +704,809 @@ fn kw_receipt_short(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
     })
 }
 
-/// The keywords that drive the voter's page: the browser driver adds them here
-/// (see [`super::browser`]). Until then they stay pending.
+// ----- Page keywords ---------------------------------------------------------------------------
+
+/// The page of the open session.
+fn page(me: &PortalVoter, attribute: &str) -> Result<Page, Failure> {
+    browser::page_of(&me.page, attribute)
+}
+
+/// `session.first_visible` with the transition timeout.
+fn first_visible<'a>(page: &Page, choices: &[(&'a str, &str)]) -> Result<&'a str, Failure> {
+    session::first_visible(page, choices, TRANSITION_MS)
+}
+
+fn kw_fresh_session(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on(ctx, |me, ctx| {
+        me.page = Some(session::new_page()?);
+        me.close_private();
+        me.open_private()?;
+        ctx.info("Opened a new browser context with no cookies or storage.");
+        Ok(())
+    })
+}
+
+fn kw_close(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on(ctx, |me, ctx| {
+        let passed = ctx.test_status().as_deref() == Some("PASS");
+        session::publish_screenshots(ctx, passed);
+        session::close_page_logged(ctx, me.page.as_ref());
+        me.close_private();
+        me.page = None;
+        Ok(())
+    })
+}
+
+/// Keeps the visible page as `browser/<name>.png` in the Robot output, if the
+/// case passes. On the audit screen the challenged ballot's revealed content
+/// is painted over.
+///
+/// # Errors
+/// When the capture is refused or the driver fails.
+pub fn screenshot(page: &Page, name: &str) -> Result<(), Failure> {
+    let mask: &[&str] = if page.locator(".audit-screen").count()? > 0 {
+        &[AUDIT_DATA]
+    } else {
+        &[]
+    };
+    session::screenshot(
+        page,
+        &format!("browser/{name}"),
+        Shot {
+            mask,
+            ..Shot::default()
+        },
+    )
+}
+
+fn kw_screenshot(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let name = args.string("name")?;
+    on(ctx, |me, _| screenshot(&page(me, "locator")?, &name))
+}
+
+/// "the unmarked council ballot is captured for the Explorer": only the
+/// tested voting screen, never the surrounding account and header UI.
+///
+/// # Errors
+/// When the screen is not the unmarked two-seat council ballot, or the capture fails.
+pub fn capture_unmarked_council_ballot(ctx: &mut Ctx<'_>, page: &Page) -> Result<(), Failure> {
+    check_order(ctx, page, &["Alice".into(), "Bob".into(), "Carol".into()])?;
+    let screen = page.locator(VOTING_SCREEN);
+    let instructions = the_one(
+        &screen.locator(".contest-description"),
+        "Council instructions",
+    )?;
+    if instructions.inner_text()?.trim() != "Vote for no more than 2" {
+        return Err(assertion(
+            "The ballot does not display the two-selection instructions",
+        ));
+    }
+    if screen
+        .locator(&format!("{CANDIDATE_INPUT}:checked"))
+        .count()?
+        > 0
+    {
+        return Err(assertion(
+            "The Explorer only captures the unmarked council ballot",
+        ));
+    }
+    session::screenshot(
+        page,
+        "browser/explorer-pc08/ballot-screen",
+        Shot {
+            element: Some(&screen),
+            ..Shot::default()
+        },
+    )
+}
+
+fn kw_capture_council(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on(ctx, |me, ctx| {
+        capture_unmarked_council_ballot(ctx, &page(me, "locator")?)
+    })
+}
+
+fn kw_screenshot_dialog(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // Only the dialog the cast step asserted, not the review of the ballot behind it.
+    let name = args.string("name")?;
+    on(ctx, |me, _| {
+        let Some(kind) = me.open_dialog.clone() else {
+            return Err(assertion("No dialog is open to capture"));
+        };
+        let page = page(me, "locator")?;
+        let paper = page.locator(&dialog_paper(&kind)?);
+        session::screenshot(
+            &page,
+            &format!("browser/{name}"),
+            Shot {
+                element: Some(&paper),
+                ..Shot::default()
+            },
+        )
+    })
+}
+
+fn kw_screenshot_help(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let name = args.string("name")?;
+    on(ctx, |me, _| {
+        let page = page(me, "locator")?;
+        help_dialog_has_audit(&page)?;
+        screenshot(&page, &name)?;
+        close_help_dialog(&page)
+    })
+}
+
+fn kw_sign_in(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on(ctx, sign_in)
+}
+
+/// "the voter signs in to the voting portal": the case's first voter, through
+/// the event realm's login form, onto the ballot list.
+///
+/// # Errors
+/// When the ballot list is not reached, or the portal is not a secure context.
+pub fn sign_in(me: &mut PortalVoter, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+    let (username, event) = ctx
+        .with_library::<BatteryElection, _>("BatteryElection", |e, _| {
+            Ok::<_, Failure>((e.voter(1)?, e.event()?))
+        })??;
+    let tenant = env("SUPER_ADMIN_TENANT_ID")?;
+    let portal = env("VOTING_PORTAL_URL")?.trim_end_matches('/').to_string();
+    let page = page(me, "on")?;
+    let mut requests = RequestLog::new(&page)?;
+    let entered = (|| -> Result<(), Failure> {
+        page.goto(&format!(
+            "{portal}/tenant/{tenant}/event/{event}/login?lang={}",
+            me.language
+        ))?;
+        let warning = fetch_warning(&me.language);
+        let mut landing = vec![("login", LOGIN_BUTTON), ("chooser", CLICK_TO_VOTE)];
+        if let Some(warning) = &warning {
+            landing.push(("fetch warning", warning));
+        }
+        if first_visible(&page, &landing)? == "login" {
+            // The synthetic census sets each voter's password to the username.
+            session::keycloak_login(&page, &[("username", &username)], &username)?;
+        }
+        enter_ballot_list(
+            &page,
+            warning.as_deref(),
+            &|| requests.summary(),
+            &mut || diagnose(&page, "sign-in"),
+        )
+    })();
+    requests.stop();
+    entered?;
+    if is_falsy(&page.evaluate("window.isSecureContext")?) {
+        return Err(assertion("The portal did not run as a secure context"));
+    }
+    ctx.info("Voter 1 signed in through the event realm's login form.");
+    Ok(())
+}
+
+/// Waits for an election card. Fails at once, as a product warning, only on
+/// the data-fetch warning (`warning`, see [`fetch_warning`]) with no card, the
+/// card checked once more after the warning is seen: the ballot list keeps
+/// that error and never retries by itself (useVoterContext.ts:43-59, :135;
+/// ElectionSelectionScreen.tsx:577-582). Any other notice keeps the bounded
+/// wait and is reported only at its end, with the ballot list's requests
+/// (`summary`) and the sign-in diagnosis (`diagnose`).
+///
+/// # Errors
+/// `HARNESS TIMEOUT at entry: …` or `PRODUCT WARNING at entry: …`, or the driver's error.
+pub fn enter_ballot_list<P: Surface>(
+    page: &P,
+    warning: Option<&str>,
+    summary: &dyn Fn() -> String,
+    diagnose: &mut dyn FnMut() -> Result<String, Failure>,
+) -> Result<(), Failure> {
+    let mut choices = vec![("chooser", CLICK_TO_VOTE)];
+    if let Some(warning) = warning {
+        choices.push(("fetch warning", warning));
+    }
+    let reached = match session::first_visible(page, &choices, TRANSITION_MS) {
+        Ok(reached) => reached,
+        // Only the bounded wait's own failure; a driver error goes on as it is.
+        Err(error) if error.message.starts_with("None of ") => {
+            let notice = page.locator(CHOOSER_WARNING);
+            let shown = if notice.count()? > 0 {
+                session::masked(&browser::flat(&notice.first().inner_text()?))
+            } else {
+                "none".into()
+            };
+            return Err(assertion(format!(
+                "HARNESS TIMEOUT at entry: {}; ballot list notice: {}; requests: {}; {}",
+                error.message,
+                repr_str(&py::head(&shown, session::DIALOG_CHARS)),
+                summary(),
+                diagnose()?
+            )));
+        }
+        Err(error) => return Err(error),
+    };
+    if reached == "fetch warning" && !page.locator(CLICK_TO_VOTE).first().is_visible()? {
+        return Err(assertion(format!(
+            "PRODUCT WARNING at entry: the voter saw the portal's data-fetch warning on the \
+             ballot list, with no election card; requests: {}; {}",
+            summary(),
+            diagnose()?
+        )));
+    }
+    Ok(())
+}
+
+/// Keycloak's visible error text, and a screenshot when the page may be captured.
+fn diagnose(page: &Page, step: &str) -> Result<String, Failure> {
+    let mut detail = format!("visible login error: {}", session::login_error(page)?);
+    let name = format!("browser/diagnostics/{step}");
+    match session::screenshot(
+        page,
+        &name,
+        Shot {
+            keep_on_failure: true,
+            ..Shot::default()
+        },
+    ) {
+        Ok(()) => detail.push_str(&format!("; screenshot {name}.png")),
+        // The capture's own refusal (an AssertionError in Python); a driver error goes on.
+        Err(refused) if refused.message.starts_with("Screenshot ") => {
+            detail.push_str(&format!("; no screenshot ({})", refused.message));
+        }
+        Err(error) => return Err(error),
+    }
+    Ok(detail)
+}
+
+static PLANNED_TIME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}").expect("regex"));
+
+fn kw_planned_close(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let local_time = args.string("local_time")?;
+    on(ctx, |me, _| {
+        let card = page(me, "locator")?.locator(".election-list-item");
+        card.wait_for_with(WaitFor::default().timeout(TRANSITION_MS))?;
+        let shown = browser::flat(&card.inner_text()?);
+        if !shown.contains(&local_time) {
+            let times: Vec<&str> = PLANNED_TIME.find_iter(&shown).map(|m| m.as_str()).collect();
+            return Err(assertion(format!(
+                "Expected planned close {local_time}, election card shows {}",
+                py::repr_list(&times)
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_open_ballot(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    // Sign in as the case's first voter and open the voting screen.
+    on(ctx, |me, ctx| {
+        sign_in(me, ctx)?;
+        start_voting(&page(me, "locator")?)
+    })
+}
+
+fn strings(args: &Args) -> Vec<String> {
+    args.varargs.iter().map(Value::to_robot_string).collect()
+}
+
+fn kw_role_texts(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let role = args.string("role")?;
+    let expected = strings(args);
+    on(ctx, |me, _| {
+        let actual = session::texts_by_role(&page(me, "get_by_role")?, &role, None)?;
+        if actual != expected {
+            return Err(assertion(format!(
+                "{role} elements read {}, expected {}",
+                py::repr_list(&actual),
+                py::repr_list(&expected)
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_check_text(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let text = args.string("text")?;
+    on(ctx, |me, _| {
+        let page = page(me, "get_by_text")?;
+        if !session::shows_text(&page, &text, true)? {
+            return Err(assertion(format!(
+                "No visible element reads {} (page path {})",
+                repr_str(&text),
+                session::path_of(&page)
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_check_no_text(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let text = args.string("text")?;
+    on(ctx, |me, _| {
+        if session::shows_text(&page(me, "get_by_text")?, &text, true)? {
+            return Err(assertion(format!(
+                "A visible element reads {}",
+                repr_str(&text)
+            )));
+        }
+        Ok(())
+    })
+}
+
+/// "the voter opens the election's start screen": from the ballot list, or
+/// already there.
+///
+/// # Errors
+/// When the portal treats the election as a demo, or nothing appears.
+pub fn open_start_screen(page: &Page) -> Result<(), Failure> {
+    if first_visible(page, &[("chooser", CLICK_TO_VOTE), ("start", START_VOTING)])? == "chooser" {
+        page.locator(CLICK_TO_VOTE).first().click()?;
+    }
+    if first_visible(page, &[("start", START_VOTING), ("demo", DEMO_DIALOG)])? == "demo" {
+        return Err(assertion("The portal treats the election as a demo"));
+    }
+    Ok(())
+}
+
+fn kw_open_start_screen(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on(ctx, |me, _| open_start_screen(&page(me, "locator")?))
+}
+
+/// "the voter starts voting": the start screen, its declaration if shown, then
+/// the voting screen.
+///
+/// # Errors
+/// When a screen does not appear.
+pub fn start_voting(page: &Page) -> Result<(), Failure> {
+    open_start_screen(page)?;
+    let checkbox = page.locator(ELIGIBILITY_CHECKBOX);
+    if checkbox.count()? > 0 && checkbox.is_visible()? {
+        checkbox.check()?;
+    }
+    page.locator(START_VOTING).click()?;
+    // Candidates in a collapsed list are attached but hidden; Next is always shown.
+    page.locator(NEXT_BUTTON)
+        .wait_for_with(WaitFor::default().timeout(TRANSITION_MS))?;
+    page.locator(VOTING_CANDIDATE)
+        .first()
+        .wait_for_with(WaitFor::default().state(WaitState::Attached))?;
+    Ok(())
+}
+
+fn kw_start_voting(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on(ctx, |me, _| start_voting(&page(me, "locator")?))
+}
+
+/// "the candidates should be listed as": the voting screen's candidates, in order.
+///
+/// # Errors
+/// When they differ.
+pub fn check_order(ctx: &mut Ctx<'_>, page: &Page, expected: &[String]) -> Result<(), Failure> {
+    let actual = browser::texts(page, &format!("{VOTING_CANDIDATE} {CANDIDATE_TITLE}"))?;
+    if actual != expected {
+        return Err(assertion(format!(
+            "Candidates listed as {}, expected {}",
+            py::repr_list(&actual),
+            py::repr_list(expected)
+        )));
+    }
+    ctx.info(format!("The voting screen listed {}.", actual.join(", ")));
+    Ok(())
+}
+
+fn kw_check_order(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let expected = strings(args);
+    on(ctx, |me, ctx| {
+        check_order(ctx, &page(me, "locator")?, &expected)
+    })
+}
+
+fn kw_check_instruction(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // The council contest's description on the voting screen (ui-essentials
+    // ballot/Question.tsx:410-418; release 10.1 Question.tsx:461), which carries
+    // the instruction for its limit (instructions.py).
+    let text = args.string("text")?;
+    on(ctx, |me, ctx| {
+        let actual: Vec<String> = page(me, "locator")?
+            .locator(CONTEST_INSTRUCTION)
+            .all_inner_texts()?
+            .iter()
+            .map(|text| browser::flat(text))
+            .collect();
+        if actual != [text.clone()] {
+            return Err(assertion(format!(
+                "The contest instruction reads {}, expected {}",
+                py::repr_list(&actual),
+                py::repr_list(&[&text])
+            )));
+        }
+        ctx.info(format!(
+            "The contest instruction reads {}.",
+            repr_str(&text)
+        ));
+        Ok(())
+    })
+}
+
+fn kw_check_legend(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // The visually hidden legend that names the contest and its limits for
+    // assistive technology (ui-essentials ballot/Question.tsx:342-355, :473-477;
+    // release 10.1 Question.tsx:345-358, :522-526).
+    let text = args.string("text")?;
+    on(ctx, |me, _| {
+        let actual: Vec<String> = page(me, "locator")?
+            .locator(".voting-screen .contest .candidates-legend")
+            .all_text_contents()?
+            .iter()
+            .map(|text| browser::flat(text))
+            .collect();
+        if actual != [text.clone()] {
+            return Err(assertion(format!(
+                "The contest legend reads {}, expected {}",
+                py::repr_list(&actual),
+                py::repr_list(&[&text])
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_select_and_continue(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let names = args.string("names")?;
+    on(ctx, |me, ctx| {
+        let page = page(me, "locator")?;
+        me.next_dialog = Some(select_and_continue(&page, &names)?.to_string());
+        ctx.info(format!(
+            "After Next the voter met: {}.",
+            str_option(me.next_dialog.as_ref())
+        ));
+        Ok(())
+    })
+}
+
+/// Marks exactly `names` (comma-separated), then Next; returns what Next led
+/// to: `warning` or `none`.
+fn select_and_continue(page: &Page, names: &str) -> Result<&'static str, Failure> {
+    let wanted: BTreeSet<String> = names
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    let items = page.locator(VOTING_CANDIDATE);
+    // Clear unwanted marks first: at the maximum the other candidates are disabled.
+    for select in [false, true] {
+        for index in 0..items.count()? {
+            let item = items.nth(index as i64);
+            let name = item
+                .locator(CANDIDATE_TITLE)
+                .inner_text()?
+                .trim()
+                .to_string();
+            if wanted.contains(&name) != select {
+                continue;
+            }
+            let checkbox = item.locator(CANDIDATE_INPUT);
+            if checkbox.is_checked()? != select {
+                item.locator(CANDIDATE_TITLE).click()?;
+            }
+            if checkbox.is_checked()? != select {
+                return Err(assertion(format!("Could not set the selection of {name}")));
+            }
+        }
+    }
+    let count = items.count()?;
+    let mut shown = Vec::new();
+    for index in 0..count {
+        shown.push(
+            items
+                .nth(index as i64)
+                .locator(CANDIDATE_TITLE)
+                .inner_text()?
+                .trim()
+                .to_string(),
+        );
+    }
+    let mut marked = Vec::new();
+    for (index, name) in shown.iter().enumerate() {
+        if items
+            .nth(index as i64)
+            .locator(CANDIDATE_INPUT)
+            .is_checked()?
+        {
+            marked.push(name.clone());
+        }
+    }
+    let wanted: Vec<String> = wanted.into_iter().collect();
+    seen::require_marked(&shown, &marked, &wanted)?;
+    session::click(page, NEXT_BUTTON, "Next on the voting page", ACTION_MS)?;
+    first_visible(page, &[("warning", NEXT_WARNING), ("none", REVIEW_CAST)])
+}
+
+fn kw_check_review(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let names = args.string("names")?;
+    on(ctx, |me, ctx| {
+        let mut expected: Vec<String> = names
+            .split(',')
+            .map(|name| name.trim().to_string())
+            .collect();
+        expected.sort();
+        let page = page(me, "locator")?;
+        // The ballot ID and the cast wait for the voter's credential and the ballot box's
+        // receipt where the event asks for them (ReviewScreen.tsx:839-857, :592): cast
+        // enabled means ready.
+        first_visible(&page, &[("ready", &format!("{REVIEW_CAST}:enabled"))])?;
+        let mut actual = browser::texts(&page, REVIEW_CANDIDATE_TITLE)?;
+        actual.sort();
+        if actual != expected {
+            return Err(assertion(format!(
+                "The review shows {}, expected {}",
+                py::repr_list(&actual),
+                py::repr_list(&expected)
+            )));
+        }
+        me.review_id = Some(seen::ballot_id(
+            &page.locator(REVIEW_BALLOT_ID).inner_text()?,
+        )?);
+        ctx.info(format!("The review shows {}.", actual.join(", ")));
+        Ok(())
+    })
+}
+
+/// Opens the review's ballot ID help; whether it offers the audit button.
+fn help_dialog_has_audit(page: &Page) -> Result<bool, Failure> {
+    session::click(
+        page,
+        REVIEW_HELP_BUTTON,
+        "The review's ballot ID help button",
+        ACTION_MS,
+    )?;
+    let dialog = page.locator(HELP_DIALOG);
+    dialog.locator(".dialog-paper").wait_for()?;
+    Ok(dialog.locator(".audit-button").count()? > 0)
+}
+
+fn close_help_dialog(page: &Page) -> Result<(), Failure> {
+    let dialog = page.locator(HELP_DIALOG);
+    dialog.locator(".cancel-button").click()?;
+    dialog
+        .locator(".dialog-paper")
+        .wait_for_with(WaitFor::default().state(WaitState::Hidden))?;
+    Ok(())
+}
+
+fn kw_audit_placement(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let place = args.string("place")?;
+    let expected = match place.as_str() {
+        "the action row" => "action-row",
+        "the ballot ID help" => "help-dialog",
+        "no place" => "absent",
+        other => return Err(py::key_error(other)),
+    };
+    on(ctx, |me, ctx| {
+        let page = page(me, "locator")?;
+        let in_row = page.locator(ROW_AUDIT_BUTTON).count()? > 0;
+        let in_help = help_dialog_has_audit(&page)?;
+        close_help_dialog(&page)?;
+        let actual = seen::audit_placement(in_row, in_help);
+        if actual != expected {
+            return Err(assertion(format!(
+                "Audit button placement is {actual}, expected {expected}"
+            )));
+        }
+        ctx.info(format!("The audit button is placed in {place}."));
+        Ok(())
+    })
+}
+
+fn kw_challenge(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on(ctx, challenge)
+}
+
+/// "the voter challenges the ballot and downloads it": the audit button of the
+/// action row or of the ballot ID help, then the download into the private
+/// directory.
+///
+/// # Errors
+/// When there is no audit button, or the download fails.
+pub fn challenge(me: &mut PortalVoter, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+    let page = page(me, "locator")?;
+    if page.locator(ROW_AUDIT_BUTTON).count()? > 0 {
+        page.locator(ROW_AUDIT_BUTTON).click()?;
+    } else {
+        if !help_dialog_has_audit(&page)? {
+            return Err(assertion(
+                "There is no audit button to challenge the ballot with",
+            ));
+        }
+        page.locator(&format!("{HELP_DIALOG} .audit-button"))
+            .click()?;
+    }
+    me.challenged_id = me.review_id.clone();
+    ctx.info(format!(
+        "The voter challenges the ballot with ID {}.",
+        str_option(me.challenged_id.as_ref())
+    ));
+    page.locator(AUDIT_CONFIRM).click()?;
+    let download_button = page.locator(AUDIT_SCREEN_DOWNLOAD);
+    download_button.wait_for_with(WaitFor::default().timeout(TRANSITION_MS))?;
+    let download = page.expect_download(None, || -> Result<(), Failure> {
+        Ok(download_button.click()?)
+    })?;
+    let target = me.directory()?.join("challenged-ballot.json");
+    download.save_as(&target)?;
+    let text = std::fs::read_to_string(&target)
+        .map_err(|error| Failure::fail(format!("OSError: {error}")))?;
+    me.challenged = Some(py::json_loads(&text)?);
+    ctx.info("The challenged ballot was downloaded to a private directory.");
+    Ok(())
+}
+
+fn kw_start_again(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on(ctx, |me, _| {
+        let page = page(me, "locator")?;
+        page.locator(RESTART).click()?;
+        start_voting(&page)
+    })
+}
+
+fn kw_cast(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on(ctx, |me, ctx| {
+        let page = page(me, "locator")?;
+        page.locator(REVIEW_CAST).click()?;
+        let kind = first_visible(
+            &page,
+            &[
+                ("unfilled", UNFILLED_OK),
+                ("confirm", CONFIRM_OK),
+                ("none", CONFIRMATION_SCREEN),
+            ],
+        )?;
+        let mut entries = Vec::new();
+        if kind == "unfilled" {
+            let items = page.locator(UNFILLED_ITEM);
+            for index in 0..items.count()? {
+                let item = items.nth(index as i64);
+                entries.push(seen::unfilled_entry(
+                    &item.locator(".unfilled-contest-name").inner_text()?,
+                    &item.locator(".unfilled-contest-count").inner_text()?,
+                )?);
+            }
+        }
+        me.cast_seen = Some(seen::cast_dialog(kind, &entries)?);
+        me.open_dialog = DIALOGS_AT_CAST.contains(&kind).then(|| kind.to_string());
+        ctx.info(format!(
+            "After Cast the voter met: {}.",
+            str_option(me.cast_seen.as_ref())
+        ));
+        Ok(())
+    })
+}
+
+fn kw_accept(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on(ctx, |me, ctx| {
+        let Some(kind) = me.open_dialog.clone() else {
+            return Err(assertion("No dialog is open to accept"));
+        };
+        let page = page(me, "locator")?;
+        let paper = the_one(&page.locator(&dialog_paper(&kind)?), "The open dialog")?;
+        paper.locator(".ok-button").click()?;
+        // MUI keeps the closing dialog visible while it fades out.
+        paper.wait_for_with(WaitFor::default().state(WaitState::Hidden))?;
+        me.open_dialog = None;
+        let after = first_visible(
+            &page,
+            &[
+                ("the cast confirmation", CONFIRM_OK),
+                ("the receipt", CONFIRMATION_SCREEN),
+            ],
+        )?;
+        me.after_accept = Some(after.to_string());
+        if after == "the cast confirmation" {
+            me.open_dialog = Some("confirm".into());
+        }
+        ctx.info(format!("After accepting, the voter met {after}."));
+        Ok(())
+    })
+}
+
+fn kw_read_receipt(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on(ctx, |me, ctx| {
+        let page = page(me, "locator")?;
+        page.locator(RECEIPT_ID)
+            .wait_for_with(WaitFor::default().timeout(TRANSITION_MS))?;
+        let receipt = seen::ballot_id(&page.locator(RECEIPT_ID).inner_text()?)?;
+        ctx.info(format!("The receipt shows ballot ID {receipt}."));
+        me.receipt_id = Some(receipt);
+        Ok(())
+    })
+}
+
+/// The keywords that drive the voter's page.
 fn page_keywords() -> Vec<KeywordDef> {
-    Vec::new()
+    vec![
+        KeywordDef::native(
+            "a fresh browser session is opened for the voter",
+            &[],
+            kw_fresh_session,
+        ),
+        KeywordDef::native("the browser session is closed", &[], kw_close),
+        KeywordDef::native("a screenshot named ${name} is saved", &[], kw_screenshot),
+        KeywordDef::native(
+            "the unmarked council ballot is captured for the Explorer",
+            &[],
+            kw_capture_council,
+        ),
+        KeywordDef::native(
+            "a screenshot of the open dialog named ${name} is saved",
+            &[],
+            kw_screenshot_dialog,
+        ),
+        KeywordDef::native(
+            "a screenshot of the ballot ID help named ${name} is saved",
+            &[],
+            kw_screenshot_help,
+        ),
+        KeywordDef::native("the voter signs in to the voting portal", &[], kw_sign_in),
+        KeywordDef::native(
+            "the election card should show the planned close \"${local_time}\"",
+            &[],
+            kw_planned_close,
+        ),
+        KeywordDef::native("the voter opens the ballot", &[], kw_open_ballot),
+        KeywordDef::native(
+            "the ${role} elements should read",
+            &["*expected"],
+            kw_role_texts,
+        ),
+        KeywordDef::native("the page should show \"${text}\"", &[], kw_check_text),
+        KeywordDef::native(
+            "the page should not show \"${text}\"",
+            &[],
+            kw_check_no_text,
+        ),
+        KeywordDef::native(
+            "the voter opens the election's start screen",
+            &[],
+            kw_open_start_screen,
+        ),
+        KeywordDef::native("the voter starts voting", &[], kw_start_voting),
+        KeywordDef::native(
+            "the candidates should be listed as",
+            &["*expected"],
+            kw_check_order,
+        ),
+        KeywordDef::native(
+            "the contest instruction should read \"${text}\"",
+            &[],
+            kw_check_instruction,
+        ),
+        KeywordDef::native(
+            "the contest legend should read \"${text}\"",
+            &[],
+            kw_check_legend,
+        ),
+        KeywordDef::native(
+            "the voter selects only ${names} and continues to review",
+            &[],
+            kw_select_and_continue,
+        ),
+        KeywordDef::native("the review should show only ${names}", &[], kw_check_review),
+        KeywordDef::native(
+            "the audit button should be placed in ${place}",
+            &[],
+            kw_audit_placement,
+        ),
+        KeywordDef::native(
+            "the voter challenges the ballot and downloads it",
+            &[],
+            kw_challenge,
+        ),
+        KeywordDef::native("the voter starts again", &[], kw_start_again),
+        KeywordDef::native("the voter casts the ballot", &[], kw_cast),
+        KeywordDef::native("the voter accepts the dialog", &[], kw_accept),
+        KeywordDef::native("the receipt should show a ballot ID", &[], kw_read_receipt),
+    ]
 }
 
 /// The library definition.

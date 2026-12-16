@@ -4,9 +4,7 @@
 //! `EventBranding`: what the voting portal shows of an event's branding, read
 //! from the voter's page. Ported from
 //! `scripts/e2e/robot/battery/event/EventBranding.py`. Every keyword reads the
-//! page `PortalVoter` opened, so all of them stay pending until the browser
-//! driver adds them to [`page_keywords`] (see [`super::browser`]); this module
-//! holds the selectors and the readings they compare with.
+//! page `PortalVoter` opened.
 //!
 //! The logo is named by what it is: the event's own address, or the platform
 //! or blank logo, recognised by their bytes against the files in
@@ -15,11 +13,20 @@
 use std::path::PathBuf;
 
 use base64::Engine;
+use serde_json::{json, Value as Json};
 
+use super::browser::Page;
 use super::fixtures::repository_root;
+use super::framing;
+use super::observations::tuple_repr;
+use super::portal_voter::PortalVoter;
 use super::product::is_ovcs;
-use super::py::{assertion, repr_list};
-use crate::library::{Failure, KeywordDef, Library, LibraryDef, Scope};
+use super::py::{self, assertion, head, repr, repr_list, repr_str};
+use crate::browser::session::{self, the_one, Shot};
+use crate::browser::{Filter, Locator, RoleOptions, WaitFor, WaitState};
+use crate::exec::Ctx;
+use crate::library::{Args, Failure, KeywordDef, KwResult, Library, LibraryDef, Scope};
+use crate::value::Value;
 
 pub const HEADER_LOGO: &str = ".header-logo";
 /// Release 10.1: ui-essentials components/Version/Version.tsx.
@@ -170,10 +177,331 @@ impl Library for EventBranding {
     }
 }
 
-/// The keywords that read the voter's page: the browser driver adds them here
-/// (see [`super::browser`]). Until then they stay pending.
+// ----- Page keywords ---------------------------------------------------------------------------
+
+/// `PortalVoter`'s page.
+///
+/// # Errors
+/// "No voter page is open".
+fn page(ctx: &mut Ctx<'_>) -> Result<Page, Failure> {
+    ctx.with_library::<PortalVoter, _>("PortalVoter", |voter, _| voter.page.clone())?
+        .ok_or_else(|| assertion("No voter page is open"))
+}
+
+fn with_page(
+    ctx: &mut Ctx<'_>,
+    f: impl FnOnce(&Page, &mut Ctx<'_>) -> Result<(), Failure>,
+) -> KwResult {
+    let page = page(ctx)?;
+    f(&page, ctx).map(|()| Value::None)
+}
+
+/// `urllib.parse.urljoin(base, address)`.
+fn urljoin(base: &str, address: &str) -> String {
+    url::Url::parse(base)
+        .and_then(|base| base.join(address))
+        .map_or_else(|_| address.to_string(), String::from)
+}
+
+fn kw_languages(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let expected: Vec<Json> = args
+        .varargs
+        .iter()
+        .map(|value| json!(value.to_robot_string()))
+        .collect();
+    with_page(ctx, |page, _| {
+        page.locator(LANGUAGE_BUTTON).click()?;
+        let options = page.get_by_role("menuitemradio", &RoleOptions::default());
+        options.first().wait_for()?;
+        let mut codes = Vec::new();
+        for option in options.all()? {
+            codes.push(json!(option.get_attribute("lang")?));
+        }
+        page.keyboard().press("Escape")?;
+        options
+            .first()
+            .wait_for_with(WaitFor::default().state(WaitState::Hidden))?;
+        if codes != expected {
+            return Err(assertion(format!(
+                "Expected languages {}, found {}",
+                tuple_repr(&expected),
+                repr(&Json::Array(codes))
+            )));
+        }
+        Ok(())
+    })
+}
+
+/// The attribute of each element, `None` as Python prints it.
+fn attributes(found: &Locator, name: &str) -> Result<Vec<String>, Failure> {
+    let mut values = Vec::new();
+    for element in found.all()? {
+        values.push(
+            element
+                .get_attribute(name)?
+                .unwrap_or_else(|| "None".into()),
+        );
+    }
+    Ok(values)
+}
+
+fn kw_candidate(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let name = args.string("name")?;
+    let link = args.string("link")?;
+    let photo = args.string("photo")?;
+    with_page(ctx, |page, _| {
+        let title = page.locator_with(CANDIDATE_TITLE, Filter::default().has_text(name.as_str()));
+        let row = page.locator_with(CANDIDATE_ITEM, Filter::default().has(title));
+        row.wait_for()?;
+        let links = attributes(&row.locator(CANDIDATE_LINK), "href")?;
+        let photos = attributes(&row.locator(CANDIDATE_IMAGE), "src")?;
+        check_links(&name, &links, &photos, &link, &photo)
+    })
+}
+
+fn logo_src(page: &Page) -> Result<String, Failure> {
+    let logo = page.locator(HEADER_LOGO).first();
+    logo.wait_for_with(WaitFor::default().state(WaitState::Attached))?;
+    Ok(logo.get_attribute("src")?.unwrap_or_default())
+}
+
+fn kw_logo_address(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let address = args.string("address")?;
+    with_page(ctx, |page, ctx| {
+        let actual = logo_src(page)?;
+        if actual != address {
+            return Err(assertion(format!(
+                "The header logo is {}, not {}",
+                repr_str(&head(&actual, 120)),
+                repr_str(&address)
+            )));
+        }
+        ctx.info(format!("The header logo is {address}."));
+        Ok(())
+    })
+}
+
+fn kw_logo_kind(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let which = args.string("which")?;
+    with_page(ctx, |page, ctx| {
+        let src = logo_src(page)?;
+        let content = if src.starts_with("data:") {
+            data_uri_bytes(&src)?
+        } else {
+            page.request().get(&urljoin(&page.url(), &src))?.body()?
+        };
+        let actual = logo_name(&content, &logos());
+        if actual != which {
+            return Err(assertion(format!(
+                "The header logo is {actual}, not {which}"
+            )));
+        }
+        ctx.info(format!("The header logo is {which}."));
+        Ok(())
+    })
+}
+
+fn kw_title(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let title = args.string("title")?;
+    with_page(ctx, |page, ctx| {
+        let actual = page.title()?;
+        if actual != title {
+            return Err(assertion(format!(
+                "The tab title is {}, not {}",
+                repr_str(&actual),
+                repr_str(&title)
+            )));
+        }
+        ctx.info(format!("The tab title is {}.", repr_str(&title)));
+        Ok(())
+    })
+}
+
+fn kw_icon(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // The first icon link the portal wrote for the event (pageBranding.ts pageHeadLinks).
+    let address = args.string("address")?;
+    with_page(ctx, |page, ctx| {
+        let icons = page.locator(BRANDING_ICON);
+        let actual = if icons.count()? > 0 {
+            icons.first().get_attribute("href")?
+        } else {
+            None
+        };
+        if actual.as_deref() != Some(address.as_str()) {
+            return Err(assertion(format!(
+                "The tab icon is {}, not {}",
+                actual.as_deref().map_or_else(|| "None".into(), repr_str),
+                repr_str(&address)
+            )));
+        }
+        ctx.info(format!("The tab icon is {}.", repr_str(&address)));
+        Ok(())
+    })
+}
+
+fn kw_version(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let state = args.string("state")?;
+    with_page(ctx, |page, ctx| {
+        let display = py::str(
+            &page
+                .locator(APP_VERSION)
+                .first()
+                .evaluate("element => getComputedStyle(element).display")?,
+        );
+        let actual = if display == "none" { "hidden" } else { "shown" };
+        if actual != state {
+            return Err(assertion(format!(
+                "The application version is {actual} (display {display})"
+            )));
+        }
+        ctx.info(format!("The application version is {state}."));
+        Ok(())
+    })
+}
+
+/// The computed letter spacing of candidate `name`'s title on the voting screen.
+fn letter_spacing(page: &Page, name: &str) -> Result<Json, Failure> {
+    let title = page
+        .locator_with(voting_title()?, Filter::default().has_text(name))
+        .first();
+    Ok(title.evaluate("element => getComputedStyle(element).letterSpacing")?)
+}
+
+fn kw_spacing(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let name = args.string("name")?;
+    let value = args.string("value")?;
+    with_page(ctx, |page, ctx| {
+        let actual = letter_spacing(page, &name)?;
+        if actual != json!(value) {
+            return Err(assertion(format!(
+                "{name}'s title has letter spacing {}, not {}",
+                repr(&actual),
+                repr_str(&value)
+            )));
+        }
+        ctx.info(format!("{name}'s title has letter spacing {value}."));
+        Ok(())
+    })
+}
+
+fn kw_not_spacing(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let name = args.string("name")?;
+    let value = args.string("value")?;
+    with_page(ctx, |page, ctx| {
+        let actual = letter_spacing(page, &name)?;
+        if actual == json!(value) {
+            return Err(assertion(format!(
+                "{name}'s title has letter spacing {}, which it must not have",
+                repr_str(&value)
+            )));
+        }
+        ctx.info(format!(
+            "{name}'s title has letter spacing {}, not {value}.",
+            py::str(&actual)
+        ));
+        Ok(())
+    })
+}
+
+fn kw_screenshot_logo(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // Only the header logo, clear of the header's voter details, which are masked.
+    let shot = args.string("shot")?;
+    with_page(ctx, |page, _| {
+        let logo = the_one(&page.locator(HEADER_LOGO), "The header logo")?;
+        framing::clear_of(page, &logo, VOTER_DETAILS, "header's voter details")?;
+        session::screenshot(
+            page,
+            &format!("browser/{shot}"),
+            Shot {
+                element: Some(&logo),
+                mask: &[VOTER_DETAILS],
+                ..Shot::default()
+            },
+        )
+    })
+}
+
+fn kw_screenshot_title(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // Only the candidate's title, clear of the page header, whose voter details are masked.
+    let name = args.string("name")?;
+    let shot = args.string("shot")?;
+    with_page(ctx, |page, _| {
+        let title = the_one(
+            &page.locator_with(voting_title()?, Filter::default().has_text(name.as_str())),
+            &format!("{name}'s title"),
+        )?;
+        framing::clear_of(page, &title, HEADER, "page header")?;
+        session::screenshot(
+            page,
+            &format!("browser/{shot}"),
+            Shot {
+                element: Some(&title),
+                mask: &[VOTER_DETAILS],
+                ..Shot::default()
+            },
+        )
+    })
+}
+
+/// The keywords that read the voter's page.
 fn page_keywords() -> Vec<KeywordDef> {
-    Vec::new()
+    vec![
+        KeywordDef::native(
+            "the language menu should offer",
+            &["*expected"],
+            kw_languages,
+        ),
+        KeywordDef::native(
+            "the information link and picture for ${name} should be",
+            &["link", "photo"],
+            kw_candidate,
+        ),
+        KeywordDef::native(
+            "the header logo should be the address \"${address}\"",
+            &[],
+            kw_logo_address,
+        ),
+        KeywordDef::native(
+            "the header logo should be ${which:the platform logo|the blank logo}",
+            &[],
+            kw_logo_kind,
+        ),
+        KeywordDef::native(
+            "the browser tab title should be \"${title}\"",
+            &[],
+            kw_title,
+        ),
+        KeywordDef::native(
+            "the browser tab icon should be \"${address}\"",
+            &[],
+            kw_icon,
+        ),
+        KeywordDef::native(
+            "the application version should be ${state:shown|hidden} by the event's styles",
+            &[],
+            kw_version,
+        ),
+        KeywordDef::native(
+            "the letter spacing of candidate ${name} should be \"${value}\"",
+            &[],
+            kw_spacing,
+        ),
+        KeywordDef::native(
+            "the letter spacing of candidate ${name} should not be \"${value}\"",
+            &[],
+            kw_not_spacing,
+        ),
+        KeywordDef::native(
+            "a screenshot of the header logo named ${shot} is saved",
+            &[],
+            kw_screenshot_logo,
+        ),
+        KeywordDef::native(
+            "a screenshot of candidate ${name}'s title named ${shot} is saved",
+            &[],
+            kw_screenshot_title,
+        ),
+    ]
 }
 
 /// The library definition.

@@ -3,8 +3,7 @@
 
 //! `BallotBehaviour`: what the voting portal does with a ballot the voter
 //! marks, through ordinary voter actions. Ported from
-//! `scripts/e2e/robot/battery/portal/BallotBehaviour.py`, without the keywords
-//! that drive the page (see [`super::browser`]).
+//! `scripts/e2e/robot/battery/portal/BallotBehaviour.py`.
 //!
 //! Fixture steps give one event several elections, each with its own contest,
 //! so one import, key ceremony and publication serve every value of a setting;
@@ -16,7 +15,7 @@
 //! `battery_audit_ballot` and read by stored candidate ids; a cast ballot is
 //! never opened.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use indexmap::IndexMap;
 use regex::Regex;
@@ -24,14 +23,17 @@ use serde_json::{json, Map, Value as Json};
 
 use super::ballot_layout::{self, status_values};
 use super::battery_election::BatteryElection;
+use super::browser::{flat, texts, voter_page, Page};
 use super::journeys::client::{tenant_id, Hasura};
 use super::observations::{self as seen, tuples_repr};
-use super::portal_voter::{PortalVoter, CREDENTIAL_POLICY};
+use super::portal_voter::{self, PortalVoter, CREDENTIAL_POLICY};
 use super::product::is_ovcs;
 use super::py::{self, assertion, repr, repr_str};
 use super::settings::{self, english_name, is_falsy, show};
 use super::shared_events::{self, with_target};
 use super::{fixtures, instructions};
+use crate::browser::session::{self, the_one, Elements, Surface, ACTION_MS, TRANSITION_MS};
+use crate::browser::{Filter, Locator, TextMatch, WaitFor, WaitState};
 use crate::exec::Ctx;
 use crate::library::{Args, Failure, KeywordDef, KwResult, Library, LibraryDef, Scope};
 use crate::value::Value;
@@ -1244,10 +1246,593 @@ fn kw_stored_receipts(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
     })
 }
 
-/// The keywords that drive the voter's page: the browser driver adds them here
-/// (see [`super::browser`]). Until then they stay pending.
+// ----- Page keywords ---------------------------------------------------------------------------
+
+/// The script that reads a review note's message without its severity label.
+pub const NOTE_MESSAGE: &str = "content => {
+                    const copy = content.cloneNode(true)
+                    copy.querySelectorAll('.warn-box-severity').forEach(label => label.remove())
+                    return copy.textContent
+                }";
+
+fn first_visible<'a>(page: &Page, choices: &[(&'a str, &str)]) -> Result<&'a str, Failure> {
+    session::first_visible(page, choices, TRANSITION_MS)
+}
+
+/// Runs a page keyword with this library's state and the voter's page.
+fn on_page(
+    ctx: &mut Ctx<'_>,
+    f: impl FnOnce(&mut BallotBehaviour, &Page, &mut Ctx<'_>) -> Result<(), Failure>,
+) -> KwResult {
+    let page = voter_page(ctx)?;
+    ctx.on::<BallotBehaviour>(|me, ctx| f(me, &page, ctx).map(|()| Value::None))
+}
+
+/// Runs a page keyword that keeps no state of this library.
+fn with_page(
+    ctx: &mut Ctx<'_>,
+    f: impl FnOnce(&Page, &mut Ctx<'_>) -> Result<(), Failure>,
+) -> KwResult {
+    let page = voter_page(ctx)?;
+    f(&page, ctx).map(|()| Value::None)
+}
+
+/// Runs `f` with `PortalVoter`'s state.
+fn with_voter<R>(
+    ctx: &mut Ctx<'_>,
+    f: impl FnOnce(&mut PortalVoter, &mut Ctx<'_>) -> Result<R, Failure>,
+) -> Result<R, Failure> {
+    ctx.with_library::<PortalVoter, _>("PortalVoter", f)?
+}
+
+/// The one voting option titled exactly `name`.
+fn item(page: &Page, name: &str) -> Result<Locator, Failure> {
+    let items = page
+        .locator(VOTING_ITEM)
+        .filter(Filter::default().has(page.locator_with(
+            ITEM_TITLE,
+            Filter::default().has_text(TextMatch::trimmed_exact(name)),
+        )));
+    the_one(&items, &format!("The option {}", repr_str(name)))
+}
+
+fn kw_open_and_start(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let title = args.string("title")?;
+    with_page(ctx, |page, _| {
+        ballot_layout::open_election(page, &title)?;
+        portal_voter::start_voting(page)
+    })
+}
+
+fn kw_mark(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // Click each option's name in turn, as a voter does; what the screen keeps is checked apart.
+    let wanted = names(&args.string("names")?);
+    with_page(ctx, |page, _| {
+        for name in &wanted {
+            item(page, name)?.locator(ITEM_TITLE).click()?;
+        }
+        Ok(())
+    })
+}
+
+fn kw_check_marked(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let expected_text = args.string("names")?;
+    with_page(ctx, |page, _| {
+        let items = page.locator(VOTING_ITEM);
+        let mut marked = Vec::new();
+        for index in 0..items.count()? {
+            let item = items.nth(index as i64);
+            let checkbox = item.locator(ITEM_INPUT);
+            if checkbox.count()? > 0 && checkbox.first().is_checked()? {
+                marked.push(item.locator(ITEM_TITLE).inner_text()?.trim().to_string());
+            }
+        }
+        if marked != names(&expected_text) {
+            return Err(assertion(format!(
+                "The marked options are {}, expected {expected_text}",
+                if marked.is_empty() {
+                    "none".to_string()
+                } else {
+                    py::repr_list(&marked)
+                }
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_no_candidate_boxes(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with_page(ctx, |page, _| {
+        let boxes = page
+            .locator(&format!("{VOTING_ITEM} {ITEM_INPUT}"))
+            .count()?;
+        if boxes > 0 {
+            return Err(assertion(format!("{boxes} candidate checkboxes are shown")));
+        }
+        Ok(())
+    })
+}
+
+fn kw_rank(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let name = args.string("name")?;
+    let position = seen::ordinal(&args.string("ordinal")?)?;
+    with_page(ctx, |page, _| {
+        item(page, &name)?.locator(POSITION_SELECT).click()?;
+        let options = page.locator(POSITION_OPTION);
+        options.nth(position as i64).click()?;
+        options
+            .first()
+            .wait_for_with(WaitFor::default().state(WaitState::Hidden))?;
+        Ok(())
+    })
+}
+
+fn kw_write_in(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let text = args.string("text")?;
+    let name = args.string("name")?;
+    with_page(ctx, |page, _| {
+        let item = item(page, &name)?;
+        if !item.locator(ITEM_INPUT).is_checked()? {
+            item.locator(ITEM_TITLE).click()?;
+        }
+        the_one(
+            &item.locator(WRITE_IN_FIELD),
+            &format!("The write-in field of {name}"),
+        )?
+        .fill(&text)?;
+        Ok(())
+    })
+}
+
+fn kw_write_in_field(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let name = args.string("name")?;
+    let what = args.string("what")?;
+    with_page(ctx, |page, _| {
+        let fields = item(page, &name)?.locator(WRITE_IN_FIELD).count()?;
+        let actual = match fields {
+            1 => "a".to_string(),
+            0 => "no".to_string(),
+            other => other.to_string(),
+        };
+        if actual != what {
+            return Err(assertion(format!(
+                "{name} offers {actual} write-in field(s), expected {what}"
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_press_next(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on_page(ctx, |me, page, ctx| {
+        session::click(page, NEXT, "Next on the voting page", ACTION_MS)?;
+        let reached = first_visible(page, &[("review", REVIEW_CAST), ("dialog", NEXT_DIALOG)])?;
+        let outcome = if reached == "review" {
+            seen::next_outcome(None, false)
+        } else {
+            let paper = the_one(&page.locator(NEXT_DIALOG), "The validation dialog")?;
+            let title = paper.locator(DIALOG_TITLE).inner_text()?.trim().to_string();
+            let content = flat(&paper.locator(".dialog-content").first().inner_text()?);
+            ctx.info(format!(
+                "The validation dialog {} reads: {content}",
+                repr_str(&title)
+            ));
+            seen::next_outcome(Some(&title), paper.locator(".cancel-button").count()? > 0)
+        };
+        ctx.info(format!("Next led to {outcome}."));
+        me.next_seen = Some(outcome);
+        Ok(())
+    })
+}
+
+fn dismiss(page: &Page) -> Result<(), Failure> {
+    let paper = the_one(&page.locator(NEXT_DIALOG), "The validation dialog")?;
+    paper.locator(".ok-button").click()?;
+    paper.wait_for_with(WaitFor::default().state(WaitState::Hidden))?;
+    Ok(())
+}
+
+fn kw_continue_past(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with_page(ctx, |page, _| {
+        dismiss(page)?;
+        page.locator(REVIEW_CAST)
+            .wait_for_with(WaitFor::default().timeout(TRANSITION_MS))?;
+        Ok(())
+    })
+}
+
+fn kw_back_to_ballot(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with_page(ctx, |page, _| {
+        dismiss(page)?;
+        page.locator(NEXT).wait_for()?;
+        Ok(())
+    })
+}
+
+fn kw_check_decline(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let verb = args.string("verb")?;
+    with_page(ctx, |page, _| {
+        first_visible(page, &[("start", START_BUTTON)])?;
+        let shown = page.locator(DECLINE_BUTTON).count()? > 0;
+        if shown != (verb == "offer") {
+            return Err(assertion(format!(
+                "The decline to vote control is {}",
+                if shown { "shown" } else { "absent" }
+            )));
+        }
+        Ok(())
+    })
+}
+
+/// Each review note as the WarnBox renders it (ui-essentials WarnBox.tsx:98-106):
+/// a visually hidden severity label, then the message. Both are read in their
+/// own scope.
+fn review_notes(page: &Page, ctx: &mut Ctx<'_>) -> Result<Vec<Json>, Failure> {
+    let notes = page.locator(REVIEW_NOTES);
+    let mut read = Vec::new();
+    for index in 0..notes.count()? {
+        let note = notes.nth(index as i64);
+        let labels: Vec<String> = note
+            .locator(NOTE_SEVERITY)
+            .all_text_contents()?
+            .iter()
+            .map(|label| label.trim().trim_end_matches(':').trim().to_string())
+            .collect();
+        let message = note.locator(NOTE_CONTENT).evaluate(NOTE_MESSAGE)?;
+        read.push(json!({
+            "severity": labels.join(" | "),
+            "message": flat(&py::str(&message)),
+            "key": note.get_attribute("data-warn-id")?,
+        }));
+    }
+    ctx.info(format!("The review notes: {}", repr(&json!(read))));
+    Ok(read)
+}
+
+fn kw_blank_label(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // The review labels an empty contest with BlankAnswer (ui-essentials BlankAnswer.tsx:33):
+    // "Blank ballot" for a wholly blank ballot (Question.tsx:489-491), otherwise the
+    // default "Blank Vote" (Question.tsx:509-515).
+    let label = args.string("label")?;
+    with_page(ctx, |page, _| {
+        let shown = texts(page, REVIEW_BLANK_LABEL)?;
+        if shown != [label.clone()] {
+            return Err(assertion(format!(
+                "The review labels the empty choice {}, expected [{}]",
+                py::repr_list(&shown),
+                repr_str(&label)
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_no_review_notes(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with_page(ctx, |page, ctx| {
+        let notes = review_notes(page, ctx)?;
+        if !notes.is_empty() {
+            return Err(assertion(format!(
+                "The review shows {} note(s): {}",
+                notes.len(),
+                repr(&json!(notes))
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_review_note(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    // Exactly one note: `severity`, `message` and optionally `key` (the message key).
+    // The message quotes the OVCS text; another product's own wording is compared (P8).
+    let given = py::kwargs_text(args);
+    let parts: BTreeSet<&str> = given.iter().map(|(part, _)| part.as_str()).collect();
+    let known = ["severity", "message", "key"];
+    if parts.iter().any(|part| !known.contains(part))
+        || !parts.contains("severity")
+        || !parts.contains("message")
+    {
+        return Err(py::value_error(format!(
+            "Give severity= and message= (and optionally key=), not {}",
+            py::repr_list(&parts.into_iter().collect::<Vec<_>>())
+        )));
+    }
+    let mut expected = Map::new();
+    for (part, value) in &given {
+        let value = if part == "message" {
+            seen::portal_text(value)?
+        } else {
+            value.clone()
+        };
+        expected.insert(part.clone(), json!(value));
+    }
+    with_page(ctx, |page, ctx| {
+        let notes = review_notes(page, ctx)?;
+        if notes.len() != 1 {
+            return Err(assertion(format!(
+                "The review shows {} notes, expected exactly 1: {}",
+                notes.len(),
+                repr(&json!(notes))
+            )));
+        }
+        let note = &notes[0];
+        let mut wrong = Map::new();
+        let mut wanted = Map::new();
+        for (part, value) in &expected {
+            let read = note.get(part).cloned().unwrap_or(Json::Null);
+            if read != *value {
+                wrong.insert(part.clone(), read);
+                wanted.insert(part.clone(), value.clone());
+            }
+        }
+        if !wrong.is_empty() {
+            return Err(assertion(format!(
+                "The review note reads {}, expected {}",
+                repr(&Json::Object(wrong)),
+                repr(&Json::Object(wanted))
+            )));
+        }
+        Ok(())
+    })
+}
+
+/// The review's contest titles, each stripped.
+fn review_contests(page: &Page) -> Result<Vec<String>, Failure> {
+    texts(page, REVIEW_CONTEST_TITLE)
+}
+
+fn varargs(args: &Args) -> Vec<String> {
+    args.varargs.iter().map(Value::to_robot_string).collect()
+}
+
+fn kw_review_contests(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let expected = varargs(args);
+    with_page(ctx, |page, _| {
+        let actual = review_contests(page)?;
+        if actual != expected {
+            return Err(assertion(format!(
+                "The review lists {}, expected {}",
+                py::repr_list(&actual),
+                py::repr_list(&expected)
+            )));
+        }
+        Ok(())
+    })
+}
+
+fn kw_review_contests_unordered(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let mut expected = varargs(args);
+    expected.sort();
+    with_page(ctx, |page, ctx| {
+        let actual = review_contests(page)?;
+        let mut sorted = actual.clone();
+        sorted.sort();
+        if sorted != expected {
+            return Err(assertion(format!(
+                "The review lists {}, expected {} in some order",
+                py::repr_list(&actual),
+                py::repr_list(&expected)
+            )));
+        }
+        ctx.info(format!("The review lists {}.", py::repr_list(&actual)));
+        Ok(())
+    })
+}
+
+/// "the ballot ID shown on the review is noted": into `PortalVoter`'s `review_id`.
+fn note_review_id(voter: &mut PortalVoter, page: &Page, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+    let shown = the_one(&page.locator(REVIEW_BALLOT_ID), "The review's ballot ID")?;
+    let review_id = seen::ballot_id(&shown.inner_text()?)?;
+    ctx.info(format!("The review shows ballot ID {review_id}."));
+    voter.review_id = Some(review_id);
+    Ok(())
+}
+
+fn kw_note_review_id(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    let page = voter_page(ctx)?;
+    with_voter(ctx, |voter, ctx| note_review_id(voter, &page, ctx))?;
+    Ok(Value::None)
+}
+
+fn kw_challenge(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    let page = voter_page(ctx)?;
+    with_voter(ctx, |voter, ctx| {
+        note_review_id(voter, &page, ctx)?;
+        portal_voter::challenge(voter, ctx)?;
+        ctx.with_library::<BatteryElection, _>("BatteryElection", |election, ctx| {
+            portal_voter::check_opens(voter, election, ctx)
+        })??;
+        portal_voter::check_ballot_id(voter, ctx)
+    })?;
+    Ok(Value::None)
+}
+
+fn kw_back_to_list(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with_voter(ctx, portal_voter::sign_in)?;
+    Ok(Value::None)
+}
+
+fn kw_cast(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on_page(ctx, |me, page, ctx| {
+        page.locator(REVIEW_CAST).click()?;
+        let reached = first_visible(
+            page,
+            &[
+                ("the login form", LOGIN_BUTTON),
+                ("the cast confirmation", CONFIRM_OK),
+                ("the receipt", RECEIPT),
+                ("a cast error", CAST_ERROR),
+            ],
+        )?;
+        ctx.info(format!("After Cast the voter met {reached}."));
+        me.cast_seen = Some(reached.to_string());
+        Ok(())
+    })
+}
+
+fn kw_sign_in_again(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    let page = voter_page(ctx)?;
+    let username = with_target(ctx, |election, _| election.voter(1))?;
+    sign_in_again(&page, &username)?;
+    Ok(Value::None)
+}
+
+/// "the voter signs in again to confirm the cast": the step-up login, then the receipt.
+///
+/// # Errors
+/// When the realm refuses the sign-in, or the receipt does not appear.
+pub fn sign_in_again<P: Surface>(page: &P, username: &str) -> Result<(), Failure> {
+    // A step-up login may keep the username and ask only for the password.
+    let fields: Vec<(&str, &str)> = if page.locator("input[name=\"username\"]").count()? > 0 {
+        vec![("username", username)]
+    } else {
+        Vec::new()
+    };
+    // The synthetic census sets each voter's password to the username.
+    session::keycloak_login(page, &fields, username)?;
+    // With maxAge=0 the realm can run both the basic username form and
+    // the gold password-only step. Never resubmit the same login form.
+    if !fields.is_empty() {
+        let step = session::first_visible(
+            page,
+            &[
+                ("receipt", RECEIPT),
+                ("login error", "#input-error, #kc-error-message"),
+                (
+                    "gold password",
+                    "form:not(:has(input[name=\"username\"])) #kc-login",
+                ),
+            ],
+            TRANSITION_MS,
+        )?;
+        if step == "login error" {
+            return Err(assertion(
+                "The realm refused the voter's sign-in before the gold step",
+            ));
+        }
+        if step == "gold password" {
+            session::keycloak_login(page, &[], username)?;
+        }
+    }
+    page.locator(RECEIPT).wait_visible(TRANSITION_MS)?;
+    Ok(())
+}
+
+fn kw_read_receipt(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let title = args.string("title")?;
+    on_page(ctx, |me, page, ctx| {
+        page.locator(RECEIPT_ID)
+            .wait_for_with(WaitFor::default().timeout(TRANSITION_MS))?;
+        let receipt = seen::ballot_id(&page.locator(RECEIPT_ID).inner_text()?)?;
+        ctx.info(format!(
+            "The receipt for {title} shows ballot ID {receipt}."
+        ));
+        me.receipts.insert(title.clone(), receipt);
+        Ok(())
+    })
+}
+
+fn kw_still_voting(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with_page(ctx, |page, _| {
+        first_visible(page, &[("voting", NEXT)])?;
+        if page.locator(REVIEW_CAST).count()? > 0 {
+            return Err(assertion("A cast button is on the page after the refusal"));
+        }
+        Ok(())
+    })
+}
+
+/// The keywords that drive the voter's page.
 fn page_keywords() -> Vec<KeywordDef> {
-    Vec::new()
+    vec![
+        KeywordDef::native(
+            "the voter opens \"${title}\" and starts voting",
+            &[],
+            kw_open_and_start,
+        ),
+        KeywordDef::native("the voter marks ${names}", &[], kw_mark),
+        KeywordDef::native("the voter unmarks ${names}", &[], kw_mark),
+        KeywordDef::native(
+            "the marked options should be ${names}",
+            &[],
+            kw_check_marked,
+        ),
+        KeywordDef::native(
+            "the candidates should have no checkboxes",
+            &[],
+            kw_no_candidate_boxes,
+        ),
+        KeywordDef::native("the voter ranks ${name} ${ordinal}", &[], kw_rank),
+        KeywordDef::native(
+            "the voter writes in \"${text}\" for ${name}",
+            &[],
+            kw_write_in,
+        ),
+        KeywordDef::native(
+            "${name} should offer ${what} write-in field",
+            &[],
+            kw_write_in_field,
+        ),
+        KeywordDef::native("the voter presses Next", &[], kw_press_next),
+        KeywordDef::native(
+            "the voter continues past the warning",
+            &[],
+            kw_continue_past,
+        ),
+        KeywordDef::native("the voter goes back to the ballot", &[], kw_back_to_ballot),
+        KeywordDef::native(
+            "the start screen should ${verb} the decline to vote control",
+            &[],
+            kw_check_decline,
+        ),
+        KeywordDef::native(
+            "the review should show the empty choice as \"${label}\"",
+            &[],
+            kw_blank_label,
+        ),
+        KeywordDef::native("the review should note nothing", &[], kw_no_review_notes),
+        KeywordDef::native("the review should note", &["**expected"], kw_review_note),
+        KeywordDef::native(
+            "the review should list the contests",
+            &["*titles"],
+            kw_review_contests,
+        ),
+        KeywordDef::native(
+            "the review should list the contests, in any order",
+            &["*titles"],
+            kw_review_contests_unordered,
+        ),
+        KeywordDef::native(
+            "the ballot ID shown on the review is noted",
+            &[],
+            kw_note_review_id,
+        ),
+        KeywordDef::native(
+            "the voter challenges the ballot and it opens",
+            &[],
+            kw_challenge,
+        ),
+        KeywordDef::native(
+            "the voter returns to the election list",
+            &[],
+            kw_back_to_list,
+        ),
+        KeywordDef::native("the voter casts the ballot from the review", &[], kw_cast),
+        KeywordDef::native(
+            "the voter signs in again to confirm the cast",
+            &[],
+            kw_sign_in_again,
+        ),
+        KeywordDef::native(
+            "the receipt for \"${title}\" should show a ballot ID",
+            &[],
+            kw_read_receipt,
+        ),
+        KeywordDef::native(
+            "the voting screen should still be open with no cast button",
+            &[],
+            kw_still_voting,
+        ),
+    ]
 }
 
 /// The library definition.
