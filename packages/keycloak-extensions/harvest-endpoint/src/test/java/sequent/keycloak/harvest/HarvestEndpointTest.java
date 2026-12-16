@@ -6,9 +6,11 @@ package sequent.keycloak.harvest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
@@ -198,15 +200,17 @@ class HarvestEndpointTest {
 
   @Test
   void refusesCredentialsWithoutRepeatingThem() {
-    IllegalStateException error =
-        assertThrows(
-            IllegalStateException.class,
-            () ->
-                HarvestEndpoint.fromEnvironment(
-                    Map.of(
-                            HarvestEndpoint.ENV_HARVEST_INTERNAL_URL,
-                            "https://user:synthetic@harvest:8400")
-                        ::get));
-    assertFalse(error.getMessage().contains("synthetic"));
+    for (String url :
+        List.of(
+            "https://user:synthetic@harvest:8400",
+            "https://user:synthetic%ZZ@harvest:8400",
+            "https://user:synthetic@harvest:bad")) {
+      IllegalStateException error =
+          assertThrows(
+              IllegalStateException.class,
+              () -> resolve(Map.of(HarvestEndpoint.ENV_HARVEST_INTERNAL_URL, url)));
+      assertFalse(error.getMessage().contains("synthetic"), url);
+      assertNull(error.getCause(), url);
+    }
   }
 }

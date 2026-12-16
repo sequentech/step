@@ -30,6 +30,7 @@ public final class HarvestEndpoint {
   private static final String HTTPS_SCHEME = "https";
   private static final String SCHEME_SEPARATOR = "://";
   private static final String PATH_SEPARATOR = "/";
+  private static final String USER_INFO_SEPARATOR = "@";
 
   private final String baseUrl;
 
@@ -116,14 +117,15 @@ public final class HarvestEndpoint {
   }
 
   private static String parseScheme(String baseUrl) {
+    // Before parsing: the errors below repeat the URL.
+    if (baseUrl.contains(USER_INFO_SEPARATOR)) {
+      throw new IllegalStateException("Harvest URL must not have credentials");
+    }
     URI uri;
     try {
       uri = new URI(baseUrl);
     } catch (URISyntaxException e) {
       throw new IllegalStateException("Invalid harvest URL: " + baseUrl, e);
-    }
-    if (uri.getRawUserInfo() != null) {
-      throw new IllegalStateException("Harvest URL must not have credentials");
     }
     String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
     if (!HTTP_SCHEME.equals(scheme) && !HTTPS_SCHEME.equals(scheme)) {
