@@ -10,21 +10,19 @@
 //! ported: each library is a native struct holding all of the Python
 //! instance's state, page state included, and its native keywords replace the
 //! pending ones of the same name ([`crate::registry::Registry::merge`]). The
-//! page keywords stay pending (`pending.json`) until the browser driver adds
-//! them.
+//! page keywords drive the page through [`crate::browser`].
 //!
-//! How the driver plugs in:
+//! How the page keywords plug in:
 //!
-//! - [`Page`] is the page handle. It is a placeholder: the driver replaces the
-//!   alias with its own page type. A library that owns a page (`PortalVoter`,
+//! - [`Page`] is the driver's page handle. A library that owns a page (`PortalVoter`,
 //!   `AdminPortal`) keeps it in a `page: Option<Page>` field, `None` until the
 //!   driver's "fresh browser session" keyword opens one; the libraries that
 //!   read the voter's page (`BallotBehaviour`, `BallotLayout`, `VoterOptions`,
 //!   `EventBranding`) borrow `PortalVoter`'s with `ctx.with_library`, as the
 //!   Python ones read `PortalVoter.page`.
-//! - Each library module has a `page_keywords()` function, empty for now, that
-//!   its `library()` appends to the native keywords. The driver puts its page
-//!   keywords there, in the same module, so they share the struct.
+//! - Each library module has a `page_keywords()` function that its `library()`
+//!   appends to the native keywords, in the same module, so they share the
+//!   struct.
 //! - The fields the page keywords set and the ported keywords read
 //!   (`review_id`, `challenged`, `next_seen`, `visits`, ...) are public, named
 //!   and typed as the Python attributes, and documented where they are
