@@ -5,7 +5,7 @@
 //! Test support for the Robot ballot battery
 //! (`scripts/e2e/robot/battery/ballot`): publish a ballot style, encrypt,
 //! open, decrypt and decode ballots with the release code. One JSON request
-//! on stdin, one JSON response on stdout.
+//! on stdin or `--in FILE`, one JSON response in `--out FILE`.
 //!
 //! cargo build --locked -p sequent-core --features default_features \
 //!     --example battery_audit_ballot

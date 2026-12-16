@@ -616,7 +616,10 @@ impl Xml {
         ));
     }
 
+    /// Statistics of the result as Robot reads it back, suite teardown failures
+    /// applied, so they agree with the exit status and the console summary.
     fn statistics(&mut self, root: &SuiteResult) {
+        let root = &root.with_suite_teardown_failures();
         self.line("<statistics>");
         self.line("<total>");
         self.stat(root.counts(), "", "All Tests");
@@ -718,4 +721,34 @@ pub fn write(
     file.write_all(render(root, errors, generated).as_bytes())
         .with_context(|| format!("writing {}", path.display()))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statistics_apply_suite_teardown_failures_as_the_exit_status_does() {
+        let run = crate::exec::tests::run_files(
+            &[(
+                "teardown.robot",
+                "*** Settings ***\nSuite Teardown    Fail    teardown failed\n\n\
+                 *** Test Cases ***\nPasses\n    No Operation\n",
+            )],
+            false,
+        );
+        assert_eq!(run.result.with_suite_teardown_failures().counts().fail, 1);
+        let xml = render(&run.result, &[], &Local::now());
+        let statistics = &xml[xml.find("<statistics>").expect("statistics")..];
+        assert!(
+            statistics.contains("<stat pass=\"0\" fail=\"1\" skip=\"0\">All Tests</stat>"),
+            "{statistics}"
+        );
+        assert!(
+            statistics.contains("<stat pass=\"0\" fail=\"1\" skip=\"0\" name=\"Teardown\""),
+            "{statistics}"
+        );
+        // The test itself keeps its own status, as in Robot's output.xml.
+        assert!(xml.contains("<status status=\"PASS\""), "{xml}");
+    }
 }

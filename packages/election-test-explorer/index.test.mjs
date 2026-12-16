@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {strict as assert} from "node:assert"
-import {execFileSync} from "node:child_process"
+import {execFile, execFileSync} from "node:child_process"
 import {once} from "node:events"
 import {get} from "node:http"
 import {mkdir, mkdtemp, readFile, rm, symlink, writeFile} from "node:fs/promises"
@@ -289,4 +289,30 @@ test("the Actions reader trusts only validated data and known files, never remot
     const trusted = join(dir, "local")
     await build(work, trusted)
     assert.doesNotMatch(await readFile(join(trusted, "index.html"), "utf8"), /injected/)
+})
+
+test("the actions command reaches the Actions reader instead of deadlocking on an import cycle", async () => {
+    // index.mjs loads actions.mjs during its own top-level await; a cycle exits 13 with no output.
+    for (const args of [["actions", "not-a-run"], ["actions", "not-a-run", "--out", join(tmpdir(), "never-written")]]) {
+        const {code, stderr} = await new Promise(resolve => {
+            execFile(process.execPath, [cli, ...args], {timeout: 30000}, (error, _stdout, stderr) =>
+                resolve({code: error ? error.code : 0, stderr}))
+        })
+        assert.notEqual(code, 13, args.join(" "))
+        assert.equal(code, 1, args.join(" "))
+        assert.match(stderr, /Use a numeric Actions run ID/)
+    }
+})
+
+test("a lane that names itself the Voting Portal capture is still validated", async t => {
+    const named = {...lane0, name: "Voting Portal capture", tests: [{...story,
+        files: [{href: "javascript:alert(1)", label: "x"}], views: [{href: "https://elsewhere/x", kind: "admin-event"}],
+        evidence: {id: "s1-t1"}, preview: {path: "javascript:alert(1)"}, unknown: "dropped"}]}
+    const report = await snapshot(await fixture(t, named))
+    const [test] = report.tests
+    assert.equal(test.name, story.name)
+    for (const field of ["files", "views", "evidence", "preview", "unknown"]) assert.equal(test[field], undefined, field)
+    assert.doesNotMatch(JSON.stringify(report), /javascript:|elsewhere/)
+    // Invalid tests are refused as any lane's are, never passed through raw.
+    await assert.rejects(snapshot(await fixture(t, {...named, tests: [{...story, steps: "none"}]})), /Invalid or unsupported/)
 })

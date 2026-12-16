@@ -20,7 +20,10 @@
 //!   requirements file lives under scripts/e2e/robot.
 //! - For each product, every battery case that product runs (no
 //!   `product:<other>` tag) lands in exactly one CI shard whose lanes include
-//!   its lane tag, every shard selects at least one case, and the aggregate
+//!   its lane tag and whose voter credential issuer (`credential_issuer`,
+//!   `none` or `test`) the runner does not leave it out under
+//!   (`needs-credential-issuer`, `needs-no-credential-issuer`), every shard
+//!   selects at least one case, and the aggregate
 //!   coverage job expects exactly the matrix shards with their lanes.
 //!
 //! The Python version also read the Python keyword libraries' syntax trees.
@@ -46,6 +49,28 @@ use crate::libraries::py::{self, repr_list, repr_str};
 const LANE_TAGS: [&str; 3] = ["lane-core", "lane-stack", "lane-browser"];
 const PRODUCT_TAG: &str = "product:";
 const SHARD_LANES: [&str; 4] = ["core", "plurality", "stack", "browser"];
+/// A shard's voter credential issuer, and the tag of the cases run-battery.sh leaves out
+/// under it (`STEP_E2E_CREDENTIAL_ISSUER`, `none` when the shard names none).
+const CREDENTIAL_ISSUERS: [(&str, &str); 2] = [
+    ("none", "needs-credential-issuer"),
+    ("test", "needs-no-credential-issuer"),
+];
+
+/// The shard's credential issuer as the plan names it (`none` when it names none).
+fn credential_issuer(shard: &Json) -> String {
+    shard
+        .get("credential_issuer")
+        .map_or_else(|| "none".to_string(), py::str)
+}
+
+/// The tag of the cases a shard leaves out for its credential issuer, if the issuer is known.
+fn left_out_for_issuer(shard: &Json) -> Option<&'static str> {
+    let issuer = credential_issuer(shard);
+    CREDENTIAL_ISSUERS
+        .iter()
+        .find(|(known, _)| *known == issuer)
+        .map(|(_, tag)| *tag)
+}
 /// What the workflow must contain so its matrix and its aggregate derive from the plan job.
 const DERIVED: [(&str, &str); 2] = [
     (
@@ -429,6 +454,12 @@ pub fn shard_problems(
                 repr_str(&lanes)
             ));
         }
+        if left_out_for_issuer(shard).is_none() {
+            problems.push(format!(
+                "{plan_name}: shard {name} has an unknown credential issuer: {} (none or test)",
+                repr_str(&credential_issuer(shard))
+            ));
+        }
         for path in paths {
             let path = py::str(path);
             if path.split('/').any(|part| part == "..") || !base.join(&path).exists() {
@@ -443,7 +474,11 @@ pub fn shard_problems(
     }
     let mut found: BTreeMap<PathBuf, Vec<Case>> = BTreeMap::new();
     let mut by_product: IndexMap<String, Vec<&str>> = IndexMap::new();
+    // Credential issuers are set up for the checkout's own product only; with no known
+    // product, every product's selection must respect them.
+    let own_product = product::product_of(&checkout.root).ok();
     for product in PRODUCTS {
+        let issuer_applies = own_product.as_deref().is_none_or(|own| own == product);
         // A product's run leaves out the cases tagged for the other product (the runner's --exclude).
         let excluded: Vec<String> = PRODUCTS
             .iter()
@@ -474,9 +509,14 @@ pub fn shard_problems(
                 .split(',')
                 .map(String::from)
                 .collect();
+            let left_out = if issuer_applies {
+                left_out_for_issuer(shard).unwrap_or_default()
+            } else {
+                ""
+            };
             if lanes.iter().any(|lane| lane == "plurality")
                 && plurality.is_file()
-                && !runs(plurality).is_empty()
+                && runs(plurality).iter().any(|case| !case.has(left_out))
             {
                 selected.insert(name.clone());
             }
@@ -495,7 +535,7 @@ pub fn shard_problems(
             };
             for target in targets {
                 for case in runs(&target) {
-                    if wanted.iter().any(|tag| case.has(tag)) {
+                    if wanted.iter().any(|tag| case.has(tag)) && !case.has(left_out) {
                         if let Some(shards) =
                             placed.get_mut(&(case.source.clone(), case.name.clone()))
                         {
@@ -726,9 +766,6 @@ struct Args {
     /// Fail when rustfmt is not installed instead of skipping the format check.
     #[arg(long)]
     require_rustfmt: bool,
-    /// Kept for older commands: layer-tag problems always fail.
-    #[arg(long)]
-    require_layer_tags: bool,
 }
 
 /// Every problem, in the order they are printed.
@@ -774,7 +811,6 @@ pub fn run(arguments: &[String]) -> Result<u8> {
             return Ok(if error.use_stderr() { 2 } else { 0 });
         }
     };
-    let _ = args.require_layer_tags;
     let found = problems(&Checkout::here(), args.require_rustfmt);
     for problem in &found {
         eprintln!("{problem}");

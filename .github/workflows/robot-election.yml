@@ -49,7 +49,8 @@ permissions:
 
 concurrency:
   group: robot-election-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # A newer push queues behind a running one: each push records a benchmark run.
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   # Pull requests, the schedule and the default dispatch run every browser combination.
@@ -329,16 +330,22 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Only a passing push to the base branch adds its time to the recorded runs.
+      # Every push to the base branch that reached the benchmark adds its time to the
+      # recorded runs, a slower one too: a merged slowdown becomes the new baseline
+      # within three pushes instead of failing every later pull request.
       - name: Keep this run among the tally benchmark's recorded runs
         id: benchmark-history
-        if: success() && github.event_name == 'push' && contains(matrix.lanes, 'plurality')
+        if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.lanes, 'plurality') }}
         run: |
-          mkdir -p .cache/tally-benchmark
-          cp "$STEP_E2E_OUTPUT_DIR/tally-benchmark/history.json" .cache/tally-benchmark/history.json
+          history="$STEP_E2E_OUTPUT_DIR/tally-benchmark/history.json"
+          if [[ -f $history ]]; then
+            mkdir -p .cache/tally-benchmark
+            cp "$history" .cache/tally-benchmark/history.json
+            echo "kept=true" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Save the tally benchmark's recorded runs
-        if: success() && steps.benchmark-history.outcome == 'success'
+        if: ${{ !cancelled() && steps.benchmark-history.outputs.kept == 'true' }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/tally-benchmark/history.json
@@ -373,7 +380,7 @@ jobs:
             # Evidence of failed tests and of one test per story: the Explorer's downloads and
             # portal views. The scanner below also reads inside its archives and databases.
             find robot -type f -path 'robot/*/evidence/s*/*' 2> /dev/null
-            find tally-benchmark -type f -name '*.json' 2> /dev/null
+            if [[ -d tally-benchmark ]]; then find tally-benchmark -type f -name '*.json'; fi
             for file in bootstrap.json background-seed.json services.txt down.log; do
               if [[ -f $file ]]; then echo "$file"; fi
             done
@@ -451,6 +458,8 @@ jobs:
   # The portal screens the Explorer frames to show a test's ballot, event and tally,
   # built with the portals' own code. The coverage job requires them.
   embeds:
+    # A push runs only the plurality shard, and builds no Explorer.
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -478,7 +487,8 @@ jobs:
   coverage:
     needs: [tools, plan, battery, embeds]
     # After failed shards, not after a cancelled run.
-    if: ${{ !cancelled() }}
+    # A push runs only the plurality shard, so the coverage of every lane does not apply.
+    if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:

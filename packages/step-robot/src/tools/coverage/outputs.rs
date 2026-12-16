@@ -323,7 +323,9 @@ pub fn read(path: &str) -> Read {
         tests
             .into_iter()
             .map(|test| {
-                let verdict = if test.ran {
+                // A FAIL or SKIP stands even when no library keyword ran (a failed parent
+                // setup, an unknown first keyword): only a PASS needs executed keywords.
+                let verdict = if test.ran || matches!(test.status.as_str(), "FAIL" | "SKIP") {
                     test.status
                 } else {
                     "NOT RUN".to_string()

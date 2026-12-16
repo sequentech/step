@@ -170,6 +170,24 @@ fn the_plurality_output_must_record_the_expected_electorate() {
 }
 
 #[test]
+fn a_lane_whose_cases_were_all_skipped_selected_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("output.xml");
+    std::fs::write(
+        &path,
+        "<robot><statistics><total><stat pass=\"0\" fail=\"0\" skip=\"3\">All Tests</stat></total></statistics></robot>",
+    )
+    .unwrap();
+    let path = path.display().to_string();
+    let output = step_robot(
+        &["select", "--require", "--lanes", "stack", &path],
+        &[],
+        &root(),
+    );
+    assert_eq!(status(&output), 1, "{}", stderr(&output));
+}
+
+#[test]
 fn a_required_selection_fails_without_cases_and_names_the_selection() {
     let (code, printed) = run_check(
         &[("stack", 0)],
@@ -625,7 +643,8 @@ fn the_aggregate_reports_every_unsuccessful_dependency() {
         .captures(&workflow)
         .unwrap()[1]
         .to_string();
-    assert!(header.contains("if: ${{ !cancelled() }}"));
+    // Pushes run only the plurality shard to record the benchmark, so they skip the coverage of every lane.
+    assert!(header.contains("if: ${{ !cancelled() && github.event_name != 'push' }}"));
     assert!(!header.contains("always()"));
     // The tools job that builds step-robot is a dependency too.
     assert!(header.contains("needs: [tools, plan, battery, embeds]"));

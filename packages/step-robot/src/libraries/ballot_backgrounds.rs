@@ -103,8 +103,8 @@ impl Library for BallotBackgrounds {
         let chosen = match seed.and_then(|seed| Ok((backgrounds(&seed)?, seed))) {
             Ok(chosen) => chosen,
             Err(error) => {
-                // Robot reports a listener's exception and carries on without its cases.
-                suite.info(format!(
+                // An invalid seed fails the suite rather than running it without its cases.
+                suite.error(format!(
                     "Calling method '_start_suite' of listener 'BallotBackgrounds' failed: {error}"
                 ));
                 return;

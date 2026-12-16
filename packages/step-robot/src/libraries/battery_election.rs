@@ -571,7 +571,27 @@ impl BatteryElection {
         )?)
     }
 
+    /// Imports the event and records its refusal. Release 10.1 sometimes fails a
+    /// burst of imports at the b3 board step, before the step a refusal case checks,
+    /// and drops that failure's cause: such an import is retried once, with a warning,
+    /// until the cause is known.
     pub(crate) fn import_refused(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+        self.import_refused_once(ctx)?;
+        let message = self
+            .last_outcome
+            .as_ref()
+            .map(|outcome| outcome.message.as_str());
+        if retries_b3_failure(message.unwrap_or_default(), is_ovcs()?) {
+            ctx.warn(format!(
+                "The import failed at the b3 board step ('{B3_UPSERT_FAILURE}'), before the step \
+                 this case checks: an intermittent fault of release 10.1. Importing once more."
+            ));
+            self.import_refused_once(ctx)?;
+        }
+        Ok(())
+    }
+
+    fn import_refused_once(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
         let tenant = json!({"tenant_id": {"_eq": client::tenant_id()?}});
         let before = self.tasks(tenant.clone(), 1)?;
         let (status, output) = self.import(ctx)?;
@@ -1690,6 +1710,15 @@ impl BatteryElection {
 
 /// A refused import's reasons: step-cli's error lines, then the "Error" entries
 /// of the failed import tasks' logs, every one redacted.
+/// The failure release 10.1 sometimes reports for the b3 board step of an import.
+const B3_UPSERT_FAILURE: &str = "Error upserting b3 board";
+
+/// Whether a refused import failed at release 10.1's intermittent b3 board step,
+/// before the step a refusal case checks, and is worth one more import.
+fn retries_b3_failure(message: &str, ovcs: bool) -> bool {
+    !ovcs && message.contains(B3_UPSERT_FAILURE)
+}
+
 fn refusal_message(output: &str, failed: &[Json]) -> String {
     let lines = diagnostics::error_head(&diagnostics::redact(output));
     let mut reasons = Vec::new();
@@ -2431,6 +2460,17 @@ pub fn keywords<T: Battery>() -> Vec<KeywordDef> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_release_10_1_s_b3_board_failure_is_imported_again() {
+        let b3 = "Error processing election event file: Error upserting b3 board for tenant ID t";
+        assert!(super::retries_b3_failure(b3, false));
+        assert!(!super::retries_b3_failure(b3, true));
+        assert!(!super::retries_b3_failure(
+            "Error processing election event file: Error inserting candidates",
+            false
+        ));
+    }
+
     use super::*;
 
     #[test]

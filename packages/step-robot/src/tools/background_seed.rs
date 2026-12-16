@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! `step-robot background-seed`: the seed of the seeded background suites, as
-//! run-battery.sh passes it to every lane. Ported from
-//! `scripts/e2e/background_seed.py`.
+//! the battery's run script (`run-battery.sh` on OVCS, `run.sh` on 10.1)
+//! passes it to every lane.
 //!
-//! The seed comes from `run-battery.sh --seed N`, else
+//! The seed comes from the run script's `--seed N`, else
 //! `STEP_ROBOT_BACKGROUND_SEED`, else 1. It reaches Robot as `--variable
 //! BACKGROUND_SEED:N`, the variable both the core ballot backgrounds and the
 //! stack tally background read, and is recorded in the results directory with

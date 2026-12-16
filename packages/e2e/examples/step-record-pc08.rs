@@ -10,6 +10,8 @@ use std::{env, fs, io::Read, os::unix::fs::MetadataExt, path::Path};
 const CASE: &str = "PC-08 At most two, confirm unfilled, confirmation on, audit in help, alphabetical: only the unfilled positions dialog";
 const KEYWORD: &str = "the unmarked council ballot is captured for the explorer";
 const SCREEN: &str = "browser/explorer-pc08/ballot-screen.png";
+/// The capture's name in the recorded run.
+const CAPTURE: &str = "ballot-screen.png";
 const MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 fn passed(node: Node<'_, '_>) -> bool {
@@ -128,10 +130,10 @@ fn record(root: &Path, out: &Path, sha: &str) -> Result<bool> {
             {"title":"Open the ballot in the Voting Portal and check the unmarked candidate list","status":"passed"},
             {"title":"Check the unfilled positions dialog and tally the cast ballot once","status":"passed"}
         ],
-        "artifacts":[{"label":"Actual browser capture","path":"ballot-screen.png","kind":"png"}]
+        "artifacts":[{"label":"Actual browser capture","path":CAPTURE,"kind":"png"}]
     });
     fs::create_dir(out)?;
-    fs::write(out.join("ballot-screen.png"), image)?;
+    fs::write(out.join(CAPTURE), image)?;
     fs::write(out.join("run.json"), serde_json::to_vec(&manifest)?)?;
     Ok(true)
 }

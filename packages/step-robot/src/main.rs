@@ -72,16 +72,18 @@ struct Cli {
     /// Always exit with status 0 after a run.
     #[arg(long = "nostatusrc")]
     no_status_rc: bool,
-    /// Accepted for compatibility; libraries are compiled in.
-    #[arg(short = 'P', long = "pythonpath")]
-    python_path: Vec<String>,
+    /// Accepted and ignored, for compatibility with Robot Framework's command
+    /// lines: the keyword libraries are compiled in.
+    #[arg(short = 'P', long = "pythonpath", value_name = "PATH")]
+    _python_path: Vec<String>,
     /// A run listener. `LaneGuard` is built in.
     #[arg(long)]
     listener: Vec<String>,
     /// Console output: verbose, dotted, quiet or none.
     #[arg(long, default_value = "verbose")]
     console: String,
-    /// In a dry run, fail tests that use keywords not yet ported to Rust.
+    /// In a dry run, fail tests that use keywords not yet ported to Rust, and
+    /// fail the run (exit status 252) on any error in the test data.
     #[arg(long = "require-ported")]
     require_ported: bool,
     /// Print the ported and pending keyword counts per library, then exit.
@@ -161,7 +163,10 @@ fn run(cli: Cli) -> Result<u8> {
         tests: cli.test.clone(),
         suites: cli.suite.clone(),
     };
-    suite::filter(&mut root, &selection);
+    if let Err(error) = suite::try_filter(&mut root, &selection) {
+        writeln!(std::io::stderr(), "[ ERROR ] {error:#}")?;
+        return Ok(252);
+    }
     if root.test_count() == 0 && !cli.run_empty_suite {
         let mut criteria = Vec::new();
         for tag in &cli.include {
@@ -307,7 +312,17 @@ fn run(cli: Cli) -> Result<u8> {
             "step-robot writes output.xml only; build HTML views with the Election Test Explorer."
         )?;
     }
-    let _ = &cli.python_path;
+    // Errors in the test data: unrecognised sections and settings, imports that
+    // failed or are not supported, __init__.robot files, invalid variables.
+    let data_errors = errors.iter().filter(|error| error.level == "ERROR").count();
+    if cli.require_ported && data_errors > 0 {
+        writeln!(
+            std::io::stderr(),
+            "[ ERROR ] --require-ported: the test data has {data_errors} error{} (listed above).",
+            if data_errors == 1 { "" } else { "s" }
+        )?;
+        return Ok(252);
+    }
     if cli.no_status_rc {
         return Ok(0);
     }

@@ -2168,3 +2168,57 @@ fn a_cut_off_output_reads_as_expat_reports_it() {
         "Reading XML source 'P' failed: Incompatible root element 'foo'."
     );
 }
+
+#[test]
+fn a_fail_or_skip_without_an_executed_keyword_is_not_downgraded_to_not_run() {
+    // A failed parent setup leaves its cases FAIL with no keyword of their own; an unknown
+    // first keyword fails before any library keyword runs; a skip of the same shape stays
+    // SKIP. Only a PASS with nothing executed below it (a --dryrun output) is NOT RUN.
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("output.xml");
+    write(
+        &output,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<robot generator="Robot 7.4.2 (Python 3.11.2 on linux)" rpa="false" schemaversion="5">
+<suite id="s1" name="Fam" source="/w/scripts/e2e/robot/battery/fam/fam.robot">
+<kw name="Start The Stack" owner="Stack" type="SETUP">
+<status status="FAIL" start="2026-12-16T02:20:11.0" elapsed="0.1">boom</status>
+</kw>
+<test id="s1-t1" name="Setup failed">
+<status status="FAIL" start="2026-12-16T02:20:11.1" elapsed="0.0">Parent suite setup failed:
+boom</status>
+</test>
+<test id="s1-t2" name="Unknown keyword">
+<kw name="No Such Keyword">
+<status status="FAIL" start="2026-12-16T02:20:11.1" elapsed="0.0">No keyword with name 'No Such Keyword' found.</status>
+</kw>
+<status status="FAIL" start="2026-12-16T02:20:11.1" elapsed="0.0">No keyword with name 'No Such Keyword' found.</status>
+</test>
+<test id="s1-t3" name="Skipped before running">
+<status status="SKIP" start="2026-12-16T02:20:11.1" elapsed="0.0">Skipped in setup</status>
+</test>
+<test id="s1-t4" name="Passed in a dry run">
+<kw name="Log" owner="BuiltIn">
+<status status="PASS" start="2026-12-16T02:20:11.1" elapsed="0.0"/>
+</kw>
+<status status="PASS" start="2026-12-16T02:20:11.1" elapsed="0.0"/>
+</test>
+<status status="FAIL" start="2026-12-16T02:20:11.0" elapsed="0.2"/>
+</suite>
+</robot>
+"#,
+    );
+    let (verdicts, executed, _) = read_outputs(&[output.display().to_string()]);
+    let verdict = |case: &str| {
+        verdicts[&(
+            "scripts/e2e/robot/battery/fam/fam.robot".to_string(),
+            case.to_string(),
+        )]
+            .clone()
+    };
+    assert_eq!(verdict("Setup failed"), "FAIL");
+    assert_eq!(verdict("Unknown keyword"), "FAIL");
+    assert_eq!(verdict("Skipped before running"), "SKIP");
+    assert_eq!(verdict("Passed in a dry run"), "NOT RUN");
+    assert!(matches!(executed.values().next(), Some(Executed::Count(3))));
+}

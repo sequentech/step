@@ -15,7 +15,10 @@ pub struct Glob(Regex);
 
 impl Glob {
     /// Compiles a Robot glob: `*`, `?` and `[chars]`.
-    pub fn new(pattern: &str) -> Self {
+    ///
+    /// # Errors
+    /// When the pattern is malformed, such as a character class with a reversed range.
+    pub fn new(pattern: &str) -> Result<Self, String> {
         let mut regex = String::from("^");
         let normalized = normalize(pattern);
         let mut chars = normalized.chars().peekable();
@@ -49,7 +52,9 @@ impl Glob {
             }
         }
         regex.push('$');
-        Self(Regex::new(&regex).unwrap_or_else(|_| Regex::new("^$").expect("valid fallback")))
+        Regex::new(&regex)
+            .map(Self)
+            .map_err(|_| format!("Invalid pattern '{pattern}'."))
     }
 
     /// Whether `text` matches.
@@ -78,34 +83,39 @@ pub enum TagPattern {
 
 impl TagPattern {
     /// Parses a pattern the way Robot does: `NOT` binds loosest, then `OR`, then `AND`.
-    pub fn new(pattern: &str) -> Self {
+    ///
+    /// # Errors
+    /// When one of its globs is malformed.
+    pub fn new(pattern: &str) -> Result<Self, String> {
         let pattern = pattern.replace('&', "AND");
         if pattern.contains("NOT") {
             let mut parts = pattern.split("NOT");
             let must = parts.next().unwrap_or_default().trim().to_string();
-            let must_not = parts.map(|part| TagPattern::new(part.trim())).collect();
-            return TagPattern::Not {
-                must: (!must.is_empty()).then(|| Box::new(TagPattern::new(&must))),
-                must_not,
+            let must_not = parts
+                .map(|part| TagPattern::new(part.trim()))
+                .collect::<Result<_, _>>()?;
+            let must = if must.is_empty() {
+                None
+            } else {
+                Some(Box::new(TagPattern::new(&must)?))
             };
+            return Ok(TagPattern::Not { must, must_not });
         }
         if pattern.contains("OR") {
-            return TagPattern::Or(
-                pattern
-                    .split("OR")
-                    .map(|part| TagPattern::new(part.trim()))
-                    .collect(),
-            );
+            return pattern
+                .split("OR")
+                .map(|part| TagPattern::new(part.trim()))
+                .collect::<Result<_, _>>()
+                .map(TagPattern::Or);
         }
         if pattern.contains("AND") {
-            return TagPattern::And(
-                pattern
-                    .split("AND")
-                    .map(|part| TagPattern::new(part.trim()))
-                    .collect(),
-            );
+            return pattern
+                .split("AND")
+                .map(|part| TagPattern::new(part.trim()))
+                .collect::<Result<_, _>>()
+                .map(TagPattern::And);
         }
-        TagPattern::Single(Glob::new(pattern.trim()))
+        Glob::new(pattern.trim()).map(TagPattern::Single)
     }
 
     /// Whether the tags match.
@@ -211,17 +221,32 @@ mod tests {
         list.iter().map(|tag| (*tag).to_string()).collect()
     }
 
+    fn pattern(text: &str) -> TagPattern {
+        TagPattern::new(text).expect("a valid pattern")
+    }
+
     #[test]
     fn tag_patterns_follow_robot_precedence() {
         let lane = tags(&["lane-browser", "pr", "family:access"]);
-        assert!(TagPattern::new("lane-browserANDpr").matches(&lane));
-        assert!(!TagPattern::new("lane-coreANDpr").matches(&lane));
-        assert!(TagPattern::new("lane-coreORlane-browser").matches(&lane));
-        assert!(!TagPattern::new("lane-browserNOTpr").matches(&lane));
-        assert!(TagPattern::new("family:*").matches(&lane));
-        assert!(TagPattern::new("LANE-BROW SER").matches(&lane));
-        assert!(!TagPattern::new("lane_browser").matches(&lane));
-        assert!(TagPattern::new("NOTneeds-credential-issuer").matches(&lane));
+        assert!(pattern("lane-browserANDpr").matches(&lane));
+        assert!(!pattern("lane-coreANDpr").matches(&lane));
+        assert!(pattern("lane-coreORlane-browser").matches(&lane));
+        assert!(!pattern("lane-browserNOTpr").matches(&lane));
+        assert!(pattern("family:*").matches(&lane));
+        assert!(pattern("LANE-BROW SER").matches(&lane));
+        assert!(!pattern("lane_browser").matches(&lane));
+        assert!(pattern("NOTneeds-credential-issuer").matches(&lane));
+        assert!(pattern("lane-[a-c]rowser").matches(&lane));
+    }
+
+    #[test]
+    fn a_malformed_pattern_is_an_error_not_a_pattern_that_matches_nothing() {
+        assert_eq!(
+            TagPattern::new("lane-[z-a]").expect_err("a reversed range"),
+            "Invalid pattern 'lane-[z-a]'."
+        );
+        assert!(TagPattern::new("lane-coreNOT[z-a]").is_err());
+        assert!(Glob::new("Case [z-a]").is_err());
     }
 
     #[test]

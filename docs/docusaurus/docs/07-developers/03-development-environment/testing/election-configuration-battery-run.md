@@ -245,15 +245,18 @@ The case times the tally from `start-tally` to its success, then measures the ru
 signatures per second on one core. A run's work is its time multiplied by that rate, about the same
 on any runner for the same code. `STEP_ROBOT_TALLY_BASELINE` names a history of recorded runs, a
 path in the checkout. The case fails when its work exceeds their median by more than 10%, or by
-their own spread when that is wider. Only runs of the same benchmark count: same product,
+their own spread when that is wider, up to 20%. Only runs of the same benchmark count: same product,
 electorate, areas and ballots. With no such run it passes and reports its time. Each run writes
 `tally-benchmark/run.json` and `tally-benchmark/history.json` (the history with this run, five runs
 per benchmark) to the results directory.
 
-In CI, a push to the base branch runs only the plurality shard. When it passes, it saves its
-history as the Actions cache `tally-benchmark-<product>-<run id>`, and pull requests restore the
-newest one. The job summary shows each run's time. A cache nobody reads for seven days expires;
-the next push records a new history.
+In CI, a push to the base branch runs only the plurality shard, without the coverage and Explorer
+jobs. When it reached the benchmark, it saves its history as the Actions cache
+`tally-benchmark-<product>-<run id>`, and pull requests restore the newest one. A push that was
+slower is recorded too, so a slowdown that was merged becomes the baseline within three pushes; to
+accept it at once, delete the product's `tally-benchmark-` caches (`gh cache delete`). A newer push
+waits for the running one instead of cancelling it. The job summary shows each run's time. A cache
+nobody reads for seven days expires; the next push records a new history.
 
 Measured on a 16-CPU development host on 16 December 2026, both products' debug builds, under the
 limits above:

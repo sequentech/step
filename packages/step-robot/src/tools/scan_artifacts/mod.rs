@@ -5,13 +5,18 @@
 //! holds credentials or tokens. Ported from
 //! `scripts/e2e/robot/battery/coverage/scan_artifacts.py`.
 //!
-//! Scans the files CI uploads (Robot outputs, screenshots, coverage reports,
-//! service lists, bootstrap timings, evidence exports): text for the stack's
-//! configured secret values, token shapes and auditable-ballot openings, every
-//! file name for auditable-ballot downloads and the bulletin boards' key
-//! material, PEM private keys. Zip and tar archives (also gzipped), nested up
-//! to three deep, are read member by member, and a database as the text it
-//! stores. Exit 1 names each file and finding, never the secret itself.
+//! Scans every file under the directories it is given (CI uploads Robot
+//! outputs, screenshots, coverage reports, service lists, bootstrap timings,
+//! evidence exports): the bytes of each, whatever its name, for the stack's
+//! configured secret values, token shapes, auditable-ballot openings and PEM
+//! private keys, and every file name for auditable-ballot downloads and the
+//! bulletin boards' key material. Zip (also .xlsx), tar and gzip data, nested
+//! up to three deep, is read member by member; a database is read as the text
+//! it stores and a PDF also through its Flate streams (what an image shows and
+//! text a PDF draws through font encodings are not read: see `text_of`).
+//! The scan fails closed: a directory, file, archive or member it cannot read,
+//! a member over 64 MiB and an archive nested deeper are findings too. Exit 1
+//! names each file and finding, never the secret itself.
 //! --redact-diagnostics first reduces services.txt and down.log to their
 //! Compose status lines.
 //!
@@ -94,14 +99,11 @@ static OPENING_NAME: LazyLock<Regex> =
 // The election event export carries the bulletin boards' private signing keys under this name.
 static KEY_MATERIAL_NAME: LazyLock<Regex> =
     LazyLock::new(|| regex(r"(?i)protocol[-_ ]?manager[-_ ]?keys"));
-const TEXT: [&str; 9] = [
-    ".xml", ".json", ".md", ".txt", ".log", ".csv", ".yml", ".yaml", ".html",
-];
-// Evidence carries exports: their members are read like files, and a database's text as stored.
-const DATABASES: [&str; 2] = [".db", ".sqlite"];
-const ARCHIVES: [&str; 4] = [".zip", ".tar", ".tgz", ".gz"];
 const ARCHIVE_DEPTH: usize = 3;
 const MEMBER_LIMIT: u64 = 64 * 1024 * 1024;
+/// How a finding names a part of the results the scanner could not inspect; the
+/// scan fails closed, so such a part is refused like a secret.
+pub const UNREADABLE: &str = "part the scanner cannot read";
 const MINIMUM_SECRET: usize = 8;
 const MINIMUM_POSITIONED_SECRET: usize = 4;
 static SERVICE_NAME: LazyLock<Regex> =
@@ -531,8 +533,8 @@ fn grammar(name: &str) -> Option<&'static Regex> {
 /// When a diagnostics file cannot be rewritten.
 pub fn redact_diagnostics(directory: &Path) -> Result<()> {
     for (name, grammar) in DIAGNOSTICS.iter() {
-        for path in walk(directory) {
-            if path.file_name().is_some_and(|file| file == *name) && path.is_file() {
+        for (path, problem) in listing(directory) {
+            if problem.is_none() && path.file_name().is_some_and(|file| file == *name) {
                 let bytes = std::fs::read(&path)?;
                 let text = String::from_utf8_lossy(&bytes);
                 let lines: Vec<&str> = crate::libraries::py::splitlines(&text)
@@ -586,18 +588,42 @@ fn base_name(name: &str) -> &str {
         .unwrap_or(name)
 }
 
-/// Every path below `directory`, sorted by components as Python sorts `rglob("*")`.
-fn walk(directory: &Path) -> Vec<PathBuf> {
-    fn visit(directory: &Path, found: &mut Vec<PathBuf>) {
-        let Ok(entries) = std::fs::read_dir(directory) else {
-            return;
+/// A finding for a part of the results the scanner could not inspect.
+fn unreadable(place: &str, reason: impl std::fmt::Display) -> Finding {
+    (place.to_string(), format!("{UNREADABLE}: {reason}"))
+}
+
+/// Every entry below `directory`, sorted by components as Python sorts `rglob("*")`:
+/// the files to read (also through a symbolic link), and the entries the scanner
+/// cannot read with the reason. Directories are listed only when they cannot be read.
+fn listing(directory: &Path) -> Vec<(PathBuf, Option<String>)> {
+    fn visit(directory: &Path, found: &mut Vec<(PathBuf, Option<String>)>) {
+        let entries = match std::fs::read_dir(directory) {
+            Ok(entries) => entries,
+            Err(error) => {
+                found.push((directory.to_path_buf(), Some(error.to_string())));
+                return;
+            }
         };
-        for entry in entries.flatten() {
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    found.push((directory.to_path_buf(), Some(error.to_string())));
+                    continue;
+                }
+            };
             let path = entry.path();
-            let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
-            found.push(path.clone());
-            if is_dir {
-                visit(&path, found);
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => visit(&path, found),
+                Ok(kind) if kind.is_file() || (kind.is_symlink() && path.is_file()) => {
+                    found.push((path, None));
+                }
+                Ok(kind) if kind.is_symlink() => {
+                    found.push((path, Some("a symbolic link to no regular file".to_string())))
+                }
+                Ok(_) => found.push((path, Some("not a regular file".to_string()))),
+                Err(error) => found.push((path, Some(error.to_string()))),
             }
         }
     }
@@ -607,72 +633,262 @@ fn walk(directory: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// (name, bytes) of a zip or tar archive's files, or None when the bytes are neither.
-fn archive_members(data: &[u8]) -> Option<Vec<(String, Vec<u8>)>> {
-    if let Ok(mut archive) = zip::ZipArchive::new(std::io::Cursor::new(data)) {
-        let mut members = Vec::new();
-        for index in 0..archive.len() {
-            let Ok(mut file) = archive.by_index(index) else {
-                continue;
-            };
-            if file.is_dir() || file.size() > MEMBER_LIMIT {
-                continue;
-            }
-            let name = file.name().to_string();
-            let mut content = Vec::new();
-            if file.read_to_end(&mut content).is_ok() {
-                members.push((name, content));
-            }
-        }
-        return Some(members);
+/// The archive formats the scanner reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Archive {
+    Zip,
+    Tar,
+    Gzip,
+}
+
+const ZIP_MAGIC: [&[u8]; 3] = [b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"];
+const GZIP_MAGIC: &[u8] = &[0x1f, 0x8b];
+
+/// Whether `data` carries a POSIX or GNU tar header's magic.
+fn is_tar(data: &[u8]) -> bool {
+    data.get(257..262) == Some(b"ustar")
+}
+
+/// The archive format of a file or member, by its bytes first and then by its name
+/// (lower-cased): a name that promises an archive is read as one, so bytes that are
+/// not that archive are a finding, never plain text.
+fn archive_format(lower: &str, data: &[u8]) -> Option<Archive> {
+    if ZIP_MAGIC.iter().any(|magic| data.starts_with(magic)) {
+        return Some(Archive::Zip);
     }
-    let gzipped = data.starts_with(&[0x1f, 0x8b]);
-    let reader: Box<dyn std::io::Read> = if gzipped {
-        Box::new(flate2::read::GzDecoder::new(data))
-    } else {
-        Box::new(data)
-    };
-    let mut archive = tar::Archive::new(reader);
-    let entries = archive.entries().ok()?;
+    if data.starts_with(GZIP_MAGIC) {
+        return Some(Archive::Gzip);
+    }
+    if is_tar(data) {
+        return Some(Archive::Tar);
+    }
+    match suffix(lower).as_str() {
+        ".zip" | ".xlsx" => Some(Archive::Zip),
+        ".gz" | ".tgz" => Some(Archive::Gzip),
+        ".tar" => Some(Archive::Tar),
+        _ => None,
+    }
+}
+
+/// One member of an archive: its name, and its bytes or why they were not read.
+struct Member {
+    name: String,
+    content: std::result::Result<Vec<u8>, String>,
+}
+
+fn over_limit() -> String {
+    format!("larger than {} MiB", MEMBER_LIMIT / (1024 * 1024))
+}
+
+/// At most [`MEMBER_LIMIT`] bytes of `reader`, or why they could not be read.
+fn read_limited(reader: impl std::io::Read) -> std::result::Result<Vec<u8>, String> {
+    let mut content = Vec::new();
+    reader
+        .take(MEMBER_LIMIT + 1)
+        .read_to_end(&mut content)
+        .map_err(|error| error.to_string())?;
+    if content.len() as u64 > MEMBER_LIMIT {
+        return Err(over_limit());
+    }
+    Ok(content)
+}
+
+/// The files of a zip archive. A member that cannot be opened or read, or is too
+/// large, is kept with the reason.
+fn zip_members(data: &[u8]) -> std::result::Result<Vec<Member>, String> {
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(data))
+        .map_err(|error| format!("not a readable zip archive ({error})"))?;
     let mut members = Vec::new();
-    let mut any = false;
-    for entry in entries {
-        let Ok(mut entry) = entry else {
-            return if any { Some(members) } else { None };
+    for index in 0..archive.len() {
+        let listed = archive
+            .name_for_index(index)
+            .map_or_else(|| format!("member {index}"), str::to_string);
+        let mut file = match archive.by_index(index) {
+            Ok(file) => file,
+            Err(error) => {
+                members.push(Member {
+                    name: listed,
+                    content: Err(format!("zip member that cannot be opened ({error})")),
+                });
+                continue;
+            }
         };
-        any = true;
-        if !entry.header().entry_type().is_file() || entry.size() > MEMBER_LIMIT {
+        if file.is_dir() {
             continue;
         }
+        let name = file.name().to_string();
+        let content = if file.size() > MEMBER_LIMIT {
+            Err(over_limit())
+        } else {
+            read_limited(&mut file)
+                .map_err(|reason| format!("zip member that cannot be read ({reason})"))
+        };
+        members.push(Member { name, content });
+    }
+    Ok(members)
+}
+
+/// The files of a tar archive; any damage fails the whole archive.
+fn tar_members(data: &[u8]) -> std::result::Result<Vec<Member>, String> {
+    use tar::EntryType;
+    let broken = |error: std::io::Error| format!("not a readable tar archive ({error})");
+    let mut archive = tar::Archive::new(data);
+    let mut members = Vec::new();
+    for entry in archive.entries().map_err(broken)? {
+        let mut entry = entry.map_err(broken)?;
+        let kind = entry.header().entry_type();
         let name = entry
             .path()
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let mut content = Vec::new();
-        if entry.read_to_end(&mut content).is_err() {
-            return None;
+        // Entries without file data of their own.
+        if matches!(
+            kind,
+            EntryType::Directory
+                | EntryType::Symlink
+                | EntryType::Link
+                | EntryType::Char
+                | EntryType::Block
+                | EntryType::Fifo
+        ) {
+            continue;
         }
-        members.push((name, content));
+        // Regular files, and the extended headers the reader leaves in (a global pax header).
+        let content = if !matches!(
+            kind,
+            EntryType::Regular
+                | EntryType::Continuous
+                | EntryType::XGlobalHeader
+                | EntryType::XHeader
+                | EntryType::GNULongName
+                | EntryType::GNULongLink
+        ) {
+            Err(format!("tar member of type {kind:?}"))
+        } else if entry.size() > MEMBER_LIMIT {
+            Err(over_limit())
+        } else {
+            Ok(read_limited(&mut entry).map_err(|reason| broken(std::io::Error::other(reason)))?)
+        };
+        members.push(Member { name, content });
     }
-    any.then_some(members)
+    Ok(members)
 }
 
-/// (where, text or None) for a file and, inside archives, for each member it holds.
-fn documents(name: &str, data: &[u8], depth: usize, found: &mut Vec<(String, Option<String>)>) {
-    found.push((name.to_string(), None));
+/// What a gzip file holds: a tar archive's files, or the one file it compresses.
+fn gzip_members(name: &str, data: &[u8]) -> std::result::Result<Vec<Member>, String> {
+    let inflated = read_limited(flate2::read::MultiGzDecoder::new(data))
+        .map_err(|reason| format!("not a readable gzip stream ({reason})"))?;
     let lower = name.to_lowercase();
-    let suffix = suffix(&lower);
-    if TEXT.contains(&suffix.as_str()) || DATABASES.contains(&suffix.as_str()) {
-        found.push((
+    if is_tar(&inflated) || lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        return tar_members(&inflated);
+    }
+    let base = base_name(name.rsplit('!').next().unwrap_or(name));
+    let inner = base
+        .strip_suffix(".gz")
+        .or_else(|| base.strip_suffix(".GZ"))
+        .unwrap_or(base);
+    Ok(vec![Member {
+        name: inner.to_string(),
+        content: Ok(inflated),
+    }])
+}
+
+/// The text the scanner reads in a file that is not an archive: its bytes as text
+/// (binary data, a database's pages, an image's metadata), and for a PDF also its
+/// Flate-compressed streams. Explicitly allowed: what an image shows and the text a
+/// PDF draws through font encodings are not read. The battery's PDF results report
+/// is rendered from the results that are also published, and read, as HTML and JSON.
+fn text_of(data: &[u8]) -> String {
+    let mut text = String::from_utf8_lossy(data).into_owned();
+    if data.starts_with(b"%PDF-") {
+        for stream in pdf_streams(data) {
+            text.push('\n');
+            text.push_str(&String::from_utf8_lossy(&stream));
+        }
+    }
+    text
+}
+
+/// The streams of a PDF that inflate as zlib data. Streams in other encodings
+/// (images, fonts) are left to the byte scan.
+fn pdf_streams(data: &[u8]) -> Vec<Vec<u8>> {
+    let find = |haystack: &[u8], needle: &[u8], from: usize| {
+        haystack
+            .get(from..)?
+            .windows(needle.len())
+            .position(|window| window == needle)
+            .map(|at| at + from)
+    };
+    let mut streams = Vec::new();
+    let mut at = 0;
+    while let Some(keyword) = find(data, b"stream", at) {
+        at = keyword + b"stream".len();
+        if data[..keyword].ends_with(b"end") {
+            continue;
+        }
+        let start = match data.get(at..) {
+            Some([b'\r', b'\n', ..]) => at + 2,
+            Some([b'\n' | b'\r', ..]) => at + 1,
+            _ => continue,
+        };
+        let Some(end) = find(data, b"endstream", start) else {
+            break;
+        };
+        if let Ok(stream) = read_limited(flate2::read::ZlibDecoder::new(&data[start..end])) {
+            streams.push(stream);
+        }
+        at = end + b"endstream".len();
+    }
+    streams
+}
+
+/// A file or archive member as the scanner reads it.
+enum Document {
+    /// Its name, which is checked.
+    Name(String),
+    /// Its text, which is checked.
+    Text(String, String),
+    /// A part the scanner could not read, and why.
+    Unreadable(String, String),
+}
+
+/// The documents of a file and, inside archives, of each member it holds.
+fn documents(name: &str, data: &[u8], depth: usize, found: &mut Vec<Document>) {
+    found.push(Document::Name(name.to_string()));
+    let lower = name.to_lowercase();
+    let Some(format) = archive_format(&lower, data) else {
+        found.push(Document::Text(name.to_string(), text_of(data)));
+        return;
+    };
+    if depth >= ARCHIVE_DEPTH {
+        found.push(Document::Unreadable(
             name.to_string(),
-            Some(String::from_utf8_lossy(data).into_owned()),
+            format!("an archive nested more than {ARCHIVE_DEPTH} deep"),
         ));
         return;
     }
-    if depth < ARCHIVE_DEPTH && (ARCHIVES.contains(&suffix.as_str()) || lower.ends_with(".tar.gz"))
-    {
-        for (member, content) in archive_members(data).unwrap_or_default() {
-            documents(&format!("{name}!{member}"), &content, depth + 1, found);
+    let members = match format {
+        Archive::Zip => zip_members(data),
+        Archive::Tar => tar_members(data),
+        Archive::Gzip => gzip_members(name, data),
+    };
+    match members {
+        Err(reason) => found.push(Document::Unreadable(name.to_string(), reason)),
+        Ok(members) => {
+            for Member {
+                name: member,
+                content,
+            } in members
+            {
+                let place = format!("{name}!{member}");
+                match content {
+                    Ok(content) => documents(&place, &content, depth + 1, found),
+                    Err(reason) => {
+                        found.push(Document::Name(place.clone()));
+                        found.push(Document::Unreadable(place, reason));
+                    }
+                }
+            }
         }
     }
 }
@@ -681,62 +897,49 @@ fn documents(name: &str, data: &[u8], depth: usize, found: &mut Vec<(String, Opt
 pub type Finding = (String, String);
 
 /// What the files under `directory` must not carry, in the order they are reported.
+/// Anything the scanner cannot read (a directory, a file, an archive or a member of
+/// one) is a finding too.
 pub fn findings(directory: &Path, secrets: &Secrets, services: &BTreeSet<String>) -> Vec<Finding> {
     let mut found = Vec::new();
-    for path in walk(directory) {
-        if !path.is_file() {
-            continue;
-        }
+    for (path, problem) in listing(directory) {
         let shown = path.display().to_string();
-        let file_name = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let suffix = suffix(&file_name);
-        let scanned = TEXT.contains(&suffix.as_str())
-            || DATABASES.contains(&suffix.as_str())
-            || ARCHIVES.contains(&suffix.as_str());
-        if !scanned {
-            if OPENING_NAME.is_match(&file_name) {
-                found.push((
-                    shown.clone(),
-                    "file named like an auditable ballot".to_string(),
-                ));
-            }
-            if KEY_MATERIAL_NAME.is_match(&file_name) {
-                found.push((
-                    shown.clone(),
-                    "file named like the bulletin boards' signing keys".to_string(),
-                ));
-            }
+        if let Some(problem) = problem {
+            found.push(unreadable(&shown, problem));
             continue;
         }
-        let Ok(data) = std::fs::read(&path) else {
-            continue;
+        let data = match std::fs::read(&path) {
+            Ok(data) => data,
+            Err(error) => {
+                found.push(unreadable(&shown, error));
+                continue;
+            }
         };
         let mut documents_found = Vec::new();
         documents(&shown, &data, 0, &mut documents_found);
-        for (place, text) in documents_found {
-            let member = place.rsplit('!').next().unwrap_or(&place).to_string();
-            let member_name = base_name(&member).to_string();
-            match text {
-                None => {
-                    if OPENING_NAME.is_match(&member_name) {
+        for document in documents_found {
+            match document {
+                Document::Name(place) => {
+                    let member = place.rsplit('!').next().unwrap_or(&place);
+                    let member_name = base_name(member);
+                    if OPENING_NAME.is_match(member_name) {
                         found.push((
                             place.clone(),
                             "file named like an auditable ballot".to_string(),
                         ));
                     }
-                    if KEY_MATERIAL_NAME.is_match(&member_name) {
+                    if KEY_MATERIAL_NAME.is_match(member_name) {
                         found.push((
                             place.clone(),
                             "file named like the bulletin boards' signing keys".to_string(),
                         ));
                     }
                 }
-                Some(text) => {
+                Document::Text(place, text) => {
+                    let member = place.rsplit('!').next().unwrap_or(&place);
+                    let member_name = base_name(member).to_string();
                     text_findings(&place, &member_name, &text, secrets, services, &mut found);
                 }
+                Document::Unreadable(place, reason) => found.push(unreadable(&place, reason)),
             }
         }
     }
@@ -792,27 +995,55 @@ pub fn checkout_secrets(root: &Path) -> Result<(Secrets, BTreeSet<String>)> {
     ))
 }
 
+const USAGE: &str = "usage: step-robot scan-artifacts [--redact-diagnostics] DIRECTORY...";
+
+/// The directories and whether to redact the diagnostics first, from the arguments in
+/// any order; `--` ends the options.
+fn arguments_of(arguments: &[String]) -> std::result::Result<(bool, Vec<&str>), String> {
+    let mut redact = false;
+    let mut directories = Vec::new();
+    let mut options = true;
+    for argument in arguments {
+        match argument.as_str() {
+            "--" if options => options = false,
+            "--redact-diagnostics" if options => redact = true,
+            option if options && option.starts_with('-') && option != "-" => {
+                return Err(format!("unknown option {option}"));
+            }
+            directory => directories.push(directory),
+        }
+    }
+    if directories.is_empty() {
+        return Err("no directory to scan".to_string());
+    }
+    Ok((redact, directories))
+}
+
 /// `step-robot scan-artifacts [--redact-diagnostics] DIRECTORY...`.
 ///
 /// # Errors
-/// When the env file cannot be read or a diagnostics file rewritten.
+/// When a directory cannot be read, the env file cannot be read or a diagnostics
+/// file rewritten.
 pub fn run(arguments: &[String]) -> Result<u8> {
-    let redact = arguments
-        .first()
-        .is_some_and(|first| first == "--redact-diagnostics");
-    let directories = if redact { &arguments[1..] } else { arguments };
-    if directories.is_empty() {
-        eprintln!("usage: step-robot scan-artifacts [--redact-diagnostics] DIRECTORY...");
-        return Ok(2);
+    let (redact, directories) = match arguments_of(arguments) {
+        Ok(parsed) => parsed,
+        Err(problem) => {
+            eprintln!("step-robot scan-artifacts: {problem}\n{USAGE}");
+            return Ok(2);
+        }
+    };
+    for directory in &directories {
+        std::fs::read_dir(directory)
+            .with_context(|| format!("cannot read the directory {directory}"))?;
     }
     if redact {
-        for directory in directories {
+        for directory in &directories {
             redact_diagnostics(Path::new(directory))?;
         }
     }
     let (secrets, services) = checkout_secrets(&super::root())?;
     let mut any = false;
-    for directory in directories {
+    for directory in &directories {
         for (place, description) in findings(Path::new(directory), &secrets, &services) {
             eprintln!("Refusing to publish {place}: it contains a {description}");
             any = true;
