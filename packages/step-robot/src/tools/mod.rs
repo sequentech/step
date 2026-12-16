@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 
 pub mod background_seed;
+pub mod check_harness;
 pub mod coverage;
 pub mod credential_issuer;
 pub mod difflib;
@@ -34,6 +35,7 @@ type Tool = fn(&[String]) -> anyhow::Result<u8>;
 /// Every tool, by subcommand name.
 const TOOLS: &[(&str, Tool)] = &[
     ("background-seed", background_seed::run),
+    ("check-harness", check_harness::run),
     ("coverage", coverage::run),
     ("credential-issuer", credential_issuer::run),
     ("image-plan", image_plan::run),
