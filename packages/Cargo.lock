@@ -10463,6 +10463,7 @@ dependencies = [
  "sha2 0.10.9",
  "signal-hook",
  "tempfile",
+ "tungstenite 0.21.0",
  "ureq",
  "url",
  "uuid",

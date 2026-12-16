@@ -1,0 +1,1265 @@
+{
+ "text_selector": [
+  {
+   "input": {
+    "text": "Hi"
+   },
+   "exact": false,
+   "out": "\"Hi\"i"
+  },
+  {
+   "input": {
+    "text": "Hi"
+   },
+   "exact": true,
+   "out": "\"Hi\"s"
+  },
+  {
+   "input": {
+    "text": "Some \"quoted\" text"
+   },
+   "exact": false,
+   "out": "\"Some \\\"quoted\\\" text\"i"
+  },
+  {
+   "input": {
+    "text": "Some \"quoted\" text"
+   },
+   "exact": true,
+   "out": "\"Some \\\"quoted\\\" text\"s"
+  },
+  {
+   "input": {
+    "text": "back\\slash"
+   },
+   "exact": false,
+   "out": "\"back\\\\slash\"i"
+  },
+  {
+   "input": {
+    "text": "back\\slash"
+   },
+   "exact": true,
+   "out": "\"back\\\\slash\"s"
+  },
+  {
+   "input": {
+    "text": "new\nline"
+   },
+   "exact": false,
+   "out": "\"new\\nline\"i"
+  },
+  {
+   "input": {
+    "text": "new\nline"
+   },
+   "exact": true,
+   "out": "\"new\\nline\"s"
+  },
+  {
+   "input": {
+    "text": "tab\tandé accents ñ"
+   },
+   "exact": false,
+   "out": "\"tab\\tandé accents ñ\"i"
+  },
+  {
+   "input": {
+    "text": "tab\tandé accents ñ"
+   },
+   "exact": true,
+   "out": "\"tab\\tandé accents ñ\"s"
+  },
+  {
+   "input": {
+    "text": ""
+   },
+   "exact": false,
+   "out": "\"\"i"
+  },
+  {
+   "input": {
+    "text": ""
+   },
+   "exact": true,
+   "out": "\"\"s"
+  },
+  {
+   "input": {
+    "text": "a >> b"
+   },
+   "exact": false,
+   "out": "\"a >> b\"i"
+  },
+  {
+   "input": {
+    "text": "a >> b"
+   },
+   "exact": true,
+   "out": "\"a >> b\"s"
+  },
+  {
+   "input": {
+    "text": "emoji 🗳️"
+   },
+   "exact": false,
+   "out": "\"emoji 🗳️\"i"
+  },
+  {
+   "input": {
+    "text": "emoji 🗳️"
+   },
+   "exact": true,
+   "out": "\"emoji 🗳️\"s"
+  },
+  {
+   "input": {
+    "text": "ctrl\u0001x"
+   },
+   "exact": false,
+   "out": "\"ctrl\\u0001x\"i"
+  },
+  {
+   "input": {
+    "text": "ctrl\u0001x"
+   },
+   "exact": true,
+   "out": "\"ctrl\\u0001x\"s"
+  },
+  {
+   "input": {
+    "regex": "^\\s*Council\\s*$"
+   },
+   "exact": false,
+   "out": "/^\\s*Council\\s*$/"
+  },
+  {
+   "input": {
+    "regex": "^\\s*Council\\s*$"
+   },
+   "exact": true,
+   "out": "/^\\s*Council\\s*$/"
+  },
+  {
+   "input": {
+    "regex": "a\"b'c`d",
+    "flags": "i"
+   },
+   "exact": false,
+   "out": "/a\\\"b\\'c\\`d/i"
+  },
+  {
+   "input": {
+    "regex": "a\"b'c`d",
+    "flags": "i"
+   },
+   "exact": true,
+   "out": "/a\\\"b\\'c\\`d/i"
+  },
+  {
+   "input": {
+    "regex": "\\\"already\\\"",
+    "flags": "ms"
+   },
+   "exact": false,
+   "out": "/\\\"already\\\"/sm"
+  },
+  {
+   "input": {
+    "regex": "\\\"already\\\"",
+    "flags": "ms"
+   },
+   "exact": true,
+   "out": "/\\\"already\\\"/sm"
+  },
+  {
+   "input": {
+    "regex": "x >> y"
+   },
+   "exact": false,
+   "out": "/x \\>\\> y/"
+  },
+  {
+   "input": {
+    "regex": "x >> y"
+   },
+   "exact": true,
+   "out": "/x \\>\\> y/"
+  },
+  {
+   "input": {
+    "regex": "\\\\\\\"two"
+   },
+   "exact": false,
+   "out": "/\\\\\\\"two/"
+  },
+  {
+   "input": {
+    "regex": "\\\\\\\"two"
+   },
+   "exact": true,
+   "out": "/\\\\\\\"two/"
+  },
+  {
+   "input": {
+    "regex": "\"\""
+   },
+   "exact": false,
+   "out": "/\\\"\"/"
+  },
+  {
+   "input": {
+    "regex": "\"\""
+   },
+   "exact": true,
+   "out": "/\\\"\"/"
+  },
+  {
+   "input": {
+    "regex": "\\S"
+   },
+   "exact": false,
+   "out": "/\\S/"
+  },
+  {
+   "input": {
+    "regex": "\\S"
+   },
+   "exact": true,
+   "out": "/\\S/"
+  }
+ ],
+ "attribute_selector": [
+  {
+   "input": {
+    "text": "Hi"
+   },
+   "exact": false,
+   "out": "\"Hi\"i"
+  },
+  {
+   "input": {
+    "text": "Hi"
+   },
+   "exact": true,
+   "out": "\"Hi\"s"
+  },
+  {
+   "input": {
+    "text": "Some \"quoted\" text"
+   },
+   "exact": false,
+   "out": "\"Some \\\"quoted\\\" text\"i"
+  },
+  {
+   "input": {
+    "text": "Some \"quoted\" text"
+   },
+   "exact": true,
+   "out": "\"Some \\\"quoted\\\" text\"s"
+  },
+  {
+   "input": {
+    "text": "back\\slash"
+   },
+   "exact": false,
+   "out": "\"back\\\\slash\"i"
+  },
+  {
+   "input": {
+    "text": "back\\slash"
+   },
+   "exact": true,
+   "out": "\"back\\\\slash\"s"
+  },
+  {
+   "input": {
+    "text": "new\nline"
+   },
+   "exact": false,
+   "out": "\"new\nline\"i"
+  },
+  {
+   "input": {
+    "text": "new\nline"
+   },
+   "exact": true,
+   "out": "\"new\nline\"s"
+  },
+  {
+   "input": {
+    "text": "tab\tandé accents ñ"
+   },
+   "exact": false,
+   "out": "\"tab\tandé accents ñ\"i"
+  },
+  {
+   "input": {
+    "text": "tab\tandé accents ñ"
+   },
+   "exact": true,
+   "out": "\"tab\tandé accents ñ\"s"
+  },
+  {
+   "input": {
+    "text": ""
+   },
+   "exact": false,
+   "out": "\"\"i"
+  },
+  {
+   "input": {
+    "text": ""
+   },
+   "exact": true,
+   "out": "\"\"s"
+  },
+  {
+   "input": {
+    "text": "a >> b"
+   },
+   "exact": false,
+   "out": "\"a >> b\"i"
+  },
+  {
+   "input": {
+    "text": "a >> b"
+   },
+   "exact": true,
+   "out": "\"a >> b\"s"
+  },
+  {
+   "input": {
+    "text": "emoji 🗳️"
+   },
+   "exact": false,
+   "out": "\"emoji 🗳️\"i"
+  },
+  {
+   "input": {
+    "text": "emoji 🗳️"
+   },
+   "exact": true,
+   "out": "\"emoji 🗳️\"s"
+  },
+  {
+   "input": {
+    "text": "ctrl\u0001x"
+   },
+   "exact": false,
+   "out": "\"ctrl\u0001x\"i"
+  },
+  {
+   "input": {
+    "text": "ctrl\u0001x"
+   },
+   "exact": true,
+   "out": "\"ctrl\u0001x\"s"
+  },
+  {
+   "input": {
+    "regex": "^\\s*Council\\s*$"
+   },
+   "exact": false,
+   "out": "/^\\s*Council\\s*$/"
+  },
+  {
+   "input": {
+    "regex": "^\\s*Council\\s*$"
+   },
+   "exact": true,
+   "out": "/^\\s*Council\\s*$/"
+  },
+  {
+   "input": {
+    "regex": "a\"b'c`d",
+    "flags": "i"
+   },
+   "exact": false,
+   "out": "/a\\\"b\\'c\\`d/i"
+  },
+  {
+   "input": {
+    "regex": "a\"b'c`d",
+    "flags": "i"
+   },
+   "exact": true,
+   "out": "/a\\\"b\\'c\\`d/i"
+  },
+  {
+   "input": {
+    "regex": "\\\"already\\\"",
+    "flags": "ms"
+   },
+   "exact": false,
+   "out": "/\\\"already\\\"/sm"
+  },
+  {
+   "input": {
+    "regex": "\\\"already\\\"",
+    "flags": "ms"
+   },
+   "exact": true,
+   "out": "/\\\"already\\\"/sm"
+  },
+  {
+   "input": {
+    "regex": "x >> y"
+   },
+   "exact": false,
+   "out": "/x \\>\\> y/"
+  },
+  {
+   "input": {
+    "regex": "x >> y"
+   },
+   "exact": true,
+   "out": "/x \\>\\> y/"
+  },
+  {
+   "input": {
+    "regex": "\\\\\\\"two"
+   },
+   "exact": false,
+   "out": "/\\\\\\\"two/"
+  },
+  {
+   "input": {
+    "regex": "\\\\\\\"two"
+   },
+   "exact": true,
+   "out": "/\\\\\\\"two/"
+  },
+  {
+   "input": {
+    "regex": "\"\""
+   },
+   "exact": false,
+   "out": "/\\\"\"/"
+  },
+  {
+   "input": {
+    "regex": "\"\""
+   },
+   "exact": true,
+   "out": "/\\\"\"/"
+  },
+  {
+   "input": {
+    "regex": "\\S"
+   },
+   "exact": false,
+   "out": "/\\S/"
+  },
+  {
+   "input": {
+    "regex": "\\S"
+   },
+   "exact": true,
+   "out": "/\\S/"
+  }
+ ],
+ "role": [
+  {
+   "role": "button",
+   "options": {},
+   "out": "internal:role=button"
+  },
+  {
+   "role": "button",
+   "options": {
+    "name": {
+     "text": "Save"
+    }
+   },
+   "out": "internal:role=button[name=\"Save\"i]"
+  },
+  {
+   "role": "tab",
+   "options": {
+    "name": {
+     "text": "Areas"
+    },
+    "exact": true
+   },
+   "out": "internal:role=tab[name=\"Areas\"s]"
+  },
+  {
+   "role": "option",
+   "options": {
+    "name": {
+     "text": "Europe/Madrid \"x\""
+    }
+   },
+   "out": "internal:role=option[name=\"Europe/Madrid \\\"x\\\"\"i]"
+  },
+  {
+   "role": "cell",
+   "options": {
+    "name": {
+     "regex": "^\\s*Ballot\\s*$",
+     "flags": "i"
+    }
+   },
+   "out": "internal:role=cell[name=/^\\s*Ballot\\s*$/i]"
+  },
+  {
+   "role": "checkbox",
+   "options": {
+    "checked": true,
+    "disabled": false,
+    "selected": true,
+    "expanded": false,
+    "include_hidden": true,
+    "level": 2,
+    "pressed": true,
+    "name": {
+     "text": "n"
+    },
+    "exact": false
+   },
+   "out": "internal:role=checkbox[checked=true][disabled=false][selected=true][expanded=false][include-hidden=true][level=2][name=\"n\"i][pressed=true]"
+  },
+  {
+   "role": "heading",
+   "options": {
+    "level": 1
+   },
+   "out": "internal:role=heading[level=1]"
+  },
+  {
+   "role": "menuitemradio",
+   "options": {},
+   "out": "internal:role=menuitemradio"
+  },
+  {
+   "role": "combobox",
+   "options": {
+    "name": {
+     "text": "Time zone"
+    },
+    "exact": true
+   },
+   "out": "internal:role=combobox[name=\"Time zone\"s]"
+  },
+  {
+   "role": "dialog",
+   "options": {
+    "description": {
+     "text": "desc"
+    },
+    "exact": true
+   },
+   "out": "internal:role=dialog[description=\"desc\"s]"
+  }
+ ],
+ "get_by": [
+  {
+   "kind": "text",
+   "input": {
+    "text": "Hi"
+   },
+   "exact": null,
+   "out": "internal:text=\"Hi\"i"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "text": "Hi"
+   },
+   "exact": null,
+   "out": "internal:label=\"Hi\"i"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "text": "Hi"
+   },
+   "exact": false,
+   "out": "internal:text=\"Hi\"i"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "text": "Hi"
+   },
+   "exact": false,
+   "out": "internal:label=\"Hi\"i"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "text": "Hi"
+   },
+   "exact": true,
+   "out": "internal:text=\"Hi\"s"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "text": "Hi"
+   },
+   "exact": true,
+   "out": "internal:label=\"Hi\"s"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "text": "Some \"quoted\" text"
+   },
+   "exact": null,
+   "out": "internal:text=\"Some \\\"quoted\\\" text\"i"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "text": "Some \"quoted\" text"
+   },
+   "exact": null,
+   "out": "internal:label=\"Some \\\"quoted\\\" text\"i"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "text": "Some \"quoted\" text"
+   },
+   "exact": false,
+   "out": "internal:text=\"Some \\\"quoted\\\" text\"i"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "text": "Some \"quoted\" text"
+   },
+   "exact": false,
+   "out": "internal:label=\"Some \\\"quoted\\\" text\"i"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "text": "Some \"quoted\" text"
+   },
+   "exact": true,
+   "out": "internal:text=\"Some \\\"quoted\\\" text\"s"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "text": "Some \"quoted\" text"
+   },
+   "exact": true,
+   "out": "internal:label=\"Some \\\"quoted\\\" text\"s"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "text": "back\\slash"
+   },
+   "exact": null,
+   "out": "internal:text=\"back\\\\slash\"i"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "text": "back\\slash"
+   },
+   "exact": null,
+   "out": "internal:label=\"back\\\\slash\"i"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "text": "back\\slash"
+   },
+   "exact": false,
+   "out": "internal:text=\"back\\\\slash\"i"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "text": "back\\slash"
+   },
+   "exact": false,
+   "out": "internal:label=\"back\\\\slash\"i"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "text": "back\\slash"
+   },
+   "exact": true,
+   "out": "internal:text=\"back\\\\slash\"s"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "text": "back\\slash"
+   },
+   "exact": true,
+   "out": "internal:label=\"back\\\\slash\"s"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "text": "new\nline"
+   },
+   "exact": null,
+   "out": "internal:text=\"new\\nline\"i"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "text": "new\nline"
+   },
+   "exact": null,
+   "out": "internal:label=\"new\\nline\"i"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "text": "new\nline"
+   },
+   "exact": false,
+   "out": "internal:text=\"new\\nline\"i"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "text": "new\nline"
+   },
+   "exact": false,
+   "out": "internal:label=\"new\\nline\"i"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "text": "new\nline"
+   },
+   "exact": true,
+   "out": "internal:text=\"new\\nline\"s"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "text": "new\nline"
+   },
+   "exact": true,
+   "out": "internal:label=\"new\\nline\"s"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "regex": "\\\\\\\"two"
+   },
+   "exact": null,
+   "out": "internal:text=/\\\\\\\"two/"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "regex": "\\\\\\\"two"
+   },
+   "exact": null,
+   "out": "internal:label=/\\\\\\\"two/"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "regex": "\\\\\\\"two"
+   },
+   "exact": false,
+   "out": "internal:text=/\\\\\\\"two/"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "regex": "\\\\\\\"two"
+   },
+   "exact": false,
+   "out": "internal:label=/\\\\\\\"two/"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "regex": "\\\\\\\"two"
+   },
+   "exact": true,
+   "out": "internal:text=/\\\\\\\"two/"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "regex": "\\\\\\\"two"
+   },
+   "exact": true,
+   "out": "internal:label=/\\\\\\\"two/"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "regex": "\"\""
+   },
+   "exact": null,
+   "out": "internal:text=/\\\"\"/"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "regex": "\"\""
+   },
+   "exact": null,
+   "out": "internal:label=/\\\"\"/"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "regex": "\"\""
+   },
+   "exact": false,
+   "out": "internal:text=/\\\"\"/"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "regex": "\"\""
+   },
+   "exact": false,
+   "out": "internal:label=/\\\"\"/"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "regex": "\"\""
+   },
+   "exact": true,
+   "out": "internal:text=/\\\"\"/"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "regex": "\"\""
+   },
+   "exact": true,
+   "out": "internal:label=/\\\"\"/"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "regex": "\\S"
+   },
+   "exact": null,
+   "out": "internal:text=/\\S/"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "regex": "\\S"
+   },
+   "exact": null,
+   "out": "internal:label=/\\S/"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "regex": "\\S"
+   },
+   "exact": false,
+   "out": "internal:text=/\\S/"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "regex": "\\S"
+   },
+   "exact": false,
+   "out": "internal:label=/\\S/"
+  },
+  {
+   "kind": "text",
+   "input": {
+    "regex": "\\S"
+   },
+   "exact": true,
+   "out": "internal:text=/\\S/"
+  },
+  {
+   "kind": "label",
+   "input": {
+    "regex": "\\S"
+   },
+   "exact": true,
+   "out": "internal:label=/\\S/"
+  }
+ ],
+ "chains": [
+  {
+   "name": "filter has",
+   "out": ".election-item >> internal:has=\".election-title >> internal:has-text=/^\\\\s*Council \\\\\\\"A\\\\\\\"\\\\s*$/\""
+  },
+  {
+   "name": "locator has_text",
+   "out": ".candidate-title >> internal:has-text=\"Alice\"i"
+  },
+  {
+   "name": "locator has",
+   "out": ".candidate-item >> internal:has=\".candidate-title >> internal:has-text=\\\"Alice\\\"i\""
+  },
+  {
+   "name": "nth first last",
+   "out": "a >> nth=0 | a >> nth=-1 | a >> nth=3"
+  },
+  {
+   "name": "chain",
+   "out": ".election-item >> xpath=ancestor::div[1]"
+  },
+  {
+   "name": "chain locator",
+   "out": ".election-item >> internal:chain=\"b >> nth=0\""
+  },
+  {
+   "name": "has_not has_not_text",
+   "out": ".election-item >> internal:has-not-text=\"y\"i >> internal:has-not=\"x\""
+  },
+  {
+   "name": "filter visible",
+   "out": ".election-item >> visible=true"
+  },
+  {
+   "name": "get_by_label in locator",
+   "out": "#sidebar >> internal:label=\"Search\"s"
+  },
+  {
+   "name": "role in locator",
+   "out": "form >> internal:role=button[name=\"Save\"s]"
+  },
+  {
+   "name": "filter regex S",
+   "out": ".status >> internal:has-text=/\\S/"
+  },
+  {
+   "name": "and or",
+   "out": ".election-item >> internal:and=\"c\" | .election-item >> internal:or=\"d\""
+  }
+ ],
+ "serialize": [
+  {
+   "label": "None",
+   "out": {
+    "value": {
+     "v": "null"
+    },
+    "handles": []
+   }
+  },
+  {
+   "label": "True",
+   "out": {
+    "value": {
+     "b": true
+    },
+    "handles": []
+   }
+  },
+  {
+   "label": "False",
+   "out": {
+    "value": {
+     "b": false
+    },
+    "handles": []
+   }
+  },
+  {
+   "label": "0",
+   "out": {
+    "value": {
+     "n": 0
+    },
+    "handles": []
+   }
+  },
+  {
+   "label": "1",
+   "out": {
+    "value": {
+     "n": 1
+    },
+    "handles": []
+   }
+  },
+  {
+   "label": "-7",
+   "out": {
+    "value": {
+     "n": -7
+    },
+    "handles": []
+   }
+  },
+  {
+   "label": "2.5",
+   "out": {
+    "value": {
+     "n": 2.5
+    },
+    "handles": []
+   }
+  },
+  {
+   "label": "-0.0",
+   "out": {
+    "value": {
+     "v": "-0"
+    },
+    "handles": []
+   }
+  },
+  {
+   "label": "nan",
+   "out": {
+    "value": {
+     "v": "NaN"
+    },
+    "handles": []
+   }
+  },
+  {
+   "label": "inf",
+   "out": {
+    "value": {
+     "v": "Infinity"
+    },
+    "handles": []
+   }
+  },
+  {
+   "label": "-inf",
+   "out": {
+    "value": {
+     "v": "-Infinity"
+    },
+    "handles": []
+   }
+  },
+  {
+   "label": "''",
+   "out": {
+    "value": {
+     "s": ""
+    },
+    "handles": []
+   }
+  },
+  {
+   "label": "'text'",
+   "out": {
+    "value": {
+     "s": "text"
+    },
+    "handles": []
+   }
+  },
+  {
+   "label": "[1, 'a', None]",
+   "out": {
+    "value": {
+     "a": [
+      {
+       "n": 1
+      },
+      {
+       "s": "a"
+      },
+      {
+       "v": "null"
+      }
+     ],
+     "id": 1
+    },
+    "handles": []
+   }
+  },
+  {
+   "label": "{'a': 1, 'b': [True, {'c': 'd'}], 'e': None}",
+   "out": {
+    "value": {
+     "o": [
+      {
+       "k": "a",
+       "v": {
+        "n": 1
+       }
+      },
+      {
+       "k": "b",
+       "v": {
+        "a": [
+         {
+          "b": true
+         },
+         {
+          "o": [
+           {
+            "k": "c",
+            "v": {
+             "s": "d"
+            }
+           }
+          ],
+          "id": 3
+         }
+        ],
+        "id": 2
+       }
+      },
+      {
+       "k": "e",
+       "v": {
+        "v": "null"
+       }
+      }
+     ],
+     "id": 1
+    },
+    "handles": []
+   }
+  },
+  {
+   "label": "[[1], [2, [3]]]",
+   "out": {
+    "value": {
+     "a": [
+      {
+       "a": [
+        {
+         "n": 1
+        }
+       ],
+       "id": 2
+      },
+      {
+       "a": [
+        {
+         "n": 2
+        },
+        {
+         "a": [
+          {
+           "n": 3
+          }
+         ],
+         "id": 4
+        }
+       ],
+       "id": 3
+      }
+     ],
+     "id": 1
+    },
+    "handles": []
+   }
+  },
+  {
+   "label": "{'nested': {'deep': {'x': [1.5]}}}",
+   "out": {
+    "value": {
+     "o": [
+      {
+       "k": "nested",
+       "v": {
+        "o": [
+         {
+          "k": "deep",
+          "v": {
+           "o": [
+            {
+             "k": "x",
+             "v": {
+              "a": [
+               {
+                "n": 1.5
+               }
+              ],
+              "id": 4
+             }
+            }
+           ],
+           "id": 3
+          }
+         }
+        ],
+        "id": 2
+       }
+      }
+     ],
+     "id": 1
+    },
+    "handles": []
+   }
+  }
+ ],
+ "re_escape": [
+  {
+   "input": "Alice",
+   "out": "Alice"
+  },
+  {
+   "input": "Council (2026)",
+   "out": "Council\\ \\(2026\\)"
+  },
+  {
+   "input": "a.b*c?d+e",
+   "out": "a\\.b\\*c\\?d\\+e"
+  },
+  {
+   "input": "x-y z#&~",
+   "out": "x\\-y\\ z\\#\\&\\~"
+  },
+  {
+   "input": "tab\tnew\nline",
+   "out": "tab\\\tnew\\\nline"
+  },
+  {
+   "input": "ñandú",
+   "out": "ñandú"
+  },
+  {
+   "input": "[a]{b}|c^$\\",
+   "out": "\\[a\\]\\{b\\}\\|c\\^\\$\\\\"
+  },
+  {
+   "input": "under_score",
+   "out": "under_score"
+  },
+  {
+   "input": "quote'\"`",
+   "out": "quote'\"`"
+  }
+ ],
+ "glob": [
+  {
+   "input": "**/login",
+   "out": "^(.*/)login$"
+  },
+  {
+   "input": "http://h/*/x?y",
+   "out": "^http://h/([^/]*)/x\\?y$"
+  },
+  {
+   "input": "**/admin/{a,b}/**",
+   "out": "^(.*/)admin/(a|b)/(.*)$"
+  },
+  {
+   "input": "*.js",
+   "out": "^([^/]*)\\.js$"
+  },
+  {
+   "input": "http://h/a.b+c",
+   "out": "^http://h/a\\.b\\+c$"
+  },
+  {
+   "input": "**/*",
+   "out": "^(.*/)([^/]*)$"
+  }
+ ]
+}
