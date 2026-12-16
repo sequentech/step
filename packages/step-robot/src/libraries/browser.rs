@@ -35,9 +35,8 @@
 
 use crate::library::Failure;
 
-/// The browser driver's page handle. A placeholder until the driver lands:
-/// the driver replaces this alias with its page type.
-pub type Page = Box<dyn std::any::Any>;
+/// The browser driver's page handle.
+pub type Page = crate::browser::client::Page;
 
 /// The page a library holds, failing as the Python libraries do when none is
 /// open (`'NoneType' object has no attribute ...`).
