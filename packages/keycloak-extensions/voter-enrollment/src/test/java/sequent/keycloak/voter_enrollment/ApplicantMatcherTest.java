@@ -134,6 +134,21 @@ class ApplicantMatcherTest {
   }
 
   @Test
+  void doesNotCountAValueMissingOnBothSidesAsAMatch() {
+    Map<String, List<String>> attributes = registeredVoterAttributes();
+    attributes.remove(ApplicantMatcher.MIDDLE_NAME_ATTRIBUTE);
+    Map<String, String> otherApplicant = applicant(CARD_TYPE_PHILSYS);
+    otherApplicant.put(UserModel.FIRST_NAME, "Maria");
+    otherApplicant.remove(ApplicantMatcher.MIDDLE_NAME_ATTRIBUTE);
+
+    assertFalse(
+        ApplicantMatcher.matchesApplicant(
+            user("José", "Dela-Cruz", attributes),
+            otherApplicant,
+            List.of(UserModel.FIRST_NAME, ApplicantMatcher.MIDDLE_NAME_ATTRIBUTE)));
+  }
+
+  @Test
   void comparesFirstAndMiddleNameTogetherForCombinedNameCardTypes() {
     Map<String, String> seamanBookApplicant = applicant(CARD_TYPE_SEAMAN_BOOK);
     seamanBookApplicant.put(UserModel.FIRST_NAME, "Jose Santos");
