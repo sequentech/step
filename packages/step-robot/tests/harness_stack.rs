@@ -59,19 +59,13 @@ fn truthy(value: Option<&Json>) -> bool {
 struct Resolved {
     status: i32,
     services: Option<Json>,
-    directory: String,
 }
 
 /// The backend E2E stack (docker-compose.yml, docker-compose-ci.yml) and
 /// `overlays` as Compose resolves them, from a copy of `.devcontainer` so a
 /// missing `.env` is never created in the checkout. `environment` sets
-/// (`Some`) or removes (`None`) variables; `libraries` exports
-/// `STEP_E2E_ROBOT_LIBRARIES` as run-battery.sh does.
-fn compose_config(
-    overlays: &[&str],
-    environment: &[(&str, Option<&str>)],
-    libraries: bool,
-) -> Resolved {
+/// (`Some`) or removes (`None`) variables.
+fn compose_config(overlays: &[&str], environment: &[(&str, Option<&str>)]) -> Resolved {
     let directory = tempfile::tempdir().expect("temporary directory");
     let copy = directory.path().join(".devcontainer");
     std::fs::create_dir(&copy).expect(".devcontainer");
@@ -107,11 +101,7 @@ fn compose_config(
         .args(["config", "--format", "json"])
         .current_dir(directory.path())
         .env("STEP_E2E_BIN_DIR", &path)
-        .env("STEP_E2E_OUTPUT_DIR", &path)
-        .env_remove("STEP_E2E_ROBOT_LIBRARIES");
-    if libraries {
-        command.env("STEP_E2E_ROBOT_LIBRARIES", &path);
-    }
+        .env("STEP_E2E_OUTPUT_DIR", &path);
     for (name, value) in environment {
         match value {
             Some(value) => command.env(name, value),
@@ -124,16 +114,12 @@ fn compose_config(
         let config: Json = serde_json::from_slice(&output.stdout).expect("Compose's JSON");
         config["services"].clone()
     });
-    Resolved {
-        status,
-        services,
-        directory: path,
-    }
+    Resolved { status, services }
 }
 
 /// The services, failing (with the status only) when Compose refuses.
 fn compose_services(environment: &[(&str, Option<&str>)]) -> Json {
-    let resolved = compose_config(&[], environment, true);
+    let resolved = compose_config(&[], environment);
     assert_eq!(
         resolved.status, 0,
         "docker compose config failed with status {}",
@@ -426,7 +412,7 @@ fn run_lane(minimum_mb: &str) -> (String, Vec<TestResult>, bool) {
     }
     let output = base.join("output.xml");
     Command::new(env!("CARGO_BIN_EXE_step-robot"))
-        .args(["--listener", "scripts.e2e.journeys.lane_guard.LaneGuard"])
+        .args(["--listener", "LaneGuard"])
         .arg("--output")
         .arg(&output)
         .args(["--log", "NONE", "--report", "NONE", "--console", "none"])
@@ -497,7 +483,7 @@ fn a_full_disk_stops_the_lane_once_with_a_clear_message() {
 const PORTAL_OVERLAY: &str = ".devcontainer/docker-compose-robot-portal.yml";
 
 #[test]
-fn every_compose_call_in_run_battery_follows_the_env_file_and_the_libraries_export() {
+fn every_compose_call_in_run_battery_follows_the_env_file() {
     let script = read("scripts/e2e/run-battery.sh");
     let body = script
         .find("\nif $dry_only; then")
@@ -513,15 +499,13 @@ fn every_compose_call_in_run_battery_follows_the_env_file_and_the_libraries_expo
     .filter_map(|call| script[body..].find(call).map(|index| body + index))
     .min()
     .expect("a Compose call");
-    let export = script
-        .find("export STEP_E2E_ROBOT_LIBRARIES=$libraries")
-        .expect("the libraries export");
-    assert!(export < first_call);
     let env_file = script
         .find("[[ -f .devcontainer/.env ]] || cp .devcontainer/.env.development")
         .expect("the env file");
     assert!(env_file < first_call);
     assert!(!script.contains("/nonexistent"));
+    // No overlay needs a variable only run-battery.sh provides.
+    assert!(!script.contains("STEP_E2E_ROBOT_LIBRARIES"));
 }
 
 /// The text of `script` from `start` to the first `end` after it.
@@ -534,13 +518,17 @@ fn section<'a>(script: &'a str, start: &str, end: &str) -> &'a str {
 #[test]
 fn a_kept_run_is_removed_only_through_a_configuration_compose_can_read() {
     // Compose's down on an unreadable configuration removes the project named in
-    // .devcontainer/.env instead: a developer's stack.
+    // .devcontainer/.env instead: a developer's stack. The overlays require no variable
+    // (`${NAME:?...}`), so the down path reads them as the run did.
     let battery = read("scripts/e2e/run-battery.sh");
     let down = section(&battery, "\nif $down; then", "\nfi\n");
-    let export = down
-        .find("export STEP_E2E_ROBOT_LIBRARIES=")
-        .expect("the export");
-    assert!(export < down.find("scripts/e2e/run.sh --down").expect("the down"));
+    assert!(down.contains("scripts/e2e/run.sh --down"));
+    for overlay in [
+        PORTAL_OVERLAY,
+        ".devcontainer/docker-compose-robot-credential-issuer.yml",
+    ] {
+        assert!(!read(overlay).contains(":?"), "{overlay}");
+    }
     let run = read("scripts/e2e/run.sh");
     let teardown = section(&run, "\nteardown() {", "\n}\n");
     let check = teardown.find("compose config --quiet").expect("the check");
@@ -549,23 +537,44 @@ fn a_kept_run_is_removed_only_through_a_configuration_compose_can_read() {
 }
 
 #[test]
-fn the_browser_service_mounts_the_real_robot_libraries() {
+fn the_browser_service_runs_the_playwright_image_s_own_server() {
+    // The image and the server it runs are one Playwright release, whose major.minor the
+    // server requires of step-robot's client.
+    let overlay = read(PORTAL_OVERLAY);
+    let release =
+        Regex::new(r"mcr\.microsoft\.com/playwright:v(\d+\.\d+\.\d+)-noble@sha256:[0-9a-f]{64}")
+            .expect("pattern")
+            .captures(&overlay)
+            .expect("the pinned Playwright image")[1]
+            .to_string();
+    let minor = |version: &str| version.rsplit_once('.').expect("a version").0.to_string();
+    assert_eq!(
+        minor(&release),
+        minor(step_robot::browser::PLAYWRIGHT_VERSION)
+    );
     if !docker() {
         return;
     }
-    assert_eq!(compose_config(&[], &[], false).status, 0);
-    assert_ne!(compose_config(&[PORTAL_OVERLAY], &[], false).status, 0);
-    let resolved = compose_config(&[PORTAL_OVERLAY], &[], true);
+    assert_eq!(compose_config(&[], &[]).status, 0);
+    let resolved = compose_config(&[PORTAL_OVERLAY], &[]);
     assert_eq!(resolved.status, 0);
     let services = resolved.services.expect("services");
-    let libraries: Vec<(Json, bool)> = services["portal-browser"]["volumes"]
-        .as_array()
-        .expect("volumes")
-        .iter()
-        .filter(|mount| mount["target"] == "/opt/robot-framework")
-        .map(|mount| (mount["source"].clone(), truthy(mount.get("read_only"))))
-        .collect();
-    assert_eq!(libraries, [(Json::from(resolved.directory.as_str()), true)]);
+    let browser = &services["portal-browser"];
+    assert!(!truthy(browser.get("volumes")), "{browser}");
+    assert!(!truthy(browser.get("environment")), "{browser}");
+    assert_eq!(
+        browser["entrypoint"],
+        serde_json::json!([
+            "npx",
+            "--yes",
+            format!("playwright-core@{release}"),
+            "run-server",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "3333"
+        ])
+    );
     for name in ["voting-portal", "admin-portal", "portal-browser"] {
         assert!(!truthy(services[name].get("ports")), "{name}");
         assert!(!truthy(services[name].get("container_name")), "{name}");
@@ -588,11 +597,7 @@ fn the_portal_images_take_the_run_tag_and_default_to_local() {
         return;
     }
     let image = |tag: &str, service: &str| {
-        let resolved = compose_config(
-            &[PORTAL_OVERLAY],
-            &[("STEP_E2E_IMAGE_TAG", Some(tag))],
-            true,
-        );
+        let resolved = compose_config(&[PORTAL_OVERLAY], &[("STEP_E2E_IMAGE_TAG", Some(tag))]);
         assert_eq!(resolved.status, 0);
         resolved.services.expect("services")[service]["image"].clone()
     };

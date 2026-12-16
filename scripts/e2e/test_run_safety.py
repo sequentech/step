@@ -801,8 +801,6 @@ elif args[0] == "compose" and "config" in args:
             services[name] = {"image": f"step-backend-e2e-{name}:{tag}", "build": {"context": "."}}
         services["portal-browser"] = {"image": "playwright", "depends_on": {"voting-portal": {}}}
     print(json.dumps({"services": services}))
-elif args[0] == "compose" and "run" in args and "-c" in args:
-    print("3.11")
 elif args[0] == "compose" and "run" in args and "bootstrap" in args and mode == "bootstrap-failure":
     sys.exit(9)
 elif args[0] == "compose" and "run" in args and "--outputdir" in args:
@@ -813,9 +811,11 @@ elif args[0] == "compose" and "run" in args and "--outputdir" in args:
                       '</stat></total></statistics></robot>' % os.environ.get("FAKE_LANE_SELECTED", "1"))
     sys.exit(1 if mode == "lane-failure" else 0)
 """
+# python3 logs every module it is asked to run (pip, robot, rebot...) and runs nothing else
+# than the project lock, which run.sh shares with the battery.
 FAKE_PYTHON = r"""#!/bin/sh
-case "$1 $2" in
-    "-m pip"|"-m robot.rebot") echo "$*" >> "$FAKE_PYTHON_LOG"; exit 0 ;;
+case "$1" in
+    -m) echo "$*" >> "$FAKE_PYTHON_LOG"; exit 0 ;;
 esac
 exec "$FAKE_REAL_PYTHON" "$@"
 """
@@ -853,7 +853,7 @@ def real_step_robot():
 
 
 class BatteryRunSafety(unittest.TestCase):
-    """scripts/e2e/run-battery.sh over OVCS's run.sh, with fake Docker, pip and step-robot.
+    """scripts/e2e/run-battery.sh over OVCS's run.sh, with fake Docker, Python and step-robot.
 
     The harness tools are step-robot subcommands: a built step-robot (STEP_E2E_STEP_ROBOT, else
     packages/target/debug/step-robot) runs those the fake does not stand in for.
@@ -1027,6 +1027,11 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertIn("/out/robot/browser/explorer", lane)
         self.assertIn(overlay, lane)
         self.assertEqual(len(self.compose("down")), 1)
+        # No Robot Framework, Playwright package or Python driver check: the browser lane is
+        # step-robot's, and portal-browser runs its image's own Playwright server.
+        self.assertFalse(any(line.startswith("-m ") for line in self.python_log.read_text().splitlines()))
+        self.assertFalse(any("python3" in args for args in self.compose("run")))
+        self.assertNotIn("STEP_E2E_ROBOT_LIBRARIES", (self.root / "scripts/e2e/run-battery.sh").read_text())
 
     def test_a_failing_bootstrap_still_removes_the_stack(self):
         result = self.run_battery("--lanes", "stack", "--skip-images", "--skip-build",
@@ -1217,9 +1222,8 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertIn("lane-coreANDfamily:ballot", lane)
         logged = self.python_log.read_text()
         self.assertIn("coverage --strict --require-lanes core", logged)
-        # Robot Framework is installed only for the browser lane, and so is the combined log.
-        self.assertNotIn("-m pip", logged)
-        self.assertNotIn("-m robot.rebot", logged)
+        # Neither pip nor Robot Framework's rebot: step-robot writes every report.
+        self.assertFalse(any(line.startswith("-m ") for line in logged.splitlines()))
 
     def lane_runs(self):
         return [a for a in self.compose("run") if "--outputdir" in a]
@@ -1388,10 +1392,11 @@ class BatteryRunSafety(unittest.TestCase):
         missing = self.root / ".cache/backend-e2e/bin/step-robot"
         self.assertIn(f"Missing battery tool(s): {missing}", result.stderr)
         self.assertEqual(self.compose("up"), [])
-        # Without the issuer the browser lane needs no step-robot binary.
+        # Without the issuer the browser lane still needs it: step-robot runs the lane.
         result = self.run_battery("--lanes", "browser", "--skip-images", "--skip-build",
                                   STEP_E2E_PROJECT="battery-issuer-tool")  # fmt: skip
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"Missing battery tool(s): {missing}", result.stderr)
 
 
 if __name__ == "__main__":

@@ -64,21 +64,17 @@ services:
       timeout: 5s
       retries: 40
 
-  # Keep the tag equal to playwright in scripts/e2e/robot/battery/portal/requirements-browser.txt.
+  # Microsoft's Playwright image runs its own Playwright server; step-robot's browser keywords
+  # connect to it. Neither Microsoft image ships the Playwright package (their browsers do
+  # come installed), so npx fetches playwright-core of the image's version at start. Keep the
+  # two versions equal, and their major.minor equal to PLAYWRIGHT_VERSION in
+  # packages/step-robot/src/browser/connection.rs: the server refuses another client release.
   portal-browser:
-    image: mcr.microsoft.com/playwright/python:v1.65.3-noble@sha256:480ed4660a817474a498c4d4f8cd58871a6d4354e57aa048d8ed53c3f2cc17f6
+    image: mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5
     network_mode: service:voting-portal
     init: true
     shm_size: 1gb
-    volumes:
-      - type: bind
-        source: ${STEP_E2E_ROBOT_LIBRARIES:?run-battery.sh provides the Robot libraries}
-        target: /opt/robot-framework
-        read_only: true
-    environment:
-      PYTHONPATH: /opt/robot-framework
-      PYTHONDONTWRITEBYTECODE: "1"
-    entrypoint: ["python3", "-m", "playwright", "run-server", "--host", "0.0.0.0", "--port", "3333"]
+    entrypoint: ["npx", "--yes", "playwright-core@1.65.2", "run-server", "--host", "0.0.0.0", "--port", "3333"]
     depends_on:
       voting-portal: {condition: service_started}
     healthcheck:
@@ -86,6 +82,8 @@ services:
       interval: 3s
       timeout: 5s
       retries: 40
+      # npx downloads the server first.
+      start_period: 120s
 
   driver:
     environment:

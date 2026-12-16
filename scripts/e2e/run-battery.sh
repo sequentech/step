@@ -138,18 +138,6 @@ if [[ ${STEP_E2E_COVERAGE:-0} != 0 ]]; then
     exit 2
 fi
 
-# Robot Framework and Playwright run only the browser lane, whose keyword libraries are Python.
-install_robot() {
-    python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps \
-        --no-compile --require-hashes --target "$1" -r scripts/e2e/robot/requirements.txt
-}
-# Playwright for the driver's interpreter (CPython 3.11, Linux x86_64), shared with portal-browser.
-install_browser() {
-    python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps \
-        --no-compile --require-hashes --python-version 3.11 --implementation cp \
-        --platform manylinux_2_28_x86_64 --platform manylinux1_x86_64 --upgrade \
-        --target "$1" -r "$battery/portal/requirements-browser.txt"
-}
 lane_filters() {
     local tag=$1 include filter
     if ((${#includes[@]})); then
@@ -183,8 +171,8 @@ check_selection() {
         ${chosen[@]+"${chosen[@]}"} "${targets[@]/#/--target=}" --target=scripts/e2e/robot/plurality.robot "$@"
 }
 
-# Dry-run every selected lane with its own selection (step-robot, the browser lane's pending
-# Python keywords included), check the harness, and fail a selection that chooses no case.
+# Dry-run every selected lane with its own selection, check the harness, and fail a selection
+# that chooses no case.
 # Runs before any build or Docker call.
 dry_lanes() {
     local dry status=0 lane arg args
@@ -243,12 +231,6 @@ if $down; then
     else
         unset STEP_E2E_COMPOSE_OVERLAY
     fi
-    # The portal overlay requires the libraries mount. Without it Compose cannot read the
-    # configuration, and its down falls back to the project named in .devcontainer/.env,
-    # a developer's stack. Removing the containers needs only an existing directory.
-    libraries=$(mktemp -d)
-    trap 'rm -rf -- "$libraries"' EXIT
-    export STEP_E2E_ROBOT_LIBRARIES=$libraries
     STEP_E2E_RUN_TOKEN=$token DOCKER=$DOCKER scripts/e2e/run.sh --down
     rm -f -- "$retained"
     exit 0
@@ -310,10 +292,6 @@ read -r background_seed seed_source <<< "$seed_line"
 [[ -n ${background_seed:-} ]] || exit 2
 echo "Background seed $background_seed ($seed_source); replay commands in $OUTPUT/background-seed.json"
 
-# The portal overlay mounts the Robot libraries, so they exist before any Compose call.
-libraries=$(mktemp -d)
-trap 'rm -rf -- "$libraries"' EXIT
-export STEP_E2E_ROBOT_LIBRARIES=$libraries
 files=(-f .devcontainer/docker-compose.yml -f .devcontainer/docker-compose-ci.yml)
 for overlay in ${overlays[@]+"${overlays[@]}"}; do files+=(-f "$overlay"); done
 compose() {
@@ -359,10 +337,6 @@ battery_tools() {
 }
 
 dry_lanes
-if selected browser; then
-    install_robot "$libraries"
-    install_browser "$libraries"
-fi
 if $build_only; then
     STEP_E2E_MIN_FREE_GB=${STEP_E2E_MIN_FREE_GB:-0} STEP_E2E_WARN_FREE_GB=${STEP_E2E_WARN_FREE_GB:-10} \
         free_space build || exit 1
@@ -512,7 +486,7 @@ robot_in() {
         --env "STEP_E2E_CREDENTIAL_ISSUER=$credential_issuer" --env "STEP_E2E_PRODUCT=$product" \
         --env "STEP_E2E_EVIDENCE_DIR=${STEP_E2E_EVIDENCE-/out/robot/$lane/evidence}" \
         "${runner[@]}" \
-        --listener scripts.e2e.journeys.lane_guard.LaneGuard \
+        --listener LaneGuard \
         --variable "BACKGROUND_SEED:$background_seed" --metadata "Background seed:$background_seed" \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
     if [[ -n $watchdog ]]; then kill "$watchdog" 2>/dev/null || true; fi
@@ -522,12 +496,6 @@ report() {
     for lane in core plurality stack browser; do
         [[ -f "$results/$lane/output.xml" ]] && outputs+=("$results/$lane/output.xml")
     done
-    # One log and report of every lane, while Robot Framework is installed for the browser lane
-    # (step-robot writes no log.html or report.html).
-    if ((${#outputs[@]})) && [[ -d $libraries/robot ]]; then
-        PYTHONPATH="$libraries" python3 -m robot.rebot --name 'Configuration battery' \
-            --outputdir "$results/combined" --output output.xml --nostatusrc "${outputs[@]}" || true
-    fi
     [[ $coverage_mode == strict ]] && mode=--strict
     $nightly && set=all
     for lane in core stack browser; do selected "$lane" && ran+=("$lane"); done
@@ -560,7 +528,6 @@ finish() {
     else
         teardown || status=1
     fi
-    rm -rf -- "$libraries"
     exit "$status"
 }
 trap finish EXIT
@@ -579,12 +546,6 @@ if $stack_lanes; then
         --keep --bootstrap-only --no-service-logs --skip-images --skip-build
     if selected browser; then
         compose up --detach --wait --wait-timeout 600 --no-build "${portals[@]}"
-        driver_python=$(compose run --rm --no-deps -T --entrypoint python3 driver -c \
-            'import sys; print("%d.%d" % sys.version_info[:2])')
-        if [[ $driver_python != 3.11 ]]; then
-            echo "The driver runs Python $driver_python; the browser wheels are for 3.11" >&2
-            exit 1
-        fi
     fi
 else
     assert_unused_project
