@@ -9476,6 +9476,7 @@ dependencies = [
  "ureq",
  "url",
  "uuid",
+ "zip 2.4.2",
 ]
 
 [[package]]

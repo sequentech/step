@@ -221,7 +221,10 @@ impl Library for BatteryElection {
         self
     }
 
-    fn end_test(&mut self, _ctx: &mut Ctx<'_>) {
+    fn end_test(&mut self, ctx: &mut Ctx<'_>) {
+        // The case's evidence for the Election Test Explorer, when the lane asks for it
+        // (super::evidence); it never changes the result.
+        super::evidence::capture_test(ctx, self.event.as_deref());
         self.cleanup();
     }
 

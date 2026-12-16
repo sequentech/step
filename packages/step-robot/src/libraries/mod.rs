@@ -15,6 +15,7 @@ pub mod battery_election;
 pub mod election_rules;
 pub mod election_stack;
 pub mod event_contracts;
+pub mod evidence;
 pub mod fixtures;
 pub mod journeys;
 pub mod lane_guard;

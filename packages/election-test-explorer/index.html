@@ -5,7 +5,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-src 'self'; base-uri 'none'; form-action 'none'">
     <title>Election Test Explorer · Sequent</title>
     <style>/* styles */</style>
 </head>
@@ -16,12 +16,24 @@
         <span id="mode"></span>
     </header>
     <div id="notice" role="status" hidden></div>
+    <div id="announce" class="visually-hidden" aria-live="polite"></div>
     <main>
         <section id="runs" aria-label="Lanes"></section>
         <aside>
             <h2>Tests <span id="count"></span></h2>
-            <input type="search" id="search" aria-label="Find a test" placeholder="Search name, suite, tag or file">
+            <div class="search">
+                <input type="search" id="search" role="combobox" aria-autocomplete="list" aria-expanded="false"
+                    aria-controls="suggestions" aria-describedby="search-hint" aria-label="Find a test"
+                    autocomplete="off" spellcheck="false" placeholder="Search name, suite, tag or file">
+                <ul id="suggestions" role="listbox" aria-label="Suggestions" hidden></ul>
+            </div>
+            <p id="search-hint" class="hint">Type to get tag, suite and file suggestions. <code>tag:</code>, <code>suite:</code> and <code>file:</code> terms all have to match.</p>
             <div id="filters" role="group" aria-label="Filter by status"></div>
+            <details id="tag-index">
+                <summary>Tags <span id="tag-total" class="count"></span></summary>
+                <input type="search" id="tag-filter" aria-label="Filter tags" placeholder="Filter tags" autocomplete="off" spellcheck="false">
+                <div id="tag-groups"></div>
+            </details>
             <nav aria-label="Tests by suite" id="cases"></nav>
         </aside>
         <article aria-label="Selected test" id="scenario"></article>

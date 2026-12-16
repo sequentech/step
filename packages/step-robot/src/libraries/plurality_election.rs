@@ -70,6 +70,11 @@ impl Library for PluralityElection {
         self
     }
 
+    fn end_test(&mut self, ctx: &mut Ctx<'_>) {
+        // The case leaves its event's evidence when the lane asks for it (super::evidence).
+        super::evidence::capture_test(ctx, self.event.as_deref());
+    }
+
     fn close(&mut self) {
         if let Some(cli) = self.cli.take() {
             cli.close();

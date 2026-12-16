@@ -29,7 +29,7 @@ from robot.api import logger
 from robot.api.deco import keyword, library
 
 from scripts.e2e.journeys import diagnostics, fixtures
-from scripts.e2e.robot.battery.common import settings
+from scripts.e2e.robot.battery.common import evidence, settings
 from scripts.e2e.robot.battery.common.product import is_ovcs
 
 def file_sha256(path):
@@ -957,7 +957,12 @@ class BatteryElection:
             self.cleanup()
 
     def _end_test(self, data, result):
-        self.cleanup()
+        # The case's evidence for the Election Test Explorer, when the lane asks for it
+        # (common/evidence.py); it never changes the result.
+        try:
+            evidence.capture_test(data, result, self.event)
+        finally:
+            self.cleanup()
 
     @keyword("remove the local fixture and CLI session")
     def cleanup(self):

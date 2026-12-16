@@ -48,3 +48,19 @@ test("an empty or green run says so", () => {
     assert.match(summarize({runs: [{name: "Core lane", complete: true, status: "passed", counts: counts(1, 0)}],
         tests: [{...failure, status: "passed"}]}), /No test failed/)
 })
+
+test("a failed test says what its message usually means and what was captured", () => {
+    const markdown = summarize({
+        runs: [{name: "Browser lane", complete: true, status: "failed", counts: counts(0, 1)}],
+        tests: [{...failure, message: "The candidate form shows '' for external_id, not 'ext-1'",
+            files: [{label: "Election event export"}], views: [{label: "Event in the admin portal"}]}],
+    })
+    assert.match(markdown, /\*\*Expected:\*\* ext&#45;1 · \*\*Actual:\*\* \(empty\)/)
+    assert.match(markdown, /\*\*What it usually means:\*\* An admin form shows another value than the one written\./)
+    assert.match(markdown, /\*\*Where to look next:\*\* Rerun the test alone/)
+    assert.match(markdown, /\*\*Evidence in the Explorer:\*\* Election event export, Event in the admin portal/)
+    // The message of the failed step stands in when the test has none.
+    const quiet = summarize({runs: [], tests: [{...failure, message: undefined,
+        steps: [{title: "Then", status: "failed", message: "Test timeout 10 minutes exceeded."}]}]})
+    assert.match(quiet, /The test or a keyword ran out of time/)
+})

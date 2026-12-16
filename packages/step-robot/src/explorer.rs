@@ -234,6 +234,10 @@ fn test(node: Node<'_, '_>, suite: &str, source: &str) -> Json {
     out.insert("id".into(), json!(format!("{suite}.{name}")));
     out.insert("suite".into(), json!(suite));
     out.insert("name".into(), json!(name));
+    // Robot's own id (`s1-s2-t3`), which names the test's evidence folder.
+    if let Some(id) = node.attribute("id") {
+        out.insert("robotId".into(), json!(id));
+    }
     if !source.is_empty() {
         out.insert("source".into(), json!(source));
     }
@@ -497,6 +501,7 @@ mod tests {
         assert_eq!(data["metadata"]["Background seed"], "1");
         let test = &data["tests"][0];
         assert_eq!(test["id"], "Core lane.Ballot.Bo marks Mayor invalid");
+        assert_eq!(test["robotId"], "s1-s1-t1");
         assert_eq!(
             test["source"],
             "scripts/e2e/robot/battery/ballot/ballot-meaning.robot"
