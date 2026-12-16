@@ -17,6 +17,7 @@
     </header>
     <div id="notice" role="status" hidden></div>
     <div id="announce" class="visually-hidden" aria-live="polite"></div>
+    <nav id="views" aria-label="Views" hidden></nav>
     <main>
         <section id="runs" aria-label="Lanes"></section>
         <aside>
@@ -28,7 +29,12 @@
                 <ul id="suggestions" role="listbox" aria-label="Suggestions" hidden></ul>
             </div>
             <p id="search-hint" class="hint">Type to get tag, suite and file suggestions. <code>tag:</code>, <code>suite:</code> and <code>file:</code> terms all have to match.</p>
+            <p id="search-terms" class="hint"><code>field:scope.field</code> and <code>value:</code> find the tests that cover a configuration field or level.</p>
             <div id="filters" role="group" aria-label="Filter by status"></div>
+            <label class="order">Order <select id="order" aria-label="Order of the tests">
+                <option value="suite">by suite, as run</option>
+                <option value="duration">slowest first</option>
+            </select></label>
             <details id="tag-index">
                 <summary>Tags <span id="tag-total" class="count"></span></summary>
                 <input type="search" id="tag-filter" aria-label="Filter tags" placeholder="Filter tags" autocomplete="off" spellcheck="false">

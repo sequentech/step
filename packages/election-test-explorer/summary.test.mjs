@@ -3,7 +3,7 @@
 
 import {strict as assert} from "node:assert"
 import {test} from "node:test"
-import {summarize} from "./summary.mjs"
+import {codeSpan, summarize} from "./summary.mjs"
 
 const counts = (passed, failed) => ({passed, failed, skipped: 0, "not-run": 0})
 const failure = {
@@ -63,4 +63,17 @@ test("a failed test says what its message usually means and what was captured", 
     const quiet = summarize({runs: [], tests: [{...failure, message: undefined,
         steps: [{title: "Then", status: "failed", message: "Test timeout 10 minutes exceeded."}]}]})
     assert.match(quiet, /The test or a keyword ran out of time/)
+})
+
+test("a failed test's replay command is offered as a code span, per product", () => {
+    const run = product => ({name: "Stack lane", complete: true, status: "failed", counts: counts(0, 1),
+        metadata: {Product: product, Lane: "stack", Paths: "tally", "Background seed": "9"}})
+    const ovcs = summarize({runs: [run("ovcs")], tests: [failure]})
+    assert.match(ovcs, /- \*\*Replay locally:\*\* `` scripts\/e2e\/run-battery\.sh --lanes stack --paths tally --test 'Alice wins' --seed 9 ``/)
+    const release = summarize({runs: [run("release-10.1")], tests: [failure]})
+    assert.match(release, /`` scripts\/e2e\/run\.sh --suite robot --lanes stack --paths tally --test 'Alice wins' --seed 9 ``/)
+    // A run that does not name its product offers none; a name a code span cannot hold neither.
+    assert.doesNotMatch(summarize({runs: [{...run("ovcs"), metadata: {}, name: "Odd"}], tests: [failure]}), /Replay/)
+    assert.doesNotMatch(summarize({runs: [run("ovcs")], tests: [{...failure, name: "a `b` c"}]}), /Replay/)
+    assert.equal(codeSpan("x\ny"), null)
 })

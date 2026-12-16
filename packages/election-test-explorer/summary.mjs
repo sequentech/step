@@ -5,6 +5,7 @@ import {realpath} from "node:fs/promises"
 import {pathToFileURL} from "node:url"
 import {snapshot} from "./index.mjs"
 import {comparison, failedPath, interpret} from "./interpret.mjs"
+import {replayCommand} from "./replay.mjs"
 
 const NAMES = {passed: "Passed", failed: "Failed", skipped: "Skipped", "not-run": "Not run", running: "Incomplete"}
 const LIMIT = 500 * 1024
@@ -13,6 +14,12 @@ const LIMIT = 500 * 1024
 export function cell(value) {
     return String(value).replace(/[\r\n\t]+/g, " ").replace(/[^\p{L}\p{N} .,;?!()+=−–→]/gu,
         char => "&#" + char.codePointAt(0) + ";")
+}
+
+// A command as a Markdown code span, where nothing is a link, a mention or HTML; none for
+// a command a code span cannot hold.
+export function codeSpan(command) {
+    return /^[^`\r\n]{1,2000}$/.test(command) ? "`` " + command + " ``" : null
 }
 
 export function summarize(report) {
@@ -53,6 +60,9 @@ export function summarize(report) {
                     "- **Where to look next:** " + cell(found.next))
             }
         }
+        const replay = replayCommand(test, runs[test.run])
+        const code = replay && codeSpan(replay.command)
+        if (code) section.push("- **Replay locally:** " + code)
         const captured = [...(test.files || []), ...(test.views || [])].map(item => item.label)
         if (captured.length) section.push("- **Evidence in the Explorer:** " + cell(captured.join(", ").slice(0, 400)))
         section.push("")

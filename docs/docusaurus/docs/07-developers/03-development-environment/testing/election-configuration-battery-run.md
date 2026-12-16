@@ -74,7 +74,7 @@ or another run's project.
 4. Read `coverage/coverage.md` under the output directory the runner prints at the start
    (`.cache/backend-e2e/<project>` by default), and open every lane's stories, steps and failures
    in the [Election Test Explorer](https://github.com/sequentech/step/blob/ovcs/packages/election-test-explorer/README.md):
-   `node packages/election-test-explorer/index.mjs serve <output dir>/robot`. Each lane's
+   `node packages/election-test-explorer/index.mjs serve <output dir>`. Each lane's
    `robot/<lane>/output.xml` is Robot's schema 5 for any other result tool.
 
 ### Evidence, downloads and portal views
@@ -90,12 +90,44 @@ them to the Explorer:
 
 ```bash
 scripts/e2e/build-explorer-embeds.sh .cache/explorer-embeds
-node packages/election-test-explorer/index.mjs serve <output dir>/robot --embeds .cache/explorer-embeds
+node packages/election-test-explorer/index.mjs serve <output dir> --embeds .cache/explorer-embeds
 ```
 
 The Explorer also lists every tag with its count, suggests tags, suites and files as you search
 (`tag:`, `suite:` and `file:` terms combine), and explains a failure: the step that failed, the
-error, expected against actual, and what such an error usually means.
+error, expected against actual, what such an error usually means, and a link that opens the
+download or portal view tab the failed step is about.
+
+### Replaying a test, coverage, families, benchmarks and history
+
+Every test in the Explorer shows the command that runs it again locally, with a copy button:
+`scripts/e2e/run-battery.sh --lanes L --paths P --test 'NAME' --seed N`, with the lane, the paths
+and the background seed of the run it came from (step-robot records the product, lane, paths,
+commit and Actions run id in each lane's Explorer data). A failed test's command is also in the
+failure panel and in the CI job summary.
+
+Served from the whole output directory, the Explorer adds views beside **Tests**:
+
+- **Coverage**: every reviewed configuration row of `coverage/row-states.json` with its state, and
+  each level with its credits and the cases that cover it; a case opens its test. In the test list,
+  `field:scope.field` and `value:level` find the tests that cover a field or level.
+- **Enum variants**: from `coverage/enum-variants.json` when the run has one, which variants of each
+  enum are covered at runtime, only through the admin portal, only in storage, refused,
+  unreachable or missing.
+- **Families**: each battery family's rows (`scripts/e2e/robot/battery/*/family.json`) as a grid of
+  its five factors, with the matched controls and the four corners marked and each row's case and
+  status.
+- **Benchmarks**: each metric of `benchmarks/run.json` (or an older run's `tally-benchmark/run.json`)
+  with its value, allowance, verdict and a sparkline of the recorded runs.
+- **Slowest**: per lane, the slowest tests and story steps; the test list can also be ordered by
+  duration.
+- **History**: with `--history FILE`, each test's pass rate and duration trend over recorded runs,
+  and the tests that both passed and failed on one commit (flaky).
+
+A generated election a test failed on (`random-election/<seed>.json`) is shown on that test with its
+replay command. Compare two runs (results directories or Actions run ids) with
+`node packages/election-test-explorer/index.mjs diff A B --out NEW_DIR`: status changes, new and
+removed tests, and durations that changed by more than 20% (when either is at least one second).
 
 A stack run needs free space for Docker's data and the results: below `STEP_E2E_MIN_FREE_GB`
 (20 GB by default) the run stops before the stack starts and before each lane.
@@ -236,7 +268,7 @@ touches the same paths runs only the plurality shard, to record the tally benchm
 | `build` | Builds step-robot, the native tools, the binaries and the images once and uploads them |
 | `battery` | One job per shard, each with its own stack from the build job's images and binaries |
 | `embeds` | Builds the voting-portal and admin-portal embeds the Explorer frames for a test's ballot, event and tally |
-| `coverage` | Checks the expected reports and strict coverage across the shards, including when a dependency fails, and publishes one Election Test Explorer for every shard, with its evidence and the embeds |
+| `coverage` | Checks the expected reports and strict coverage across the shards, including when a dependency fails, and publishes one Election Test Explorer for every shard, with its evidence, the embeds, the run's coverage and the history of full runs |
 
 The shard plan is the only list of shards: the matrix, the coverage job's expected shards and
 `step-robot check-harness` all read it. `step-robot check-harness` fails unless every lane-tagged

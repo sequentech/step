@@ -290,6 +290,9 @@ STEP_E2E_UID=$(id -u) STEP_E2E_GID=$(id -g)
 RUN_TOKEN=$$-$RANDOM-$RANDOM
 OWNERSHIP_FILE=$OUTPUT/.owned-$RUN_TOKEN
 
+# The Explorer's run metadata: with the lane, paths and seed, a test's replay command; with the
+# commit and the Actions run, its history (packages/step-robot/src/explorer.rs).
+commit=$(git rev-parse HEAD 2> /dev/null || true)
 # The seeded background suites read BACKGROUND_SEED; the seed and its replay commands are recorded.
 seed_line=$("$STEP_ROBOT" background-seed ${seed:+--seed "$seed"} \
     --record "$OUTPUT/background-seed.json") || exit 2
@@ -490,6 +493,8 @@ robot_in() {
         --env "STEP_E2E_TMP_REPORT=${STEP_E2E_TMP_REPORT:-}" \
         --env "STEP_E2E_CREDENTIAL_ISSUER=$credential_issuer" --env "STEP_E2E_PRODUCT=$product" \
         --env "STEP_E2E_EVIDENCE_DIR=${STEP_E2E_EVIDENCE-/out/robot/$lane/evidence}" \
+        --env "STEP_E2E_LANE=$lane" --env "STEP_E2E_PATHS=$paths" --env "STEP_E2E_COMMIT=$commit" \
+        --env "STEP_E2E_RUN_ID=${GITHUB_RUN_ID:-}" \
         "${runner[@]}" \
         --listener LaneGuard \
         --variable "BACKGROUND_SEED:$background_seed" --metadata "Background seed:$background_seed" \
