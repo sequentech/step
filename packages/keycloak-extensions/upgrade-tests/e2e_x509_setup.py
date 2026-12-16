@@ -24,11 +24,13 @@ from typing import Optional
 
 from common import (
     HARVEST_DOMAIN,
+    KEYCLOAK_BROWSER_URL,
     KEYCLOAK_MTLS_URL,
     KEYCLOAK_NGINX_HOST,
     OUT,
     TENANT_ID,
     Checks,
+    auth_path,
     data,
     errors,
     event_realm,
@@ -262,14 +264,32 @@ def main() -> int:
             f"HTTP {status}",
         )
 
+    # The certificate login returns to the broker at KEYCLOAK_BROWSER_URL, and the check below to
+    # KEYCLOAK_MTLS_URL. New events may allow only the environment's public Keycloak URL.
+    client = keycloak("GET", f"/{realm}/clients?clientId=voting-portal-certs").json()[0]
+    needed = {f"{KEYCLOAK_BROWSER_URL}/*", f"{KEYCLOAK_MTLS_URL}/*"}
+    missing = sorted(needed - set(client["redirectUris"]))
+    if missing:
+        checks.note(
+            f"voting-portal-certs does not allow {', '.join(missing)}: adding to the test realm"
+        )
+        client["redirectUris"] += missing
+        status = keycloak("PUT", f"/{realm}/clients/{client['id']}", client).status
+        checks.check(
+            "align voting-portal-certs redirects (test realm only)",
+            status == 204,
+            f"HTTP {status}",
+        )
+
     # Waits until Keycloak trusts the CA (UrlTruststoreProvider refresh). Keycloak's nginx certificate
     # lookup also caches trust anchors from the first certificate login after it starts, so that first
     # login has to happen after the import.
-    redirect = urllib.parse.quote(f"{KEYCLOAK_MTLS_URL}/upgrade-tests", safe="")
-    auth_path = f"/realms/{realm}/protocol/openid-connect/auth?client_id=voting-portal-certs&response_type=code&scope=openid&redirect_uri={redirect}"
+    login_path = auth_path(
+        realm, "voting-portal-certs", f"{KEYCLOAK_MTLS_URL}/upgrade-tests"
+    )
     location = ""
     for _ in range(READINESS_ATTEMPTS):
-        response = mtls_get(auth_path, "voter")
+        response = mtls_get(login_path, "voter")
         location = response.getheader("Location") or ""
         if response.status == 302 and "code=" in location:
             break
@@ -277,9 +297,11 @@ def main() -> int:
     checks.check(
         "Keycloak accepts the voter certificate",
         "code=" in location,
-        re.sub(r"code=[^&]*", "code=…", location)[:200]
-        if "code=" in location
-        else "not accepted. If these checks already ran since Keycloak started, restart it: it keeps the first CA",
+        (
+            re.sub(r"code=[^&]*", "code=…", location)[:200]
+            if "code=" in location
+            else "not accepted. If these checks already ran since Keycloak started, restart it: it keeps the first CA"
+        ),
     )
 
     save_state(e2e_cert_voter=VOTER)
