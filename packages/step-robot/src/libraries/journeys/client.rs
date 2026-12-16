@@ -999,6 +999,9 @@ pub fn step_cli_error(message: impl std::fmt::Display) -> Failure {
 
 /// step-cli in a private directory: it keeps its session beside the path it
 /// was started from, so each session runs a hard link of the one binary.
+/// How long one step-cli command may run.
+const STEP_CLI_TIMEOUT: Duration = Duration::from_secs(900);
+
 pub struct StepCli {
     /// The session's directory.
     pub directory: PathBuf,
@@ -1046,7 +1049,21 @@ impl StepCli {
         args: &[String],
         check: bool,
     ) -> Result<(i32, String), Failure> {
-        let (code, output, _) = self.run_inner(ctx, args, check, None)?;
+        self.run_within(ctx, args, check, STEP_CLI_TIMEOUT)
+    }
+
+    /// [`StepCli::run`] with another limit than its fifteen minutes.
+    ///
+    /// # Errors
+    /// See [`StepCli::run`].
+    pub fn run_within(
+        &self,
+        ctx: &mut Ctx<'_>,
+        args: &[String],
+        check: bool,
+        timeout: Duration,
+    ) -> Result<(i32, String), Failure> {
+        let (code, output, _) = self.run_inner(ctx, args, check, None, timeout)?;
         Ok((code, output))
     }
 
@@ -1070,7 +1087,9 @@ impl StepCli {
         expected: &[(String, String)],
     ) -> Result<Vec<(String, bool)>, Failure> {
         let args = vec!["step".to_string(), "list-trustees".to_string()];
-        Ok(self.run_inner(ctx, &args, true, Some(expected))?.2)
+        Ok(self
+            .run_inner(ctx, &args, true, Some(expected), STEP_CLI_TIMEOUT)?
+            .2)
     }
 
     fn run_inner(
@@ -1079,6 +1098,7 @@ impl StepCli {
         args: &[String],
         check: bool,
         expected_trustees: Option<&[(String, String)]>,
+        timeout: Duration,
     ) -> Result<RunOutcome, Failure> {
         static ANSI: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[a-zA-Z]").expect("valid pattern"));
@@ -1094,7 +1114,7 @@ impl StepCli {
             ctx,
             &self.binary,
             args,
-            Duration::from_secs(900),
+            timeout,
             &[("NO_COLOR", "1"), ("HOME", home.as_str())],
         );
         let finished = match finished {
@@ -1103,7 +1123,10 @@ impl StepCli {
                 ctx.check_timeout()?;
                 return Err(named(
                     "TimeoutExpired",
-                    process::timeout_expired(&process::command_line(&self.binary, args), 900),
+                    process::timeout_expired(
+                        &process::command_line(&self.binary, args),
+                        timeout.as_secs(),
+                    ),
                 ));
             }
             Err(NotFinished::Spawn(error)) => return Err(named("OSError", error)),
