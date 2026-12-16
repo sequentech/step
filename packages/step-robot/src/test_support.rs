@@ -151,6 +151,18 @@ pub(crate) fn run_suite(text: &str, probes: Vec<(&str, Probe)>) -> Vec<Outcome> 
     results
 }
 
+/// Runs `body` as the one keyword of a one-test suite: a keyword context for a
+/// library value the test owns. A panic in `body` fails the test.
+pub(crate) fn run_with_ctx(
+    body: impl FnMut(&mut Ctx<'_>) -> Result<(), Failure> + 'static,
+) -> Outcome {
+    let mut outcomes = run_suite(
+        "*** Settings ***\nLibrary    Probes\n\n*** Test Cases ***\nCase\n    Probe body\n",
+        vec![("body", Box::new(body))],
+    );
+    outcomes.remove(0)
+}
+
 /// Runs the suite `text` with the standard libraries and `extra`.
 #[allow(clippy::expect_used)]
 fn run_robot(text: &str, extra: Vec<LibraryDef>) -> Vec<Outcome> {

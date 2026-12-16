@@ -2591,3 +2591,522 @@ mod tests {
         assert_eq!(status, Status::Pass, "{message}");
     }
 }
+
+/// Ported from StoredBallotTests, ReleaseStoredBallotTests, FailedImportCauseTests,
+/// ImportRefusalTests and SealWaitTests in common/test_battery_election.py. The
+/// stack is a fake Hasura and Keycloak; each test runs in a child as its product.
+#[cfg(test)]
+mod logic {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use crate::output::Status;
+    use crate::test_support::{in_child, run_with_ctx, FakeHttp, Outcome as Run};
+    use base64::Engine as _;
+
+    const OVCS: &str = "ovcs";
+    const RELEASE: &str = "release-10.1";
+
+    fn as_product(test: &str, product: &str) -> bool {
+        in_child(
+            module_path!(),
+            test,
+            &[("STEP_E2E_PRODUCT", std::ffi::OsStr::new(product))],
+        )
+    }
+
+    /// What the fake stack answers; tests change it between calls.
+    #[derive(Default)]
+    struct Rows {
+        /// The administrator's `sequent_backend_cast_vote` rows (release 10.1).
+        cast_votes: Json,
+        /// Each voter token's `get_voter_cast_votes` (OVCS).
+        voter_votes: BTreeMap<String, Json>,
+        /// The election statistics' `voters_by_channel` (OVCS).
+        stats: Json,
+        /// The event's presentation.
+        presentation: Json,
+        /// The published styles.
+        styles: Vec<Json>,
+        /// The ballot box seals.
+        seals: Json,
+    }
+
+    type Shared = Arc<Mutex<Rows>>;
+
+    /// Serves `rows`; the requests it answered are kept.
+    fn serve(rows: &Shared) -> FakeHttp {
+        let rows = rows.clone();
+        let http = FakeHttp::serve(Box::new(move |request| {
+            let rows = rows.lock().unwrap();
+            if request.path.contains("/protocol/openid-connect/token") {
+                return (200, json!({"access_token": "admin-token"}).to_string());
+            }
+            let query = request.query();
+            let token = request
+                .header("Authorization")
+                .and_then(|value| value.strip_prefix("Bearer "))
+                .unwrap_or_default();
+            let listed = |rows: Json| json!({"rows": rows});
+            let data = if query.contains("getElectionStats") {
+                json!({"getElectionStats": {"voters_by_channel": rows.stats}})
+            } else if query.contains("get_voter_cast_votes") {
+                json!({"get_voter_cast_votes": rows.voter_votes.get(token).cloned().unwrap_or(json!([]))})
+            } else if query.contains("sequent_backend_cast_vote(") {
+                listed(rows.cast_votes.clone())
+            } else if query.contains("sequent_backend_election_event(") {
+                listed(json!([{"presentation": rows.presentation}]))
+            } else if query.contains("sequent_backend_ballot_publication(") {
+                listed(json!([{"id": "p1"}]))
+            } else if query.contains("sequent_backend_ballot_style(") {
+                listed(Json::Array(
+                    rows.styles
+                        .iter()
+                        .map(|style| json!({"ballot_eml": style.to_string()}))
+                        .collect(),
+                ))
+            } else if query.contains("sequent_backend_ballot_box_seal(") {
+                listed(rows.seals.clone())
+            } else {
+                return (200, json!({"errors": [{"message": query}]}).to_string());
+            };
+            (200, json!({"data": data}).to_string())
+        }));
+        http.point_the_stack_here();
+        http
+    }
+
+    fn passes(outcome: &Run) {
+        assert_eq!(outcome.status, Status::Pass, "{}", outcome.message);
+    }
+
+    /// A failure whose message holds `text`.
+    fn fails_with(result: Result<(), Failure>, text: &str) {
+        let failure = result.expect_err(text);
+        assert!(failure.message.contains(text), "{}", failure.message);
+    }
+
+    /// An unsigned JWT whose payload names `sub`, as the library decodes it.
+    fn token(sub: &str) -> String {
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(json!({"sub": sub}).to_string());
+        format!("header.{payload}.signature")
+    }
+
+    /// From `StoredBallotTests.test_only_accepted_ballots_and_the_id_source_is_named`.
+    #[test]
+    fn only_accepted_ballots_and_the_id_source_is_named() {
+        let votes = [
+            json!({"election_id": "e1", "area_id": "a", "ballot_id": "box-id", "status": "valid"}),
+            json!({"election_id": "e1", "area_id": "a", "ballot_id": null, "status": "pending"}),
+            json!({"election_id": "e2", "area_id": "a", "ballot_id": null, "status": "valid"}),
+            json!({"election_id": "e2", "area_id": "a", "ballot_id": null, "status": "valid"}),
+        ];
+        let rows = stored_rows(3, &votes, &["receipt-1".into(), "receipt-2".into()]).unwrap();
+        let seen: Vec<Json> = rows
+            .iter()
+            .map(|r| {
+                json!([
+                    r["ballot_id"],
+                    r["ballot_id_source"],
+                    r["election_id"],
+                    r["voter"]
+                ])
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                json!(["box-id", "box", "e1", 3]),
+                json!(["receipt-2", "receipt", "e2", 3]),
+                json!([null, "hidden", "e2", 3]),
+            ]
+        );
+        assert!(rows.iter().all(|row| row.get("voting_channel").is_none()));
+    }
+
+    /// From `StoredBallotTests.test_the_channel_check_compares_stored_voters_with_the_statistics`.
+    #[test]
+    fn the_channel_check_compares_stored_voters_with_the_statistics() {
+        if !as_product(
+            "the_channel_check_compares_stored_voters_with_the_statistics",
+            OVCS,
+        ) {
+            return;
+        }
+        let vote =
+            json!({"election_id": "e1", "area_id": "a", "ballot_id": "b", "status": "valid"});
+        let rows: Shared = Arc::new(Mutex::new(Rows {
+            voter_votes: [
+                ("t1".to_string(), json!([vote, vote])),
+                ("t2".to_string(), json!([vote])),
+            ]
+            .into_iter()
+            .collect(),
+            stats: json!([{"channel": "ONLINE", "count": 2}]),
+            ..Rows::default()
+        }));
+        let _http = serve(&rows);
+        let shared = rows.clone();
+        passes(&run_with_ctx(move |ctx| {
+            let mut library = BatteryElection {
+                event: Some("event".into()),
+                elections: vec![json!({"id": "e1"})],
+                voters: vec!["e2e-a1".into(), "e2e-a2".into()],
+                tokens: [(1, "t1".into()), (2, "t2".into())].into_iter().collect(),
+                ..BatteryElection::default()
+            };
+            library.check_stored_channels(ctx, "ONLINE")?;
+            shared.lock().unwrap().stats =
+                json!([{"channel": "ONLINE", "count": 1}, {"channel": "KIOSK", "count": 1}]);
+            fails_with(
+                library.check_stored_channels(ctx, "ONLINE"),
+                "Voters per voting channel",
+            );
+            shared.lock().unwrap().voter_votes.clear();
+            fails_with(
+                library.check_stored_channels(ctx, "ONLINE"),
+                "no stored ballot",
+            );
+            Ok(())
+        }));
+    }
+
+    /// `ReleaseStoredBallotTests.ROWS`.
+    fn release_rows() -> Vec<Json> {
+        let row = |ballot: &str, status: &str, voter: &str, channel: &str, second: u8| {
+            json!({"ballot_id": ballot, "status": status, "election_id": "e1", "area_id": "a",
+                   "voter_id_string": voter, "annotations": {"voting_channel": channel},
+                   "created_at": format!("2026-01-01T00:00:0{second}")})
+        };
+        vec![
+            row("b1", "valid", "u1", "ONLINE", 1),
+            row("b2", "valid", "u2", "ONLINE", 2),
+            row("b3", "valid", "u2", "KIOSK", 3),
+            row("b4", "pending", "u1", "TELEPHONE", 4),
+            row("b5", "valid", "stranger", "ONLINE", 5),
+        ]
+    }
+
+    /// `ReleaseStoredBallotTests.setUp`: two census voters signed in as u1 and u2.
+    fn release_library() -> BatteryElection {
+        BatteryElection {
+            event: Some("event".into()),
+            elections: vec![json!({"id": "e1"})],
+            voters: vec!["e2e-a1".into(), "e2e-a2".into()],
+            tokens: [(1, token("u1")), (2, token("u2"))].into_iter().collect(),
+            ..BatteryElection::default()
+        }
+    }
+
+    fn release_stack(rows: Vec<Json>) -> (Shared, FakeHttp) {
+        let shared: Shared = Arc::new(Mutex::new(Rows {
+            cast_votes: Json::Array(rows),
+            ..Rows::default()
+        }));
+        let http = serve(&shared);
+        (shared, http)
+    }
+
+    /// From `ReleaseStoredBallotTests.test_stored_ballots_are_the_census_voters_accepted_rows`.
+    #[test]
+    fn stored_ballots_are_the_census_voters_accepted_rows() {
+        if !as_product(
+            "stored_ballots_are_the_census_voters_accepted_rows",
+            RELEASE,
+        ) {
+            return;
+        }
+        let (_rows, http) = release_stack(release_rows());
+        passes(&run_with_ctx(|ctx| {
+            let rows = release_library().stored_ballots(ctx)?;
+            let seen: Vec<Json> = rows
+                .iter()
+                .map(|r| json!([r["ballot_id"], r["ballot_id_source"], r["voter"]]))
+                .collect();
+            assert_eq!(
+                seen,
+                [
+                    json!(["b1", "box", 1]),
+                    json!(["b2", "box", 2]),
+                    json!(["b3", "box", 2])
+                ]
+            );
+            Ok(())
+        }));
+        assert!(http
+            .queries()
+            .last()
+            .unwrap()
+            .contains("sequent_backend_cast_vote"));
+    }
+
+    /// From `ReleaseStoredBallotTests.test_voters_count_on_the_channel_of_their_latest_accepted_ballot`.
+    #[test]
+    fn voters_count_on_the_channel_of_their_latest_accepted_ballot() {
+        if !as_product(
+            "voters_count_on_the_channel_of_their_latest_accepted_ballot",
+            RELEASE,
+        ) {
+            return;
+        }
+        let (_rows, _http) = release_stack(release_rows());
+        assert_eq!(
+            release_library().voters_by_channel("e1").unwrap(),
+            json!({"ONLINE": 2, "KIOSK": 1})
+        );
+    }
+
+    /// From `ReleaseStoredBallotTests.test_the_channel_check_reads_every_row_of_the_election`.
+    #[test]
+    fn the_channel_check_reads_every_row_of_the_election() {
+        if !as_product("the_channel_check_reads_every_row_of_the_election", RELEASE) {
+            return;
+        }
+        let (rows, _http) = release_stack(release_rows()[..2].to_vec());
+        passes(&run_with_ctx(move |ctx| {
+            let mut library = release_library();
+            library.check_stored_channels(ctx, "ONLINE")?;
+            rows.lock().unwrap().cast_votes = Json::Array(release_rows()[..3].to_vec());
+            fails_with(
+                library.check_stored_channels(ctx, "ONLINE"),
+                "Voting channel of the stored ballots",
+            );
+            Ok(())
+        }));
+    }
+
+    /// From `ReleaseStoredBallotTests.test_ovcs_has_no_administrator_cast_votes`.
+    #[test]
+    fn ovcs_has_no_administrator_cast_votes() {
+        if !as_product("ovcs_has_no_administrator_cast_votes", OVCS) {
+            return;
+        }
+        fails_with(
+            release_library().admin_cast_votes(None).map(|_| ()),
+            "OVCS has no sequent_backend_cast_vote",
+        );
+    }
+
+    /// From `ReleaseStoredBallotTests.test_release_keeps_one_area_for_early_voting`.
+    #[test]
+    fn release_keeps_one_area_for_early_voting() {
+        if !as_product("release_keeps_one_area_for_early_voting", RELEASE) {
+            return;
+        }
+        passes(&run_with_ctx(|ctx| {
+            let mut library = BatteryElection {
+                document: json!({"areas": [{"id": "a"}], "area_contests": [{"id": "l"}]}),
+                ..release_library()
+            };
+            library.add_early_voting_area(ctx)?;
+            assert_eq!(library.document["areas"].as_array().unwrap().len(), 1);
+            Ok(())
+        }));
+    }
+
+    // FailedImportCauseTests: Python mocked `import_refusal_reports`; here the
+    // refusal's message "message" does not report the reason, so a check that
+    // delegates to it fails, and one that does not passes.
+
+    fn refused(code: &str) -> BatteryElection {
+        BatteryElection {
+            last_outcome: Some(Outcome::new("Import", false, code, "message")),
+            ..BatteryElection::default()
+        }
+    }
+
+    const CAUSE: &str = "unknown variant `sometimes`";
+
+    /// From `FailedImportCauseTests.test_ovcs_reads_the_cause_of_the_failed_step`.
+    #[test]
+    fn ovcs_reads_the_cause_of_the_failed_step() {
+        if !as_product("ovcs_reads_the_cause_of_the_failed_step", OVCS) {
+            return;
+        }
+        passes(&run_with_ctx(|ctx| {
+            fails_with(
+                refused("import-refused").failed_import_task_cause(ctx, CAUSE),
+                "The refusal does not report 'unknown variant `sometimes`'",
+            );
+            let reported = BatteryElection {
+                last_outcome: Some(Outcome::new(
+                    "Import",
+                    false,
+                    "import-refused",
+                    &format!("Error: {CAUSE}"),
+                )),
+                ..BatteryElection::default()
+            };
+            reported.failed_import_task_cause(ctx, CAUSE)
+        }));
+    }
+
+    /// From `FailedImportCauseTests.test_release_has_no_cause_to_read_but_needs_a_refused_import`.
+    #[test]
+    fn release_has_no_cause_to_read_but_needs_a_refused_import() {
+        if !as_product(
+            "release_has_no_cause_to_read_but_needs_a_refused_import",
+            RELEASE,
+        ) {
+            return;
+        }
+        passes(&run_with_ctx(|ctx| {
+            refused("import-refused").failed_import_task_cause(ctx, CAUSE)?;
+            fails_with(
+                refused("").failed_import_task_cause(ctx, CAUSE),
+                "No import was refused in this case",
+            );
+            Ok(())
+        }));
+    }
+
+    /// Whether scan-artifacts refuses to publish `text` when the OVCS signer
+    /// database password is `electoral_log`.
+    fn scan_refuses(text: &str) -> bool {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(directory.path().join("output.txt"), text).unwrap();
+        let secrets = crate::tools::scan_artifacts::Secrets::from([(
+            "electoral_log".to_string(),
+            "ELECTORAL_LOG_PG_PASSWORD".to_string(),
+        )]);
+        !crate::tools::scan_artifacts::findings(directory.path(), &secrets, &Default::default())
+            .is_empty()
+    }
+
+    /// From `ImportRefusalTests.test_only_the_complete_matched_reason_is_logged`.
+    #[test]
+    fn only_the_complete_matched_reason_is_logged() {
+        let reason = "'robot-signer' is not a valid electoral_log_signer_policy";
+        // The last copy of the field used to be clipped at character 500.
+        let reply = format!("{:x<474} electoral_log_signer_policy", format!("{reason} "));
+        assert!(scan_refuses(&reply[..500]));
+        let shared = Arc::new(Mutex::new(String::new()));
+        let mismatch = shared.clone();
+        passes(&run_with_ctx(move |ctx| {
+            let election = BatteryElection {
+                last_outcome: Some(Outcome::new("Import", false, "import-refused", &reply)),
+                ..BatteryElection::default()
+            };
+            election.import_refusal_reports(ctx, reason)?;
+            let failure = election
+                .import_refusal_reports(ctx, "a different refusal")
+                .expect_err("not reported");
+            assert!(failure.message.contains("does not report"));
+            *mismatch.lock().unwrap() = failure.message;
+            Ok(())
+        }));
+        let mismatch = shared.lock().unwrap().clone();
+        assert!(mismatch.contains(reason), "{mismatch}");
+        assert!(!scan_refuses(&mismatch));
+        // The one line the match logs.
+        assert!(!scan_refuses(&format!(
+            "Matched the import refusal: {reason}"
+        )));
+    }
+
+    // ----- SealWaitTests ---------------------------------------------------------------------
+
+    fn seal_stack(policy: &str, contests: Json, seals: Json) -> (Shared, FakeHttp) {
+        let shared: Shared = Arc::new(Mutex::new(Rows {
+            presentation: json!({"ballot_box_seal_policy": policy}),
+            styles: vec![json!({"election_id": "e1", "area_id": "a1", "contests": contests})],
+            seals,
+            ..Rows::default()
+        }));
+        let http = serve(&shared);
+        (shared, http)
+    }
+
+    fn seal_library() -> BatteryElection {
+        BatteryElection {
+            event: Some("event".into()),
+            ..BatteryElection::default()
+        }
+    }
+
+    fn wait(timeout: u64) -> Result<(), Failure> {
+        let result = Arc::new(Mutex::new(None));
+        let kept = result.clone();
+        let outcome = run_with_ctx(move |ctx| {
+            *kept.lock().unwrap() = Some(seal_library().wait_for_ballot_box_seals(ctx, timeout));
+            Ok(())
+        });
+        passes(&outcome);
+        let result = result.lock().unwrap().take();
+        result.unwrap()
+    }
+
+    /// From `SealWaitTests.test_an_event_that_does_not_seal_never_waits`.
+    #[test]
+    fn an_event_that_does_not_seal_never_waits() {
+        if !as_product("an_event_that_does_not_seal_never_waits", OVCS) {
+            return;
+        }
+        let (_rows, http) = seal_stack(DO_NOT_SEAL, json!([{}]), json!([]));
+        wait(600).unwrap();
+        assert!(!http
+            .queries()
+            .iter()
+            .any(|query| query.contains("sequent_backend_ballot_box_seal")));
+    }
+
+    /// From `SealWaitTests.test_seal_at_close_waits_for_every_published_box_on_the_board`.
+    #[test]
+    fn seal_at_close_waits_for_every_published_box_on_the_board() {
+        if !as_product(
+            "seal_at_close_waits_for_every_published_box_on_the_board",
+            OVCS,
+        ) {
+            return;
+        }
+        let (rows, _http) = seal_stack(
+            "seal-at-close",
+            json!([{}]),
+            json!([{"election_id": "e1", "area_id": "a1", "status": "published"}]),
+        );
+        wait(1).unwrap();
+        rows.lock().unwrap().seals =
+            json!([{"election_id": "e1", "area_id": "a1", "status": "sealed"}]);
+        fails_with(wait(0), "Last observed seals were ['sealed'].");
+    }
+
+    /// From `SealWaitTests.test_only_fully_acclaimed_styles_have_no_ballot_box`.
+    #[test]
+    fn only_fully_acclaimed_styles_have_no_ballot_box() {
+        if !as_product("only_fully_acclaimed_styles_have_no_ballot_box", OVCS) {
+            return;
+        }
+        let (rows, _http) = seal_stack("seal-at-close", json!([{"is_acclaimed": true}]), json!([]));
+        wait(1).unwrap();
+        rows.lock().unwrap().styles[0]["contests"] =
+            json!([{"is_acclaimed": true}, {"is_acclaimed": false}]);
+        fails_with(wait(0), "Last observed seals were ['absent'].");
+    }
+
+    /// From `SealWaitTests.test_release_has_no_seals_to_wait_for`.
+    #[test]
+    fn release_has_no_seals_to_wait_for() {
+        if !as_product("release_has_no_seals_to_wait_for", RELEASE) {
+            return;
+        }
+        let (_rows, http) = seal_stack("seal-at-close", json!([{}]), json!([]));
+        wait(600).unwrap();
+        assert_eq!(http.requests().len(), 0);
+    }
+
+    /// From `SealWaitTests.test_a_failed_seal_fails_the_case`.
+    #[test]
+    fn a_failed_seal_fails_the_case() {
+        if !as_product("a_failed_seal_fails_the_case", OVCS) {
+            return;
+        }
+        let (_rows, _http) = seal_stack(
+            "seal-at-close",
+            json!([{}]),
+            json!([{"election_id": "e1", "area_id": "a1", "status": "failed",
+                    "failure_reason": "synthetic"}]),
+        );
+        fails_with(wait(1), "seal failed: synthetic");
+    }
+}
