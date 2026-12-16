@@ -171,8 +171,15 @@ fetches:
 http://<HARVEST_DOMAIN>/election-event/<eventId>/certificate-authorities/pem
 ```
 
-Results are cached in-memory keyed by realm ID. If the Harvest fetch fails,
-Keycloak logs a warning and falls back to the JVM default truststore.
+Results are cached in-memory keyed by realm ID. These CAs are the only ones
+trusted for the event's voter certificates. If the event has no CAs, or the
+Harvest fetch fails and nothing is cached yet, every voter certificate is
+refused. After a failed fetch, Keycloak logs a warning and tries again on the
+next request.
+
+The event's CAs are never used for Keycloak's outgoing HTTPS connections. Those
+use the JVM default truststore, or the PEM bundle at
+`KC_SPI_TRUSTSTORE_URL_URL` when it is set.
 
 ### Harvest CA Bundle Storage
 
