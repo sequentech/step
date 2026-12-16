@@ -29,7 +29,7 @@ The evidence and family schemas are the release ones; every new key is optional.
 
 ## Inputs
 
-`coverage.py` joins three sources and never merges their states:
+`step-robot coverage` joins three sources and never merges their states:
 
 1. the denominator: OVCS rows of
    `docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-fields.md`
@@ -97,14 +97,14 @@ coverage.
 ## Commands
 
 ```bash
-python3 scripts/e2e/robot/battery/coverage/coverage.py --report-only --require-integration \
+step-robot coverage --report-only --require-integration \
     --report-dir /tmp/coverage --robot-output <results>/robot/stack/output.xml
 ```
 
 Sharded CI downloads one artifact per shard and names each with its lanes:
 
 ```bash
-python3 scripts/e2e/robot/battery/coverage/coverage.py --strict --require-integration \
+step-robot coverage --strict --require-integration \
     --require-lanes core,stack,browser --shards-dir <downloads> --shard-prefix <artifact prefix> \
     --expect-shard core-plurality=core,stack --expect-shard stack-event=stack ... --report-dir <dir>
 ```
@@ -171,23 +171,26 @@ all four cells. Pairs only in open rules and infeasible pairs are never counted 
 
 ## Other checks
 
-`check_harness.py` needs no stack: lane and layer tags, one CI shard per case, stray cargo
-workspaces, Bash 3.2 syntax, battery example formatting, temporary files, and libraries that reach the
-stack only from stack or browser suites. `scan_artifacts.py` refuses to publish results that hold
+`step-robot check-harness` needs no stack: lane, layer and product tags, one CI shard per case for
+each product, stray cargo workspaces, Bash 3.2 syntax, battery example formatting, and, while Python
+unit tests remain under `scripts/e2e`, that the workflow runs `scripts.e2e.preflight`.
+`step-robot scan-artifacts` refuses to publish results that hold
 configured credentials, token shapes, private keys, auditable-ballot openings or encryption
-randomness. The battery records service names, state, health and exit codes. It tells the backend
+randomness, inside zip and tar archives and databases too. The battery records service names,
+state, health and exit codes. It tells the backend
 launcher to omit raw startup logs, which can contain credentials. The dry run scans the generated
 coverage report before CI builds the images.
 OVCS uses its local database name in the signer policy field and three source links. The
 scanner recognizes those exact references and still refuses the bare credential.
 
 Failure messages mask tokens and the values of environment variables whose names mark them as
-credentials (`journeys/diagnostics.py`); `scan_artifacts.py` remains the guard for every report CI
-publishes.
+credentials (`libraries::journeys::diagnostics` in step-robot); `step-robot scan-artifacts` remains
+the guard for every report CI publishes. When it withholds a shard's report,
+`step-robot withheld-summary` writes the scrubbed `withheld.json` and `withheld.md` instead.
 
-Run the unit tests with Robot Framework on the path:
+The tools are subcommands of step-robot (`packages/step-robot/src/tools/`); their tests run with
+step-robot's:
 
 ```bash
-PYTHONPATH=<robotframework> python3 -m unittest scripts.e2e.robot.battery.coverage.test_coverage \
-    scripts.e2e.robot.battery.coverage.test_check_harness scripts.e2e.robot.battery.coverage.test_scan_artifacts
+cd packages && cargo test --locked -p step-robot
 ```

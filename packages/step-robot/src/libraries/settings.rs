@@ -266,4 +266,64 @@ mod tests {
             "{\"deep\": {\"key\": \"v\"}}"
         );
     }
+
+    // Ported from BatterySettingsTests in scripts/e2e/test_robot.py. settings.literal
+    // is py::literal in the port.
+
+    use crate::libraries::fixtures;
+    use crate::libraries::py::literal;
+
+    #[test]
+    fn case_values_are_json_when_they_parse() {
+        assert_eq!(literal("2"), json!(2));
+        assert_eq!(literal("true"), json!(true));
+        assert_eq!(literal("null"), Json::Null);
+        assert_eq!(literal("\"2\""), json!("2"));
+        assert_eq!(literal("no-grace-period"), json!("no-grace-period"));
+    }
+
+    #[test]
+    fn paths_reach_lists_named_items_and_embedded_json() {
+        let mut document =
+            fixtures::council_event("http://localhost:3000", "paths").expect("fixture");
+        let event = &mut document["election_event"];
+        let status = "presentation.results_website.status";
+        assert_eq!(read(event, status).expect("path"), Some(json!("disabled")));
+        write(event, status, Some(&json!("enabled"))).expect("write");
+        assert!(event["presentation"]["results_website"].is_string());
+        assert_eq!(read(event, status).expect("path"), Some(json!("enabled")));
+        let bob = read(&document, "candidates[Bob]")
+            .expect("path")
+            .expect("Bob");
+        assert_eq!(fixtures::display_name(&bob), Some("Bob"));
+        assert_eq!(
+            read(&document, "contests.0.max_votes").expect("path"),
+            Some(json!(1))
+        );
+        assert_eq!(read(&document, "contests.5.max_votes").expect("path"), None);
+        write(
+            &mut document,
+            "elections.0.presentation.grace_period_secs",
+            None,
+        )
+        .expect("write");
+        assert!(document["elections"][0]["presentation"]
+            .get("grace_period_secs")
+            .is_none());
+    }
+
+    #[test]
+    fn writing_below_a_null_creates_the_object() {
+        let mut item = json!({"presentation": null});
+        write(
+            &mut item,
+            "presentation.voting_period_end",
+            Some(&json!("allowed")),
+        )
+        .expect("write");
+        assert_eq!(
+            item,
+            json!({"presentation": {"voting_period_end": "allowed"}})
+        );
+    }
 }

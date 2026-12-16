@@ -63,9 +63,11 @@ or another run's project.
 1. Build step-robot and the native tools of the core lane once:
    `STEP_E2E_BINARIES=battery scripts/e2e/build.sh`. It builds only the examples and binaries in
    `core-tools.txt` into `.cache/backend-e2e/bin`.
-2. Check the suites without Docker: `scripts/e2e/run-battery.sh --dry-run-only`. It runs Robot's
-   dry run per lane, `check_harness.py` and a coverage report, and fails when the selection picks
-   no case.
+2. Check the suites without Docker: `scripts/e2e/run-battery.sh --dry-run-only`. It runs
+   step-robot's dry run per lane, `step-robot check-harness` and a coverage report, and fails when
+   the selection picks no case. The harness tools are step-robot subcommands: the runner uses
+   `STEP_E2E_STEP_ROBOT`, else (with `--skip-build`) the step-robot in `STEP_E2E_BIN_DIR` when it
+   runs on the host, else it builds `packages/target/debug/step-robot` with cargo.
 3. Run the core lane: `scripts/e2e/run-battery.sh --lanes core --skip-build`.
 4. Read `coverage/coverage.md` under the output directory the runner prints at the start
    (`.cache/backend-e2e/<project>` by default), and open every lane's stories, steps and failures
@@ -141,6 +143,26 @@ enable a test credential issuer using mutual TLS. The stack generates test keys 
 An optional, separate Robot case in `scripts/e2e/robot/telephone/` also needs the pinned Beyond
 `ivr-cli` and a dedicated Valkey store. Its simulated calls stay outside public CI and the coverage totals.
 
+### Harness tools
+
+The runner, the workflow and the checks call the harness tools as step-robot subcommands
+(`packages/step-robot/src/tools/`); `step-robot TOOL --help` lists a tool's options.
+
+| Subcommand | What it does |
+| --- | --- |
+| `select` | Fails a selection that chose no case (naming the closest case names); with `--plan`, the CI shards a request selects |
+| `product` | The product line this checkout tests; with `--exclude`, the `product:` tag every lane leaves out |
+| `check-harness` | The stack-free checks: tags, shard partition, workflow derivation, Bash 3.2, workspaces, formatting |
+| `coverage` | The coverage report and its strict gate |
+| `scan-artifacts` | Refuses to publish results that hold credentials, tokens, keys or ballot openings |
+| `withheld-summary` | The scrubbed summary of a shard whose report the scan withheld |
+| `image-plan` | Which images a run builds, reuses or pulls, from `docker compose config --format json` |
+| `retry` | Repeats an image pull only after a transient registry error |
+| `background-seed` | Resolves and records the seed of the seeded background suites |
+| `tree-tag` | The portal image tag of `STEP_E2E_IMAGE_TAG=tree` |
+| `plan-configurations` | The configuration plan of [the batteries](./election-configuration-batteries.md) |
+| `credential-issuer` | The stack's test voter credential issuer (a Compose service) |
+
 ## Continuous integration
 
 `.github/workflows/robot-election.yml` runs on pull requests that touch the stack, the packages or
@@ -149,16 +171,17 @@ plurality and stack case and every browser combination, with strict coverage.
 
 | Job | What it does |
 | --- | --- |
-| `plan` | Reads the shard plan `scripts/e2e/battery-shards.json` and writes the matrix and the expected shards |
-| `checks` | The Explorer, step-robot and harness unit tests, a step-robot dry run that requires every keyword to be ported, the planning tests, the preflight and a dry run |
+| `tools` | Builds step-robot, which runs the harness tools of the plan, build and coverage jobs |
+| `plan` | Reads the shard plan `scripts/e2e/battery-shards.json` with `step-robot select` and writes the matrix and the expected shards |
+| `checks` | The Explorer tests, step-robot's tests (its harness tools and the planning tests included), a step-robot dry run that requires every keyword to be ported, the runner's safety tests, the Python libraries' unit tests (`scripts.e2e.preflight`) and a dry run |
 | `build` | Builds step-robot, the native tools, the binaries and the images once and uploads them |
 | `battery` | One job per shard, each with its own stack from the build job's images and binaries |
 | `embeds` | Builds the voting-portal and admin-portal embeds the Explorer frames for a test's ballot, event and tally |
 | `coverage` | Checks the expected reports and strict coverage across the shards, including when a dependency fails, and publishes one Election Test Explorer for every shard, with its evidence and the embeds |
 
 The shard plan is the only list of shards: the matrix, the coverage job's expected shards and
-`check_harness.py` all read it. `check_harness.py` fails unless every lane-tagged case runs in
-exactly one shard and every shard selects a case.
+`step-robot check-harness` all read it. `step-robot check-harness` fails unless every lane-tagged
+case runs in exactly one shard and every shard selects a case.
 
 | Shard | Lane | Paths |
 | --- | --- | --- |
@@ -169,7 +192,7 @@ exactly one shard and every shard selects a case.
 | `browser-portal-layout` | browser | `portal/ballot-layout.robot` |
 | `browser-portal-voter` | browser | the other `portal/` suites |
 
-The coverage job runs `coverage.py --strict --require-integration --require-lanes core,stack,browser`.
+The coverage job runs `step-robot coverage --strict --require-integration --require-lanes core,stack,browser`.
 It fails when a planned shard sent no report, when the shards together ran no case, or when the
 plurality shard did not record 1,000 voters. A dispatch may name lanes, paths and filters; it then
 runs only the matching shards, and coverage only reports.

@@ -22,10 +22,11 @@ branch's product; `STEP_E2E_PRODUCT` overrides it, and `product.py` reads it
 (`product()`, `is_ovcs()`). A case only one product supports carries the tag
 `product:ovcs` or `product:release-10.1` (a whole suite through `Test Tags`);
 an untagged case runs on both. `scripts/e2e/run-battery.sh` and
-`scripts/e2e/selection.py` exclude `product:<the other product>` in every lane
-and export `STEP_E2E_PRODUCT` into the driver; `coverage/check_harness.py`
+`step-robot select` exclude `product:<the other product>` in every lane
+and export `STEP_E2E_PRODUCT` into the driver (`step-robot product` prints the
+product, and with `--exclude` the tag to leave out); `step-robot check-harness`
 checks the tags and partitions each product's selection into the CI shards, and
-`coverage/coverage.py` counts only the product's own cases and index rows.
+`step-robot coverage` counts only the product's own cases and index rows.
 Where the products differ, a library branches on `is_ovcs()` so the story
 stays the same: here the stored ballots and their channels (OVCS reads each
 voter's `get_voter_cast_votes` and the election statistics, release 10.1 the

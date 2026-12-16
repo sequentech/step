@@ -816,36 +816,55 @@ elif args[0] == "compose" and "run" in args and "--outputdir" in args:
 FAKE_PYTHON = r"""#!/bin/sh
 case "$1 $2" in
     "-m pip"|"-m robot.rebot") echo "$*" >> "$FAKE_PYTHON_LOG"; exit 0 ;;
-    "-m robot") echo "$*" >> "$FAKE_PYTHON_LOG"; shift 2; exec "$FAKE_REAL_PYTHON" "$FAKE_ROBOT" "$@" ;;
 esac
 exec "$FAKE_REAL_PYTHON" "$@"
 """
-# Robot's output statistics, with FAKE_SELECTED cases (default 1) passed.
-FAKE_ROBOT = r"""
-import os, sys
-from pathlib import Path
-args = sys.argv[1:]
-output = args[args.index("--output") + 1] if "--output" in args else None
-if output and output != "NONE":
-    if "--outputdir" in args:
-        output = str(Path(args[args.index("--outputdir") + 1]) / output)
-    Path(output).parent.mkdir(parents=True, exist_ok=True)
-    Path(output).write_text('<robot><statistics><total><stat pass="%s" fail="0" skip="0">All Tests'
-                            '</stat></total></statistics></robot>' % os.environ.get("FAKE_SELECTED", "1"))
+# The host's step-robot (STEP_E2E_STEP_ROBOT): a dry run writes Robot's output statistics with
+# FAKE_SELECTED cases (default 1) passed; the checks and reports only log their arguments; the
+# selection, product, seed, image plan, retry and tree tag are the real step-robot's.
+FAKE_STEP_ROBOT = r"""#!/bin/sh
+echo "$*" >> "$FAKE_PYTHON_LOG"
+case "$1" in
+    --dryrun)
+        output=
+        previous=
+        for arg in "$@"; do
+            if [ "$previous" = --output ]; then output=$arg; fi
+            previous=$arg
+        done
+        if [ -n "$output" ] && [ "$output" != NONE ]; then
+            mkdir -p "$(dirname "$output")"
+            printf '<robot><statistics><total><stat pass="%s" fail="0" skip="0">All Tests</stat></total></statistics></robot>' \
+                "${FAKE_SELECTED:-1}" > "$output"
+        fi
+        exit 0 ;;
+    check-harness|coverage|scan-artifacts|--version) exit 0 ;;
+esac
+exec "$FAKE_REAL_STEP_ROBOT" "$@"
 """
-LOGGING_TOOL = """#!/usr/bin/env python3
-import json, os, sys
-with open(os.environ["FAKE_PYTHON_LOG"], "a") as output:
-    output.write(os.path.basename(sys.argv[0]) + " " + " ".join(sys.argv[1:]) + "\\n")
-"""
+
+
+def real_step_robot():
+    """The step-robot the battery tests delegate the real tools to, or None."""
+    for candidate in (os.environ.get("STEP_E2E_STEP_ROBOT"), ROOT / "packages/target/debug/step-robot"):
+        if candidate and Path(candidate).is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
 
 
 class BatteryRunSafety(unittest.TestCase):
-    """scripts/e2e/run-battery.sh over OVCS's run.sh, with fake Docker, pip and Robot."""
+    """scripts/e2e/run-battery.sh over OVCS's run.sh, with fake Docker, pip and step-robot.
+
+    The harness tools are step-robot subcommands: a built step-robot (STEP_E2E_STEP_ROBOT, else
+    packages/target/debug/step-robot) runs those the fake does not stand in for.
+    """
 
     TOOLS = ["battery_rules", "battery_audit_ballot", "velvet", "step-robot"]
 
     def setUp(self):
+        real = real_step_robot()
+        if real is None:
+            self.skipTest("needs a built step-robot: STEP_E2E_STEP_ROBOT or packages/target/debug/step-robot")
         temporary = tempfile.TemporaryDirectory(prefix="step-e2e-battery-test-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -854,23 +873,17 @@ class BatteryRunSafety(unittest.TestCase):
         for name in ("run.sh", "run-battery.sh", "build.sh", "free_space.sh"):
             shutil.copyfile(ROOT / "scripts/e2e" / name, e2e / name)
             (e2e / name).chmod(0o755)
-        for name in ("project_lock.py", "background_seed.py", "image_plan.py",
-                     "transient_retry.py"):  # fmt: skip
-            shutil.copyfile(ROOT / "scripts/e2e" / name, e2e / name)
-        (e2e / "journeys").mkdir()
-        shutil.copyfile(ROOT / "scripts/e2e/journeys/diagnostics.py", e2e / "journeys/diagnostics.py")
-        shutil.copyfile(ROOT / "scripts/e2e/selection.py", e2e / "selection.py")
-        (self.root / "fake_robot.py").write_text(FAKE_ROBOT)
+        shutil.copyfile(ROOT / "scripts/e2e/project_lock.py", e2e / "project_lock.py")
+        self.step_robot = self.root / "fake-step-robot"
+        self.step_robot.write_text(FAKE_STEP_ROBOT)
+        self.step_robot.chmod(0o755)
         battery = e2e / "robot/battery"
         for directory in ("common", "coverage", "ballot", "tally", "portal"):
             (battery / directory).mkdir(parents=True)
         shutil.copyfile(ROOT / "scripts/e2e/robot/battery/common/core-tools.txt",
                         battery / "common/core-tools.txt")  # fmt: skip
-        shutil.copyfile(ROOT / "scripts/e2e/robot/battery/common/product.py", battery / "common/product.py")
         (e2e / "product").write_text("ovcs\n")
         (battery / "ballot/packed-codec.robot").write_text("*** Test Cases ***\n")
-        for name in ("coverage.py", "check_harness.py", "scan_artifacts.py"):
-            (battery / "coverage" / name).write_text(LOGGING_TOOL)
         (e2e / "robot/plurality.robot").write_text("*** Test Cases ***\n")
         devcontainer = self.root / ".devcontainer"
         devcontainer.mkdir()
@@ -897,7 +910,8 @@ class BatteryRunSafety(unittest.TestCase):
             FAKE_DOCKER_LOG=str(self.log),
             FAKE_PYTHON_LOG=str(self.python_log),
             FAKE_REAL_PYTHON=sys.executable,
-            FAKE_ROBOT=str(self.root / "fake_robot.py"),
+            FAKE_REAL_STEP_ROBOT=real,
+            STEP_E2E_STEP_ROBOT=str(self.step_robot),
             FAKE_DOCKER_ROOT=str(self.root),
             FAKE_SERVICES=" ".join(services),
             FAKE_BUILT=" ".join(self.TOOLS),
@@ -1128,19 +1142,22 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertEqual(self.run_battery("--lanes", "core", STEP_E2E_IMAGE_TAG="no/slash").returncode, 2)
         self.assertEqual(self.calls(), [])
 
-    def test_the_dry_run_needs_no_docker(self):
+    def test_the_dry_run_needs_no_docker_and_no_python(self):
         result = self.run_battery("--dry-run-only")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.calls(), [])
-        logged = self.python_log.read_text()
-        self.assertIn("-m robot --dryrun", logged)
-        self.assertIn("check_harness.py", logged)
-        self.assertIn("coverage.py --report-only", logged)
-        self.assertIn("scan_artifacts.py", logged)
+        logged = self.python_log.read_text().splitlines()
+        self.assertTrue(any(line.startswith("--dryrun ") for line in logged))
+        self.assertIn("check-harness", logged)
+        self.assertTrue(any(line.startswith("coverage --report-only") for line in logged))
+        self.assertTrue(any(line.startswith("scan-artifacts ") for line in logged))
+        self.assertTrue(any(line.startswith("select --require") for line in logged))
+        # Neither Robot Framework nor any Python tool: every line is a step-robot call.
+        self.assertFalse(any(line.startswith("-m ") for line in logged))
 
     def dry_runs(self):
         return [line.split() for line in self.python_log.read_text().splitlines()
-                if line.startswith("-m robot --dryrun")]  # fmt: skip
+                if line.startswith("--dryrun ")]  # fmt: skip
 
     def test_the_dry_run_selects_like_the_lanes_it_was_given(self):
         result = self.run_battery("--dry-run-only", "--lanes", "core,browser", "--paths", "ballot",
@@ -1199,7 +1216,10 @@ class BatteryRunSafety(unittest.TestCase):
         lane = self.lane_run()
         self.assertIn("lane-coreANDfamily:ballot", lane)
         logged = self.python_log.read_text()
-        self.assertIn("coverage.py --strict --require-lanes core", logged)
+        self.assertIn("coverage --strict --require-lanes core", logged)
+        # Robot Framework is installed only for the browser lane, and so is the combined log.
+        self.assertNotIn("-m pip", logged)
+        self.assertNotIn("-m robot.rebot", logged)
 
     def lane_runs(self):
         return [a for a in self.compose("run") if "--outputdir" in a]
@@ -1317,6 +1337,61 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertEqual(saves[1][1:], ["step-backend-e2e-admin-portal:local",
                                         "step-backend-e2e-voting-portal:local"])  # fmt: skip
         self.assertEqual(self.compose("up"), [])
+
+    def test_the_harness_tools_run_the_named_step_robot_else_the_reused_one_else_a_cargo_build(self):
+        bin_dir = self.root / ".cache/backend-e2e/bin"
+        reused = bin_dir / "step-robot"
+        reused.write_text(f'#!/bin/sh\necho "reused $*" >> "$FAKE_PYTHON_LOG"\nexec "{self.step_robot}" "$@"\n')
+        reused.chmod(0o755)
+        fake_cargo = self.root / "fakebin/cargo"
+        fake_cargo.write_text(
+            '#!/bin/sh\necho "cargo $* in $(pwd)" >> "$FAKE_PYTHON_LOG"\n'
+            'mkdir -p target/debug && cp "$FAKE_STEP_ROBOT_SOURCE" target/debug/step-robot\n'
+        )  # fmt: skip
+        fake_cargo.chmod(0o755)
+        (self.root / "packages").mkdir()
+        unnamed = {**self.env, "FAKE_STEP_ROBOT_SOURCE": str(self.step_robot)}
+        unnamed.pop("STEP_E2E_STEP_ROBOT")
+
+        def run(*args):
+            self.python_log.unlink(missing_ok=True)
+            result = subprocess.run([str(self.root / "scripts/e2e/run-battery.sh"), *args], env=unnamed,
+                                    capture_output=True, text=True, timeout=30, check=False)  # fmt: skip
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return self.python_log.read_text()
+
+        # --skip-build reuses STEP_E2E_BIN_DIR's step-robot when it runs here.
+        logged = run("--dry-run-only", "--skip-build", "--lanes", "core")
+        self.assertIn("reused product", logged)
+        self.assertNotIn("cargo ", logged)
+        # Otherwise this checkout's, built with cargo in packages/.
+        logged = run("--dry-run-only", "--lanes", "core")
+        self.assertIn(f"cargo build --locked --quiet -p step-robot in {self.root / 'packages'}", logged)
+        self.assertNotIn("reused ", logged)
+        self.assertIn("check-harness", logged)
+        # A reused step-robot that cannot run here (another platform) is built instead.
+        reused.write_text("#!/bin/sh\nexit 126\n")
+        logged = run("--dry-run-only", "--skip-build", "--lanes", "core")
+        self.assertIn("cargo build", logged)
+
+    def test_the_test_credential_issuer_needs_step_robot_in_the_binaries(self):
+        result = self.run_battery("--lanes", "browser", "--skip-images", "--skip-build",
+                                  STEP_E2E_PROJECT="battery-issuer-tool",
+                                  STEP_E2E_CREDENTIAL_ISSUER="test")  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (self.root / ".cache/backend-e2e/bin/step-robot").unlink()
+        self.log.unlink()
+        result = self.run_battery("--lanes", "browser", "--skip-images", "--skip-build",
+                                  STEP_E2E_PROJECT="battery-issuer-tool",
+                                  STEP_E2E_CREDENTIAL_ISSUER="test")  # fmt: skip
+        self.assertNotEqual(result.returncode, 0)
+        missing = self.root / ".cache/backend-e2e/bin/step-robot"
+        self.assertIn(f"Missing battery tool(s): {missing}", result.stderr)
+        self.assertEqual(self.compose("up"), [])
+        # Without the issuer the browser lane needs no step-robot binary.
+        result = self.run_battery("--lanes", "browser", "--skip-images", "--skip-build",
+                                  STEP_E2E_PROJECT="battery-issuer-tool")  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == "__main__":

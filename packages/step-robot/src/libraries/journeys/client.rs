@@ -1246,4 +1246,186 @@ mod tests {
             Some("22222222-2222-2222-2222-222222222222")
         );
     }
+
+    // Ported from ScratchTests in scripts/e2e/test_robot.py: step-cli sessions. Each
+    // runs in a child process with a lane's environment (see step_cli_lane).
+
+    use crate::library::{Args, KwResult};
+    use crate::output::Status;
+    use crate::test_support::{fragments_left, run_keyword, step_cli_lane, SYNTHETIC_JWT};
+    use crate::value::Value;
+    use std::ffi::OsStr;
+
+    fn lane_directory() -> PathBuf {
+        PathBuf::from(std::env::var_os("STEP_E2E_BIN_DIR").expect("bin")).join("..")
+    }
+
+    fn write_script(script: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let binary = lane_directory().join("bin").join("step-cli");
+        std::fs::write(&binary, script).expect("script");
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    }
+
+    fn passes(body: crate::library::KwFn) {
+        let (status, message) = run_keyword(body);
+        assert_eq!(status, Status::Pass, "{message}");
+    }
+
+    const TRUSTEE_SECRETS: [&str; 2] = ["first-test-name", "second-test-name"];
+
+    #[test]
+    fn trustee_names_that_match_secrets_still_identify_the_correct_keys() {
+        let env = [
+            ("TRUSTEE1_PASSWORD", OsStr::new(TRUSTEE_SECRETS[0])),
+            ("TRUSTEE2_PASSWORD", OsStr::new(TRUSTEE_SECRETS[1])),
+        ];
+        let test = "trustee_names_that_match_secrets_still_identify_the_correct_keys";
+        if step_cli_lane(module_path!(), test, &env).is_none() {
+            return;
+        }
+        write_script(
+            "#!/bin/sh\n\
+             echo 'Trustee: name=first-test-name public_key=first-key'\n\
+             echo 'Trustee: name=second-test-name public_key=second-key'\n\
+             echo 'Success! Listed trustees, count: 2'\n",
+        );
+        fn body(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+            let cli = StepCli::new()?;
+            let pairs = |keys: [&str; 2]| -> Vec<(String, String)> {
+                TRUSTEE_SECRETS
+                    .iter()
+                    .zip(keys)
+                    .map(|(name, key)| ((*name).to_string(), key.to_string()))
+                    .collect()
+            };
+            let all = |matched: bool| -> Vec<(String, bool)> {
+                TRUSTEE_SECRETS
+                    .iter()
+                    .map(|name| ((*name).to_string(), matched))
+                    .collect()
+            };
+            let expected = pairs(["first-key", "second-key"]);
+            assert_eq!(cli.trustee_matches(ctx, &expected)?, all(true));
+            let swapped = pairs(["second-key", "first-key"]);
+            assert_eq!(cli.trustee_matches(ctx, &swapped)?, all(false));
+            let unknown = [("unknown".to_string(), "first-key".to_string())];
+            assert!(cli.trustee_matches(ctx, &unknown)?.is_empty());
+            let output = cli.step(ctx, &["list-trustees"])?;
+            let log = std::fs::read_to_string(output_dir().join("step-cli.log")).expect("log");
+            cli.close();
+            for secret in TRUSTEE_SECRETS {
+                assert!(!output.contains(secret), "{output}");
+                assert!(!log.contains(secret), "{log}");
+            }
+            Ok(Value::None)
+        }
+        passes(body);
+    }
+
+    const CLIENT_SECRET: &str = "SyntheticCliSecret42";
+
+    #[test]
+    fn the_step_cli_log_and_failure_hold_no_token_or_credential() {
+        let env = [("ROBOT_PROBE_CLIENT_SECRET", OsStr::new(CLIENT_SECRET))];
+        let test = "the_step_cli_log_and_failure_hold_no_token_or_credential";
+        if step_cli_lane(module_path!(), test, &env).is_none() {
+            return;
+        }
+        let printed = format!(
+            "Error! request failed\nAuthorization: Bearer {}\ntoken {SYNTHETIC_JWT}\n\
+             {{\"access_token\": \"opaque-probe-value\", \"token_type\": \"Bearer\"}}\n\
+             x-hasura-admin-secret: probe-header-value\n\
+             Cookie: KEYCLOAK_SESSION=probe-session-value\nclient secret {CLIENT_SECRET}\n",
+            "k".repeat(40)
+        );
+        write_script(&format!(
+            "#!/bin/sh\ncat <<'PRINTED'\n{printed}PRINTED\nexit 1\n"
+        ));
+        fn body(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+            let cli = StepCli::new()?;
+            let args = ["step", "probe", "--auth-token", SYNTHETIC_JWT].map(String::from);
+            let (_, output) = cli.run(ctx, &args, false)?;
+            let failure = cli
+                .run(ctx, &["step", "probe"].map(String::from), true)
+                .expect_err("a failed command");
+            cli.close();
+            let results = output_dir();
+            let log = std::fs::read_to_string(results.join("step-cli.log")).expect("log");
+            let k = "k".repeat(20);
+            for text in [&log, &output, &failure.message] {
+                for fragment in [
+                    CLIENT_SECRET,
+                    "opaque-probe-value",
+                    "probe-header-value",
+                    "probe-session-value",
+                    k.as_str(),
+                ] {
+                    assert!(!text.contains(fragment), "{fragment} in {text}");
+                }
+                for segment in SYNTHETIC_JWT.split('.') {
+                    assert_eq!(fragments_left(text, segment), Vec::<String>::new());
+                }
+            }
+            assert!(log.contains("Error! request failed"));
+            let secrets = crate::tools::scan_artifacts::Secrets::from([(
+                CLIENT_SECRET.to_string(),
+                "ROBOT_PROBE_CLIENT_SECRET".to_string(),
+            )]);
+            let found = crate::tools::scan_artifacts::findings(
+                &results,
+                &secrets,
+                &std::collections::BTreeSet::new(),
+            );
+            assert!(found.is_empty(), "{found:?}");
+            Ok(Value::None)
+        }
+        passes(body);
+    }
+
+    #[test]
+    fn a_session_is_removed_even_when_its_case_fails() {
+        let test = "a_session_is_removed_even_when_its_case_fails";
+        let Some(directory) = step_cli_lane(module_path!(), test, &[]) else {
+            return;
+        };
+        let cli = StepCli::new().expect("session");
+        /// A case that fails after taking a session, which a guard closes.
+        fn failing_case(cli: &StepCli) -> Result<(), &'static str> {
+            let _close = Close(cli);
+            Err("the case failed")
+        }
+        let failed = failing_case(&cli);
+        assert_eq!(failed, Err("the case failed"));
+        assert!(!cli.directory.exists());
+        assert!(directory.join("bin").join("step-cli").exists());
+    }
+
+    /// Closes a session however the case ends, as the libraries' teardowns do.
+    struct Close<'a>(&'a StepCli);
+
+    impl Drop for Close<'_> {
+        fn drop(&mut self) {
+            self.0.close();
+        }
+    }
+
+    #[test]
+    fn a_full_disk_is_named_as_such() {
+        let test = "a_full_disk_is_named_as_such";
+        if step_cli_lane(module_path!(), test, &[]).is_none() {
+            return;
+        }
+        let failure = space_or(
+            &std::io::Error::from_raw_os_error(28),
+            "No space left".into(),
+        );
+        let pattern = Regex::new(r"No space for a step-cli session: .* MiB free").expect("pattern");
+        assert!(pattern.is_match(&failure.message), "{}", failure.message);
+        assert!(
+            failure.message.starts_with("StepCliError: "),
+            "{}",
+            failure.message
+        );
+    }
 }

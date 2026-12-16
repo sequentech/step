@@ -44,6 +44,7 @@ pub fn run_root() -> Result<PathBuf> {
     // tempfile.mkdtemp(prefix="step-e2e-process-"): a fresh name, mode 0700.
     let root = tempfile::Builder::new()
         .prefix(&format!("{ROOT_PREFIX}process-"))
+        .permissions(private())
         .tempdir()
         .context("creating the process's temporary root")?
         .keep();
@@ -63,7 +64,11 @@ pub fn remove_process_root() {
 
 /// The run root when `run.sh` set one up for this lane: the only root ever removed.
 pub fn dedicated_root() -> Option<PathBuf> {
-    let root = PathBuf::from(std::env::var_os(ROOT_VARIABLE).filter(|value| !value.is_empty())?);
+    dedicated(std::env::var_os(ROOT_VARIABLE))
+}
+
+fn dedicated(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
+    let root = PathBuf::from(value.filter(|value| !value.is_empty())?);
     root.file_name()
         .is_some_and(|name| name.to_string_lossy().starts_with(ROOT_PREFIX))
         .then_some(root)
@@ -126,7 +131,13 @@ pub fn free_space(path: &Path) -> Result<u64> {
     Ok(available.saturating_mul(1024))
 }
 
-/// A directory only this owner writes to, under the run root.
+/// `tempfile.mkdtemp`'s mode: tempfile's directories otherwise take the umask's 0755.
+fn private() -> std::fs::Permissions {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::Permissions::from_mode(0o700)
+}
+
+/// A directory only this owner can read or write, under the run root.
 ///
 /// # Errors
 /// When it cannot be created.
@@ -134,6 +145,7 @@ pub fn private_directory(prefix: &str) -> std::io::Result<PathBuf> {
     let root = run_root().map_err(std::io::Error::other)?;
     Ok(tempfile::Builder::new()
         .prefix(prefix)
+        .permissions(private())
         .tempdir_in(root)?
         .keep())
 }
@@ -144,31 +156,43 @@ pub fn private_directory(prefix: &str) -> std::io::Result<PathBuf> {
 /// # Errors
 /// When neither link can be made.
 pub fn link_executable(source: &Path, directory: &Path) -> std::io::Result<PathBuf> {
+    link_with(source, directory, |from, to| std::fs::hard_link(from, to))
+}
+
+fn link_with(
+    source: &Path,
+    directory: &Path,
+    link: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<PathBuf> {
     let name = source
         .file_name()
         .ok_or_else(|| std::io::Error::other("no file name"))?;
     let target = directory.join(name);
-    if std::fs::hard_link(source, &target).is_ok() {
+    if link(source, &target).is_ok() {
         return Ok(target);
     }
-    std::fs::hard_link(shared_copy(source)?, &target)?;
+    link(&shared_copy(source)?, &target)?;
     Ok(target)
 }
 
-/// The SHA-256 of a file, computed once per path, size and modification time:
-/// hashing the 450 MB step-cli for every session took seconds in a debug build.
+/// The SHA-256 of a file, computed once per path, inode, size, modification
+/// and change time: hashing the 450 MB step-cli for every session took seconds
+/// in a debug build. The change time, which no one can set back, tells a
+/// rewrite that kept the size and modification time from the file hashed before.
 fn digest(source: &Path) -> std::io::Result<String> {
     use sha2::Digest;
     use std::collections::HashMap;
     use std::io::Read;
     use std::sync::{Mutex, OnceLock};
-    type Key = (PathBuf, u64, Option<std::time::SystemTime>);
+    type Key = (PathBuf, u64, u64, Option<std::time::SystemTime>, (i64, i64));
     static DIGESTS: OnceLock<Mutex<HashMap<Key, String>>> = OnceLock::new();
     let metadata = std::fs::metadata(source)?;
     let key = (
         source.to_path_buf(),
+        metadata.ino(),
         metadata.len(),
         metadata.modified().ok(),
+        (metadata.ctime(), metadata.ctime_nsec()),
     );
     let digests = DIGESTS.get_or_init(Mutex::default);
     if let Some(known) = digests.lock().ok().and_then(|map| map.get(&key).cloned()) {
@@ -210,6 +234,7 @@ fn shared_copy(source: &Path) -> std::io::Result<PathBuf> {
     }
     let staging = tempfile::Builder::new()
         .prefix(".staging-")
+        .permissions(private())
         .tempdir_in(&cache)?;
     let staged = staging.path().join(name);
     std::fs::copy(source, &staged)?;
@@ -234,6 +259,8 @@ pub fn space_report() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{is_child, step_cli_lane};
+    use std::ffi::OsStr;
 
     #[test]
     fn usage_counts_hard_links_once() {
@@ -242,5 +269,236 @@ mod tests {
         std::fs::hard_link(directory.path().join("a"), directory.path().join("b")).expect("link");
         assert_eq!(usage(directory.path()), 1000);
         assert!(free_space(directory.path()).expect("df") > 0);
+    }
+
+    // Ported from ScratchTests in scripts/e2e/test_robot.py. Each runs in a child
+    // process with a lane's environment (see step_cli_lane).
+
+    /// The lane's run root and the step-cli it links.
+    fn lane(test: &str) -> Option<(PathBuf, PathBuf)> {
+        let directory = step_cli_lane(module_path!(), test, &[])?;
+        Some((
+            directory.join("step-e2e-core"),
+            directory.join("bin").join("step-cli"),
+        ))
+    }
+
+    fn inode(path: &Path) -> u64 {
+        std::fs::metadata(path).expect("metadata").ino()
+    }
+
+    #[test]
+    fn sessions_share_the_executable_instead_of_copying_it() {
+        let Some((root, binary)) = lane("sessions_share_the_executable_instead_of_copying_it")
+        else {
+            return;
+        };
+        let sessions: Vec<PathBuf> = (0..3)
+            .map(|_| private_directory("step-cli-").expect("session"))
+            .collect();
+        let links: Vec<PathBuf> = sessions
+            .iter()
+            .map(|session| link_executable(&binary, session).expect("link"))
+            .collect();
+        assert!(sessions
+            .iter()
+            .all(|session| session.parent() == Some(root.as_path())));
+        let inodes: HashSet<u64> = links.iter().map(|link| inode(link)).collect();
+        assert_eq!(inodes.len(), 1);
+        let size = std::fs::metadata(&binary).expect("binary").len();
+        assert!(usage(&root) < 2 * size);
+    }
+
+    #[test]
+    fn a_link_across_file_systems_reuses_one_shared_copy() {
+        let Some((root, binary)) = lane("a_link_across_file_systems_reuses_one_shared_copy") else {
+            return;
+        };
+        let refuse_the_bin_mount = |from: &Path, to: &Path| {
+            if from == binary {
+                Err(std::io::Error::from_raw_os_error(18))
+            } else {
+                std::fs::hard_link(from, to)
+            }
+        };
+        let sessions: Vec<PathBuf> = (0..2)
+            .map(|_| private_directory("step-cli-").expect("session"))
+            .collect();
+        let first = link_with(&binary, &sessions[0], refuse_the_bin_mount).expect("first");
+        let second = link_with(&binary, &sessions[1], refuse_the_bin_mount).expect("second");
+        assert_eq!(inode(&first), inode(&second));
+        let mut copies = Vec::new();
+        let mut stack = vec![root.join(SHARED)];
+        while let Some(directory) = stack.pop() {
+            for entry in std::fs::read_dir(&directory).expect("read").flatten() {
+                if entry.path().is_dir() {
+                    stack.push(entry.path());
+                } else if entry.file_name() == "step-cli" {
+                    copies.push(entry.path());
+                }
+            }
+        }
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert_eq!(
+            std::fs::read(&first).expect("first"),
+            std::fs::read(&binary).expect("binary")
+        );
+    }
+
+    #[test]
+    fn two_builds_of_equal_size_and_time_get_their_own_copies() {
+        let Some((root, binary)) = lane("two_builds_of_equal_size_and_time_get_their_own_copies")
+        else {
+            return;
+        };
+        let other = root.parent().expect("lane").join("other").join("step-cli");
+        std::fs::create_dir(other.parent().expect("other")).expect("other");
+        let mut bytes = b"\x7fELF".to_vec();
+        bytes.extend([b'1'; 4096]);
+        std::fs::write(&other, &bytes).expect("other");
+        let stamp = std::fs::metadata(&binary)
+            .expect("binary")
+            .modified()
+            .expect("time");
+        let set_time = |path: &Path| {
+            std::fs::File::options()
+                .write(true)
+                .open(path)
+                .expect("open")
+                .set_times(
+                    std::fs::FileTimes::new()
+                        .set_accessed(stamp)
+                        .set_modified(stamp),
+                )
+                .expect("times");
+        };
+        set_time(&other);
+        let (a, b) = (
+            std::fs::metadata(&binary).expect("binary"),
+            std::fs::metadata(&other).expect("other"),
+        );
+        assert_eq!((a.len(), a.modified().ok()), (b.len(), b.modified().ok()));
+        let copies = [
+            shared_copy(&binary).expect("copy"),
+            shared_copy(&other).expect("copy"),
+        ];
+        assert_ne!(copies[0], copies[1]);
+        assert_eq!(
+            copies
+                .iter()
+                .map(|copy| std::fs::read(copy).expect("copy"))
+                .collect::<Vec<_>>(),
+            [
+                std::fs::read(&binary).expect("binary"),
+                std::fs::read(&other).expect("other")
+            ]
+        );
+        // A rebuild in place with the same size and time is another build.
+        let mut rebuilt = b"\x7fELF".to_vec();
+        rebuilt.extend([b'2'; 4096]);
+        std::fs::write(&binary, &rebuilt).expect("rebuild");
+        set_time(&binary);
+        assert_eq!(
+            std::fs::read(shared_copy(&binary).expect("copy")).expect("copy"),
+            rebuilt
+        );
+    }
+
+    #[test]
+    fn a_concurrent_first_use_waits_for_the_first_copy() {
+        let Some((root, binary)) = lane("a_concurrent_first_use_waits_for_the_first_copy") else {
+            return;
+        };
+        let cache = root.join(SHARED).join(digest(&binary).expect("digest"));
+        std::fs::create_dir_all(&cache).expect("cache");
+        let names = |cache: &Path| {
+            let mut names: Vec<String> = std::fs::read_dir(cache)
+                .expect("cache")
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        let lock = std::fs::File::create(cache.join(".lock")).expect("lock");
+        lock.lock().expect("lock");
+        let source = binary.clone();
+        let second = std::thread::spawn(move || shared_copy(&source));
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert!(!second.is_finished());
+        assert_eq!(names(&cache), [".lock"]);
+        let first = cache.join("step-cli");
+        std::fs::copy(&binary, &first).expect("first copy");
+        drop(lock);
+        assert_eq!(second.join().expect("thread").expect("copy"), first);
+        assert_eq!(names(&cache), [".lock", "step-cli"]);
+    }
+
+    #[test]
+    fn direct_use_without_a_lane_keeps_a_private_root_removed_at_exit() {
+        let test = "direct_use_without_a_lane_keeps_a_private_root_removed_at_exit";
+        if !is_child() {
+            let directory = tempfile::tempdir().expect("tempdir");
+            let env = [
+                (ROOT_VARIABLE, OsStr::new("")),
+                ("TMPDIR", directory.path().as_os_str()),
+            ];
+            step_cli_lane(module_path!(), test, &env);
+            return;
+        }
+        use crate::libraries::journeys::client::StepCli;
+        use std::os::unix::fs::PermissionsExt;
+        let sessions: Vec<StepCli> = (0..2).map(|_| StepCli::new().expect("session")).collect();
+        for (number, cli) in sessions.iter().enumerate() {
+            std::fs::create_dir(cli.directory.join("config")).expect("config");
+            std::fs::write(
+                cli.directory.join("config").join("configuration.json"),
+                number.to_string(),
+            )
+            .expect("configuration");
+        }
+        let root = run_root().expect("root");
+        let mode =
+            |path: &Path| std::fs::metadata(path).expect("mode").permissions().mode() & 0o7777;
+        assert_eq!(mode(&root), 0o700);
+        // mkdtemp's sessions, which hold step-cli's credentials, are private too.
+        assert!(sessions.iter().all(|cli| mode(&cli.directory) == 0o700));
+        let name = root
+            .file_name()
+            .expect("name")
+            .to_string_lossy()
+            .into_owned();
+        assert!(name.starts_with("step-e2e-process-") && name != "step-e2e-process-");
+        assert_eq!(
+            std::env::temp_dir().canonicalize().ok(),
+            root.parent().and_then(|parent| parent.canonicalize().ok())
+        );
+        let configs: Vec<String> = sessions
+            .iter()
+            .map(|cli| {
+                std::fs::read_to_string(cli.directory.join("config").join("configuration.json"))
+                    .expect("configuration")
+            })
+            .collect();
+        assert_eq!(configs, ["0", "1"]);
+        let parents: HashSet<&Path> = sessions
+            .iter()
+            .filter_map(|cli| cli.directory.parent())
+            .collect();
+        assert_eq!(parents, HashSet::from([root.as_path()]));
+        let paths: HashSet<&Path> = sessions.iter().map(|cli| cli.binary.as_path()).collect();
+        assert_eq!(paths.len(), 2);
+        // What the runner does when the run ends, as scratch.py's atexit hook.
+        remove_process_root();
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn only_a_dedicated_root_is_ever_removed() {
+        let root = PathBuf::from("/tmp/lane/step-e2e-core");
+        assert_eq!(dedicated(Some(root.clone().into_os_string())), Some(root));
+        assert_eq!(dedicated(Some(std::env::temp_dir().into_os_string())), None);
+        assert_eq!(dedicated(Some("".into())), None);
+        assert_eq!(dedicated(None), None);
     }
 }

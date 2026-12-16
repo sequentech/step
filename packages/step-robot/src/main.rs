@@ -316,6 +316,10 @@ fn run(cli: Cli) -> Result<u8> {
 }
 
 fn main() -> ExitCode {
+    // `step-robot TOOL ARGS...` runs a harness tool (see `step_robot::tools`).
+    if let Some(code) = step_robot::tools::dispatch(&std::env::args().collect::<Vec<_>>()) {
+        return ExitCode::from(code);
+    }
     let cli = Cli::parse();
     match run(cli) {
         Ok(code) => ExitCode::from(code),

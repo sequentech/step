@@ -34,6 +34,10 @@
 # Environment, besides scripts/e2e/run.sh's and scripts/e2e/build.sh's:
 #   STEP_E2E_PRODUCT           ovcs or release-10.1 (default: scripts/e2e/product); every lane
 #                              excludes the cases tagged product:<the other product>
+#   STEP_E2E_STEP_ROBOT        the host's step-robot, which runs the harness tools (selection,
+#                              dry runs, checks, image plans, reports). Default: with --skip-build,
+#                              STEP_E2E_BIN_DIR/step-robot if it runs on this host; else this
+#                              checkout's, built with cargo
 #   STEP_E2E_BATTERY_COVERAGE  report (default) or strict
 #   STEP_E2E_IMAGE_TAG         tag of the portal images: local (default), a name, or tree
 #                              (HEAD plus a digest of uncommitted changes)
@@ -100,19 +104,41 @@ case "$credential_issuer" in
     test) filters+=(--exclude needs-no-credential-issuer) ;;
     *) echo 'STEP_E2E_CREDENTIAL_ISSUER must be none or test' >&2; exit 2 ;;
 esac
+# The host's step-robot runs the harness tools: STEP_E2E_STEP_ROBOT; with --skip-build, the one
+# in STEP_E2E_BIN_DIR when it runs on this host; else this checkout's, built here with cargo.
+step_robot_tools() {
+    local reused=${STEP_E2E_BIN_DIR:-$ROOT/.cache/backend-e2e/bin}/step-robot target
+    if [[ -n ${STEP_E2E_STEP_ROBOT:-} ]]; then
+        STEP_ROBOT=$STEP_E2E_STEP_ROBOT
+    elif ! $build && [[ -x $reused ]] && "$reused" --version > /dev/null 2>&1; then
+        STEP_ROBOT=$reused
+    else
+        echo 'Building step-robot for the harness tools (STEP_E2E_STEP_ROBOT names a built one)' >&2
+        (cd packages && cargo build --locked --quiet -p step-robot) ||
+            { echo 'Could not build step-robot; set STEP_E2E_STEP_ROBOT to a built one' >&2; exit 2; }
+        target=${CARGO_TARGET_DIR:-target}
+        [[ $target == /* ]] || target=$ROOT/packages/$target
+        STEP_ROBOT=$target/debug/step-robot
+    fi
+    [[ -x $STEP_ROBOT ]] || { echo "No step-robot at $STEP_ROBOT" >&2; exit 2; }
+}
+if ! $down; then step_robot_tools; fi
 # The product line this branch tests: scripts/e2e/product (ovcs or release-10.1), unless
 # STEP_E2E_PRODUCT names it. Every lane leaves out the cases only the other product supports
 # (tag product:<other>), and the driver's libraries read the same value.
-product=$(python3 scripts/e2e/robot/battery/common/product.py) &&
-    product_exclusion=$(python3 scripts/e2e/robot/battery/common/product.py --exclude) ||
-    { echo 'STEP_E2E_PRODUCT or scripts/e2e/product must name ovcs or release-10.1' >&2; exit 2; }
-export STEP_E2E_PRODUCT=$product
-filters+=(--exclude "$product_exclusion")
+if ! $down; then
+    product=$("$STEP_ROBOT" product) && product_exclusion=$("$STEP_ROBOT" product --exclude) &&
+        [[ -n $product && -n $product_exclusion ]] ||
+        { echo 'STEP_E2E_PRODUCT or scripts/e2e/product must name ovcs or release-10.1' >&2; exit 2; }
+    export STEP_E2E_PRODUCT=$product
+    filters+=(--exclude "$product_exclusion")
+fi
 if [[ ${STEP_E2E_COVERAGE:-0} != 0 ]]; then
     echo 'The battery keeps its stack between lanes: run it without STEP_E2E_COVERAGE' >&2
     exit 2
 fi
 
+# Robot Framework and Playwright run only the browser lane, whose keyword libraries are Python.
 install_robot() {
     python3 -m pip install --disable-pip-version-check --only-binary=:all: --no-deps \
         --no-compile --require-hashes --target "$1" -r scripts/e2e/robot/requirements.txt
@@ -153,41 +179,36 @@ lane_args() {
 }
 # A selection that chooses no case in any lane that ran fails the run, filtered or not.
 check_selection() {
-    local libraries=$1
-    shift
-    PYTHONPATH="$libraries" python3 scripts/e2e/selection.py --require --lanes "$lanes" ${paths:+--paths "$paths"} \
+    "$STEP_ROBOT" select --require --lanes "$lanes" ${paths:+--paths "$paths"} \
         ${chosen[@]+"${chosen[@]}"} "${targets[@]/#/--target=}" --target=scripts/e2e/robot/plurality.robot "$@"
 }
 
-# Dry-run every selected lane with its own selection, check the harness, and fail a selection
-# that chooses no case. Runs before any build or Docker call.
+# Dry-run every selected lane with its own selection (step-robot, the browser lane's pending
+# Python keywords included), check the harness, and fail a selection that chooses no case.
+# Runs before any build or Docker call.
 dry_lanes() {
-    local libraries=$1 dry status=0 lane arg args
+    local dry status=0 lane arg args
     dry=$(mktemp -d)
     for lane in core plurality stack browser; do
         selected "$lane" || continue
         args=()
         while IFS= read -r arg; do args+=("$arg"); done <<< "$(lane_args "$lane")"
-        PYTHONPATH="$libraries" python3 -m robot --dryrun --pythonpath . --output "$dry/$lane.xml" \
-            --log NONE --report NONE --runemptysuite "${args[@]}" || status=1
+        "$STEP_ROBOT" --dryrun --output "$dry/$lane.xml" --log NONE --report NONE --runemptysuite \
+            "${args[@]}" || status=1
     done
-    PYTHONPATH="$libraries" python3 "$battery/coverage/check_harness.py" || status=1
-    check_selection "$libraries" "$dry"/*.xml || status=1
+    "$STEP_ROBOT" check-harness || status=1
+    check_selection "$dry"/*.xml || status=1
     rm -rf -- "$dry"
     return "$status"
 }
 
 if $dry_only; then
-    libraries=$(mktemp -d)
-    trap 'rm -rf -- "$libraries"' EXIT
-    install_robot "$libraries"
     status=0
-    dry_lanes "$libraries" || status=1
+    dry_lanes || status=1
     dry_report="${STEP_E2E_OUTPUT_DIR:-$ROOT/.cache/backend-e2e/battery-dry-run}/coverage"
-    PYTHONPATH="$libraries" python3 "$battery/coverage/coverage.py" --report-only \
-        --report-dir "$dry_report" || status=1
+    "$STEP_ROBOT" coverage --report-only --report-dir "$dry_report" || status=1
     # Catch report collisions before building or starting any of the stacks.
-    python3 "$battery/coverage/scan_artifacts.py" "$dry_report" || status=1
+    "$STEP_ROBOT" scan-artifacts "$dry_report" || status=1
     exit "$status"
 fi
 
@@ -266,27 +287,7 @@ echo "Voter credential issuer: $credential_issuer"
 # The portal images' tag: local (default, as CI and the backend E2E images), any other
 # name, or tree for a digest of HEAD and the uncommitted changes, so a run on a shared
 # Docker host never replaces another checkout's portal images.
-tree_tag() {
-    python3 - <<'PYTHON'
-import hashlib, subprocess
-
-def git(*arguments):
-    return subprocess.run(["git", *arguments], capture_output=True, check=True).stdout
-
-head = git("rev-parse", "--short=12", "HEAD").decode().strip()
-diff = git("diff", "HEAD", "--binary")
-untracked = [n for n in git("ls-files", "-o", "--exclude-standard", "-z", "--", ".", ":!.cache").split(b"\0") if n]
-if not diff and not untracked:
-    print(head)
-else:
-    digest = hashlib.sha256(diff)
-    for name in untracked:
-        digest.update(name + b"\0")
-        with open(name, "rb") as file:
-            digest.update(file.read())
-    print(f"{head}-dirty-{digest.hexdigest()[:12]}")
-PYTHON
-}
+tree_tag() { "$STEP_ROBOT" tree-tag; }
 STEP_E2E_IMAGE_TAG=${STEP_E2E_IMAGE_TAG:-local}
 if [[ $STEP_E2E_IMAGE_TAG == tree ]]; then STEP_E2E_IMAGE_TAG=$(tree_tag); fi
 [[ $STEP_E2E_IMAGE_TAG =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]] ||
@@ -303,7 +304,7 @@ RUN_TOKEN=$$-$RANDOM-$RANDOM
 OWNERSHIP_FILE=$OUTPUT/.owned-$RUN_TOKEN
 
 # The seeded background suites read BACKGROUND_SEED; the seed and its replay commands are recorded.
-seed_line=$(python3 scripts/e2e/background_seed.py ${seed:+--seed "$seed"} \
+seed_line=$("$STEP_ROBOT" background-seed ${seed:+--seed "$seed"} \
     --record "$OUTPUT/background-seed.json") || exit 2
 read -r background_seed seed_source <<< "$seed_line"
 [[ -n ${background_seed:-} ]] || exit 2
@@ -321,14 +322,14 @@ compose() {
 }
 # Only registry fetches are retried, and only after a transient network error.
 pulling() {
-    python3 -m scripts.e2e.transient_retry \
+    "$STEP_ROBOT" retry \
         --attempts "${STEP_E2E_PULL_ATTEMPTS:-${STEP_E2E_FETCH_ATTEMPTS:-3}}" \
         --delays "${STEP_E2E_PULL_DELAYS:-${STEP_E2E_FETCH_DELAYS:-30,90}}" \
         --jitter "${STEP_E2E_PULL_JITTER:-0}" --jitter-seed "${STEP_E2E_PULL_JITTER_SEED:-$PROJECT}" -- \
         $DOCKER compose --project-name "$PROJECT" --env-file .devcontainer/.env.development \
         --profile full --profile e2e "${files[@]}" pull "$@"
 }
-image_plan() { compose config --format json | python3 scripts/e2e/image_plan.py "$@"; }
+image_plan() { compose config --format json | "$STEP_ROBOT" image-plan "$@"; }
 # MinIO refuses writes on a nearly full filesystem and Robot needs space for its output.
 free_space() {
     scripts/e2e/free_space.sh "$1" "$OUTPUT" "$($DOCKER info --format '{{.DockerRootDir}}' 2> /dev/null || true)"
@@ -357,9 +358,11 @@ battery_tools() {
         "$battery/common/core-tools.txt"
 }
 
-install_robot "$libraries"
-dry_lanes "$libraries"
-if selected browser; then install_browser "$libraries"; fi
+dry_lanes
+if selected browser; then
+    install_robot "$libraries"
+    install_browser "$libraries"
+fi
 if $build_only; then
     STEP_E2E_MIN_FREE_GB=${STEP_E2E_MIN_FREE_GB:-0} STEP_E2E_WARN_FREE_GB=${STEP_E2E_WARN_FREE_GB:-10} \
         free_space build || exit 1
@@ -418,8 +421,9 @@ if selected core; then
         [[ -x $STEP_E2E_BIN_DIR/$tool ]] || missing+=("$STEP_E2E_BIN_DIR/$tool")
     done
 fi
-# step-robot runs every lane (and is built with the core tools).
-if selected plurality || selected stack || selected browser; then
+# step-robot runs every lane (and is built with the core tools), and serves the test voter
+# credential issuer of any stack.
+if selected plurality || selected stack || selected browser || { $stack_lanes && [[ $credential_issuer == test ]]; }; then
     [[ -x $STEP_E2E_BIN_DIR/step-robot ]] || missing+=("$STEP_E2E_BIN_DIR/step-robot")
 fi
 if ((${#missing[@]})); then
@@ -518,21 +522,23 @@ report() {
     for lane in core plurality stack browser; do
         [[ -f "$results/$lane/output.xml" ]] && outputs+=("$results/$lane/output.xml")
     done
-    if ((${#outputs[@]})); then
+    # One log and report of every lane, while Robot Framework is installed for the browser lane
+    # (step-robot writes no log.html or report.html).
+    if ((${#outputs[@]})) && [[ -d $libraries/robot ]]; then
         PYTHONPATH="$libraries" python3 -m robot.rebot --name 'Configuration battery' \
             --outputdir "$results/combined" --output output.xml --nostatusrc "${outputs[@]}" || true
     fi
     [[ $coverage_mode == strict ]] && mode=--strict
     $nightly && set=all
     for lane in core stack browser; do selected "$lane" && ran+=("$lane"); done
-    PYTHONPATH="$libraries" python3 "$battery/coverage/coverage.py" "$mode" \
+    "$STEP_ROBOT" coverage "$mode" \
         --require-lanes "$(IFS=,; echo "${ran[*]-}")" --browser-set "$set" \
         --report-dir "$OUTPUT/coverage" ${outputs[@]+"${outputs[@]/#/--robot-output=}"} \
         || failed+=(coverage)
-    python3 "$battery/coverage/scan_artifacts.py" "$OUTPUT" || failed+=(secret-scan)
+    "$STEP_ROBOT" scan-artifacts "$OUTPUT" || failed+=(secret-scan)
     # Lanes that ran must have selected at least one case between them.
     if ((${#outputs[@]})); then
-        check_selection "$libraries" "${outputs[@]}" || failed+=(empty-selection)
+        check_selection "${outputs[@]}" || failed+=(empty-selection)
     fi
 }
 finish() {

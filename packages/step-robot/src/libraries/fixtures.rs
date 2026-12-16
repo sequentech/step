@@ -563,4 +563,93 @@ mod tests {
              e2e-t-a2,Council district,e2e-t-a2@example.invalid,true,e2e-t-a2,council-t\r\n"
         );
     }
+
+    // Ported from CouncilFixtureTests and SeveralElectionsTests in scripts/e2e/test_robot.py.
+
+    /// The census as `csv.DictReader` reads it: one map per row.
+    fn census_records(path: &Path) -> Vec<std::collections::BTreeMap<String, String>> {
+        let mut reader = csv::Reader::from_path(path).expect("census");
+        let header = reader.headers().expect("header").clone();
+        reader
+            .records()
+            .map(|record| {
+                let record = record.expect("record");
+                header
+                    .iter()
+                    .zip(record.iter())
+                    .map(|(key, value)| (key.to_string(), value.to_string()))
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn only(document: &Json, key: &str) -> Json {
+        let items = document[key].as_array().expect("list");
+        assert_eq!(items.len(), 1, "{key}");
+        items[0].clone()
+    }
+
+    #[test]
+    fn candidate_area_and_contest_links() {
+        let document = council_event("http://localhost:3000", "sample").expect("fixture");
+        let election = only(&document, "elections");
+        let contest = only(&document, "contests");
+        let area = only(&document, "areas");
+        let link = only(&document, "area_contests");
+        assert_eq!(contest["election_id"], election["id"]);
+        assert_eq!(
+            (&link["area_id"], &link["contest_id"]),
+            (&area["id"], &contest["id"])
+        );
+        assert_eq!(area["name"], AREA_NAME);
+        let candidates = document["candidates"].as_array().expect("candidates");
+        let names: Vec<_> = candidates.iter().map(display_name).collect();
+        assert_eq!(names, [Some("Alice"), Some("Bob"), Some("Carol")]);
+        let ids: std::collections::BTreeSet<String> = candidates
+            .iter()
+            .map(|candidate| candidate["id"].to_string())
+            .collect();
+        assert_eq!(ids.len(), 3);
+        let contests: std::collections::BTreeSet<String> = candidates
+            .iter()
+            .map(|candidate| candidate["contest_id"].to_string())
+            .collect();
+        assert_eq!(contests, [contest["id"].to_string()].into());
+    }
+
+    #[test]
+    fn census_enrolls_each_identity_once() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("voters.csv");
+        let users = write_council_census(&path, "sample", 1000, "council-sample").expect("census");
+        let records = census_records(&path);
+        assert_eq!(
+            users
+                .iter()
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            1000
+        );
+        assert_eq!(
+            records
+                .iter()
+                .map(|record| record["username"].clone())
+                .collect::<Vec<_>>(),
+            users
+        );
+        for record in &records {
+            assert_eq!(record["area_name"], AREA_NAME);
+            assert_eq!(record["authorized-election-ids"], "council-sample");
+        }
+    }
+
+    #[test]
+    fn the_census_authorizes_every_election() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let path = directory.path().join("census.csv");
+        write_council_census(&path, "pair", 1, "council-a|council-b").expect("census");
+        let records = census_records(&path);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0]["authorized-election-ids"], "council-a|council-b");
+    }
 }

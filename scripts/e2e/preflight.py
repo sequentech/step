@@ -3,8 +3,9 @@
 """Run every harness unit-test module under scripts/e2e in one process.
 
 Modules are found by name (test_*.py), so a new module beside a battery library is collected
-without touching the workflow. The planning directory imports its siblings by bare name and keeps
-its own `unittest discover` step. A module that collects no test fails the run. Without Robot
+without touching the workflow. The harness tools are step-robot subcommands, tested by
+`cargo test -p step-robot`; this runs the Python keyword libraries' and runners' unit tests while
+they remain. A module that collects no test fails the run. Without Robot
 Framework on the path, a module that needs it is reported as skipped, unless
 STEP_E2E_REQUIRE_ROBOT is set, as in CI, where its absence fails the run.
 

@@ -213,16 +213,29 @@ class FailedImportCauseTests(unittest.TestCase):
 
 
 class ImportRefusalTests(unittest.TestCase):
+    def refused(self, text):
+        """Whether `step-robot scan-artifacts` refuses to publish text with the OVCS signer database password."""
+        import subprocess
+
+        root = Path(__file__).resolve().parents[5]
+        robot = Path(os.environ.get("STEP_E2E_STEP_ROBOT") or root / "packages/target/debug/step-robot")
+        if not robot.is_file():
+            self.skipTest(f"step-robot is not built at {robot}: cargo build --locked -p step-robot in packages/")
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "output.txt").write_text(text)
+            environment = {"PATH": os.environ.get("PATH", ""), "ELECTORAL_LOG_PG_PASSWORD": "electoral_log"}
+            scan = subprocess.run([str(robot), "scan-artifacts", directory], env=environment,
+                                  capture_output=True, text=True, check=False)  # fmt: skip
+        self.assertIn(scan.returncode, (0, 1), scan.stderr)
+        return scan.returncode == 1
+
     def test_only_the_complete_matched_reason_is_logged(self):
         from scripts.e2e.robot.battery.common import BatteryElection as module
-        from scripts.e2e.robot.battery.coverage import scan_artifacts
 
         reason = "'robot-signer' is not a valid electoral_log_signer_policy"
         # The last copy of the field used to be clipped at character 500.
         reply = (reason + " ").ljust(474, "x") + " electoral_log_signer_policy"
-        stem = scan_artifacts.SIGNER_POLICY.removesuffix("_signer_policy")
-        credential = "ELECTORAL_LOG_PG_PASSWORD"
-        self.assertTrue(scan_artifacts.contains_secret(reply[:500], stem, credential))
+        self.assertTrue(self.refused(reply[:500]))
         election = module.BatteryElection()
         election.last_outcome = module.Outcome("Import", False, "import-refused", reply)
         with mock.patch.object(module.logger, "info") as log:
@@ -230,9 +243,9 @@ class ImportRefusalTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "does not report") as mismatch:
                 election.import_refusal_reports("a different refusal")
         self.assertIn(reason, str(mismatch.exception))
-        self.assertFalse(scan_artifacts.contains_secret(str(mismatch.exception), stem, credential))
+        self.assertFalse(self.refused(str(mismatch.exception)))
         log.assert_called_once_with(f"Matched the import refusal: {reason}")
-        self.assertFalse(scan_artifacts.contains_secret(log.call_args.args[0], stem, credential))
+        self.assertFalse(self.refused(log.call_args.args[0]))
 
 
 class SealWaitTests(unittest.TestCase):

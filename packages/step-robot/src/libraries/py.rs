@@ -307,7 +307,7 @@ fn ascii_string(out: &mut String, text: &str) {
             '\t' => out.push_str("\\t"),
             '\u{8}' => out.push_str("\\b"),
             '\u{c}' => out.push_str("\\f"),
-            c if c.is_ascii() && (c as u32) >= 0x20 => out.push(c),
+            ' '..='~' => out.push(c),
             c => {
                 let mut units = [0u16; 2];
                 for unit in c.encode_utf16(&mut units) {
@@ -791,6 +791,7 @@ mod tests {
             "{\"a\": 1.0, \"b\": \"\\u00e9\\n\"}"
         );
         assert_eq!(Dumps::COMPACT.write(&json!({"a": [1, 2]})), "{\"a\":[1,2]}");
+        assert_eq!(dumps(&json!("\u{7f}\u{1f}~")), "\"\\u007f\\u001f~\"");
     }
 
     #[test]

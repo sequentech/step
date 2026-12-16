@@ -35,5 +35,12 @@ rand = "0.8"
 hex = "0.4"
 rusqlite = { version = "0.32", features = ["bundled"] }
 roxmltree = "0.20"
+quick-xml = "0.41"
 signal-hook = "0.3"
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
+tar = "0.4"
+flate2 = "1"
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1"
+x509-parser = { version = "0.18", default-features = false }
