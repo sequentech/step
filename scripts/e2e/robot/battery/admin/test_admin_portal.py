@@ -229,11 +229,18 @@ class RecordPageTests(unittest.TestCase):
 
 
 class UrlWaiter:
-    def __init__(self, url):
-        self.url, self.waited = url, []
+    """A page that goes to `lands_on` when a URL is awaited, and records what it waits for."""
+
+    def __init__(self, url, lands_on=None):
+        self.url, self.lands_on, self.waited, self.log = url, lands_on, [], []
 
     def wait_for_url(self, predicate, timeout=None):
         self.waited.append(predicate)
+        if self.lands_on:
+            self.url = self.lands_on
+
+    def locator(self, selector):
+        return ChainLocator(self.log, [selector])
 
 
 class EventListRedirectTests(unittest.TestCase):
@@ -258,11 +265,27 @@ class EventListRedirectTests(unittest.TestCase):
             self.assertTrue(page.waited[0](f"{self.ORIGIN}/sequent_backend_election_event/e-1"))
             self.assertFalse(page.waited[0](f"{self.ORIGIN}/sequent_backend_election_event"))
 
-    def test_elsewhere_nothing_is_awaited(self):
+    def test_elsewhere_no_redirect_is_awaited(self):
         for path in ("/settings", "/sequent_backend_election_event/e-1", "/sequent_backend_election/x"):
             page = UrlWaiter(self.ORIGIN + path)
             admin.await_event_list_redirect(page)
             self.assertEqual(page.waited, [], path)
+
+    def test_once_on_an_event_page_its_record_is_awaited_before_anything_is_clicked(self):
+        """ElectionEventTabs shows a spinner until its record loads, then navigates to its own
+        path ("Clean URL on mount"); a sidebar click made before that is undone by it."""
+        page = UrlWaiter(f"{self.ORIGIN}/", lands_on=f"{self.ORIGIN}/sequent_backend_election_event/e-1")
+        admin.await_event_list_redirect(page)
+        self.assertEqual(page.log, [("wait", ".events-box")])
+        page = UrlWaiter(f"{self.ORIGIN}/sequent_backend_election_event/e-1?tabIndex=1")
+        admin.await_event_list_redirect(page)
+        self.assertEqual(page.log, [("wait", ".events-box")])
+
+    def test_off_an_event_page_no_record_is_awaited(self):
+        for path in ("/settings", "/sequent_backend_election/x"):
+            page = UrlWaiter(self.ORIGIN + path)
+            admin.await_event_list_redirect(page)
+            self.assertEqual(page.log, [], path)
 
 
 class ScreenshotTests(unittest.TestCase):
