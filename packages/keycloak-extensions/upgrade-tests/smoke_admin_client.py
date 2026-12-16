@@ -12,9 +12,9 @@ import os
 import sys
 
 from common import (
-    ADMIN_PORTAL_TEST_USERNAME,
     TENANT_ID,
     TENANT_REALM,
+    TEST_ADMIN,
     Checks,
     data,
     errors,
@@ -113,11 +113,11 @@ def read_only_calls(checks: Checks) -> None:
         role["name"] for role in (data(result, "get_roles") or {}).get("items", [])
     ]
     checks.check("get_roles (tenant)", bool(roles), roles or errors(result))
-    admin_id = user_id(TENANT_REALM, ADMIN_PORTAL_TEST_USERNAME)
+    admin_id = user_id(TENANT_REALM, TEST_ADMIN)
     if not checks.check(
         "admin user in the tenant realm",
         admin_id is not None,
-        admin_id or f"{ADMIN_PORTAL_TEST_USERNAME} not found in {TENANT_REALM}",
+        admin_id or f"{TEST_ADMIN} not found in {TENANT_REALM}",
     ):
         checks.skip("list_user_roles (admin)", "no admin user")
         checks.skip("get_user (admin)", "no admin user")
@@ -137,7 +137,7 @@ def read_only_calls(checks: Checks) -> None:
     admin = data(result, "get_user") or {}
     checks.check(
         "get_user (admin)",
-        admin.get("username") == ADMIN_PORTAL_TEST_USERNAME,
+        admin.get("username") == TEST_ADMIN,
         admin or errors(result),
     )
 
@@ -177,7 +177,8 @@ def create_voter(
         return
     voter_id = created["id"]
 
-    # edit_user runs in windmill (EDIT_USER task): password reset plus a profile change.
+    # Password reset plus a profile change. Depending on the release, edit_user runs as a windmill
+    # task (EDIT_USER) or applies the change directly and returns no task.
     result = graphql(
         "mutation($body:EditUsersInput!){edit_user(body:$body){task_execution{id}}}",
         {
@@ -191,12 +192,13 @@ def create_voter(
             }
         },
     )
-    task_id = ((data(result, "edit_user") or {}).get("task_execution") or {}).get("id")
-    status = wait_task(task_id)
+    edited = data(result, "edit_user")
+    task = (edited or {}).get("task_execution")
+    status = wait_task(task["id"]) if task else "applied directly"
     checks.check(
-        "edit_user task (password + last name)",
-        status == "SUCCESS",
-        status or errors(result),
+        "edit_user (password + last name)",
+        edited is not None and status in ("SUCCESS", "applied directly"),
+        status if edited is not None else errors(result),
     )
 
     result = graphql(

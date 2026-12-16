@@ -8,15 +8,20 @@ Every setting can be overridden from the environment; the defaults match the dev
 (.devcontainer/.env). See README.md.
 """
 
+import base64
+import hashlib
+import html
 import json
 import os
+import re
+import secrets
 import sys
 import tempfile
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -30,8 +35,6 @@ KEYCLOAK_NGINX_HOST = os.environ.get("KEYCLOAK_NGINX_HOST", "keycloak-nginx:8443
 KEYCLOAK_SELF_URL = os.environ.get("KEYCLOAK_SELF_URL", "http://127.0.0.1:8090")
 KEYCLOAK_ADMIN = os.environ.get("KEYCLOAK_ADMIN", "admin")
 KEYCLOAK_ADMIN_PASSWORD = os.environ.get("KEYCLOAK_ADMIN_PASSWORD", "admin")
-ADMIN_PORTAL_TEST_USERNAME = os.environ.get("ADMIN_PORTAL_TEST_USERNAME", "admin")
-ADMIN_PORTAL_TEST_PASSWORD = os.environ.get("ADMIN_PORTAL_TEST_PASSWORD", "admin")
 HASURA_ENDPOINT = os.environ.get(
     "HASURA_ENDPOINT", "http://graphql-engine:8080/v1/graphql"
 )
@@ -48,6 +51,7 @@ OUT = Path(
 
 TENANT_REALM = f"tenant-{TENANT_ID}"
 STATE_FILE = OUT / "state.json"
+TEST_ADMIN = "upgrade-tests-admin"
 TASK_FINAL_STATUSES = {"SUCCESS", "FAILED", "ERROR", "CANCELLED"}
 
 OUT.mkdir(parents=True, exist_ok=True)
@@ -95,9 +99,15 @@ class Response:
     status: int
     body: str
     headers: dict
+    cookies: list[str] = field(default_factory=list)
 
     def json(self) -> Any:
         return json.loads(self.body) if self.body else None
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
 
 
 def http(
@@ -107,6 +117,7 @@ def http(
     json_body: Any = None,
     form: Optional[dict] = None,
     headers: Optional[dict] = None,
+    follow_redirects: bool = True,
 ) -> Response:
     data = None
     request_headers = dict(headers or {})
@@ -118,53 +129,118 @@ def http(
     request = urllib.request.Request(
         url, data=data, method=method, headers=request_headers
     )
+    opener = urllib.request.build_opener(*([] if follow_redirects else [_NoRedirect]))
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return Response(
-                response.status, response.read().decode(), dict(response.headers)
-            )
+        response = opener.open(request, timeout=60)
     except urllib.error.HTTPError as error:
-        return Response(error.code, error.read().decode(), dict(error.headers))
+        response = error
+    with response:
+        return Response(
+            response.status,
+            response.read().decode(),
+            dict(response.headers),
+            response.headers.get_all("Set-Cookie") or [],
+        )
 
 
 _TOKEN_REUSE_SECONDS = 30
 _tokens: dict = {}
 
 
-def _token(realm: str, client_id: str, username: str, password: str) -> str:
-    cached = _tokens.get((realm, username))
+def _token(realm: str, request: Callable[[], Response]) -> str:
+    """The realm's cached access token, or a new one from `request` (a token endpoint call)."""
+    cached = _tokens.get(realm)
     if cached and cached[1] > time.monotonic():
         return cached[0]
-    response = http(
-        "POST",
-        f"{KEYCLOAK_URL}/realms/{realm}/protocol/openid-connect/token",
-        form={
-            "grant_type": "password",
-            "client_id": client_id,
-            "username": username,
-            "password": password,
-            "scope": "openid",
-        },
-    )
+    response = request()
     if response.status != 200:
-        sys.exit(f"token request for {username}@{realm} failed: HTTP {response.status}")
+        sys.exit(f"token request in {realm} failed: HTTP {response.status}")
     token = response.json()["access_token"]
-    _tokens[(realm, username)] = (token, time.monotonic() + _TOKEN_REUSE_SECONDS)
+    _tokens[realm] = (token, time.monotonic() + _TOKEN_REUSE_SECONDS)
     return token
 
 
+def _token_endpoint(realm: str, **form: str) -> Response:
+    return http(
+        "POST",
+        f"{KEYCLOAK_URL}/realms/{realm}/protocol/openid-connect/token",
+        form=form,
+    )
+
+
 def master_token() -> str:
-    return _token("master", "admin-cli", KEYCLOAK_ADMIN, KEYCLOAK_ADMIN_PASSWORD)
+    return _token(
+        "master",
+        lambda: _token_endpoint(
+            "master",
+            grant_type="password",
+            client_id="admin-cli",
+            username=KEYCLOAK_ADMIN,
+            password=KEYCLOAK_ADMIN_PASSWORD,
+        ),
+    )
+
+
+def auth_path(
+    realm: str, client_id: str, redirect_uri: str, verifier: Optional[str] = None
+) -> str:
+    """Path of an authorization request with PKCE, which the portals' clients require."""
+    digest = hashlib.sha256((verifier or secrets.token_urlsafe(48)).encode()).digest()
+    query = urllib.parse.urlencode(
+        {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": "openid",
+            "code_challenge": base64.urlsafe_b64encode(digest).rstrip(b"=").decode(),
+            "code_challenge_method": "S256",
+        }
+    )
+    return f"/realms/{realm}/protocol/openid-connect/auth?{query}"
+
+
+def _admin_portal_login() -> Response:
+    """Logs the test admin in like the admin portal: the realm's login form, then the code for a
+    token. The portal's client accepts no password grant."""
+    username, password = test_admin()
+    verifier = secrets.token_urlsafe(48)
+    redirect_uri = f"{ADMIN_PORTAL_URL}/"
+    page = http(
+        "GET",
+        KEYCLOAK_URL + auth_path(TENANT_REALM, "admin-portal", redirect_uri, verifier),
+    )
+    form = re.search(r'<form[^>]*\bid="kc-form-login"[^>]*>', page.body)
+    action = form and re.search(r'\baction="([^"]+)"', form.group())
+    if not action:
+        sys.exit(f"no admin login form in {TENANT_REALM}: HTTP {page.status}")
+    # The form points at Keycloak's public hostname: keep the request on KEYCLOAK_URL.
+    target = urllib.parse.urlsplit(html.unescape(action.group(1)))
+    answer = http(
+        "POST",
+        f"{KEYCLOAK_URL}{target.path}?{target.query}",
+        form={"username": username, "password": password},
+        headers={"Cookie": "; ".join(c.split(";")[0] for c in page.cookies)},
+        follow_redirects=False,
+    )
+    location = urllib.parse.urlsplit(answer.headers.get("Location", ""))
+    code = urllib.parse.parse_qs(location.query).get("code")
+    if not code:
+        sys.exit(
+            f"login of {username} in {TENANT_REALM} failed: HTTP {answer.status} {location.path}"
+        )
+    return _token_endpoint(
+        TENANT_REALM,
+        grant_type="authorization_code",
+        client_id="admin-portal",
+        redirect_uri=redirect_uri,
+        code=code[0],
+        code_verifier=verifier,
+    )
 
 
 def admin_token() -> str:
-    """The tenant admin user, as the admin portal logs in."""
-    return _token(
-        TENANT_REALM,
-        "admin-portal",
-        ADMIN_PORTAL_TEST_USERNAME,
-        ADMIN_PORTAL_TEST_PASSWORD,
-    )
+    """The test admin of the tenant, as the admin portal logs in."""
+    return _token(TENANT_REALM, _admin_portal_login)
 
 
 def keycloak(method: str, path: str, body: Any = None) -> Response:
@@ -177,8 +253,67 @@ def keycloak(method: str, path: str, body: Any = None) -> Response:
     )
 
 
+def test_admin() -> tuple[str, str]:
+    """Username and password of the suite's own tenant administrator, created on first use.
+
+    It has no email or mobile number, so the admin login sends it no one-time code, and it owns an
+    authenticator app credential, so the login doesn't ask it to set up a second factor.
+    """
+    password = load_state().get("test_admin_password")
+    admin_id = user_id(TENANT_REALM, TEST_ADMIN)
+    if password and admin_id:
+        return TEST_ADMIN, password
+    if admin_id:
+        keycloak("DELETE", f"/{TENANT_REALM}/users/{admin_id}")
+    password = f"Aa1-{secrets.token_urlsafe(24)}"
+    created = keycloak(
+        "POST",
+        f"/{TENANT_REALM}/users",
+        {
+            "username": TEST_ADMIN,
+            "enabled": True,
+            "firstName": "Upgrade",
+            "lastName": "Tests",
+            "attributes": {"tenant-id": [TENANT_ID]},
+            "groups": ["/admin"],
+            "credentials": [
+                {"type": "password", "value": password, "temporary": False},
+                {
+                    "type": "otp",
+                    "credentialData": json.dumps(
+                        {
+                            "subType": "totp",
+                            "digits": 6,
+                            "counter": 0,
+                            "period": 30,
+                            "algorithm": "HmacSHA1",
+                        }
+                    ),
+                    "secretData": json.dumps({"value": secrets.token_hex(16)}),
+                },
+            ],
+        },
+    )
+    if created.status != 201:
+        sys.exit(f"could not create {TEST_ADMIN}: HTTP {created.status} {created.body}")
+    save_state(test_admin_password=password)
+    return TEST_ADMIN, password
+
+
+def delete_test_admin(checks: "Checks") -> None:
+    """Call it last in a cleanup: the other deletions run as this user."""
+    admin_id = user_id(TENANT_REALM, TEST_ADMIN)
+    if admin_id:
+        keycloak("DELETE", f"/{TENANT_REALM}/users/{admin_id}")
+    if checks.check(
+        "test admin deleted", user_id(TENANT_REALM, TEST_ADMIN) is None, ""
+    ):
+        _tokens.pop(TENANT_REALM, None)
+        forget_state("test_admin_password")
+
+
 def graphql(query: str, variables: Optional[dict] = None) -> dict:
-    """Hasura as the tenant admin user, so actions go through harvest (and the Rust Keycloak admin
+    """Hasura as the test admin, so actions go through harvest (and the Rust Keycloak admin
     client) exactly as the admin portal does."""
     return http(
         "POST",
@@ -283,7 +418,9 @@ def election_event_exists(event_id: str) -> bool:
     )
     # Without data (GraphQL errors, or an error page) the answer says nothing about the event.
     if result.get("errors") or not result.get("data"):
-        raise RuntimeError(f"could not look up election event {event_id}: {errors(result)}")
+        raise RuntimeError(
+            f"could not look up election event {event_id}: {errors(result)}"
+        )
     return data(result, "sequent_backend_election_event_by_pk") is not None
 
 
