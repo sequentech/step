@@ -48,7 +48,7 @@ def main() -> int:
     if event_id:
         try:
             delete_e2e_event(checks, event_id)
-        except (RuntimeError, OSError) as error:
+        except (RuntimeError, OSError, ValueError) as error:
             # Keep the event in state.json for the next run and clean up the rest.
             checks.check("delete e2e event", False, str(error))
     else:
