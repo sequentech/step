@@ -7,7 +7,10 @@
 # requires every planned shard and, for a full run, strict coverage. The shards
 # come from one committed plan, scripts/e2e/battery-shards.json: the plan job
 # selects from it and the matrix and the aggregate derive from that selection.
-# backend-e2e.yml keeps its five-voter plurality case unchanged.
+# backend-e2e.yml keeps its five-voter plurality case unchanged. The harness
+# tools (selection, checks, coverage, the publication scan) are step-robot
+# subcommands: the tools job builds it once for the plan, build and coverage
+# jobs; the shards use the step-robot of the binaries artifact.
 
 name: Robot election configuration battery
 
@@ -76,7 +79,28 @@ env:
   CARGO_BUILD_JOBS: "4"
 
 jobs:
+  # step-robot on the runner: the harness tools of the plan, build and coverage jobs.
+  tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Build step-robot
+        working-directory: packages
+        run: cargo build --locked -p step-robot
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: robot-election-step-robot
+          path: packages/target/debug/step-robot
+          if-no-files-found: error
+          retention-days: 1
+
   plan:
+    needs: [tools]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -88,6 +112,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+
+      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        with:
+          name: robot-election-step-robot
+          path: ${{ runner.temp }}/step-robot
 
       # Each shard gets the request's intersection with it, read with Robot's own filters; a
       # shard that would select no case is left out. A request no shard can run fails here, as
@@ -101,15 +130,13 @@ jobs:
           EXCLUDE: ${{ inputs.exclude }}
           TEST: ${{ inputs.test }}
         run: |
-          wheelhouse="$RUNNER_TEMP/robot-wheels"
-          python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
-            -r scripts/e2e/robot/requirements.txt --dest "$wheelhouse"
-          wheels=("$wheelhouse"/robotframework-*.whl)
+          robot="$RUNNER_TEMP/step-robot/step-robot"
+          chmod +x "$robot"
           args=(--lanes "$LANES" --paths "$PATHS" --browser-set "$BROWSER_SET")
           if [[ -n $INCLUDE ]]; then args+=(--include "$INCLUDE"); fi
           if [[ -n $EXCLUDE ]]; then args+=(--exclude "$EXCLUDE"); fi
           if [[ -n $TEST ]]; then args+=(--test "$TEST"); fi
-          PYTHONPATH="${wheels[0]}" python3 scripts/e2e/selection.py --plan scripts/e2e/battery-shards.json \
+          "$robot" select --plan scripts/e2e/battery-shards.json \
             "${args[@]}" --github-output "$GITHUB_OUTPUT"
           # Strict coverage only for the whole battery with every browser combination.
           FILTERED=$INCLUDE$EXCLUDE$TEST
@@ -126,9 +153,13 @@ jobs:
       - name: Test the Election Test Explorer
         run: node --test packages/election-test-explorer/*.test.mjs
 
-      - name: Test step-robot, the Rust runner of the .robot suites, and the PC-08 importer
+      # step-robot's tests include the harness tools' (the battery examples' format check needs rustfmt).
+      - name: Test step-robot, the Rust runner of the .robot suites and its harness tools, and the PC-08 importer
         working-directory: packages
+        env:
+          STEP_E2E_REQUIRE_RUSTFMT: "1"
         run: |
+          rustup component add rustfmt
           cargo test --locked -p step-robot
           cargo test --locked -p e2e --example step-record-pc08
 
@@ -137,7 +168,7 @@ jobs:
           (cd packages && cargo build --locked -p step-robot)
           robot=packages/target/debug/step-robot
           # The cases only the other product line supports (scripts/e2e/product) are not this branch's.
-          exclusion=$(python3 scripts/e2e/robot/battery/common/product.py --exclude)
+          exclusion=$("$robot" product --exclude)
           for lane in core stack; do
             "$robot" --dryrun --require-ported --console dotted --output NONE --name "$lane" \
               --include "lane-$lane" --exclude "$exclusion" scripts/e2e/robot/battery
@@ -145,24 +176,27 @@ jobs:
           "$robot" --dryrun --require-ported --console dotted --output NONE --exclude "$exclusion" \
             --variable ELECTORATE:5 scripts/e2e/robot/plurality.robot
 
-      - name: Check the runner, its helpers and the Compose overlays
-        run: python3 -m unittest scripts.e2e.test_robot scripts.e2e.test_run_safety -v
+      - name: Check the runner's safety around its project and ownership
+        env:
+          STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot
+        run: python3 -m unittest scripts.e2e.test_run_safety -v
 
-      - name: Verify the configuration plan covers its feasible pairs and named scenarios
-        run: python3 -m unittest discover -s scripts/e2e/robot/planning -v
-
-      - name: Check the battery's unit tests, stories and shard partition with the pinned wheels
+      # The Python keyword libraries' own unit tests, while the browser lane's libraries are Python.
+      - name: Check the Python keyword libraries' unit tests with the pinned wheels
         run: |
           wheelhouse="$RUNNER_TEMP/robot-wheels"
           python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
             -r scripts/e2e/robot/requirements.txt --dest "$wheelhouse"
           wheels=("$wheelhouse"/robotframework-*.whl)
-          rustup component add rustfmt
-          PYTHONPATH="${wheels[0]}" STEP_E2E_REQUIRE_ROBOT=1 STEP_E2E_REQUIRE_RUSTFMT=1 python3 -m scripts.e2e.preflight
-          PIP_NO_INDEX=1 PIP_FIND_LINKS="$wheelhouse" scripts/e2e/run-battery.sh --dry-run-only
+          PYTHONPATH="${wheels[0]}" STEP_E2E_REQUIRE_ROBOT=1 python3 -m scripts.e2e.preflight
+
+      - name: Dry-run every lane, check the harness and the shard partition, and report coverage
+        env:
+          STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot
+        run: scripts/e2e/run-battery.sh --dry-run-only
 
   build:
-    needs: [plan, checks]
+    needs: [tools, plan, checks]
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     permissions:
@@ -206,10 +240,18 @@ jobs:
           GHCR_USER: ${{ github.actor }}
         run: printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GHCR_USER" --password-stdin
 
+      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        with:
+          name: robot-election-step-robot
+          path: ${{ runner.temp }}/step-robot
+
       - name: Build the images, the binaries and the battery tools once for every shard
         env:
           LANES: ${{ needs.plan.outputs.lanes }}
-        run: scripts/e2e/run-battery.sh --lanes "$LANES" --build-only --save-images "$STEP_E2E_IMAGES_DIR"
+          STEP_E2E_STEP_ROBOT: ${{ runner.temp }}/step-robot/step-robot
+        run: |
+          chmod +x "$STEP_E2E_STEP_ROBOT"
+          scripts/e2e/run-battery.sh --lanes "$LANES" --build-only --save-images "$STEP_E2E_IMAGES_DIR"
 
       - name: Restore ownership for cache upload
         if: always()
@@ -259,6 +301,9 @@ jobs:
       STEP_ROBOT_ELECTORATE: ${{ matrix.electorate }}
       # Whether this shard's stack has the test voter credential issuer (none or test).
       STEP_E2E_CREDENTIAL_ISSUER: ${{ matrix.credential_issuer }}
+      # The harness tools run the step-robot of the binaries artifact, built for this runner's
+      # glibc like the step-record-pc08 below.
+      STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/.cache/robot-election/bin/step-robot
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -341,7 +386,7 @@ jobs:
             mkdir -p "$upload/$(dirname "$file")"
             cp "$results/$file" "$upload/$file"
           done
-          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py --redact-diagnostics "$upload"
+          "$STEP_E2E_STEP_ROBOT" scan-artifacts --redact-diagnostics "$upload"
 
       # A refused report is never uploaded; a scrubbed summary takes its place so the
       # aggregate job can name the withheld shard.
@@ -351,7 +396,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
         run: |
-          python3 -m scripts.e2e.withheld_summary --shard "$SHARD" --results "$STEP_E2E_OUTPUT_DIR" \
+          "$STEP_E2E_STEP_ROBOT" withheld-summary --shard "$SHARD" --results "$STEP_E2E_OUTPUT_DIR" \
             --scanned "$RUNNER_TEMP/robot-upload" --out "$RUNNER_TEMP/robot-withheld"
 
       - name: Upload the summary of a withheld report
@@ -386,7 +431,7 @@ jobs:
           fi
           node packages/election-test-explorer/index.mjs export "$input" "$output"
           node packages/election-test-explorer/summary.mjs "$input" > "$output/summary.md"
-          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$output"
+          "$STEP_E2E_STEP_ROBOT" scan-artifacts "$output"
           cat "$output/summary.md" >> "$GITHUB_STEP_SUMMARY"
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
@@ -427,7 +472,7 @@ jobs:
           retention-days: 1
 
   coverage:
-    needs: [plan, checks, build, battery, embeds]
+    needs: [tools, plan, checks, build, battery, embeds]
     # Always runs, so that a failed plan, check or build, a cancellation or skipped shards
     # fail this required check instead of skipping it (a skipped check passes).
     if: ${{ always() }}
@@ -443,10 +488,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Require the plan, the checks, the build, every shard and the embeds to have succeeded
+      - name: Require the tools, the plan, the checks, the build, every shard and the embeds to have succeeded
         if: always()
         env:
-          RESULTS: plan=${{ needs.plan.result }} checks=${{ needs.checks.result }} build=${{ needs.build.result }} battery=${{ needs.battery.result }} embeds=${{ needs.embeds.result }}
+          RESULTS: tools=${{ needs.tools.result }} plan=${{ needs.plan.result }} checks=${{ needs.checks.result }} build=${{ needs.build.result }} battery=${{ needs.battery.result }} embeds=${{ needs.embeds.result }}
         run: |
           status=0
           for entry in $RESULTS; do
@@ -460,6 +505,17 @@ jobs:
           # Shard reports only, never the binaries or the image archives.
           pattern: robot-election-shard-*
           path: ${{ runner.temp }}/shards
+
+      # step-robot runs the selection, coverage and publication checks below.
+      - uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        if: always()
+        with:
+          name: robot-election-step-robot
+          path: ${{ runner.temp }}/step-robot
+
+      - name: Make step-robot runnable
+        if: always()
+        run: chmod +x "$RUNNER_TEMP/step-robot/step-robot"
 
       - name: Require a report from every planned shard, at least one case, and the 1,000 voters
         if: always()
@@ -480,25 +536,22 @@ jobs:
           fi
           withheld=$(find "$shards" -name withheld.json)
           if [[ -z $withheld ]]; then
-            python3 scripts/e2e/selection.py --require --lanes "planned shards" ${outputs[@]+"${outputs[@]}"}
+            "$RUNNER_TEMP/step-robot/step-robot" select --require --lanes "planned shards" ${outputs[@]+"${outputs[@]}"}
           fi
           if [[ " $ROBOT_SHARDS " == *" plurality=plurality "* && $withheld != *plurality* ]]; then
-            python3 scripts/e2e/selection.py --require --lanes plurality --electorate 1000 \
+            "$RUNNER_TEMP/step-robot/step-robot" select --require --lanes plurality --electorate 1000 \
               ${plurality[@]+"${plurality[@]}"}
           fi
 
       - name: Require every reviewed configuration row to be accounted for
         if: always()
         run: |
-          python3 -m pip download --only-binary=:all: --no-deps --require-hashes \
-            -r scripts/e2e/robot/requirements.txt --dest "$RUNNER_TEMP/robot-wheels"
-          wheels=("$RUNNER_TEMP"/robot-wheels/robotframework-*.whl)
           shards=()
           for shard in $ROBOT_SHARDS; do shards+=(--expect-shard "$shard"); done
           # A focused dispatch reports coverage; a full run (every pull request) is strict.
           mode=(--report-only)
           if [[ $FULL == true ]]; then mode=(--strict --require-integration --require-lanes core,stack,browser); fi
-          PYTHONPATH="${wheels[0]}" python3 scripts/e2e/robot/battery/coverage/coverage.py "${mode[@]}" \
+          "$RUNNER_TEMP/step-robot/step-robot" coverage "${mode[@]}" \
             --browser-set "$BROWSER_SET" --shards-dir "$RUNNER_TEMP/shards" \
             --shard-prefix robot-election-shard- "${shards[@]}" --report-dir "$RUNNER_TEMP/coverage/coverage"
 
@@ -524,7 +577,7 @@ jobs:
           fi
           node packages/election-test-explorer/index.mjs export "$RUNNER_TEMP/shards" "$report" ${embeds[@]+"${embeds[@]}"}
           node packages/election-test-explorer/summary.mjs "$RUNNER_TEMP/shards" > "$RUNNER_TEMP/explorer-summary.md"
-          python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$report"
+          "$RUNNER_TEMP/step-robot/step-robot" scan-artifacts "$report"
           cat "$RUNNER_TEMP/explorer-summary.md" >> "$GITHUB_STEP_SUMMARY"
           echo "ready=true" >> "$GITHUB_OUTPUT"
 
@@ -549,7 +602,8 @@ jobs:
       - name: Check the coverage report holds no credentials
         id: coverage-scan
         if: always()
-        run: python3 scripts/e2e/robot/battery/coverage/scan_artifacts.py "$RUNNER_TEMP/coverage"
+        run: |
+          "$RUNNER_TEMP/step-robot/step-robot" scan-artifacts "$RUNNER_TEMP/coverage"
 
       - name: Upload the coverage report
         if: always() && steps.coverage-scan.outcome == 'success'
