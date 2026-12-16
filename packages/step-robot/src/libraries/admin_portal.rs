@@ -903,7 +903,8 @@ mod tests {
     #[test]
     fn the_code_step_mode_is_written_in_the_authenticator_settings() {
         // Keycloak refuses a representation with unknown top-level fields.
-        let mut config = json!({"id": "c1", "alias": "email-otp", "config": {"test-mode": "false"}});
+        let mut config =
+            json!({"id": "c1", "alias": "email-otp", "config": {"test-mode": "false"}});
         email_code_settings(&mut config)
             .unwrap()
             .insert("test-mode".into(), json!("true"));

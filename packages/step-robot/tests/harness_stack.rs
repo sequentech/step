@@ -537,7 +537,9 @@ fn a_kept_run_is_removed_only_through_a_configuration_compose_can_read() {
     // .devcontainer/.env instead: a developer's stack.
     let battery = read("scripts/e2e/run-battery.sh");
     let down = section(&battery, "\nif $down; then", "\nfi\n");
-    let export = down.find("export STEP_E2E_ROBOT_LIBRARIES=").expect("the export");
+    let export = down
+        .find("export STEP_E2E_ROBOT_LIBRARIES=")
+        .expect("the export");
     assert!(export < down.find("scripts/e2e/run.sh --down").expect("the down"));
     let run = read("scripts/e2e/run.sh");
     let teardown = section(&run, "\nteardown() {", "\n}\n");
