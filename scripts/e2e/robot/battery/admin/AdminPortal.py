@@ -472,15 +472,23 @@ def is_event_page(url):
 
 
 def await_event_list_redirect(page):
-    """On the root or the Election Events list, wait until the list has sent the administrator on.
+    """On the root or the Election Events list, wait until the list has sent the administrator on,
+    and on an event's page, until the page has drawn the event.
 
     The root redirects to the list (App.tsx:150-155), and the list navigates to its first event as
     soon as its rows load (ElectionEventList.tsx:84-95). A battery event always exists, so the list
     always moves on; a click made before it does would be overridden by that navigation.
+
+    The event's page shows a spinner until its record loads, and once it draws the event it
+    navigates to its own path (ElectionEventTabs.tsx, "Clean URL on mount"). A sidebar link clicked
+    in between is undone: the address moves to the link's page and, some 15 ms later, back to the
+    event. So the administrator waits, as a person would, for the event to be on the page.
     """
     url = page.url
     if urllib.parse.urlsplit(url).path == "/" or is_event_list(url):
         page.wait_for_url(is_event_page, timeout=session.TRANSITION_MS)
+    if is_event_page(page.url):
+        page.locator(RECORD_PAGES["event"]).wait_for(timeout=session.TRANSITION_MS)
 
 
 def admin_origin(url):
