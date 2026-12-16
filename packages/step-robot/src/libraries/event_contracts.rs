@@ -152,6 +152,16 @@ pub fn author_for(
     Ok(())
 }
 
+/// The lower-case hex SHA-256 of a file, as `import-voters --sha256` takes it.
+///
+/// # Errors
+/// When the file cannot be read.
+fn file_sha256(path: &std::path::Path) -> Result<String, Failure> {
+    Ok(hex::encode(sha2::Sha256::digest(
+        std::fs::read(path).map_err(|error| client::named("OSError", error))?,
+    )))
+}
+
 /// The manifest a SQL export of an audit log ends with.
 ///
 /// # Errors
@@ -1435,9 +1445,7 @@ fn kw_import_census(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
         ];
         let digest;
         if how == "with its SHA-256" {
-            digest = hex::encode(sha2::Sha256::digest(
-                std::fs::read(&census).map_err(|error| client::named("OSError", error))?,
-            ));
+            digest = file_sha256(&census)?;
             arguments.extend(["--sha256", digest.as_str()]);
         }
         let (status, output) = election.step(ctx, &arguments, false)?;
@@ -1700,6 +1708,85 @@ mod tests {
         assert_eq!(
             sql_export_manifest(text).expect("manifest"),
             json!({"time_zone": "it's"})
+        );
+    }
+
+    /// `TenantLogExportTests.FOOTER`: the manifest a SQL export of the tenant log
+    /// ends with (windmill services/audit_log_export.rs `sql_footer`).
+    const FOOTER: &str = "CREATE TABLE audit_log_export (manifest JSONB NOT NULL);\n\
+        INSERT INTO audit_log_export VALUES ('{\"format\":\"SQL\",\"time_zone\":\"Asia/Manila\",\
+        \"username\":\"o''brien\",\"entries\":0}'::jsonb);\nCOMMIT;\n";
+
+    /// From `TenantLogExportTests.test_the_manifest_is_read_from_the_last_statement`.
+    #[test]
+    fn the_manifest_is_read_from_the_last_statement() {
+        let manifest = sql_export_manifest(&format!("BEGIN;\n{FOOTER}")).unwrap();
+        assert_eq!(manifest["time_zone"], json!("Asia/Manila"));
+        assert_eq!(manifest["username"], json!("o'brien"));
+    }
+
+    /// From `TenantLogExportTests.test_an_export_without_a_manifest_is_refused`.
+    #[test]
+    fn an_export_without_a_manifest_is_refused() {
+        let failure = sql_export_manifest("BEGIN;\nCOMMIT;\n").unwrap_err();
+        assert_eq!(
+            failure.message,
+            "The SQL export has no audit_log_export manifest"
+        );
+    }
+
+    /// From `CensusDigestTests.test_the_digest_is_the_lower_case_sha256_of_the_file`.
+    #[test]
+    fn the_digest_is_the_lower_case_sha256_of_the_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("census.csv");
+        std::fs::write(&path, b"abc").unwrap();
+        assert_eq!(
+            file_sha256(&path).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    /// From `TallyResultsDatabaseTests.test_json_text_columns_are_read_as_json`.
+    #[test]
+    fn json_text_columns_are_read_as_json() {
+        let row = json!({"labels": "{\"team\": \"north\"}",
+                         "presentation": "{\"urls\": [{\"url\": \"u\", \"is_image\": true}]}"});
+        assert_eq!(
+            results_database_value(&row, "labels", None).unwrap(),
+            Some(json!({"team": "north"}))
+        );
+        assert_eq!(
+            results_database_value(&row, "presentation.urls", None).unwrap(),
+            Some(json!([{"url": "u", "is_image": true}]))
+        );
+    }
+
+    /// From `TallyResultsDatabaseTests.test_flags_stored_as_numbers_or_text_compare_as_booleans`.
+    #[test]
+    fn flags_stored_as_numbers_or_text_compare_as_booleans() {
+        assert_eq!(
+            results_database_value(&json!({"is_audit": 0}), "is_audit", Some(&json!(false)))
+                .unwrap(),
+            Some(json!(false))
+        );
+        assert_eq!(
+            results_database_value(
+                &json!({"is_public": "true"}),
+                "is_public",
+                Some(&json!(true))
+            )
+            .unwrap(),
+            Some(json!(true))
+        );
+    }
+
+    /// From `TallyResultsDatabaseTests.test_plain_text_stays_text`.
+    #[test]
+    fn plain_text_stays_text() {
+        assert_eq!(
+            results_database_value(&json!({"description": "Robot"}), "description", None).unwrap(),
+            Some(json!("Robot"))
         );
     }
 

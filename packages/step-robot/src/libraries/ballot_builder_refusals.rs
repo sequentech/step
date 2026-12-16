@@ -59,3 +59,27 @@ pub fn library() -> LibraryDef {
         )],
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// From `BallotBuilderReasonTests.test_a_debug_quoted_reason_reads_as_serde_wrote_it`
+    /// in event/test_event_contracts.py.
+    #[test]
+    fn a_debug_quoted_reason_reads_as_serde_wrote_it() {
+        assert_eq!(
+            plain(r#"Error("invalid type: string \"robot-x\", expected a boolean")"#),
+            r#"Error("invalid type: string "robot-x", expected a boolean")"#
+        );
+    }
+
+    /// From `BallotBuilderReasonTests.test_a_reason_without_quotes_is_unchanged`.
+    #[test]
+    fn a_reason_without_quotes_is_unchanged() {
+        assert_eq!(
+            plain("urls[0]: missing field `url`"),
+            "urls[0]: missing field `url`"
+        );
+    }
+}
