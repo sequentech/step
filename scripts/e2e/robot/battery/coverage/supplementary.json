@@ -233,5 +233,10 @@
     "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
     "case": "R32 At most 2, confirm unfilled, confirmation on, audit in help, custom order: Alice alone is flagged as under-voted",
     "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/election/enum_schema.robot",
+    "case": "The committed Rust enum schema is the one sequent-core's types give",
+    "reason": "Keeps the coverage gate's input, the committed Rust enum schema, equal to what sequent-core's types give; it observes no configuration level, so no row names it."
   }
 ]

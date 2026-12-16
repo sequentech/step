@@ -458,6 +458,7 @@ pub enum AutomaticRecountPolicy {
     Deserialize,
     BorshSerialize,
     BorshDeserialize,
+    JsonSchema,
 )]
 pub enum TallyOperation {
     #[strum(serialize = "process-ballots-all")]
