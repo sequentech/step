@@ -60,7 +60,7 @@ def render(output):
             f" ({counts or 'none run'}) in {total:.1f} s.",
         ]
     if robot.is_file():
-        lines += ["", "## Robot Framework election", ""]
+        lines += ["", "## The .robot election (step-robot)", ""]
         try:
             tests = ET.parse(robot).findall(".//test")
             for test in tests:

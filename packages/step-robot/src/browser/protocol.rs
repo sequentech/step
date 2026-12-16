@@ -651,8 +651,8 @@ pub fn url_without_query(url: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Expectations generated from the installed Python client 1.65.3 by
-    /// `testdata/expectations.py`.
+    /// Expectations recorded once from Playwright's Python client 1.65.3 (selectors,
+    /// escapes and serialized values); kept as fixed data.
     fn expectations() -> Value {
         #[allow(clippy::expect_used)]
         serde_json::from_str(include_str!("testdata/python-1.65.3.json")).expect("valid JSON")

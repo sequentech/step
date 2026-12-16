@@ -59,8 +59,7 @@ class Portal:
 
         def realm_key_is_loaded():
             # Newly imported realms publish keys synchronously, but Hasura's
-            # shared JWKS document is cached for AWS_S3_JWKS_CACHE_POLICY; the
-            # wait covers operator-configured lifetimes. Probe only
+            # shared JWKS document has a 30-second cache window. Probe only
             # authentication, without creating a ballot/voting session.
             result = Hasura(token=token).execute("{ __typename }")
             errors = result.get("errors")
@@ -79,18 +78,10 @@ class Portal:
         return token
 
     def status(self, token):
-        """GetVoterStatus: the voter's ballot files and their own cast votes.
-
-        OVCS answers the voter's ballots as `cast_votes` (get_voter_cast_votes);
-        release 10.1 as `sequent_backend_cast_vote`. The query is the branch's own
-        portal query, and both names hold the same rows whichever it answers.
-        """
-        status = Hasura(token=token).query(
+        """GetVoterStatus: the voter's ballot files and their own cast votes."""
+        return Hasura(token=token).query(
             GET_VOTER_STATUS, {"electionEventId": self.election_event_id}
         )
-        status.setdefault("sequent_backend_cast_vote", status.get("cast_votes") or [])
-        status.setdefault("cast_votes", status["sequent_backend_cast_vote"])
-        return status
 
     @staticmethod
     def ballot_eml(file):
@@ -124,11 +115,9 @@ class Portal:
         choices = []
         for contest in style["contests"]:
             selected = selections[contest["id"]]
-            if isinstance(selected, str):
-                selected = [selected]
             names = [candidate_name(c) for c in contest["candidates"]]
-            if set(selected).difference(names) or len(set(selected)) != len(selected):
-                raise AssertionError(f"Invalid selections {selected} for ballot {names}")
+            if selected not in names:
+                raise AssertionError(f"{selected} is not on the ballot: {names}")
             choices.append(
                 {
                     "contest_id": contest["id"],
@@ -140,7 +129,7 @@ class Portal:
                     "choices": [
                         {
                             "id": c["id"],
-                            "selected": 0 if name in selected else -1,
+                            "selected": 0 if name == selected else -1,
                             "write_in_text": None,
                         }
                         for c, name in zip(contest["candidates"], names)
