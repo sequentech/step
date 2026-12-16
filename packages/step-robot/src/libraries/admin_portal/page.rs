@@ -2418,9 +2418,11 @@ mod tests {
 
     const ORIGIN: &str = "http://localhost:3002";
 
+    type Predicate = fn(&str) -> bool;
+
     struct UrlWaiter {
         url: String,
-        waited: RefCell<Vec<fn(&str) -> bool>>,
+        waited: RefCell<Vec<Predicate>>,
     }
 
     impl Router for UrlWaiter {

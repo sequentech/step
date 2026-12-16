@@ -15,6 +15,9 @@
 pub mod framing;
 pub mod page;
 
+#[cfg(test)]
+mod fixture_tests;
+
 use std::cell::RefCell;
 
 use chrono::{DateTime, NaiveDate, NaiveDateTime, Offset, TimeZone, Utc};
