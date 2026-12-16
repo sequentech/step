@@ -16,6 +16,7 @@ import socket
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 from common import OUT
 
@@ -69,13 +70,19 @@ def start() -> int:
     return 0
 
 
+def is_forward(pid: int) -> bool:
+    """False once the forward has exited, also when another process has taken its PID."""
+    try:
+        return Path(f"/proc/{pid}/cmdline").read_bytes().startswith(b"socat\0")
+    except OSError:
+        return False
+
+
 def stop() -> int:
     if PID_FILE.exists():
         for pid in PID_FILE.read_text().split():
-            try:
+            if is_forward(int(pid)):
                 os.kill(int(pid), signal.SIGTERM)
-            except ProcessLookupError:
-                pass
         PID_FILE.unlink()
     print("port forwards stopped")
     return 0

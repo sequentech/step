@@ -430,15 +430,41 @@ class DeferredRegistrationUserCreationTest {
 
   @Test
   void correctLoginRecordsThePasswordSoThatEarlierFailuresAreCleared() {
+    AuthenticationSessionModel authenticationSession = mock(AuthenticationSessionModel.class);
+    UserModel user = mock(UserModel.class);
+
+    ValidationContext context = validateCorrectLogin(authenticationSession, user);
+
+    verify(context).setUser(user);
+    verify(authenticationSession)
+        .setAuthNote(AuthenticationProcessor.AUTHN_CREDENTIALS, "[\"password\"]");
+    verify(context).success();
+  }
+
+  @Test
+  void correctLoginOfAVerifiedVoterRecordsThePasswordToo() {
+    AuthenticationSessionModel authenticationSession = mock(AuthenticationSessionModel.class);
+    UserModel user = mock(UserModel.class);
+    when(user.getFirstAttribute(DeferredRegistrationUserCreation.VERIFIED_DEFAULT_ID))
+        .thenReturn(DeferredRegistrationUserCreation.VERIFIED_VALUE);
+
+    ValidationContext context = validateCorrectLogin(authenticationSession, user);
+
+    verify(context, never()).setUser(any());
+    verify(authenticationSession)
+        .setAuthNote(AuthenticationProcessor.AUTHN_CREDENTIALS, "[\"password\"]");
+    verify(context).success();
+  }
+
+  private static ValidationContext validateCorrectLogin(
+      AuthenticationSessionModel authenticationSession, UserModel user) {
     ValidationContext context = mock(ValidationContext.class);
     AuthenticatorConfigModel config = mock(AuthenticatorConfigModel.class);
     KeycloakSession session = mock(KeycloakSession.class);
     RealmModel realm = mock(RealmModel.class);
     HttpRequest request = mock(HttpRequest.class);
-    AuthenticationSessionModel authenticationSession = mock(AuthenticationSessionModel.class);
     UserProfile profile = mock(UserProfile.class);
     Attributes attributes = mock(Attributes.class);
-    UserModel user = mock(UserModel.class);
     SubjectCredentialManager credentialManager = mock(SubjectCredentialManager.class);
     MultivaluedMap<String, String> formData = new MultivaluedHashMap<>();
     formData.add(UserModel.USERNAME, "voter");
@@ -475,11 +501,7 @@ class DeferredRegistrationUserCreationTest {
 
       new DeferredRegistrationUserCreation().validate(context);
     }
-
-    verify(context).setUser(user);
-    verify(authenticationSession)
-        .setAuthNote(AuthenticationProcessor.AUTHN_CREDENTIALS, "[\"password\"]");
-    verify(context).success();
+    return context;
   }
 
   @Test

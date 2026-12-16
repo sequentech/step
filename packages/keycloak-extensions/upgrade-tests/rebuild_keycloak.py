@@ -73,18 +73,21 @@ def main() -> int:
         cwd=COMPOSE_DIR,
         check=True,
     )
+
+    def container_state() -> str:
+        return subprocess.run(
+            ["docker", "inspect", "keycloak", "--format", "{{.State.Status}}"],
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+
     started = None
     for _ in range(150):
         match = STARTED.search(keycloak_log())
         if match:
             started = match.group(0)
             break
-        state = subprocess.run(
-            ["docker", "inspect", "keycloak", "--format", "{{.State.Status}}"],
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        if state in ("exited", "dead"):
+        if container_state() in ("exited", "dead"):
             break
         time.sleep(2)
 
@@ -92,6 +95,8 @@ def main() -> int:
     error_lines = len(ERROR_LINE.findall(log))
     exceptions = len(re.findall(r"Exception|Caused by", log))
     checks.check("keycloak started", started is not None, started or "not started")
+    state = container_state()
+    checks.check("keycloak still running", state == "running", state)
     checks.check(
         "no ERROR lines or exceptions at startup",
         error_lines == 0 and exceptions == 0,

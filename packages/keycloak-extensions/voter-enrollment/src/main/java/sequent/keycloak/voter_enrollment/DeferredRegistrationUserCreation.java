@@ -423,6 +423,9 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
       if (VERIFIED_VALUE.equalsIgnoreCase(verifiedAttributeValue)) {
         log.infov("validate: Is user validated? true");
         context.getAuthenticationSession().setAuthNote(verifiedAttributeId, verifiedAttributeValue);
+        if (loginMode && passwordRequired) {
+          recordCheckedPassword(context);
+        }
         context.success();
         return;
       }
@@ -557,10 +560,7 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
         log.infov("validate: setting authenticated user {0}", user.getId());
         context.setUser(user);
         if (passwordRequired) {
-          // Keycloak clears a voter's failed attempts after a login only if the login recorded the
-          // credential it checked, and a form action has no success(credentialType) to do it.
-          AuthenticatorUtil.addAuthCredential(
-              context.getAuthenticationSession(), PasswordCredentialModel.TYPE);
+          recordCheckedPassword(context);
         }
       }
     } else {
@@ -569,6 +569,15 @@ public class DeferredRegistrationUserCreation implements FormAction, FormActionF
 
     log.info("validate: success");
     context.success();
+  }
+
+  /**
+   * Keycloak clears a voter's failed attempts after a login only if the login recorded the
+   * credential it checked, and a form action has no {@code success(credentialType)} to do it.
+   */
+  private static void recordCheckedPassword(ValidationContext context) {
+    AuthenticatorUtil.addAuthCredential(
+        context.getAuthenticationSession(), PasswordCredentialModel.TYPE);
   }
 
   private String getAnnotationValueFromProfile(
