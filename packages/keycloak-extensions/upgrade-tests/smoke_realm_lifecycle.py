@@ -9,13 +9,13 @@ import the election event realm template into Keycloak; deleting the event remov
 
 import re
 import sys
-import urllib.parse
 
 from common import (
     KEYCLOAK_URL,
     TENANT_ID,
     VOTING_PORTAL_URL,
     Checks,
+    auth_path,
     data,
     delete_election_event,
     errors,
@@ -59,11 +59,9 @@ def inspect_realm(checks: Checks, realm: str) -> None:
     ]
     checks.check("realm user profile", bool(profile), profile)
 
-    redirect = urllib.parse.quote(f"{VOTING_PORTAL_URL}/", safe="")
     login_page = http(
         "GET",
-        f"{KEYCLOAK_URL}/realms/{realm}/protocol/openid-connect/auth"
-        f"?client_id=voting-portal&response_type=code&scope=openid&redirect_uri={redirect}",
+        KEYCLOAK_URL + auth_path(realm, "voting-portal", f"{VOTING_PORTAL_URL}/"),
     ).body
     theme = re.search(r"/login/(sequent\.[a-z-]+)/", login_page)
     checks.check(

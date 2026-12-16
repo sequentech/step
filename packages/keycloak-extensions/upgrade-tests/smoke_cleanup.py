@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 """Deletes the voters smoke_admin_client.py created, through harvest's delete_user action, and the
-election event smoke_realm_lifecycle.py created if it did not get to delete it.
+election event smoke_realm_lifecycle.py created if it did not get to delete it, and the test admin.
 """
 
 import sys
@@ -14,6 +14,7 @@ from common import (
     Checks,
     data,
     delete_election_event,
+    delete_test_admin,
     election_event_exists,
     errors,
     event_realm,
@@ -60,6 +61,7 @@ def main() -> int:
             forget_state("smoke_realm_event_id")
         elif delete_election_event(checks, event_id):
             forget_state("smoke_realm_event_id")
+    delete_test_admin(checks)
     return checks.finish()
 
 
