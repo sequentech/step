@@ -57,8 +57,8 @@ impl KeycloakAdminClient {
                 None,
                 None,
                 None,
-                search.clone(),
                 None,
+                search.clone(),
                 None,
             )
             .await

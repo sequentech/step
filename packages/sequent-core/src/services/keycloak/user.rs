@@ -335,7 +335,7 @@ impl KeycloakAdminClient {
             .client
             .realm_users_count_get(
                 realm, None, None, email, None, None, None, None, None, None,
-                None, search, None, None,
+                None, None, search, None,
             )
             .await
             .map_err(|err| anyhow!("{:?}", err))?;
@@ -718,6 +718,83 @@ mod tests {
         types::{UPAttribute, UPAttributePermissions, UPConfig, UPGroup},
         KeycloakError,
     };
+
+    /// Answers Keycloak admin calls with empty results and returns the
+    /// request targets it received.
+    async fn recorded_targets(
+        listener: tokio::net::TcpListener,
+        requests: usize,
+    ) -> Vec<String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut targets = Vec::new();
+        for _ in 0..requests {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.windows(4).any(|window| window == b"\r\n\r\n") {
+                assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);
+            }
+            let request = String::from_utf8(request).unwrap();
+            let target = request.split(' ').nth(1).unwrap().to_string();
+            let body = if target.contains("/users/count") {
+                "0"
+            } else {
+                "[]"
+            };
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            targets.push(target);
+        }
+        targets
+    }
+
+    #[tokio::test]
+    async fn role_and_user_searches_use_the_search_parameter() {
+        let listener =
+            tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let client = || KeycloakAdminClient {
+            client: keycloak::KeycloakAdmin::new(
+                &url,
+                serde_json::from_value(serde_json::json!({
+                    "access_token": "synthetic-test-token",
+                    "expires_in": 300,
+                    "scope": "openid",
+                    "token_type": "Bearer"
+                }))
+                .unwrap(),
+                reqwest::Client::new(),
+            ),
+        };
+        let text = || Some("needle".to_string());
+        let calls = async {
+            client()
+                .list_roles("realm", text(), None, None)
+                .await
+                .unwrap();
+            client()
+                .list_users("", "", "realm", text(), None, None, None)
+                .await
+                .unwrap();
+        };
+        let (targets, ()) = tokio::join!(recorded_targets(listener, 3), calls);
+
+        for (target, path) in
+            targets.iter().zip(["/groups?", "/users?", "/users/count?"])
+        {
+            let (_, query) = target.split_once('?').unwrap();
+            let parameters: Vec<&str> = query.split('&').collect();
+            assert!(target.contains(path), "{target}");
+            assert!(parameters.contains(&"search=needle"), "{target}");
+            assert!(
+                !parameters.iter().any(|item| item.starts_with("q=")),
+                "{target}"
+            );
+        }
+    }
 
     fn editable_attribute(name: &str, group: Option<&str>) -> UPAttribute {
         UPAttribute {
