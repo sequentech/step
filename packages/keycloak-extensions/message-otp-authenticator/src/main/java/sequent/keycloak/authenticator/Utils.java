@@ -442,9 +442,7 @@ public class Utils {
   }
 
   UriBuilder actionTokenBuilder(URI baseUri, String tokenString, String clientId) {
-    log.infof(
-        "actionTokenBuilder(): baseUri: %s, tokenString: %s, clientId: %s",
-        baseUri, tokenString, clientId);
+    log.infof("actionTokenBuilder(): baseUri: %s, clientId: %s", baseUri, clientId);
     return Urls.realmBase(baseUri)
         .path(RealmsResource.class, "getLoginActionsService")
         .path(LoginActionsService.class, "executeActionToken")
