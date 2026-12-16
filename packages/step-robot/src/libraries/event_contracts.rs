@@ -42,6 +42,9 @@ static ERROR_LINE: LazyLock<Regex> =
 thread_local! {
     static IMPORTED: RefCell<HashMap<String, BatteryElection>> = RefCell::new(HashMap::new());
     static FAILED: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+    /// The configured event the running case read, for its evidence (Python keeps it on
+    /// the suite's EventContracts instance).
+    static USED_EVENT: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 /// Removes the shared configured events' CLI sessions at the end of the run.
@@ -238,6 +241,7 @@ fn with_configured<R>(
     let mut election = IMPORTED
         .with(|imported| imported.borrow_mut().remove(name))
         .ok_or_else(|| py::key_error(name))?;
+    USED_EVENT.with(|used| *used.borrow_mut() = election.event.clone());
     let result = f(&mut election, ctx);
     IMPORTED.with(|imported| imported.borrow_mut().insert(name.to_string(), election));
     result
@@ -252,6 +256,13 @@ struct EventContracts {
 impl Library for EventContracts {
     fn as_any(&mut self) -> &mut dyn std::any::Any {
         self
+    }
+
+    /// A case that read a configured event leaves that event's evidence when the lane
+    /// asks for it (super::evidence).
+    fn end_test(&mut self, ctx: &mut Ctx<'_>) {
+        let event = USED_EVENT.with(|used| used.borrow_mut().take());
+        super::evidence::capture_test(ctx, event.as_deref());
     }
 }
 

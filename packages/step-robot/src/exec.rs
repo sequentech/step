@@ -419,12 +419,22 @@ impl Ctx<'_> {
             .map(|value| value.to_robot_string())
     }
 
-    /// The running test's status in a teardown or `end_test` hook.
+    /// The running test's status in a teardown, and its final status in an `end_test` hook.
     pub fn test_status(&self) -> Option<String> {
         self.runner
             .vars
             .get("TEST STATUS")
             .map(|value| value.to_robot_string())
+    }
+
+    /// The running test's id (`s1-s2-t3`), as output.xml and the Explorer give it.
+    pub fn test_id(&self) -> Option<String> {
+        self.runner.test.as_ref().map(|test| test.id.clone())
+    }
+
+    /// The file of the suite whose test, keyword or hook is running.
+    pub fn suite_source(&self) -> &Path {
+        &self.frame.file
     }
 }
 
@@ -2467,7 +2477,15 @@ impl Runner {
         let message = outcome.message();
         let failure = outcome.fatal;
 
-        // Library listeners see the finished test.
+        // Library listeners see the finished test: its final status, as Robot's
+        // `end_test(data, result)` does, and no test timeout.
+        if let Some(scope) = self.vars.test.as_mut() {
+            scope.set("TEST STATUS", Value::str(status.as_str()));
+            scope.set("TEST MESSAGE", Value::str(message.clone()));
+        }
+        if let Some(state) = self.test.as_mut() {
+            state.deadline = None;
+        }
         let libraries: Vec<Rc<LibraryDef>> = frame.namespace.libraries.clone();
         for library in libraries {
             let key = (library.name.clone(), self.scope_key(library.scope));
@@ -2559,5 +2577,92 @@ fn template_call(template: &str, row: &[String]) -> (String, Vec<String>) {
             (name, rest.cloned().collect())
         }
         _ => (template.to_string(), row.to_vec()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::{KeywordDef, Library, LibraryDef, Scope as LibraryScope};
+
+    /// What a hook saw: the test id, the test status and the suite file's name.
+    type Seen = (Option<String>, Option<String>, String);
+
+    thread_local! {
+        static SEEN: RefCell<Vec<Seen>> = const { RefCell::new(Vec::new()) };
+    }
+
+    #[derive(Default)]
+    struct Probe;
+
+    impl Library for Probe {
+        fn as_any(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+
+        fn end_test(&mut self, ctx: &mut Ctx<'_>) {
+            let seen = (
+                ctx.test_id(),
+                ctx.test_status(),
+                ctx.suite_source()
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            );
+            SEEN.with(|all| all.borrow_mut().push(seen));
+        }
+    }
+
+    #[test]
+    fn library_hooks_see_the_test_id_its_suite_file_and_the_final_status() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        let suite = directory.path().join("probe.robot");
+        std::fs::write(
+            &suite,
+            "*** Settings ***\nLibrary    Probe\n\n*** Test Cases ***\nPasses\n    Touch Probe\n\n\
+             Fails in its teardown\n    Touch Probe\n    [Teardown]    Fail    teardown\n",
+        )
+        .expect("suite");
+        let probe = LibraryDef {
+            name: "Probe".into(),
+            scope: LibraryScope::Test,
+            create: || Box::new(Probe),
+            keywords: vec![KeywordDef::native("Touch Probe", &[], |ctx, _| {
+                ctx.on::<Probe>(|_, _| Ok(Value::None))
+            })],
+        };
+        let registry = Rc::new(Registry::standard(vec![probe]));
+        let mut errors = crate::suite::BuildErrors::default();
+        let mut root = crate::suite::build(std::slice::from_ref(&suite), None, &mut errors)
+            .expect("suite builds");
+        let mut runner = Runner::new(
+            registry,
+            RunOptions {
+                dry_run: false,
+                variables: Vec::new(),
+                metadata: Vec::new(),
+                output_dir: directory.path().to_path_buf(),
+                output_file: None,
+                require_ported: false,
+                verbose_console: false,
+            },
+        );
+        runner.run(&mut root);
+        let seen = SEEN.with(|all| all.borrow().clone());
+        assert_eq!(
+            seen,
+            [
+                (
+                    Some("s1-t1".into()),
+                    Some("PASS".into()),
+                    "probe.robot".into()
+                ),
+                (
+                    Some("s1-t2".into()),
+                    Some("FAIL".into()),
+                    "probe.robot".into()
+                ),
+            ]
+        );
     }
 }

@@ -34,3 +34,4 @@ hex = "0.4"
 rusqlite = { version = "0.32", features = ["bundled"] }
 roxmltree = "0.20"
 signal-hook = "0.3"
+zip = { version = "2.4", default-features = false, features = ["deflate"] }

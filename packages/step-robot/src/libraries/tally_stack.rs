@@ -405,7 +405,8 @@ impl Library for TallyStack {
         self
     }
 
-    fn end_test(&mut self, _ctx: &mut Ctx<'_>) {
+    fn end_test(&mut self, ctx: &mut Ctx<'_>) {
+        super::evidence::capture_test(ctx, self.base.event.as_deref());
         self.base.cleanup();
     }
 

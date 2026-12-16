@@ -11,10 +11,22 @@ from robot.api import logger
 from robot.api.deco import keyword, library
 
 from scripts.e2e.journeys import fixtures
+from scripts.e2e.robot.battery.common import evidence
 
 
 @library(scope="TEST")
 class PluralityElection:
+    ROBOT_LISTENER_API_VERSION = 3
+
+    def __init__(self):
+        # A library listener: the case leaves its event's evidence when the lane asks for it
+        # (battery/common/evidence.py).
+        self.ROBOT_LIBRARY_LISTENER = self
+        self.event = None
+
+    def _end_test(self, data, result):
+        evidence.capture_test(data, result, self.event)
+
     @keyword("a two-seat plurality-at-large election with ${size} eligible voters")
     def create_election(self, size: int):
         # Runtime clients read their service endpoints on import. Robot can

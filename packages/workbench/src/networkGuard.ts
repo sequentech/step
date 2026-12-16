@@ -13,7 +13,9 @@ export interface BlockedRequest {
  * Lets only same-origin GET requests through `fetch`: the application's own modules and the
  * sequent-core WASM binary. Anything else is rejected and reported, so a screen that tries to
  * reach a service fails visibly instead of contacting it. `allowed` admits other GETs, such
- * as the IVR emulator a framing tool serves from its own origin.
+ * as the IVR emulator a framing tool serves from its own origin. A `data:` URL is read from
+ * the URL itself, never from a network: the single-file build (`singleFile.ts`) carries the
+ * WASM binary as one.
  */
 export function installNetworkGuard(
     target: Pick<Window, "fetch" | "location">,
@@ -25,8 +27,8 @@ export function installNetworkGuard(
         const request = input instanceof Request ? input : undefined
         const method = (init?.method ?? request?.method ?? "GET").toUpperCase()
         const url = new URL(request?.url ?? String(input), target.location.href)
-        if (method === "GET" && (url.origin === target.location.origin || allowed(url)))
-            return original(input, init)
+        const local = url.protocol === "data:" || url.origin === target.location.origin
+        if (method === "GET" && (local || allowed(url))) return original(input, init)
         onBlocked({method, url: url.href})
         return Promise.reject(
             new TypeError(`The workbench blocks ${method} ${url.href} in offline mode`)

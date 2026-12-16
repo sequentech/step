@@ -20,7 +20,7 @@ from robot.api import logger
 from robot.api.deco import keyword, library
 from robot.libraries.BuiltIn import BuiltIn
 
-from scripts.e2e.robot.battery.common import settings
+from scripts.e2e.robot.battery.common import evidence, settings
 from scripts.e2e.robot.battery.common.BatteryElection import BatteryElection, Outcome, file_sha256
 from scripts.e2e.robot.battery.common.product import PRODUCTS, TAG_PREFIX, is_ovcs, product
 
@@ -113,8 +113,14 @@ def _messages(logs):
 
 @library(scope="SUITE")
 class EventContracts:
+    ROBOT_LISTENER_API_VERSION = 3
+
     def __init__(self):
+        # A library listener: a case that reads a configured event leaves that event's
+        # evidence when the lane asks for it (common/evidence.py).
+        self.ROBOT_LIBRARY_LISTENER = self
         self.original_tenant = None
+        self.used_event = None
 
     # Configured events shared by read-back suites
 
@@ -148,7 +154,12 @@ class EventContracts:
                 raise
             _IMPORTED[name] = election
             logger.info(f"Configured event {name} was imported as {election.event} and prepared.")
+        self.used_event = _IMPORTED[name].event
         return _IMPORTED[name]
+
+    def _end_test(self, data, result):
+        event, self.used_event = self.used_event, None
+        evidence.capture_test(data, result, event)
 
     @keyword("configured event ${name} is imported and published")
     def import_configured(self, name):

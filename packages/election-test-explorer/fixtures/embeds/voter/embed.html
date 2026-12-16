@@ -1,0 +1,63 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io> -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- A stand-in for the voter portal embed, for the Explorer's tests: it answers the
+     sequent.voter-preview protocol (version 2) and draws what it was sent, without the portal. -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Fake voter embed</title>
+<style>body{font:15px system-ui,sans-serif;margin:16px;color:#172c44}h1{font-size:1.1rem}li{margin:2px 0}.fake{color:#77550d;background:#fff1cd;padding:4px 8px;border-radius:6px;display:inline-block}</style>
+</head>
+<body>
+<p class="fake">Test stand-in for the voter portal embed</p>
+<div id="out">Waiting for a document…</div>
+<script>
+"use strict"
+var PROTOCOL = "sequent.voter-preview", VERSION = 2
+function reply(type, detail) {
+    var message = {protocol: PROTOCOL, version: VERSION, type: type}
+    if (detail !== undefined) message.detail = detail
+    if (type === "failed") message.issues = [detail]
+    parent.postMessage(message, "*")
+}
+function line(parent, tag, text) {
+    var node = document.createElement(tag)
+    node.textContent = text
+    parent.appendChild(node)
+    return node
+}
+window.addEventListener("message", function (event) {
+    var data = event.data
+    if (!data || data.protocol !== PROTOCOL) return
+    var out = document.getElementById("out")
+    out.textContent = ""
+    if (data.version !== VERSION) return reply(PROTOCOL === "sequent.voter-preview" ? "failed" : "error", "version " + data.version)
+    if (PROTOCOL === "sequent.voter-preview") {
+        if (data.type !== "show") return
+        if (!data.document || !data.areaId) return reply("failed", "areaId: expected a non-empty string")
+        line(out, "h1", "Ballot for area " + data.areaId + " (" + data.screen + ")")
+        var list = line(out, "ul", "")
+        data.document.ballot_styles.forEach(function (style) {
+            style.contests.forEach(function (contest) {
+                line(list, "li", contest.name + ": " + contest.candidates.map(function (c) { return c.name }).join(", "))
+            })
+        })
+        return reply("shown", "/tenant/x/event/y/election/z/vote")
+    }
+    if (!data.data || data.data.version !== 1) return reply("error", "data: expected version 1 view data")
+    if (data.kind === "event") {
+        line(out, "h1", "Event: " + data.data.electionEvent.name)
+        var items = line(out, "ul", "")
+        data.data.candidates.forEach(function (c) { line(items, "li", c.name) })
+    } else if (data.kind === "tally") {
+        line(out, "h1", "Tally " + (data.data.tallySession.execution_status || ""))
+        var rows = line(out, "ul", "")
+        data.data.results.candidates.forEach(function (c) { line(rows, "li", c.candidate_id.slice(0, 8) + ": " + c.cast_votes) })
+    } else {
+        return reply("error", "kind: expected event or tally")
+    }
+    reply("rendered", data.kind)
+})
+reply("ready")
+</script>
+</body>
+</html>
