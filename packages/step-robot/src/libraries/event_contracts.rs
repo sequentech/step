@@ -132,7 +132,19 @@ pub fn owners(authored: &Json, name: &str) -> Result<Map<String, Json>, Failure>
 /// # Errors
 /// When a setting names an unknown owner, or the product is unknown.
 pub fn author(election: &mut BatteryElection, authored: &Json) -> Result<(), Failure> {
-    for (owner, assignments) in owners(authored, &product()?)? {
+    author_for(election, authored, &product()?)
+}
+
+/// [`author`] as product `name` authors it.
+///
+/// # Errors
+/// When a setting names an unknown owner, or the product is unknown.
+pub fn author_for(
+    election: &mut BatteryElection,
+    authored: &Json,
+    name: &str,
+) -> Result<(), Failure> {
+    for (owner, assignments) in owners(authored, name)? {
         for (path, value) in assignments.as_object().into_iter().flatten() {
             election.set_fixture_setting(&owner, path, value.clone())?;
         }
@@ -1706,5 +1718,354 @@ mod tests {
             results_database_value(&row, "presentation.a", None).expect("value"),
             Some(json!(2))
         );
+    }
+
+    // Ported from test_event_contracts.py: the configured events apply cleanly to
+    // the exported fixture of each product.
+
+    /// Configured event `name` as `product` authors it.
+    fn authored_document(name: &str, product: &str) -> BatteryElection {
+        let mut election = BatteryElection::default();
+        election.new_event(1).unwrap();
+        author_for(&mut election, &authored_events().unwrap()[name], product).unwrap();
+        election
+    }
+
+    /// Configured event `name` as the product under test authors it.
+    fn authored(name: &str) -> BatteryElection {
+        let product = super::super::product::product_of(&fixtures::repository_root()).unwrap();
+        authored_document(name, &product)
+    }
+
+    fn event_names() -> Vec<String> {
+        authored_events()
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect()
+    }
+
+    fn sorted_keys(value: &Json) -> Vec<String> {
+        let mut keys: Vec<String> = value
+            .as_object()
+            .map(|object| object.keys().cloned().collect())
+            .unwrap_or_default();
+        keys.sort();
+        keys
+    }
+
+    fn presentation(election: &BatteryElection) -> &Json {
+        &election.document["election_event"]["presentation"]
+    }
+
+    /// ConfiguredEventTests.test_every_configured_event_applies_to_the_fixture: each
+    /// assignment holds in the authored fixture, but for the parts a later assignment
+    /// of the same owner (a product's `presentation.<key>`) replaces.
+    #[test]
+    fn every_configured_event_applies_to_the_fixture() {
+        let events = authored_events().unwrap();
+        for product in PRODUCTS {
+            for (name, authored) in events.as_object().unwrap() {
+                let mut election = authored_document(name, product);
+                for (owner, assignments) in owners(authored, product).unwrap() {
+                    let item = election.fixture_item(&owner).unwrap().clone();
+                    let assignments = assignments.as_object().unwrap();
+                    for (path, value) in assignments {
+                        let prefix = format!("{path}.");
+                        let later: Vec<&str> = assignments
+                            .keys()
+                            .filter_map(|other| other.strip_prefix(prefix.as_str()))
+                            .collect();
+                        let actual = settings::read(&item, path).unwrap().unwrap_or(Json::Null);
+                        let (actual, value) = if later.is_empty() {
+                            (actual, value.clone())
+                        } else {
+                            let value: Map<String, Json> = value
+                                .as_object()
+                                .unwrap()
+                                .iter()
+                                .filter(|(key, _)| !later.contains(&key.as_str()))
+                                .map(|(key, value)| (key.clone(), value.clone()))
+                                .collect();
+                            let actual: Map<String, Json> = value
+                                .keys()
+                                .map(|key| (key.clone(), actual[key.as_str()].clone()))
+                                .collect();
+                            (Json::Object(actual), Json::Object(value))
+                        };
+                        assert!(
+                            py::eq(&actual, &value),
+                            "{product} {name}: {owner} {path}: {actual} != {value}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// ConfiguredEventTests.test_the_event_presentation_is_replaced_not_merged
+    #[test]
+    fn the_event_presentation_is_replaced_not_merged() {
+        assert_eq!(
+            sorted_keys(presentation(&authored_document("D", "ovcs"))),
+            ["i18n", "voting_portal_datetime_format"]
+        );
+    }
+
+    /// ConfiguredEventTests.test_each_product_authors_only_its_own_block
+    #[test]
+    fn each_product_authors_only_its_own_presentation_block() {
+        for name in ["D", "E"] {
+            assert_eq!(
+                sorted_keys(presentation(&authored_document(name, "ovcs"))),
+                ["i18n", "voting_portal_datetime_format"],
+                "{name}"
+            );
+            assert_eq!(
+                sorted_keys(presentation(&authored_document(name, "release-10.1"))),
+                [
+                    "i18n",
+                    "number_format_policy",
+                    "voting_portal_datetime_format"
+                ],
+                "{name}"
+            );
+        }
+    }
+
+    /// ConfiguredEventTests.test_product_blocks_name_known_products_and_fixture_owners
+    #[test]
+    fn product_blocks_name_known_products_and_fixture_owners() {
+        for (name, authored) in authored_events().unwrap().as_object().unwrap() {
+            for (key, block) in authored.as_object().unwrap() {
+                let Some(product) = key.strip_prefix(TAG_PREFIX) else {
+                    continue;
+                };
+                assert!(PRODUCTS.contains(&product), "{name}: {key}");
+                assert!(block.get("tally").is_none(), "{name}: {key}");
+                for owner in block.as_object().unwrap().keys() {
+                    assert!(!owner.starts_with(TAG_PREFIX), "{name}: {key}: {owner}");
+                }
+            }
+        }
+    }
+
+    /// ConfiguredEventTests.test_candidate_names_survive_a_replaced_presentation
+    #[test]
+    fn candidate_names_survive_a_replaced_presentation() {
+        let election = authored("A");
+        let names: Vec<Option<Json>> = election.document["candidates"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(settings::english_name)
+            .collect();
+        assert_eq!(
+            names,
+            ["Alice", "Bob", "Carol"].map(|name| Some(json!(name)))
+        );
+    }
+
+    /// ConfiguredEventTests.test_the_audit_link_names_the_exported_event
+    #[test]
+    fn the_audit_link_names_the_exported_event() {
+        let election = authored("B");
+        let event = &election.document["election_event"];
+        assert_eq!(event["audit_election_event_id"], event["id"]);
+        assert_eq!(event["id"], json!(FIXTURE_EVENT_ID));
+    }
+
+    /// ConfiguredEventTests.test_the_import_schema_keeps_its_required_event_fields
+    #[test]
+    fn the_import_schema_keeps_its_required_event_fields() {
+        for name in event_names() {
+            let election = authored(&name);
+            let event = &election.document["election_event"];
+            assert!(event["encryption_protocol"].is_string(), "{name}");
+            assert!(event["is_archived"].is_boolean(), "{name}");
+        }
+    }
+
+    // OvcsBundleCheckTests: the configured events pass OVCS's own check of an import
+    // file (sequent-core election_config/validate.rs).
+
+    /// Presentation fields only release 10.1 declares; OVCS has no reader for them
+    /// (sequent-core ballot.rs ElectionEventPresentation).
+    const RELEASE_ONLY: [&str; 4] = [
+        "favicon_url",
+        "number_format_policy",
+        "page_title",
+        "platform_branding_policy",
+    ];
+    /// validate.rs VOTING_CHANNELS.
+    const CHANNELS: [&str; 4] = ["online", "kiosk", "telephone", "early_voting"];
+
+    fn ovcs_documents() -> Vec<(String, Json)> {
+        event_names()
+            .into_iter()
+            .map(|name| {
+                let document = authored_document(&name, "ovcs").document;
+                (name, document)
+            })
+            .collect()
+    }
+
+    /// OvcsBundleCheckTests.test_forensic_storage_uses_a_pseudonymous_event_with_signed_receipts
+    #[test]
+    fn forensic_storage_uses_a_pseudonymous_event_with_signed_receipts() {
+        for (name, document) in ovcs_documents() {
+            let presentation = &document["election_event"]["presentation"];
+            if presentation.get("network_data_policy") == Some(&json!("forensic-store")) {
+                assert_eq!(
+                    presentation.get("ballot_identity"),
+                    Some(&json!("pseudonym")),
+                    "{name}"
+                );
+                assert_eq!(
+                    presentation["receipts"]["policy"],
+                    json!("signed-by-ballot-box"),
+                    "{name}"
+                );
+                assert!(
+                    ["with-credential", "with-signature"]
+                        .map(|policy| json!(policy))
+                        .contains(&presentation["voter_signing_policy"]),
+                    "{name}"
+                );
+            }
+        }
+    }
+
+    /// OvcsBundleCheckTests.test_every_configured_event_opens_a_way_of_voting
+    #[test]
+    fn every_configured_event_opens_a_way_of_voting() {
+        for (name, document) in ovcs_documents() {
+            let channels = &document["election_event"]["voting_channels"];
+            assert!(
+                CHANNELS
+                    .iter()
+                    .any(|channel| channels.get(*channel) == Some(&json!(true))),
+                "{name}: {channels}"
+            );
+        }
+    }
+
+    /// OvcsBundleCheckTests.test_early_voting_is_open_only_with_an_area_that_allows_it
+    #[test]
+    fn early_voting_is_open_only_with_an_area_that_allows_it() {
+        for (name, document) in ovcs_documents() {
+            let early = document["election_event"]["voting_channels"].get("early_voting")
+                == Some(&json!(true));
+            let allowing = document["areas"].as_array().unwrap().iter().any(|area| {
+                area.get("presentation")
+                    .and_then(|p| p.get("allow_early_voting"))
+                    == Some(&json!("allow_early_voting"))
+            });
+            assert_eq!(early, allowing, "{name}");
+        }
+    }
+
+    /// OvcsBundleCheckTests.test_a_candidate_picture_names_its_image_document
+    #[test]
+    fn a_candidate_picture_names_its_image_document() {
+        for (name, document) in ovcs_documents() {
+            for candidate in document["candidates"].as_array().unwrap() {
+                let image = candidate
+                    .get("image_document_id")
+                    .filter(|id| !settings::is_falsy(id));
+                let images: Vec<&str> = candidate
+                    .get("presentation")
+                    .and_then(|p| p.get("urls"))
+                    .and_then(Json::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|url| url.get("is_image") == Some(&json!(true)))
+                    .map(|url| url["url"].as_str().unwrap())
+                    .collect();
+                if let (Some(image), Some(first)) = (image, images.first()) {
+                    assert!(
+                        first.contains(image.as_str().unwrap()),
+                        "{name}: {:?}",
+                        settings::english_name(candidate)
+                    );
+                }
+            }
+        }
+    }
+
+    /// OvcsBundleCheckTests.test_no_configured_event_authors_a_release_only_setting
+    #[test]
+    fn no_configured_event_authors_a_release_only_setting() {
+        for (name, document) in ovcs_documents() {
+            let event = &document["election_event"];
+            let keys = sorted_keys(&event["presentation"]);
+            let authored: Vec<&str> = RELEASE_ONLY
+                .into_iter()
+                .filter(|key| keys.iter().any(|known| known == key))
+                .collect();
+            assert!(authored.is_empty(), "{name}: {authored:?}");
+            assert!(event.get("permission_label").is_none(), "{name}");
+        }
+    }
+
+    // ReleaseViewTests: release 10.1 imports the same configured events without the
+    // OVCS-only settings.
+
+    /// OVCS-only event presentation settings (sequent-core ballot.rs on OVCS; none on 10.1).
+    const OVCS_ONLY: [&str; 12] = [
+        "ballot_identity",
+        "network_data_policy",
+        "receipts",
+        "voter_accessibility_settings_policy",
+        "audio_instructions_policy",
+        "screen_capture_policy",
+        "timezones",
+        "lifecycle_policies",
+        "ballot_tracker_policy",
+        "electoral_log_signer_policy",
+        "batch_anonymity_policy",
+        "file_integrity_policy",
+    ];
+    /// Configured events only product:ovcs cases read.
+    const OVCS_EVENTS: [&str; 1] = ["P"];
+
+    /// ReleaseViewTests.test_no_release_event_authors_an_ovcs_only_setting
+    #[test]
+    fn no_release_event_authors_an_ovcs_only_setting() {
+        for name in event_names() {
+            if OVCS_EVENTS.contains(&name.as_str()) {
+                continue;
+            }
+            let keys = sorted_keys(presentation(&authored_document(&name, "release-10.1")));
+            let authored: Vec<&str> = OVCS_ONLY
+                .into_iter()
+                .filter(|key| keys.iter().any(|known| known == key))
+                .collect();
+            assert!(authored.is_empty(), "{name}: {authored:?}");
+        }
+    }
+
+    /// ReleaseViewTests.test_the_release_keeps_its_own_settings
+    #[test]
+    fn the_release_keeps_its_own_settings() {
+        let election = authored_document("A", "release-10.1");
+        let presentation = presentation(&election);
+        assert_eq!(presentation["number_format_policy"], json!("comma-period"));
+        assert_eq!(presentation["page_title"], json!("Robot contract event A"));
+        assert_eq!(
+            presentation["voting_portal_datetime_format"],
+            json!("legacy-gb-24h")
+        );
+    }
+
+    /// TallyResultsDatabaseTests.test_the_tallied_configured_event_is_marked_and_not_an_owner
+    #[test]
+    fn the_tallied_configured_event_is_marked_and_not_an_owner() {
+        let authored = &authored_events().unwrap()["T"];
+        assert_eq!(authored.get("tally"), Some(&json!(true)));
+        let product = super::super::product::product_of(&fixtures::repository_root()).unwrap();
+        assert!(!owners(authored, &product).unwrap().contains_key("tally"));
     }
 }
