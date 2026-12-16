@@ -35,6 +35,7 @@ import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
 import org.keycloak.sessions.AuthenticationSessionModel;
 import org.mockito.MockedStatic;
+import sequent.keycloak.authenticator.Utils.MessageCourier;
 import sequent.keycloak.authenticator.harvest.ServiceAccountTokenClient;
 import sequent.keycloak.harvest.HarvestEndpoint;
 import sequent.keycloak.harvest.HarvestTlsPolicy;
@@ -229,7 +230,9 @@ class LookupAndUpdateUserTest {
                 LookupAndUpdateUser.SEARCH_ATTRIBUTES,
                 ID_CARD_NUMBER + "," + DATE_OF_BIRTH,
                 LookupAndUpdateUser.AUTO_LOGIN,
-                Boolean.TRUE.toString()));
+                Boolean.TRUE.toString(),
+                "messageCourierAttribute",
+                MessageCourier.NONE.name()));
 
     AuthenticationSessionModel authSession =
         mock(AuthenticationSessionModel.class, RETURNS_DEEP_STUBS);

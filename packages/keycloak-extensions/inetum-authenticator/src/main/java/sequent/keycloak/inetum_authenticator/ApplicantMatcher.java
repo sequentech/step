@@ -16,10 +16,10 @@ import org.keycloak.models.UserModel;
  * data on the configured search attributes.
  *
  * <p>The comparison follows harvest's automatic verification rules (the first value of each user
- * attribute; at most one mismatch, and it cannot be on another attribute while the embassy matches;
- * first and middle name compared together for some ID card types), with a normalization that is
- * never stricter than harvest's: it ignores case, accents and any character that is not a letter or
- * a digit.
+ * attribute; at least one match besides the embassy; at most one mismatch, and it cannot be on
+ * another attribute while the embassy matches; first and middle name compared together for some ID
+ * card types), with a normalization that is never stricter than harvest's: it ignores case, accents
+ * and any character that is not a letter or a digit.
  */
 final class ApplicantMatcher {
 
@@ -42,6 +42,7 @@ final class ApplicantMatcher {
     boolean combinedName = cardType != null && COMBINED_NAME_CARD_TYPES.contains(cardType);
     int mismatches = 0;
     boolean embassyMatches = false;
+    boolean otherAttributeMatches = false;
     for (String searchAttribute : searchAttributes) {
       String attribute = searchAttribute.trim();
       if (combinedName && MIDDLE_NAME_ATTRIBUTE.equals(attribute)) {
@@ -56,12 +57,15 @@ final class ApplicantMatcher {
       }
       if (EMBASSY_ATTRIBUTE.equals(attribute)) {
         embassyMatches = matches;
+      } else if (matches) {
+        otherAttributeMatches = true;
       }
       if (!matches) {
         mismatches++;
       }
     }
-    return mismatches == 0 || (mismatches <= MAX_MISMATCHES && !embassyMatches);
+    return otherAttributeMatches
+        && (mismatches == 0 || (mismatches <= MAX_MISMATCHES && !embassyMatches));
   }
 
   private static boolean combinedNameMatches(UserModel user, Map<String, String> applicantData) {
