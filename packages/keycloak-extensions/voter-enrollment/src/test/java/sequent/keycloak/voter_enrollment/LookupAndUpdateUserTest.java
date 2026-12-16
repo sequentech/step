@@ -71,7 +71,7 @@ class LookupAndUpdateUserTest {
   void verifyApplicationUrlUsesHarvestUrl() throws IOException {
     Map<String, String> environment =
         Map.of(
-            HarvestEndpoint.ENV_HARVEST_URL, "https://harvest.internal:8443",
+            HarvestEndpoint.ENV_HARVEST_INTERNAL_URL, "https://harvest.internal:8443",
             HarvestEndpoint.ENV_HARVEST_DOMAIN, "harvest:8400",
             HarvestEndpoint.ENV_HARVEST_TLS_POLICY, HarvestTlsPolicy.REQUIRE_TLS.name());
 
@@ -144,22 +144,38 @@ class LookupAndUpdateUserTest {
     assertEquals(1, harvestRequests.get());
   }
 
+  /** A harvest URL that the policy forbids ends in the error page, without contacting harvest. */
+  @Test
+  void refusesEnrollmentWhenHarvestUrlIsNotAllowed() throws IOException {
+    AuthenticationFlowContext context = enrollmentContext(userWithAttributes(APPLICANT_DATA));
+
+    runAuthenticate(context, HarvestTlsPolicy.REQUIRE_TLS);
+
+    verify(context).failureChallenge(eq(AuthenticationFlowError.INTERNAL_ERROR), any());
+    verify(context, never()).setUser(any());
+    assertEquals(0, harvestRequests.get());
+  }
+
   /**
    * Runs the authenticator against a local harvest stub that accepts the application, with the
    * service token request and the applicant data lookup stubbed out.
    */
   private void runAuthenticate(AuthenticationFlowContext context) throws IOException {
+    runAuthenticate(context, HarvestTlsPolicy.PLAINTEXT_ALLOWED);
+  }
+
+  private void runAuthenticate(AuthenticationFlowContext context, HarvestTlsPolicy tlsPolicy)
+      throws IOException {
     startHarvest();
     ServiceAccountTokenClient tokenClient = mock(ServiceAccountTokenClient.class);
     when(tokenClient.fetchAccessToken(anyString())).thenReturn("service-token");
     LookupAndUpdateUser authenticator = spy(new LookupAndUpdateUser(tokenClient, (String) null));
     Map<String, String> environment =
         Map.of(
-            HarvestEndpoint.ENV_HARVEST_URL,
-            "http://"
-                + harvest.getAddress().getHostString()
-                + ":"
-                + harvest.getAddress().getPort());
+            HarvestEndpoint.ENV_HARVEST_INTERNAL_URL,
+            "http://" + harvest.getAddress().getHostString() + ":" + harvest.getAddress().getPort(),
+            HarvestEndpoint.ENV_HARVEST_TLS_POLICY,
+            tlsPolicy.name());
     authenticator.environment = environment::get;
 
     try (MockedStatic<Utils> utils = mockStatic(Utils.class)) {

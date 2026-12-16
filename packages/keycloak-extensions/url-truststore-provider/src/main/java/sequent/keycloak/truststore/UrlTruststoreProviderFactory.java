@@ -54,13 +54,17 @@ import sequent.keycloak.harvest.HarvestEndpoint;
  * URLs). Supports optional background refresh at a configurable interval.
  *
  * <p>Per-realm CA certificates are fetched from the harvest service, whose base URL comes from
- * {@link HarvestEndpoint} ({@code HARVEST_URL}, or {@code http://<HARVEST_DOMAIN>}, checked against
- * {@code HARVEST_TLS_POLICY}). The election event id is extracted from the realm name (realms
- * follow the pattern {@code tenant-<tenantId>-event-<electionEventId>}) and the URL is constructed
- * as: {@code <harvest base URL>/election-event/<electionEventId>/certificate-authorities/pem}
+ * {@link HarvestEndpoint} ({@code HARVEST_INTERNAL_URL}, or {@code http://<HARVEST_DOMAIN>},
+ * checked against {@code HARVEST_TLS_POLICY}). The election event id is extracted from the realm
+ * name (realms follow the pattern {@code tenant-<tenantId>-event-<electionEventId>}) and added to
+ * that base URL as {@code /election-event/<electionEventId>/certificate-authorities/pem}.
  *
- * <p>{@code --spi-truststore-url-url} is optional. When omitted, the JVM default truststore
- * (cacerts) is used as the global fallback for sessions without a matching realm CA.
+ * <p>These CAs are the only ones trusted for the event's voter certificates. If they can't be
+ * fetched, or the event has none, no voter certificate is trusted. They are never used for outgoing
+ * TLS, see {@link RealmTruststoreProvider}.
+ *
+ * <p>{@code --spi-truststore-url-url} is optional and sets the global truststore, used for outgoing
+ * TLS and by all other realms. When omitted, it is the JVM default truststore (cacerts).
  *
  * <p>Activate via:
  *
@@ -68,7 +72,7 @@ import sequent.keycloak.harvest.HarvestEndpoint;
  *   --spi-truststore-provider=url
  *   --spi-truststore-url-refresh-interval-seconds=3600   (optional)
  *   --spi-truststore-url-url=https://example.com/global-ca.pem  (optional)
- *   HARVEST_URL=https://harvest:8000   (or HARVEST_DOMAIN=harvest:8000)
+ *   HARVEST_INTERNAL_URL=https://harvest:8000   (or HARVEST_DOMAIN=harvest:8000)
  *   HARVEST_TLS_POLICY=REQUIRE_TLS     (optional, PLAINTEXT_ALLOWED by default)
  * </pre>
  */
@@ -91,9 +95,11 @@ public class UrlTruststoreProviderFactory implements TruststoreProviderFactory {
       (harvest, electionEventId) ->
           harvest.url("/election-event/" + electionEventId + "/certificate-authorities/pem");
 
-  private record RealmTruststoreEntry(String url, UrlTruststoreProvider provider) {}
+  private record RealmTruststoreEntry(String url, RealmTruststoreProvider provider) {}
 
   private volatile UrlTruststoreProvider provider;
+  // For event realms whose CAs are not available: trusts no voter certificate.
+  private RealmTruststoreProvider noEventCas;
   private final ConcurrentHashMap<String, RealmTruststoreEntry> realmCache =
       new ConcurrentHashMap<>();
   private ScheduledExecutorService scheduler;
@@ -119,13 +125,15 @@ public class UrlTruststoreProviderFactory implements TruststoreProviderFactory {
               + " (must be DEFAULT, ANY, or WILDCARD)");
     }
 
-    if (certUrl != null && !certUrl.isBlank()) {
+    if (isGlobalUrlSet()) {
       provider = fetchAndBuild(certUrl, policy);
       log.infof("URL TruststoreProvider global truststore initialized from: %s", certUrl);
     } else {
       provider = buildFromJvmTruststore(policy);
       log.infof("URL TruststoreProvider global truststore initialized from JVM default (cacerts)");
     }
+
+    noEventCas = realmProvider(build(Collections.emptyList(), policy));
 
     long refreshIntervalSeconds = config.getLong(CFG_REFRESH_INTERVAL, 0L);
     if (refreshIntervalSeconds > 0) {
@@ -149,28 +157,28 @@ public class UrlTruststoreProviderFactory implements TruststoreProviderFactory {
     if (ctx != null) {
       RealmModel realm = ctx.getRealm();
       if (realm != null) {
-        if (harvestEndpoint != null) {
-          String realmName = realm.getName();
-          if (MASTER_REALM_NAME.equals(realmName)) {
-            log.debugf(
-                "Realm '%s' detected in create() — skipping per-realm CA lookup",
-                MASTER_REALM_NAME);
-            return provider;
-          }
-          int eventIdx = realmName.indexOf(EVENT_REALM_INFIX);
-          if (eventIdx < 0) {
-            log.debugf(
-                "Realm '%s' is not an event realm — skipping per-realm CA lookup", realmName);
-            return provider;
-          }
-          String electionEventId = realmName.substring(eventIdx + EVENT_REALM_INFIX.length());
-          String realmUrl = realmUrlBuilder.apply(harvestEndpoint, electionEventId);
+        String realmName = realm.getName();
+        if (MASTER_REALM_NAME.equals(realmName)) {
           log.debugf(
-              "Constructed realm-specific truststore URL for realm '%s'"
-                  + " (election event '%s'): %s",
-              realmName, electionEventId, realmUrl);
-          return realmProviderFor(realm.getId(), realmName, realmUrl);
+              "Realm '%s' detected in create() — skipping per-realm CA lookup", MASTER_REALM_NAME);
+          return provider;
         }
+        int eventIdx = realmName.indexOf(EVENT_REALM_INFIX);
+        if (eventIdx < 0) {
+          log.debugf("Realm '%s' is not an event realm — skipping per-realm CA lookup", realmName);
+          return provider;
+        }
+        if (harvestEndpoint == null) {
+          // Only CAs that the operator configured can stand in for the event's own ones.
+          return isGlobalUrlSet() ? provider : noEventCas;
+        }
+        String electionEventId = realmName.substring(eventIdx + EVENT_REALM_INFIX.length());
+        String realmUrl = realmUrlBuilder.apply(harvestEndpoint, electionEventId);
+        log.debugf(
+            "Constructed realm-specific truststore URL for realm '%s'"
+                + " (election event '%s'): %s",
+            realmName, electionEventId, realmUrl);
+        return realmProviderFor(realm.getId(), realmUrl);
       }
     }
     log.debugf("Using global truststore for session (no realm-specific CA)");
@@ -181,60 +189,60 @@ public class UrlTruststoreProviderFactory implements TruststoreProviderFactory {
    * Returns a cached realm-specific provider, re-fetching if the constructed URL differs from what
    * was last loaded. Concurrent refreshes for the same realm are serialized.
    */
-  private UrlTruststoreProvider realmProviderFor(
-      String realmId, String realmName, String realmUrl) {
-    if (MASTER_REALM_NAME.equals(realmName)) {
-      log.debugf("Realm 'master' detected in realmProviderFor() — returning global truststore");
-      return provider;
-    }
+  private TruststoreProvider realmProviderFor(String realmId, String realmUrl) {
     RealmTruststoreEntry cached = realmCache.get(realmId);
     if (cached != null && cached.url().equals(realmUrl)) {
-      // null provider is a sentinel meaning "no cert found, use global"
       log.infof("Using cached realm-specific truststore for realm %s from: %s", realmId, realmUrl);
-      return cached.provider() != null ? cached.provider() : provider;
+      return cached.provider();
     }
     // Stale or first load — serialize concurrent refreshes for this realm.
-    RealmTruststoreEntry[] result = {null};
-    realmCache.compute(
-        realmId,
-        (id, existing) -> {
-          if (existing != null && existing.url().equals(realmUrl)) {
-            log.infof(
-                "Realm-specific truststore for realm %s already loaded from: %s", id, realmUrl);
-            result[0] = existing;
-            return existing;
-          }
-          log.infof("Loading realm-specific truststore for realm %s from: %s", id, realmUrl);
-          UrlTruststoreProvider fresh;
-          try {
-            fresh = fetchAndBuild(realmUrl, policy);
-          } catch (RuntimeException e) {
-            if (e.getCause() instanceof FileNotFoundException) {
-              // 404: no CA certificate exists for this realm. Cache a sentinel to avoid
-              // hammering harvest on every request. The refresh cycle will retry periodically.
-              log.warnf(
-                  "No realm-specific CA found for realm %s at %s — caching absent, falling back"
-                      + " to global truststore.",
-                  id, realmUrl);
-              RealmTruststoreEntry sentinel = new RealmTruststoreEntry(realmUrl, null);
-              result[0] = sentinel;
-              return sentinel;
-            }
-            // Transient error (timeout, network issue, etc.) — do not cache so the next
-            // request or refresh cycle can retry.
-            log.warnf(
-                "Transient error fetching realm CA for realm %s from %s — using global truststore"
-                    + " for this request. Cause: %s",
-                id, realmUrl, e.getMessage());
-            result[0] = existing; // keep existing entry if present
-            return existing;
-          }
-          RealmTruststoreEntry entry = new RealmTruststoreEntry(realmUrl, fresh);
-          result[0] = entry;
-          return entry;
-        });
-    // result[0] is null when a transient error occurred and no previous entry existed.
-    return result[0] != null && result[0].provider() != null ? result[0].provider() : provider;
+    RealmTruststoreEntry loaded =
+        realmCache.compute(
+            realmId,
+            (id, existing) -> {
+              if (existing != null && existing.url().equals(realmUrl)) {
+                log.infof(
+                    "Realm-specific truststore for realm %s already loaded from: %s", id, realmUrl);
+                return existing;
+              }
+              log.infof("Loading realm-specific truststore for realm %s from: %s", id, realmUrl);
+              try {
+                return new RealmTruststoreEntry(realmUrl, fetchRealm(realmUrl));
+              } catch (RuntimeException e) {
+                // Transient error (timeout, network issue, etc.) — do not cache so the next
+                // request or refresh cycle can retry.
+                log.warnf(
+                    "Transient error fetching realm CA for realm %s from %s — no new voter"
+                        + " certificate authority is trusted until it succeeds. Cause: %s",
+                    id, realmUrl, e.getMessage());
+                return existing; // keep existing entry if present
+              }
+            });
+    return loaded != null ? loaded.provider() : noEventCas;
+  }
+
+  /**
+   * Fetches an event's CAs. An event without a CA bundle (404) is the same as one with an empty
+   * bundle: no voter certificate is trusted.
+   */
+  private RealmTruststoreProvider fetchRealm(String realmUrl) {
+    try {
+      return realmProvider(fetchAndBuild(realmUrl, policy));
+    } catch (RuntimeException e) {
+      if (e.getCause() instanceof FileNotFoundException) {
+        log.debugf("No realm-specific CA found at %s", realmUrl);
+        return noEventCas;
+      }
+      throw e;
+    }
+  }
+
+  private RealmTruststoreProvider realmProvider(UrlTruststoreProvider eventCas) {
+    return new RealmTruststoreProvider(eventCas, () -> provider);
+  }
+
+  private boolean isGlobalUrlSet() {
+    return certUrl != null && !certUrl.isBlank();
   }
 
   @Override
@@ -254,7 +262,7 @@ public class UrlTruststoreProviderFactory implements TruststoreProviderFactory {
   }
 
   private void refresh() {
-    if (certUrl != null && !certUrl.isBlank()) {
+    if (isGlobalUrlSet()) {
       try {
         provider = fetchAndBuild(certUrl, policy);
         log.infof("URL TruststoreProvider refreshed from: %s", certUrl);
@@ -266,27 +274,12 @@ public class UrlTruststoreProviderFactory implements TruststoreProviderFactory {
       String realmId = entry.getKey();
       RealmTruststoreEntry current = entry.getValue();
       try {
-        UrlTruststoreProvider fresh = fetchAndBuild(current.url(), policy);
-        realmCache.put(realmId, new RealmTruststoreEntry(current.url(), fresh));
-        if (current.provider() == null) {
-          log.infof("Realm CA now available for realm %s from: %s", realmId, current.url());
-        } else {
-          log.infof("Realm truststore refreshed for realm %s from: %s", realmId, current.url());
-        }
+        realmCache.put(realmId, new RealmTruststoreEntry(current.url(), fetchRealm(current.url())));
+        log.infof("Realm truststore refreshed for realm %s from: %s", realmId, current.url());
       } catch (RuntimeException e) {
-        if (e.getCause() instanceof FileNotFoundException) {
-          // Still absent — keep sentinel and wait for next refresh cycle.
-          log.debugf(
-              "Realm CA still absent for realm %s at: %s — keeping sentinel.",
-              realmId, current.url());
-        } else {
-          // Transient error — keep current entry and retry next cycle.
-          log.errorf(
-              e,
-              "Failed to refresh realm truststore for realm %s from: %s",
-              realmId,
-              current.url());
-        }
+        // Transient error — keep current entry and retry next cycle.
+        log.errorf(
+            e, "Failed to refresh realm truststore for realm %s from: %s", realmId, current.url());
       }
     }
   }
@@ -324,8 +317,11 @@ public class UrlTruststoreProviderFactory implements TruststoreProviderFactory {
   }
 
   static UrlTruststoreProvider fetchAndBuild(String url, HostnameVerificationPolicy policy) {
-    Collection<? extends Certificate> certs = fetchCertificates(url);
+    return build(fetchCertificates(url), policy);
+  }
 
+  private static UrlTruststoreProvider build(
+      Collection<? extends Certificate> certs, HostnameVerificationPolicy policy) {
     KeyStore keyStore;
     try {
       keyStore = KeyStore.getInstance("PKCS12");

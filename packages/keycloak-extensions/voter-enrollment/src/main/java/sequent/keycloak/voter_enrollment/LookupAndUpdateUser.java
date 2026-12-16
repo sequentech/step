@@ -207,12 +207,14 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
     String tenantId = getTenantId(context.getSession(), realmId);
     String sessionId = context.getAuthenticationSession().getParentSession().getId();
 
+    String verifyApplicationUrl;
     String accessToken;
     try {
+      verifyApplicationUrl = verifyApplicationUrl(environment);
       accessToken =
           tokenClient.fetchAccessToken(ServiceAccountTokenClient.tenantRealmName(tenantId));
-    } catch (IOException e) {
-      log.errorv("authenticate(): could not obtain a service-account token: {0}", e.getMessage());
+    } catch (IOException | IllegalStateException e) {
+      log.errorv("authenticate(): could not prepare the harvest request: {0}", e.getMessage());
       context.failureChallenge(
           AuthenticationFlowError.INTERNAL_ERROR,
           context
@@ -277,6 +279,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
           Utils.buildApplicantData(context.getSession(), context.getAuthenticationSession());
       HttpResponse<String> verificationResponse =
           verifyApplication(
+              verifyApplicationUrl,
               accessToken,
               tenantId,
               getElectionEventId(context.getSession(), realmId),
@@ -1002,6 +1005,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
   }
 
   private HttpResponse<String> verifyApplication(
+      String url,
       String accessToken,
       String tenantId,
       String electionEventId,
@@ -1012,7 +1016,6 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
       String labels)
       throws IOException, InterruptedException {
     HttpClient client = HttpClient.newHttpClient();
-    String url = verifyApplicationUrl(environment);
     String requestBody =
         String.format(
             "{\"tenant_id\": \"%s\", \"election_event_id\": \"%s\", \"area_id\": \"%s\", \"applicant_id\": \"%s\", \"applicant_data\" : %s, \"annotations\": %s, \"labels\": \"%s\"}",
@@ -1043,7 +1046,7 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
             () ->
                 new IOException(
                     "Neither "
-                        + HarvestEndpoint.ENV_HARVEST_URL
+                        + HarvestEndpoint.ENV_HARVEST_INTERNAL_URL
                         + " nor "
                         + HarvestEndpoint.ENV_HARVEST_DOMAIN
                         + " is set"))

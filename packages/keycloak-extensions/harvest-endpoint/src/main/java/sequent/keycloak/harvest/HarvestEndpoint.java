@@ -14,14 +14,14 @@ import java.util.function.UnaryOperator;
 /**
  * Base URL of the harvest service used by the Keycloak extensions.
  *
- * <p>{@code HARVEST_URL} (for example {@code https://harvest:8400}) takes precedence. When it is
- * not set, the base URL is {@code http://<HARVEST_DOMAIN>}. {@code HARVEST_TLS_POLICY} (a {@link
- * HarvestTlsPolicy}, {@code PLAINTEXT_ALLOWED} by default) decides whether a plain {@code http}
- * base URL is accepted.
+ * <p>{@code HARVEST_INTERNAL_URL} (for example {@code https://harvest:8400}) takes precedence. When
+ * it is not set, the base URL is {@code http://<HARVEST_DOMAIN>}. {@code HARVEST_TLS_POLICY} (a
+ * {@link HarvestTlsPolicy}, {@code PLAINTEXT_ALLOWED} by default) decides whether a plain {@code
+ * http} base URL is accepted.
  */
 public final class HarvestEndpoint {
 
-  public static final String ENV_HARVEST_URL = "HARVEST_URL";
+  public static final String ENV_HARVEST_INTERNAL_URL = "HARVEST_INTERNAL_URL";
   public static final String ENV_HARVEST_DOMAIN = "HARVEST_DOMAIN";
   public static final String ENV_HARVEST_TLS_POLICY = "HARVEST_TLS_POLICY";
   public static final HarvestTlsPolicy DEFAULT_TLS_POLICY = HarvestTlsPolicy.PLAINTEXT_ALLOWED;
@@ -40,7 +40,7 @@ public final class HarvestEndpoint {
   /**
    * Resolves the harvest base URL from the given environment lookup.
    *
-   * @return empty when neither {@code HARVEST_URL} nor {@code HARVEST_DOMAIN} is set
+   * @return empty when neither {@code HARVEST_INTERNAL_URL} nor {@code HARVEST_DOMAIN} is set
    * @throws IllegalStateException when the policy or the URL is invalid, or the policy requires TLS
    *     and the URL is not {@code https}
    */
@@ -48,7 +48,7 @@ public final class HarvestEndpoint {
     HarvestTlsPolicy policy = parseTlsPolicy(environment.apply(ENV_HARVEST_TLS_POLICY));
 
     String baseUrl;
-    String harvestUrl = environment.apply(ENV_HARVEST_URL);
+    String harvestUrl = environment.apply(ENV_HARVEST_INTERNAL_URL);
     if (!isBlank(harvestUrl)) {
       baseUrl = harvestUrl.trim();
     } else {
@@ -71,7 +71,7 @@ public final class HarvestEndpoint {
               + " requires an "
               + HTTPS_SCHEME
               + " "
-              + ENV_HARVEST_URL
+              + ENV_HARVEST_INTERNAL_URL
               + ", got: "
               + baseUrl);
     }

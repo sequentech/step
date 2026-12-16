@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use crate::services::authorization::authorize;
+use crate::services::authorization::{authorize, require_ordinary_permission};
 
 use crate::types::optional::OptionalId;
 use crate::types::resources::{Aggregate, DataList, TotalAggregate};
@@ -9,6 +9,7 @@ use anyhow::Result;
 use rocket::http::Status;
 use rocket::serde::json::Json;
 use sequent_core::services::jwt;
+use sequent_core::services::keycloak::validate_keycloak_scope;
 use sequent_core::services::keycloak::KeycloakAdminClient;
 use sequent_core::services::keycloak::{get_event_realm, get_tenant_realm};
 use sequent_core::types::keycloak::Role;
@@ -29,12 +30,17 @@ pub async fn create_role(
     body: Json<CreateRoleBody>,
 ) -> Result<Json<Role>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(&input.tenant_id, None)
+        .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
         Some(input.tenant_id.clone()),
         vec![Permissions::ROLE_READ],
     )?;
+    for permission in input.role.permissions.iter().flatten() {
+        require_ordinary_permission(permission)?;
+    }
     let realm = get_tenant_realm(&input.tenant_id);
     let client = KeycloakAdminClient::new()
         .await
@@ -87,6 +93,8 @@ pub async fn get_roles(
     body: Json<GetRolesBody>,
 ) -> Result<Json<DataList<Role>>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(&input.tenant_id, None)
+        .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
@@ -125,6 +133,11 @@ pub async fn list_user_roles(
     body: Json<ListUserRolesBody>,
 ) -> Result<Json<Vec<Role>>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(
+        &input.tenant_id,
+        input.election_event_id.as_deref(),
+    )
+    .map_err(|error| (Status::BadRequest, error.to_string()))?;
     let required_perm: Permissions = if input.election_event_id.is_some() {
         Permissions::VOTER_READ
     } else {
@@ -166,6 +179,8 @@ pub async fn set_user_role(
     body: Json<SetOrDeleteUserRoleBody>,
 ) -> Result<Json<OptionalId>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(&input.tenant_id, None)
+        .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
@@ -190,6 +205,8 @@ pub async fn delete_user_role(
     body: Json<SetOrDeleteUserRoleBody>,
 ) -> Result<Json<OptionalId>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(&input.tenant_id, None)
+        .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
@@ -220,6 +237,8 @@ pub async fn delete_role(
     body: Json<DeleteRoleBody>,
 ) -> Result<Json<OptionalId>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(&input.tenant_id, None)
+        .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
@@ -235,4 +254,53 @@ pub async fn delete_role(
         .await
         .map_err(|e| (Status::InternalServerError, format!("{:?}", e)))?;
     Ok(Json(Default::default()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TENANT_ID: &str = "00000000-0000-4000-8000-000000000001";
+
+    fn tenant_admin() -> jwt::JwtClaims {
+        serde_json::from_value(serde_json::json!({
+            "exp": 1, "iat": 0, "jti": "test", "iss": "test",
+            "sub": "admin", "typ": "Bearer", "azp": "admin-portal",
+            "acr": "1", "allowed-origins": [], "scope": "openid",
+            "email_verified": false,
+            "https://hasura.io/jwt/claims": {
+                "x-hasura-default-role": "admin-user",
+                "x-hasura-tenant-id": TENANT_ID,
+                "x-hasura-user-id": "admin",
+                "x-hasura-allowed-roles": [Permissions::ROLE_READ.to_string()]
+            }
+        }))
+        .unwrap()
+    }
+
+    #[rocket::async_test]
+    async fn a_role_with_a_reserved_permission_is_not_created() {
+        for name in ["admin", "service-account"] {
+            let body = Json(CreateRoleBody {
+                tenant_id: TENANT_ID.to_string(),
+                role: Role {
+                    id: None,
+                    name: Some("auditors".to_string()),
+                    permissions: Some(vec![
+                        "election-event-read".to_string(),
+                        name.to_string(),
+                    ]),
+                    access: None,
+                    attributes: None,
+                    client_roles: None,
+                },
+            });
+
+            let (status, message) =
+                create_role(tenant_admin(), body).await.unwrap_err();
+
+            assert_eq!(status, Status::BadRequest, "{name}");
+            assert!(message.contains(name), "{message}");
+        }
+    }
 }

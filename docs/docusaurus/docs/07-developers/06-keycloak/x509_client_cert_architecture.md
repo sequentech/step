@@ -141,10 +141,8 @@ KC_SPI_X509CERT_LOOKUP_NGINX_SSL_CLIENT_CERT: Cf-Tls-Client-Cert
 KC_SPI_X509CERT_LOOKUP_NGINX_TRUST_PROXY_VERIFICATION: "false"
 
 HARVEST_DOMAIN: "harvest:8400"
-# Base URL of harvest as seen from Keycloak. When it is not set, Keycloak uses
-# http://<HARVEST_DOMAIN>. See "Harvest endpoint and TLS policy" below.
-HARVEST_URL: "https://harvest:8400"
-HARVEST_TLS_POLICY: "REQUIRE_TLS"
+# To reach harvest over HTTPS, also set HARVEST_INTERNAL_URL and
+# HARVEST_TLS_POLICY. See "Harvest endpoint and TLS policy" below.
 ```
 
 ### nginx mTLS proxy (dev only)
@@ -175,8 +173,20 @@ fetches:
 <harvest base URL>/election-event/<eventId>/certificate-authorities/pem
 ```
 
-Results are cached in-memory keyed by realm ID. If the Harvest fetch fails,
-Keycloak logs a warning and falls back to the JVM default truststore.
+Results are cached in-memory keyed by realm ID. These CAs are the only ones
+trusted for the event's voter certificates. If the event has no CAs, or the
+Harvest fetch fails and nothing is cached yet, every voter certificate is
+refused. After a failed fetch, Keycloak logs a warning and tries again on the
+next request.
+
+Only the background refresh replaces a cached list, also an empty one. It is off
+unless `KC_SPI_TRUSTSTORE_URL_REFRESH_INTERVAL_SECONDS` is set. If a refresh
+fails, the cached list stays in use, so a CA that was removed from the event is
+trusted until a refresh succeeds.
+
+The event's CAs are never used for Keycloak's outgoing HTTPS connections. Those
+use the JVM default truststore, or the PEM bundle at
+`KC_SPI_TRUSTSTORE_URL_URL` when it is set.
 
 ### Harvest endpoint and TLS policy
 
@@ -186,8 +196,8 @@ The truststore provider and the voter enrollment authenticator
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `HARVEST_URL` | unset | Base URL with scheme, for example `https://harvest:8400`. It may end in a path prefix but must not have a query or fragment. Takes precedence over `HARVEST_DOMAIN`. |
-| `HARVEST_DOMAIN` | | `host:port` of harvest. Used as `http://<HARVEST_DOMAIN>` when `HARVEST_URL` is not set. |
+| `HARVEST_INTERNAL_URL` | unset | Base URL with scheme, for example `https://harvest:8400`. It may end in a path prefix but must not have a query or fragment. Takes precedence over `HARVEST_DOMAIN`. Use the internal address, not the public one that the portals use. |
+| `HARVEST_DOMAIN` | | `host:port` of harvest. Used as `http://<HARVEST_DOMAIN>` when `HARVEST_INTERNAL_URL` is not set. |
 | `HARVEST_TLS_POLICY` | `PLAINTEXT_ALLOWED` | `PLAINTEXT_ALLOWED` accepts `http` and `https`. `REQUIRE_TLS` accepts only an `https` base URL. |
 
 With `REQUIRE_TLS` and a base URL that is not `https`, the `url` truststore
@@ -196,7 +206,7 @@ refused. Keycloak validates the harvest server certificate against the default
 truststore of its JVM, so the CA that issued it must be trusted there.
 
 To move an existing deployment to TLS: serve harvest over HTTPS (directly or
-through a TLS-terminating proxy or service mesh), set `HARVEST_URL` to the
+through a TLS-terminating proxy or service mesh), set `HARVEST_INTERNAL_URL` to the
 `https` URL, and then set `HARVEST_TLS_POLICY=REQUIRE_TLS`.
 
 ### Harvest CA Bundle Storage
@@ -213,7 +223,7 @@ Permissions: `ca-read` (view) and `ca-write` (add/remove), scoped by
 `election_event_id`. `election-event-cas-tab` to allow showing the CAs import tab.
 
 When the admin portal updates the CA list, Keycloak picks up the change within
-the next refresh cycle (default: 1 hour) without restart. **The Cloudflare
+the next refresh cycle without restart. **The Cloudflare
 truststore is not updated automatically.**
 
 ### "Login with Certificate" Identity Provider
@@ -313,7 +323,7 @@ sequenceDiagram
     UI->>Hasura: GraphQL mutation (import_certificate_authority)
     Hasura->>Harvest: POST action (ca-write permission check)
     Harvest->>DB: INSERT certificate_authority record
-    Note over DB,KC: Within refresh-interval-seconds (default 1 hour)
+    Note over DB,KC: Within refresh-interval-seconds
     KC->>Harvest: GET /election-event/{id}/certificate-authorities/pem
     Harvest->>DB: SELECT CAs for event
     DB->>Harvest: CA records

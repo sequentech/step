@@ -8,12 +8,16 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.cert.X509Certificate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.security.auth.x500.X500Principal;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.keycloak.Config;
 import org.keycloak.common.enums.HostnameVerificationPolicy;
 import org.keycloak.models.KeycloakContext;
@@ -208,10 +212,101 @@ class UrlTruststoreProviderFactoryTest {
         "Expected intermediate CA from realm truststore");
   }
 
+  /** Voter certificates are checked against {@code eventCas} only, outgoing TLS against global. */
+  private static void assertEventRealmTrust(
+      TruststoreProvider eventRealm, TruststoreProvider global, UrlTruststoreProvider eventCas) {
+    assertEquals(eventCas.getRootCertificates(), eventRealm.getHttpsRootCertificates());
+    assertEquals(eventCas.getRootCertificates(), eventRealm.getRootCertificates());
+    assertEquals(
+        eventCas.getIntermediateCertificates(), eventRealm.getHttpsIntermediateCertificates());
+    assertEquals(eventCas.getIntermediateCertificates(), eventRealm.getIntermediateCertificates());
+    assertSame(global.getTruststore(), eventRealm.getTruststore());
+    assertSame(global.getSSLSocketFactory(), eventRealm.getSSLSocketFactory());
+    assertSame(global.getPolicy(), eventRealm.getPolicy());
+  }
+
+  private static void assertNoVoterCertificateTrusted(
+      TruststoreProvider eventRealm, TruststoreProvider global) throws Exception {
+    assertTrue(eventRealm.getHttpsRootCertificates().isEmpty());
+    assertTrue(eventRealm.getHttpsIntermediateCertificates().isEmpty());
+    assertTrue(eventRealm.getRootCertificates().isEmpty());
+    assertTrue(eventRealm.getIntermediateCertificates().isEmpty());
+    // Keycloak refuses the login when the store is empty, and also when it is missing.
+    assertEquals(0, eventRealm.getHttpsTruststore().size());
+    assertSame(global.getTruststore(), eventRealm.getTruststore());
+    assertSame(global.getSSLSocketFactory(), eventRealm.getSSLSocketFactory());
+    assertTrue(eventRealm.getTruststore().size() > 0, "Outgoing TLS needs trusted CAs");
+  }
+
   @Test
-  void createFallsBackToGlobalWhenEnvVarNotSet() {
+  void eventCasAreUsedForVoterCertificatesAndNotForOutgoingTls() {
+    UrlTruststoreProviderFactory factory = initFactoryNoGlobalUrl();
+    factory.realmUrlBuilder =
+        (harvest, electionEventId) -> certsBaseUrl() + "client-ca-" + electionEventId + ".pem";
+
+    TruststoreProvider eventRealm =
+        factory.create(sessionWithRealm("realm-1", "tenant-test-event-realm-chain"));
+
+    assertEventRealmTrust(
+        eventRealm,
+        factory.create(sessionWithNoRealm()),
+        UrlTruststoreProviderFactory.fetchAndBuild(
+            certUrl("client-ca-realm-chain.pem"), HostnameVerificationPolicy.DEFAULT));
+    assertFalse(eventRealm.getHttpsRootCertificates().isEmpty());
+    assertFalse(eventRealm.getHttpsIntermediateCertificates().isEmpty());
+  }
+
+  @Test
+  void eventWithEmptyBundleTrustsNoVoterCertificateAndKeepsOutgoingTls(@TempDir Path dir)
+      throws Exception {
+    // Harvest answers 200 with an empty body for an event without certificate authorities.
+    Path bundle = Files.createFile(dir.resolve("empty.pem"));
+    UrlTruststoreProviderFactory factory = initFactoryNoGlobalUrl();
+    factory.realmUrlBuilder = (harvest, electionEventId) -> bundle.toUri().toString();
+
+    assertNoVoterCertificateTrusted(
+        factory.create(sessionWithRealm("realm-1", "tenant-test-event-empty")),
+        factory.create(sessionWithNoRealm()));
+  }
+
+  @Test
+  void eventWithoutBundleTrustsNoVoterCertificate() throws Exception {
+    UrlTruststoreProviderFactory factory = initFactoryNoGlobalUrl();
+    factory.realmUrlBuilder =
+        (harvest, electionEventId) -> certsBaseUrl() + "client-ca-" + electionEventId + ".pem";
+
+    assertNoVoterCertificateTrusted(
+        factory.create(sessionWithRealm("realm-1", "tenant-test-event-nonexistent")),
+        factory.create(sessionWithNoRealm()));
+  }
+
+  @Test
+  void failedFetchTrustsNoVoterCertificateUntilItSucceeds() throws Exception {
+    AtomicReference<String> url =
+        new AtomicReference<>("http://127.0.0.1:1/certificate-authorities/pem");
+    UrlTruststoreProviderFactory factory = initFactoryNoGlobalUrl();
+    factory.realmUrlBuilder = (harvest, electionEventId) -> url.get();
+    KeycloakSession session = sessionWithRealm("realm-1", "tenant-test-event-1");
+
+    assertNoVoterCertificateTrusted(factory.create(session), factory.create(sessionWithNoRealm()));
+
+    url.set(certUrl("client-ca-realm-root.pem"));
+    assertFalse(factory.create(session).getHttpsRootCertificates().isEmpty());
+  }
+
+  @Test
+  void eventRealmTrustsNoVoterCertificateWithoutHarvestDomainAndGlobalUrl() throws Exception {
+    UrlTruststoreProviderFactory factory = initFactory(null, Map.of());
+
+    assertNoVoterCertificateTrusted(
+        factory.create(sessionWithRealm("realm-1", "tenant-test-event-1")),
+        factory.create(sessionWithNoRealm()));
+  }
+
+  @Test
+  void createFallsBackToConfiguredGlobalWhenEnvVarNotSet() {
     UrlTruststoreProviderFactory factory = initFactory(certUrl("root-ca.pem"), Map.of());
-    KeycloakSession sessionWithRealm = sessionWithRealm("realm-1", "realm-root");
+    KeycloakSession sessionWithRealm = sessionWithRealm("realm-1", "tenant-test-event-realm-root");
     KeycloakSession sessionNoRealm = sessionWithNoRealm();
 
     TruststoreProvider p1 = factory.create(sessionWithRealm);
@@ -280,11 +375,11 @@ class UrlTruststoreProviderFactoryTest {
   }
 
   @Test
-  void createCachesNotFoundSentinelToAvoidRetry() {
+  void createCachesMissingBundleToAvoidRetry() {
     UrlTruststoreProviderFactory factory = initFactory(certUrl("root-ca.pem"));
     factory.realmUrlBuilder =
         (harvest, electionEventId) -> certsBaseUrl() + "client-ca-" + electionEventId + ".pem";
-    // Use an event realm whose cert file does not exist — should cache a sentinel.
+    // Use an event realm whose cert file does not exist.
     KeycloakSession masterSession1 =
         sessionWithRealm("missing-id", "tenant-test-event-nonexistent");
     KeycloakSession masterSession2 =
@@ -293,8 +388,7 @@ class UrlTruststoreProviderFactoryTest {
     TruststoreProvider p1 = factory.create(masterSession1);
     TruststoreProvider p2 = factory.create(masterSession2);
 
-    // Both calls return the same global provider instance (sentinel is cached, no retry).
-    assertSame(p1, p2, "Missing-cert realms should return the same cached global provider");
+    assertSame(p1, p2, "A missing bundle should be cached");
   }
 
   @Test
@@ -344,7 +438,7 @@ class UrlTruststoreProviderFactoryTest {
     List<String> urls =
         realmCaUrlsFor(
             Map.of(
-                HarvestEndpoint.ENV_HARVEST_URL, "https://harvest.internal:8443",
+                HarvestEndpoint.ENV_HARVEST_INTERNAL_URL, "https://harvest.internal:8443",
                 HarvestEndpoint.ENV_HARVEST_DOMAIN, "harvest:8400",
                 HarvestEndpoint.ENV_HARVEST_TLS_POLICY, HarvestTlsPolicy.REQUIRE_TLS.name()));
 

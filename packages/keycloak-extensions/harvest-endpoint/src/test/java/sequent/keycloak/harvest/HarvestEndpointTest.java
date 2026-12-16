@@ -25,7 +25,7 @@ class HarvestEndpointTest {
     Optional<HarvestEndpoint> endpoint =
         resolve(
             Map.of(
-                HarvestEndpoint.ENV_HARVEST_URL, "https://harvest.internal:8443/",
+                HarvestEndpoint.ENV_HARVEST_INTERNAL_URL, "https://harvest.internal:8443/",
                 HarvestEndpoint.ENV_HARVEST_DOMAIN, "harvest:8400"));
 
     assertEquals("https://harvest.internal:8443" + PATH, endpoint.orElseThrow().url(PATH));
@@ -45,7 +45,7 @@ class HarvestEndpointTest {
     assertTrue(
         resolve(
                 Map.of(
-                    HarvestEndpoint.ENV_HARVEST_URL, " ",
+                    HarvestEndpoint.ENV_HARVEST_INTERNAL_URL, " ",
                     HarvestEndpoint.ENV_HARVEST_DOMAIN, ""))
             .isEmpty());
   }
@@ -55,7 +55,7 @@ class HarvestEndpointTest {
     Optional<HarvestEndpoint> endpoint =
         resolve(
             Map.of(
-                HarvestEndpoint.ENV_HARVEST_URL,
+                HarvestEndpoint.ENV_HARVEST_INTERNAL_URL,
                 "https://harvest:8400",
                 HarvestEndpoint.ENV_HARVEST_TLS_POLICY,
                 HarvestTlsPolicy.REQUIRE_TLS.name()));
@@ -70,7 +70,7 @@ class HarvestEndpointTest {
         () ->
             resolve(
                 Map.of(
-                    HarvestEndpoint.ENV_HARVEST_URL,
+                    HarvestEndpoint.ENV_HARVEST_INTERNAL_URL,
                     "http://harvest:8400",
                     HarvestEndpoint.ENV_HARVEST_TLS_POLICY,
                     HarvestTlsPolicy.REQUIRE_TLS.name())));
@@ -94,7 +94,7 @@ class HarvestEndpointTest {
     Optional<HarvestEndpoint> endpoint =
         resolve(
             Map.of(
-                HarvestEndpoint.ENV_HARVEST_URL,
+                HarvestEndpoint.ENV_HARVEST_INTERNAL_URL,
                 "http://harvest:8400",
                 HarvestEndpoint.ENV_HARVEST_TLS_POLICY,
                 HarvestTlsPolicy.PLAINTEXT_ALLOWED.name()));
@@ -117,7 +117,7 @@ class HarvestEndpointTest {
   void rejectsHarvestUrlWithUnsupportedScheme() {
     assertThrows(
         IllegalStateException.class,
-        () -> resolve(Map.of(HarvestEndpoint.ENV_HARVEST_URL, "ftp://harvest:8400")));
+        () -> resolve(Map.of(HarvestEndpoint.ENV_HARVEST_INTERNAL_URL, "ftp://harvest:8400")));
   }
 
   /** Paths are appended to the base URL, so a query or fragment there would swallow them. */
@@ -125,20 +125,25 @@ class HarvestEndpointTest {
   void rejectsHarvestUrlWithQueryOrFragment() {
     assertThrows(
         IllegalStateException.class,
-        () -> resolve(Map.of(HarvestEndpoint.ENV_HARVEST_URL, "https://harvest:8400?target=x")));
+        () ->
+            resolve(
+                Map.of(HarvestEndpoint.ENV_HARVEST_INTERNAL_URL, "https://harvest:8400?target=x")));
     assertThrows(
         IllegalStateException.class,
-        () -> resolve(Map.of(HarvestEndpoint.ENV_HARVEST_URL, "https://harvest:8400#section")));
+        () ->
+            resolve(
+                Map.of(HarvestEndpoint.ENV_HARVEST_INTERNAL_URL, "https://harvest:8400#section")));
     assertThrows(
         IllegalStateException.class,
-        () -> resolve(Map.of(HarvestEndpoint.ENV_HARVEST_URL, "https://harvest:8400/api?")));
+        () ->
+            resolve(Map.of(HarvestEndpoint.ENV_HARVEST_INTERNAL_URL, "https://harvest:8400/api?")));
   }
 
   /** A base URL with a path prefix keeps it, without a trailing slash, before the appended path. */
   @Test
   void keepsHarvestUrlBasePath() {
     Optional<HarvestEndpoint> endpoint =
-        resolve(Map.of(HarvestEndpoint.ENV_HARVEST_URL, "https://gateway:8443/harvest/"));
+        resolve(Map.of(HarvestEndpoint.ENV_HARVEST_INTERNAL_URL, "https://gateway:8443/harvest/"));
 
     assertEquals("https://gateway:8443/harvest" + PATH, endpoint.orElseThrow().url(PATH));
   }
@@ -147,9 +152,9 @@ class HarvestEndpointTest {
   void rejectsHarvestUrlWithoutHost() {
     assertThrows(
         IllegalStateException.class,
-        () -> resolve(Map.of(HarvestEndpoint.ENV_HARVEST_URL, "harvest:8400")));
+        () -> resolve(Map.of(HarvestEndpoint.ENV_HARVEST_INTERNAL_URL, "harvest:8400")));
     assertThrows(
         IllegalStateException.class,
-        () -> resolve(Map.of(HarvestEndpoint.ENV_HARVEST_URL, "https:///election-event")));
+        () -> resolve(Map.of(HarvestEndpoint.ENV_HARVEST_INTERNAL_URL, "https:///election-event")));
   }
 }
