@@ -21,10 +21,14 @@ pub mod election_stack;
 pub mod event_branding;
 pub mod event_contracts;
 pub mod evidence;
+#[cfg(test)]
+pub mod fake_page;
 pub mod fixtures;
 pub mod instructions;
 pub mod journeys;
 pub mod lane_guard;
+#[cfg(test)]
+mod live_pages;
 pub mod observations;
 pub mod plurality_election;
 pub mod portal_voter;

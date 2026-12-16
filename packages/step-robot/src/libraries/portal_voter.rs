@@ -1567,6 +1567,8 @@ pub fn library() -> LibraryDef {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::browser::session::DIALOG_CHARS;
+    use crate::libraries::fake_page::{FakePage, State};
 
     #[test]
     fn the_plain_password_is_authored_on_the_event_realm() {
@@ -1611,6 +1613,127 @@ mod tests {
         assert!(directory.is_dir());
         voter.close_private();
         assert!(!directory.exists());
+    }
+
+    // The Entry tests of test_browser_session.py: entering the ballot list.
+
+    const REQUESTS: &str = "GetVoterStatus 2xx errors=true (jwt)";
+
+    /// A ballot list showing exactly `visible`; the warning Alert reads `notice`.
+    fn ballot_list(visible: &[&str], notice: &str) -> FakePage {
+        let page = FakePage::default();
+        {
+            let mut state = page.state.borrow_mut();
+            for selector in visible {
+                state.show(selector, notice);
+            }
+            // time.monotonic() advancing 50 s per read, as the Python test patches it.
+            state.tick = 50.0;
+        }
+        page
+    }
+
+    fn enter(page: &FakePage, warning: Option<&str>) -> Result<(), Failure> {
+        enter_ballot_list(page, warning, &|| REQUESTS.to_string(), &mut || {
+            Ok("screenshot sign-in.png".to_string())
+        })
+    }
+
+    fn english_warning() -> String {
+        fetch_warning("en").expect("the OVCS translation")
+    }
+
+    #[test]
+    fn a_card_beside_a_transient_notice_enters() {
+        let page = ballot_list(
+            &[CLICK_TO_VOTE, CHOOSER_WARNING],
+            "The event is not published",
+        );
+        enter(&page, Some(&english_warning())).expect("entered");
+    }
+
+    #[test]
+    fn a_card_beside_the_fetch_warning_still_enters() {
+        let warning = english_warning();
+        let page = ballot_list(&[CLICK_TO_VOTE, &warning], "");
+        enter(&page, Some(&warning)).expect("entered");
+    }
+
+    #[test]
+    fn the_fetch_warning_without_a_card_is_a_distinct_product_failure() {
+        let warning = english_warning();
+        let page = ballot_list(&[&warning], "");
+        let message = enter(&page, Some(&warning)).expect_err("refused").message;
+        assert!(
+            message.starts_with(&format!(
+                "PRODUCT WARNING at entry: the voter saw the portal's data-fetch warning on the \
+                 ballot list, with no election card; requests: {REQUESTS}; screenshot sign-in.png"
+            )),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn another_notice_without_a_card_waits_to_the_bound_and_is_a_harness_timeout() {
+        let page = ballot_list(&[CHOOSER_WARNING], "The event is not published");
+        let message = enter(&page, Some(&english_warning()))
+            .expect_err("timed out")
+            .message;
+        assert!(
+            message.starts_with(
+                "HARNESS TIMEOUT at entry: None of chooser, fetch warning appeared within 90s"
+            ),
+            "{message}"
+        );
+        assert!(
+            message.contains("ballot list notice: 'The event is not published'; requests: "),
+            "{message}"
+        );
+        assert!(message.ends_with("; screenshot sign-in.png"), "{message}");
+    }
+
+    #[test]
+    fn without_the_translation_the_case_keeps_the_bounded_wait() {
+        assert!(fetch_warning("xx").is_none());
+        let page = ballot_list(&[CHOOSER_WARNING], "There was a problem fetching the data.");
+        let message = enter(&page, fetch_warning("xx").as_deref())
+            .expect_err("timed out")
+            .message;
+        assert!(
+            message.starts_with("HARNESS TIMEOUT at entry: None of chooser appeared"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_card_rendered_just_after_the_warning_still_enters() {
+        let warning = english_warning();
+        let page = ballot_list(&[&warning], "");
+        // The card is drawn after its first poll.
+        page.state.borrow_mut().on_visible.insert(
+            CLICK_TO_VOTE.to_string(),
+            std::rc::Rc::new(|state: &mut State, reads: usize| {
+                if reads >= 1 {
+                    state.show(CLICK_TO_VOTE, "");
+                }
+            }),
+        );
+        enter(&page, Some(&warning)).expect("entered");
+    }
+
+    #[test]
+    fn a_long_notice_is_masked_and_cut_before_it_is_quoted() {
+        let notice = format!(
+            "Event 11111111-2222-3333-4444-555555555555 {}",
+            "x".repeat(300)
+        );
+        let page = ballot_list(&[CHOOSER_WARNING], &notice);
+        let message = enter(&page, None).expect_err("timed out").message;
+        let quoted = format!(
+            "'Event <id> {}'",
+            "x".repeat(DIALOG_CHARS - "Event <id> ".len())
+        );
+        assert!(message.contains(&quoted), "{message}");
     }
 
     #[test]

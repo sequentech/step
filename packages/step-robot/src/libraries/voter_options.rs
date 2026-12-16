@@ -955,6 +955,20 @@ pub fn library() -> LibraryDef {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::libraries::fake_page::FakePage;
+
+    #[test]
+    fn an_absence_is_read_only_after_the_screen_and_a_render_settle() {
+        let page = FakePage::showing(&[(".voting-screen .contest", "")]);
+        settle(&page, ".voting-screen .contest").expect("settled");
+        assert_eq!(
+            page.calls(),
+            [
+                "wait .voting-screen .contest".to_string(),
+                format!("evaluate {SETTLE}")
+            ]
+        );
+    }
 
     #[test]
     fn signatures_read_as_the_cases_write_them() {

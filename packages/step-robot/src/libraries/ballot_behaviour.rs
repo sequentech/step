@@ -1898,6 +1898,83 @@ pub fn library() -> LibraryDef {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::libraries::fake_page::{FakePage, State};
+
+    // GoldSignInTests: the step-up login before the receipt.
+
+    const USERNAME_FIELD: &str = "input[name=\"username\"]";
+    const PASSWORD_FIELD: &str = "input[name=\"password\"]";
+    const GOLD: &str = "form:not(:has(input[name=\"username\"])) #kc-login";
+    const LOGIN_ERROR: &str = "#input-error, #kc-error-message";
+
+    /// A Keycloak form, with the username field when `username`; submitting it
+    /// leads where `next` says.
+    fn login_form(username: bool, next: impl Fn(&mut State) + 'static) -> FakePage {
+        let page = FakePage::showing(&[("#kc-login", ""), (PASSWORD_FIELD, "")]);
+        if username {
+            page.state.borrow_mut().show(USERNAME_FIELD, "");
+        }
+        page.on_click("#kc-login", next);
+        page
+    }
+
+    fn logins(page: &FakePage) -> Vec<String> {
+        page.calls()
+            .into_iter()
+            .filter(|call| call.starts_with("fill ") || call.starts_with("click "))
+            .collect()
+    }
+
+    #[test]
+    fn two_different_forms_precede_the_receipt() {
+        let page = login_form(true, |state| {
+            if state.shown.contains_key(USERNAME_FIELD) {
+                state.remove(USERNAME_FIELD);
+                state.show(GOLD, "");
+            } else {
+                state.show(RECEIPT, "");
+            }
+        });
+        sign_in_again(&page, "synthetic").expect("signed in");
+        assert_eq!(
+            logins(&page),
+            [
+                format!("fill {USERNAME_FIELD}"),
+                format!("fill {PASSWORD_FIELD}"),
+                "click #kc-login".to_string(),
+                format!("fill {PASSWORD_FIELD}"),
+                "click #kc-login".to_string(),
+            ]
+        );
+        assert_eq!(page.state.borrow().values[PASSWORD_FIELD], "synthetic");
+    }
+
+    #[test]
+    fn a_password_only_form_is_submitted_once() {
+        let page = login_form(false, |state| state.show(RECEIPT, ""));
+        sign_in_again(&page, "synthetic").expect("signed in");
+        assert_eq!(
+            logins(&page),
+            [
+                format!("fill {PASSWORD_FIELD}"),
+                "click #kc-login".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refused_login_is_never_resubmitted() {
+        let page = login_form(true, |state| state.show(LOGIN_ERROR, "Invalid"));
+        let message = sign_in_again(&page, "synthetic")
+            .expect_err("refused")
+            .message;
+        assert!(message.contains("realm refused"), "{message}");
+        let clicks = logins(&page)
+            .into_iter()
+            .filter(|call| call.starts_with("click"))
+            .count();
+        assert_eq!(clicks, 1);
+    }
 
     fn election() -> BatteryElection {
         BatteryElection {
