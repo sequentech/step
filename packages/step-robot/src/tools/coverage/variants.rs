@@ -11,9 +11,9 @@
 //! struct field it names, or through `coverage/enum-map.json` where the field
 //! is stored as text or in a struct without a schema. The serialized variant
 //! names must be the documented levels: a variant with no level needs an
-//! `unreachable` record with a `file:line` rationale, and a level that names
+//! `unreachable` record with a rationale quoting the line it cites, and a level that names
 //! no variant is an error. A row of finite levels with no Rust enum is listed
-//! under `no_enum` with a `file:line` rationale; a row of `false` and `true`
+//! under `no_enum` with such a rationale; a row of `false` and `true`
 //! is a boolean and needs no entry.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,7 +24,7 @@ use indexmap::IndexMap;
 use serde_json::{json, Map, Value as Json};
 
 use super::split::Split;
-use super::{citation_errors, get, py_str, relative, Row};
+use super::{get, py_str, relative, Row};
 use crate::libraries::py;
 
 /// The format of the schema and mapping files and of enum-variants.json.
@@ -295,6 +295,29 @@ impl Schema {
         found
     }
 
+    /// The node below map values and list items, which add no segment: a
+    /// field of type `HashMap<String, Status>` or `Vec<Status>` holds
+    /// `Status`. The node returned is not resolved, so its shape keeps the
+    /// enum's definition name.
+    fn element<'a>(&'a self, node: &'a Json) -> &'a Json {
+        let mut current = node;
+        for _ in 0..3 {
+            let resolved = resolve(current, &self.definitions).0;
+            if resolved.get("properties").is_some() {
+                break;
+            }
+            let inner = resolved
+                .get("additionalProperties")
+                .filter(|inner| inner.is_object())
+                .or_else(|| resolved.get("items").filter(|inner| inner.is_object()));
+            match inner {
+                Some(inner) => current = inner,
+                None => break,
+            }
+        }
+        current
+    }
+
     fn walk(
         &self,
         node: &Json,
@@ -302,26 +325,16 @@ impl Schema {
         seen: &mut Vec<String>,
         found: &mut BTreeMap<String, String>,
     ) {
-        let (mut node, name) = resolve(node, &self.definitions);
-        if let Some(name) = &name {
-            if seen.contains(name) || seen.len() > 64 {
-                return;
-            }
-            seen.push(name.clone());
+        // The field's own type and, below a map or a list, its element's:
+        // each is walked once on a path, so a recursive type ends.
+        let (_, outer) = resolve(node, &self.definitions);
+        let (node, inner) = resolve(self.element(node), &self.definitions);
+        let mut names: Vec<String> = outer.into_iter().chain(inner).collect();
+        names.dedup();
+        if names.iter().any(|name| seen.contains(name)) || seen.len() > 64 {
+            return;
         }
-        // Down through map values and list items, which add no segment.
-        for _ in 0..3 {
-            let inner = node
-                .get("additionalProperties")
-                .filter(|inner| inner.is_object())
-                .or_else(|| node.get("items").filter(|inner| inner.is_object()));
-            match inner {
-                Some(inner) if node.get("properties").is_none() => {
-                    node = resolve(inner, &self.definitions).0;
-                }
-                _ => break,
-            }
-        }
+        seen.extend(names.iter().cloned());
         for (field, child) in node
             .get("properties")
             .and_then(Json::as_object)
@@ -329,7 +342,7 @@ impl Schema {
             .flatten()
         {
             let child_path = format!("{path}.{field}");
-            match shape(child, &self.definitions) {
+            match shape(self.element(child), &self.definitions) {
                 Shape::Enum(enum_name, _) => {
                     found.insert(child_path.clone(), enum_name.unwrap_or(child_path));
                 }
@@ -337,9 +350,7 @@ impl Schema {
                 Shape::Other => self.walk(child, &child_path, seen, found),
             }
         }
-        if name.is_some() {
-            seen.pop();
-        }
+        seen.truncate(seen.len() - names.len());
     }
 
     /// The enums of the `types` section and their own definitions' names.
@@ -372,7 +383,7 @@ impl Schema {
         for part in &parts[root.split('.').count()..] {
             node = field(node, part, &self.definitions)?;
         }
-        Some(shape(node, &self.definitions))
+        Some(shape(self.element(node), &self.definitions))
     }
 }
 
@@ -548,8 +559,11 @@ fn spellings(name: &str) -> Vec<String> {
 
 /// An entry whose cited lines do not mention what it justifies: the
 /// variant of an unreachable entry, the field of a no_enum or unindexed
-/// entry, or the enum of an unindexed type.
-fn unmentioned(entry: &MapEntry, rationale: &str, root: &Path) -> Vec<String> {
+/// entry, or the enum of an unindexed type. The name must appear as a whole
+/// word (`voting_status` is not mentioned by `kiosk_voting_status`), in any
+/// of its spellings, on the quoted line or [`super::CITATION_CONTEXT`] lines
+/// around it.
+fn unmentioned(entry: &MapEntry, cited: &[(String, String)]) -> Vec<String> {
     let subject = ["variant", "field", "row"]
         .iter()
         .map(|key| entry.text(key))
@@ -557,27 +571,31 @@ fn unmentioned(entry: &MapEntry, rationale: &str, root: &Path) -> Vec<String> {
         .unwrap_or_else(|| entry.text("enum"));
     // A row is named scope.field: the field is its last segment.
     let term = subject.rsplit('.').next().unwrap_or(&subject).to_string();
-    let wanted: Vec<String> = spellings(&term)
-        .into_iter()
-        .map(|spelling| spelling.to_lowercase())
-        .collect();
-    let cited = super::cited_text(rationale, root);
-    let mentions = cited.iter().any(|(_, text)| {
-        let text = text.to_lowercase();
-        wanted
-            .iter()
-            .any(|spelling| text.contains(spelling.as_str()))
-    });
-    if mentions {
+    if mentions(&term, cited.iter().map(|(_, text)| text.as_str())) {
         return Vec::new();
     }
     let places: Vec<&str> = cited.iter().map(|(place, _)| place.as_str()).collect();
     vec![format!(
-        "{}: the cited lines ({}, with {} lines around) never mention {term}; cite the line that shows why",
+        "{}: the cited lines ({}, with {} lines around) never mention {term} as a whole word; cite the line that shows why",
         entry.place,
         places.join(", "),
         super::CITATION_CONTEXT
     )]
+}
+
+/// Whether any text names `term`, in any of its spellings, as a whole word.
+fn mentions<'a>(term: &str, texts: impl IntoIterator<Item = &'a str>) -> bool {
+    let alternatives: Vec<String> = spellings(term)
+        .iter()
+        .map(|spelling| regex::escape(spelling))
+        .collect();
+    // `_` is a word character, so `\bvoting_status\b` is not found in
+    // `kiosk_voting_status`.
+    let pattern = format!(r"(?i)\b(?:{})\b", alternatives.join("|"));
+    let Ok(word) = regex::Regex::new(&pattern) else {
+        return false;
+    };
+    texts.into_iter().any(|text| word.is_match(text))
 }
 
 fn is_boolean(levels: &[String]) -> bool {
@@ -616,11 +634,11 @@ pub fn compare(
         .chain(&mapping.unindexed)
     {
         let rationale = entry.text("rationale");
-        let errors = citation_errors(&entry.place, &rationale, root);
-        if errors.is_empty() {
-            problems.extend(unmentioned(entry, &rationale, root));
+        let quoted = super::quoted_citations(&entry.place, &rationale, root);
+        if quoted.errors.is_empty() {
+            problems.extend(unmentioned(entry, &quoted.cited));
         }
-        problems.extend(errors);
+        problems.extend(quoted.errors);
     }
     let branch = if product == crate::libraries::product::OVCS {
         "OVCS"
@@ -672,7 +690,7 @@ pub fn compare(
                 }
             } else if mapping.unreachable(&enum_name, variant).is_none() {
                 problems.push(format!(
-                    "{name}: {enum_name} has the variant {variant}, which the field index does not document; add it as a level or record it under unreachable in {MAP} with a file:line rationale"
+                    "{name}: {enum_name} has the variant {variant}, which the field index does not document; add it as a level or record it under unreachable in {MAP} with a rationale that quotes the line it cites (path `text`)"
                 ));
             }
         }
@@ -699,7 +717,7 @@ pub fn compare(
         let indexed = row_names.contains(field_name);
         match (indexed, mapping.unindexed(Some(field_name), enum_name)) {
             (false, None) => problems.push(format!(
-                "{field_name}: the committed schema has this {enum_name} field, but no row of the field index names it; add a row, or record it under unindexed in {MAP} (field, enum) with a file:line rationale"
+                "{field_name}: the committed schema has this {enum_name} field, but no row of the field index names it; add a row, or record it under unindexed in {MAP} (field, enum) with a rationale that quotes the line it cites (path `text`)"
             )),
             (true, Some(entry)) => problems.push(format!(
                 "{}: {field_name} is a row of the field index; remove the unindexed entry",
@@ -712,7 +730,7 @@ pub fn compare(
         let mapped = enums.contains_key(type_name);
         match (mapped, mapping.unindexed(None, type_name)) {
             (false, None) => problems.push(format!(
-                "{type_name}: an enum the committed schema stores as text, but no row maps to it; map a row to it in {MAP} (rows), or record it under unindexed (enum) with a file:line rationale"
+                "{type_name}: an enum the committed schema stores as text, but no row maps to it; map a row to it in {MAP} (rows), or record it under unindexed (enum) with a rationale that quotes the line it cites (path `text`)"
             )),
             (true, Some(entry)) => problems.push(format!(
                 "{}: a row maps to {type_name}; remove the unindexed entry",
@@ -850,7 +868,7 @@ fn row_enum(
         (_, None) if !finite || is_boolean(&row.discrete) => None,
         (_, None) => {
             problems.push(format!(
-                "{name}: documents finite levels but maps to no Rust enum; map it in {MAP} (rows) or record it under no_enum with a file:line rationale"
+                "{name}: documents finite levels but maps to no Rust enum; map it in {MAP} (rows) or record it under no_enum with a rationale that quotes the line it cites (path `text`)"
             ));
             None
         }
