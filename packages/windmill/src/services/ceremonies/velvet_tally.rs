@@ -28,6 +28,7 @@ use deadpool_postgres::{Client as DbClient, Transaction};
 use rusqlite::Connection;
 use sequent_core::ballot::{
     BallotStyle, Contest, ContestEncryptionPolicy, DecodedBallotsInclusionPolicy,
+    ElectionPresentation, StringifiedPeriodDates,
 };
 use sequent_core::ballot_codec::PlaintextCodec;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
@@ -69,7 +70,7 @@ use velvet::cli::CliRun;
 use velvet::config::ballot_images_config::PipeConfigBallotImages;
 use velvet::config::generate_reports::PipeConfigGenerateReports;
 use velvet::pipes::generate_db::{PipeConfigGenerateDatabase, DATABASE_FILENAME};
-use velvet::pipes::pipe_inputs::{batch_file_name, AreaConfig, ElectionConfig, BALLOTS_FILE};
+use velvet::pipes::pipe_inputs::{batch_file_name, AreaConfig, BALLOTS_FILE};
 use velvet::pipes::pipe_inputs::{
     DEFAULT_DIR_BALLOTS, DEFAULT_DIR_CONFIGS, DEFAULT_DIR_DATABASE, DEFAULT_DIR_TALLY_SHEETS,
 };
@@ -394,6 +395,38 @@ pub fn collect_election_ballot_styles(
     elections
 }
 
+/// Serializes exactly as velvet's `ElectionConfig` (same fields, same
+/// order), but borrows the ballot styles and areas instead of holding a deep
+/// copy of each. With tens of thousands of areas the ballot styles are
+/// gigabytes. A test compares the bytes with an owned `ElectionConfig`, so a
+/// field added there and not here fails it.
+#[derive(Serialize)]
+struct ElectionConfigRef<'a> {
+    id: Uuid,
+    name: String,
+    alias: String,
+    description: String,
+    annotations: HashMap<String, String>,
+    election_event_annotations: &'a HashMap<String, String>,
+    tenant_id: Uuid,
+    election_event_id: Uuid,
+    census: u64,
+    total_votes: u64,
+    #[serde(serialize_with = "serialize_shared_ballot_styles")]
+    ballot_styles: &'a [Arc<BallotStyle>],
+    areas: &'a [TreeNodeArea],
+    dates: Option<StringifiedPeriodDates>,
+    presentation: Option<ElectionPresentation>,
+}
+
+/// A list of ballot styles, as a `Vec<BallotStyle>` serializes.
+fn serialize_shared_ballot_styles<S: serde::Serializer>(
+    ballot_styles: &&[Arc<BallotStyle>],
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    serializer.collect_seq(ballot_styles.iter().map(|ballot_style| &**ballot_style))
+}
+
 #[instrument(skip_all, err)]
 pub fn create_election_configs_blocking(
     base_tempdir: &Path,
@@ -457,13 +490,13 @@ pub fn create_election_configs_blocking(
             None
         };
 
-        let election = ElectionConfig {
+        let election = ElectionConfigRef {
             id: parse_uuid_v4(election_id)?,
             name: election_name_opt.unwrap_or("".to_string()),
             alias: election_alias_otp.unwrap_or("".to_string()),
             description: election_description,
             annotations: election_annotations,
-            election_event_annotations: election_event_annotations.clone(),
+            election_event_annotations: &election_event_annotations,
             dates: election_dates,
             tenant_id: parse_uuid_v4(&election_styles.tenant_id)?,
             election_event_id: parse_uuid_v4(&election_styles.election_event_id)?,
@@ -473,12 +506,8 @@ pub fn create_election_configs_blocking(
             total_votes: election_cast_votes_count
                 .map(|data| data.cast_votes as u64)
                 .unwrap_or(0),
-            ballot_styles: election_styles
-                .ballot_styles
-                .iter()
-                .map(|ballot_style| BallotStyle::clone(ballot_style))
-                .collect(),
-            areas: areas.to_vec(),
+            ballot_styles: &election_styles.ballot_styles,
+            areas,
             presentation: election_presentation,
         };
 
@@ -1070,7 +1099,7 @@ mod tests {
     use std::collections::BTreeMap;
     use velvet::config::{Config, PipeConfig, Stage, Stages};
     use velvet::fixtures::ballot_styles::get_ballot_style_1;
-    use velvet::pipes::pipe_inputs::MALFORMED_PLAINTEXT_LINE;
+    use velvet::pipes::pipe_inputs::{ElectionConfig, MALFORMED_PLAINTEXT_LINE};
     use velvet::pipes::pipe_name::PipeNameOutputDir;
     use walkdir::WalkDir;
 
@@ -1928,6 +1957,156 @@ mod tests {
         assert_eq!(styles[0]["id"], area_contests[0].ballot_style.id);
         assert_eq!(styles[1]["id"], area_contests[4].ballot_style.id);
         assert_eq!(styles[2]["id"], area_contests[12].ballot_style.id);
+    }
+
+    /// What `create_election_configs_blocking` wrote for one election before
+    /// it serialized borrowed ballot styles and areas: an owned
+    /// `ElectionConfig` holding a deep copy of each.
+    fn election_config_bytes_by_copying(
+        election_styles: &ElectionBallotStyles,
+        cast_votes_count: &[ElectionCastVotes],
+        scheduled_events: &Vec<ScheduledEvent>,
+        elections_single_map: &HashMap<String, Election>,
+        areas: &[TreeNodeArea],
+        default_lang: &str,
+        election_event: &ElectionEvent,
+    ) -> Vec<u8> {
+        let default_lang = default_lang.to_string();
+        let election_event_annotations: HashMap<String, String> = election_event
+            .annotations
+            .clone()
+            .map(|annotations| deserialize_value(annotations).unwrap_or(Default::default()))
+            .unwrap_or(Default::default());
+        let election_id = &election_styles.election_id;
+        let election_opt = elections_single_map.get(election_id);
+        let election_cast_votes_count = cast_votes_count
+            .iter()
+            .find(|data| &data.election_id == election_id);
+        let election = ElectionConfig {
+            id: parse_uuid_v4(election_id).unwrap(),
+            name: election_opt
+                .map(|election| election.get_name(&default_lang))
+                .unwrap_or("".to_string()),
+            alias: election_opt
+                .and_then(|e| e.get_alias(&default_lang))
+                .unwrap_or("".to_string()),
+            description: election_opt
+                .map(|election| election.description.clone().unwrap_or("".to_string()))
+                .unwrap_or("".to_string()),
+            annotations: election_opt
+                .map(|election| {
+                    election
+                        .annotations
+                        .clone()
+                        .map(|annotations| {
+                            deserialize_value(annotations).unwrap_or(Default::default())
+                        })
+                        .unwrap_or(Default::default())
+                })
+                .unwrap_or(Default::default()),
+            election_event_annotations: election_event_annotations.clone(),
+            dates: election_opt
+                .map(|election| get_election_dates(&election, &scheduled_events).unwrap()),
+            tenant_id: parse_uuid_v4(&election_styles.tenant_id).unwrap(),
+            election_event_id: parse_uuid_v4(&election_styles.election_event_id).unwrap(),
+            census: election_cast_votes_count
+                .map(|data| data.census as u64)
+                .unwrap_or(0),
+            total_votes: election_cast_votes_count
+                .map(|data| data.cast_votes as u64)
+                .unwrap_or(0),
+            ballot_styles: election_styles
+                .ballot_styles
+                .iter()
+                .map(|ballot_style| BallotStyle::clone(ballot_style))
+                .collect(),
+            areas: areas.to_vec(),
+            presentation: election_opt
+                .map(|election| election.get_presentation().unwrap_or_default()),
+        };
+        let mut bytes = serde_json::to_vec(&election).unwrap();
+        bytes.push(b'\n');
+        bytes
+    }
+
+    /// The election configs are written from borrowed ballot styles and
+    /// areas, byte for byte as the owned copies were. Annotations have a
+    /// single key: a map with more would serialize in hash order.
+    #[test]
+    fn election_configs_are_written_byte_for_byte_as_from_owned_copies() {
+        let mut fixture = fixture(ContestEncryptionPolicy::MULTIPLE_CONTESTS);
+        fixture.election_event.annotations = Some(serde_json::json!({"event-key": "value"}));
+        let election_ids: Vec<Uuid> = (0..3).map(|_| Uuid::new_v4()).collect();
+        // the last election is not in the elections map
+        let elections: HashMap<String, Election> = election_ids[..2]
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let annotations = (index == 1).then(|| serde_json::json!({"key": "value"}));
+                (
+                    id.to_string(),
+                    synthetic_election(&fixture, id, &format!("Election {index}"), annotations),
+                )
+            })
+            .collect();
+        let cast_votes_count = vec![ElectionCastVotes {
+            election_id: election_ids[1].to_string(),
+            census: 120,
+            cast_votes: 45,
+        }];
+        let area_contests = synthetic_area_contests(&fixture, &election_ids, 12, true);
+        let areas: Vec<TreeNodeArea> = (0..5)
+            .map(|index| {
+                let mut area = fixture.area.clone();
+                area.id = Uuid::new_v4().to_string();
+                area.parent_id = (index > 0).then(|| fixture.area.id.clone());
+                (&area).into()
+            })
+            .collect();
+        let election_ballot_styles = collect_election_ballot_styles(&area_contests);
+        let dir = tempfile::tempdir().unwrap();
+        for election_id in &election_ids {
+            fs::create_dir_all(
+                dir.path()
+                    .join(format!("input/default/configs/election__{election_id}")),
+            )
+            .unwrap();
+        }
+
+        create_election_configs_blocking(
+            dir.path(),
+            election_ballot_styles.clone(),
+            &cast_votes_count,
+            &vec![],
+            &elections,
+            &areas,
+            "en",
+            &fixture.election_event,
+        )
+        .unwrap();
+
+        assert_eq!(election_ballot_styles.len(), 3);
+        for election_styles in &election_ballot_styles {
+            assert!(!election_styles.ballot_styles.is_empty());
+            let expected = election_config_bytes_by_copying(
+                election_styles,
+                &cast_votes_count,
+                &vec![],
+                &elections,
+                &areas,
+                "en",
+                &fixture.election_event,
+            );
+            let actual = fs::read(election_config_path(
+                dir.path(),
+                &Uuid::parse_str(&election_styles.election_id).unwrap(),
+            ))
+            .unwrap();
+            assert_eq!(
+                String::from_utf8(actual).unwrap(),
+                String::from_utf8(expected).unwrap()
+            );
+        }
     }
 
     /// The config used to be deep-cloned for every area-contest, so a large
