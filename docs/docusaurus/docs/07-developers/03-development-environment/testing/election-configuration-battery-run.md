@@ -368,6 +368,12 @@ reference count to a product result. Each rule in it cites the product code it r
   the first run's lots drew for Council, with each draw carried from the first run's seed and
   results event, and draw from a fresh seed of its own. Every rerun of a tally session keeps the draws of the ties it finds
   unchanged this way (see "Draws carried from an earlier run" in the velvet pipes documentation).
+- The two-seat case runs `tally/random-elections/stack-external-tie-two-seats.json`: Board ties
+  Ada, Bo and Cy for two seats under an external procedure, one tie-break record per seat. The
+  case gives the first seat to Ada and the second to Bo, then revises the first seat for Cy with
+  `step-cli step submit-tally-resolution --resolution-id`, naming the first seat's record. Only
+  that record may change; the rerun waits for the seat Ada and Bo now tie for, and giving it to
+  Ada elects Cy and Ada.
 
 The regression elections `seed-527653222699-tie-by-lot.json` and
 `seed-161-pending-external-tie.json` hold a full tie by lot and a full tie left to an external

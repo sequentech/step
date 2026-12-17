@@ -374,6 +374,13 @@ pub struct TallySessionResolution {
 pub struct TallyResolution {
     pub contest_id: String,
     pub selected_candidate_id: String,
+    /// The tie-break record (`tally_session_resolution.id`) the decision is
+    /// for. A tie for several seats left to an external procedure has one
+    /// record per seat, so revising any decision but the most recent one
+    /// must name its record. Without it the decision goes to the contest's
+    /// pending record, else to its most recent one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_id: Option<String>,
 }
 
 #[derive(

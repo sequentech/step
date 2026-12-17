@@ -2476,6 +2476,7 @@ const tagalogTranslation: TranslationType = {
             },
             pendingResolutions: {
                 round: "Ikot {{round}}",
+                tiedAmong: "Magkatabla: {{candidates}}",
                 tieResolutionRequired: "Kinakailangan ang resolusyon sa ugnayan",
                 tieResolved: "Naresolba ang ugnayan",
                 globalArea: "Lahat ng lugar",

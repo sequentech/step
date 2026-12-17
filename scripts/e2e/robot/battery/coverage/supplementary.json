@@ -260,6 +260,11 @@
     "reason": "Runs a pinned election whose tally pauses on a tie left to an external procedure, resolves it and checks that the rerun keeps the lot draws of the ties it did not change; the pinned election, not a configuration row, chooses its levels."
   },
   {
+    "suite": "scripts/e2e/robot/battery/tally/random_election_stack.robot",
+    "case": "The stack revises the first seat of a tie for two seats left to an external procedure",
+    "reason": "Runs a pinned election whose tally pauses on a tie for two seats left to an external procedure, gives both seats and revises the first by naming its record; the pinned election, not a configuration row, chooses its levels."
+  },
+  {
     "suite": "scripts/e2e/robot/battery/election/enum_schema.robot",
     "case": "The committed Rust enum schema is the one sequent-core's types give",
     "reason": "Keeps the coverage gate's input, the committed Rust enum schema, equal to what sequent-core's types give; it observes no configuration level, so no row names it."

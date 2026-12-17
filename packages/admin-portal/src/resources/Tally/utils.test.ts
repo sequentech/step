@@ -8,7 +8,13 @@ import {
     ITallyExecutionStatus,
     ITallyTrusteeStatus,
 } from "@/types/ceremonies"
-import {formatTiedVoteShare, getTallyKeyRestoreEligibility, orderItemsByIds} from "./utils"
+import {
+    contestsWithSeveralRecords,
+    formatTiedVoteShare,
+    getTallyKeyRestoreEligibility,
+    orderItemsByIds,
+    tallyResolutionInputs,
+} from "./utils"
 
 describe("getTallyKeyRestoreEligibility", () => {
     it.each([ITallyExecutionStatus.STARTED, ITallyExecutionStatus.CONNECTED])(
@@ -98,5 +104,40 @@ describe("formatTiedVoteShare", () => {
 
     it("has no share while the contest's total is unknown", () => {
         expect(formatTiedVoteShare(3, undefined, ENumberFormatPolicy.COMMA_PERIOD)).toBeUndefined()
+    })
+})
+
+describe("tallyResolutionInputs", () => {
+    // Ada, Bo and Cy tie for two seats of the mayor contest: one record per seat.
+    const records = [
+        {id: "seat-2", contest_id: "mayor"},
+        {id: "seat-1", contest_id: "mayor"},
+        {id: "council-tie", contest_id: "council"},
+        {id: "no-contest", contest_id: null},
+    ]
+
+    it("names the record of each decision, so a seat other than the latest can be revised", () => {
+        expect(tallyResolutionInputs({"seat-1": "cy", "council-tie": "di"}, records)).toEqual([
+            {contest_id: "mayor", selected_candidate_id: "cy", resolution_id: "seat-1"},
+            {contest_id: "council", selected_candidate_id: "di", resolution_id: "council-tie"},
+        ])
+    })
+
+    it("decides both seats of one contest separately", () => {
+        expect(tallyResolutionInputs({"seat-1": "cy", "seat-2": "ada"}, records)).toEqual([
+            {contest_id: "mayor", selected_candidate_id: "ada", resolution_id: "seat-2"},
+            {contest_id: "mayor", selected_candidate_id: "cy", resolution_id: "seat-1"},
+        ])
+    })
+
+    it("skips undecided records, unknown records and records without a contest", () => {
+        expect(
+            tallyResolutionInputs({"seat-2": "", "gone": "bo", "no-contest": "bo"}, records)
+        ).toEqual([])
+    })
+
+    it("finds the contests with a record per seat", () => {
+        expect(contestsWithSeveralRecords(records)).toEqual(new Set(["mayor"]))
+        expect(contestsWithSeveralRecords(records.slice(1))).toEqual(new Set())
     })
 })

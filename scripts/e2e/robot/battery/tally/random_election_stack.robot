@@ -22,6 +22,12 @@ Documentation    A seeded random election run end to end on the stack and checke
 ...              and the rerun must elect the chosen candidate in Mayor and in the area that ties the same
 ...              candidates, keep the other area's tie pending, keep the candidates the first run's lots drew
 ...              for Council (carried from that run's seed and results) and draw from a fresh seed of its own.
+...
+...              The two-seat case runs a pinned election whose Board contest ties Ada, Bo and Cy for two seats
+...              left to an external procedure, one tie-break record per seat: the administrator gives the
+...              first seat to Ada and the second to Bo, then revises the first seat for Cy by naming its
+...              record (step-cli submit-tally-resolution --resolution-id). Only the first record may change;
+...              the rerun waits for the seat Ada and Bo now tie for, and giving it to Ada elects Cy and Ada.
 Library          RandomElectionStack
 Test Teardown    Archive the random election event
 Test Timeout     60 minutes
@@ -47,3 +53,10 @@ The stack keeps a lot's draw when a tie-break resolution reruns the tally
     When it is imported, voted and tallied on the stack until the tally waits for a tie-break
     And an administrator resolves the waiting tie for Bo
     Then the rerun elects the chosen candidate and keeps the candidates the lot drew
+
+The stack revises the first seat of a tie for two seats left to an external procedure
+    Given the pinned stack election stack-external-tie-two-seats.json, its tie for two seats left to an external procedure
+    When it is imported, voted and tallied on the stack until the tally waits for the first seat
+    And an administrator gives the first seat to Ada and the second to Bo
+    And the administrator revises the first seat for Cy, naming its record
+    Then the rerun waits for the seat the revision leaves, and giving it to Ada elects both
