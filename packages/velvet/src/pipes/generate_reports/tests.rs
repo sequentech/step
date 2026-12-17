@@ -11,7 +11,9 @@ use crate::cli::{state::Stage, CliRun};
 use crate::config::PipeConfig;
 use crate::fixtures::contests::get_contest_1;
 use crate::pipes::do_tally::OUTPUT_BREAKDOWNS_FOLDER;
-use crate::pipes::pipe_inputs::{InputElectionConfig, PREFIX_TALLY_SHEET};
+use crate::pipes::pipe_inputs::{
+    InputElectionConfig, PREFIX_ALL_AREAS, PREFIX_AREA, PREFIX_TALLY_SHEET,
+};
 use crate::pipes::pipe_name::PipeName;
 use sequent_core::ballot::ElectionPresentation;
 use std::path::Path;
@@ -447,4 +449,53 @@ fn rendering_many_reports_stays_fast() {
         elapsed < Duration::from_secs(120),
         "rendering {reports} reports took {elapsed:?}"
     );
+}
+
+fn is_area_report(path: &str) -> bool {
+    path.split('/')
+        .any(|segment| segment.starts_with(PREFIX_AREA) || segment == PREFIX_ALL_AREAS)
+}
+
+#[test]
+fn without_area_reports_only_the_contest_and_election_reports_are_rendered() {
+    let all = synthetic_tally(small_shape(), json!({ "tally_reports_policy": "all" }));
+    all.pipe.exec().unwrap();
+    let without_areas = synthetic_tally(
+        small_shape(),
+        json!({ "tally_reports_policy": "no-area-reports" }),
+    );
+    without_areas.pipe.exec().unwrap();
+
+    let all = manifest(&all.reports_dir());
+    let without_areas = manifest(&without_areas.reports_dir());
+    let expected: Vec<(String, String)> = all
+        .iter()
+        .filter(|(path, _)| !is_area_report(path))
+        .cloned()
+        .collect();
+
+    assert_eq!(all.len(), REFERENCE_FILE_COUNT);
+    assert_eq!(manifest_digest(&all), REFERENCE_DIGEST);
+    assert_eq!(without_areas, expected);
+    assert_eq!(
+        without_areas.len(),
+        2 * (small_shape().contests as usize + 1)
+    );
+}
+
+#[test]
+fn without_area_reports_no_area_folder_is_created() {
+    let tally = synthetic_tally(
+        small_shape(),
+        json!({ "tally_reports_policy": "no-area-reports" }),
+    );
+    tally.pipe.exec().unwrap();
+
+    let area_paths: Vec<String> = WalkDir::new(tally.reports_dir())
+        .into_iter()
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path().to_string_lossy().into_owned())
+        .filter(|path| is_area_report(path))
+        .collect();
+    assert_eq!(area_paths, Vec::<String>::new());
 }

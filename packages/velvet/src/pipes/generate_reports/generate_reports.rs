@@ -9,6 +9,7 @@ use sequent_core::{
     ballot::{
         BlankBallotsPolicy, Candidate, CandidatesOrder, ConsolidatedReportPolicy, Contest,
         ContestEncryptionPolicy, ContestsOrder, DeclineToVotePolicy, StringifiedPeriodDates,
+        TallyReportsPolicy,
     },
     serialization::deserialize_with_path::{deserialize_str, deserialize_value},
     services::{
@@ -1381,6 +1382,11 @@ impl Pipe for GenerateReports {
                     &areas_map,
                     false,
                 )?;
+
+                match config.get_tally_reports_policy() {
+                    TallyReportsPolicy::ALL => {}
+                    TallyReportsPolicy::NO_AREA_REPORTS => return Ok(()),
+                }
 
                 // Per area: one report per area-contest, then the area report
                 // with all of them. Each area's reports are dropped once

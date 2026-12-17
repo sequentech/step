@@ -173,6 +173,16 @@ Configure advanced system behaviors for this Election Event.
   results, the results database and the exported archive are otherwise the
   same, and the archive simply has no PDFs. Each tally uses the value set when
   it was started.
+- **Tally reports**: **All reports** (the default) or **Without area
+  reports**. Each tally renders one report per contest and one per election,
+  and also one per area and contest, one per area and, when the election
+  generates it, a consolidated report of all areas. In an event with many
+  areas, rendering and storing the reports of each area can take longer than
+  the tally itself. With **Without area reports** the tally renders only the
+  per-contest and per-election reports, which are the same as with **All
+  reports**. Results are still computed and stored for every area, and the
+  results database is complete; areas simply have no report to download.
+  Each tally uses the value set when it was started.
 - **Voting Portal Countdown Policy**:
   - Define the session timeout duration in seconds.
   - Configure the countdown warning and logout alert thresholds.

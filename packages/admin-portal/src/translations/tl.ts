@@ -629,6 +629,13 @@ const tagalogTranslation: TranslationType = {
                     policyLabel: "I-convert sa PDF ang mga ulat ng bilangan",
                     options: {enabled: "I-convert", disabled: "Huwag i-convert"},
                 },
+                tallyReportsPolicy: {
+                    policyLabel: "Mga ulat ng tally",
+                    options: {
+                        all: "Lahat ng ulat",
+                        "no-area-reports": "Walang ulat bawat area",
+                    },
+                },
                 decodedBallots: {
                     policyLabel: "Isama ang mga na-decode na balota sa database ng mga resulta",
                     options: {"included": "Isama", "not-included": "Huwag isama"},

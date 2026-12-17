@@ -68,6 +68,11 @@ export enum EElectionEventTallyPdfPolicy {
     DISABLED = "disabled",
 }
 
+export enum EElectionEventTallyReportsPolicy {
+    ALL = "all",
+    NO_AREA_REPORTS = "no-area-reports",
+}
+
 export enum EElectionEventContestEncryptionPolicy {
     MULTIPLE_CONTESTS = "multiple-contests",
     SINGLE_CONTEST = "single-contest",
@@ -274,6 +279,7 @@ export interface IElectionEventPresentation {
     contest_encryption_policy?: EElectionEventContestEncryptionPolicy
     decoded_ballot_inclusion_policy?: EElectionEventDecodedBallots
     tally_pdf_policy?: EElectionEventTallyPdfPolicy
+    tally_reports_policy?: EElectionEventTallyReportsPolicy
     publish_policy?: EElectionEventPublishPolicy
     enrollment?: EElectionEventEnrollment
     otp?: EElectionEventOTP

@@ -8,7 +8,7 @@ use crate::{
         DecodedBallotsInclusionPolicy, DelegatedVotingPolicy,
         ElectionEventPresentation, ElectionPresentation, I18nContent,
         LanguageDetectionPolicy, TallyPartialResultsPolicy, TallyPdfPolicy,
-        VotingPortalDateTimeFormat, WeightedVotingPolicy,
+        TallyReportsPolicy, VotingPortalDateTimeFormat, WeightedVotingPolicy,
     },
     serialization::deserialize_with_path::deserialize_value,
     types::hasura::core::{Election, ElectionEvent},
@@ -81,6 +81,12 @@ impl ElectionEvent {
     pub fn get_tally_pdf_policy(&self) -> TallyPdfPolicy {
         parse_presentation::<ElectionEventPresentation>(&self.presentation)
             .and_then(|p| p.tally_pdf_policy)
+            .unwrap_or_default()
+    }
+
+    pub fn get_tally_reports_policy(&self) -> TallyReportsPolicy {
+        parse_presentation::<ElectionEventPresentation>(&self.presentation)
+            .and_then(|p| p.tally_reports_policy)
             .unwrap_or_default()
     }
 

@@ -626,6 +626,13 @@ const dutchTranslation: TranslationType = {
                     policyLabel: "Telrapporten naar PDF omzetten",
                     options: {enabled: "Omzetten", disabled: "Niet omzetten"},
                 },
+                tallyReportsPolicy: {
+                    policyLabel: "Telrapporten",
+                    options: {
+                        all: "Alle rapporten",
+                        "no-area-reports": "Zonder rapporten per gebied",
+                    },
+                },
                 decodedBallots: {
                     policyLabel: "Gedecodeerde stembiljetten opnemen in de resultaten database",
                     options: {"included": "Opnemen", "not-included": "Niet opnemen"},

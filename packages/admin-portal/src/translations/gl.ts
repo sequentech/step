@@ -624,6 +624,13 @@ const galegoTranslation: TranslationType = {
                     policyLabel: "Converter os informes do reconto a PDF",
                     options: {enabled: "Converter", disabled: "Non converter"},
                 },
+                tallyReportsPolicy: {
+                    policyLabel: "Informes do reconto",
+                    options: {
+                        all: "Todos os informes",
+                        "no-area-reports": "Sen informes por área",
+                    },
+                },
                 decodedBallots: {
                     policyLabel: "Incluír papeletas descodificadas na base de datos de resultados",
                     options: {"included": "Incluír", "not-included": "Non incluír"},
