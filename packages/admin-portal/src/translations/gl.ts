@@ -4044,6 +4044,7 @@ const galegoTranslation: TranslationType = {
             },
             pendingResolutions: {
                 round: "Rolda {{round}}",
+                tiedAmong: "Empatados: {{candidates}}",
                 tieResolutionRequired: "Resolución de empate necesaria",
                 tieResolved: "Empate resolto",
                 globalArea: "Global",

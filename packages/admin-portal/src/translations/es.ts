@@ -4518,6 +4518,7 @@ const spanishTranslation: TranslationType = {
             },
             pendingResolutions: {
                 round: "Ronda {{round}}",
+                tiedAmong: "Empatados: {{candidates}}",
                 tieResolutionRequired: "Resolución de empate necesaria",
                 tieResolved: "Empate resuelto",
                 globalArea: "Global",

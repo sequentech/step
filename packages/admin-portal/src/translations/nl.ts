@@ -4056,6 +4056,7 @@ const dutchTranslation: TranslationType = {
             },
             pendingResolutions: {
                 round: "Ronde {{round}}",
+                tiedAmong: "Gelijke stemmen: {{candidates}}",
                 tieResolutionRequired: "Stemgelijkheid vereist oplossing",
                 tieResolved: "Stemgelijkheid opgelost",
                 globalArea: "Globaal",

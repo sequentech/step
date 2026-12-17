@@ -32,6 +32,12 @@
 //! the admin portal's `submit_tally_resolution` action), and the rerun must
 //! elect the candidate chosen and keep the candidate the first run's lot
 //! drew, carried from the first run's seed and results.
+//!
+//! Another pinned election ties three candidates for two seats left to an
+//! external procedure: windmill keeps one tie-break record per seat. The
+//! administrator gives both seats, then revises the first seat's decision by
+//! naming its record (`step-cli step submit-tally-resolution
+//! --resolution-id`), which only the record's id tells apart from the second.
 
 use std::collections::HashMap;
 
@@ -111,6 +117,8 @@ struct RandomElectionStack {
     runs: Vec<Run>,
     /// The election whose tally waits for an external tie-break.
     resolving: Option<Resolving>,
+    /// The election whose tie for two seats waits for an external procedure.
+    seats: Option<Seats>,
 }
 
 /// An election run as pinned, its ties as its contests leave them: the
@@ -1299,6 +1307,436 @@ fn resolved_problems(run: &Resolving, results: &Json) -> Result<Vec<String>, Fai
 /// The candidates a tie's lot drew, and its recorded draws.
 type SeatTieDraws = (Vec<String>, Vec<lot::Draw>);
 
+/// An election run as pinned whose one contest ties three candidates for two
+/// seats left to an external procedure: windmill keeps a tie-break record per
+/// seat (`handle_pending_irv_resolutions`), the first for the three tied
+/// candidates, the next for the two the first decision leaves.
+struct Seats {
+    /// Its file under the pinned elections.
+    file: String,
+    election: Election,
+    /// The tie, as the reference counts it.
+    tie: reference::SeatTie,
+    stored: Option<Stored>,
+    session: Option<String>,
+    /// Each seat's record, oldest first, and the candidate the administrator
+    /// gave it.
+    decided: Vec<(String, String)>,
+}
+
+/// The contest of `expected` whose tie for two seats waits for an external
+/// procedure, and the tie; the election must have no other tie.
+fn two_seat_tie(expected: &Count) -> Result<(usize, reference::SeatTie), String> {
+    let ties: Vec<(usize, &reference::SeatTie)> = expected
+        .contests
+        .iter()
+        .enumerate()
+        .filter_map(|(index, contest)| contest.contest.tie.as_ref().map(|tie| (index, tie)))
+        .collect();
+    match ties.as_slice() {
+        [(index, tie)] if tie.pending && tie.seats == 2 && tie.tied.len() == 3 => {
+            Ok((*index, (*tie).clone()))
+        }
+        _ => Err(format!(
+            "the election must tie three candidates for two seats of one contest, left to an \
+             external procedure; it ties {:?}",
+            ties.iter().map(|(_, tie)| tie).collect::<Vec<_>>()
+        )),
+    }
+}
+
+/// The tally session's status and its tie-break records, oldest first.
+fn seat_records(session: &str) -> Result<(Json, Vec<Json>), Failure> {
+    let seen = Hasura::admin()?.query(
+        "query ($session: uuid!) {
+          sessions: sequent_backend_tally_session(where: {id: {_eq: $session}}) { execution_status }
+          records: sequent_backend_tally_session_resolution(where: {tally_session_id: {_eq: $session}},
+            order_by: {created_at: asc}) { id contest_id resolution_type status resolution_data }
+        }",
+        json!({"session": session}),
+    )?;
+    let records = seen["records"].as_array().cloned().unwrap_or_default();
+    Ok((seen["sessions"][0]["execution_status"].clone(), records))
+}
+
+/// The pending tie-break record of tally session `session` once its tally
+/// waits for one, failing when it ends without waiting.
+fn wait_for_seat(ctx: &mut Ctx<'_>, session: &str) -> Result<Json, Failure> {
+    // A completed tally a revision reruns may still read SUCCESS when the
+    // wait starts: only a SUCCESS after another status ends it.
+    let mut ran = false;
+    wait_until(
+        ctx,
+        "the tally waiting for a seat's tie-break",
+        |_| {
+            let (status, records) = seat_records(session).map_err(Error::Fail)?;
+            let ended = status == json!("SUCCESS") && ran;
+            ran |= status != json!("SUCCESS");
+            if ended || status == json!("FAILED") || status == json!("CANCELLED") {
+                return Err(Error::Fail(assertion(format!(
+                    "The tally ended in {} without waiting for a seat's tie-break",
+                    py::str(&status)
+                ))));
+            }
+            Ok((status == json!("AWAITING_INPUT"))
+                .then(|| {
+                    records
+                        .into_iter()
+                        .find(|record| record["status"] == json!("pending"))
+                })
+                .flatten())
+        },
+        TALLY_SECONDS,
+        3.0,
+    )
+}
+
+/// The names of the candidates a tie-break record ties, sorted, and the name
+/// of the candidate it was given, if any.
+fn record_names(record: &Json, names: &HashMap<String, String>) -> (Vec<String>, Option<String>) {
+    let name = |id: &Json| {
+        let id = py::str(id);
+        names.get(&id).cloned().unwrap_or(id)
+    };
+    let data = &record["resolution_data"];
+    let mut tied: Vec<String> = data["tied_candidate_ids"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(name)
+        .collect();
+    tied.sort();
+    let given = Some(&data["resolved_by_candidate_id"])
+        .filter(|id| !id.is_null())
+        .map(name);
+    (tied, given)
+}
+
+/// `tied` without `taken`, sorted.
+fn left_after(tied: &[String], taken: &[&str]) -> Vec<String> {
+    let mut left: Vec<String> = tied
+        .iter()
+        .filter(|name| !taken.contains(&name.as_str()))
+        .cloned()
+        .collect();
+    left.sort();
+    left
+}
+
+impl RandomElectionStack {
+    fn seats(&mut self) -> Result<Seats, Failure> {
+        self.seats
+            .take()
+            .ok_or_else(|| assertion("No pinned election ties two seats"))
+    }
+
+    /// The contest's stored id and its candidates' names by id.
+    fn seat_contest(run: &Seats) -> Result<(String, HashMap<String, String>), Failure> {
+        let stored = run
+            .stored
+            .as_ref()
+            .ok_or_else(|| assertion("The election was not run"))?;
+        Ok((
+            stored.contests.first().cloned().unwrap_or_default(),
+            stored.candidates.first().cloned().unwrap_or_default(),
+        ))
+    }
+
+    /// Checks that `record`, the pending one, is the contest's and ties `tied`.
+    fn check_waiting(run: &Seats, record: &Json, tied: &[String]) -> Result<(), Failure> {
+        let (contest_id, names) = Self::seat_contest(run)?;
+        let (got, _) = record_names(record, &names);
+        if py::str(&record["contest_id"]) != contest_id
+            || record["resolution_type"] != json!("irv_tie_break")
+            || got != tied
+        {
+            return Err(assertion(format!(
+                "The tally of {} waits for {record}, not for the seat {tied:?} tie for",
+                run.file
+            )));
+        }
+        Ok(())
+    }
+
+    /// Submits the decision giving the seat of `record` (or, without one,
+    /// the contest's waiting seat) to the candidate named `name`.
+    fn give_seat(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        run: &Seats,
+        name: &str,
+        record: Option<&str>,
+    ) -> Result<(), Failure> {
+        let (contest_id, names) = Self::seat_contest(run)?;
+        let session = run.session.clone().unwrap_or_default();
+        let candidate = names
+            .iter()
+            .find(|(_, candidate)| *candidate == name)
+            .map(|(id, _)| id.clone())
+            .ok_or_else(|| assertion(format!("No candidate {name} in the tied contest")))?;
+        let event = self.base.event()?;
+        let resolution = format!("{contest_id}:{candidate}");
+        let mut args = vec![
+            "submit-tally-resolution",
+            "--election-event-id",
+            &event,
+            "--tally-id",
+            &session,
+            "--resolution",
+            &resolution,
+        ];
+        if let Some(record) = record {
+            args.extend(["--resolution-id", record]);
+        }
+        let (_, output) = self.base.step(ctx, &args, true)?;
+        // step-cli reports a refused resolution on its output, not its status.
+        if !output.contains("Success!") {
+            return Err(assertion(format!(
+                "The resolution giving a seat to {name} was refused:\n{}",
+                diagnostics::summary(&output)
+            )));
+        }
+        Ok(())
+    }
+
+    /// The candidates the stored results of the session's newest run elect
+    /// in the contest, sorted.
+    fn seat_winners(run: &Seats) -> Result<Vec<String>, Failure> {
+        let stored = run
+            .stored
+            .as_ref()
+            .ok_or_else(|| assertion("The election was not run"))?;
+        let results = stored_results(run.session.as_deref().unwrap_or_default())?;
+        let mut winners = stored_count(&run.election, stored, &results).contests[0]
+            .contest
+            .winners
+            .clone();
+        winners.sort();
+        Ok(winners)
+    }
+
+    fn seats_until_waiting(&mut self, ctx: &mut Ctx<'_>, run: &mut Seats) -> Result<(), Failure> {
+        let stored = self.prepare(ctx, &run.election)?;
+        let session = self.start_tally(ctx)?;
+        run.stored = Some(stored);
+        run.session = Some(session.clone());
+        let record = wait_for_seat(ctx, &session)?;
+        Self::check_waiting(run, &record, &run.tie.tied)?;
+        let winners = Self::seat_winners(run)?;
+        if !winners.is_empty() {
+            return Err(assertion(format!(
+                "The paused tally of {} elects {winners:?} before the tie is resolved",
+                run.file
+            )));
+        }
+        ctx.info(format!(
+            "The tally waits for the first seat {:?} tie for (record {}).",
+            run.tie.tied,
+            py::str(&record["id"])
+        ));
+        Ok(())
+    }
+
+    fn give_both_seats(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        run: &mut Seats,
+        first: &str,
+        second: &str,
+    ) -> Result<(), Failure> {
+        let session = run.session.clone().unwrap_or_default();
+        let (_, records) = seat_records(&session)?;
+        let waiting = records
+            .iter()
+            .find(|record| record["status"] == json!("pending"))
+            .ok_or_else(|| assertion("No seat waits for a decision"))?;
+        let first_record = py::str(&waiting["id"]);
+        self.give_seat(ctx, run, first, None)?;
+        let record = wait_for_seat(ctx, &session)?;
+        Self::check_waiting(run, &record, &left_after(&run.tie.tied, &[first]))?;
+        let second_record = py::str(&record["id"]);
+        self.give_seat(ctx, run, second, None)?;
+        self.base.completed(
+            ctx,
+            "sequent_backend_tally_session",
+            &session,
+            "The tally rerun after both seats' resolutions",
+            TALLY_SECONDS,
+        )?;
+        run.decided = vec![
+            (first_record, first.to_string()),
+            (second_record, second.to_string()),
+        ];
+        let mut expected = vec![first.to_string(), second.to_string()];
+        expected.sort();
+        let winners = Self::seat_winners(run)?;
+        if winners != expected {
+            return Err(assertion(format!(
+                "Giving the seats to {first} and {second} elects {winners:?}"
+            )));
+        }
+        ctx.info(format!(
+            "The seats went to {first} (record {}) and {second} (record {}).",
+            run.decided[0].0, run.decided[1].0
+        ));
+        Ok(())
+    }
+
+    fn revise_first_seat(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        run: &mut Seats,
+        name: &str,
+    ) -> Result<(), Failure> {
+        let Some((record, _)) = run.decided.first().cloned() else {
+            return Err(assertion("No seat was given"));
+        };
+        self.give_seat(ctx, run, name, Some(&record))?;
+        let session = run.session.clone().unwrap_or_default();
+        let (_, records) = seat_records(&session)?;
+        let (contest_id, names) = Self::seat_contest(run)?;
+        // The revision changes the first seat's record and no other.
+        let given = |id: &str| {
+            records
+                .iter()
+                .find(|record| py::str(&record["id"]) == id)
+                .map(|record| record_names(record, &names).1)
+        };
+        let mut problems = Vec::new();
+        for (index, (id, before)) in run.decided.iter().enumerate() {
+            let now = if index == 0 { name } else { before.as_str() };
+            if given(id) != Some(Some(now.to_string())) {
+                problems.push(format!(
+                    "seat {} (record {id}) is given to {:?}, not to {now}",
+                    index + 1,
+                    given(id)
+                ));
+            }
+        }
+        if !problems.is_empty() {
+            return Err(assertion(format!(
+                "Revising the first seat of contest {contest_id} for {name}:\n    {}",
+                problems.join("\n    ")
+            )));
+        }
+        run.decided[0].1 = name.to_string();
+        ctx.info(format!(
+            "Record {record} of the first seat now gives it to {name}; the second keeps {}.",
+            run.decided[1].1
+        ));
+        Ok(())
+    }
+
+    fn seat_left_after_revision(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        run: &mut Seats,
+        name: &str,
+    ) -> Result<(), Failure> {
+        let session = run.session.clone().unwrap_or_default();
+        // The revised first seat leaves a tie the second seat's record does
+        // not decide (velvet's `tie_break::decide` takes a record for the
+        // same tied candidates only): the rerun waits for it.
+        let record = wait_for_seat(ctx, &session)?;
+        let first = run.decided[0].1.clone();
+        let left = left_after(&run.tie.tied, &[first.as_str()]);
+        Self::check_waiting(run, &record, &left)?;
+        let fresh = py::str(&record["id"]);
+        if run.decided.iter().any(|(id, _)| *id == fresh) {
+            return Err(assertion(format!(
+                "The rerun waits on record {fresh}, a seat already given"
+            )));
+        }
+        ctx.info(format!(
+            "The rerun waits for the seat {left:?} tie for (record {fresh})."
+        ));
+        self.give_seat(ctx, run, name, None)?;
+        self.base.completed(
+            ctx,
+            "sequent_backend_tally_session",
+            &session,
+            "The tally rerun after the seat left was given",
+            TALLY_SECONDS,
+        )?;
+        let mut expected = vec![first.clone(), name.to_string()];
+        expected.sort();
+        let winners = Self::seat_winners(run)?;
+        if winners != expected {
+            return Err(assertion(format!(
+                "Giving the first seat to {first} and the seat left to {name} elects {winners:?}"
+            )));
+        }
+        Ok(())
+    }
+}
+
+fn kw_seats_election(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let file = args.string("file")?;
+    on(ctx, |me, ctx| {
+        let pinned = super::PinnedElection {
+            seed: None,
+            election: file.clone(),
+            note: String::new(),
+        };
+        let election = pinned.load().map_err(assertion)?;
+        let (contest, tie) = two_seat_tie(&reference::count(&election)).map_err(assertion)?;
+        if contest != 0 || election.contests.len() != 1 {
+            return Err(assertion(format!(
+                "{file} must hold only the contest that ties"
+            )));
+        }
+        ctx.info(format!(
+            "Pinned {file}: contest {} ties {:?} for two seats, left to an external procedure.",
+            election.contests[0].name, tie.tied
+        ));
+        me.seats = Some(Seats {
+            file,
+            election,
+            tie,
+            stored: None,
+            session: None,
+            decided: Vec::new(),
+        });
+        Ok(())
+    })
+}
+
+/// Runs `step` on the pinned election that ties two seats.
+fn with_seats(
+    ctx: &mut Ctx<'_>,
+    step: impl FnOnce(&mut RandomElectionStack, &mut Ctx<'_>, &mut Seats) -> Result<(), Failure>,
+) -> KwResult {
+    on(ctx, |me, ctx| {
+        let mut run = me.seats()?;
+        let outcome = step(me, ctx, &mut run);
+        me.seats = Some(run);
+        outcome
+    })
+}
+
+fn kw_seats_until_waiting(ctx: &mut Ctx<'_>, _args: &Args) -> KwResult {
+    with_seats(ctx, |me, ctx, run| me.seats_until_waiting(ctx, run))
+}
+
+fn kw_give_both_seats(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (first, second) = (args.string("first")?, args.string("second")?);
+    with_seats(ctx, |me, ctx, run| {
+        me.give_both_seats(ctx, run, &first, &second)
+    })
+}
+
+fn kw_revise_first_seat(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let name = args.string("name")?;
+    with_seats(ctx, |me, ctx, run| me.revise_first_seat(ctx, run, &name))
+}
+
+fn kw_seat_left(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let name = args.string("name")?;
+    with_seats(ctx, |me, ctx, run| {
+        me.seat_left_after_revision(ctx, run, &name)
+    })
+}
+
 fn kw_resolving_election(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let file = args.string("file")?;
     on(ctx, |me, ctx| {
@@ -1418,6 +1856,31 @@ pub fn library() -> LibraryDef {
                 &[],
                 kw_resolved,
             ),
+            KeywordDef::native(
+                "the pinned stack election ${file}, its tie for two seats left to an external procedure",
+                &[],
+                kw_seats_election,
+            ),
+            KeywordDef::native(
+                "it is imported, voted and tallied on the stack until the tally waits for the first seat",
+                &[],
+                kw_seats_until_waiting,
+            ),
+            KeywordDef::native(
+                "an administrator gives the first seat to ${first} and the second to ${second}",
+                &[],
+                kw_give_both_seats,
+            ),
+            KeywordDef::native(
+                "the administrator revises the first seat for ${name}, naming its record",
+                &[],
+                kw_revise_first_seat,
+            ),
+            KeywordDef::native(
+                "the rerun waits for the seat the revision leaves, and giving it to ${name} elects both",
+                &[],
+                kw_seat_left,
+            ),
         ],
     }
 }
@@ -1497,6 +1960,59 @@ mod tests {
         let found = check::differences(&expected, &actual, CheckScope::Stack);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].contains(&parent), "{found:?}");
+    }
+
+    /// The pinned election of the two-seat case ties Ada, Bo and Cy for both
+    /// of Board's seats, left to an external procedure, and nothing else.
+    #[test]
+    fn the_two_seat_case_ties_three_candidates_for_two_seats() {
+        let pinned = super::super::PinnedElection {
+            seed: None,
+            election: "stack-external-tie-two-seats.json".to_string(),
+            note: String::new(),
+        };
+        let election = pinned.load().expect("the pinned election");
+        assert!(election.ballots.len() <= STACK_BALLOTS);
+        let expected = reference::count(&election);
+        let (contest, tie) = two_seat_tie(&expected).expect("a tie for two seats");
+        assert_eq!(contest, 0);
+        assert_eq!(tie.tied, vec!["Ada", "Bo", "Cy"]);
+        assert!(expected.contests[0].contest.winners.is_empty());
+        // Giving the first seat to Ada leaves Bo and Cy for the second;
+        // revising it for Cy leaves Ada and Bo.
+        assert_eq!(left_after(&tie.tied, &["Ada"]), vec!["Bo", "Cy"]);
+        assert_eq!(left_after(&tie.tied, &["Cy"]), vec!["Ada", "Bo"]);
+        // The tie-break case's election is not a two-seat one.
+        let other = super::super::PinnedElection {
+            seed: None,
+            election: "stack-external-and-lot-ties.json".to_string(),
+            note: String::new(),
+        };
+        let other = reference::count(&other.load().expect("the pinned election"));
+        assert!(two_seat_tie(&other).is_err());
+    }
+
+    #[test]
+    fn a_record_names_its_tied_candidates_and_the_one_given_the_seat() {
+        let names: HashMap<String, String> = [("c-1", "Cy"), ("a-1", "Ada"), ("b-1", "Bo")]
+            .into_iter()
+            .map(|(id, name)| (id.to_string(), name.to_string()))
+            .collect();
+        let record = json!({"resolution_data": {
+            "tied_candidate_ids": ["c-1", "a-1", "b-1"], "resolved_by_candidate_id": "c-1"}});
+        assert_eq!(
+            record_names(&record, &names),
+            (
+                vec!["Ada".to_string(), "Bo".to_string(), "Cy".to_string()],
+                Some("Cy".to_string())
+            )
+        );
+        let pending = json!({"resolution_data": {
+            "tied_candidate_ids": ["b-1", "c-1"], "resolved_by_candidate_id": null}});
+        assert_eq!(
+            record_names(&pending, &names),
+            (vec!["Bo".to_string(), "Cy".to_string()], None)
+        );
     }
 
     /// The pinned election of the tie-break case pauses on Mayor's tie and
