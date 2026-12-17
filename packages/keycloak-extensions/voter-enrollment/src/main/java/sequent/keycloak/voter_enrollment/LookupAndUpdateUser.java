@@ -14,7 +14,6 @@ import static sequent.keycloak.authenticator.Utils.sendRejectCommunication;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.auto.service.AutoService;
@@ -466,10 +465,6 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
 
       log.infov("Stored fields_match in auth session: {0}", fieldsMatch);
 
-    } catch (JsonMappingException e) {
-      e.printStackTrace();
-      context.getEvent().error("Error processing generated approval: " + e.getMessage());
-      return;
     } catch (IOException | InterruptedException e) {
       e.printStackTrace();
       context.getEvent().error("Error generating approval: " + e.getMessage());
