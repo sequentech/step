@@ -1054,6 +1054,10 @@ impl PluralityElection {
             Metric::capped_time(metrics::TALLY, Unit::Seconds, TICK_SECONDS),
             seconds,
         );
+        let ballots = self.ballots;
+        if let Some(case) = self.bench.as_mut() {
+            case.tallied(seconds, ballots);
+        }
         if self.ballots > 0 {
             let per_ballot = 1000.0 / self.ballots as f64;
             self.measured(
@@ -1184,11 +1188,15 @@ impl PluralityElection {
             Ok(row["documents"]["tar_gz_pdfs"].is_string())
         };
         if stored()? {
-            ctx.info(format!(
-                "The results documents were already stored when first checked, {:.1} seconds after \
-                 the tally's success was seen: their time is not recorded.",
+            let reason = format!(
+                "the results documents were already stored when first checked, {:.1} seconds \
+                 after the tally's success was seen, so their time is part of the tally's",
                 succeeded.elapsed().as_secs_f64()
-            ));
+            );
+            ctx.info(format!("Not recorded: {reason}."));
+            if let Some(case) = self.bench.as_mut() {
+                case.excuse(metrics::RESULTS_DOCUMENTS, reason);
+            }
             return Ok(());
         }
         wait_until(
@@ -1255,17 +1263,19 @@ impl PluralityElection {
         ));
         let stored = self.storage(&[Store::BallotBox, Store::ElectoralLog])?;
         let outcome = cast_load::run(self.portal()?, &voters, &ballots, &plan);
+        let ms =
+            |value: Option<f64>| value.map_or_else(|| "none".to_string(), |v| format!("{v:.0} ms"));
         ctx.info(format!(
             "{} voters at a time cast {} accepted ballots, {} of them in the {} measured seconds: \
-             {:.1} per second, cast latency p50 {:.0} ms and p99 {:.0} ms, login p50 {:.0} ms.",
+             {:.1} per second, cast latency p50 {} and p99 {}, login p50 {}.",
             plan.concurrency,
             outcome.accepted,
             outcome.counted,
             plan.measured.as_secs(),
             outcome.casts_per_second,
-            outcome.cast_p50_ms,
-            outcome.cast_p99_ms,
-            outcome.login_p50_ms
+            ms(outcome.cast_p50_ms),
+            ms(outcome.cast_p99_ms),
+            ms(outcome.login_p50_ms)
         ));
         for (metric, value) in benchmark_case::load_metrics(&outcome) {
             self.measured(metric, value);
@@ -1273,10 +1283,24 @@ impl PluralityElection {
         let accepted = i64::try_from(outcome.accepted).unwrap_or(0);
         self.stored(&stored, &[Store::BallotBox, Store::ElectoralLog], accepted)?;
         self.load = Some(plan);
+        // Every accepted cast is in the ballot box, and nothing else is: the
+        // election is new, so its box held nothing before the load.
+        let boxed = self.ballot_box_count()?;
         let case = self
             .bench
             .as_mut()
             .ok_or_else(|| Failure::fail("Casting under load is a benchmark: start one first"))?;
+        if outcome.counted == 0 {
+            case.fail_with(format!(
+                "No accepted cast completed in the {} measured seconds: the load measured nothing",
+                plan.measured.as_secs()
+            ));
+        }
+        if boxed != accepted {
+            case.fail_with(format!(
+                "The ballot box holds {boxed} ballots of the election after the load, but {accepted} casts were accepted"
+            ));
+        }
         if !outcome.failures.is_empty() {
             let shown: Vec<&str> = outcome
                 .failures
@@ -1297,6 +1321,52 @@ impl PluralityElection {
             ));
         }
         Ok(())
+    }
+
+    /// The ballots of the election in the ballot box. OVCS: the
+    /// administrator's election statistics, voters by channel (one ballot
+    /// each in a load); release 10.1: the election's valid
+    /// `sequent_backend_cast_vote` rows.
+    fn ballot_box_count(&self) -> Result<i64, Failure> {
+        let election = self
+            .election
+            .clone()
+            .ok_or_else(|| Failure::fail("No election was created"))?;
+        let event = self.event()?;
+        if super::product::is_ovcs()? {
+            let today = chrono::Local::now().date_naive();
+            let token = super::journeys::voting::admin_token()?;
+            let stats = Hasura::with_token(&token, Some("admin-dashboard-view")).query(
+                "query ($object: ElectionStatsInput!) {
+                  getElectionStats(object: $object) { voters_by_channel { channel count } }
+                }",
+                json!({"object": {
+                    "election_event_id": event,
+                    "election_id": election,
+                    "start_date": (today - chrono::Days::new(1)).to_string(),
+                    "end_date": (today + chrono::Days::new(1)).to_string(),
+                    "user_timezone": "UTC",
+                }}),
+            )?;
+            return Ok(
+                py::at(py::at(&stats, "getElectionStats")?, "voters_by_channel")?
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|row| row["count"].as_i64())
+                    .sum(),
+            );
+        }
+        let rows = Hasura::admin()?.query(
+            "query ($election: uuid!) {
+              votes: sequent_backend_cast_vote_aggregate(where: {election_id: {_eq: $election},
+                status: {_eq: \"valid\"}}) { aggregate { count } }
+            }",
+            json!({"election": election}),
+        )?;
+        rows["votes"]["aggregate"]["count"]
+            .as_i64()
+            .ok_or_else(|| Failure::fail("Hasura gave no count of the election's cast votes"))
     }
 
     /// Judges and records the case's benchmark.

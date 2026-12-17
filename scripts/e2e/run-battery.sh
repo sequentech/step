@@ -43,6 +43,8 @@
 #   STEP_E2E_IMAGE_TAG         tag of the portal images: local (default), a name, or tree
 #                              (HEAD plus a digest of uncommitted changes)
 #   STEP_E2E_LANE_MINUTES      per-lane budget; past it the lane's runner is interrupted
+#   STEP_E2E_SCOPE             full when the run is one shard of a full CI run (the Explorer's
+#                              diff then reads a shard's suite files as their directory)
 #   STEP_E2E_MEMORY_SAMPLE_SECONDS  how often the plurality lane samples the services' memory
 #                              (default 1; scripts/e2e/sample-memory.sh)
 #   STEP_E2E_MIN_FREE_GB, STEP_E2E_WARN_FREE_GB  free-space gate (scripts/e2e/free_space.sh)
@@ -59,11 +61,12 @@ original=("$@")
 keep=false down=false images=true build=true dry_only=false nightly=false build_only=false
 save_images='' load_images=''
 lanes=core,plurality,stack,browser
+each_lane=()
 filters=() includes=() chosen=() paths='' seed=''
 while (($#)); do
     case "$1" in
         --suite) [[ ${2:-} == battery ]] || { echo 'run-battery.sh runs only --suite battery' >&2; exit 2; }; shift ;;
-        --lanes) lanes=${2:?--lanes needs a list}; shift ;;
+        --lanes) lanes=${2:?--lanes needs a list}; each_lane=(--each-lane); shift ;;
         --paths) paths=${2:?--paths needs battery directories}; shift ;;
         --include) includes+=("${2:?--include needs a tag}"); chosen+=(--include "$2"); shift ;;
         --exclude) filters+=(--exclude "${2:?--exclude needs a tag}"); shift ;;
@@ -86,6 +89,8 @@ done
 for lane in ${lanes//,/ }; do
     case "$lane" in core|plurality|stack|browser) ;; *) echo "Unknown lane: $lane" >&2; exit 2 ;; esac
 done
+# --lanes , names no lane: nothing would run, and a run that runs nothing must not pass.
+[[ -n ${lanes//[, ]/} ]] || { echo "--lanes $lanes names no lane" >&2; exit 2; }
 selected() { [[ ",$lanes," == *",$1,"* ]]; }
 stack_lanes=false
 for lane in plurality stack browser; do if selected "$lane"; then stack_lanes=true; fi; done
@@ -172,9 +177,10 @@ lane_args() {
     esac
     for target in "${targets[@]}"; do printf '%s\n' "$target"; done
 }
-# A selection that chooses no case in any lane that ran fails the run, filtered or not.
+# A selection that chooses no case in any lane that ran fails the run, filtered or not; with
+# --lanes, each lane it names must select a case.
 check_selection() {
-    "$STEP_ROBOT" select --require --lanes "$lanes" ${paths:+--paths "$paths"} \
+    "$STEP_ROBOT" select --require ${each_lane[@]+"${each_lane[@]}"} --lanes "$lanes" ${paths:+--paths "$paths"} \
         ${chosen[@]+"${chosen[@]}"} "${targets[@]/#/--target=}" --target=scripts/e2e/robot/plurality.robot "$@"
 }
 
@@ -466,8 +472,15 @@ stack_ready() {
         return 1
     fi
 }
+# The running lane's watchdog (its budget, STEP_E2E_LANE_MINUTES): stopped after the lane, and
+# by finish when the run is interrupted mid-lane, so it never outlives the run.
+watchdog=''
+stop_watchdog() {
+    if [[ -n $watchdog ]]; then kill "$watchdog" 2> /dev/null || true; fi
+    watchdog=''
+}
 robot_in() {
-    local lane=$1 watchdog=''
+    local lane=$1
     shift
     mkdir -p "$results/$lane"
     echo "Lane $lane: background seed $background_seed"
@@ -500,7 +513,8 @@ robot_in() {
         --env "STEP_E2E_TMP_REPORT=${STEP_E2E_TMP_REPORT:-}" \
         --env "STEP_E2E_CREDENTIAL_ISSUER=$credential_issuer" --env "STEP_E2E_PRODUCT=$product" \
         --env "STEP_E2E_EVIDENCE_DIR=${STEP_E2E_EVIDENCE-/out/robot/$lane/evidence}" \
-        --env "STEP_E2E_LANE=$lane" --env "STEP_E2E_PATHS=$paths" --env "STEP_E2E_COMMIT=$commit" \
+        --env "STEP_E2E_LANE=$lane" --env "STEP_E2E_PATHS=$paths" --env "STEP_E2E_SCOPE=${STEP_E2E_SCOPE:-}" \
+        --env "STEP_E2E_COMMIT=$commit" \
         --env "STEP_E2E_RUN_ID=${GITHUB_RUN_ID:-}" \
         "${runner[@]}" \
         --listener LaneGuard \
@@ -509,7 +523,7 @@ robot_in() {
         --variable "RANDOM_EXTRA_SEEDS:${STEP_ROBOT_RANDOM_EXTRA_SEEDS:-0}" \
         --variable "RANDOM_STACK_SEEDS:${STEP_ROBOT_RANDOM_STACK_SEEDS:-1}" \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
-    if [[ -n $watchdog ]]; then kill "$watchdog" 2>/dev/null || true; fi
+    stop_watchdog
     # A lane that wrote no output ran nothing anyone can read: it fails.
     if [[ ! -f $results/$lane/output.xml && " ${failed[*]-} " != *" $lane "* ]]; then failed+=("$lane"); fi
 }
@@ -557,6 +571,7 @@ report() {
 finish() {
     local status=$?
     trap - EXIT
+    stop_watchdog
     stop_memory_sampler
     if owned; then
         compose ps --all --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}' \

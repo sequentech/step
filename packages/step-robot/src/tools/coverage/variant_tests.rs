@@ -284,16 +284,16 @@ fn every_enum_field_and_type_of_the_schema_is_indexed_or_recorded() {
     .unwrap();
     let recorded = json!({"version": 1, "unindexed": [
         {"field": "event.presentation.receipts.policy", "enum": "event.presentation.receipts.policy",
-         "rationale": "Not configured by events (packages/sequent-core/src/types.rs:10)."},
+         "rationale": "Not configured by events (packages/sequent-core/src/types.rs `receipts policy: only-here`)."},
         {"field": "event.presentation.types.layout", "enum": "Order",
-         "rationale": "Never read (packages/sequent-core/src/types.rs:3)."},
-        {"enum": "Algorithm", "rationale": "Stored elsewhere (packages/sequent-core/src/types.rs:2)."}]});
+         "rationale": "Never read (packages/sequent-core/src/types.rs `layout is never read`)."},
+        {"enum": "Algorithm", "rationale": "Stored elsewhere (packages/sequent-core/src/types.rs `pub enum Algorithm`)."}]});
     let checked = compare_all(repo.path(), &recorded, &rows);
     assert!(checked.problems.is_empty(), "{:?}", checked.problems);
     // A stale entry fails.
     let stale = json!({"version": 1, "unindexed": [
         {"field": "event.presentation.order", "enum": "Order",
-         "rationale": "x (packages/sequent-core/src/types.rs:1)"}]});
+         "rationale": "x (packages/sequent-core/src/types.rs `pub enum Order`)"}]});
     let checked = compare_all(repo.path(), &stale, &rows);
     assert!(
         checked
@@ -314,11 +314,11 @@ fn a_rationale_must_cite_lines_that_mention_what_it_justifies() {
     text[14] = "    Alphabetical, // never written".to_string();
     std::fs::write(&source, text.join("\n")).unwrap();
     let rows = [row("event.presentation", "order", &["random", "custom"])];
-    let cite = |line: usize| {
+    let cite = |quote: &str| {
         json!({"version": 1, "unreachable": [{"enum": "Order", "variant": "alphabetical",
-            "rationale": format!("No writer sets it (packages/sequent-core/src/long.rs:{line}).")}]})
+            "rationale": format!("No writer sets it (packages/sequent-core/src/long.rs `{quote}`).")}]})
     };
-    let far = compare(repo.path(), &cite(2), &rows);
+    let far = compare(repo.path(), &cite("line 5"), &rows);
     assert!(
         far.problems
             .iter()
@@ -327,8 +327,134 @@ fn a_rationale_must_cite_lines_that_mention_what_it_justifies() {
         far.problems
     );
     // The line itself, or three lines around it.
-    assert!(compare(repo.path(), &cite(15), &rows).problems.is_empty());
-    assert!(compare(repo.path(), &cite(12), &rows).problems.is_empty());
+    assert!(compare(repo.path(), &cite("Alphabetical, // never"), &rows)
+        .problems
+        .is_empty());
+    assert!(compare(repo.path(), &cite("line 12"), &rows)
+        .problems
+        .is_empty());
+}
+
+/// Review round 4, OVCS F7: `alphabetical` inside a longer identifier is not
+/// a mention; the name must stand as a whole word.
+#[test]
+fn a_mention_is_a_whole_word() {
+    let repo = repository();
+    let source = repo.path().join("packages/sequent-core/src/long.rs");
+    std::fs::write(&source, "a\n    NotAlphabetical, // other\nb\n").unwrap();
+    let rows = [row("event.presentation", "order", &["random", "custom"])];
+    let map = json!({"version": 1, "unreachable": [{"enum": "Order", "variant": "alphabetical",
+        "rationale": "No writer (packages/sequent-core/src/long.rs `NotAlphabetical`)."}]});
+    let checked = compare(repo.path(), &map, &rows);
+    assert!(
+        checked
+            .problems
+            .iter()
+            .any(|p| p.contains("never mention alphabetical as a whole word")),
+        "{:?}",
+        checked.problems
+    );
+}
+
+/// Review round 4, 10.1 CI: the base added lines above every cited line, and
+/// each `file:line` citation then pointed at other code. A quoted citation
+/// follows its text; a line number is refused; text that is gone or found
+/// twice fails.
+#[test]
+fn a_citation_quotes_its_line_and_survives_edits_above_it() {
+    let repo = repository();
+    let source = repo.path().join("packages/sequent-core/src/long.rs");
+    let rows = [row("event.presentation", "order", &["random", "custom"])];
+    let cite = |rationale: &str| {
+        json!({"version": 1, "unreachable": [{"enum": "Order", "variant": "alphabetical",
+            "rationale": rationale}]})
+    };
+    let quoted =
+        cite("No writer sets it (packages/sequent-core/src/long.rs `Alphabetical, // never`).");
+    let body = "line\n    Alphabetical, // never written\nline\n";
+    std::fs::write(&source, body).unwrap();
+    assert!(compare(repo.path(), &quoted, &rows).problems.is_empty());
+    // 53 lines added above it: the quote still finds it.
+    std::fs::write(&source, "// added\n".repeat(53) + body).unwrap();
+    assert!(compare(repo.path(), &quoted, &rows).problems.is_empty());
+    let problems = |map: &Json| compare(repo.path(), map, &rows).problems;
+    // A line number is refused even where it is right.
+    let numbered = cite("No writer sets it (packages/sequent-core/src/long.rs:55).");
+    assert!(
+        problems(&numbered)
+            .iter()
+            .any(|p| p.contains("by line number")),
+        "{:?}",
+        problems(&numbered)
+    );
+    // The quoted text is gone.
+    std::fs::write(&source, "line\n    Sorted, // never written\n").unwrap();
+    assert!(
+        problems(&quoted)
+            .iter()
+            .any(|p| p.contains("no longer holds the quoted text")),
+        "{:?}",
+        problems(&quoted)
+    );
+    // The quoted text is ambiguous.
+    std::fs::write(
+        &source,
+        "    Alphabetical, // never written\n    Alphabetical, // never read\n",
+    )
+    .unwrap();
+    assert!(
+        problems(&quoted).iter().any(|p| p.contains("2 times")),
+        "{:?}",
+        problems(&quoted)
+    );
+    // Narrowed by the text before it, it is found again.
+    std::fs::write(
+        &source,
+        "impl Sorted {\n    Alphabetical, // never written\n}\nimpl Order {\n    Alphabetical, // never written\n}\n",
+    )
+    .unwrap();
+    let narrowed = cite(
+        "No writer (packages/sequent-core/src/long.rs `impl Order {` > `Alphabetical, // never`).",
+    );
+    assert!(problems(&narrowed).is_empty(), "{:?}", problems(&narrowed));
+    let missing = cite("No writer (packages/sequent-core/src/long.rs `impl Order {` > `Custom`).");
+    assert!(
+        problems(&missing)
+            .iter()
+            .any(|p| p.contains("`Custom` after `impl Order {`")),
+        "{:?}",
+        problems(&missing)
+    );
+}
+
+/// Review round 4, OVCS 9: a map or a list of an enum was invisible to the
+/// walk, so `election.status.lifecycle_windows` needed no row and no record.
+#[test]
+fn an_enum_below_a_map_or_a_list_is_an_enum_field() {
+    let document = json!({"version": 1,
+        "roots": {"election.status": {"title": "ElectionStatus", "type": "object", "properties": {
+            "windows": {"type": ["object", "null"], "additionalProperties": {"$ref": "#/definitions/WindowState"}},
+            "states": {"type": "array", "items": {"$ref": "#/definitions/WindowState"}},
+            "nested": {"type": "object", "additionalProperties": {"type": "array", "items": {"$ref": "#/definitions/WindowState"}}}
+        }, "definitions": {"WindowState": {"type": "string", "enum": ["OPEN", "CLOSED"]}}}},
+        "types": {}});
+    let schema = Schema::from_json(&document).unwrap();
+    let fields = schema.enum_fields();
+    for name in [
+        "election.status.windows",
+        "election.status.states",
+        "election.status.nested",
+    ] {
+        assert_eq!(
+            fields.get(name).map(String::as_str),
+            Some("WindowState"),
+            "{fields:?}"
+        );
+    }
+    assert!(matches!(
+        schema.row_shape("election.status", "windows"),
+        Some(variants::Shape::Enum(Some(_), _))
+    ));
 }
 
 const EMPTY_MAP: &str = r#"{"version": 1, "rows": [], "no_enum": [], "unreachable": []}"#;
@@ -387,14 +513,14 @@ fn a_variant_without_a_level_fails_unless_recorded_unreachable() {
 
     let recorded = json!({"version": 1, "unreachable": [
         {"enum": "Order", "variant": "alphabetical",
-         "rationale": "No writer sets it (packages/sequent-core/src/types.rs:1)."}]});
+         "rationale": "No writer sets it (packages/sequent-core/src/types.rs `pub enum Order`)."}]});
     let checked = compare(repo.path(), &recorded, &rows);
     assert!(checked.problems.is_empty(), "{:?}", checked.problems);
     let variant = &checked.document["enums"][0]["variants"][2];
     assert_eq!(variant["state"], "unreachable");
     assert_eq!(
         variant["rationale"],
-        "No writer sets it (packages/sequent-core/src/types.rs:1)."
+        "No writer sets it (packages/sequent-core/src/types.rs `pub enum Order`)."
     );
 
     let uncited = json!({"version": 1, "unreachable": [
@@ -404,7 +530,7 @@ fn a_variant_without_a_level_fails_unless_recorded_unreachable() {
         checked
             .problems
             .iter()
-            .any(|p| p.contains("file:line rationale")),
+            .any(|p| p.contains("needs a citation that quotes a line")),
         "{:?}",
         checked.problems
     );
@@ -430,8 +556,8 @@ fn a_level_that_names_no_variant_fails() {
 fn a_documented_variant_recorded_unreachable_is_a_contradiction() {
     let repo = repository();
     let map = json!({"version": 1, "unreachable": [
-        {"enum": "Order", "variant": "random", "rationale": "x (packages/sequent-core/src/types.rs:1)"},
-        {"enum": "Order", "variant": "sideways", "rationale": "x (packages/sequent-core/src/types.rs:1)"}]});
+        {"enum": "Order", "variant": "random", "rationale": "x (packages/sequent-core/src/types.rs `pub enum Order`)"},
+        {"enum": "Order", "variant": "sideways", "rationale": "x (packages/sequent-core/src/types.rs `pub enum Order`)"}]});
     let checked = compare(
         repo.path(),
         &map,
@@ -471,7 +597,7 @@ fn text_fields_map_explicitly_or_are_recorded_without_an_enum() {
 
     let map = json!({"version": 1,
         "rows": [{"row": "contest.counting_algorithm", "enum": "Algorithm", "reason": "stored as text"}],
-        "no_enum": [{"row": "event.presentation.note", "rationale": "free text (packages/sequent-core/src/types.rs:3)"}]});
+        "no_enum": [{"row": "event.presentation.note", "rationale": "free text (packages/sequent-core/src/types.rs `note and counting_algorithm`)"}]});
     let checked = compare(repo.path(), &map, &rows);
     assert!(checked.problems.is_empty(), "{:?}", checked.problems);
     assert_eq!(checked.document["enums"][0]["enum"], "Algorithm");

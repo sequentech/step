@@ -222,7 +222,9 @@ the same election, on any machine.
   pending), and the tally. It compares the stored contest results, every area's results (parent
   areas included) and the instant-runoff rounds with the reference. It runs one election on pull
   requests and three nightly (`STEP_ROBOT_RANDOM_STACK_SEEDS`), and a second case runs the
-  `stack` elections of `tally/random-seeds.json` on every run.
+  `stack` elections of `tally/random-seeds.json` on every run. A third case, the tie-break case,
+  pauses on a tie, resolves it as an administrator would and checks the rerun (see "Ties and lots"
+  below).
 
 An election can have one area, or a parent region with weighted children and sometimes an area
 beside it; contests counted by different algorithms; a plurality contest with a write-in line; and
@@ -274,9 +276,26 @@ reference count to a product result. Each rule in it cites the product code it r
   run, and checks that each recorded lot names that seed. In both lanes the harness redoes every
   recorded draw from its seed with its own implementation of velvet's procedure
   (`libraries/random_election/lot.rs`) and checks that each tie settled by lot is one of them.
-- The stack lane lets velvet draw its seed. Windmill pauses a tally whose contest has a tie left to
-  an external procedure until an administrator resolves it, so the stack runs such an election
-  with its ties settled by lot; a tie in an area's breakdown does not pause it and stays pending.
+- Each recorded draw must be a draw of the tie the reference finds, not only name one of its
+  candidates: the contest's scope, the round (none for a tie for the last seats), the tied
+  candidates' votes, the sorted tied candidates (those the earlier draws of the same tie left), the
+  seats and the seat it fills. A tie the contest leaves to an external procedure has no draw. A
+  tie of no votes, as in a contest nobody voted in, is a tie like any other.
+- The stack lane lets velvet draw its seed, and checks that every lot of a tally run names the one
+  seed its results event records (`annotations.lot`). Windmill pauses a tally whose contest has a
+  tie left to an external procedure until an administrator resolves it, so the stack runs a drawn
+  election with its ties settled by lot; a tie in an area's breakdown does not pause it and stays
+  pending.
+- The tie-break case runs `tally/random-elections/stack-external-and-lot-ties.json` as its contests
+  leave their ties: Mayor ties Ada and Bo under an external procedure (area City ties them too,
+  area Harbour ties all three) and Council ties Di and Ed under a lot. The tally pauses with one
+  pending resolution, Mayor's tie. The case resolves it for Bo with
+  `step-cli step submit-tally-resolution` (the `submit_tally_resolution` action the admin portal
+  calls) and waits for the rerun. The rerun must store new results that elect Bo by the resolution
+  in Mayor and in City, whose tie is the same, keep Harbour's other tie pending, keep the candidates
+  the first run's lots drew for Council, with each draw carried from the first run's seed and
+  results event, and draw from a fresh seed of its own. Every rerun of a tally session keeps the draws of the ties it finds
+  unchanged this way (see "Draws carried from an earlier run" in the velvet pipes documentation).
 
 The regression elections `seed-527653222699-tie-by-lot.json` and
 `seed-161-pending-external-tie.json` hold a full tie by lot and a full tie left to an external
@@ -304,12 +323,16 @@ journeys rather than a timed window after a warm-up. The case drives the same ca
 plurality library uses, from the driver, inside the Compose network.
 
 Every plurality run applies `.devcontainer/docker-compose-robot-benchmark.yml`. It limits Windmill
-to two CPUs and 6 GiB and each trustee to one CPU and 4 GiB, gives every other service whose memory
-is judged a fixed limit (`harvest` 1 GiB, `keycloak` 4 GiB, `postgres` 6 GiB, `postgres-b4v6` 1 GiB)
-and Keycloak a fixed heap (`JAVA_OPTS_KC_HEAP=-Xms1g -Xmx2g`; `kc.sh` otherwise sizes it at 70% of
-the container's memory, or of the host's without a limit), sets Windmill's database pools to
-eight connections (their default is two per CPU, too few for the import), gives the driver the
-database settings `duplicate-votes` needs, and names the stores the storage benchmarks size.
+to two CPUs and 2.5 GiB and each trustee to one CPU and 768 MiB, gives every other service whose
+memory is judged a fixed limit (`harvest` 512 MiB, `keycloak` 3 GiB, `postgres` 3 GiB,
+`postgres-b4v6` 512 MiB) and Keycloak a fixed heap (`JAVA_OPTS_KC_HEAP=-Xms512m -Xmx1536m`; `kc.sh`
+otherwise sizes it at 70% of the container's memory, or of the host's without a limit), sets
+Windmill's database pools to eight connections (their default is two per CPU, too few for the
+import), gives the driver the database settings `duplicate-votes` needs, and names the stores the
+storage benchmarks size. The limits add up to 11 GiB, so they fit GitHub's standard runner for a
+public repository (`ubuntu-24.04`: 4 CPUs, 16 GB) with room for the services without one and the
+runner itself; `packages/step-robot/tests/harness_tools.rs` keeps the sum at most 12 GiB and checks
+that every sampled service has a limit.
 
 #### Metrics
 
@@ -321,28 +344,52 @@ electorate and the areas, and for the load its voters at a time and measured sec
 | Metric | Case | Unit | Better | Kind | Tolerance |
 | --- | --- | --- | --- | --- | --- |
 | `casts_per_second`: accepted casts completed in the window, per second | load | ballots/s | higher | normalised, all cores | 15%, up to 30% |
-| `cast_p50_ms`, `cast_p99_ms`: `InsertCastVote`'s latency | load | ms | lower | normalised, all cores | 15%, up to 30% |
+| `cast_p50_ms`: `InsertCastVote`'s median latency | load | ms | lower | normalised, all cores | 15%, up to 30% |
+| `cast_p99_ms`: its 99th percentile | load | ms | lower | normalised, all cores | report only |
 | `login_p50_ms`: the voter's sign-in | load | ms | lower | normalised, all cores | report only |
-| `voter_import_seconds`: `import-voters` | 100,000 | s | lower | normalised, all cores | 10%, up to 20% |
-| `ballot_box_fill_seconds`: the portal casts and the copies | 100,000 | s | lower | normalised, all cores | 10%, up to 20% |
+| `voter_import_seconds`: `import-voters` | 100,000 | s | lower | normalised, all cores | report only |
+| `ballot_box_fill_seconds`: the portal casts and the copies | 100,000 | s | lower | normalised, all cores | report only |
 | `key_ceremony_seconds`: start to success | 100,000 | s | lower | normalised, one core | 10%, up to 20%, and at least one tick |
 | `tally_seconds`: `start-tally` to success | 10,000 and 100,000 | s | lower | normalised, one core | 10%, up to 20%, and at least one tick |
-| `tally_ms_per_ballot` | 10,000 and 100,000 | ms | lower | normalised, one core | report only at 10,000; at 100,000 at most 1.3 times the 10,000 tally's of the same run |
+| `tally_ms_per_ballot` | 10,000 and 100,000 | ms | lower | normalised, one core | report only (the tally's time and its marginal cost judge it) |
+| `tally_marginal_ms_per_ballot`: (the 100,000 tally's time − the 10,000 tally's) / 90,000 ballots | 100,000 | ms | lower | normalised, one core | 10%, up to 20%, and at least two ticks' share |
 | `mixing_ms_per_ballot`, `decryption_ms_per_ballot`, `results_ms_per_ballot` | 100,000 | ms | lower | normalised, one core | 10%, up to 20%, and at least one tick |
 | `results_documents_seconds`: from the tally's success to the results PDFs' archive | 100,000 | s | lower | normalised, one core | 10%, up to 20%, and at least one tick |
-| `ballot_box_bytes_per_ballot` | load and 100,000 | B | lower | absolute | 2%, up to 5% |
-| `electoral_log_bytes_per_ballot` | load | B | lower | absolute | 2%, up to 5% |
+| `ballot_box_bytes_per_ballot` | load | B | lower | absolute | report only |
+| `ballot_box_bytes_per_ballot` | 100,000 | B | lower | absolute | 2%, up to 5% |
+| `electoral_log_bytes_per_ballot` | load | B | lower | absolute | report only |
 | `bulletin_board_bytes_per_ballot`: the tally's growth | 100,000 | B | lower | absolute | 2%, up to 5% |
 | `peak_memory_<service>` | 100,000 | MiB | lower | absolute | the memory rule below |
 
 A value fails when it is worse than the median of its key's recorded values by more than the
 tolerance. The recorded values' own spread widens the tolerance, up to the second figure, so a
 noisy history cannot fail a run as good as the runs it holds and one bad recorded run cannot hide a
-large change. Each key keeps its last five values. A first value has no baseline and passes. The key ceremony, the tally, its phases and the
-results documents advance when Windmill's beat reviews the boards, every 15 seconds by default on
-both lines (`review_boards_interval`), so their time moves by up to one tick with no change in the
-work: they may exceed the median by one tick (15 seconds, or its share per ballot) even when that is
-more than the tolerance.
+large change. Each key keeps its last five values. A key with fewer than three recorded values has
+no baseline yet: its value is shown as `no-baseline`, recorded, and fails nothing, so one early run
+cannot set the bar. The key ceremony, the tally, its phases and the results documents advance when
+Windmill's beat reviews the boards, every 15 seconds by default on both lines
+(`review_boards_interval`), so their time moves by up to one tick with no change in the work: they
+may exceed the median by one tick (15 seconds, or its share per ballot) even when that is more than
+the tolerance. The marginal cost is the difference of two such times, so it has two ticks.
+
+Report-only values are measured, shown and recorded, and never fail: the 99th percentile of a
+minute's casts, the sign-in, the import and the fill (on the uncapped services, which other work on
+a shared runner slows), the load case's storage (a few thousand ballots, whose per-ballot size the
+tables' fixed overhead moves) and the tally's time per ballot (which includes the tally's fixed
+cost; `tally_seconds` and the marginal cost judge the tally instead). The marginal cost removes that
+fixed cost, so a tally whose time grows faster than its ballots shows there: with the measured runs
+below, 56.4 s for 10,000 ballots and 245 s for 100,000 give 2.10 ms per ballot.
+
+Every case requires its values: the load its casts per second, latencies, sign-in and storage, the
+10,000 tally its time and time per ballot, the 100,000 tally its import, fill, key ceremony, tally
+time, time per ballot, marginal cost, ballot box, bulletin board, results documents and one peak per
+limited service sampled. A required value the case did not measure is `missing` and fails the case,
+with the reason when the case knows it. The absences by design are declared, not missing: the
+tally's phases (which fall between two executions when they are short), the results documents when
+the archive was already there at the first look, and on release 10.1 the results documents (its
+tally stores them before it reports success) and the electoral log (in immudb, which has no tables
+to size). A case whose cast window completed no cast fails,
+with no latency (none is measured, so none is recorded as 0).
 
 The tally's phases come from the executions the tally session appends
 (`sequent_backend.tally_session_execution`, each with its `created_at`). OVCS's executions carry each tally board's phase (`status.boards[].phase`: `BALLOTS_POSTED`,
@@ -378,34 +425,46 @@ the import, the fill, casting under load) by the rate on every core the driver s
 memory are absolute and never scaled.
 
 Each rate is the fastest of five one-second rounds, since other work on the runner only slows a
-round. Each case measures both rates before and after its work, and uses their mean. When either moved by
-more than 5%, the runner's speed changed under the case: every normalised value of the case is
-reported as `discarded`, neither judged nor recorded, and the run's `discarded` is true. Either rate
-counts for every value, since other work that takes the runner's cores slows the CPU-capped services
-too while one core's rate does not show it. The absolute values are still judged and recorded.
+round. Each case measures both rates before and after its work, and uses their mean. Their drift is
+the larger of the two rates' change, since other work that takes the runner's cores slows the
+CPU-capped services too while one core's rate does not show it. Up to 5% it changes nothing. Beyond
+5% the runner's speed changed under the case, and every normalised value's tolerance is widened by
+the drift (a drift of 12% adds 12 points), shown as "tolerance widened by the drift" in the table.
+Beyond 25% a normalised value is `unjudged`: shown, never recorded, and the run's `unjudged` is
+true. Unjudged values warn on a pull request; on a run that records the history (a push to the base
+branch, or a reset, below: `STEP_ROBOT_BENCHMARK_RECORD=true`) they fail the case, so the history
+never stops silently. The absolute values are judged and recorded whatever the drift.
 
 #### Memory
 
 While the plurality lane runs, the run script samples every second the working set of
 `windmill`, `trustee1`, `trustee2`, `harvest`, `postgres` (Hasura, the electoral log and the ballot box), `postgres-b4v6` (the bulletin board) and `keycloak`: the cgroup's `memory.current` less its inactive file cache, as `docker stats` shows it
-(`scripts/e2e/sample-memory.sh`, into `benchmarks/memory.tsv` in the results). The driver has no
-Docker access; the 100,000-ballot case reads the samples of its own window when it ends.
+(`scripts/e2e/sample-memory.sh`, into `benchmarks/memory.tsv` in the results directory,
+which starts with one `# service` line per service and its memory limit). The driver has no
+Docker access; the 100,000-ballot case reads the samples of its own window when it ends. A limited
+service with no sample in the window fails the case, as does a file that names no service.
 `memory.peak` is not used: it counts the file cache the kernel reclaims before any OOM kill, and
 before Linux 6.12 it cannot be reset, so it cannot cover one case. A sample's interval can miss a
 peak shorter than a second.
 
 A service's peak fails when it exceeds 80% of the container's memory limit, with or without a
-history, or when it exceeds its recorded median by more than 10% or 64 MiB, whichever is more.
+history, or, once its key has three recorded values, when it exceeds their median by more than 10%
+or 64 MiB, whichever is more, the tolerance widened by the recorded peaks' spread up to 25%.
 Only a service with a memory limit is judged: without one its peak depends on the host's memory (a
 release 10.1 run on a 58 GB host saw Keycloak's JVM reach 10.5 GB), so it is reported, recorded and
 marked `report-only` in the table, whose note says why. The databases (`postgres`, `postgres-b4v6`,
-`postgres-b3`, `immudb`) are judged against their limit only, their median shown but never failing:
+`postgres-b3`, `immudb`) and Keycloak, whose JVM heap grows to its maximum, are judged against their
+limit only, their median shown but never failing:
 with the default 128 MB of shared buffers PostgreSQL's working set is mostly the page cache it keeps
 active, which moved by 700 MiB between two OVCS runs of the same work, and immudb's is mostly its
 in-memory index and page cache (929 to 1,050 MiB in three release 10.1 runs). Each limit leaves the
 peaks measured on both lines well under 80% of it. Any OOM
-kill during the case fails it: `memory.events`' `oom_kill`, or a main process OOM-killed and the
-container restarted (`docker inspect`'s `OOMKilled`).
+kill during the case fails it: `memory.events`' `oom_kill`, counted across a restart (a container
+that restarts gets a new cgroup whose counter starts again at 0, so the sampler adds the kills seen
+before), or Docker's `oom` event for the container, which a kill and restart between two samples
+leaves even when no sample saw the cgroup's counter. Where the cgroup cannot be read, the sampler
+falls back to `docker stats`, and takes the limit from `docker inspect` (`HostConfig.Memory`, 0 for
+none), never the host's memory that `docker stats` shows for a container without a limit.
 
 #### Results
 
@@ -415,15 +474,29 @@ this run's values) and `benchmarks/summary.md` (a table of metric, value, allowa
 the results directory. `STEP_ROBOT_BENCHMARK_HISTORY` names the history a run is judged against, a
 path in the checkout.
 
+A case records its values in the history only when nothing else failed it (a refused cast, a
+missing value, an OOM kill), and never an unjudged one. A history that is not one (not JSON, another
+`version`, an entry without a key, a value or a calibration) fails every case of the run, and is
+never judged against nor overwritten; replace it deliberately, as below.
+
 In CI, a push to the base branch runs only the plurality shard, without the coverage and Explorer
 jobs. When it reached a benchmark, it saves its history as the Actions cache
-`benchmarks-<product>-<run id>`, and pull requests restore the newest one. A push that was worse is
-recorded too, so a change that was merged becomes the baseline within three pushes; to accept an
-intended change at once, delete the product's `benchmarks-` caches
-(`gh cache delete --all --key benchmarks-<product>-`, or one by one from `gh cache list`). A newer
-push waits for the running one instead of cancelling it. The job summary shows each shard's
-benchmark table, and the shard's report carries `benchmarks/`. A cache nobody reads for seven days
-expires; the next push records a new history.
+`benchmarks-<product>-<run id>-<attempt>` (one key per attempt, so a re-run saves too), and pull
+requests restore the newest one. A push that was worse is recorded too, so a change that was merged
+becomes the baseline within three pushes. To accept an intended change at once, or to replace a
+corrupt history, run the workflow by hand on the base branch with `reset_benchmark_history`: it
+skips the restore and records its run as the new history. The caches can also be deleted, newest
+first:
+
+```bash
+gh cache list --key benchmarks-<product>- --limit 100 --json id --jq '.[].id' | xargs -r -n1 gh cache delete
+```
+
+A newer push never cancels the running one, which finishes and records its benchmarks; GitHub keeps
+at most one more run of the group pending, so of several quick pushes the running one and the last
+record. The job summary shows each shard's benchmark table, from the copy the secret scan passed,
+and the shard's report carries `benchmarks/`. A cache nobody reads for seven days expires; the next
+push records a new history.
 
 The census arrives with each voter's password already hashed, with one PBKDF2 round
 (`fixtures::write_prehashed_rows`): the import's own 27,500 rounds per voter take hours in a debug
@@ -454,13 +527,14 @@ the rate on all cores fell 6.5% during that case.
 | `6000x2-8voters-60s/ballot_box_bytes_per_ballot` | 2,540 | 2,502 | within |
 | `6000x2-8voters-60s/electoral_log_bytes_per_ballot` | 6,302 | 6,132 | within |
 | `10000x10/tally_seconds` | 56.4 | 53.3 | within |
-| `10000x10/tally_ms_per_ballot` | 5.64 | 5.33 | within |
+| `10000x10/tally_ms_per_ballot` | 5.64 | 5.33 | within (report only now) |
 | `100000x10/voter_import_seconds` | 19.0 | 15.9 | within |
 | `100000x10/key_ceremony_seconds` | 25.4 | 30.3 | slower (allowed 26.5; within one tick now) |
 | `100000x10/ballot_box_fill_seconds` | 109 | 144 | slower (allowed 112) |
 | `100000x10/ballot_box_bytes_per_ballot` | 2,159 | 2,152 | within |
 | `100000x10/tally_seconds` | 245 | 249 | within |
-| `100000x10/tally_ms_per_ballot` | 2.45 | 2.49 | within (at most 1.3 times the 10,000 tally's) |
+| `100000x10/tally_ms_per_ballot` | 2.45 | 2.49 | within (report only now) |
+| `100000x10/tally_marginal_ms_per_ballot` (computed from the two tallies) | 2.10 | 2.17 | |
 | `100000x10/bulletin_board_bytes_per_ballot` | 769 | 769 | within |
 | `100000x10/mixing_ms_per_ballot` | 1.39 | 1.35 | within |
 | `100000x10/decryption_ms_per_ballot` | not seen | not seen | |

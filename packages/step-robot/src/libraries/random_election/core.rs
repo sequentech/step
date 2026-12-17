@@ -462,14 +462,12 @@ fn number(value: &Json, pointer: &str) -> u64 {
 /// of a contest result, or of the annotations windmill stores with it).
 pub fn seat_tie_of(result: &Json, names: &HashMap<String, String>) -> Option<SeatTie> {
     let tie = result.get("tie_break").filter(|tie| !tie.is_null())?;
+    let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_string());
     let named = |list: &Json| -> Vec<String> {
         list.as_array()
             .into_iter()
             .flatten()
-            .map(|id| {
-                let id = py::str(id);
-                names.get(&id).cloned().unwrap_or(id)
-            })
+            .map(|id| name(&py::str(id)))
             .collect()
     };
     let mut tied = named(&tie["tied_candidate_ids"]);
@@ -480,6 +478,7 @@ pub fn seat_tie_of(result: &Json, names: &HashMap<String, String>) -> Option<Sea
         votes: number(tie, "/vote_count"),
         pending: !tie["pending_tie_resolution"].is_null(),
         drawn: named(&tie["elected_candidate_ids"]),
+        draws: lot::draws_of(&tie["lot"], &name),
     })
 }
 
@@ -487,12 +486,12 @@ fn tally_at(
     results: &Path,
     winners: &Path,
     names: &HashMap<String, String>,
-    lots: (&str, &mut Vec<String>),
+    lots: (lot::Expected<'_>, &mut Vec<String>),
     at: &str,
 ) -> Result<Tally, String> {
     let result = read(&results.join(RESULT))?;
-    let (seed, found) = lots;
-    found.extend(lot::check_result(&result, at, Some(seed)));
+    let (expected, found) = lots;
+    found.extend(lot::check_result(&result, at, expected));
     let mut percentages: BTreeMap<String, u64> = PERCENTAGES
         .iter()
         .filter_map(|field| {
@@ -587,8 +586,29 @@ pub fn rounds_of(result: &Json, names: &HashMap<String, String>) -> Vec<Round> {
             by_lot: Vec::new(),
             drawn: None,
             pending: false,
+            draws: Vec::new(),
         })
         .collect();
+    // Each recorded draw goes to its round, for the comparison with the
+    // reference's tie (`check::rounds`).
+    let by_id = |id: &str| names.get(id).cloned().unwrap_or_else(|| id.to_string());
+    for draw in lot::draws_of(&result["process_results"]["lot"], &by_id) {
+        let index = draw
+            .round
+            .and_then(|number| usize::try_from(number).ok())
+            .and_then(|number| number.checked_sub(1))
+            .unwrap_or(usize::MAX);
+        match rounds.get_mut(index) {
+            Some(round) => round.draws.push(draw),
+            // A draw outside the rounds goes to the last, which then has a
+            // draw the reference does not.
+            None => {
+                if let Some(last) = rounds.last_mut() {
+                    last.draws.push(draw);
+                }
+            }
+        }
+    }
     // determine_winner_by_lot records each draw: the round (from 1), the
     // tied candidates and the one drawn.
     for resolution in result["process_results"]["tie_resolutions"]
@@ -634,6 +654,11 @@ fn read_contest(
 ) -> Result<ContestCount, String> {
     let (seed, found) = lots;
     let contest_id = document.contests.get(index).cloned().unwrap_or_default();
+    let scope = lot::scope_of(&document.election, &contest_id);
+    let expected = lot::Expected {
+        seed: Some(seed),
+        scope: Some(&scope),
+    };
     let names: HashMap<String, String> = election
         .contests
         .get(index)
@@ -649,7 +674,7 @@ fn read_contest(
     let results = results.join(format!("contest__{contest_id}"));
     let winners = winners.join(format!("contest__{contest_id}"));
     let at = format!("contest {name}");
-    let contest = tally_at(&results, &winners, &names, (seed, &mut *found), &at)?;
+    let contest = tally_at(&results, &winners, &names, (expected, &mut *found), &at)?;
     let rounds = rounds_of(&read(&results.join(RESULT))?, &names);
     let mut areas = BTreeMap::new();
     let mut aggregates = BTreeMap::new();
@@ -666,7 +691,7 @@ fn read_contest(
                 &results.join(&folder),
                 &winners.join(&folder),
                 &names,
-                (seed, &mut *found),
+                (expected, &mut *found),
                 &at,
             )?,
         );
@@ -678,7 +703,7 @@ fn read_contest(
                     &results.join(&folder).join(AGGREGATE),
                     &winners.join(&folder).join(AGGREGATE),
                     &names,
-                    (seed, &mut *found),
+                    (expected, &mut *found),
                     &at,
                 )?,
             );

@@ -125,6 +125,17 @@ class RunSafety(unittest.TestCase):
             FAKE_DOCKER_ENV_LOG=str(self.environment_log),
         )
 
+    def project(self, name):
+        """A Compose project name of this test alone.
+
+        The launchers lock each project under /tmp, whatever the checkout or
+        TMPDIR, so a fixed name collides with the same test run at the same
+        time from another checkout (the OVCS and 10.1 suites side by side):
+        the second run then fails as "already claimed" before Docker is ever
+        called. The temporary root's random name keeps every run apart.
+        """
+        return f"{name}-{self.root.name.lower()}"
+
     def run_script(self, *args, **environment):
         return subprocess.run(
             [str(self.root / "scripts/e2e/run.sh"), *args],
@@ -184,17 +195,17 @@ class RunSafety(unittest.TestCase):
 
     def test_server_custody_collision_preserves_existing_project(self):
         result = self.run_server_custody_script(
-            STEP_E2E_PROJECT="custody-collision-" + self.root.name.lower(),
+            STEP_E2E_PROJECT=self.project("custody-collision-") + self.root.name.lower(),
             FAKE_DOCKER_MODE="collision-container",
         )
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("already", result.stderr)
+        self.assertIn("already has", result.stderr)
         self.assertEqual(self.compose_calls("up"), [])
         self.assertEqual(self.compose_calls("down"), [])
 
     def test_server_custody_failed_journey_cleans_owned_controller_and_backend(self):
         result = self.run_server_custody_script(
-            STEP_E2E_PROJECT="custody-failure-" + self.root.name.lower(),
+            STEP_E2E_PROJECT=self.project("custody-failure-") + self.root.name.lower(),
             FAKE_DOCKER_MODE="journeys-failure",
         )
         self.assertEqual(result.returncode, 7, result.stderr)
@@ -207,27 +218,28 @@ class RunSafety(unittest.TestCase):
     def test_browser_collision_and_stale_marker_preserve_existing_project(self):
         output = self.root / "prior-browser-output"
         output.mkdir()
-        (output / ".owned-old-run").write_text("other-persons-stack\n")
+        (output / ".owned-old-run").write_text(self.project("other-persons-stack") + "\n")
         for kind in ("container", "network", "volume"):
             with self.subTest(kind=kind):
                 self.log.unlink(missing_ok=True)
                 result = self.run_browser_script(
-                    STEP_E2E_PROJECT="other-persons-stack",
+                    STEP_E2E_PROJECT=self.project("other-persons-stack"),
                     STEP_E2E_OUTPUT_DIR=str(output),
                     STEP_E2E_RUN_TOKEN="old-run",
                     FAKE_DOCKER_MODE="collision-" + kind,
                 )
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("already", result.stderr)
+                self.assertIn("already has", result.stderr)
                 self.assertEqual(self.compose_calls("up"), [])
                 self.assertEqual(self.compose_calls("down"), [])
                 self.assertEqual(
-                    (output / ".owned-old-run").read_text(), "other-persons-stack\n"
+                    (output / ".owned-old-run").read_text(),
+                    self.project("other-persons-stack") + "\n",
                 )
 
     def test_browser_partial_backend_start_is_owned_and_cleaned_up(self):
         result = self.run_browser_script(
-            STEP_E2E_PROJECT="partial-browser-" + self.root.name.lower(),
+            STEP_E2E_PROJECT=self.project("partial-browser-") + self.root.name.lower(),
             FAKE_DOCKER_MODE="partial-start",
         )
         self.assertEqual(result.returncode, 19, result.stderr)
@@ -554,11 +566,11 @@ class RunSafety(unittest.TestCase):
                 result = self.run_script(
                     "--skip-images",
                     "--skip-build",
-                    STEP_E2E_PROJECT="other-persons-stack",
+                    STEP_E2E_PROJECT=self.project("other-persons-stack"),
                     FAKE_DOCKER_MODE="collision-" + kind,
                 )
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn("already", result.stderr)
+                self.assertIn("already has", result.stderr)
                 self.assertEqual(self.compose_calls("up"), [])
                 self.assertEqual(self.compose_calls("down"), [])
 
@@ -574,7 +586,7 @@ class RunSafety(unittest.TestCase):
         result = self.run_script(
             "--skip-images",
             "--skip-build",
-            STEP_E2E_PROJECT="partial-stack",
+            STEP_E2E_PROJECT=self.project("partial-stack"),
             FAKE_DOCKER_MODE="partial-start",
         )
         self.assertEqual(result.returncode, 19, result.stderr)
@@ -657,13 +669,13 @@ class RunSafety(unittest.TestCase):
                 (output / marker).write_text("left by an earlier run\n")
                 result = self.run_script(
                     *arguments,
-                    STEP_E2E_PROJECT=mode,
+                    STEP_E2E_PROJECT=self.project(mode),
                     STEP_E2E_OUTPUT_DIR=str(output),
                     FAKE_DOCKER_MODE=mode,
                 )
                 self.assertEqual(result.returncode, status, result.stderr)
                 if status in (0, 19):
-                    self.assertEqual((output / marker).read_text(), f"{mode}\n")
+                    self.assertEqual((output / marker).read_text(), self.project(mode) + "\n")
                 else:
                     self.assertFalse((output / marker).exists())
 
@@ -684,7 +696,7 @@ class RunSafety(unittest.TestCase):
                     "--skip-images",
                     "--skip-build",
                     STEP_E2E_COVERAGE="1",
-                    STEP_E2E_PROJECT="coverage-" + mode,
+                    STEP_E2E_PROJECT=self.project("coverage-") + mode,
                     STEP_E2E_OUTPUT_DIR=str(output),
                     FAKE_DOCKER_MODE=mode,
                 )
@@ -731,11 +743,11 @@ class RunSafety(unittest.TestCase):
 
     def test_keep_can_be_removed_by_an_explicit_down(self):
         result = self.run_script(
-            "--keep", "--skip-images", "--skip-build", STEP_E2E_PROJECT="kept-stack"
+            "--keep", "--skip-images", "--skip-build", STEP_E2E_PROJECT=self.project("kept-stack")
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.compose_calls("down"), [])
-        result = self.run_script("--down", STEP_E2E_PROJECT="kept-stack")
+        result = self.run_script("--down", STEP_E2E_PROJECT=self.project("kept-stack"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(self.compose_calls("down")), 1)
 
@@ -822,7 +834,8 @@ esac
 exec "$FAKE_REAL_PYTHON" "$@"
 """
 # The host's step-robot (STEP_E2E_STEP_ROBOT): a dry run writes Robot's output statistics with
-# FAKE_SELECTED cases (default 1) passed; the checks and reports only log their arguments; the
+# FAKE_SELECTED cases (default 1) passed, FAKE_EMPTY_LANE's none (its --name); the checks and
+# reports only log their arguments; the
 # selection, product, seed, image plan, retry and tree tag are the real step-robot's.
 FAKE_STEP_ROBOT = r"""#!/bin/sh
 echo "$*" >> "$FAKE_PYTHON_LOG"
@@ -830,14 +843,16 @@ case "$1" in
     --dryrun)
         output=
         previous=
+        selected=${FAKE_SELECTED:-1}
         for arg in "$@"; do
             if [ "$previous" = --output ]; then output=$arg; fi
+            if [ "$previous" = --name ] && [ "$arg" = "${FAKE_EMPTY_LANE:-}" ]; then selected=0; fi
             previous=$arg
         done
         if [ -n "$output" ] && [ "$output" != NONE ]; then
             mkdir -p "$(dirname "$output")"
             printf '<robot><statistics><total><stat pass="%s" fail="0" skip="0">All Tests</stat></total></statistics></robot>' \
-                "${FAKE_SELECTED:-1}" > "$output"
+                "$selected" > "$output"
         fi
         exit 0 ;;
     check-harness|coverage|scan-artifacts|--version) exit 0 ;;
@@ -935,6 +950,17 @@ class BatteryRunSafety(unittest.TestCase):
                               env={**self.env, **environment}, capture_output=True,
                               text=True, timeout=30, check=False)  # fmt: skip
 
+    def project(self, name):
+        """A Compose project name of this test alone.
+
+        The launchers lock each project under /tmp, whatever the checkout or
+        TMPDIR, so a fixed name collides with the same test run at the same
+        time from another checkout (the OVCS and 10.1 suites side by side):
+        the second run then fails as "already claimed" before Docker is ever
+        called. The temporary root's random name keeps every run apart.
+        """
+        return f"{name}-{self.root.name.lower()}"
+
     def calls(self):
         if not self.log.exists():
             return []
@@ -952,7 +978,7 @@ class BatteryRunSafety(unittest.TestCase):
         return lane
 
     def test_the_core_lane_claims_runs_and_releases_without_a_stack(self):
-        result = self.run_battery("--lanes", "core", "--paths", "ballot", STEP_E2E_PROJECT="battery-core")
+        result = self.run_battery("--lanes", "core", "--paths", "ballot", STEP_E2E_PROJECT=self.project("battery-core"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.compose("up"), [])
         self.assertEqual(self.robot_lanes(), ["core"])
@@ -977,7 +1003,7 @@ class BatteryRunSafety(unittest.TestCase):
 
     def test_stack_lanes_start_through_run_sh_and_tear_down_once(self):
         result = self.run_battery("--lanes", "core,stack", "--paths", "ballot,tally",
-                                  "--skip-images", STEP_E2E_PROJECT="battery-stack")  # fmt: skip
+                                  "--skip-images", STEP_E2E_PROJECT=self.project("battery-stack"))  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         (up,) = self.compose("up")
         self.assertNotIn("voting-portal", up)
@@ -999,7 +1025,7 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertLess(calls.index(builds[-1]), calls.index(up))
         # A full stack run builds the stack's images through run.sh as well.
         self.log.unlink()
-        result = self.run_battery("--lanes", "stack", "--paths", "tally", STEP_E2E_PROJECT="battery-built")
+        result = self.run_battery("--lanes", "stack", "--paths", "tally", STEP_E2E_PROJECT=self.project("battery-built"))
         self.assertEqual(result.returncode, 0, result.stderr)
         (image_build,) = self.compose("build")
         self.assertIn("harvest", image_build)
@@ -1007,7 +1033,7 @@ class BatteryRunSafety(unittest.TestCase):
 
     def test_a_clean_ci_runner_builds_the_runtime_before_either_cargo_container(self):
         result = self.run_battery("--lanes", "core,stack,browser", "--build-only",
-                                  STEP_E2E_PROJECT="battery-fresh")
+                                  STEP_E2E_PROJECT=self.project("battery-fresh"))
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = [call["args"] for call in self.calls()]
         (runtime,) = [args for args in self.compose("build") if "harvest" in args]
@@ -1020,7 +1046,7 @@ class BatteryRunSafety(unittest.TestCase):
 
     def test_the_browser_lane_adds_the_portal_overlay_and_starts_the_portals(self):
         result = self.run_battery("--lanes", "browser", "--paths", "ballot", "--skip-images",
-                                  "--skip-build", STEP_E2E_PROJECT="battery-browser")  # fmt: skip
+                                  "--skip-build", STEP_E2E_PROJECT=self.project("battery-browser"))  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         overlay = str(self.root / ".devcontainer/docker-compose-robot-portal.yml")
         ups = self.compose("up")
@@ -1042,14 +1068,14 @@ class BatteryRunSafety(unittest.TestCase):
 
     def test_a_failing_bootstrap_still_removes_the_stack(self):
         result = self.run_battery("--lanes", "stack", "--skip-images", "--skip-build",
-                                  STEP_E2E_PROJECT="battery-boot", FAKE_DOCKER_MODE="bootstrap-failure")  # fmt: skip
+                                  STEP_E2E_PROJECT=self.project("battery-boot"), FAKE_DOCKER_MODE="bootstrap-failure")  # fmt: skip
         self.assertEqual(result.returncode, 9, result.stderr)
         self.assertEqual(self.robot_lanes(), [])
         self.assertEqual(len(self.compose("down")), 1)
 
     def test_a_failing_lane_fails_the_run(self):
         result = self.run_battery("--lanes", "core", "--skip-images", "--skip-build",
-                                  STEP_E2E_PROJECT="battery-fail", FAKE_DOCKER_MODE="lane-failure",
+                                  STEP_E2E_PROJECT=self.project("battery-fail"), FAKE_DOCKER_MODE="lane-failure",
                                   FAKE_BUILT="")  # fmt: skip
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Missing battery tool", result.stderr)
@@ -1057,7 +1083,7 @@ class BatteryRunSafety(unittest.TestCase):
             (self.root / ".cache/backend-e2e/bin" / tool).write_text(tool)
             (self.root / ".cache/backend-e2e/bin" / tool).chmod(0o755)
         result = self.run_battery("--lanes", "core", "--skip-images", "--skip-build",
-                                  STEP_E2E_PROJECT="battery-fail", FAKE_DOCKER_MODE="lane-failure")  # fmt: skip
+                                  STEP_E2E_PROJECT=self.project("battery-fail"), FAKE_DOCKER_MODE="lane-failure")  # fmt: skip
         self.assertEqual(result.returncode, 1)
         self.assertIn("Failed: core", result.stderr)
         self.assertEqual(len(self.compose("down")), 1)
@@ -1065,7 +1091,7 @@ class BatteryRunSafety(unittest.TestCase):
     def test_a_lane_that_writes_no_output_fails_the_run(self):
         # Another lane's cases must not hide a selected lane that ran nothing.
         result = self.run_battery("--lanes", "core", "--skip-images",
-                                  STEP_E2E_PROJECT="battery-silent", FAKE_DOCKER_MODE="no-output")  # fmt: skip
+                                  STEP_E2E_PROJECT=self.project("battery-silent"), FAKE_DOCKER_MODE="no-output")  # fmt: skip
         self.assertEqual(result.returncode, 1)
         self.assertIn("Failed: core", result.stderr)
         self.assertEqual(len(self.compose("down")), 1)
@@ -1073,12 +1099,12 @@ class BatteryRunSafety(unittest.TestCase):
     def test_the_explorer_records_the_commit_it_is_given(self):
         commit = "0123456789abcdef0123456789abcdef01234567"
         result = self.run_battery("--lanes", "core", "--skip-images",
-                                  STEP_E2E_PROJECT="battery-commit", STEP_E2E_COMMIT=commit)  # fmt: skip
+                                  STEP_E2E_PROJECT=self.project("battery-commit"), STEP_E2E_COMMIT=commit)  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("STEP_E2E_COMMIT=" + commit, self.lane_run())
 
     def test_a_collision_leaves_the_other_project_alone(self):
-        result = self.run_battery("--lanes", "core", "--skip-images", STEP_E2E_PROJECT="battery-taken",
+        result = self.run_battery("--lanes", "core", "--skip-images", STEP_E2E_PROJECT=self.project("battery-taken"),
                                   FAKE_DOCKER_MODE="collision")  # fmt: skip
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("already has", result.stderr)
@@ -1087,24 +1113,24 @@ class BatteryRunSafety(unittest.TestCase):
 
     def test_keep_records_the_run_and_down_removes_only_it(self):
         result = self.run_battery("--lanes", "stack", "--keep", "--skip-images", "--skip-build",
-                                  STEP_E2E_PROJECT="battery-kept")  # fmt: skip
+                                  STEP_E2E_PROJECT=self.project("battery-kept"))  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.compose("down"), [])
-        self.assertIn("STEP_E2E_PROJECT=battery-kept STEP_E2E_OUTPUT_DIR=", result.stdout)
+        self.assertIn(f"STEP_E2E_PROJECT={self.project('battery-kept')} STEP_E2E_OUTPUT_DIR=", result.stdout)
         self.assertIn("scripts/e2e/run-battery.sh --down", result.stdout)
         again = self.run_battery("--lanes", "stack", "--skip-images", "--skip-build",
-                                 STEP_E2E_PROJECT="battery-kept")  # fmt: skip
+                                 STEP_E2E_PROJECT=self.project("battery-kept"))  # fmt: skip
         self.assertNotEqual(again.returncode, 0)
         self.assertIn("retained battery run", again.stderr)
         self.assertEqual(self.run_battery("--down").returncode, 2)
-        result = self.run_battery("--down", STEP_E2E_PROJECT="battery-kept")
+        result = self.run_battery("--down", STEP_E2E_PROJECT=self.project("battery-kept"))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(len(self.compose("down")), 1)
-        self.assertNotEqual(self.run_battery("--down", STEP_E2E_PROJECT="battery-kept").returncode, 0)
+        self.assertNotEqual(self.run_battery("--down", STEP_E2E_PROJECT=self.project("battery-kept")).returncode, 0)
 
     def test_run_sh_forwards_the_battery_suite_and_keeps_the_others(self):
         result = self.run_battery("--lanes", "core", "--suite", "battery", "--skip-images",
-                                  script="run.sh", STEP_E2E_PROJECT="battery-forward")  # fmt: skip
+                                  script="run.sh", STEP_E2E_PROJECT=self.project("battery-forward"))  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.robot_lanes(), ["core"])
         result = self.run_battery("--suite", "robot", "-k", "x", script="run.sh")
@@ -1114,11 +1140,11 @@ class BatteryRunSafety(unittest.TestCase):
     def test_the_env_file_is_created_before_compose_and_never_replaced(self):
         env = self.root / ".devcontainer/.env"
         result = self.run_battery("--lanes", "core,browser", "--skip-images", "--skip-build",
-                                  STEP_E2E_PROJECT="battery-env", FAKE_BUILT="")  # fmt: skip
+                                  STEP_E2E_PROJECT=self.project("battery-env"), FAKE_BUILT="")  # fmt: skip
         self.assertNotIn(".env not found", result.stderr)
         self.assertEqual(env.read_text(), "# synthetic test environment\n")
         env.write_text("# the developer's own\n")
-        self.run_battery("--lanes", "core", "--skip-images", STEP_E2E_PROJECT="battery-env2")
+        self.run_battery("--lanes", "core", "--skip-images", STEP_E2E_PROJECT=self.project("battery-env2"))
         self.assertEqual(env.read_text(), "# the developer's own\n")
 
     def test_a_failing_image_plan_stops_the_run_with_its_error(self):
@@ -1127,7 +1153,7 @@ class BatteryRunSafety(unittest.TestCase):
                       str(self.root / "images")]):  # fmt: skip
             with self.subTest(args=args):
                 self.log.unlink(missing_ok=True)
-                result = self.run_battery(*args, STEP_E2E_PROJECT="battery-plan", FAKE_DOCKER_MODE="config-failure")
+                result = self.run_battery(*args, STEP_E2E_PROJECT=self.project("battery-plan"), FAKE_DOCKER_MODE="config-failure")
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("invalid compose project", result.stderr)
                 self.assertEqual(self.compose("up"), [])
@@ -1140,7 +1166,7 @@ class BatteryRunSafety(unittest.TestCase):
         sys.path.insert(0, str(ROOT))
         from scripts.e2e import project_lock
 
-        for lanes, project in (("core", "battery-lock-core"), ("core,stack,browser", "battery-lock-stack")):
+        for lanes, project in (("core", self.project("battery-lock-core")), ("core,stack,browser", self.project("battery-lock-stack"))):
             with self.subTest(lanes=lanes):
                 self.log.unlink(missing_ok=True)
                 lock = project_lock.lock_path(project)
@@ -1151,10 +1177,10 @@ class BatteryRunSafety(unittest.TestCase):
                 self.assertEqual(len(self.compose("down")), 1)
         self.log.unlink(missing_ok=True)
         # Another holder of the same project keeps it: no Docker call at all.
-        lock = project_lock.lock_path("battery-lock-held")
+        lock = project_lock.lock_path(self.project("battery-lock-held"))
         with open(lock, "a") as holder:
             fcntl.flock(holder, fcntl.LOCK_EX)
-            result = self.run_battery("--lanes", "core", STEP_E2E_PROJECT="battery-lock-held")
+            result = self.run_battery("--lanes", "core", STEP_E2E_PROJECT=self.project("battery-lock-held"))
         self.assertEqual(result.returncode, 1)
         self.assertIn("already claimed", result.stderr)
         self.assertEqual(self.calls(), [])
@@ -1213,23 +1239,40 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("--lanes stack --paths ballot", result.stderr)
 
+    def test_each_lane_named_must_select_a_case(self):
+        # Review round 4: a lane that selected nothing passed when another lane selected a case.
+        result = self.run_battery("--dry-run-only", "--lanes", "core,stack", "--paths", "ballot",
+                                  FAKE_EMPTY_LANE="Stack lane")  # fmt: skip
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("selected no case in the stack lane", result.stderr)
+        # Without --lanes, a filter may select its cases in any of the lanes.
+        result = self.run_battery("--dry-run-only", "--paths", "ballot", FAKE_EMPTY_LANE="Stack lane")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_lane_list_of_only_commas_runs_nothing_and_fails(self):
+        for lanes in (",", ",,", " , "):
+            result = self.run_battery("--dry-run-only", "--lanes", lanes)
+            self.assertEqual(result.returncode, 2, lanes)
+            self.assertIn("names no lane", result.stderr)
+        self.assertEqual(self.calls(), [])
+
     def test_a_shard_that_selects_nothing_fails_even_unfiltered(self):
         # Caught by the lanes' dry runs, before any build or Docker call.
         result = self.run_battery("--lanes", "stack", "--paths", "ballot",
-                                  STEP_E2E_PROJECT="battery-empty", FAKE_SELECTED="0")  # fmt: skip
+                                  STEP_E2E_PROJECT=self.project("battery-empty"), FAKE_SELECTED="0")  # fmt: skip
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("--lanes stack --paths ballot selected no case", result.stderr)
         self.assertEqual(self.calls(), [])
         # And by the lanes' own outputs, should a real run still select nothing.
         result = self.run_battery("--lanes", "core", "--paths", "ballot", "--skip-images",
-                                  STEP_E2E_PROJECT="battery-empty", FAKE_LANE_SELECTED="0")  # fmt: skip
+                                  STEP_E2E_PROJECT=self.project("battery-empty"), FAKE_LANE_SELECTED="0")  # fmt: skip
         self.assertEqual(result.returncode, 1)
         self.assertIn("Failed: empty-selection", result.stderr)
         self.assertEqual(len(self.compose("down")), 1)
 
     def test_the_plurality_lane_records_its_electorate(self):
         result = self.run_battery("--lanes", "plurality", "--skip-images", "--skip-build",
-                                  STEP_E2E_PROJECT="battery-plurality", STEP_ROBOT_ELECTORATE="1000")  # fmt: skip
+                                  STEP_E2E_PROJECT=self.project("battery-plurality"), STEP_ROBOT_ELECTORATE="1000")  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         lane = self.lane_run()
         self.assertIn("ELECTORATE:1000", lane)
@@ -1238,7 +1281,7 @@ class BatteryRunSafety(unittest.TestCase):
 
     def test_strict_coverage_and_filters_reach_the_report(self):
         result = self.run_battery("--lanes", "core", "--skip-images", "--include", "family:ballot",
-                                  STEP_E2E_PROJECT="battery-strict", STEP_E2E_BATTERY_COVERAGE="strict")  # fmt: skip
+                                  STEP_E2E_PROJECT=self.project("battery-strict"), STEP_E2E_BATTERY_COVERAGE="strict")  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         lane = self.lane_run()
         self.assertIn("lane-coreANDfamily:ballot", lane)
@@ -1255,7 +1298,7 @@ class BatteryRunSafety(unittest.TestCase):
         portal = str(self.root / ".devcontainer/docker-compose-robot-portal.yml")
         # Default: no issuer, and the cases that need one are left out.
         result = self.run_battery("--lanes", "stack", "--paths", "tally", "--skip-images", "--skip-build",
-                                  STEP_E2E_PROJECT="battery-no-issuer")  # fmt: skip
+                                  STEP_E2E_PROJECT=self.project("battery-no-issuer"))  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         (up,) = self.compose("up")
         self.assertNotIn(issuer, up)
@@ -1265,7 +1308,7 @@ class BatteryRunSafety(unittest.TestCase):
         # test: the overlay after the portal's, for start, lanes and teardown, and the other cases left out.
         self.log.unlink()
         result = self.run_battery("--lanes", "stack,browser", "--paths", "tally", "--skip-images", "--skip-build",
-                                  STEP_E2E_PROJECT="battery-issuer", STEP_E2E_CREDENTIAL_ISSUER="test")  # fmt: skip
+                                  STEP_E2E_PROJECT=self.project("battery-issuer"), STEP_E2E_CREDENTIAL_ISSUER="test")  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         for call in self.compose("up") + self.compose("down") + self.lane_runs():
             files = [call[i + 1] for i, arg in enumerate(call) if arg == "-f"]
@@ -1291,7 +1334,7 @@ class BatteryRunSafety(unittest.TestCase):
         # scripts/e2e/product names the product; every lane, dry or real, excludes the other's cases and
         # the driver reads the same product.
         result = self.run_battery("--lanes", "stack,browser", "--skip-images", "--skip-build",
-                                  STEP_E2E_PROJECT="battery-product")  # fmt: skip
+                                  STEP_E2E_PROJECT=self.project("battery-product"))  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         lanes = self.lane_runs()
         self.assertEqual(len(lanes), 2)
@@ -1321,21 +1364,21 @@ class BatteryRunSafety(unittest.TestCase):
         issuer = str(self.root / ".devcontainer/docker-compose-robot-credential-issuer.yml")
         output = self.root / "kept output"
         result = self.run_battery("--lanes", "stack", "--keep", "--skip-images", "--skip-build",
-                                  STEP_E2E_PROJECT="battery-kept-issuer", STEP_E2E_CREDENTIAL_ISSUER="test",
+                                  STEP_E2E_PROJECT=self.project("battery-kept-issuer"), STEP_E2E_CREDENTIAL_ISSUER="test",
                                   STEP_E2E_OUTPUT_DIR=str(output))  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         (hint,) = [line for line in result.stdout.splitlines() if line.startswith("Retained ")]
         self.assertEqual(shlex.split(hint.split("with: ", 1)[1]),
-                         ["STEP_E2E_PROJECT=battery-kept-issuer", f"STEP_E2E_OUTPUT_DIR={output}",
+                         [f"STEP_E2E_PROJECT={self.project('battery-kept-issuer')}", f"STEP_E2E_OUTPUT_DIR={output}",
                           "scripts/e2e/run-battery.sh", "--down"])  # fmt: skip
-        result = self.run_battery("--down", STEP_E2E_PROJECT="battery-kept-issuer", STEP_E2E_OUTPUT_DIR=str(output))
+        result = self.run_battery("--down", STEP_E2E_PROJECT=self.project("battery-kept-issuer"), STEP_E2E_OUTPUT_DIR=str(output))
         self.assertEqual(result.returncode, 0, result.stderr)
         (down,) = self.compose("down")
         self.assertIn("--volumes", down)
         self.assertEqual(down[down.index(issuer) - 1], "-f")
 
     def test_the_portal_image_tag_isolates_developer_runs(self):
-        result = self.run_battery("--lanes", "browser", "--skip-build", STEP_E2E_PROJECT="battery-tag",
+        result = self.run_battery("--lanes", "browser", "--skip-build", STEP_E2E_PROJECT=self.project("battery-tag"),
                                   STEP_E2E_IMAGE_TAG="mine")  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         (build,) = [b for b in self.compose("build") if "voting-portal" in b]
@@ -1345,7 +1388,7 @@ class BatteryRunSafety(unittest.TestCase):
         for name in ("voting-portal", "admin-portal"):
             self.assertIn(f"image: step-backend-e2e-{name}:${{STEP_E2E_IMAGE_TAG:-local}}", portal)
         self.log.unlink()
-        result = self.run_battery("--lanes", "browser", "--skip-build", STEP_E2E_PROJECT="battery-tree",
+        result = self.run_battery("--lanes", "browser", "--skip-build", STEP_E2E_PROJECT=self.project("battery-tree"),
                                   STEP_E2E_IMAGE_TAG="tree", FAKE_DOCKER_MODE="success")  # fmt: skip
         # The copied tree is no checkout: tree needs git, and fails before Docker.
         self.assertNotEqual(result.returncode, 0)
@@ -1354,7 +1397,7 @@ class BatteryRunSafety(unittest.TestCase):
     def test_saved_images_split_the_stack_from_the_portals(self):
         archives = self.root / "images"
         result = self.run_battery("--lanes", "stack,browser", "--build-only", "--skip-build",
-                                  "--save-images", str(archives), STEP_E2E_PROJECT="battery-save")  # fmt: skip
+                                  "--save-images", str(archives), STEP_E2E_PROJECT=self.project("battery-save"))  # fmt: skip
         if result.returncode and "zstd" in result.stderr:
             self.skipTest("needs zstd")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1402,13 +1445,13 @@ class BatteryRunSafety(unittest.TestCase):
 
     def test_the_test_credential_issuer_needs_step_robot_in_the_binaries(self):
         result = self.run_battery("--lanes", "browser", "--skip-images", "--skip-build",
-                                  STEP_E2E_PROJECT="battery-issuer-tool",
+                                  STEP_E2E_PROJECT=self.project("battery-issuer-tool"),
                                   STEP_E2E_CREDENTIAL_ISSUER="test")  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
         (self.root / ".cache/backend-e2e/bin/step-robot").unlink()
         self.log.unlink()
         result = self.run_battery("--lanes", "browser", "--skip-images", "--skip-build",
-                                  STEP_E2E_PROJECT="battery-issuer-tool",
+                                  STEP_E2E_PROJECT=self.project("battery-issuer-tool"),
                                   STEP_E2E_CREDENTIAL_ISSUER="test")  # fmt: skip
         self.assertNotEqual(result.returncode, 0)
         missing = self.root / ".cache/backend-e2e/bin/step-robot"
@@ -1416,7 +1459,7 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertEqual(self.compose("up"), [])
         # Without the issuer the browser lane still needs it: step-robot runs the lane.
         result = self.run_battery("--lanes", "browser", "--skip-images", "--skip-build",
-                                  STEP_E2E_PROJECT="battery-issuer-tool")  # fmt: skip
+                                  STEP_E2E_PROJECT=self.project("battery-issuer-tool"))  # fmt: skip
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"Missing battery tool(s): {missing}", result.stderr)
 

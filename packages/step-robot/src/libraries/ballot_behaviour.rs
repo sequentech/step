@@ -33,7 +33,7 @@ use super::settings::{self, english_name, is_falsy, show};
 use super::shared_events::{self, with_target};
 use super::{fixtures, instructions};
 use crate::browser::session::{self, the_one, Elements, Surface, ACTION_MS, TRANSITION_MS};
-use crate::browser::{Filter, Locator, TextMatch, WaitFor, WaitState};
+use crate::browser::{Filter, Locator, TextMatch, Wait, WaitFor, WaitState};
 use crate::exec::Ctx;
 use crate::library::{Args, Failure, KeywordDef, KwResult, Library, LibraryDef, Scope};
 use crate::value::Value;
@@ -1743,10 +1743,16 @@ fn kw_read_receipt(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     })
 }
 
-/// How long an accepted ballot can take from Next to the review: the portal
-/// encrypts it in the browser first. A refused ballot must still be on the
-/// voting screen after it.
-const ENCRYPTION_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+/// How long the voting screen may take to settle after a refusal: the portal
+/// encrypts an accepted ballot synchronously on the page's main thread
+/// (useEncryptBallotForReview.ts), then its route action redirects to the
+/// review with no loader in between. A page whose main thread stays busy, or
+/// that never holds still on the voting screen, fails after it.
+const SETTLE_MS: f64 = 30_000.0;
+/// Animation frames in a row the voting screen must hold, unchanged, with
+/// Next shown and no dialog or review: a frame runs only once the main thread
+/// is free, so a pending encryption or route change shows within them.
+const SETTLED_FRAMES: u32 = 30;
 /// The review screen, whatever it shows.
 const REVIEW_SCREEN: &str = ".review-screen";
 /// The voting portal's route of the voting screen and those after it
@@ -1774,11 +1780,52 @@ fn not_voting(path: &str, next: usize, review: usize, cast: usize) -> Option<Str
     (next == 0).then(|| "Next is gone".to_string())
 }
 
+/// The page function that holds until the voting screen settles: true once
+/// it has shown the voting route with Next, no dialog and no review for
+/// [`SETTLED_FRAMES`] frames in a row, or as soon as it moves on to a later
+/// screen (which the check after it reports).
+fn settled_function() -> String {
+    let selectors = json!({
+        "next": NEXT,
+        "review": REVIEW_SCREEN,
+        "cast": REVIEW_CAST,
+        "dialog": DIALOG_TITLE,
+        "vote": VOTE_ROUTE,
+        "later": LATER_ROUTES,
+        "frames": SETTLED_FRAMES,
+    });
+    format!(
+        "() => {{\n\
+         const s = {selectors};\n\
+         const state = window.__stepRobotSettle ??= {{frames: 0}};\n\
+         const path = location.pathname.replace(/\\/+$/, '');\n\
+         if (s.later.some(route => path.endsWith(route)) || document.querySelector(s.review) || document.querySelector(s.cast)) return true;\n\
+         const voting = path.endsWith(s.vote) && document.querySelector(s.next) && !document.querySelector(s.dialog);\n\
+         state.frames = voting ? state.frames + 1 : 0;\n\
+         return state.frames >= s.frames;\n\
+         }}"
+    )
+}
+
 fn kw_still_voting(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
     with_page(ctx, |page, ctx| {
         first_visible(page, &[("voting", NEXT)])?;
-        // An accepted ballot would reach the review within this window.
-        std::thread::sleep(ENCRYPTION_WINDOW);
+        page.evaluate("() => { delete window.__stepRobotSettle }")?;
+        // Polled once per animation frame (Playwright's default): it settles as
+        // soon as the page has held still, never after a fixed delay.
+        let settled = page.wait_for_function(&settled_function(), None, Wait::ms(SETTLE_MS));
+        if let Err(error) = settled {
+            if !error.is_timeout() {
+                return Err(error.into());
+            }
+            return Err(assertion(format!(
+                "The voting screen did not settle within {}s after the refusal: its main \
+                 thread, which encrypts a ballot, stayed busy, or the page kept changing; \
+                 the page shows {}",
+                SETTLE_MS / 1000.0,
+                session::shown(page, NEXT)
+            )));
+        }
         let path = py::str(&page.evaluate("() => window.location.pathname")?);
         let found = not_voting(
             &path,
@@ -1788,14 +1835,12 @@ fn kw_still_voting(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
         );
         if let Some(problem) = found {
             return Err(assertion(format!(
-                "{} after the refusal, {}s later: {problem}",
-                "The voter did not stay on the voting screen",
-                ENCRYPTION_WINDOW.as_secs()
+                "The voter did not stay on the voting screen after the refusal: {problem}"
             )));
         }
         ctx.info(format!(
-            "Still on the voting screen ({path}) {}s after the refusal, with no review.",
-            ENCRYPTION_WINDOW.as_secs()
+            "Still on the voting screen ({path}) after the refusal: it held still for \
+             {SETTLED_FRAMES} frames with no review."
         ));
         Ok(())
     })
@@ -1962,6 +2007,54 @@ mod tests {
 
     /// Review 10.1 #2: only a missing cast button was checked, at once, so a
     /// page still encrypting on its way to the review passed.
+    /// Review round 4: the refusal check slept a fixed 5 s. The page function
+    /// it waits on now holds for a run of frames on the voting screen, and is
+    /// done at once when the page moves on. Run with node where there is one.
+    #[test]
+    fn the_voting_screen_settles_after_a_run_of_still_frames() {
+        let script = format!(
+            "const pages = {{vote: '/t/e/election/x/vote', review: '/t/e/election/x/review'}};\n\
+             let path = pages.vote, next = true, dialog = false;\n\
+             globalThis.window = globalThis;\n\
+             globalThis.location = {{get pathname() {{ return path }}}};\n\
+             globalThis.document = {{querySelector: selector => selector === {next} ? (next || null) : \n\
+               selector === {dialog} ? (dialog || null) : null}};\n\
+             const settled = {function};\n\
+             const frames = () => {{ let n = 0; while (!settled()) {{ n++; if (n > 100) return -1 }} return n + 1 }};\n\
+             const results = [];\n\
+             results.push(frames());\n\
+             delete window.__stepRobotSettle; dialog = true;\n\
+             for (let i = 0; i < 20; i++) settled();\n\
+             dialog = false; results.push(frames());\n\
+             delete window.__stepRobotSettle; path = pages.review;\n\
+             results.push(frames());\n\
+             delete window.__stepRobotSettle; path = pages.vote; next = false;\n\
+             results.push(frames());\n\
+             console.log(JSON.stringify(results));",
+            next = json!(NEXT),
+            dialog = json!(DIALOG_TITLE),
+            function = settled_function(),
+        );
+        let Ok(output) = std::process::Command::new("node")
+            .arg("-e")
+            .arg(&script)
+            .output()
+        else {
+            eprintln!("no node: the page function is not run");
+            return;
+        };
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let frames = SETTLED_FRAMES as i64;
+        assert_eq!(
+            serde_json::from_slice::<Json>(&output.stdout).unwrap(),
+            json!([frames, frames, 1, -1])
+        );
+    }
+
     #[test]
     fn still_voting_needs_the_voting_route_next_and_no_review() {
         let vote = "/tenant/t/event/e/election/x/vote";

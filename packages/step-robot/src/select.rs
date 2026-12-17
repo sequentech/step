@@ -73,22 +73,39 @@ fn fnmatch_class(rest: &str) -> Option<(String, usize)> {
     if index >= chars.len() {
         return None;
     }
+    // Python's fnmatch (which Robot's patterns follow): after the first member,
+    // a `-` joins the member before it and the one after it into a range, and
+    // the member after a range starts no other; any other `-` is a member. Every
+    // member is written as its code point, so no character, `-` included, is
+    // read as regex class syntax (`--`, `&&`, `~~` are set operations there).
+    let members = &chars[first..index];
+    let mut chunks: Vec<&[char]> = Vec::new();
+    let (mut start, mut from) = (0, 1);
+    while let Some(dash) = (from..members.len()).find(|&at| members[at] == '-') {
+        chunks.push(&members[start..dash]);
+        start = dash + 1;
+        from = dash + 3;
+    }
+    let mut trailing_dash = false;
+    if start < members.len() {
+        chunks.push(&members[start..]);
+    } else {
+        trailing_dash = true;
+    }
     let mut class = String::from(if negated { "[^" } else { "[" });
-    for &member in &chars[first..index] {
-        // `-` keeps making ranges; anything else a regex class reads
-        // (`[`, `]`, `\`, `^`, `&&`, `~~`) is a member.
-        if member != '-' && regex_syntax_meta(member) {
-            class.push('\\');
+    for (position, chunk) in chunks.iter().enumerate() {
+        if position > 0 {
+            class.push('-');
         }
-        class.push(member);
+        for member in *chunk {
+            class.push_str(&format!("\\x{{{:X}}}", u32::from(*member)));
+        }
+    }
+    if trailing_dash {
+        class.push_str("\\x{2D}");
     }
     class.push(']');
     Some((class, index + 1))
-}
-
-/// Whether `character` means something in a regex class.
-fn regex_syntax_meta(character: char) -> bool {
-    matches!(character, '[' | ']' | '\\' | '^' | '&' | '~')
 }
 
 /// A tag pattern with Robot's `AND`, `OR` and `NOT` operators.
@@ -272,6 +289,34 @@ mod tests {
         assert!(glob("a[]").matches("a[]"));
         // A reversed range is still malformed.
         assert!(Glob::new("lane-[z-a]").is_err());
+    }
+
+    /// Review round 4: a `-` went into the regex class as it was, so `--`
+    /// (a set difference in a regex class) changed what a class matched.
+    /// The cases are Python's fnmatch.fnmatchcase answers.
+    #[test]
+    fn a_dash_in_a_class_means_what_it_means_to_fnmatch() {
+        let glob = |text: &str| Glob::new(text).expect(text);
+        for (pattern, text, matched) in [
+            ("[+--]", "+", true),
+            ("[+--]", ",", true),
+            ("[+--]", "-", true),
+            ("[+--]", "a", false),
+            ("[a-c-e]", "b", true),
+            ("[a-c-e]", "-", true),
+            ("[a-c-e]", "e", true),
+            ("[a-c-e]", "d", false),
+            ("[--a]", "-", true),
+            ("[--a]", "0", true),
+            ("[!--]", "-", false),
+            ("[!--]", "x", true),
+            ("[-a]", "-", true),
+            ("[a-]", "-", true),
+            ("[&&a]", "&", true),
+            ("[~~]", "~", true),
+        ] {
+            assert_eq!(glob(pattern).matches(text), matched, "{pattern} {text}");
+        }
     }
 
     #[test]

@@ -156,6 +156,11 @@ impl Election {
             Some(seed) => json!({ "lot_seed": seed }),
             None => Value::Null,
         };
+        self.configure_tally(tally_config);
+    }
+
+    /// do-tally with `tally_config` and mark-winners only.
+    fn configure_tally(&self, tally_config: Value) {
         let config = json!({"version": "0.0.0", "stages": {"order": ["main"], "main": {"pipeline": [
             {"id": "do-tally", "pipe": "DoTally", "config": tally_config},
             {"id": "mark-winners", "pipe": "MarkWinners", "config": null},
@@ -166,6 +171,49 @@ impl Election {
     /// Counts the ballots into `output`, drawing lots from `lot_seed`.
     fn count(&self, lot_seed: Option<&str>, output: &Path) {
         self.configure(lot_seed);
+        self.run(output);
+    }
+
+    /// Counts the ballots into `output` with the do-tally config
+    /// `tally_config`.
+    fn count_with(&self, tally_config: Value, output: &Path) {
+        self.configure_tally(tally_config);
+        self.run(output);
+    }
+
+    /// The `lot.json` of the count in `output`.
+    fn lot_file(&self, output: &Path) -> Value {
+        read(
+            &output
+                .join(PipeNameOutputDir::DoTally.as_ref())
+                .join(OUTPUT_LOT_FILE),
+        )
+    }
+
+    /// Replaces the area's ballots with `ballots`.
+    fn cast(&self, ballots: Vec<DecodedVoteContest>) {
+        let ballots: Vec<DecodedVoteContest> = ballots
+            .into_iter()
+            .map(|mut ballot| {
+                ballot.contest_id = self.contest_id.clone();
+                ballot
+            })
+            .collect();
+        let decoded = self
+            .cli
+            .output_dir
+            .join(PipeNameOutputDir::DecodeBallots.as_ref())
+            .join(format!("election__{}", self.election_id))
+            .join(format!("contest__{}", self.contest_id))
+            .join(format!("area__{}", self.area_id));
+        fs::write(
+            decoded.join(OUTPUT_DECODED_BALLOTS_FILE),
+            serde_json::to_vec(&ballots).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn run(&self, output: &Path) {
         let cli = CliRun {
             output_dir: output.to_path_buf(),
             ..self.cli.clone()
@@ -251,6 +299,43 @@ fn copy_tree(from: &Path, to: &Path) {
             fs::copy(entry.path(), &target).unwrap();
         }
     }
+}
+
+/// `value` with its candidate results sorted by candidate: velvet lists the
+/// counts of a plurality result in hash map order, which differs from one
+/// run to the next.
+fn sorted(mut value: Value) -> Value {
+    if let Some(candidates) = value
+        .get_mut("candidate_result")
+        .and_then(Value::as_array_mut)
+    {
+        candidates.sort_by_key(|candidate| candidate["candidate"]["id"].to_string());
+    }
+    value
+}
+
+/// Asserts every result and winners file of the counts in `first` and
+/// `second` is the same, and returns how many there are.
+fn assert_same_outputs(first: &Path, second: &Path) -> usize {
+    let mut compared = 0;
+    for pipe in [PipeNameOutputDir::DoTally, PipeNameOutputDir::MarkWinners] {
+        let base = first.join(pipe.as_ref());
+        for entry in WalkDir::new(&base) {
+            let entry = entry.unwrap();
+            if !entry.file_type().is_file() || entry.file_name() == OUTPUT_LOT_FILE {
+                continue;
+            }
+            let relative = entry.path().strip_prefix(&base).unwrap();
+            assert_eq!(
+                sorted(read(entry.path())),
+                sorted(read(&second.join(pipe.as_ref()).join(relative))),
+                "{} differs",
+                relative.display()
+            );
+            compared += 1;
+        }
+    }
+    compared
 }
 
 fn seed(byte: u8) -> String {
@@ -357,24 +442,7 @@ fn a_tally_replayed_with_its_recorded_seed_draws_the_same_lots_and_winners() {
     assert_eq!(replayed["seed"], json!(seed));
 
     // Every result and winners file is the same.
-    let mut compared = 0;
-    for pipe in [PipeNameOutputDir::DoTally, PipeNameOutputDir::MarkWinners] {
-        let base = first.join(pipe.as_ref());
-        for entry in WalkDir::new(&base) {
-            let entry = entry.unwrap();
-            if !entry.file_type().is_file() || entry.file_name() == OUTPUT_LOT_FILE {
-                continue;
-            }
-            let relative = entry.path().strip_prefix(&base).unwrap();
-            assert_eq!(
-                read(entry.path()),
-                read(&replay.join(pipe.as_ref()).join(relative)),
-                "{} differs on replay",
-                relative.display()
-            );
-            compared += 1;
-        }
-    }
+    let compared = assert_same_outputs(&first, &replay);
     assert!(compared >= 4, "{compared} files compared");
     let lot = lot_of(&election.result(&replay)["process_results"]["lot"]);
     assert_eq!(lot.seed, seed);
@@ -460,4 +528,226 @@ fn a_plurality_count_without_a_tie_at_the_last_seat_records_no_tie_break() {
     election.count(Some(&seed(3)), &output);
     assert!(election.result(&output).get("tie_break").is_none());
     assert_eq!(election.winners(&output), vec!["2".to_string()]);
+}
+
+/// The lot record of the contest result `result`: its instant-runoff
+/// rounds' or its tie for the last seats'.
+fn contest_lot(result: &Value) -> LotRecord {
+    let runoff = &result["process_results"]["lot"];
+    lot_of(if runoff.is_null() {
+        &result["tie_break"]["lot"]
+    } else {
+        runoff
+    })
+}
+
+fn tie_cases() -> Vec<(CountingAlgType, Vec<DecodedVoteContest>)> {
+    vec![
+        (CountingAlgType::InstantRunoff, full_tie()),
+        (
+            CountingAlgType::PluralityAtLarge,
+            vec![marks("1"), marks("0"), marks("2")],
+        ),
+    ]
+}
+
+/// A recount of the same ballots carries the first count's ties: from a new
+/// seed of its own, it elects the candidate the first count's lot drew, and
+/// records the draw with the seed it came from.
+#[test]
+fn a_recount_of_the_same_ballots_keeps_the_candidate_the_lot_drew() {
+    for (algorithm, ballots) in tie_cases() {
+        let election = Election::new(algorithm, TieBreakingPolicy::RANDOM, 1, ballots);
+        let first = election.output();
+        election.count(None, &first);
+        let earlier = election.lot_file(&first);
+        let winners = election.winners(&first);
+        let ties = earlier["ties"].clone();
+        // The contest's tie and, for a plurality count, its area's.
+        assert!(!ties.as_array().unwrap().is_empty(), "{algorithm:?}");
+        assert_eq!(winners.len(), 1);
+        for recount in 0..6 {
+            let output = first.with_file_name(format!("recount-{recount}"));
+            election.count_with(json!({ "carried_ties": ties }), &output);
+            let lot = election.lot_file(&output);
+            assert_eq!(lot["source"], "os");
+            assert_ne!(lot["seed"], earlier["seed"], "a fresh seed");
+            assert_eq!(lot["carried_ties"], ties);
+            // What it settled is what it carried, from the first count.
+            assert_eq!(lot["ties"], ties);
+            assert_eq!(election.winners(&output), winners, "{algorithm:?}");
+            assert_eq!(
+                election.area_winners(&output),
+                election.area_winners(&first),
+                "{algorithm:?}"
+            );
+            let record = contest_lot(&election.result(&output));
+            assert_eq!(record.seed, lot["seed"].as_str().unwrap());
+            assert_eq!(record.draws.len(), 1);
+            let origin = record.draws[0].carried_from.clone().expect("carried");
+            assert_eq!(origin.seed, earlier["seed"].as_str().unwrap());
+            assert_eq!(record.draws[0].chosen_candidate_id, winners[0]);
+            assert!(replays(&record).unwrap());
+        }
+    }
+}
+
+/// A recount whose tie changed (here the tied candidates' votes) draws it
+/// from its own seed, as if nothing were carried.
+#[test]
+fn a_changed_tie_is_drawn_from_the_recount_s_own_seed() {
+    let election = Election::new(
+        CountingAlgType::PluralityAtLarge,
+        TieBreakingPolicy::RANDOM,
+        1,
+        vec![marks("1"), marks("0"), marks("2")],
+    );
+    let first = election.output();
+    election.count(Some(&seed(1)), &first);
+    let ties = election.lot_file(&first)["ties"].clone();
+    election.cast(vec![
+        marks("1"),
+        marks("0"),
+        marks("2"),
+        marks("2"),
+        marks("1"),
+        marks("0"),
+    ]);
+    let mut drawn = BTreeSet::new();
+    for byte in 2..14u8 {
+        let carried = first.with_file_name(format!("carried-{byte}"));
+        election.count_with(
+            json!({ "lot_seed": seed(byte), "carried_ties": ties }),
+            &carried,
+        );
+        let alone = first.with_file_name(format!("alone-{byte}"));
+        election.count(Some(&seed(byte)), &alone);
+        let record = contest_lot(&election.result(&carried));
+        assert_eq!(record.draws[0].vote_count, 2);
+        assert!(record.draws.iter().all(|draw| draw.carried_from.is_none()));
+        assert_eq!(record.seed, seed(byte));
+        assert!(replays(&record).unwrap());
+        assert_eq!(election.winners(&carried), election.winners(&alone));
+        let lot = election.lot_file(&carried);
+        assert!(lot["ties"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|tie| tie["origin"]["seed"] == json!(seed(byte))));
+        drawn.extend(election.winners(&carried));
+    }
+    assert!(drawn.len() > 1, "{drawn:?}");
+}
+
+/// A recount that carried draws replays exactly from its recorded seed and
+/// the ties it carried.
+#[test]
+fn a_recount_with_carried_draws_replays_from_its_seed_and_carried_ties() {
+    for (algorithm, ballots) in tie_cases() {
+        let election = Election::new(algorithm, TieBreakingPolicy::RANDOM, 1, ballots);
+        let first = election.output();
+        election.count(None, &first);
+        let ties = election.lot_file(&first)["ties"].clone();
+        let recount = first.with_file_name("recount");
+        election.count_with(json!({ "carried_ties": ties }), &recount);
+        let recorded = election.lot_file(&recount);
+        let replay = first.with_file_name("replay");
+        election.count_with(
+            json!({
+                "lot_seed": recorded["seed"],
+                "carried_ties": recorded["carried_ties"],
+            }),
+            &replay,
+        );
+        let replayed = election.lot_file(&replay);
+        assert_eq!(replayed["source"], "config");
+        for field in ["seed", "carried_ties", "ties"] {
+            assert_eq!(replayed[field], recorded[field], "{algorithm:?} {field}");
+        }
+        assert!(assert_same_outputs(&recount, &replay) >= 4);
+        // Without the carried ties the replay is a different tally, whose
+        // record does not claim the carried draws.
+        let bare = first.with_file_name("bare");
+        election.count(Some(recorded["seed"].as_str().unwrap()), &bare);
+        assert!(contest_lot(&election.result(&bare)).draws[0]
+            .carried_from
+            .is_none());
+    }
+}
+
+/// A carried tie its origin's seed does not draw is refused: the tally
+/// fails before it counts.
+#[test]
+fn a_forged_carried_tie_is_refused() {
+    let election = Election::new(
+        CountingAlgType::PluralityAtLarge,
+        TieBreakingPolicy::RANDOM,
+        1,
+        vec![marks("1"), marks("0"), marks("2")],
+    );
+    let first = election.output();
+    election.count(Some(&seed(5)), &first);
+    let mut ties = election.lot_file(&first)["ties"].clone();
+    for tie in ties.as_array_mut().unwrap() {
+        let chosen = tie["chosen_candidate_ids"][0].as_str().unwrap().to_string();
+        let other = IDS.iter().find(|id| **id != chosen).unwrap();
+        tie["chosen_candidate_ids"] = json!([other]);
+    }
+    election.configure_tally(json!({ "carried_ties": ties }));
+    let output = first.with_file_name("forged");
+    let cli = CliRun {
+        output_dir: output.clone(),
+        ..election.cli.clone()
+    };
+    copy_tree(
+        &first.join(PipeNameOutputDir::DecodeBallots.as_ref()),
+        &output.join(PipeNameOutputDir::DecodeBallots.as_ref()),
+    );
+    let config: Config = cli.validate().unwrap();
+    let mut state = State::new(&cli, &config).unwrap();
+    state.get_next();
+    let error = state.exec_next().unwrap_err().to_string();
+    assert!(error.contains("not the ones seed"), "{error}");
+}
+
+/// A contest nobody voted in ties every candidate at zero votes, and the
+/// tie is settled like any other: by lot under `random`, left empty and
+/// pending under `external-procedure`.
+#[test]
+fn a_contest_without_ballots_settles_its_zero_vote_tie_by_its_policy() {
+    for algorithm in [
+        CountingAlgType::PluralityAtLarge,
+        CountingAlgType::InstantRunoff,
+    ] {
+        let random = Election::new(algorithm, TieBreakingPolicy::RANDOM, 1, vec![]);
+        let output = random.output();
+        random.count(Some(&seed(9)), &output);
+        let record = contest_lot(&random.result(&output));
+        assert_eq!(record.draws.len(), 1, "{algorithm:?}");
+        assert_eq!(record.draws[0].vote_count, 0);
+        assert_eq!(record.draws[0].tied_candidate_ids, IDS);
+        assert!(replays(&record).unwrap());
+        assert_eq!(
+            random.winners(&output),
+            vec![record.draws[0].chosen_candidate_id.clone()],
+            "{algorithm:?}"
+        );
+
+        let external = Election::new(algorithm, TieBreakingPolicy::EXTERNAL_PROCEDURE, 1, vec![]);
+        let output = external.output();
+        external.count(Some(&seed(9)), &output);
+        let result = external.result(&output);
+        let pending = if algorithm == CountingAlgType::InstantRunoff {
+            &result["process_results"]["pending_tie_resolution"]
+        } else {
+            &result["tie_break"]["pending_tie_resolution"]
+        };
+        assert_eq!(pending["tied_candidate_ids"], json!(IDS), "{algorithm:?}");
+        assert_eq!(pending["vote_count"], 0);
+        assert!(external.winners(&output).is_empty(), "{algorithm:?}");
+        assert!(external.lot_file(&output)["ties"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+    }
 }

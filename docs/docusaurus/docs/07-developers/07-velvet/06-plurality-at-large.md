@@ -47,6 +47,18 @@ tie as pending. Area and aggregate breakdowns follow the same rule. See
 [Ties and lots](02-pipes.md#ties-and-lots). Before this rule the
 alphabetically first names among the tied candidates won.
 
+A contest nobody voted in ties all its candidates at zero votes, and that tie
+is settled like any other: by lot under `random`, and left pending (the
+tally pauses) under `external-procedure`. Under `external-procedure` the
+tally pauses only for the contest's own tie: a tie in an area, aggregate,
+tally sheet or channel breakdown keeps its seats empty and pending, and is
+not offered for resolution. Once the administrator resolves the contest's
+tie, the rerun applies that decision to every breakdown that ties the same
+candidates; a breakdown's tie among other candidates stays pending. A rerun of the tally session keeps the
+candidates a lot drew for the same tie, and draws a new or changed tie from
+its own fresh seed ([Draws carried from an earlier
+run](02-pipes.md#draws-carried-from-an-earlier-run)).
+
 ### Result Calculation
 
 *Documentation to be added.*

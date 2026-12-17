@@ -143,6 +143,10 @@ fn size_query(patterns: &str) -> Result<String> {
     ))
 }
 
+/// How long one listing of a bucket may take: a store that does not answer
+/// fails the case instead of holding it until the lane's budget runs out.
+const BUCKET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The total size of a bucket's objects (S3 ListObjectsV2, Signature V4, path style).
 fn bucket_size(bucket_url: &str, access: &str, secret: &str) -> Result<u64> {
     let url = url::Url::parse(bucket_url).context("STEP_ROBOT_*_S3_URL")?;
@@ -174,6 +178,7 @@ fn bucket_size(bucket_url: &str, access: &str, secret: &str) -> Result<u64> {
             "{}://{host}{path}?{canonical_query}",
             url.scheme()
         ))
+        .timeout(BUCKET_TIMEOUT)
         .set("x-amz-date", &now)
         .set("x-amz-content-sha256", EMPTY_SHA256)
         .set("Authorization", &authorization)

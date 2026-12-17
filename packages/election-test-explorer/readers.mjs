@@ -172,7 +172,9 @@ export function readEnumVariants(data) {
     return out
 }
 
-export const VERDICTS = ["no-baseline", "within", "slower", "report-only", "discarded"]
+// "discarded" is an older run's: from round 4 a drifting runner widens the tolerance, and past
+// a bound leaves the value "unjudged".
+export const VERDICTS = ["no-baseline", "within", "slower", "worse", "report-only", "unjudged", "missing", "discarded"]
 const MAX_RECORDED = 200
 
 function runner(data) {
@@ -187,7 +189,8 @@ function runner(data) {
 /** benchmarks/run.json: every metric of this run against the recorded runs, in the file's shape. */
 export function readBenchmarks(data) {
     check(isObject(data) && data.version === 1, "benchmarks/run.json is not version 1")
-    const out = {version: 1, discarded: data.discarded === true}
+    const out = {version: 1, discarded: data.discarded === true, unjudged: data.unjudged === true}
+    if (data.drift !== undefined && data.drift !== null) out.drift = number(data.drift, "the drift")
     Object.assign(out, optional("product", data.product, "the product", 40), optional("commit", data.commit, "the commit", 80),
         optional("recorded_at", data.recorded_at, "the time", 60))
     if (data.runner !== undefined) out.runner = runner(data.runner)
@@ -201,12 +204,18 @@ export function readBenchmarks(data) {
             unit: optionalText(metric.unit, what + " unit", 40) ?? "",
             direction: choice(metric.direction, ["lower", "higher"], what + " direction"),
             ...optional("kind", metric.kind, what + " kind", 100),
-            value: number(metric.value, what + " value"),
             verdict: choice(metric.verdict, VERDICTS, what + " verdict"),
             recorded: list(metric.recorded ?? [], what + " recorded runs", 10000).slice(-MAX_RECORDED)
                 .map(value => number(value, what + " recorded value")),
         }
-        for (const key of ["allowed", "tolerance"]) {
+        // A missing metric was not measured: it has no value, and says why.
+        if (item.verdict === "missing") {
+            check(metric.value === null || metric.value === undefined, what + " is missing but has a value")
+            Object.assign(item, optional("reason", metric.reason, what + " reason", 500))
+        } else {
+            item.value = number(metric.value, what + " value")
+        }
+        for (const key of ["allowed", "tolerance", "drift"]) {
             if (metric[key] !== undefined && metric[key] !== null) item[key] = number(metric[key], what + " " + key)
         }
         return item

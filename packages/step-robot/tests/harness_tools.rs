@@ -906,7 +906,7 @@ fn pull_requests_use_a_fixed_seed_and_other_runs_record_theirs() {
     assert!(workflow.contains(
         "STEP_ROBOT_BACKGROUND_SEED: ${{ github.event_name == 'pull_request' && '1' || inputs.background_seed || github.run_id }}"
     ));
-    assert!(workflow.contains("for file in bootstrap.json background-seed.json services.txt; do"));
+    assert!(workflow.contains("for file in bootstrap.json background-seed.json services.txt"));
     assert!(workflow.contains("cat \"$seed_file\""));
     let runner = read("scripts/e2e/run-battery.sh");
     assert!(runner.contains(
@@ -1123,4 +1123,120 @@ fn the_workflow_uploads_the_summary_under_the_shard_name_only_after_a_refusal() 
     assert!(after[..300].contains("if: always() && steps.withheld.outcome == 'success'"));
     assert!(after[..400].contains("name: robot-election-shard-${{ matrix.shard }}"));
     assert!(after[..400].contains("path: ${{ runner.temp }}/robot-withheld/"));
+}
+
+/// Review round 4: the benchmark overlay's memory limits added up to 26 GiB
+/// on GitHub's 16 GB runner. They fit in 12 GiB, and every service the run
+/// script samples has one (a service without one is only reported).
+#[test]
+fn the_benchmark_overlay_s_memory_limits_fit_the_runner() {
+    let overlay = read(".devcontainer/docker-compose-robot-benchmark.yml");
+    let service = Regex::new(r"^  ([a-z0-9-]+):\s*$").unwrap();
+    let limit = Regex::new(r"^    mem_limit: (\d+)([mg])\s*$").unwrap();
+    let mut current = String::new();
+    let mut limits: BTreeMap<String, u64> = BTreeMap::new();
+    for line in overlay.lines() {
+        if let Some(found) = service.captures(line) {
+            current = found[1].to_string();
+        } else if let Some(found) = limit.captures(line) {
+            let amount: u64 = found[1].parse().unwrap();
+            let mib = if &found[2] == "g" {
+                amount * 1024
+            } else {
+                amount
+            };
+            limits.insert(current.clone(), mib);
+        }
+    }
+    let total: u64 = limits.values().sum();
+    assert!(
+        total <= 12 * 1024,
+        "the memory limits add up to {total} MiB, more than 12 GiB of a 16 GB runner: {limits:?}"
+    );
+    let script = ["scripts/e2e/run-battery.sh", "scripts/e2e/run.sh"]
+        .iter()
+        .filter_map(|path| std::fs::read_to_string(root().join(path)).ok())
+        .find(|text| text.contains("memory_services=("))
+        .expect("a run script samples the services' memory");
+    let sampled = Regex::new(r"memory_services=\(([^)]*)\)").unwrap();
+    let names = sampled.captures(&script).unwrap()[1].to_string();
+    for name in names.split_whitespace() {
+        assert!(
+            limits.contains_key(name),
+            "{name} is sampled but has no memory limit in the overlay"
+        );
+    }
+}
+
+/// Review round 4: the collect step's `find robot coverage` exited 1 for a shard
+/// that failed before its lanes ran, and bash -e then dropped its diagnostics;
+/// the benchmarks' summary reached the step summary before the secret scan; a
+/// re-run's cache save collided with the first attempt's key; and the
+/// Explorer's step-robot tests ran before any build, so they always skipped.
+#[test]
+fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_build() {
+    let workflow = workflow();
+    let battery = job(&workflow, "battery", "embeds");
+    let collect_step = &battery[battery
+        .find("name: Collect reports without credentials")
+        .unwrap()..];
+    let collect_step = &collect_step[..collect_step.find("scan-artifacts").unwrap()];
+    for line in collect_step
+        .lines()
+        .filter(|line| line.contains("find ") && !line.trim_start().starts_with('#'))
+    {
+        let guarded =
+            line.contains("if [[ -d") || line.trim_start().starts_with("find \"$directory\"");
+        assert!(guarded, "an unguarded find: {line}");
+    }
+    assert!(battery.contains(
+        "for directory in robot coverage; do\n              if [[ -d $directory ]]; then"
+    ));
+    let collect = battery
+        .find("name: Collect reports without credentials")
+        .unwrap();
+    let report = battery.find("name: Report the benchmarks").unwrap();
+    assert!(collect < report, "the summary is shown before the scan");
+    assert!(battery.contains("summary=\"$RUNNER_TEMP/robot-upload/benchmarks/summary.md\""));
+    assert!(battery.contains("steps.collect.outcome == 'success'"));
+    let keys = Regex::new(r"key: benchmarks-[a-z0-9.-]+-\$\{\{ github.run_id \}\}(.*)").unwrap();
+    let found: Vec<String> = keys
+        .captures_iter(&battery)
+        .map(|found| found[1].to_string())
+        .collect();
+    assert_eq!(found.len(), 2, "{found:?}");
+    for rest in found {
+        assert_eq!(rest, "-${{ github.run_attempt }}");
+    }
+    assert!(battery.contains("STEP_ROBOT_BENCHMARK_RECORD: ${{ (github.event_name == 'push'"));
+    let checks = job(&workflow, "checks", "build");
+    let build = checks.find("cargo build --locked -p step-robot").unwrap();
+    let explorer = checks
+        .find("run: node --test packages/election-test-explorer/*.test.mjs")
+        .unwrap();
+    assert!(
+        build < explorer,
+        "the Explorer's tests run before step-robot is built"
+    );
+    let explorer_step = &checks[checks[..explorer].rfind("- name:").unwrap()..explorer];
+    assert!(explorer_step
+        .contains("STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot"));
+}
+
+/// Review round 4: the lane's watchdog was killed only after its lane, so a
+/// run interrupted mid-lane left it behind to kill a container later. The
+/// run script's finish stops it first.
+#[test]
+fn the_run_script_s_finish_stops_the_lane_watchdog() {
+    let script = ["scripts/e2e/run-battery.sh", "scripts/e2e/run.sh"]
+        .iter()
+        .filter_map(|path| std::fs::read_to_string(root().join(path)).ok())
+        .find(|text| text.contains("watchdog=$!"))
+        .expect("a run script with a lane watchdog");
+    assert!(script.contains("stop_watchdog() {"));
+    let finish = &script[script.find("\nfinish() {").expect("finish")..];
+    let finish = &finish[..finish.find("\n}\n").expect("the end of finish")];
+    assert!(finish.contains("    stop_watchdog\n"), "{finish}");
+    assert!(!script.contains("local lane=$1 watchdog="));
+    assert!(!script.contains("lane=$2 watchdog="));
 }
