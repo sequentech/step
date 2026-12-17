@@ -240,9 +240,10 @@ memory are absolute and never scaled.
 
 Each rate is the fastest of five one-second rounds, since other work on the runner only slows a
 round. Each case measures both rates before and after its work, and uses their mean. When either moved by
-more than 5%, the runner's speed changed under the case: the values it scales are reported as
-`discarded`, neither judged nor recorded, and the run's `discarded` is true. The absolute values are
-still judged and recorded.
+more than 5%, the runner's speed changed under the case: every normalised value of the case is
+reported as `discarded`, neither judged nor recorded, and the run's `discarded` is true. Either rate
+counts for every value, since other work that takes the runner's cores slows the CPU-capped services
+too while one core's rate does not show it. The absolute values are still judged and recorded.
 
 #### Memory
 

@@ -373,6 +373,15 @@ impl Rates {
             Calibration::MultiCore => self.multi,
         }
     }
+
+    /// Whether either rate moved by more than [`MAX_CALIBRATION_DRIFT`] by
+    /// `after`. Either discards every normalised value: other work that takes
+    /// the host's cores also slows the CPU-capped services, though one core's
+    /// rate does not show it.
+    pub fn drifted(&self, after: &Self) -> bool {
+        drift(self.single, after.single) > MAX_CALIBRATION_DRIFT
+            || drift(self.multi, after.multi) > MAX_CALIBRATION_DRIFT
+    }
 }
 
 /// How far `after` moved from `before`, as a share of `before`.
@@ -856,6 +865,30 @@ mod tests {
         );
         assert!(drift(1000.0, 1051.0) > MAX_CALIBRATION_DRIFT);
         assert!(drift(1000.0, 951.0) < MAX_CALIBRATION_DRIFT);
+    }
+
+    #[test]
+    fn either_rate_drifting_discards_the_case() {
+        let before = Rates {
+            single: 10_000.0,
+            multi: 90_000.0,
+        };
+        // A build on the host took the cores; one core still signed as fast.
+        let busy = Rates {
+            single: 10_100.0,
+            multi: 80_000.0,
+        };
+        assert!(before.drifted(&busy));
+        let slower_core = Rates {
+            single: 9_400.0,
+            multi: 89_000.0,
+        };
+        assert!(before.drifted(&slower_core));
+        let steady = Rates {
+            single: 10_200.0,
+            multi: 86_000.0,
+        };
+        assert!(!before.drifted(&steady));
     }
 
     #[test]
