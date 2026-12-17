@@ -164,6 +164,12 @@ jobs:
           "$robot" --dryrun --require-ported --console dotted --output NONE --exclude "$exclusion" \
             --variable ELECTORATE:5 scripts/e2e/robot/plurality.robot
 
+      # run.sh with a fake Docker: every selected lane runs, and a selection of no case fails.
+      - name: Check that run.sh runs every selected lane and fails a selection of no case
+        env:
+          STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot
+        run: python3 -m unittest scripts.e2e.test_run_robot -v
+
       - name: Dry-run every lane, check the harness and the shard partition, and report coverage
         env:
           STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot

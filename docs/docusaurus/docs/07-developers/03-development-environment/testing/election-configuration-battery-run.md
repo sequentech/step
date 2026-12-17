@@ -102,7 +102,7 @@ Every test in the Explorer shows the command that runs it again locally, with a 
 `scripts/e2e/run.sh --suite robot --lanes L --paths P --test 'NAME' --seed N`, with the lane, the
 paths and the background seed of the run it came from (step-robot records the product, lane,
 paths, commit and Actions run id in each lane's Explorer data). The name is a `--test` pattern that
-matches only that test (`*` and `?` written `[*]` and `[?]`, `[` as `?`). A replayed browser case
+matches only that test (`*`, `?` and `[` written `[*]`, `[?]` and `[[]`). A replayed browser case
 runs with the portal overlay `run.sh` adds. A failed test's command is also in the failure panel and
 in the CI job summary.
 
@@ -279,21 +279,41 @@ Plurality contests can also have approved and unapproved paper counts. The same 
 the same election, on any machine.
 
 - `tally/random_elections.robot` (core lane) counts each election as the product does.
-  `battery_rules decode` encodes every ballot and gives the voting screen's verdict, then velvet
-  counts the ballots the screen accepts. The suite runs the 200 fixed seeds and the regression seeds
-  of `tally/random-seeds.json`, then the run's seed (`RANDOM_SEED`, the same as the background
-  seed: `--seed N`, else `STEP_ROBOT_BACKGROUND_SEED`, else 1). A scheduled run adds 100 seeds
+  `battery_rules decode` encodes every ballot and gives the voting screen's verdict. Velvet gets
+  each accepted ballot's plaintext as windmill writes it after decryption (`ballots.csv`), so its
+  own decode stage runs, then counts. Besides the figures, the suite checks the winning positions
+  and the percentages velvet publishes. One case runs the 200 fixed seeds with the `pinned` and
+  `regression` elections of `tally/random-seeds.json`; another runs the run's seed (`RANDOM_SEED`,
+  the same as the background seed: `--seed N`, else `STEP_ROBOT_BACKGROUND_SEED`, else 1). A scheduled run adds 100 seeds
   derived from the run id (`STEP_ROBOT_RANDOM_EXTRA_SEEDS`); see "Which triggers run" below for
-  when a schedule fires on this line. It takes one to two minutes.
+  when a schedule fires on this line.
+  It takes one to two minutes.
 - `tally/random_election_stack.robot` (the `stack-tally` shard) runs the seed's election end to end
-  on its first 30 ballots without paper counts: import, one voter per ballot, key ceremony,
-  publication, encrypted votes and the tally. It compares the stored contest and area results with
-  the reference. It runs one election on pull requests and three on a scheduled run
-  (`STEP_ROBOT_RANDOM_STACK_SEEDS`).
+  on its first 30 ballots: import, one voter per ballot, key ceremony, publication, encrypted votes,
+  every paper count of the election entered through harvest (approved, disapproved or left
+  pending), and the tally. It compares the stored contest results, every area's results (parent
+  areas included) and the instant-runoff rounds with the reference. It runs one election on pull
+  requests and three on a scheduled run (`STEP_ROBOT_RANDOM_STACK_SEEDS`), and a second case runs the
+  `stack` elections of `tally/random-seeds.json` on every run.
+
+An election can have one area, or a parent region with weighted children and sometimes an area
+beside it; contests counted by different algorithms; a plurality contest with a write-in line; and
+ranked ballots that rank more candidates than the contest allows.
+
+The `pinned`, `regression` and `stack` lists of `tally/random-seeds.json` (version 2) name election
+files in `tally/random-elections/`, each with its seed and a note. A file is the election the
+generator drew, so a later change to the generator does not change what it checks. Draw one with
+`step-robot random-elections draw --seed N [--product P] [--stack]` and add its `.license` file.
+`tally/random-fingerprints.json` records, per product, a digest of each fixed seed's election: the
+fixed-seed case fails, naming the seeds, when the generator draws another election for one. After a
+deliberate change to the generator, rewrite it with `step-robot random-elections fingerprints
+--write`.
 
 Velvet's results must match the reference, and they must also hold without it: valid, blank and
 invalid votes add up to the votes cast, the areas add up to the contest, no refused ballot is
-counted, and as many candidates are elected as there are seats. A failing election is shrunk:
+counted, and as many candidates are elected as there are seats. A contest whose last round is a tie
+settled by lot must elect the candidate the lot drew; one left to an external tie-break procedure
+must publish no winner. A failing election is shrunk:
 fewer ballots (halves first, then one at a time), then fewer candidates, contests and areas, then
 factor defaults, for as long as it still fails the same way. The result is written to
 `random-election/<seed>.json` in the results directory. The record holds the election, both counts,
@@ -305,10 +325,22 @@ scripts/e2e/run.sh --suite robot --lanes core --paths tally/random_elections.rob
     --test "Velvet counts the random election of RANDOM_SEED as the reference does"
 ```
 
-When a seed of a scheduled or local run fails, add it to the `regression` list of
-`tally/random-seeds.json` with a note (`{"seed": 33, "note": "..."}`) so that every run checks it
-from then on. Do not adjust the reference count to a product result. Each rule in it cites the
-product code it restates.
+When a seed of a scheduled or local run fails, draw its election file
+(`step-robot random-elections draw --seed N`) and add it to the `regression` list of
+`tally/random-seeds.json` with a note, so that every run checks it from then on. Do not adjust the
+reference count to a product result. Each rule in it cites the product code it restates.
+
+**Known product bug.** Velvet's mark-winners
+(`packages/velvet/src/pipes/mark_winners/mark_winners.rs`, lines 65-68) orders tied
+candidates by name and elects the alphabetically first. It ignores the candidate a lot drew and a
+tie still pending an external procedure. Velvet draws lots with `thread_rng`
+(`instant_runoff.rs`), so an election tied by lot fails whenever the draw is not that first name,
+and which fixed seeds fail varies from run to run; the regression election
+`seed-527653222699-tie-by-lot.json` has such a tie. The regression election
+`seed-161-pending-external-tie.json`, a tie left to an external procedure, fails on every run.
+Until velvet is fixed, the fixed-seed case ("Velvet counts the random elections of the fixed seeds
+and the pinned elections as the reference does") fails on these elections. Whether and how to fix
+velvet is still to be decided.
 
 ### Tally benchmark
 
@@ -433,9 +465,10 @@ The `checks` job runs step-robot's tests (`cargo test --locked -p step-robot`): 
 harness tools, the planning model and what `run.sh`, the Compose overlays and this workflow promise
 (`packages/step-robot/tests/`). No Python or Robot Framework is installed, and
 `step-robot check-harness` fails when a Python file or a pip requirements file appears under
-`scripts/e2e/robot`. `scripts/e2e/test_run_robot.py` checks with a fake Docker that every selected
-lane of `run.sh` runs and that a selection of no case fails (`STEP_E2E_STEP_ROBOT=<a built
-step-robot> python3 -m unittest scripts.e2e.test_run_robot`).
+`scripts/e2e/robot`. After building step-robot, the job also runs `scripts/e2e/test_run_robot.py`,
+which checks with a fake Docker that every selected lane of `run.sh` runs and that a selection of no
+case fails (locally: `STEP_E2E_STEP_ROBOT=<a built step-robot> python3 -m unittest
+scripts.e2e.test_run_robot`).
 
 The coverage job adds every run with every browser combination to the Explorer's history of full
 runs, one entry per attempt, so a test that fails and then passes on a re-run shows as flaky. Pull

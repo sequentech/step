@@ -381,6 +381,11 @@ robot_in() {
     if [[ $lane == browser ]]; then
         lane_env=(--env "ADMIN_PORTAL_URL=${STEP_E2E_ADMIN_PORTAL_URL:-http://localhost:3002}")
     fi
+    # The plurality lane's eligible voters, which step-robot records as the Electorate run
+    # metadata for the Explorer's replay command.
+    if [[ $lane == plurality ]]; then
+        lane_env=(--env "STEP_ROBOT_ELECTORATE=${STEP_ROBOT_ELECTORATE:-5}")
+    fi
     mkdir -p "$results/$lane"
     echo "Lane $lane: background seed $background_seed"
     local container="$STEP_E2E_PROJECT-robot-$lane"

@@ -209,6 +209,13 @@ class RobotRun(unittest.TestCase):
                              STEP_E2E_OUTPUT_DIR=str(self.root / "dry"))  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_the_plurality_lane_gets_its_electorate_for_the_explorer(self):
+        result = self.run_sh("--lanes", "plurality", "--skip-build", "--skip-images", STEP_ROBOT_ELECTORATE="1000")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (lane,) = [call for call in self.calls() if "--outputdir" in call]
+        self.assertIn("STEP_ROBOT_ELECTORATE=1000", lane)
+        self.assertIn("ELECTORATE:1000", lane)
+
     def test_the_explorer_records_the_commit_it_is_given(self):
         commit = "0123456789abcdef0123456789abcdef01234567"
         result = self.run_sh("--lanes", "core", "--skip-build", "--skip-images", STEP_E2E_COMMIT=commit)
