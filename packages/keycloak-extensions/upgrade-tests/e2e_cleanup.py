@@ -9,6 +9,7 @@ go with it and its CA rows cascade), the upstream realm, the test PKI and the te
 
 import shutil
 import sys
+from functools import partial
 
 from common import (
     OUT,
@@ -42,31 +43,32 @@ def delete_e2e_event(checks: Checks, event_id: str) -> None:
         forget_state("e2e_event_id")
 
 
+def delete_upstream_realm(checks: Checks, realm: str) -> None:
+    # 404: already deleted, or never created.
+    status = keycloak("DELETE", f"/{realm}").status
+    if checks.check("delete upstream realm", status in (204, 404), f"HTTP {status}"):
+        forget_state("e2e_upstream_realm")
+
+
 def main() -> int:
     state = load_state()
     checks = Checks()
+    # A failed part keeps its entry in state.json for the next run.
     event_id = state.get("e2e_event_id")
     if event_id:
-        try:
-            delete_e2e_event(checks, event_id)
-        except (RuntimeError, OSError, ValueError) as error:
-            # Keep the event in state.json for the next run and clean up the rest.
-            checks.check("delete e2e event", False, str(error))
+        checks.attempt("delete e2e event", partial(delete_e2e_event, checks, event_id))
     else:
         checks.skip("delete e2e event", "no e2e_event_id in state.json")
 
     upstream = state.get("e2e_upstream_realm")
     if upstream:
-        # 404: already deleted, or never created.
-        status = keycloak("DELETE", f"/{upstream}").status
-        if checks.check(
-            "delete upstream realm", status in (204, 404), f"HTTP {status}"
-        ):
-            forget_state("e2e_upstream_realm")
+        checks.attempt(
+            "delete upstream realm", partial(delete_upstream_realm, checks, upstream)
+        )
 
     shutil.rmtree(OUT / "pki", ignore_errors=True)
     checks.check("test PKI deleted", not (OUT / "pki").exists(), "")
-    delete_test_admin(checks)
+    checks.attempt("delete test admin", partial(delete_test_admin, checks))
     return checks.finish()
 
 
