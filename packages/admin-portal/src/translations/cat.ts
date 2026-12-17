@@ -1646,7 +1646,8 @@ const catalanTranslation: TranslationType = {
                     alreadyOnBoard: "Ja hi ha un segell d'aquesta urna al tauler d'anuncis.",
                     noBoard: "L'esdeveniment electoral no té tauler d'anuncis.",
                     unknownChannel: "Una papereta té un canal de votació desconegut.",
-                    unrecorded: "Una papereta no té cap registre de vot que hi coincideixi al tauler d'anuncis.",
+                    unrecorded:
+                        "Una papereta no té cap registre de vot que hi coincideixi al tauler d'anuncis.",
                 },
                 incident: {
                     title_one: "{{count}} urna no s'ha pogut segellar",

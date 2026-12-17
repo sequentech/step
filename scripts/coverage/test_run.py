@@ -12,6 +12,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import runpy
 import subprocess
 import sys
@@ -188,6 +189,58 @@ issue = "https://github.com/sequentech/meta/issues/13292"
         )
         self.assertEqual(summary["tests_passed"], 5)
         self.assertEqual(summary["database_tests"], ["privacy"])
+
+    def test_a_fresh_database_holds_the_database_suites_and_is_dropped_after(self):
+        server = "postgresql://test:test@127.0.0.1:3322/test?sslmode=disable"
+        self.config.write_text(
+            self.config.read_text().replace(
+                'package = "sequent-core"',
+                'package = "sequent-core"\ndatabase_tests = ["privacy"]\n'
+                'fresh_database = "ELECTORAL_LOG_TEST_DATABASE_URL"',
+            )
+            + f"[profiles.sequent-core.test_environment]\n"
+            f'ELECTORAL_LOG_TEST_DATABASE_URL = "{server}"\n'
+        )
+        suite = self.workspace / "sequent-core/tests/privacy.rs"
+        suite.parent.mkdir()
+        suite.write_text("// PostgreSQL contract tests\n")
+        observed = []
+        original = self.tool_output
+
+        def tool_output(command, log, environment, failing=False):
+            url = environment["ELECTORAL_LOG_TEST_DATABASE_URL"]
+            if command[0] == "psql":
+                self.assertEqual(command[1], server)
+                observed.append(command[-1])
+                return ""
+            if "--ignored" in command:
+                observed.append(url)
+                if failing:
+                    raise run.CoverageError("database suite failed")
+                return "test result: ok. 2 passed; 0 failed; 0 ignored;"
+            self.assertEqual(url, server)
+            return original(command, log, environment)
+
+        with patch.object(run, "execute", side_effect=tool_output):
+            self.assertEqual(run.measure("sequent-core", True, True), 0)
+        create, suite_url, drop = observed
+        name = re.fullmatch(r'CREATE DATABASE "(coverage_[0-9a-f]{16})"', create)[1]
+        self.assertEqual(
+            suite_url,
+            f"postgresql://test:test@127.0.0.1:3322/{name}?sslmode=disable",
+        )
+        self.assertEqual(drop, f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+
+        # A failing suite still drops its database.
+        observed.clear()
+        with patch.object(
+            run,
+            "execute",
+            side_effect=lambda cmd, log, env: tool_output(cmd, log, env, failing=True),
+        ):
+            self.assertEqual(run.measure("sequent-core", True, True), 2)
+        self.assertEqual(len(observed), 3)
+        self.assertTrue(observed[2].startswith("DROP DATABASE IF EXISTS"))
 
     def test_database_suite_missing_from_head_is_an_error_before_cargo_runs(self):
         self.config.write_text(
