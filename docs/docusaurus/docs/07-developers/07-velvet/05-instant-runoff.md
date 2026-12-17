@@ -228,6 +228,17 @@ contest's tie-breaking policy decides
 The published winner is always the last round's winner; it is never taken
 from the order of names among the tied counts.
 
+A contest with no valid ranking (nobody voted, or every ballot is blank or
+invalid) is a full tie at zero votes in round 1, settled the same way: by a
+recorded lot under `random`, and left pending, with the tally paused, under
+`external-procedure`.
+
+A rerun of the tally session (a recount, the rerun after a resolution) keeps
+the candidate a lot drew for the same tie (the same round, votes and tied
+candidates) and records where the draw came from; a new or changed tie is
+drawn from the rerun's own fresh seed ([Draws carried from an earlier
+run](02-pipes.md#draws-carried-from-an-earlier-run)).
+
 #### Maximum Rounds
 
 A safety limit prevents infinite loops:

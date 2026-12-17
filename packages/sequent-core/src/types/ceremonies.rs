@@ -523,7 +523,14 @@ pub struct TallySessionResolutionData {
 #[serde(rename_all = "snake_case")]
 #[strum(serialize_all = "snake_case")]
 pub enum TallySessionResolutionType {
-    IrvTieBreak,
+    /// A tie the administrator settles: a full instant-runoff tie or a tie
+    /// for the last seats of any count. Stored, and sent over GraphQL, as
+    /// `irv_tie_break`, the name it had when only instant-runoff ties
+    /// paused a tally: the database's `valid_resolution_type` constraint and
+    /// the admin portal know it by that value.
+    #[serde(rename = "irv_tie_break")]
+    #[strum(serialize = "irv_tie_break")]
+    TieBreak,
 }
 
 #[derive(

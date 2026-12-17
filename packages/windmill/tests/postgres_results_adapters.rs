@@ -36,7 +36,7 @@ use windmill::postgres::results_election_area::{
 };
 use windmill::postgres::results_event::{
     get_results_event_by_event_id, get_results_event_by_id, insert_many_results_events,
-    insert_results_event, update_results_event_documents,
+    insert_results_event, set_results_event_lot, update_results_event_documents,
 };
 use windmill::postgres::tally_session_execution::get_event_tally_session_executions;
 use windmill::postgres::tally_session_resolution::{
@@ -464,6 +464,56 @@ async fn a_results_event_is_read_by_id_with_its_documents() {
             documents: Some(documents()),
         }
     );
+    transaction.rollback().await.unwrap();
+}
+
+/// The tally's lots are recorded in the results event's annotations beside
+/// what they already hold, replacing an earlier record, and only in the
+/// results event of the tenant and event named.
+#[tokio::test]
+async fn a_results_event_records_its_tally_s_lots_in_its_annotations() {
+    let mut client = schema::pool().await.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    home(&transaction).await;
+    transaction
+        .execute(
+            "UPDATE sequent_backend.results_event SET annotations = $1
+             WHERE id = $2 AND tenant_id = $3",
+            &[&json!({"note": "recount"}), &uuid(RESULTS), &uuid(TENANT)],
+        )
+        .await
+        .unwrap();
+    let first =
+        json!({"algorithm": "velvet-lot-v1:sha256-chacha20-rejection", "seed": "aa", "ties": []});
+    let second =
+        json!({"algorithm": "velvet-lot-v1:sha256-chacha20-rejection", "seed": "bb", "ties": []});
+    set_results_event_lot(&transaction, TENANT, EVENT, RESULTS, &first)
+        .await
+        .unwrap();
+    set_results_event_lot(&transaction, TENANT, EVENT, RESULTS, &second)
+        .await
+        .unwrap();
+    let stored = get_results_event_by_id(&transaction, TENANT, EVENT, RESULTS)
+        .await
+        .unwrap();
+    assert_eq!(
+        stored.annotations,
+        Some(json!({"note": "recount", "lot": second}))
+    );
+    // A results event without annotations gets an object of its own.
+    set_results_event_lot(&transaction, TENANT, EVENT, OTHER_RESULTS, &first)
+        .await
+        .unwrap();
+    let other = get_results_event_by_id(&transaction, TENANT, EVENT, OTHER_RESULTS)
+        .await
+        .unwrap();
+    assert_eq!(other.annotations, Some(json!({"lot": first})));
+    // Another event's results event of the same id is not this one.
+    let error = set_results_event_lot(&transaction, TENANT, OTHER_EVENT, RESULTS, &first)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("found 0"), "{error}");
     transaction.rollback().await.unwrap();
 }
 
@@ -1554,7 +1604,7 @@ async fn a_created_resolution_is_pending_with_its_tie_break_data() {
         EVENT,
         SESSION,
         CONTEST,
-        TallySessionResolutionType::IrvTieBreak,
+        TallySessionResolutionType::TieBreak,
         tie_break(None),
     )
     .await
@@ -1604,7 +1654,7 @@ async fn a_resolution_for_a_contest_outside_the_event_is_refused() {
         EVENT,
         SESSION,
         "40000000-0000-4000-8000-000000000009",
-        TallySessionResolutionType::IrvTieBreak,
+        TallySessionResolutionType::TieBreak,
         tie_break(None),
     )
     .await

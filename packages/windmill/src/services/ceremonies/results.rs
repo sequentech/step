@@ -13,13 +13,14 @@ use crate::postgres::results_area_contest_candidate::insert_results_area_contest
 use crate::postgres::results_contest::insert_results_contests;
 use crate::postgres::results_contest_candidate::insert_results_contest_candidates;
 use crate::postgres::results_election::insert_results_elections;
-use crate::postgres::results_event::insert_results_event;
+use crate::postgres::results_event::{insert_results_event, set_results_event_lot};
 use crate::postgres::tally_provenance::{
     fallback_results_event, latest_session_results_event, record_results_documents_provenance,
     record_tally_document_provenance, record_tally_results_provenance, TallyDocumentProvenance,
     TallyFileKind,
 };
 use crate::services::ceremonies::result_documents::save_result_documents;
+use crate::services::ceremonies::velvet_tally::read_tally_lot;
 use crate::services::documents::upload_and_return_document;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
@@ -39,9 +40,27 @@ use tracing::info;
 use tracing::{event, instrument, warn, Level};
 use uuid::Uuid;
 use velvet::cli::state::State;
+use velvet::pipes::do_tally::ContestResult;
 use velvet::pipes::generate_db::DATABASE_FILENAME;
 use velvet::pipes::generate_reports::ElectionReportDataComputed;
 use velvet::pipes::pipe_name::PipeNameOutputDir;
+
+/// The annotations stored with a contest result: its extended metrics, its
+/// instant-runoff rounds (`process_results`) and how a tie for its last
+/// seats was settled or that it waits (`tie_break`), which the tally reads
+/// back to pause on a pending tie (`tally_resolution::pending_tie_of`).
+pub fn contest_result_annotations(contest_result: &ContestResult) -> Result<serde_json::Value> {
+    let mut annotations = json!({});
+    annotations[EXTENDED_METRICS] =
+        serde_json::to_value(contest_result.extended_metrics.clone().unwrap_or_default())?;
+    if let Some(process_results) = contest_result.process_results.clone() {
+        annotations[PROCESS_RESULTS] = process_results;
+    }
+    if let Some(tie_break) = &contest_result.tie_break {
+        annotations[TIE_BREAK] = serde_json::to_value(tie_break)?;
+    }
+    Ok(annotations)
+}
 
 #[instrument(skip_all)]
 pub async fn save_results(
@@ -109,18 +128,7 @@ pub async fn save_results(
             let implicit_blank_votes_percent: f64 =
                 contest_result.percentage_blank_votes_implicit / 100.0;
 
-            let contest_result_ext_metrics =
-                contest_result.extended_metrics.clone().unwrap_or_default();
-            let extended_metrics_value = serde_json::to_value(contest_result_ext_metrics.clone())
-                .expect("Failed to convert to JSON");
-            let mut annotations = json!({});
-            annotations[EXTENDED_METRICS] = extended_metrics_value;
-            if let Some(process_results) = contest_result.process_results.clone() {
-                annotations[PROCESS_RESULTS] = process_results;
-            }
-            if let Some(tie_break) = &contest_result.tie_break {
-                annotations[TIE_BREAK] = serde_json::to_value(tie_break)?;
-            }
+            let annotations = contest_result_annotations(&contest_result)?;
 
             if let Some(area) = &contest.area {
                 results_area_contests.push(ResultsAreaContest {
@@ -405,6 +413,18 @@ pub async fn process_results_tables(
             &results_event_id,
         )
         .await?;
+        // The run's lots (its seed, the ties it carried and those it
+        // settled), which the session's next run carries.
+        if let Some(lot) = read_tally_lot(base_tally_path)? {
+            set_results_event_lot(
+                hasura_transaction,
+                tenant_id,
+                election_event_id,
+                &results_event_id,
+                &lot,
+            )
+            .await?;
+        }
         // The results event's tally session and Posts, from this task
         // and its results, in the transaction that inserted it: the
         // tally session and execution rows are editable by admin-user.
