@@ -16,6 +16,7 @@ from common import (
     Checks,
     data,
     delete_election_event,
+    delete_leftover_realm,
     delete_test_admin,
     election_event_exists,
     forget_state,
@@ -30,7 +31,7 @@ def delete_e2e_event(checks: Checks, event_id: str) -> None:
         deleted = delete_election_event(checks, event_id)
     else:
         checks.skip("delete e2e event", "already deleted")
-        deleted = True
+        deleted = delete_leftover_realm(checks, event_id)
     remaining = data(
         graphql_admin(
             "query($e:uuid!){sequent_backend_certificate_authority_aggregate(where:{election_event_id:{_eq:$e}}){aggregate{count}}}",

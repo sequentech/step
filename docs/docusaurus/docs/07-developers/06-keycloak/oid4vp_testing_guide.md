@@ -80,8 +80,8 @@ HTTPS with its own certificate, so add it to Keycloak's truststore. The dev cont
 cd /workspaces/step/.devcontainer
 KC_SPI_TRUSTSTORE_PROVIDER=file docker compose up -d --no-deps keycloak
 eudi wallet tls-cert --base-url http://devcontainer:8085 --out /tmp/wallet-tls.pem
-docker cp /tmp/wallet-tls.pem keycloak:/opt/keycloak/conf/truststores/
-docker restart keycloak
+docker compose cp /tmp/wallet-tls.pem keycloak:/opt/keycloak/conf/truststores/
+docker compose restart keycloak
 ```
 
 Repeat this when the Keycloak container is recreated. Without it, every wallet login ends with
