@@ -105,9 +105,8 @@ step to the electoral log). A test that ran a generated election shows its
 command that replays it, rebuilt from the record's seed and lane and the run's product
 like every other command the page offers (the record's own `replay` text is not shown).
 
-A replay command names the test as a `--test` pattern that matches only that name: `*`
-and `?` are written `[*]` and `[?]`, and `[`, which step-robot's patterns cannot hold
-literally, becomes `?`. On release/10.1 a replayed browser case runs with the portal
+A replay command names the test as a `--test` pattern that matches only that name: `*`,
+`?` and `[` are written `[*]`, `[?]` and `[[]`, as Robot's patterns expect. On release/10.1 a replayed browser case runs with the portal
 overlay `run.sh` adds itself.
 
 ## Evidence, downloads and portal views
@@ -222,6 +221,10 @@ schedules only on the default branch, so on these branches a dispatch with every
 case); pull requests never save it. When the run cannot be added, the job says so in its
 summary and does not save.
 
+Runs recorded before test ids took the `<source file>::<test name>` form keep their
+older ids, which no newer run shares: those entries leave the history as newer runs
+replace them, and `diff` against such a run lists its tests as new and removed.
+
 ### Comparing two runs
 
 ```sh
@@ -262,7 +265,9 @@ backed by a passing PC-08 capture step.
 
 Version 2 `explorer.json`: `schemaVersion`, `name`, `generator`, `generated`, `status`
 (`passed`, `failed`, `skipped`), `durationMs`, `metadata`, `errors` and `tests`. Each
-test has `id` (the suite's long name and the test name), `suite`, `name`, `source`,
+test has `id` (`<source file>::<test name>`, the same whatever `--paths` the shard ran,
+so runs, shards and the history match a test by it; the Explorer uses it only as a key and
+in the `#case=` link, never as a path; evidence folders use Robot's own id), `suite`, `name`, `source`,
 `line`, `doc`, `tags`, `status` (also `not-run`), `message`, `start`, `durationMs`
 and `steps`; each step has `title`, `kind` (`SETUP`, `TEARDOWN`, `FOR`, `IF`, …),
 `args`, `status`, `message`, `durationMs` and nested `steps`. Tests with evidence also

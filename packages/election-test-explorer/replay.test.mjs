@@ -3,12 +3,28 @@
 
 import {strict as assert} from "node:assert"
 import {execFileSync, spawnSync} from "node:child_process"
-import {accessSync, constants, mkdtempSync, readFileSync, rmSync} from "node:fs"
+import {accessSync, constants, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {test} from "node:test"
 import {fileURLToPath} from "node:url"
 import {randomElectionReplay, replayCommand, runLane, shellQuote, testPattern} from "./replay.mjs"
+
+// A built step-robot for the tests that run it: STEP_E2E_STEP_ROBOT, else this checkout's.
+const checkout = fileURLToPath(new URL("../..", import.meta.url))
+function builtStepRobot() {
+    for (const candidate of [process.env.STEP_E2E_STEP_ROBOT, join(checkout, "packages/target/debug/step-robot")]) {
+        try {
+            if (candidate) {
+                accessSync(candidate, constants.X_OK)
+                return candidate
+            }
+        } catch {
+            // Not built here.
+        }
+    }
+    return null
+}
 
 const run = (metadata, name = "Stack lane") => ({name, metadata})
 const story = {name: "Alice's ballot is counted", tags: ["lane-stack"]}
@@ -81,9 +97,27 @@ test("a run named like an object's own property has no lane by that name", () =>
 
 test("the test name is a pattern that matches only itself: *, ? and [ are not wildcards", () => {
     assert.equal(testPattern("Plain name"), "Plain name")
-    assert.equal(testPattern("Star * and Q? and [a] class"), "Star [*] and Q[?] and ?a] class")
+    assert.equal(testPattern("Star * and Q? and [a] class"), "Star [*] and Q[?] and [[]a] class")
     const replay = replayCommand({name: "Votes for [x] *", tags: ["lane-stack"]}, run({Product: "ovcs", Lane: "stack"}))
-    assert.equal(replay.command, "scripts/e2e/run-battery.sh --lanes stack --test 'Votes for ?x] [*]'")
+    assert.equal(replay.command, "scripts/e2e/run-battery.sh --lanes stack --test 'Votes for [[]x] [*]'")
+})
+
+test("step-robot selects exactly the named test with the escaped pattern", {skip: !builtStepRobot() && "needs a built step-robot"}, () => {
+    const work = mkdtempSync(join(tmpdir(), "explorer-pattern-"))
+    try {
+        const names = ["Star * here", "Star X here", "Bracket [a] case", "Bracket a case", "Q? mark", "QX mark"]
+        const suite = join(work, "names.robot")
+        writeFileSync(suite, "*** Test Cases ***\n" + names.map(name => name + "\n    No Operation\n").join(""))
+        for (const name of names) {
+            const output = join(work, "out.xml")
+            execFileSync(builtStepRobot(), ["--dryrun", "--output", output, "--log", "NONE", "--report", "NONE", "--console", "none",
+                "--test", testPattern(name), suite], {stdio: "ignore"})
+            const selected = [...readFileSync(output, "utf8").matchAll(/<test id="[^"]*" name="([^"]+)"/g)].map(match => match[1])
+            assert.deepEqual(selected, [name], name)
+        }
+    } finally {
+        rmSync(work, {recursive: true, force: true})
+    }
 })
 
 test("a random election's replay is rebuilt from its seed, lane and the run's product, never its own text", () => {
@@ -107,21 +141,6 @@ test("a random election's replay is rebuilt from its seed, lane and the run's pr
 
 // The replay of a browser case outside the pr set, run as its dry run on this checkout's line:
 // it must select the case (and a name no case has must fail). Needs a built step-robot.
-const checkout = fileURLToPath(new URL("../..", import.meta.url))
-function builtStepRobot() {
-    for (const candidate of [process.env.STEP_E2E_STEP_ROBOT, join(checkout, "packages/target/debug/step-robot")]) {
-        try {
-            if (candidate) {
-                accessSync(candidate, constants.X_OK)
-                return candidate
-            }
-        } catch {
-            // Not built here.
-        }
-    }
-    return null
-}
-
 test("a browser replay selects its case on this checkout's line", {skip: !builtStepRobot() && "needs a built step-robot"}, () => {
     const robot = builtStepRobot()
     const product = readFileSync(join(checkout, "scripts/e2e/product"), "utf8").trim()

@@ -34,13 +34,9 @@ export function shellQuote(word) {
     return "'" + word.replaceAll("'", "'\\''") + "'"
 }
 
-/**
- * A test name as a `--test` pattern that matches the name itself: `*` and `?` go in a
- * one-character class. step-robot's patterns cannot hold a literal `[` (Robot's `[[]` is
- * refused), so `[` becomes `?`, which matches it.
- */
+/** A test name as a `--test` pattern that matches the name itself: `*`, `?` and `[` each in a one-character class. */
 export function testPattern(name) {
-    return name.replace(/[*?[]/g, char => char === "[" ? "?" : "[" + char + "]")
+    return name.replace(/[*?[]/g, char => "[" + char + "]")
 }
 
 /** The product a run tested: its Product metadata, else the product the collector derived. */
