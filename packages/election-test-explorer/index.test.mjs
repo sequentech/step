@@ -9,6 +9,7 @@ import {mkdir, mkdtemp, readFile, rm, symlink, writeFile} from "node:fs/promises
 import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {test} from "node:test"
+import {hasTools, needs, requireTool} from "./test-support.mjs"
 import {fileURLToPath} from "node:url"
 import {Script} from "node:vm"
 import {build, serve, snapshot, viewerUrl} from "./index.mjs"
@@ -252,16 +253,10 @@ test("the PC-08 capture is an offline preview and an exact read-only live route"
     assert.equal((await fetch(url)).status, 503)
 })
 
-const hasZip = (() => {
-    try {
-        for (const tool of ["zip", "unzip"]) execFileSync(tool, ["-v"], {stdio: "ignore"})
-        return true
-    } catch {
-        return false
-    }
-})()
+const hasZip = hasTools("zip", "unzip")
 
-test("the Actions reader trusts only validated data and known files, never remote scripts", {skip: !hasZip && "needs zip and unzip"}, async t => {
+test("the Actions reader trusts only validated data and known files, never remote scripts", {skip: needs(hasZip, "zip and unzip")}, async t => {
+    requireTool(hasZip, "zip and unzip")
     const {unpack, loadRun, ARTIFACTS} = await import("./actions.mjs")
     await assert.rejects(loadRun("../other", snapshot), /numeric/)
     assert.ok(ARTIFACTS.test("election-test-explorer-battery-ovcs"))
@@ -292,7 +287,8 @@ test("the Actions reader trusts only validated data and known files, never remot
 })
 
 test("the Actions reader pages through the artifacts, keeps the saved notes and never shows this checkout's families as the run's",
-    {skip: !hasZip && "needs zip and unzip"}, async t => {
+    {skip: needs(hasZip, "zip and unzip")}, async t => {
+        requireTool(hasZip, "zip and unzip")
         const {loadRun} = await import("./actions.mjs")
         const dir = await fixture(t)
         const out = join(dir, "saved")

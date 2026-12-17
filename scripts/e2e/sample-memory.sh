@@ -6,14 +6,20 @@
 #
 #   scripts/e2e/sample-memory.sh OUTPUT INTERVAL SERVICE=CONTAINER...
 #
-# First appends one line per service naming it and its memory limit (docker inspect's
-# HostConfig.Memory, 0 for none), so a reader knows which services it should find:
+# First appends a line naming its interval and one line per service naming it and its
+# memory limit (docker inspect's HostConfig.Memory, 0 for none), so a reader knows how
+# often to expect a sample and which services it should find:
 #
+#   #\tinterval\t<seconds>
 #   #\tservice\t<service>\t<limit bytes, 0 for none>
 #
 # then one line per service every INTERVAL seconds to OUTPUT, until killed:
 #
-#   <unix ms>\t<service>\t<working set bytes>\t<limit bytes, 0 for none>\t<OOM kills so far>
+#   <unix ms>\t<service>\t<working set bytes>\t<limit bytes, 0 for none>\t<OOM kills so far>\t<CPU us>
+#
+# CPU us is the cgroup's cpu.stat usage_usec, the CPU time its processes used so far, in
+# microseconds (- without cgroup v2 files): the benchmarks calibrate the runner only once
+# the services have gone idle, which the driver reads from how fast it grows.
 #
 # The working set is the container's cgroup v2 memory.current less its inactive file
 # cache (memory.stat inactive_file), as docker stats shows it: the cache the kernel
@@ -118,6 +124,7 @@ events_of() {
     echo "${count:-0}"
 }
 
+printf '#\tinterval\t%s\n' "$interval" >> "$output"
 for i in "${!services[@]}"; do
     limit=$($DOCKER inspect --format '{{.HostConfig.Memory}}' "${containers[i]}" 2> /dev/null)
     [[ $limit =~ ^[0-9]+$ ]] || limit=0
@@ -149,18 +156,21 @@ while true; do
             fi
             last_kills[i]=$kills
             working=$((current > inactive ? current - inactive : 0))
+            cpu=-
+            if [[ -r $dir/cpu.stat ]]; then cpu=$(field "$dir/cpu.stat" usage_usec); fi
         else
             read -r usage _ < <($DOCKER stats --no-stream --format '{{.MemUsage}}' \
                 "${containers[i]}" 2> /dev/null) || continue
             [[ -n ${usage:-} ]] || continue
             working=$(bytes_of "$usage")
             kills=0
+            cpu=-
         fi
         counted=$((kills + kills_before[i]))
         seen=$(events_of "$i")
         ((seen > counted)) && counted=$seen
-        printf '%s\t%s\t%s\t%s\t%s\n' "$now" "${services[i]}" "$working" "${limits[i]}" \
-            "$counted" >> "$output"
+        printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$now" "${services[i]}" "$working" "${limits[i]}" \
+            "$counted" "$cpu" >> "$output"
     done
     sleep "$interval" &
     wait $! || true

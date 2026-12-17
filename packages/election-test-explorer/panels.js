@@ -19,7 +19,7 @@ const VARIANT_NAMES = {runtime: "Runtime", "admin-only": "Admin only", "storage-
     unreachable: "Unreachable", missing: "Missing"}
 const VERDICT_NAMES = {"no-baseline": "No baseline", within: "Within", slower: "Slower", worse: "Worse",
     "report-only": "Report only", unjudged: "Unjudged", missing: "Missing", discarded: "Discarded"}
-const VERDICT_BADGES = {within: "passed", slower: "failed", worse: "failed", missing: "failed", unjudged: "skipped",
+const VERDICT_BADGES = {within: "passed", slower: "failed", worse: "failed", missing: "failed", unjudged: "failed",
     "no-baseline": "not-run", "report-only": "not-run", discarded: "skipped"}
 let view = "tests", prepared = null, findTest = () => undefined, drawnView = null, coverageFilter = ""
 
@@ -511,12 +511,33 @@ function benchmarksView() {
         box.append(make("p", facts.join(" · "), "time"))
         if (benchmark.discarded) box.append(make("p", "This run's measurements were discarded: they are shown but judge nothing.", "note"))
         if (benchmark.unjudged) {
-            box.append(make("p", "Unjudged: the runner's speed moved too much during a case to judge its normalised values" +
-                (Number.isFinite(benchmark.drift) ? " (" + number(benchmark.drift * 100) + "%)" : "") +
-                ". They are shown, never recorded, and fail a run that records the history.", "note"))
+            box.append(make("p", "Runner too noisy to judge: a case's calibration moved too much between its calibrations " +
+                "on the idle stack, twice" + (Number.isFinite(benchmark.drift) ? " (" + number(benchmark.drift * 100) + "%)" : "") +
+                ". Its normalised values are unjudged, never recorded, and the case failed.", "note"))
         }
         if (benchmark.metrics.some(metric => metric.verdict === "missing")) {
             box.append(make("p", "Missing: a case did not measure a value it requires.", "note"))
+        }
+        if (benchmark.cases?.length) {
+            const wait = idle => !idle ? "–" : idle.idle === null ? "not sampled" :
+                number(idle.waited_seconds, "s") + (idle.idle ? "" : ", still busy") +
+                (Number.isFinite(idle.cores) ? " (" + number(idle.cores) + " cores)" : "")
+            const percent = value => Number.isFinite(value) ? number(value * 100) + "%" : "–"
+            const calibrations = make("table", null, "grid")
+            const head = make("tr")
+            for (const name of ["Case", "Wait for the idle stack, before", "After", "Drift, one core", "All cores"]) head.append(make("th", name))
+            const thead = make("thead")
+            thead.append(head)
+            const tbody = make("tbody")
+            for (const item of benchmark.cases) {
+                const row = make("tr")
+                row.append(make("td", item.case + (item.remeasured ? " (calibrated again)" : "")), make("td", wait(item.before)),
+                    make("td", wait(item.after)), make("td", percent(item.drift.single)), make("td", percent(item.drift.multi)))
+                tbody.append(row)
+            }
+            calibrations.append(thead, tbody)
+            box.append(make("p", "Each case calibrates the runner once the stack has gone idle, before and after its work.", "doc"),
+                calibrations)
         }
         const table = make("table", null, "grid")
         const header = make("tr")
@@ -542,7 +563,7 @@ function benchmarksView() {
             if (metric.reason) verdict.append(make("span", " " + metric.reason, "time"))
             const allowed = Number.isFinite(metric.allowed) ? number(metric.allowed, metric.unit) +
                 (Number.isFinite(metric.tolerance) ? " (tolerance " + number(metric.tolerance) +
-                    (Number.isFinite(metric.drift) ? ", widened by the drift " + number(metric.drift) : "") + ")" : "") : "–"
+                    (Number.isFinite(metric.drift) ? ", widened by " + number(metric.drift) + " for the runner's drift" : "") + ")" : "") : "–"
             const value = Number.isFinite(metric.value) ? number(metric.value, metric.unit) + (metric.direction === "higher" ? " ↑" : "") : "–"
             row.append(name, make("td", value), make("td", allowed), verdict, trend)
             body.append(row)

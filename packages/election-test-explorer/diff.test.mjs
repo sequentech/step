@@ -6,7 +6,7 @@ import {mkdir, mkdtemp, readFile, rm, writeFile} from "node:fs/promises"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {test} from "node:test"
-import {diffPage, diffReports, diffText} from "./diff.mjs"
+import {diffPage, diffReports, diffText, plannedShards} from "./diff.mjs"
 import {compare} from "./index.mjs"
 
 const item = (id, status, durationMs) => ({id, name: id.split(".").pop(), suite: "Stack lane.S", status, durationMs})
@@ -109,26 +109,66 @@ test("a test outside the lanes, paths or browser set the other run ran is not ru
 })
 
 // Review round 4: a CI shard whose paths are suite files (the portal shards) read a suite the
-// plan added later as not run before, and a suite it deleted as not run after.
-test("a full run's shard of suite files stands for their directory, so a new or deleted suite is added or removed", () => {
-    const shard = (paths, Scope) => ({name: "Browser lane", metadata: {Lane: "browser", Paths: paths, ...(Scope ? {Scope} : {})}})
-    const story = (source, name) => ({...item("scripts/e2e/robot/battery/" + source + "::" + name, "passed", 10), name, run: 0,
-        tags: ["pr"], source: "scripts/e2e/robot/battery/" + source})
-    const before = {runs: [shard("portal/cast-dialogs.robot", "full")], tests: [story("portal/cast-dialogs.robot", "A")]}
-    const after = {runs: [shard("portal/cast-dialogs.robot,portal/new.robot", "full")],
-        tests: [story("portal/cast-dialogs.robot", "A"), story("portal/new.robot", "Brand new")]}
+// plan added later as not run before, and a suite it deleted as not run after. Review round 5:
+// widening its suite files to their directory filed a new directory as not run, and read a
+// sibling shard whose report is missing as run. A lane is whole only when the report holds
+// every shard its plan gave it.
+const PLAN = "core=core plurality=plurality stack-access=stack stack-tally=stack " +
+    "browser-portal-layout=browser browser-portal-voter=browser"
+const shardRun = (Shard, Lane, Paths, metadata = {Scope: "full", Plan: PLAN}) =>
+    ({name: Lane[0].toUpperCase() + Lane.slice(1) + " lane", metadata: {Lane, Paths, Shard, ...metadata}})
+const sharded = (runs, tests) => ({runs, tests: tests.map(([run, source, name, tags = ["pr"]]) =>
+    ({...item("scripts/e2e/robot/battery/" + source + "::" + name, "passed", 10), name, run, tags,
+        source: "scripts/e2e/robot/battery/" + source}))})
+
+test("a full run with every planned shard of a lane holds the whole lane, so a new suite or directory is added", () => {
+    const stack = metadata => [shardRun("stack-access", "stack", "access", metadata), shardRun("stack-tally", "stack", "tally", metadata)]
+    const before = sharded(stack(), [[0, "access/a.robot", "A"], [1, "tally/t.robot", "T"]])
+    // The later run's plan gave the new audit directory a shard of its own.
+    const later = PLAN + " stack-audit=stack"
+    const after = sharded([...stack({Scope: "full", Plan: later}), shardRun("stack-audit", "stack", "audit", {Scope: "full", Plan: later})],
+        [[0, "access/a.robot", "A"], [1, "tally/t.robot", "T"], [2, "audit/new.robot", "Brand new"]])
     const diff = diffReports(before, after)
     assert.deepEqual(diff.added.map(entry => entry.name), ["Brand new"])
     assert.deepEqual(diff.notRunBefore, [])
     const back = diffReports(after, before)
     assert.deepEqual(back.removed.map(entry => entry.name), ["Brand new"])
     assert.deepEqual(back.notRunAfter, [])
-    // A shard outside a full run (a --paths run) names only the suites it ran.
-    const narrow = report => ({...report, runs: report.runs.map(run => ({...run, metadata: {Lane: "browser", Paths: run.metadata.Paths}}))})
-    const local = diffReports(narrow(before), narrow(after))
+    // A new suite in a directory both ran is added too.
+    const browser = (tests, metadata) => sharded([shardRun("browser-portal-layout", "browser", "portal/ballot-layout.robot", metadata),
+        shardRun("browser-portal-voter", "browser", "portal/cast-dialogs.robot", metadata)], tests)
+    const one = browser([[0, "portal/ballot-layout.robot", "L"], [1, "portal/cast-dialogs.robot", "A"]])
+    const two = browser([[0, "portal/ballot-layout.robot", "L"], [1, "portal/cast-dialogs.robot", "A"], [1, "portal/new.robot", "N"]])
+    assert.deepEqual(diffReports(one, two).added.map(entry => entry.name), ["N"])
+    // Without the plan (an older full run, or a --paths run) a shard's suite files stand only for themselves.
+    const unplanned = browser([[0, "portal/ballot-layout.robot", "L"], [1, "portal/cast-dialogs.robot", "A"]], {Scope: "full"})
+    const local = diffReports(unplanned, two)
     assert.deepEqual(local.added, [])
-    assert.deepEqual(local.notRunBefore.map(entry => entry.name), ["Brand new"])
+    assert.deepEqual(local.notRunBefore.map(entry => entry.name), ["N"])
+})
+
+test("a lane whose planned shard has no report is only the paths its other shards list", () => {
+    const both = sharded([shardRun("browser-portal-layout", "browser", "portal/ballot-layout.robot"),
+        shardRun("browser-portal-voter", "browser", "portal/cast-dialogs.robot")],
+    [[0, "portal/ballot-layout.robot", "L"], [1, "portal/cast-dialogs.robot", "Voter"]])
+    // The voter shard's report is missing: its test was not run, not removed.
+    const layoutOnly = sharded([shardRun("browser-portal-layout", "browser", "portal/ballot-layout.robot")],
+        [[0, "portal/ballot-layout.robot", "L"]])
+    const diff = diffReports(both, layoutOnly)
+    assert.deepEqual(diff.removed, [])
+    assert.deepEqual(diff.notRunAfter.map(entry => entry.name), ["Voter"])
+    const back = diffReports(layoutOnly, both)
+    assert.deepEqual(back.added, [])
+    assert.deepEqual(back.notRunBefore.map(entry => entry.name), ["Voter"])
     // Nor does a full run's shard hold another directory.
-    const other = {runs: [shard("admin", "full")], tests: [story("admin/a.robot", "Admin")]}
-    assert.deepEqual(diffReports(other, after).notRunBefore.map(entry => entry.name), ["A", "Brand new"])
+    const admin = sharded([shardRun("browser-admin", "browser", "admin", {Scope: "full", Plan: "browser-admin=browser browser-event=browser"})],
+        [[0, "admin/a.robot", "Admin"]])
+    assert.deepEqual(diffReports(admin, both).notRunBefore.map(entry => entry.name), ["L", "Voter"])
+})
+
+test("the plan's shards of a lane are those whose lanes include it", () => {
+    assert.deepEqual(plannedShards(PLAN, "stack"), ["stack-access", "stack-tally"])
+    assert.deepEqual(plannedShards("both=core,stack other=core", "stack"), ["both"])
+    assert.equal(plannedShards("", "stack"), null)
+    assert.equal(plannedShards("core=core", "browser"), null)
 })

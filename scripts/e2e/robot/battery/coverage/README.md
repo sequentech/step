@@ -109,27 +109,37 @@ variant added in Rust is noticed even when nobody edits the index.
   (directly or through `rows`), or be recorded under `unindexed` in `enum-map.json` (`enum`,
   optionally `field`, `rationale` with a quoted citation), for example the election's voting
   statuses, which only the lifecycle sets, or Keycloak realm attributes. A map or a list of an enum
-  (`lifecycle_windows`, a map of `LifecycleWindowState`) is an enum field too.
-- An `enum-map.json` rationale cites code by quoting it, not by line number, so an edit elsewhere in
+  (`lifecycle_windows`, a map of `LifecycleWindowState`) is an enum field too, and so are an
+  element of a tuple (`field[1]`), the values of a map flattened into its struct (`scope.*`), a
+  field of a struct flattened in (at the struct's own path) and a field of an enum's struct or
+  newtype variant (`field.<variant>.<inner>`, as serde's external tag lays it out; an internal
+  tag is the variant's name, not a field).
+- An `enum-map.json` rationale cites source code under `packages/` (`.rs`, `.ts`, `.tsx`, `.js`,
+  `.jsx`, `.mjs`, `.cjs`, `.py`, `.sql`, `.graphql`) by its repository path; documentation, a
+  README or the coverage files themselves are refused, since they say whatever their author wrote.
+  It cites the code by quoting it, not by line number, so an edit elsewhere in
   the file (a base branch adding lines above) cannot break it: `` packages/sequent-core/src/ballot.rs
   `pub collapsible_lists: Option<String>` `` names a file and text of one of its lines. The text
   must be in the file exactly once; text found more than once is narrowed by text before it,
   `` ballot.rs `impl ElectionStatus {` > `self.early_voting_status = new_status.clone();` `` (the
   first after the one `impl ElectionStatus {`). Text that is gone or ambiguous fails, and so does a
   `file:line` citation.
-- A rationale's quoted line (with three lines either side) must mention what it justifies as a
-  whole word: the field, the enum or variant, in any of their spellings (`snake_case`,
-  `kebab-case`, `CamelCase`); `voting_status` is not mentioned by `kiosk_voting_status`. A
-  citation of unrelated lines fails as a problem.
+- A rationale's quoted line itself (the line of a citation's last quote, not the lines around it)
+  must mention what it justifies as a whole word and with its case: the field, the enum or
+  variant, as serialized or as a Rust or TypeScript identifier (`allowed-with-msg`:
+  `AllowedWithMsg`, `allowedWithMsg`, `allowed_with_msg`, `ALLOWED_WITH_MSG`);
+  `voting_status` is not mentioned by `kiosk_voting_status`, nor `alphabetical` by
+  `alphaBetical`. A citation of unrelated lines fails as a problem.
 - A variant that is declared but not implemented is documented as a level whose expected behaviour
   is a refusal, with a case that shows where the product refuses it. `contest.counting_algorithm`
   lists all ten `CountingAlgType` variants; velvet counts only `plurality-at-large` and
   `instant-runoff`, and the import, publication and vote accept the other eight, so
   `tally/counting_algorithms_stack.robot` holds one election per algorithm whose tally is held with
   `TallyTypeNotImplemented` and stores no results (a `refused-level` each).
-- `enum-variants.json` (beside `coverage.md`) gives, per enum, its source file, the rows that map
-  to it and each variant's `documented`, `state`, `credits`, `cases` and, when unreachable, its
-  `rationale`:
+- `enum-variants.json` (beside `coverage.md`) gives, per row that maps to an enum (one entry per
+  enum and row, so a variant one row's cases cover is never credited to another row of the same
+  enum), the enum, its source file, the row and each variant's `documented` (a level of that row),
+  `state`, `credits`, `cases` (that row's) and, when unreachable, its `rationale`:
 
   ```json
   {"version": 1, "product": "ovcs", "enums": [{"enum": "CountingAlgType",

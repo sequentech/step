@@ -1,0 +1,18 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import {strict as assert} from "node:assert"
+import {test} from "node:test"
+import {hasTools, needs, requireTool} from "./test-support.mjs"
+
+// Review round 5: the Actions reader's tests skipped without zip, under CI too.
+test("a test whose tool is missing skips locally and runs, and fails, under CI", () => {
+    assert.equal(needs(false, "zip and unzip", {}), "needs zip and unzip")
+    assert.equal(needs(false, "zip and unzip", {CI: "false"}), "needs zip and unzip")
+    assert.equal(needs(false, "zip and unzip", {CI: "true"}), false)
+    assert.equal(needs(true, "zip and unzip", {}), false)
+    assert.throws(() => requireTool(false, "zip and unzip"), /needs zip and unzip, which CI must provide/)
+    requireTool(true, "zip and unzip")
+    assert.equal(hasTools("step-e2e-no-such-tool"), false)
+    assert.equal(hasTools(), true)
+})

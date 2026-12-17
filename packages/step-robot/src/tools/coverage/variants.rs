@@ -70,8 +70,13 @@ fn is_null(node: &Json) -> bool {
     node.get("type").and_then(Json::as_str) == Some(NULL)
 }
 
-/// The alternative of an `Option` (`anyOf` or `allOf` of one schema and `null`).
+/// The alternative of an `Option` (`anyOf` or `allOf` of one schema and
+/// `null`). A node with properties of its own is a struct, whose one `allOf`
+/// is a struct flattened into it, not its only alternative.
 fn only_alternative(node: &Json) -> Option<&Json> {
+    if node.get("properties").is_some() {
+        return None;
+    }
     ["anyOf", "allOf"].iter().find_map(|key| {
         let alternatives: Vec<&Json> = node
             .get(*key)?
@@ -182,6 +187,20 @@ fn field<'a>(node: &'a Json, name: &str, definitions: &'a Definitions) -> Option
         if let Some(found) = node.get("properties").and_then(|p| p.get(name)) {
             return Some(found);
         }
+        // A struct flattened in, or the fields of an enum's alternatives.
+        let alternative = ["oneOf", "anyOf", "allOf"]
+            .iter()
+            .filter_map(|key| node.get(*key).and_then(Json::as_array))
+            .flatten()
+            .find_map(|item| {
+                resolve(item, definitions)
+                    .0
+                    .get("properties")
+                    .and_then(|p| p.get(name))
+            });
+        if alternative.is_some() {
+            return alternative;
+        }
         let inner = node
             .get("additionalProperties")
             .filter(|inner| inner.is_object())
@@ -270,6 +289,14 @@ impl Schema {
     /// Every enum-typed field below the roots, as `scope.field` (the name a
     /// field-index row would have, through `Option`s, map values and list
     /// items as [`Schema::row_shape`] walks them), with its enum's name.
+    ///
+    /// The walk also reaches the element of a tuple (`field[0]`, `field[1]`,
+    /// ...), the values of a map flattened into its struct (`scope.*`), the
+    /// fields of a struct flattened in as alternatives (`oneOf`, `anyOf`,
+    /// `allOf` of objects, at the struct's own path), and the fields of an
+    /// enum's struct and newtype variants (`field.<variant>.<inner>`, as
+    /// serde's external tag lays them out); an internal tag's own property is
+    /// the variant's name, not a field.
     pub fn enum_fields(&self) -> BTreeMap<String, String> {
         let mut found = BTreeMap::new();
         // A struct that is a root of its own is walked under its own scope,
@@ -290,7 +317,7 @@ impl Schema {
                 .filter(|title| Some(*title) != own.as_ref())
                 .cloned()
                 .collect();
-            self.walk(schema, root, &mut seen, &mut found);
+            self.walk(schema, root, false, &mut seen, &mut found);
         }
         found
     }
@@ -318,10 +345,38 @@ impl Schema {
         current
     }
 
+    /// What a field holds, each with the suffix its path gets: the element
+    /// below map values and list items (no suffix), or each element of a
+    /// tuple (`[0]`, `[1]`, ...: `items` as a list, or `prefixItems`).
+    fn held<'a>(&'a self, node: &'a Json) -> Vec<(String, &'a Json)> {
+        let element = self.element(node);
+        let resolved = resolve(element, &self.definitions).0;
+        let tuple = resolved
+            .get("prefixItems")
+            .or_else(|| resolved.get("items"))
+            .and_then(Json::as_array);
+        match tuple {
+            Some(items) => items
+                .iter()
+                .enumerate()
+                .flat_map(|(index, item)| {
+                    self.held(item)
+                        .into_iter()
+                        .map(move |(suffix, inner)| (format!("[{index}]{suffix}"), inner))
+                })
+                .collect(),
+            None => vec![(String::new(), element)],
+        }
+    }
+
+    /// Records the enum fields below `node` at `path`. `alternative` is
+    /// whether `node` is one alternative of a `oneOf`, `anyOf` or `allOf`,
+    /// where a property of one inline value is an internal tag.
     fn walk(
         &self,
         node: &Json,
         path: &str,
+        alternative: bool,
         seen: &mut Vec<String>,
         found: &mut BTreeMap<String, String>,
     ) {
@@ -335,19 +390,38 @@ impl Schema {
             return;
         }
         seen.extend(names.iter().cloned());
-        for (field, child) in node
+        let properties = node
             .get("properties")
             .and_then(Json::as_object)
             .into_iter()
             .flatten()
-        {
-            let child_path = format!("{path}.{field}");
-            match shape(self.element(child), &self.definitions) {
-                Shape::Enum(enum_name, _) => {
-                    found.insert(child_path.clone(), enum_name.unwrap_or(child_path));
+            .map(|(field, child)| (format!("{path}.{field}"), child));
+        // A map flattened into the struct: its values sit beside the fields.
+        let flattened = node
+            .get("properties")
+            .and(node.get("additionalProperties"))
+            .filter(|extra| extra.is_object())
+            .map(|extra| (format!("{path}.*"), extra));
+        for (child_path, child) in properties.chain(flattened) {
+            for (suffix, held) in self.held(child) {
+                let held_path = format!("{child_path}{suffix}");
+                match shape(held, &self.definitions) {
+                    Shape::Enum(None, variants) if alternative && variants.len() == 1 => {}
+                    Shape::Enum(enum_name, _) => {
+                        found.insert(held_path.clone(), enum_name.unwrap_or(held_path.clone()));
+                        // The fields of its struct and newtype variants.
+                        self.walk(held, &held_path, false, seen, found);
+                    }
+                    Shape::Boolean => {}
+                    Shape::Other => self.walk(held, &held_path, false, seen, found),
                 }
-                Shape::Boolean => {}
-                Shape::Other => self.walk(child, &child_path, seen, found),
+            }
+        }
+        // Alternatives of objects: a struct flattened in, or an enum's
+        // variants, whose fields sit at this path.
+        for key in ["oneOf", "anyOf", "allOf"] {
+            for item in node.get(key).and_then(Json::as_array).into_iter().flatten() {
+                self.walk(item, path, true, seen, found);
             }
         }
         seen.truncate(seen.len() - names.len());
@@ -482,12 +556,16 @@ impl Mapping {
     }
 }
 
-/// One enum and the rows that map to it.
+/// One row and the enum it maps to: each field is reported on its own, so a
+/// variant one row's cases cover is not credited to another row of the same
+/// enum.
 struct Mapped {
+    enum_name: String,
     variants: Vec<String>,
-    rows: Vec<String>,
-    /// Documented in every row that maps to it.
+    row: String,
+    /// The variants this row documents as levels.
     documented: BTreeSet<String>,
+    /// This row's split of each level.
     splits: BTreeMap<String, Split>,
 }
 
@@ -528,7 +606,9 @@ fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
 
 /// The ways source code writes a serialized name: as it is, and as the
 /// Rust or TypeScript identifier (`allowed-with-msg`: `AllowedWithMsg`,
-/// `allowedWithMsg`).
+/// `allowedWithMsg`, `allowed_with_msg`, `ALLOWED_WITH_MSG`). Matched with
+/// their case, so `Alphabetical` is a spelling of `alphabetical` and
+/// `ALPHABETICAL` is one too, but `alphaBetical` is not.
 fn spellings(name: &str) -> Vec<String> {
     let words: Vec<&str> = name
         .split(['-', '_', '.'])
@@ -552,17 +632,19 @@ fn spellings(name: &str) -> Vec<String> {
             }
         })
         .collect();
-    let mut found = vec![name.to_string(), upper, lower, words.join("_")];
-    found.retain(|spelling| !spelling.is_empty());
+    let snake = words.join("_");
+    let mut found = vec![name.to_string(), upper, lower, snake.to_uppercase(), snake];
+    let mut seen = BTreeSet::new();
+    found.retain(|spelling| !spelling.is_empty() && seen.insert(spelling.clone()));
     found
 }
 
 /// An entry whose cited lines do not mention what it justifies: the
 /// variant of an unreachable entry, the field of a no_enum or unindexed
-/// entry, or the enum of an unindexed type. The name must appear as a whole
-/// word (`voting_status` is not mentioned by `kiosk_voting_status`), in any
-/// of its spellings, on the quoted line or [`super::CITATION_CONTEXT`] lines
-/// around it.
+/// entry, or the enum of an unindexed type. The name must appear on the
+/// quoted line itself (the line of a citation's last quote), as a whole word
+/// (`voting_status` is not mentioned by `kiosk_voting_status`) and with its
+/// case, in one of its [`spellings`].
 fn unmentioned(entry: &MapEntry, cited: &[(String, String)]) -> Vec<String> {
     let subject = ["variant", "field", "row"]
         .iter()
@@ -576,14 +658,15 @@ fn unmentioned(entry: &MapEntry, cited: &[(String, String)]) -> Vec<String> {
     }
     let places: Vec<&str> = cited.iter().map(|(place, _)| place.as_str()).collect();
     vec![format!(
-        "{}: the cited lines ({}, with {} lines around) never mention {term} as a whole word; cite the line that shows why",
+        "{}: the quoted lines ({}) never mention {term} as a whole word with its case ({}); quote the line that shows why",
         entry.place,
         places.join(", "),
-        super::CITATION_CONTEXT
+        spellings(&term).join(", ")
     )]
 }
 
-/// Whether any text names `term`, in any of its spellings, as a whole word.
+/// Whether any text names `term`, in one of its spellings, as a whole word
+/// and with its case.
 fn mentions<'a>(term: &str, texts: impl IntoIterator<Item = &'a str>) -> bool {
     let alternatives: Vec<String> = spellings(term)
         .iter()
@@ -591,7 +674,7 @@ fn mentions<'a>(term: &str, texts: impl IntoIterator<Item = &'a str>) -> bool {
         .collect();
     // `_` is a word character, so `\bvoting_status\b` is not found in
     // `kiosk_voting_status`.
-    let pattern = format!(r"(?i)\b(?:{})\b", alternatives.join("|"));
+    let pattern = format!(r"\b(?:{})\b", alternatives.join("|"));
     let Ok(word) = regex::Regex::new(&pattern) else {
         return false;
     };
@@ -616,7 +699,9 @@ pub fn compare(
     splits: &BTreeMap<String, Vec<(String, Split)>>,
 ) -> Checked {
     let mut problems = Vec::new();
-    let mut enums: IndexMap<String, Mapped> = IndexMap::new();
+    // One entry per row that maps to an enum, and each enum's variants.
+    let mut mapped_rows: Vec<Mapped> = Vec::new();
+    let mut enums: IndexMap<String, Vec<String>> = IndexMap::new();
     let names: BTreeSet<String> = rows.iter().map(Row::name).collect();
     for entry in mapping.rows.iter().chain(&mapping.no_enum) {
         if !names.contains(&entry.text("row")) {
@@ -669,17 +754,24 @@ pub fn compare(
                 ));
             }
         }
-        let mapped = enums.entry(enum_name.clone()).or_insert_with(|| Mapped {
-            documented: variants.iter().cloned().collect(),
-            variants: variants.clone(),
-            rows: Vec::new(),
-            splits: BTreeMap::new(),
-        });
-        mapped.rows.push(name.clone());
-        mapped.documented.retain(|variant| levels.contains(variant));
+        enums
+            .entry(enum_name.clone())
+            .or_insert_with(|| variants.clone());
+        let mut row_splits: BTreeMap<String, Split> = BTreeMap::new();
         for (level, split) in splits.get(&name).into_iter().flatten() {
-            mapped.splits.entry(level.clone()).or_default().merge(split);
+            row_splits.entry(level.clone()).or_default().merge(split);
         }
+        mapped_rows.push(Mapped {
+            enum_name: enum_name.clone(),
+            documented: variants
+                .iter()
+                .filter(|variant| levels.contains(variant))
+                .cloned()
+                .collect(),
+            variants: variants.clone(),
+            row: name.clone(),
+            splits: row_splits,
+        });
         for variant in &variants {
             if levels.contains(variant) {
                 if let Some(entry) = mapping.unreachable(&enum_name, variant) {
@@ -702,7 +794,7 @@ pub fn compare(
                 "{}: {enum_name} is not the enum of any row of this product",
                 entry.place
             )),
-            Some(mapped) if !mapped.variants.contains(&variant) => problems.push(format!(
+            Some(known) if !known.contains(&variant) => problems.push(format!(
                 "{}: {variant} is not a variant of {enum_name}",
                 entry.place
             )),
@@ -766,9 +858,11 @@ pub fn compare(
     let mut files = Vec::new();
     rust_files(&root.join(SOURCES), &mut files);
     files.sort();
-    let document_enums: Vec<Json> = enums
+    let mut sources: BTreeMap<String, Json> = BTreeMap::new();
+    let document_enums: Vec<Json> = mapped_rows
         .iter()
-        .map(|(enum_name, mapped)| {
+        .map(|mapped| {
+            let enum_name = &mapped.enum_name;
             let variants: Vec<Json> = mapped
                 .variants
                 .iter()
@@ -796,10 +890,14 @@ pub fn compare(
                     })
                 })
                 .collect();
+            let source = sources
+                .entry(enum_name.clone())
+                .or_insert_with(|| source_of(root, enum_name, &files))
+                .clone();
             json!({
                 "enum": enum_name,
-                "source": source_of(root, enum_name, &files),
-                "rows": mapped.rows,
+                "source": source,
+                "rows": [mapped.row],
                 "variants": variants,
             })
         })

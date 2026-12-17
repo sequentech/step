@@ -57,9 +57,11 @@ class SampleMemory(unittest.TestCase):
         (self.proc / str(pid) / "cgroup").write_text(f"0::/{name}.scope\n")
         self.cgroup_files(name, current=0, inactive=0, kills=0)
 
-    def cgroup_files(self, name, current, inactive, kills):
+    def cgroup_files(self, name, current, inactive, kills, cpu=None):
         directory = self.cgroup / f"{name}.scope"
         directory.mkdir(parents=True, exist_ok=True)
+        if cpu is not None:
+            (directory / "cpu.stat").write_text(f"usage_usec {cpu}\nuser_usec 1\n")
         (directory / "memory.stat").write_text(f"anon 1\ninactive_file {inactive}\n")
         (directory / "memory.events").write_text(f"low 0\noom 0\noom_kill {kills}\n")
         # memory.current last: the sampler reads the files once it is there.
@@ -104,7 +106,7 @@ class SampleMemory(unittest.TestCase):
     def last(self, service, condition=lambda fields: True):
         def find(lines):
             for fields in reversed(lines):
-                if len(fields) == 5 and fields[1] == service and condition(fields):
+                if len(fields) == 6 and fields[1] == service and condition(fields):
                     return fields
             return None
 
@@ -115,7 +117,8 @@ class SampleMemory(unittest.TestCase):
         self.container("keycloak", limit=0)
         self.start("windmill=windmill", "keycloak=keycloak")
         self.until(self.last("windmill"), "no sample of windmill")
-        self.assertEqual(self.lines()[:2], [["#", "service", "windmill", "2684354560"],
+        self.assertEqual(self.lines()[:3], [["#", "interval", "0.05"],
+                                            ["#", "service", "windmill", "2684354560"],
                                             ["#", "service", "keycloak", "0"]])  # fmt: skip
 
     def test_a_restarted_cgroup_keeps_the_kills_counted_before(self):
@@ -142,12 +145,24 @@ class SampleMemory(unittest.TestCase):
             events.write("trustee1\n")
         self.until(self.last("trustee1", lambda f: f[4] == "1"), "the evented kill was not counted")
 
+    def test_each_sample_carries_the_cgroups_cpu_time(self):
+        """Review round 5: the driver waits for the stack to go idle before it calibrates."""
+        self.container("windmill", pid=4100, limit=2684354560)
+        self.cgroup_files("windmill", current=1000, inactive=0, kills=0, cpu=123456)
+        self.start("windmill=windmill")
+        self.until(self.last("windmill", lambda f: f[5] == "123456"), "no CPU time of windmill")
+        self.cgroup_files("windmill", current=1000, inactive=0, kills=0, cpu=223456)
+        self.until(self.last("windmill", lambda f: f[5] == "223456"), "the CPU time did not grow")
+        # Without cpu.stat the CPU time is unknown.
+        (self.cgroup / "windmill.scope" / "cpu.stat").unlink()
+        self.until(self.last("windmill", lambda f: f[5] == "-"), "a missing cpu.stat was not -")
+
     def test_docker_stats_never_gives_the_hosts_memory_as_the_limit(self):
         self.container("keycloak", limit=0)
         self.container("harvest", limit=536870912)
         self.start("keycloak=keycloak", "harvest=harvest")
         keycloak = self.until(self.last("keycloak"), "no sample of keycloak")
-        self.assertEqual(keycloak[2:], [str(300 * 1024 * 1024), "0", "0"])
+        self.assertEqual(keycloak[2:], [str(300 * 1024 * 1024), "0", "0", "-"])
         harvest = self.until(self.last("harvest"), "no sample of harvest")
         self.assertEqual(harvest[3], "536870912")
 

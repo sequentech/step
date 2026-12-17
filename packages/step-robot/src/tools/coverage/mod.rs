@@ -194,7 +194,7 @@ pub fn expected_for(product: &str) -> [usize; 4] {
     if product == "ovcs" {
         [246, 38, 113, 268]
     } else {
-        [224, 34, 96, 233]
+        [225, 34, 97, 235]
     }
 }
 
@@ -842,8 +842,11 @@ pub fn citation_errors(place: &str, rationale: &str, root: &Path) -> Vec<String>
     errors
 }
 
-/// Lines on each side of a cited line that still count as what it shows.
-pub const CITATION_CONTEXT: usize = 3;
+/// The extensions of the source files a quoted citation may cite: code, not
+/// prose (no READMEs, documentation or the coverage files themselves).
+pub const CITED_SOURCES: [&str; 10] = [
+    "rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "py", "sql", "graphql",
+];
 
 /// A quoted citation: a repository path, a space and the quoted text of one
 /// of its lines in backticks (`` packages/x/src/a.rs `pub field: Option<String>` ``).
@@ -857,8 +860,7 @@ static QUOTE: LazyLock<Regex> = LazyLock::new(|| regex(r"`([^`\n]+)`"));
 /// What the quoted citations of one rationale show.
 #[derive(Debug, Default)]
 pub struct Quoted {
-    /// Each citation found, as `(citation, the line of its last quote with
-    /// CITATION_CONTEXT lines around it)`.
+    /// Each citation found, as `(citation, the line of its last quote)`.
     pub cited: Vec<(String, String)>,
     /// One line for each citation that names no file or text found there.
     pub errors: Vec<String>,
@@ -896,9 +898,25 @@ fn locate(text: &str, quotes: &[&str]) -> std::result::Result<usize, String> {
     Ok(at)
 }
 
+/// Why `path` cannot be cited, or `None`: a citation names a source file under
+/// `packages/` by its repository path (code, of [`CITED_SOURCES`]), never
+/// documentation, a README or the coverage files.
+fn uncitable(path: &str) -> Option<&'static str> {
+    let parts: Vec<&str> = path.split('/').collect();
+    if parts.first() != Some(&"packages") || parts.iter().any(|part| [".", ".."].contains(part)) {
+        return Some("which is not a source file under packages/ (cite it by its repository path)");
+    }
+    let extension = path.rsplit_once('.').map(|(_, extension)| extension);
+    if !extension.is_some_and(|extension| CITED_SOURCES.contains(&extension)) {
+        return Some("which is not source code (cite the code, not documentation)");
+    }
+    None
+}
+
 /// Reads the quoted citations of an `enum-map.json` rationale.
 ///
-/// A citation quotes the text it points at instead of giving a line number,
+/// Each cites a source file under `packages/` ([`uncitable`]). A citation
+/// quotes the text it points at instead of giving a line number,
 /// so an edit elsewhere in the file cannot break it, and a change of the
 /// line itself can: the quoted text must still be in the file, exactly once
 /// (or once after the text that narrows it). A `file:line` citation is an
@@ -919,25 +937,29 @@ pub fn quoted_citations(place: &str, rationale: &str, root: &Path) -> Quoted {
             .captures_iter(&captures[2])
             .filter_map(|quote| quote.get(1).map(|m| m.as_str()))
             .collect();
-        let Some(file) = [root.join(path), root.join("packages").join(path)]
-            .into_iter()
-            .find(|candidate| candidate.is_file())
-        else {
+        if let Some(refused) = uncitable(path) {
+            quoted
+                .errors
+                .push(format!("{place}: cites {path}, {refused}"));
+            continue;
+        }
+        let file = root.join(path);
+        if !file.is_file() {
             quoted.errors.push(format!(
                 "{place}: cites {path}, which is not a file of the repository"
             ));
             continue;
-        };
+        }
         let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap_or_default()).into_owned();
         match locate(&text, &quotes) {
             Ok(at) => {
                 let lines = py::splitlines(&text);
                 let index = text[..at].matches('\n').count();
-                let from = index.saturating_sub(CITATION_CONTEXT);
-                let to = (index + 1 + CITATION_CONTEXT).min(lines.len());
-                quoted
-                    .cited
-                    .push((captures[0].to_string(), lines[from..to].join("\n")));
+                let line = lines
+                    .get(index)
+                    .map(|line| line.to_string())
+                    .unwrap_or_default();
+                quoted.cited.push((captures[0].to_string(), line));
             }
             Err(error) => quoted.errors.push(format!("{place}: {path} {error}")),
         }

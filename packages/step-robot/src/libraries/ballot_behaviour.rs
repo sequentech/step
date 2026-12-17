@@ -1751,7 +1751,13 @@ fn kw_read_receipt(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
 const SETTLE_MS: f64 = 30_000.0;
 /// Animation frames in a row the voting screen must hold, unchanged, with
 /// Next shown and no dialog or review: a frame runs only once the main thread
-/// is free, so a pending encryption or route change shows within them.
+/// is free, so a pending encryption or route change shows within them. About
+/// half a second is enough: the portal encrypts inside the click handler that
+/// would wrongly continue (VotingScreen.tsx, finallyEncryptAndReview), so no
+/// frame runs until it has finished, and its route action then only reads the
+/// form and redirects to the review, which has no loader (electionRoutes.tsx):
+/// the path changes a few tasks later, well within these frames, and a later
+/// route ends the wait at once and fails the check.
 const SETTLED_FRAMES: u32 = 30;
 /// The review screen, whatever it shows.
 const REVIEW_SCREEN: &str = ".review-screen";

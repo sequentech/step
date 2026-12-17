@@ -10,7 +10,8 @@
 #       [--dry-run-only] | --down
 #   scripts/e2e/run.sh --suite battery ARGS...   (the same)
 #
-#   --lanes         lanes to run (default all four); core needs only the native tools
+#   --lanes         lanes to run, comma-separated without spaces (default all four); core
+#                   needs only the native tools
 #   --paths         battery directories or suite files under scripts/e2e/robot/battery
 #   --include, --exclude, --test  Robot filters, applied inside each lane's own tag
 #   --seed          seed of the seeded background suites and random elections
@@ -42,9 +43,13 @@
 #   STEP_E2E_BATTERY_COVERAGE  report (default) or strict
 #   STEP_E2E_IMAGE_TAG         tag of the portal images: local (default), a name, or tree
 #                              (HEAD plus a digest of uncommitted changes)
-#   STEP_E2E_LANE_MINUTES      per-lane budget; past it the lane's runner is interrupted
-#   STEP_E2E_SCOPE             full when the run is one shard of a full CI run (the Explorer's
-#                              diff then reads a shard's suite files as their directory)
+#   STEP_E2E_LANE_MINUTES      per-lane budget; past it the lane's runner is interrupted and
+#                              the lane fails (STEP_E2E_LANE_SECONDS, in seconds, takes
+#                              precedence: the script's tests use it)
+#   STEP_E2E_SCOPE             full when the run is one shard of a full CI run
+#   STEP_E2E_SHARD, STEP_E2E_PLAN  the CI shard this run is, and a full run's plan
+#                              (shard=lanes ...): the Explorer's diff reads a lane as whole
+#                              only when a report holds every shard the plan gave it
 #   STEP_E2E_MEMORY_SAMPLE_SECONDS  how often the plurality lane samples the services' memory
 #                              (default 1; scripts/e2e/sample-memory.sh)
 #   STEP_E2E_MIN_FREE_GB, STEP_E2E_WARN_FREE_GB  free-space gate (scripts/e2e/free_space.sh)
@@ -86,11 +91,17 @@ while (($#)); do
     esac
     shift
 done
-for lane in ${lanes//,/ }; do
-    case "$lane" in core|plurality|stack|browser) ;; *) echo "Unknown lane: $lane" >&2; exit 2 ;; esac
+# Each comma-separated name must be a lane as written: selected() and step-robot select match
+# names exactly, so "core, stack" would otherwise run core alone.
+IFS=, read -r -a lane_names <<< "$lanes"
+for lane in ${lane_names[@]+"${lane_names[@]}"}; do
+    case "$lane" in
+        core|plurality|stack|browser|'') ;;
+        *) echo "Unknown lane: '$lane' (--lanes takes lane names separated by commas, without spaces)" >&2; exit 2 ;;
+    esac
 done
 # --lanes , names no lane: nothing would run, and a run that runs nothing must not pass.
-[[ -n ${lanes//[, ]/} ]] || { echo "--lanes $lanes names no lane" >&2; exit 2; }
+[[ -n ${lanes//,/} ]] || { echo "--lanes $lanes names no lane" >&2; exit 2; }
 selected() { [[ ",$lanes," == *",$1,"* ]]; }
 stack_lanes=false
 for lane in plurality stack browser; do if selected "$lane"; then stack_lanes=true; fi; done
@@ -487,13 +498,19 @@ robot_in() {
     local container="$PROJECT-robot-$lane"
     # Past the lane budget step-robot gets SIGINT
     # inside its container (tini passes it on): it stops, fails the cases left and writes its
-    # output. 15 minutes later the container is killed.
-    if [[ -n ${STEP_E2E_LANE_MINUTES:-} ]]; then
+    # output. 15 minutes later the container is killed. A lane that ran past its budget fails,
+    # even when the cases it ran passed: the watchdog leaves a mark the lane's end reads.
+    local budget=${STEP_E2E_LANE_SECONDS:-}
+    if [[ -z $budget && -n ${STEP_E2E_LANE_MINUTES:-} ]]; then budget=$((STEP_E2E_LANE_MINUTES * 60)); fi
+    local overran="$OUTPUT/.lane-overran-$lane"
+    rm -f -- "$overran"
+    if [[ -n $budget ]]; then
         (
             trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
-            sleep $((STEP_E2E_LANE_MINUTES * 60)) & sleeper=$!
+            sleep "$budget" & sleeper=$!
             wait "$sleeper"
-            echo "Lane $lane used its ${STEP_E2E_LANE_MINUTES} minutes; stopping after the running case" >&2
+            echo "Lane $lane used its budget of $budget seconds; stopping after the running case" >&2
+            : > "$overran"
             $DOCKER kill --signal INT "$container" > /dev/null 2>&1 || exit 0
             sleep 900 & sleeper=$!
             wait "$sleeper"
@@ -514,6 +531,7 @@ robot_in() {
         --env "STEP_E2E_CREDENTIAL_ISSUER=$credential_issuer" --env "STEP_E2E_PRODUCT=$product" \
         --env "STEP_E2E_EVIDENCE_DIR=${STEP_E2E_EVIDENCE-/out/robot/$lane/evidence}" \
         --env "STEP_E2E_LANE=$lane" --env "STEP_E2E_PATHS=$paths" --env "STEP_E2E_SCOPE=${STEP_E2E_SCOPE:-}" \
+        --env "STEP_E2E_SHARD=${STEP_E2E_SHARD:-}" --env "STEP_E2E_PLAN=${STEP_E2E_PLAN:-}" \
         --env "STEP_E2E_COMMIT=$commit" \
         --env "STEP_E2E_RUN_ID=${GITHUB_RUN_ID:-}" \
         "${runner[@]}" \
@@ -524,6 +542,11 @@ robot_in() {
         --variable "RANDOM_STACK_SEEDS:${STEP_ROBOT_RANDOM_STACK_SEEDS:-1}" \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
     stop_watchdog
+    if [[ -f $overran ]]; then
+        rm -f -- "$overran"
+        echo "Lane $lane ran past its budget: it fails" >&2
+        if [[ " ${failed[*]-} " != *" $lane "* ]]; then failed+=("$lane"); fi
+    fi
     # A lane that wrote no output ran nothing anyone can read: it fails.
     if [[ ! -f $results/$lane/output.xml && " ${failed[*]-} " != *" $lane "* ]]; then failed+=("$lane"); fi
 }
