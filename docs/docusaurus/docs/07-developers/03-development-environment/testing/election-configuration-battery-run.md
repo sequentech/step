@@ -332,6 +332,14 @@ uncapped services, which other work on a shared host slows, and a CI runner is t
 The lane took 16 minutes of Robot time after a 74-second stack start (smoke case 108 s, load 170 s,
 10,000-ballot tally 157 s, 100,000-ballot tally 519 s).
 
+A third run, judged against the first two with the rules above, passed every value: the 100,000
+tally 233 s (allowed 271), its import 19.0 s, the key ceremony 23.3 s (allowed 42.8 with the tick),
+the fill 137 s (allowed 153, widened by the two runs' spread), mixing 1.26 and results 0.234 ms per
+ballot, the same bytes per ballot, and every peak memory within (Windmill 807 MiB). The results
+documents were seen 22.6 seconds after the tally's success (21.1 at 10,000 ballots), about one
+tick of the beat that starts the post-tally task; that first value has no baseline. The load case
+and the 10,000-ballot case were discarded: the runner's rates moved by 24% and 5.4% during them.
+
 ### Harness tools
 
 The runner, the workflow and the checks call the harness tools as step-robot subcommands
