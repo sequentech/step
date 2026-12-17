@@ -2006,9 +2006,7 @@ mod tests {
     #[test]
     fn deduplicated_ballot_styles_keep_every_velvet_lookup() {
         use sequent_core::types::ceremonies::CountingAlgType;
-        use velvet::pipes::do_tally::counting_algorithm::utils::{
-            get_area_tally_operation, get_area_weight,
-        };
+        use velvet::pipes::do_tally::counting_algorithm::utils::AreaBallotStyles;
         let fixture = fixture(ContestEncryptionPolicy::MULTIPLE_CONTESTS);
         let area_ids: Vec<String> = (0..6).map(|_| Uuid::new_v4().to_string()).collect();
         let styles: Vec<Arc<BallotStyle>> = vec![
@@ -2074,20 +2072,22 @@ mod tests {
         assert_eq!(deduplicated.len(), 4);
         assert_eq!(deduplicated, dedup_by_id(&duplicated));
 
+        let deduplicated_by_area = AreaBallotStyles::new(&deduplicated);
+        let duplicated_by_area = AreaBallotStyles::new(&duplicated);
         // areas with one style, two styles, and none at all
         for area_id in &area_ids {
             let area_uuid = Uuid::parse_str(area_id).unwrap();
             assert_eq!(
-                get_area_weight(&deduplicated, &area_uuid),
-                get_area_weight(&duplicated, &area_uuid),
+                deduplicated_by_area.weight(&area_uuid),
+                duplicated_by_area.weight(&area_uuid),
             );
             for counting_alg in [
                 CountingAlgType::PluralityAtLarge,
                 CountingAlgType::InstantRunoff,
             ] {
                 assert_eq!(
-                    get_area_tally_operation(&deduplicated, counting_alg.clone(), &area_uuid),
-                    get_area_tally_operation(&duplicated, counting_alg, &area_uuid),
+                    deduplicated_by_area.tally_operation(counting_alg.clone(), &area_uuid),
+                    duplicated_by_area.tally_operation(counting_alg, &area_uuid),
                 );
             }
             let first = |styles: &[BallotStyle]| {
@@ -2099,7 +2099,7 @@ mod tests {
             assert_eq!(first(&deduplicated), first(&duplicated));
         }
         assert_eq!(
-            *get_area_weight(&deduplicated, &Uuid::parse_str(&area_ids[0]).unwrap()),
+            *deduplicated_by_area.weight(&Uuid::parse_str(&area_ids[0]).unwrap()),
             Some(2)
         );
     }
