@@ -148,119 +148,16 @@ impl GenerateReports {
         is_consolidated: bool,
         contest_order: &ContestOrder,
     ) -> Result<Vec<ReportDataComputed>> {
-        let default_area_annotations: HashMap<String, String> =
-            HashMap::from([("registered_voters".to_string(), "0".to_string())]);
         let mut reports = reports
             .iter()
             .map(|report| {
-                let area_annotations: HashMap<String, String> = report
-                    .area
-                    .as_ref()
-                    .and_then(|area| areas_map.get(&area.id))
-                    .and_then(|area| area.annotations.clone())
-                    .map(|annotations| deserialize_value::<HashMap<String, String>>(annotations))
-                    .transpose()
-                    .unwrap_or(Some(default_area_annotations.clone()))
-                    .unwrap_or(default_area_annotations.clone());
-                let map_winners: HashMap<_, _> = report
-                    .winners
-                    .iter()
-                    .map(|winner_result| {
-                        (
-                            winner_result.candidate.id.clone(),
-                            winner_result.winning_position,
-                        )
-                    })
-                    .collect();
-
-                // We will sort the candidates in contest_result by the same
-                // criteria as in the ballot
-                let mut contest_result_opt = report.contest_result.clone();
-                let mut candidate_result = vec![];
-
-                if (contest_result_opt.is_some()) {
-                    let mut contest_result = contest_result_opt.clone().unwrap();
-
-                    contest_result.contest.name =
-                        contest_result.contest.name.as_ref().map(|name| {
-                            name.split('/')
-                                .next()
-                                .unwrap_or_default()
-                                .trim()
-                                .to_string()
-                        });
-
-                    sort_candidates(
-                        &mut contest_result.candidate_result,
-                        contest_result
-                            .contest
-                            .presentation
-                            .clone()
-                            .unwrap_or_default()
-                            .candidates_order
-                            .unwrap_or_default(),
-                    );
-
-                    // And we will sort the candidates in candidate_result by
-                    // winning position
-                    candidate_result = contest_result
-                        .candidate_result
-                        .iter()
-                        .map(|candidate_result| CandidateResultForReport {
-                            candidate: candidate_result.candidate.clone(),
-                            total_count: candidate_result.total_count,
-                            percentage_votes: candidate_result.percentage_votes,
-                            winning_position: map_winners
-                                .get(&candidate_result.candidate.id)
-                                .cloned(),
-                        })
-                        .collect();
-
-                    if matches!(
-                        report_candidates_order_policy(&contest_result.contest),
-                        Some(CandidatesOrderPolicy::SortByWinningPosition)
-                    ) {
-                        candidate_result.sort_by(|a, b| {
-                            a.winning_position
-                                .unwrap_or(usize::MAX)
-                                .cmp(&b.winning_position.unwrap_or(usize::MAX))
-                                .then_with(|| b.total_count.cmp(&a.total_count))
-                                .then_with(|| a.candidate.name.cmp(&b.candidate.name))
-                        });
-                    }
-                    sort_process_result_candidate_references(
-                        contest_result.process_results.as_mut(),
-                        &candidate_result,
-                    );
-                    contest_result_opt = Some(contest_result);
-                }
-                let participation_by_channel = contest_result_opt
-                    .as_ref()
-                    .map(participation_by_channel_rows)
-                    .unwrap_or_default();
-
-                ReportDataComputed {
-                    election_name: report.election_name.clone(),
-                    election_alias: report.election_alias.clone(),
-                    election_id: report.election_id.clone(),
-                    election_event_id: report.election_event_id.clone(),
-                    tenant_id: report.tenant_id.clone(),
-                    election_description: report.election_description.clone(),
-                    election_dates: report.election_dates.clone(),
-                    election_annotations: report.election_annotations.clone(),
-                    election_event_annotations: report.election_event_annotations.clone(),
-                    contest: report.contest.clone(),
-                    contest_result: contest_result_opt,
-                    area: report.area.clone(),
-                    area_annotations,
-                    candidate_result,
-                    show_candidate_results: should_show_candidate_results(report.contest.as_ref()),
-                    is_aggregate: false,
-                    tally_sheet_id: None,
-                    channel_type: report.channel_type.clone(),
-                    election_results: report.election_results.clone(),
-                    participation_by_channel,
-                }
+                compute_report(
+                    report,
+                    report
+                        .area
+                        .as_ref()
+                        .and_then(|area| areas_map.get(&area.id)),
+                )
             })
             .collect::<Vec<ReportDataComputed>>();
 
@@ -445,7 +342,7 @@ impl GenerateReports {
     }
 
     #[instrument(err, skip(self))]
-    fn read_contest_result(
+    pub(super) fn read_contest_result(
         &self,
         election_id: &Uuid,
         contest_id: Option<&Uuid>,
@@ -482,7 +379,7 @@ impl GenerateReports {
     }
 
     #[instrument(err, skip(self))]
-    fn read_winners(
+    pub(super) fn read_winners(
         &self,
         election_id: &Uuid,
         contest_id: Option<&Uuid>,
@@ -519,136 +416,14 @@ impl GenerateReports {
         Ok(res)
     }
 
+    /// Every report of every election at once. Prefer
+    /// [`GenerateReports::election_results`], which reads them in chunks.
     #[instrument(err, skip(self))]
     pub fn read_reports(&self) -> Result<Vec<ElectionReportDataComputed>> {
-        let mut election_reports: Vec<ElectionReportDataComputed> = vec![];
-
-        let config = self.get_config()?;
-        let multi_contest_encrypt = config
-            .tally_session_configuration
-            .clone()
-            .map(|c| {
-                c.contest_encryption_policy
-                    .map(|c| c == ContestEncryptionPolicy::MULTIPLE_CONTESTS)
-                    .unwrap_or(false)
-            })
-            .unwrap_or(false);
-
-        for election_input in &self.pipe_inputs.election_list {
-            let mut reports = vec![];
-            let areas_map: HashMap<String, TreeNodeArea> = election_input
-                .areas
-                .iter()
-                .map(|area| (area.id.clone(), area.clone()))
-                .collect();
-            for contest_input in &election_input.contest_list {
-                let contest_result = self.read_contest_result(
-                    &election_input.id,
-                    Some(&contest_input.id),
-                    None,
-                    false,
-                    None,
-                )?;
-
-                let winners = self.read_winners(
-                    &election_input.id,
-                    Some(&contest_input.id),
-                    None,
-                    false,
-                    None,
-                )?;
-
-                reports.push(ReportData {
-                    election_name: election_input.name.clone(),
-                    election_alias: election_input.alias.clone(),
-                    election_id: election_input.id.to_string(),
-                    election_event_id: contest_input.contest.election_event_id.clone(),
-                    tenant_id: contest_input.contest.tenant_id.clone(),
-                    election_description: election_input.description.clone(),
-                    election_dates: election_input.dates.clone(),
-                    election_annotations: election_input.annotations.clone(),
-                    election_event_annotations: election_input.election_event_annotations.clone(),
-                    contest: Some(contest_input.contest.clone()),
-                    contest_result: Some(contest_result),
-                    area: None,
-                    winners,
-                    channel_type: None,
-                    election_results: None,
-                });
-
-                for area in &contest_input.area_list {
-                    let contest_result = self.read_contest_result(
-                        &election_input.id,
-                        Some(&contest_input.id),
-                        Some(&area.id),
-                        false,
-                        None,
-                    )?;
-
-                    let winners = self.read_winners(
-                        &election_input.id,
-                        Some(&contest_input.id),
-                        Some(&area.id),
-                        false,
-                        None,
-                    )?;
-
-                    reports.push(ReportData {
-                        election_name: election_input.name.clone(),
-                        election_alias: election_input.alias.clone(),
-                        election_id: election_input.id.to_string(),
-                        election_event_id: contest_input.contest.election_event_id.clone(),
-                        tenant_id: contest_input.contest.tenant_id.clone(),
-                        election_description: election_input.description.clone(),
-                        election_dates: election_input.dates.clone(),
-                        election_annotations: election_input.annotations.clone(),
-                        election_event_annotations: election_input
-                            .election_event_annotations
-                            .clone(),
-                        contest: Some(contest_input.contest.clone()),
-                        contest_result: Some(contest_result),
-                        area: Some(BasicArea {
-                            id: area.id.to_string(),
-                            name: area.area.name.clone(),
-                        }),
-                        winners,
-                        channel_type: None,
-                        election_results: None,
-                    });
-                }
-            }
-
-            let is_blank_ballots_enabled = multi_contest_encrypt
-                && election_input
-                    .presentation
-                    .clone()
-                    .and_then(|p| p.blank_ballots_policy)
-                    == Some(BlankBallotsPolicy::ENABLED);
-
-            let blank_ballots = if is_blank_ballots_enabled {
-                reports
-                    .iter()
-                    .find(|r| r.area.is_none() && !is_acclaimed_report(r))
-                    .or_else(|| reports.iter().find(|r| r.area.is_none()))
-                    .and_then(|r| r.contest_result.as_ref())
-                    .and_then(|cr| cr.extended_metrics.as_ref())
-                    .map(|m| m.total_blank_ballots)
-            } else {
-                None
-            };
-
-            let computed_reports = self.compute_reports(reports, &areas_map, false)?;
-
-            election_reports.push(ElectionReportDataComputed {
-                election_id: election_input.id.clone().to_string(),
-                area: None,
-                census: election_input.census,
-                total_votes: election_input.total_votes,
-                blank_ballots,
-                reports: computed_reports,
-            });
-        }
-        Ok(election_reports)
+        self.election_results()?
+            .iter()
+            .map(|election| election.read_all())
+            .collect()
     }
 
     #[instrument(err, skip_all)]
@@ -1026,14 +801,14 @@ impl GenerateReports {
 
 /// The contest order of an election's reports.
 #[derive(Debug, Default)]
-struct ContestOrder {
-    contests_order: ContestsOrder,
+pub(super) struct ContestOrder {
+    pub(super) contests_order: ContestsOrder,
     /// Each contest's position in the election's contest list.
-    positions: HashMap<String, usize>,
+    pub(super) positions: HashMap<String, usize>,
 }
 
 impl ContestOrder {
-    fn of_election(election: &InputElectionConfig) -> Self {
+    pub(super) fn of_election(election: &InputElectionConfig) -> Self {
         ContestOrder {
             contests_order: election
                 .presentation
@@ -1581,7 +1356,7 @@ fn should_show_candidate_results(contest: Option<&Contest>) -> bool {
 
 /// Whether this report's contest is acclaimed, and so cannot answer for the
 /// ballot as a whole: it has no ballots at all and reports zero.
-fn is_acclaimed_report(report: &ReportData) -> bool {
+pub(super) fn is_acclaimed_report(report: &ReportData) -> bool {
     report
         .contest
         .as_ref()
@@ -1610,11 +1385,11 @@ fn report_contest(report: &ReportDataComputed) -> Option<&Contest> {
         .or_else(|| report.contest_result.as_ref().map(|result| &result.contest))
 }
 
-fn compare_text(left: &str, right: &str) -> Ordering {
+pub(super) fn compare_text(left: &str, right: &str) -> Ordering {
     left.to_lowercase().cmp(&right.to_lowercase())
 }
 
-fn compare_report_contests(
+pub(super) fn compare_report_contests(
     left: Option<&Contest>,
     right: Option<&Contest>,
     order: &ContestsOrder,
@@ -1668,6 +1443,118 @@ fn compare_report_contests(
                 .then(snapshot_order)
                 .then_with(|| left.id.cmp(&right.id))
         }
+    }
+}
+
+/// The report data of one report as the templates and the results tables
+/// read it. `area` is the report area's node in the election's area tree.
+pub(crate) fn compute_report(
+    report: &ReportData,
+    area: Option<&TreeNodeArea>,
+) -> ReportDataComputed {
+    let default_area_annotations: HashMap<String, String> =
+        HashMap::from([("registered_voters".to_string(), "0".to_string())]);
+    let area_annotations: HashMap<String, String> = area
+        .and_then(|area| area.annotations.clone())
+        .map(|annotations| deserialize_value::<HashMap<String, String>>(annotations))
+        .transpose()
+        .unwrap_or(Some(default_area_annotations.clone()))
+        .unwrap_or(default_area_annotations.clone());
+    let map_winners: HashMap<_, _> = report
+        .winners
+        .iter()
+        .map(|winner_result| {
+            (
+                winner_result.candidate.id.clone(),
+                winner_result.winning_position,
+            )
+        })
+        .collect();
+
+    // We will sort the candidates in contest_result by the same
+    // criteria as in the ballot
+    let mut contest_result_opt = report.contest_result.clone();
+    let mut candidate_result = vec![];
+
+    if (contest_result_opt.is_some()) {
+        let mut contest_result = contest_result_opt.clone().unwrap();
+
+        contest_result.contest.name = contest_result.contest.name.as_ref().map(|name| {
+            name.split('/')
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string()
+        });
+
+        sort_candidates(
+            &mut contest_result.candidate_result,
+            contest_result
+                .contest
+                .presentation
+                .clone()
+                .unwrap_or_default()
+                .candidates_order
+                .unwrap_or_default(),
+        );
+
+        // And we will sort the candidates in candidate_result by
+        // winning position
+        candidate_result = contest_result
+            .candidate_result
+            .iter()
+            .map(|candidate_result| CandidateResultForReport {
+                candidate: candidate_result.candidate.clone(),
+                total_count: candidate_result.total_count,
+                percentage_votes: candidate_result.percentage_votes,
+                winning_position: map_winners.get(&candidate_result.candidate.id).cloned(),
+            })
+            .collect();
+
+        if matches!(
+            report_candidates_order_policy(&contest_result.contest),
+            Some(CandidatesOrderPolicy::SortByWinningPosition)
+        ) {
+            candidate_result.sort_by(|a, b| {
+                a.winning_position
+                    .unwrap_or(usize::MAX)
+                    .cmp(&b.winning_position.unwrap_or(usize::MAX))
+                    .then_with(|| b.total_count.cmp(&a.total_count))
+                    .then_with(|| a.candidate.name.cmp(&b.candidate.name))
+            });
+        }
+        sort_process_result_candidate_references(
+            contest_result.process_results.as_mut(),
+            &candidate_result,
+        );
+        contest_result_opt = Some(contest_result);
+    }
+    let participation_by_channel = contest_result_opt
+        .as_ref()
+        .map(participation_by_channel_rows)
+        .unwrap_or_default();
+
+    ReportDataComputed {
+        election_name: report.election_name.clone(),
+        election_alias: report.election_alias.clone(),
+        election_id: report.election_id.clone(),
+        election_event_id: report.election_event_id.clone(),
+        tenant_id: report.tenant_id.clone(),
+        election_description: report.election_description.clone(),
+        election_dates: report.election_dates.clone(),
+        election_annotations: report.election_annotations.clone(),
+        election_event_annotations: report.election_event_annotations.clone(),
+        contest: report.contest.clone(),
+        contest_result: contest_result_opt,
+        area: report.area.clone(),
+        area_annotations,
+        candidate_result,
+        show_candidate_results: should_show_candidate_results(report.contest.as_ref()),
+        is_aggregate: false,
+        tally_sheet_id: None,
+        channel_type: report.channel_type.clone(),
+        election_results: report.election_results.clone(),
+        participation_by_channel,
     }
 }
 
@@ -2516,3 +2403,7 @@ mod number_format_tests {
 #[cfg(test)]
 #[path = "tests.rs"]
 mod synthetic_tally_tests;
+
+#[cfg(test)]
+#[path = "results_reader_tests.rs"]
+mod results_reader_tests;

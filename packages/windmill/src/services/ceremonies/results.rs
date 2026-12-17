@@ -37,55 +37,70 @@ use uuid::Uuid;
 use velvet::cli::state::State;
 use velvet::pipes::do_tally::stored_count;
 use velvet::pipes::generate_db::DATABASE_FILENAME;
-use velvet::pipes::generate_reports::ElectionReportDataComputed;
+use velvet::pipes::generate_reports::{
+    ElectionReportDataComputed, ElectionResults, ReportDataComputed,
+};
 use velvet::pipes::pipe_name::PipeNameOutputDir;
 
-#[instrument(skip_all)]
-pub async fn save_results(
-    hasura_transaction: &Transaction<'_>,
-    results: &[ElectionReportDataComputed],
+/// The results_election row of an election.
+fn results_election_row(
+    election: &ElectionReportDataComputed,
     tenant_id: &str,
     election_event_id: &str,
     results_event_id: &str,
-) -> Result<()> {
-    let mut results_contests: Vec<ResultsContest> = Vec::new();
-    let mut results_area_contests: Vec<ResultsAreaContest> = Vec::new();
-    let mut results_elections: Vec<ResultsElection> = Vec::new();
-    let mut results_contest_candidates: Vec<ResultsContestCandidate> = Vec::new();
-    let mut results_area_contest_candidates: Vec<ResultsAreaContestCandidate> = Vec::new();
-    for election in results {
-        let total_voters_percent: f64 =
-            (election.total_votes as f64) / (cmp::max(election.census, 1) as f64);
-        // Percentage over total votes cast, not census: a blank ballot is a
-        // valid cast ballot.
-        let blank_ballots_percent: Option<f64> = election
+) -> Result<ResultsElection> {
+    let total_voters_percent: f64 =
+        (election.total_votes as f64) / (cmp::max(election.census, 1) as f64);
+    // Percentage over total votes cast, not census: a blank ballot is a
+    // valid cast ballot.
+    let blank_ballots_percent: Option<f64> = election
+        .blank_ballots
+        .map(|n| (n as f64) / (cmp::max(election.total_votes, 1) as f64));
+    Ok(ResultsElection {
+        id: Uuid::new_v4().into(),
+        tenant_id: tenant_id.into(),
+        election_event_id: election_event_id.into(),
+        election_id: election.election_id.clone(),
+        results_event_id: results_event_id.into(),
+        name: None,
+        elegible_census: Some(stored_count(election.census, "census")?),
+        total_voters: Some(stored_count(election.total_votes, "voters")?),
+        created_at: None,
+        last_updated_at: None,
+        labels: None,
+        annotations: None,
+        total_voters_percent: Some(total_voters_percent.clamp(0.0, 1.0).try_into()?),
+        documents: None,
+        blank_ballots: election
             .blank_ballots
-            .map(|n| (n as f64) / (cmp::max(election.total_votes, 1) as f64));
-        results_elections.push(ResultsElection {
-            id: Uuid::new_v4().into(),
-            tenant_id: tenant_id.into(),
-            election_event_id: election_event_id.into(),
-            election_id: election.election_id.clone(),
-            results_event_id: results_event_id.into(),
-            name: None,
-            elegible_census: Some(stored_count(election.census, "census")?),
-            total_voters: Some(stored_count(election.total_votes, "voters")?),
-            created_at: None,
-            last_updated_at: None,
-            labels: None,
-            annotations: None,
-            total_voters_percent: Some(total_voters_percent.clamp(0.0, 1.0).try_into()?),
-            documents: None,
-            blank_ballots: election
-                .blank_ballots
-                .map(|n| stored_count(n, "blank ballots"))
-                .transpose()?,
-            blank_ballots_percent: blank_ballots_percent
-                .map(|p| p.clamp(0.0, 1.0).try_into())
-                .transpose()?,
-        });
+            .map(|n| stored_count(n, "blank ballots"))
+            .transpose()?,
+        blank_ballots_percent: blank_ballots_percent
+            .map(|p| p.clamp(0.0, 1.0).try_into())
+            .transpose()?,
+    })
+}
 
-        for contest in &election.reports {
+/// The results rows of some of an election's reports.
+#[derive(Default)]
+struct ResultsReportRows {
+    contests: Vec<ResultsContest>,
+    area_contests: Vec<ResultsAreaContest>,
+    contest_candidates: Vec<ResultsContestCandidate>,
+    area_contest_candidates: Vec<ResultsAreaContestCandidate>,
+}
+
+impl ResultsReportRows {
+    /// Adds the rows of `reports`, reports of election `election_id`.
+    fn add_reports(
+        &mut self,
+        election_id: &str,
+        reports: &[ReportDataComputed],
+        tenant_id: &str,
+        election_event_id: &str,
+        results_event_id: &str,
+    ) -> Result<()> {
+        for contest in reports {
             let (Some(contest_result), Some(current_contest)) =
                 (contest.contest_result.as_ref(), contest.contest.as_ref())
             else {
@@ -120,11 +135,11 @@ pub async fn save_results(
             }
 
             if let Some(area) = &contest.area {
-                results_area_contests.push(ResultsAreaContest {
+                self.area_contests.push(ResultsAreaContest {
                     id: Uuid::new_v4().into(),
                     tenant_id: tenant_id.into(),
                     election_event_id: election_event_id.into(),
-                    election_id: election.election_id.clone(),
+                    election_id: election_id.to_string(),
                     contest_id: current_contest.id.clone(),
                     area_id: area.id.clone(),
                     results_event_id: results_event_id.into(),
@@ -196,32 +211,38 @@ pub async fn save_results(
 
                 for candidate in &contest.candidate_result {
                     let cast_votes_percent: f64 = candidate.percentage_votes / 100.0;
-                    results_area_contest_candidates.push(ResultsAreaContestCandidate {
-                        id: Uuid::new_v4().into(),
-                        tenant_id: tenant_id.into(),
-                        election_event_id: election_event_id.into(),
-                        election_id: election.election_id.clone(),
-                        contest_id: current_contest.id.clone(),
-                        candidate_id: candidate.candidate.id.clone(),
-                        results_event_id: results_event_id.into(),
-                        area_id: area.id.clone(),
-                        cast_votes: Some(stored_count(candidate.total_count, "candidate votes")?),
-                        cast_votes_percent: Some(cast_votes_percent.clamp(0.0, 1.0).try_into()?),
-                        winning_position: candidate.winning_position.map(|val| val as i64),
-                        points: None,
-                        created_at: None,
-                        last_updated_at: None,
-                        labels: None,
-                        annotations: None,
-                        documents: None,
-                    });
+                    self.area_contest_candidates
+                        .push(ResultsAreaContestCandidate {
+                            id: Uuid::new_v4().into(),
+                            tenant_id: tenant_id.into(),
+                            election_event_id: election_event_id.into(),
+                            election_id: election_id.to_string(),
+                            contest_id: current_contest.id.clone(),
+                            candidate_id: candidate.candidate.id.clone(),
+                            results_event_id: results_event_id.into(),
+                            area_id: area.id.clone(),
+                            cast_votes: Some(stored_count(
+                                candidate.total_count,
+                                "candidate votes",
+                            )?),
+                            cast_votes_percent: Some(
+                                cast_votes_percent.clamp(0.0, 1.0).try_into()?,
+                            ),
+                            winning_position: candidate.winning_position.map(|val| val as i64),
+                            points: None,
+                            created_at: None,
+                            last_updated_at: None,
+                            labels: None,
+                            annotations: None,
+                            documents: None,
+                        });
                 }
             } else {
-                results_contests.push(ResultsContest {
+                self.contests.push(ResultsContest {
                     id: Uuid::new_v4().into(),
                     tenant_id: tenant_id.into(),
                     election_event_id: election_event_id.into(),
-                    election_id: election.election_id.clone(),
+                    election_id: election_id.to_string(),
                     contest_id: current_contest.id.clone(),
                     results_event_id: results_event_id.into(),
                     elegible_census: Some(stored_count(contest_result.census, "census")?),
@@ -297,11 +318,11 @@ pub async fn save_results(
 
                 for candidate in &contest.candidate_result {
                     let cast_votes_percent: f64 = candidate.percentage_votes / 100.0;
-                    results_contest_candidates.push(ResultsContestCandidate {
+                    self.contest_candidates.push(ResultsContestCandidate {
                         id: Uuid::new_v4().into(),
                         tenant_id: tenant_id.into(),
                         election_event_id: election_event_id.into(),
-                        election_id: election.election_id.clone(),
+                        election_id: election_id.to_string(),
                         contest_id: current_contest.id.clone(),
                         candidate_id: candidate.candidate.id.clone(),
                         results_event_id: results_event_id.into(),
@@ -318,25 +339,82 @@ pub async fn save_results(
                 }
             }
         }
+        Ok(())
     }
-    insert_results_contests(
-        hasura_transaction,
-        tenant_id.into(),
-        election_event_id.into(),
-        results_event_id.into(),
-        results_contests,
-    )
-    .await?;
 
-    insert_results_area_contests(
-        hasura_transaction,
-        tenant_id.into(),
-        election_event_id.into(),
-        results_event_id.into(),
-        results_area_contests,
-    )
-    .await?;
+    /// Inserts the rows, each table's in one call.
+    async fn insert(
+        self,
+        hasura_transaction: &Transaction<'_>,
+        tenant_id: &str,
+        election_event_id: &str,
+        results_event_id: &str,
+    ) -> Result<()> {
+        if !self.contests.is_empty() {
+            insert_results_contests(
+                hasura_transaction,
+                tenant_id.into(),
+                election_event_id.into(),
+                results_event_id.into(),
+                self.contests,
+            )
+            .await?;
+        }
+        if !self.area_contests.is_empty() {
+            insert_results_area_contests(
+                hasura_transaction,
+                tenant_id.into(),
+                election_event_id.into(),
+                results_event_id.into(),
+                self.area_contests,
+            )
+            .await?;
+        }
+        if !self.contest_candidates.is_empty() {
+            insert_results_contest_candidates(
+                hasura_transaction,
+                tenant_id,
+                election_event_id,
+                results_event_id,
+                self.contest_candidates,
+            )
+            .await?;
+        }
+        if !self.area_contest_candidates.is_empty() {
+            insert_results_area_contest_candidates(
+                hasura_transaction,
+                tenant_id,
+                election_event_id,
+                results_event_id,
+                self.area_contest_candidates,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+}
 
+/// Inserts the results rows of the elections' reports, one chunk of reports
+/// at a time, in the transaction.
+#[instrument(skip_all)]
+pub async fn save_results(
+    hasura_transaction: &Transaction<'_>,
+    elections: &[ElectionResults<'_>],
+    tenant_id: &str,
+    election_event_id: &str,
+    results_event_id: &str,
+) -> Result<()> {
+    let results_elections = elections
+        .iter()
+        .map(|election| {
+            results_election_row(
+                &election.summary(),
+                tenant_id,
+                election_event_id,
+                results_event_id,
+            )
+        })
+        .collect::<Result<Vec<ResultsElection>>>()?;
     insert_results_elections(
         hasura_transaction,
         tenant_id,
@@ -346,23 +424,26 @@ pub async fn save_results(
     )
     .await?;
 
-    insert_results_contest_candidates(
-        hasura_transaction,
-        tenant_id,
-        election_event_id,
-        results_event_id,
-        results_contest_candidates,
-    )
-    .await?;
-
-    insert_results_area_contest_candidates(
-        hasura_transaction,
-        tenant_id,
-        election_event_id,
-        results_event_id,
-        results_area_contest_candidates,
-    )
-    .await?;
+    for election in elections {
+        let election_id = election.election().id.to_string();
+        for chunk in election.chunks() {
+            let mut rows = ResultsReportRows::default();
+            rows.add_reports(
+                &election_id,
+                &chunk?,
+                tenant_id,
+                election_event_id,
+                results_event_id,
+            )?;
+            rows.insert(
+                hasura_transaction,
+                tenant_id,
+                election_event_id,
+                results_event_id,
+            )
+            .await?;
+        }
+    }
 
     Ok(())
 }
@@ -436,10 +517,16 @@ pub async fn process_results_tables(
     .await?;
 
     if let (Some(results_event_id), Some(state)) = (results_event_id_opt.clone(), state_opt) {
-        if let Ok(results) = state.get_results(false) {
+        // Results that can't be listed (the tally hasn't run every pipe) are
+        // not saved. Reading one that is listed but missing fails the save.
+        let reader = state.results_reader(false).ok();
+        let elections = reader
+            .as_ref()
+            .and_then(|reader| reader.election_results().ok());
+        if let Some(elections) = elections {
             save_results(
                 hasura_transaction,
-                &results,
+                &elections,
                 tenant_id,
                 election_event_id,
                 &results_event_id,
@@ -447,7 +534,7 @@ pub async fn process_results_tables(
             .await?;
             save_result_documents(
                 hasura_transaction,
-                results,
+                &elections,
                 tenant_id,
                 election_event_id,
                 &results_event_id,
@@ -571,5 +658,123 @@ pub async fn populate_results_tables(
         Ok((results_event_id_opt, Some(documents)))
     } else {
         Ok((results_event_id_opt, None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sequent_core::ballot::{Candidate, Contest};
+    use std::collections::HashMap;
+    use velvet::pipes::do_tally::ContestResult;
+    use velvet::pipes::generate_reports::{BasicArea, CandidateResultForReport};
+
+    /// Contest and area-contest reports with results and candidates.
+    fn reports(contests: usize, areas: usize) -> Vec<ReportDataComputed> {
+        let mut reports = vec![];
+        for contest_index in 0..contests {
+            let contest = Contest {
+                id: format!("contest-{contest_index}"),
+                election_id: "election".to_string(),
+                ..Default::default()
+            };
+            let candidate_result = (0..3)
+                .map(|candidate_index| CandidateResultForReport {
+                    candidate: Candidate {
+                        id: format!("candidate-{contest_index}-{candidate_index}"),
+                        ..Default::default()
+                    },
+                    total_count: (contest_index * 10 + candidate_index) as u64,
+                    percentage_votes: candidate_index as f64,
+                    winning_position: (candidate_index == 0).then_some(1),
+                })
+                .collect::<Vec<_>>();
+            for area_index in std::iter::once(None).chain((0..areas).map(Some)) {
+                reports.push(ReportDataComputed {
+                    election_name: "Election".to_string(),
+                    election_alias: String::new(),
+                    election_id: "election".to_string(),
+                    election_event_id: "event".to_string(),
+                    tenant_id: "tenant".to_string(),
+                    contest: Some(contest.clone()),
+                    contest_result: Some(ContestResult {
+                        contest: contest.clone(),
+                        total_votes: (contest_index + area_index.unwrap_or(0)) as u64,
+                        ..Default::default()
+                    }),
+                    election_description: String::new(),
+                    election_dates: None,
+                    election_annotations: HashMap::new(),
+                    election_event_annotations: HashMap::new(),
+                    area: area_index.map(|area_index| BasicArea {
+                        id: format!("area-{area_index}"),
+                        name: format!("Area {area_index}"),
+                    }),
+                    area_annotations: HashMap::new(),
+                    is_aggregate: false,
+                    tally_sheet_id: None,
+                    candidate_result: candidate_result.clone(),
+                    channel_type: None,
+                    election_results: None,
+                    participation_by_channel: vec![],
+                    show_candidate_results: false,
+                });
+            }
+        }
+        reports
+    }
+
+    /// The rows as JSON, without their random ids.
+    fn without_ids<T: serde::Serialize>(rows: &[T]) -> Vec<serde_json::Value> {
+        rows.iter()
+            .map(|row| {
+                let mut value = serde_json::to_value(row).unwrap();
+                value.as_object_mut().unwrap().remove("id");
+                value
+            })
+            .collect()
+    }
+
+    fn rows_in_chunks(reports: &[ReportDataComputed], chunk: usize) -> ResultsReportRows {
+        let mut all = ResultsReportRows::default();
+        for chunk in reports.chunks(chunk) {
+            let mut rows = ResultsReportRows::default();
+            rows.add_reports("election", chunk, "tenant", "event", "results-event")
+                .unwrap();
+            all.contests.extend(rows.contests);
+            all.area_contests.extend(rows.area_contests);
+            all.contest_candidates.extend(rows.contest_candidates);
+            all.area_contest_candidates
+                .extend(rows.area_contest_candidates);
+        }
+        all
+    }
+
+    /// Rows added a chunk of reports at a time, as save_results inserts
+    /// them, are the rows of all the reports at once.
+    #[test]
+    fn rows_of_report_chunks_are_the_rows_of_all_reports() {
+        let reports = reports(5, 7);
+        let expected = rows_in_chunks(&reports, reports.len());
+        assert_eq!(expected.contests.len(), 5);
+        assert_eq!(expected.area_contests.len(), 35);
+        assert_eq!(expected.contest_candidates.len(), 15);
+        assert_eq!(expected.area_contest_candidates.len(), 105);
+        for chunk in [1, 2, 3, 8, 13] {
+            let rows = rows_in_chunks(&reports, chunk);
+            assert_eq!(without_ids(&rows.contests), without_ids(&expected.contests));
+            assert_eq!(
+                without_ids(&rows.area_contests),
+                without_ids(&expected.area_contests)
+            );
+            assert_eq!(
+                without_ids(&rows.contest_candidates),
+                without_ids(&expected.contest_candidates)
+            );
+            assert_eq!(
+                without_ids(&rows.area_contest_candidates),
+                without_ids(&expected.area_contest_candidates)
+            );
+        }
     }
 }

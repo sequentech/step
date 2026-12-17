@@ -17,7 +17,9 @@ use walkdir::WalkDir;
 use crate::cli::state::Stage;
 use crate::pipes::decode_ballots::OUTPUT_DECODED_BALLOTS_FILE;
 use crate::pipes::do_tally::stored_count;
-use crate::pipes::generate_reports::{ElectionReportDataComputed, GenerateReports};
+use crate::pipes::generate_reports::{
+    ElectionReportDataComputed, ElectionResults, GenerateReports, ReportDataComputed,
+};
 use crate::pipes::pipe_inputs::{self, ensure_unbatched, PipeInputs};
 use crate::pipes::pipe_name::{PipeName, PipeNameOutputDir};
 use crate::pipes::Pipe;
@@ -116,14 +118,14 @@ impl GenerateDatabase {
 impl Pipe for GenerateDatabase {
     #[instrument(err, skip_all, name = "GenerateDatabase::exec")]
     fn exec(&self) -> crate::pipes::error::Result<()> {
-        let reports = self.reports.read_reports()?;
+        let elections = self.reports.election_results()?;
 
         let config = self.get_config()?;
 
         populate_results_tables(
             &self.reports.pipe_inputs.root_path_database,
             &self.output_dir,
-            reports,
+            &elections,
             &config,
         )?;
 
@@ -131,11 +133,11 @@ impl Pipe for GenerateDatabase {
     }
 }
 
-#[instrument(skip(state_opt, config))]
+#[instrument(skip(elections, config))]
 pub fn populate_results_tables(
     input_database_path: &Path,
     output_database_path: &Path,
-    state_opt: Vec<ElectionReportDataComputed>,
+    elections: &[ElectionResults<'_>],
     config: &PipeConfigGenerateDatabase,
 ) -> Result<()> {
     let input_database_path = input_database_path.join(&config.database_filename);
@@ -171,7 +173,7 @@ pub fn populate_results_tables(
             }
 
             let result = process_results_tables(
-                state_opt,
+                elections,
                 &config.tenant_id,
                 &config.election_event_id,
                 &sqlite_transaction,
@@ -337,7 +339,7 @@ fn extract_ids_from_path(path: &Path) -> anyhow::Result<(String, String, String)
 
 #[instrument(skip_all)]
 pub async fn process_results_tables(
-    results: Vec<ElectionReportDataComputed>,
+    elections: &[ElectionResults<'_>],
     tenant_id: &str,
     election_event_id: &str,
     sqlite_transaction: &SqliteTransaction<'_>,
@@ -345,9 +347,9 @@ pub async fn process_results_tables(
     let results_event_id =
         generate_results_id_if_necessary(sqlite_transaction, tenant_id, election_event_id).await?;
 
-    save_results(
+    save_results_in_chunks(
         sqlite_transaction,
-        &results,
+        elections,
         tenant_id,
         election_event_id,
         &results_event_id,
@@ -376,52 +378,65 @@ pub async fn generate_results_id_if_necessary(
     Ok(results_event_id)
 }
 
-#[instrument(skip_all)]
-pub async fn save_results(
-    sqlite_transaction: &SqliteTransaction<'_>,
-    results: &[ElectionReportDataComputed],
+/// The results_election row of an election.
+fn results_election_row(
+    election: &ElectionReportDataComputed,
     tenant_id: &str,
     election_event_id: &str,
     results_event_id: &str,
-) -> anyhow::Result<()> {
-    let mut results_contests: Vec<ResultsContest> = Vec::new();
-    let mut results_area_contests: Vec<ResultsAreaContest> = Vec::new();
-    let mut results_elections: Vec<ResultsElection> = Vec::new();
-    let mut results_contest_candidates: Vec<ResultsContestCandidate> = Vec::new();
-    let mut results_area_contest_candidates: Vec<ResultsAreaContestCandidate> = Vec::new();
-    for election in results {
-        let total_voters_percent: f64 =
-            (election.total_votes as f64) / (cmp::max(election.census, 1) as f64);
-        // Percentage over total votes cast, not census: a blank ballot is a
-        // valid cast ballot.
-        let blank_ballots_percent: Option<f64> = election
+) -> anyhow::Result<ResultsElection> {
+    let total_voters_percent: f64 =
+        (election.total_votes as f64) / (cmp::max(election.census, 1) as f64);
+    // Percentage over total votes cast, not census: a blank ballot is a
+    // valid cast ballot.
+    let blank_ballots_percent: Option<f64> = election
+        .blank_ballots
+        .map(|n| (n as f64) / (cmp::max(election.total_votes, 1) as f64));
+    Ok(ResultsElection {
+        id: Uuid::new_v4().into(),
+        tenant_id: tenant_id.into(),
+        election_event_id: election_event_id.into(),
+        election_id: election.election_id.clone(),
+        results_event_id: results_event_id.into(),
+        name: None,
+        elegible_census: Some(stored_count(election.census, "census")?),
+        total_voters: Some(stored_count(election.total_votes, "voters")?),
+        created_at: None,
+        last_updated_at: None,
+        labels: None,
+        annotations: None,
+        total_voters_percent: Some(total_voters_percent.clamp(0.0, 1.0).try_into()?),
+        documents: None,
+        blank_ballots: election
             .blank_ballots
-            .map(|n| (n as f64) / (cmp::max(election.total_votes, 1) as f64));
-        results_elections.push(ResultsElection {
-            id: Uuid::new_v4().into(),
-            tenant_id: tenant_id.into(),
-            election_event_id: election_event_id.into(),
-            election_id: election.election_id.clone(),
-            results_event_id: results_event_id.into(),
-            name: None,
-            elegible_census: Some(stored_count(election.census, "census")?),
-            total_voters: Some(stored_count(election.total_votes, "voters")?),
-            created_at: None,
-            last_updated_at: None,
-            labels: None,
-            annotations: None,
-            total_voters_percent: Some(total_voters_percent.clamp(0.0, 1.0).try_into()?),
-            documents: None,
-            blank_ballots: election
-                .blank_ballots
-                .map(|n| stored_count(n, "blank ballots"))
-                .transpose()?,
-            blank_ballots_percent: blank_ballots_percent
-                .map(|p| p.clamp(0.0, 1.0).try_into())
-                .transpose()?,
-        });
+            .map(|n| stored_count(n, "blank ballots"))
+            .transpose()?,
+        blank_ballots_percent: blank_ballots_percent
+            .map(|p| p.clamp(0.0, 1.0).try_into())
+            .transpose()?,
+    })
+}
 
-        for contest in &election.reports {
+/// The results rows of some of an election's reports.
+#[derive(Default)]
+struct ResultsReportRows {
+    contests: Vec<ResultsContest>,
+    area_contests: Vec<ResultsAreaContest>,
+    contest_candidates: Vec<ResultsContestCandidate>,
+    area_contest_candidates: Vec<ResultsAreaContestCandidate>,
+}
+
+impl ResultsReportRows {
+    /// Adds the rows of `reports`, reports of election `election_id`.
+    fn add_reports(
+        &mut self,
+        election_id: &str,
+        reports: &[ReportDataComputed],
+        tenant_id: &str,
+        election_event_id: &str,
+        results_event_id: &str,
+    ) -> anyhow::Result<()> {
+        for contest in reports {
             let (Some(contest_result), Some(current_contest)) =
                 (contest.contest_result.as_ref(), contest.contest.as_ref())
             else {
@@ -456,11 +471,11 @@ pub async fn save_results(
             }
 
             if let Some(area) = &contest.area {
-                results_area_contests.push(ResultsAreaContest {
+                self.area_contests.push(ResultsAreaContest {
                     id: Uuid::new_v4().into(),
                     tenant_id: tenant_id.into(),
                     election_event_id: election_event_id.into(),
-                    election_id: election.election_id.clone(),
+                    election_id: election_id.to_string(),
                     contest_id: current_contest.id.clone(),
                     area_id: area.id.clone(),
                     results_event_id: results_event_id.into(),
@@ -532,32 +547,38 @@ pub async fn save_results(
 
                 for candidate in &contest.candidate_result {
                     let cast_votes_percent: f64 = candidate.percentage_votes / 100.0;
-                    results_area_contest_candidates.push(ResultsAreaContestCandidate {
-                        id: Uuid::new_v4().into(),
-                        tenant_id: tenant_id.into(),
-                        election_event_id: election_event_id.into(),
-                        election_id: election.election_id.clone(),
-                        contest_id: current_contest.id.clone(),
-                        candidate_id: candidate.candidate.id.clone(),
-                        results_event_id: results_event_id.into(),
-                        area_id: area.id.clone(),
-                        cast_votes: Some(stored_count(candidate.total_count, "candidate votes")?),
-                        cast_votes_percent: Some(cast_votes_percent.clamp(0.0, 1.0).try_into()?),
-                        winning_position: candidate.winning_position.map(|val| val as i64),
-                        points: None,
-                        created_at: None,
-                        last_updated_at: None,
-                        labels: None,
-                        annotations: None,
-                        documents: None,
-                    });
+                    self.area_contest_candidates
+                        .push(ResultsAreaContestCandidate {
+                            id: Uuid::new_v4().into(),
+                            tenant_id: tenant_id.into(),
+                            election_event_id: election_event_id.into(),
+                            election_id: election_id.to_string(),
+                            contest_id: current_contest.id.clone(),
+                            candidate_id: candidate.candidate.id.clone(),
+                            results_event_id: results_event_id.into(),
+                            area_id: area.id.clone(),
+                            cast_votes: Some(stored_count(
+                                candidate.total_count,
+                                "candidate votes",
+                            )?),
+                            cast_votes_percent: Some(
+                                cast_votes_percent.clamp(0.0, 1.0).try_into()?,
+                            ),
+                            winning_position: candidate.winning_position.map(|val| val as i64),
+                            points: None,
+                            created_at: None,
+                            last_updated_at: None,
+                            labels: None,
+                            annotations: None,
+                            documents: None,
+                        });
                 }
             } else {
-                results_contests.push(ResultsContest {
+                self.contests.push(ResultsContest {
                     id: Uuid::new_v4().into(),
                     tenant_id: tenant_id.into(),
                     election_event_id: election_event_id.into(),
-                    election_id: election.election_id.clone(),
+                    election_id: election_id.to_string(),
                     contest_id: current_contest.id.clone(),
                     results_event_id: results_event_id.into(),
                     elegible_census: Some(stored_count(contest_result.census, "census")?),
@@ -636,11 +657,11 @@ pub async fn save_results(
 
                 for candidate in &contest.candidate_result {
                     let cast_votes_percent: f64 = candidate.percentage_votes / 100.0;
-                    results_contest_candidates.push(ResultsContestCandidate {
+                    self.contest_candidates.push(ResultsContestCandidate {
                         id: Uuid::new_v4().into(),
                         tenant_id: tenant_id.into(),
                         election_event_id: election_event_id.into(),
-                        election_id: election.election_id.clone(),
+                        election_id: election_id.to_string(),
                         contest_id: current_contest.id.clone(),
                         candidate_id: candidate.candidate.id.clone(),
                         results_event_id: results_event_id.into(),
@@ -657,22 +678,101 @@ pub async fn save_results(
                 }
             }
         }
+        Ok(())
+    }
+}
+
+#[instrument(skip_all)]
+pub async fn save_results(
+    sqlite_transaction: &SqliteTransaction<'_>,
+    results: &[ElectionReportDataComputed],
+    tenant_id: &str,
+    election_event_id: &str,
+    results_event_id: &str,
+) -> anyhow::Result<()> {
+    let mut rows = ResultsReportRows::default();
+    let mut results_elections: Vec<ResultsElection> = Vec::new();
+    for election in results {
+        results_elections.push(results_election_row(
+            election,
+            tenant_id,
+            election_event_id,
+            results_event_id,
+        )?);
+        rows.add_reports(
+            &election.election_id,
+            &election.reports,
+            tenant_id,
+            election_event_id,
+            results_event_id,
+        )?;
     }
 
-    create_results_contest_sqlite(sqlite_transaction, results_contests).await?;
+    create_results_contest_sqlite(sqlite_transaction, rows.contests).await?;
 
-    create_results_area_contests_sqlite(sqlite_transaction, results_area_contests).await?;
+    create_results_area_contests_sqlite(sqlite_transaction, rows.area_contests).await?;
 
     create_results_election_sqlite(sqlite_transaction, results_elections).await?;
 
-    create_results_contest_candidates_sqlite(sqlite_transaction, results_contest_candidates)
+    create_results_contest_candidates_sqlite(sqlite_transaction, rows.contest_candidates).await?;
+
+    create_results_area_contest_candidates_sqlite(sqlite_transaction, rows.area_contest_candidates)
         .await?;
 
-    create_results_area_contest_candidates_sqlite(
-        sqlite_transaction,
-        results_area_contest_candidates,
-    )
-    .await?;
+    Ok(())
+}
+
+/// Writes the rows [`save_results`] writes for the elections' reports, in
+/// the same tables and order, holding one chunk of reports at a time.
+#[instrument(skip_all)]
+pub async fn save_results_in_chunks(
+    sqlite_transaction: &SqliteTransaction<'_>,
+    elections: &[ElectionResults<'_>],
+    tenant_id: &str,
+    election_event_id: &str,
+    results_event_id: &str,
+) -> anyhow::Result<()> {
+    let results_elections = elections
+        .iter()
+        .map(|election| {
+            results_election_row(
+                &election.summary(),
+                tenant_id,
+                election_event_id,
+                results_event_id,
+            )
+        })
+        .collect::<anyhow::Result<Vec<ResultsElection>>>()?;
+
+    // The tables are created in the order save_results creates them.
+    create_results_contest_sqlite(sqlite_transaction, vec![]).await?;
+    create_results_area_contests_sqlite(sqlite_transaction, vec![]).await?;
+    create_results_election_sqlite(sqlite_transaction, results_elections).await?;
+    create_results_contest_candidates_sqlite(sqlite_transaction, vec![]).await?;
+    create_results_area_contest_candidates_sqlite(sqlite_transaction, vec![]).await?;
+
+    for election in elections {
+        let election_id = election.election().id.to_string();
+        for chunk in election.chunks() {
+            let mut rows = ResultsReportRows::default();
+            rows.add_reports(
+                &election_id,
+                &chunk?,
+                tenant_id,
+                election_event_id,
+                results_event_id,
+            )?;
+            create_results_contest_sqlite(sqlite_transaction, rows.contests).await?;
+            create_results_area_contests_sqlite(sqlite_transaction, rows.area_contests).await?;
+            create_results_contest_candidates_sqlite(sqlite_transaction, rows.contest_candidates)
+                .await?;
+            create_results_area_contest_candidates_sqlite(
+                sqlite_transaction,
+                rows.area_contest_candidates,
+            )
+            .await?;
+        }
+    }
 
     Ok(())
 }
