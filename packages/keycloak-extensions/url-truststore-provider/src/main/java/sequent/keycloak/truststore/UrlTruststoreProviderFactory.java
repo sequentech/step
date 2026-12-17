@@ -33,7 +33,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
-import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import javax.net.ssl.X509TrustManager;
@@ -47,21 +47,23 @@ import org.keycloak.models.KeycloakSessionFactory;
 import org.keycloak.models.RealmModel;
 import org.keycloak.truststore.TruststoreProvider;
 import org.keycloak.truststore.TruststoreProviderFactory;
+import sequent.keycloak.harvest.HarvestEndpoint;
 
 /**
  * TruststoreProviderFactory that loads CA certificates from a remote URL (HTTP/HTTPS, S3 pre-signed
  * URLs). Supports optional background refresh at a configurable interval.
  *
- * <p>Per-realm CA certificates are fetched from the harvest service using the {@code
- * HARVEST_DOMAIN} environment variable. The election event id is extracted from the realm name
- * (realms follow the pattern {@code tenant-<tenantId>-event-<electionEventId>}) and the URL is
- * constructed as: {@code
- * http://<HARVEST_DOMAIN>/election-event/<electionEventId>/certificate-authorities/pem}
+ * <p>Per-realm CA certificates are fetched from the harvest service, whose base URL comes from
+ * {@link HarvestEndpoint} ({@code HARVEST_INTERNAL_URL}, or {@code http://<HARVEST_DOMAIN>},
+ * checked against {@code HARVEST_TLS_POLICY}). The election event id is extracted from the realm
+ * name (realms follow the pattern {@code tenant-<tenantId>-event-<electionEventId>}) and added to
+ * that base URL as {@code /election-event/<electionEventId>/certificate-authorities/pem}.
  *
  * <p>These CAs are the only ones trusted for the event's voter certificates. If they can't be
  * fetched, or the event has none, no voter certificate is trusted. They are never used for outgoing
- * TLS, see {@link RealmTruststoreProvider}. The only exception: without {@code HARVEST_DOMAIN},
- * event realms use the CAs at {@code --spi-truststore-url-url} if it is set.
+ * TLS, see {@link RealmTruststoreProvider}. The only exception: without {@code
+ * HARVEST_INTERNAL_URL} and {@code HARVEST_DOMAIN}, event realms use the CAs at {@code
+ * --spi-truststore-url-url} if it is set.
  *
  * <p>{@code --spi-truststore-url-url} is optional and sets the global truststore, used for outgoing
  * TLS and by all other realms. When omitted, it is the JVM default truststore (cacerts).
@@ -72,7 +74,8 @@ import org.keycloak.truststore.TruststoreProviderFactory;
  *   --spi-truststore-provider=url
  *   --spi-truststore-url-refresh-interval-seconds=3600   (optional)
  *   --spi-truststore-url-url=https://example.com/global-ca.pem  (optional)
- *   HARVEST_DOMAIN=harvest:8000
+ *   HARVEST_INTERNAL_URL=https://harvest:8000   (or HARVEST_DOMAIN=harvest:8000)
+ *   HARVEST_TLS_POLICY=REQUIRE_TLS     (optional, PLAINTEXT_ALLOWED by default)
  * </pre>
  */
 @AutoService(TruststoreProviderFactory.class)
@@ -86,24 +89,13 @@ public class UrlTruststoreProviderFactory implements TruststoreProviderFactory {
   private static final String MASTER_REALM_NAME = "master";
   private static final String EVENT_REALM_INFIX = "-event-";
 
-  /**
-   * Environment variable containing the harvest service domain (host[:port]). Used to construct
-   * per-election-event CA certificate URLs as: {@code
-   * http://<HARVEST_DOMAIN>/election-event/<electionEventId>/certificate-authorities/pem}
-   */
-  static final String ENV_HARVEST_DOMAIN = "HARVEST_DOMAIN";
-
   // package-private for testing — overridden in unit tests to avoid reading real env vars
-  Supplier<String> harvestDomainSupplier = () -> System.getenv(ENV_HARVEST_DOMAIN);
+  UnaryOperator<String> environment = System::getenv;
 
   // package-private for testing — overridden to redirect URL construction to local test resources
-  BiFunction<String, String, String> realmUrlBuilder =
-      (domain, electionEventId) ->
-          "http://"
-              + domain
-              + "/election-event/"
-              + electionEventId
-              + "/certificate-authorities/pem";
+  BiFunction<HarvestEndpoint, String, String> realmUrlBuilder =
+      (harvest, electionEventId) ->
+          harvest.url("/election-event/" + electionEventId + "/certificate-authorities/pem");
 
   private record RealmTruststoreEntry(String url, RealmTruststoreProvider provider) {}
 
@@ -115,9 +107,11 @@ public class UrlTruststoreProviderFactory implements TruststoreProviderFactory {
   private ScheduledExecutorService scheduler;
   private String certUrl;
   private HostnameVerificationPolicy policy;
+  private HarvestEndpoint harvestEndpoint;
 
   @Override
   public void init(Config.Scope config) {
+    harvestEndpoint = HarvestEndpoint.fromEnvironment(environment).orElse(null);
     certUrl = config.get(CFG_URL);
 
     String policyValue =
@@ -176,14 +170,12 @@ public class UrlTruststoreProviderFactory implements TruststoreProviderFactory {
           log.debugf("Realm '%s' is not an event realm — skipping per-realm CA lookup", realmName);
           return provider;
         }
-        String harvestDomain = harvestDomainSupplier.get();
-        log.debugf("ENV %s = %s", ENV_HARVEST_DOMAIN, harvestDomain);
-        if (harvestDomain == null || harvestDomain.isBlank()) {
+        if (harvestEndpoint == null) {
           // Only CAs that the operator configured can stand in for the event's own ones.
           return isGlobalUrlSet() ? provider : noEventCas;
         }
         String electionEventId = realmName.substring(eventIdx + EVENT_REALM_INFIX.length());
-        String realmUrl = realmUrlBuilder.apply(harvestDomain, electionEventId);
+        String realmUrl = realmUrlBuilder.apply(harvestEndpoint, electionEventId);
         log.debugf(
             "Constructed realm-specific truststore URL for realm '%s'"
                 + " (election event '%s'): %s",
