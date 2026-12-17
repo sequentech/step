@@ -123,11 +123,78 @@ fn ids(value: &Json) -> Vec<String> {
     value.as_array().into_iter().flatten().map(text).collect()
 }
 
+/// The lot scope of a contest: its folder in the do-tally output.
+pub fn scope_of(election_id: &str, contest_id: &str) -> String {
+    format!("election__{election_id}/contest__{contest_id}")
+}
+
+/// One recorded draw, with the candidates by name, to compare with the
+/// reference's tie ([`super::check`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Draw {
+    /// The instant-runoff round; none for a tie for the last seats.
+    pub round: Option<u64>,
+    /// The votes of each tied candidate.
+    pub votes: u64,
+    /// The seats the tie shares, and the one this draw fills (from 0).
+    pub seats: u64,
+    pub seat: u64,
+    /// The candidates the draw is among (those the earlier draws of the tie
+    /// left), sorted by name.
+    pub tied: Vec<String>,
+    /// The candidate drawn.
+    pub chosen: String,
+    /// For a draw carried from an earlier tally: the seed that drew it and
+    /// the results that did.
+    pub carried: Option<(String, Option<String>)>,
+}
+
+/// The draws of the lot record `record` (`LotRecord`), each candidate named
+/// as `names` says.
+pub fn draws_of(record: &Json, names: &dyn Fn(&str) -> String) -> Vec<Draw> {
+    record["draws"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|draw| {
+            let mut tied: Vec<String> = ids(&draw["tied_candidate_ids"])
+                .iter()
+                .map(|id| names(id))
+                .collect();
+            tied.sort();
+            let origin = &draw["carried_from"];
+            Draw {
+                round: draw["round"].as_u64(),
+                votes: draw["vote_count"].as_u64().unwrap_or(0),
+                seats: draw["seats"].as_u64().unwrap_or(0),
+                seat: draw["seat"].as_u64().unwrap_or(0),
+                tied,
+                chosen: names(&text(&draw["chosen_candidate_id"])),
+                carried: (!origin.is_null()).then(|| {
+                    (
+                        text(&origin["seed"]),
+                        origin["results"].as_str().map(str::to_string),
+                    )
+                }),
+            }
+        })
+        .collect()
+}
+
+/// What velvet must have given a count's lots.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Expected<'a> {
+    /// The seed the caller gave velvet; none when velvet drew its own.
+    pub seed: Option<&'a str>,
+    /// The contest's lot scope ([`scope_of`]).
+    pub scope: Option<&'a str>,
+}
+
 /// What is wrong with the lot record `record` (`LotRecord`): drawn by
-/// another procedure or from another seed than `seed` (when the caller gave
-/// velvet one), or a draw this module does not redo from the record's seed
-/// and scope.
-pub fn check_record(record: &Json, at: &str, seed: Option<&str>) -> Vec<String> {
+/// another procedure, from another seed or in another scope than `expected`
+/// says, or a draw this module does not redo: each draw from the record's
+/// seed and scope, a carried draw from the seed it was carried from.
+pub fn check_record(record: &Json, at: &str, expected: Expected<'_>) -> Vec<String> {
     let mut found = Vec::new();
     if record["algorithm"] != ALGORITHM {
         found.push(format!(
@@ -137,7 +204,7 @@ pub fn check_record(record: &Json, at: &str, seed: Option<&str>) -> Vec<String> 
         return found;
     }
     let recorded = text(&record["seed"]);
-    if let Some(seed) = seed {
+    if let Some(seed) = expected.seed {
         if recorded != seed {
             found.push(format!(
                 "{at}: lot seed {recorded}, but velvet was given {seed}"
@@ -145,6 +212,14 @@ pub fn check_record(record: &Json, at: &str, seed: Option<&str>) -> Vec<String> 
         }
     }
     let scope = text(&record["scope"]);
+    if let Some(wanted) = expected.scope {
+        if scope != wanted {
+            found.push(format!(
+                "{at}: lot drawn in scope {scope:?}, not the contest's {wanted:?}"
+            ));
+        }
+    }
+    let mut seat = 0;
     for (number, draw) in record["draws"].as_array().into_iter().flatten().enumerate() {
         let tied = ids(&draw["tied_candidate_ids"]);
         let mut sorted = tied.clone();
@@ -156,16 +231,38 @@ pub fn check_record(record: &Json, at: &str, seed: Option<&str>) -> Vec<String> 
             ));
             continue;
         }
+        // The draws of a tie for several seats follow each other, seat 0 first.
+        if draw["seat"].as_u64() != Some(seat) {
+            found.push(format!(
+                "{at}: lot draw {number} fills seat {} where seat {seat} comes next",
+                draw["seat"]
+            ));
+        }
+        let seats = draw["seats"].as_u64().unwrap_or(0);
+        seat = if seat + 1 < seats { seat + 1 } else { 0 };
+        let origin = &draw["carried_from"];
+        let from = if origin.is_null() {
+            recorded.clone()
+        } else {
+            if origin["algorithm"] != ALGORITHM {
+                found.push(format!(
+                    "{at}: lot draw {number} was carried from a draw by {}",
+                    origin["algorithm"]
+                ));
+                continue;
+            }
+            text(&origin["seed"])
+        };
         let round = draw["round"].as_u64();
         let votes = draw["vote_count"].as_u64().unwrap_or(0);
-        match index(&recorded, &scope, round, votes, &tied) {
+        match index(&from, &scope, round, votes, &tied) {
             Ok(expected) => {
                 let chosen = text(&draw["chosen_candidate_id"]);
                 if draw["chosen_index"].as_u64() != Some(expected as u64)
                     || tied.get(expected) != Some(&chosen)
                 {
                     found.push(format!(
-                        "{at}: lot draw {number} chose {chosen:?}, the seed draws {:?} among {tied:?}",
+                        "{at}: lot draw {number} chose {chosen:?}, seed {from} draws {:?} among {tied:?}",
                         tied.get(expected)
                     ));
                 }
@@ -173,7 +270,39 @@ pub fn check_record(record: &Json, at: &str, seed: Option<&str>) -> Vec<String> 
             Err(error) => found.push(format!("{at}: lot draw {number}: {error}")),
         }
     }
+    if seat != 0 {
+        found.push(format!(
+            "{at}: the lot's last tie has fewer draws than seats"
+        ));
+    }
     found
+}
+
+/// The seeds the lot records of a contest result (`ContestResult`, or the
+/// annotations windmill stores with it) name: the tally's, and those its
+/// carried draws came from with the results that drew them.
+pub fn seeds_of(result: &Json) -> (Vec<String>, Vec<(String, Option<String>)>) {
+    let mut own = Vec::new();
+    let mut carried = Vec::new();
+    for lot in [
+        &result["process_results"]["lot"],
+        &result["tie_break"]["lot"],
+    ] {
+        if lot.is_null() {
+            continue;
+        }
+        own.push(text(&lot["seed"]));
+        for draw in lot["draws"].as_array().into_iter().flatten() {
+            let origin = &draw["carried_from"];
+            if !origin.is_null() {
+                carried.push((
+                    text(&origin["seed"]),
+                    origin["results"].as_str().map(str::to_string),
+                ));
+            }
+        }
+    }
+    (own, carried)
 }
 
 /// What is wrong with the lots of a contest result (`ContestResult`, or the
@@ -181,12 +310,13 @@ pub fn check_record(record: &Json, at: &str, seed: Option<&str>) -> Vec<String> 
 /// says, and each decision taken by lot must be a recorded draw: an
 /// instant-runoff round's `Random` resolution (`process_results`) and a tie
 /// for the last seats (`tie_break`), whose drawn candidates are the ones it
-/// elects.
-pub fn check_result(result: &Json, at: &str, seed: Option<&str>) -> Vec<String> {
+/// elects. Whether each draw is a draw of the reference's tie is
+/// [`super::check`]'s.
+pub fn check_result(result: &Json, at: &str, expected: Expected<'_>) -> Vec<String> {
     let mut found = Vec::new();
     let runoff = &result["process_results"];
     if !runoff["lot"].is_null() {
-        found.extend(check_record(&runoff["lot"], at, seed));
+        found.extend(check_record(&runoff["lot"], at, expected));
     }
     let draws = runoff["lot"]["draws"]
         .as_array()
@@ -219,7 +349,7 @@ pub fn check_result(result: &Json, at: &str, seed: Option<&str>) -> Vec<String> 
             ));
             return found;
         }
-        found.extend(check_record(lot, at, seed));
+        found.extend(check_record(lot, at, expected));
         let drawn: Vec<String> = lot["draws"]
             .as_array()
             .into_iter()
@@ -316,10 +446,17 @@ mod tests {
             "tie_breaking_policy": "random",
             "elected_candidate_ids": [chosen],
             "lot": {"algorithm": ALGORITHM, "seed": seed, "scope": "s", "draws": [{
-                "draw_index": 0, "round": null, "vote_count": 4, "tied_candidate_ids": tied,
-                "chosen_index": index, "chosen_candidate_id": chosen,
+                "draw_index": 0, "round": null, "vote_count": 4, "seats": 1, "seat": 0,
+                "tied_candidate_ids": tied, "chosen_index": index, "chosen_candidate_id": chosen,
             }]},
         }})
+    }
+
+    fn given(seed: &str) -> Expected<'_> {
+        Expected {
+            seed: Some(seed),
+            scope: Some("s"),
+        }
     }
 
     #[test]
@@ -327,28 +464,93 @@ mod tests {
         let seed = seed_for(7);
         let tied = ["a", "b", "c"];
         let chosen = tied[index(&seed, "s", None, 4, &tied.map(String::from)).unwrap()];
-        assert!(check_result(&seat_result(&seed, chosen), "x", Some(&seed)).is_empty());
+        assert!(check_result(&seat_result(&seed, chosen), "x", given(&seed)).is_empty());
         // Given another seed than the one recorded.
         assert_eq!(
-            check_result(&seat_result(&seed, chosen), "x", Some(&seed_for(8))).len(),
+            check_result(&seat_result(&seed, chosen), "x", given(&seed_for(8))).len(),
             1
         );
         // Another candidate than the seed draws.
         let other = tied.iter().find(|id| **id != chosen).unwrap();
-        assert!(!check_result(&seat_result(&seed, other), "x", None).is_empty());
+        assert!(!check_result(&seat_result(&seed, other), "x", Expected::default()).is_empty());
         // A tied candidate elected without a draw.
         let mut result = seat_result(&seed, chosen);
         result["tie_break"]["elected_candidate_ids"] = serde_json::json!([chosen, "d"]);
-        assert_eq!(check_result(&result, "x", None).len(), 1);
+        assert_eq!(check_result(&result, "x", Expected::default()).len(), 1);
         let mut result = seat_result(&seed, chosen);
         result["tie_break"]["lot"] = Json::Null;
-        assert_eq!(check_result(&result, "x", None).len(), 1);
+        assert_eq!(check_result(&result, "x", Expected::default()).len(), 1);
         // A full runoff tie settled by lot must be a recorded draw.
         let runoff = serde_json::json!({"process_results": {
             "tie_resolutions": [{"round_number": 2, "method_used": "Random",
                 "tied_candidate_ids": ["a", "b"], "resolved_by_candidate_id": "a"}],
             "lot": {"algorithm": ALGORITHM, "seed": seed, "scope": "s", "draws": []},
         }});
-        assert_eq!(check_result(&runoff, "x", None).len(), 1);
+        assert_eq!(check_result(&runoff, "x", Expected::default()).len(), 1);
+    }
+
+    #[test]
+    fn a_lot_drawn_in_another_scope_or_carried_from_another_seed_is_reported() {
+        let seed = seed_for(7);
+        let tied = ["a", "b", "c"];
+        let chosen = tied[index(&seed, "s", None, 4, &tied.map(String::from)).unwrap()];
+        let result = seat_result(&seed, chosen);
+        let other_scope = Expected {
+            seed: Some(&seed),
+            scope: Some("t"),
+        };
+        let found = check_result(&result, "x", other_scope);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("scope"), "{found:?}");
+        // A draw carried from an earlier seed is redone from that seed, not
+        // the record's own.
+        let mut carried = seat_result(&seed_for(9), chosen);
+        carried["tie_break"]["lot"]["draws"][0]["carried_from"] =
+            serde_json::json!({"algorithm": ALGORITHM, "seed": seed, "results": "r1"});
+        assert!(check_result(&carried, "x", given(&seed_for(9))).is_empty());
+        // A seed whose draw is another candidate.
+        let other = (10..)
+            .map(seed_for)
+            .find(|other| {
+                index(other, "s", None, 4, &tied.map(String::from))
+                    != index(&seed, "s", None, 4, &tied.map(String::from))
+            })
+            .unwrap();
+        carried["tie_break"]["lot"]["draws"][0]["carried_from"]["seed"] = serde_json::json!(other);
+        assert_eq!(check_result(&carried, "x", given(&seed_for(9))).len(), 1);
+        let (own, from) = seeds_of(&carried);
+        assert_eq!(own, vec![seed_for(9)]);
+        assert_eq!(from, vec![(other, Some("r1".to_string()))]);
+    }
+
+    #[test]
+    fn the_draws_of_a_tie_for_several_seats_follow_each_other() {
+        let seed = seed_for(3);
+        let all: Vec<String> = ["a", "b", "c"].map(String::from).to_vec();
+        let first = index(&seed, "s", None, 2, &all).unwrap();
+        let left: Vec<String> = all
+            .iter()
+            .filter(|id| **id != all[first])
+            .cloned()
+            .collect();
+        let second = index(&seed, "s", None, 2, &left).unwrap();
+        let draw = |number: usize, seat: u64, tied: &[String], chosen: usize| {
+            serde_json::json!({"draw_index": number, "round": null, "vote_count": 2, "seats": 2,
+                "seat": seat, "tied_candidate_ids": tied, "chosen_index": chosen,
+                "chosen_candidate_id": tied[chosen]})
+        };
+        let record = serde_json::json!({"algorithm": ALGORITHM, "seed": seed, "scope": "s",
+            "draws": [draw(0, 0, &all, first), draw(1, 1, &left, second)]});
+        assert!(check_record(&record, "x", given(&seed)).is_empty());
+        let names = |id: &str| id.to_uppercase();
+        let draws = draws_of(&record, &names);
+        assert_eq!(draws.len(), 2);
+        assert_eq!(draws[0].tied, vec!["A", "B", "C"]);
+        assert_eq!(draws[1].seat, 1);
+        assert_eq!(draws[1].chosen, left[second].to_uppercase());
+        // One draw for a tie of two seats.
+        let short = serde_json::json!({"algorithm": ALGORITHM, "seed": seed, "scope": "s",
+            "draws": [draw(0, 0, &all, first)]});
+        assert_eq!(check_record(&short, "x", given(&seed)).len(), 1);
     }
 }

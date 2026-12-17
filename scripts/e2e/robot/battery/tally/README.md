@@ -213,5 +213,20 @@ rules. See "Random elections" in the battery run guide
   the candidates above it plus one distinct drawn tied candidate per seat left, or leave those
   seats empty and pending. The core lane gives velvet a lot seed derived from the election's seed
   (do-tally's `lot_seed`); both lanes redo every recorded draw from its seed with the harness's own
-  implementation of velvet's lot procedure (`libraries/random_election/lot.rs`). The stack lane
-  settles a contest's tie by lot where an external procedure would pause the tally.
+  implementation of velvet's lot procedure (`libraries/random_election/lot.rs`). Each recorded
+  draw must be a draw of the reference's tie: the contest's scope, the round (none for a tie for
+  the last seats), the tied candidates' votes, the sorted tied candidates (those the earlier draws
+  of the tie left), the seats and the seat it fills, and no draw at all where the contest leaves
+  the tie to an external procedure. Ties of no votes (a contest nobody voted in) are ties like any
+  other. The stack lane settles a contest's tie by lot where an external procedure would pause the
+  tally, and checks that every lot of a tally run is drawn from the one seed its results event
+  records (`annotations.lot`).
+- The stack's tie-break case runs the pinned `random-elections/stack-external-and-lot-ties.json`
+  as its contests leave their ties: Mayor ties Ada and Bo under an external procedure (City ties
+  them too, Harbour ties all three), Council ties Di and Ed under a lot (Harbour ties all three).
+  The tally pauses; the case resolves Mayor's tie for Bo through
+  `step-cli step submit-tally-resolution` (the admin portal's `submit_tally_resolution` action),
+  and the rerun must store new results that elect Bo by the resolution in Mayor and in City (the
+  same tie), keep Harbour's three-way tie pending, keep the candidates the first run's lot drew for
+  Council (each draw carried from the first run's seed and results event) and draw from a fresh
+  seed of its own.

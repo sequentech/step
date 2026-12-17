@@ -14,7 +14,14 @@ Documentation    A seeded random election run end to end on the stack and checke
 ...              night); at night ${RANDOM_STACK_SEEDS} elections run, the first of ${RANDOM_SEED} and the rest
 ...              derived from it. The pinned stack elections of tally/random-seeds.json run on every pull
 ...              request, so the stack also counts nested and side-by-side areas, mixed algorithms, weights,
-...              write-ins and paper sheets of every status there.
+...              write-ins and paper sheets of every status there. Every lot stored with the results must be
+...              a draw of the reference's tie, redone from the one seed its tally run records.
+...
+...              The tie-break case runs a pinned election as its contests leave their ties: the tally waits for
+...              an administrator to resolve Mayor's tie (the submit_tally_resolution action, through step-cli),
+...              and the rerun must elect the chosen candidate in Mayor and in the area that ties the same
+...              candidates, keep the other area's tie pending, keep the candidates the first run's lots drew
+...              for Council (carried from that run's seed and results) and draw from a fresh seed of its own.
 Library          RandomElectionStack
 Test Teardown    Archive the random election event
 Test Timeout     60 minutes
@@ -34,3 +41,9 @@ The stack stores the results of the pinned stack elections as the reference coun
     Given the pinned stack elections
     When each election is imported, voted and tallied on the stack
     Then every stored result matches the reference and keeps the invariants
+
+The stack keeps a lot's draw when a tie-break resolution reruns the tally
+    Given the pinned stack election stack-external-and-lot-ties.json, its ties as its contests leave them
+    When it is imported, voted and tallied on the stack until the tally waits for a tie-break
+    And an administrator resolves the waiting tie for Bo
+    Then the rerun elects the chosen candidate and keeps the candidates the lot drew
