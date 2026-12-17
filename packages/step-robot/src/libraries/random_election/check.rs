@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value as Json;
 
+use super::lot::Draw;
 use super::model::{Algorithm, CandidateKind, Contest, Election, SheetStatus};
 use super::reference::{micro_percent, ContestCount, Count, Round, SeatTie, Tally};
 
@@ -53,18 +54,22 @@ pub fn differences(expected: &Count, actual: &Count, scope: Scope) -> Vec<String
         };
         let at = format!("contest {}", wanted.name);
         tally(&mut found, &at, &settled(wanted, got), &got.contest, scope);
+        seat_draws(&mut found, &at, &wanted.contest, &got.contest);
         // The stack stores one result per area, a parent's own ballots
         // included; velvet's children aggregates are not stored.
         for (area, wanted_area) in &wanted.areas {
             let at = format!("contest {} area {area}", wanted.name);
             match got.areas.get(area) {
-                Some(got_area) => tally(
-                    &mut found,
-                    &at,
-                    &settle_seats(wanted_area, got_area),
-                    got_area,
-                    scope,
-                ),
+                Some(got_area) => {
+                    tally(
+                        &mut found,
+                        &at,
+                        &settle_seats(wanted_area, got_area),
+                        got_area,
+                        scope,
+                    );
+                    seat_draws(&mut found, &at, wanted_area, got_area);
+                }
                 None => found.push(format!("{at}: no result")),
             }
         }
@@ -72,13 +77,16 @@ pub fn differences(expected: &Count, actual: &Count, scope: Scope) -> Vec<String
             for (area, wanted_area) in &wanted.aggregates {
                 let at = format!("contest {} aggregate {area}", wanted.name);
                 match got.aggregates.get(area) {
-                    Some(got_area) => tally(
-                        &mut found,
-                        &at,
-                        &settle_seats(wanted_area, got_area),
-                        got_area,
-                        scope,
-                    ),
+                    Some(got_area) => {
+                        tally(
+                            &mut found,
+                            &at,
+                            &settle_seats(wanted_area, got_area),
+                            got_area,
+                            scope,
+                        );
+                        seat_draws(&mut found, &at, wanted_area, got_area);
+                    }
                     None => found.push(format!("{at}: no result")),
                 }
             }
@@ -145,6 +153,95 @@ pub fn settle_seats(expected: &Tally, actual: &Tally) -> Tally {
     ranked.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
     settled.winners = ranked.into_iter().map(|(_, name)| name).collect();
     settled
+}
+
+/// The draws a lot that settles the reference's tie for the last seats
+/// `tie` makes, drawing `drawn` in this order: one per seat, each among the
+/// tied candidates the earlier draws left, with the tie's votes and seats
+/// and no round (`TieBreak`, `packages/velvet/src/pipes/do_tally/tie_break.rs`).
+pub fn seat_tie_draws(tie: &SeatTie, drawn: &[String]) -> Vec<Draw> {
+    let mut left = tie.tied.clone();
+    left.sort();
+    drawn
+        .iter()
+        .enumerate()
+        .map(|(seat, chosen)| {
+            let draw = Draw {
+                round: None,
+                votes: tie.votes,
+                seats: tie.seats,
+                seat: seat as u64,
+                tied: left.clone(),
+                chosen: chosen.clone(),
+                carried: None,
+            };
+            left.retain(|name| name != chosen);
+            draw
+        })
+        .collect()
+}
+
+/// The draw that settles the reference's full tie of round `number` (from
+/// 1), `round`, drawing `drawn`: one seat among the tied candidates, with
+/// the votes each has in the round (`determine_winner_by_lot`).
+pub fn round_draw(number: usize, round: &Round, drawn: &str) -> Draw {
+    let mut tied = round.by_lot.clone();
+    tied.sort();
+    Draw {
+        round: Some(number as u64),
+        votes: tied
+            .first()
+            .and_then(|name| round.wins.get(name))
+            .copied()
+            .unwrap_or(0),
+        seats: 1,
+        seat: 0,
+        tied,
+        chosen: drawn.to_string(),
+        carried: None,
+    }
+}
+
+/// Each recorded draw against the reference's tie: a draw where the
+/// reference has no tie, or one the contest leaves to an external
+/// procedure, is wrong, and so is one for another tie (its candidates,
+/// votes, seats or round) or out of the order of the seats. Where the draw
+/// came from (`carried`) is [`super::lot`]'s check.
+fn draws_match(found: &mut Vec<String>, at: &str, expected: &[Draw], actual: &[Draw]) {
+    let strip = |draws: &[Draw]| -> Vec<Draw> {
+        draws
+            .iter()
+            .map(|draw| Draw {
+                carried: None,
+                ..draw.clone()
+            })
+            .collect()
+    };
+    if strip(expected) != strip(actual) {
+        found.push(format!(
+            "{at}: the lot recorded {actual:?}, the reference's tie draws {expected:?}"
+        ));
+    }
+}
+
+fn seat_draws(found: &mut Vec<String>, at: &str, expected: &Tally, actual: &Tally) {
+    let recorded = actual
+        .tie
+        .as_ref()
+        .map(|tie| tie.draws.as_slice())
+        .unwrap_or_default();
+    let wanted = match &expected.tie {
+        Some(tie) if !tie.pending => {
+            let drawn = actual
+                .tie
+                .as_ref()
+                .map(|got| got.drawn.clone())
+                .unwrap_or_default();
+            seat_tie_draws(tie, &drawn)
+        }
+        _ => Vec::new(),
+    };
+    draws_match(found, &format!("{at} tie"), &wanted, recorded);
 }
 
 fn tally(found: &mut Vec<String>, at: &str, expected: &Tally, actual: &Tally, scope: Scope) {
@@ -281,6 +378,11 @@ fn rounds(found: &mut Vec<String>, contest: &str, expected: &[Round], actual: &[
     }
     for (number, (wanted, got)) in expected.iter().zip(actual).enumerate() {
         let at = format!("contest {contest} round {}", number + 1);
+        let draw: Vec<Draw> = match &got.drawn {
+            Some(drawn) if wanted.open_lot() => vec![round_draw(number + 1, wanted, drawn)],
+            _ => Vec::new(),
+        };
+        draws_match(found, &at, &draw, &got.draws);
         if wanted.wins != got.wins {
             found.push(format!(
                 "{at} wins: expected {:?}, got {:?}",
@@ -605,15 +707,21 @@ mod tests {
                 let Some(tie) = tally.tie.clone().filter(|tie| !tie.pending) else {
                     continue;
                 };
+                let drawn = tie.tied[..tie.seats as usize].to_vec();
                 let product = Tally {
                     tie: Some(SeatTie {
-                        drawn: tie.tied[..tie.seats as usize].to_vec(),
+                        draws: seat_tie_draws(&tie, &drawn),
+                        drawn,
                         ..tie
                     }),
                     ..tally.clone()
                 };
                 *tally = settle_seats(tally, &product);
+                if let Some(tie) = tally.tie.as_mut() {
+                    tie.draws = seat_tie_draws(tie, &tie.drawn);
+                }
             }
+            let number = contest.rounds.len();
             let Some(last) = contest.rounds.last_mut().filter(|round| round.open_lot()) else {
                 continue;
             };
@@ -621,6 +729,7 @@ mod tests {
             last.eliminated = last.by_lot[1..].to_vec();
             last.winner = Some(first.clone());
             last.drawn = Some(first.clone());
+            last.draws = vec![round_draw(number, last, &first)];
             contest.contest.winners = vec![first];
         }
         actual
@@ -667,13 +776,15 @@ mod tests {
     }
 
     fn lot_round(tied: &[&str], drawn: &str, winner: &str, eliminated: &[&str]) -> Round {
-        Round {
+        let mut round = Round {
             winner: Some(winner.to_string()),
             eliminated: eliminated.iter().map(|name| (*name).to_string()).collect(),
             by_lot: tied.iter().map(|name| (*name).to_string()).collect(),
             drawn: Some(drawn.to_string()),
             ..Round::default()
-        }
+        };
+        round.draws = vec![round_draw(1, &round, drawn)];
+        round
     }
 
     #[test]
@@ -873,6 +984,7 @@ mod tests {
             votes: 2,
             pending,
             drawn: drawn.iter().map(|name| (*name).to_string()).collect(),
+            draws: Vec::new(),
         })
     }
 
@@ -969,5 +1081,71 @@ mod tests {
             }
         }
         assert!(checked > 0, "no seed ties a plurality contest");
+    }
+
+    /// A recorded draw must be a draw of the reference's tie: naming a tied
+    /// candidate is not enough when the draw was for other candidates, other
+    /// votes, another round or other seats, or when the contest leaves the
+    /// tie to an external procedure.
+    #[test]
+    fn a_draw_of_another_tie_is_reported_though_it_names_a_tied_candidate() {
+        let expected = seat_tally(&["Ada"], three_way(2, false, &[]));
+        let drawn: Vec<String> = vec!["Di".into(), "Cy".into()];
+        let tie = three_way(2, false, &["Di", "Cy"]).unwrap();
+        let right = seat_tie_draws(&tie, &drawn);
+        let with = |draws: Vec<Draw>| Tally {
+            tie: Some(SeatTie {
+                draws,
+                ..tie.clone()
+            }),
+            ..seat_tally(&["Ada", "Cy", "Di"], None)
+        };
+        let mut found = Vec::new();
+        seat_draws(&mut found, "x", &expected, &with(right.clone()));
+        assert!(found.is_empty(), "{found:?}");
+        let changed: [fn(&mut Draw); 5] = [
+            |draw| draw.votes += 1,
+            |draw| draw.round = Some(1),
+            |draw| draw.seats = 1,
+            |draw| draw.tied.push("Ada".into()),
+            |draw| draw.tied.retain(|name| name != "Bo"),
+        ];
+        for change in changed {
+            let mut draws = right.clone();
+            change(&mut draws[0]);
+            let mut found = Vec::new();
+            seat_draws(&mut found, "x", &expected, &with(draws));
+            assert_eq!(found.len(), 1, "{found:?}");
+        }
+        // The second seat drawn again among all three, or one draw for two seats.
+        let mut again = right.clone();
+        again[1].tied = again[0].tied.clone();
+        for draws in [again, right[..1].to_vec()] {
+            let mut found = Vec::new();
+            seat_draws(&mut found, "x", &expected, &with(draws));
+            assert_eq!(found.len(), 1, "{found:?}");
+        }
+        // Left to an external procedure: no draw at all.
+        let pending = seat_tally(&["Ada"], three_way(2, true, &[]));
+        let mut found = Vec::new();
+        seat_draws(&mut found, "x", &pending, &with(right.clone()));
+        assert_eq!(found.len(), 1, "{found:?}");
+        // A full instant-runoff tie: the round's draw, with its votes.
+        let mut wanted = Round {
+            by_lot: vec!["Ada".into(), "Bo".into()],
+            ..Round::default()
+        };
+        wanted.wins.insert("Ada".into(), 3);
+        wanted.wins.insert("Bo".into(), 3);
+        let mut got = lot_round(&["Ada", "Bo"], "Bo", "Bo", &["Ada"]);
+        got.wins = wanted.wins.clone();
+        got.draws = vec![round_draw(1, &wanted, "Bo")];
+        let mut found = Vec::new();
+        rounds(&mut found, "Mayor", &[wanted.clone()], &[got.clone()]);
+        assert!(found.is_empty(), "{found:?}");
+        got.draws[0].votes = 2;
+        let mut found = Vec::new();
+        rounds(&mut found, "Mayor", &[wanted], &[got]);
+        assert_eq!(found.len(), 1, "{found:?}");
     }
 }

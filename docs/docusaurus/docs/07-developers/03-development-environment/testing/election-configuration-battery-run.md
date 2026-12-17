@@ -294,7 +294,9 @@ the same election, on any machine.
   pending), and the tally. It compares the stored contest results, every area's results (parent
   areas included) and the instant-runoff rounds with the reference. It runs one election on pull
   requests and three on a scheduled run (`STEP_ROBOT_RANDOM_STACK_SEEDS`), and a second case runs the
-  `stack` elections of `tally/random-seeds.json` on every run.
+  `stack` elections of `tally/random-seeds.json` on every run. A third case, the tie-break case,
+  pauses on a tie, resolves it as an administrator would and checks the rerun (see "Ties and lots"
+  below).
 
 An election can have one area, or a parent region with weighted children and sometimes an area
 beside it; contests counted by different algorithms; a plurality contest with a write-in line; and
@@ -346,9 +348,26 @@ reference count to a product result. Each rule in it cites the product code it r
   run, and checks that each recorded lot names that seed. In both lanes the harness redoes every
   recorded draw from its seed with its own implementation of velvet's procedure
   (`libraries/random_election/lot.rs`) and checks that each tie settled by lot is one of them.
-- The stack lane lets velvet draw its seed. Windmill pauses a tally whose contest has a tie left to
-  an external procedure until an administrator resolves it, so the stack runs such an election
-  with its ties settled by lot; a tie in an area's breakdown does not pause it and stays pending.
+- Each recorded draw must be a draw of the tie the reference finds, not only name one of its
+  candidates: the contest's scope, the round (none for a tie for the last seats), the tied
+  candidates' votes, the sorted tied candidates (those the earlier draws of the same tie left), the
+  seats and the seat it fills. A tie the contest leaves to an external procedure has no draw. A
+  tie of no votes, as in a contest nobody voted in, is a tie like any other.
+- The stack lane lets velvet draw its seed, and checks that every lot of a tally run names the one
+  seed its results event records (`annotations.lot`). Windmill pauses a tally whose contest has a
+  tie left to an external procedure until an administrator resolves it, so the stack runs a drawn
+  election with its ties settled by lot; a tie in an area's breakdown does not pause it and stays
+  pending.
+- The tie-break case runs `tally/random-elections/stack-external-and-lot-ties.json` as its contests
+  leave their ties: Mayor ties Ada and Bo under an external procedure (area City ties them too,
+  area Harbour ties all three) and Council ties Di and Ed under a lot. The tally pauses with one
+  pending resolution, Mayor's tie. The case resolves it for Bo with
+  `step-cli step submit-tally-resolution` (the `submit_tally_resolution` action the admin portal
+  calls) and waits for the rerun. The rerun must store new results that elect Bo by the resolution
+  in Mayor and in City, whose tie is the same, keep Harbour's other tie pending, keep the candidates
+  the first run's lots drew for Council, with each draw carried from the first run's seed and
+  results event, and draw from a fresh seed of its own. Every rerun of a tally session keeps the draws of the ties it finds
+  unchanged this way (see "Draws carried from an earlier run" in the velvet pipes documentation).
 
 The regression elections `seed-527653222699-tie-by-lot.json` and
 `seed-161-pending-external-tie.json` hold a full tie by lot and a full tie left to an external
