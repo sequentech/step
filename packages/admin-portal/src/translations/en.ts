@@ -611,6 +611,10 @@ const englishTranslation = {
                         "not-locked-down": "Not Locked Down",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Convert tally reports to PDF",
+                    options: {enabled: "Convert", disabled: "Don't convert"},
+                },
                 decodedBallots: {
                     policyLabel: "Include decoded ballots to results database",
                     options: {

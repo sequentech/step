@@ -615,6 +615,10 @@ const basqueTranslation: TranslationType = {
                         "not-locked-down": "Blokeatu gabe",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Zenbaketaren txostenak PDF bihurtu",
+                    options: {enabled: "Bihurtu", disabled: "Ez bihurtu"},
+                },
                 decodedBallots: {
                     policyLabel: "Deskodetutako boto-paperak emaitzen datu-basean sartu",
                     options: {"included": "Sartu", "not-included": "Ez sartu"},

@@ -622,6 +622,10 @@ const spanishTranslation: TranslationType = {
                         "not-locked-down": "No Confinado",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Convertir los informes del recuento a PDF",
+                    options: {enabled: "Convertir", disabled: "No convertir"},
+                },
                 decodedBallots: {
                     policyLabel:
                         "Incluir papeletas decodificadas en la base de datos de resultados",

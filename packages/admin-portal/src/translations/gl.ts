@@ -620,6 +620,10 @@ const galegoTranslation: TranslationType = {
                         "not-locked-down": "Non Bloqueado",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Converter os informes do reconto a PDF",
+                    options: {enabled: "Converter", disabled: "Non converter"},
+                },
                 decodedBallots: {
                     policyLabel: "Incluír papeletas descodificadas na base de datos de resultados",
                     options: {"included": "Incluír", "not-included": "Non incluír"},

@@ -165,6 +165,14 @@ Configure advanced system behaviors for this Election Event.
   - **Single Contests**: Encrypt contests individually.
   - **Multiple Contests**: Encrypt multiple contests together to enable ballot-level audit.
 - **Lockdown Status**: When enabled, no changes can be made to this Election Event. This action is irreversible.
+- **Convert tally reports to PDF**: **Convert** (the default) or **Don't
+  convert**. After each tally, every results report is also converted to PDF
+  and the tally archive is exported with them. The tally writes one report per
+  area and contest, so in an event with many areas this conversion can take
+  longer than the tally itself. With **Don't convert** the reports stay in HTML:
+  results, the results database and the exported archive are otherwise the
+  same, and the archive simply has no PDFs. Each tally uses the value set when
+  it was started.
 - **Voting Portal Countdown Policy**:
   - Define the session timeout duration in seconds.
   - Configure the countdown warning and logout alert thresholds.

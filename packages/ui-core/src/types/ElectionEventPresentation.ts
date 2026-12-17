@@ -63,6 +63,11 @@ export enum EElectionEventDecodedBallots {
     NOT_INCLUDED = "not-included",
 }
 
+export enum EElectionEventTallyPdfPolicy {
+    ENABLED = "enabled",
+    DISABLED = "disabled",
+}
+
 export enum EElectionEventContestEncryptionPolicy {
     MULTIPLE_CONTESTS = "multiple-contests",
     SINGLE_CONTEST = "single-contest",
@@ -268,6 +273,7 @@ export interface IElectionEventPresentation {
     locked_down?: EElectionEventLockedDown
     contest_encryption_policy?: EElectionEventContestEncryptionPolicy
     decoded_ballot_inclusion_policy?: EElectionEventDecodedBallots
+    tally_pdf_policy?: EElectionEventTallyPdfPolicy
     publish_policy?: EElectionEventPublishPolicy
     enrollment?: EElectionEventEnrollment
     otp?: EElectionEventOTP

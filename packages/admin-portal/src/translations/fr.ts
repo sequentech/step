@@ -623,6 +623,10 @@ const frenchTranslation: TranslationType = {
                         "not-locked-down": "Non Confiné",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Convertir les rapports de dépouillement en PDF",
+                    options: {enabled: "Convertir", disabled: "Ne pas convertir"},
+                },
                 decodedBallots: {
                     policyLabel:
                         "Inclure les bulletins décodés dans la base de données de résultats",

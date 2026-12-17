@@ -3,8 +3,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::services::ceremonies::result_readiness::{
     require_complete_result_document, uses_readiness_policy, write_execution_readiness,
-    write_origin,
+    write_origin, ResultOrigin,
 };
+use sequent_core::ballot::TallyPdfPolicy;
+use sequent_core::types::hasura::core::Document;
 
 use crate::postgres::document::get_document;
 use crate::services::documents::upload_and_return_document;
@@ -165,6 +167,73 @@ where
     pool.install(|| html_files.into_par_iter().try_for_each(process))
 }
 
+/// Converts every HTML report in the tally archive to PDF and uploads the
+/// archive with them, returning the new document's id.
+async fn render_tally_pdfs(
+    hasura_transaction: &DbTransaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+    tar_gz_document: &Document,
+    result_origin: Option<ResultOrigin>,
+) -> Result<String> {
+    let tar_gz_file = get_document_as_temp_file(tenant_id, tar_gz_document).await?;
+
+    // Unpack targz
+
+    let tally_path: tempfile::TempDir = extract_archive_to_temp_dir(tar_gz_file.path(), false)?;
+    drop(tar_gz_file);
+
+    let pdf_options = get_tally_pdf_config(
+        hasura_transaction,
+        tenant_id,
+        Some(election_event_id.to_string()),
+        Some(tally_session_id.to_string()),
+    )
+    .await?;
+    let pdf_options = match pdf_options {
+        Some(options) => options,
+        None if result_origin.is_some() => Default::default(),
+        None => return Err(anyhow!("Could not find options.").into()),
+    };
+
+    let pdf_options = PrintToPdfOptionsLocal::from_pdf_options(pdf_options);
+
+    // Search for all html reports that do not have pdf and generate it
+    find_and_process_html_reports_parallel(tally_path.path(), pdf_options)?;
+
+    // Create the archive again
+    let (_tar_file_temp_path, tar_file_str, file_size) =
+        create_archive_from_folder(tally_path.path(), false)?;
+    drop(tally_path);
+
+    let tar_document_id = Uuid::new_v4().to_string();
+    let updated_targz_document = upload_and_return_document(
+        hasura_transaction,
+        &tar_file_str,
+        file_size,
+        "application/gzip",
+        tenant_id,
+        Some(election_event_id.to_string()),
+        "tally.tar.gz",
+        Some(tar_document_id.to_string()),
+        false,
+    )
+    .await?;
+    drop(_tar_file_temp_path);
+    if let Some(origin) = result_origin {
+        write_origin(
+            hasura_transaction,
+            tenant_id,
+            &updated_targz_document.id,
+            &origin,
+        )
+        .await?;
+    }
+
+    Ok(updated_targz_document.id)
+}
+
 #[instrument(err)]
 pub async fn post_tally_task_impl(
     tenant_id: String,
@@ -287,59 +356,38 @@ pub async fn post_tally_task_impl(
         Some(&tally_session_id),
     )
     .await?;
-    let tar_gz_file = get_document_as_temp_file(&tenant_id, &tar_gz_document).await?;
-
-    // Unpack targz
-
-    let tally_path: tempfile::TempDir = extract_archive_to_temp_dir(tar_gz_file.path(), false)?;
-    drop(tar_gz_file);
-
-    let pdf_options = get_tally_pdf_config(
+    let tally_session = get_tally_session_by_id(
         &hasura_transaction,
         &tenant_id,
-        Some(election_event_id.clone()),
-        Some(tally_session_execution.tally_session_id.clone()),
+        &election_event_id,
+        &tally_session_id,
     )
     .await?;
-    let pdf_options = match pdf_options {
-        Some(options) => options,
-        None if result_origin.is_some() => Default::default(),
-        None => return Err(anyhow!("Could not find options.").into()),
+    let tally_pdf_policy = tally_session
+        .configuration
+        .as_ref()
+        .map(|configuration| configuration.get_tally_pdf_policy())
+        .unwrap_or_default();
+    let tar_gz_pdfs_document_id = match tally_pdf_policy {
+        TallyPdfPolicy::ENABLED => Some(
+            render_tally_pdfs(
+                &hasura_transaction,
+                &tenant_id,
+                &election_event_id,
+                &tally_session_id,
+                &tar_gz_document,
+                result_origin,
+            )
+            .await?,
+        ),
+        TallyPdfPolicy::DISABLED => {
+            info!(
+                "Not rendering tally PDFs for event {} and session {}: the tally PDF policy is disabled",
+                election_event_id, tally_session_id
+            );
+            None
+        }
     };
-
-    let pdf_options = PrintToPdfOptionsLocal::from_pdf_options(pdf_options);
-
-    // Search for all html reports that do not have pdf and generate it
-    find_and_process_html_reports_parallel(tally_path.path(), pdf_options)?;
-
-    // Create the archive again
-    let (_tar_file_temp_path, tar_file_str, file_size) =
-        create_archive_from_folder(tally_path.path(), false)?;
-    drop(tally_path);
-
-    let tar_document_id = Uuid::new_v4().to_string();
-    let updated_targz_document = upload_and_return_document(
-        &hasura_transaction,
-        &tar_file_str,
-        file_size,
-        "application/gzip",
-        &tenant_id,
-        Some(election_event_id.to_string()),
-        "tally.tar.gz",
-        Some(tar_document_id.to_string()),
-        false,
-    )
-    .await?;
-    drop(_tar_file_temp_path);
-    if let Some(origin) = result_origin {
-        write_origin(
-            &hasura_transaction,
-            &tenant_id,
-            &updated_targz_document.id,
-            &origin,
-        )
-        .await?;
-    }
 
     let election_event_id_clone = election_event_id.clone();
     let tenant_id_clone = tenant_id.clone();
@@ -347,7 +395,9 @@ pub async fn post_tally_task_impl(
     let database_path_clone = sqlite_file.path().to_path_buf();
 
     let mut documents = results_event_documents.clone();
-    documents.tar_gz_pdfs = Some(updated_targz_document.id.clone());
+    if tar_gz_pdfs_document_id.is_some() {
+        documents.tar_gz_pdfs = tar_gz_pdfs_document_id;
+    }
 
     // Update the documents in hasura database
     update_results_event_documents(

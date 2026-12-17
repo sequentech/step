@@ -1246,6 +1246,12 @@ pub struct ElectionEventPresentation {
         deserialize_with = "deserialize_lenient_tally_partial_results_policy"
     )]
     pub tally_partial_results_policy: Option<TallyPartialResultsPolicy>,
+    #[borsh(skip)]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_lenient_tally_pdf_policy"
+    )]
+    pub tally_pdf_policy: Option<TallyPdfPolicy>,
 }
 
 impl ElectionEvent {
@@ -1985,6 +1991,46 @@ pub enum Otp {
     #[strum(serialize = "disabled")]
     #[serde(rename = "disabled")]
     DISABLED,
+}
+
+/// Whether the tally converts its HTML reports to PDF once it finishes.
+/// Events with many areas produce one report per area and contest, and
+/// rendering each one in a browser can take longer than the tally itself.
+#[allow(non_camel_case_types)]
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Default,
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    EnumString,
+    JsonSchema,
+)]
+pub enum TallyPdfPolicy {
+    #[default]
+    #[strum(serialize = "enabled")]
+    #[serde(rename = "enabled")]
+    ENABLED,
+    #[strum(serialize = "disabled")]
+    #[serde(rename = "disabled")]
+    DISABLED,
+}
+
+/// Reads the policy without failing the whole presentation: a value this
+/// version doesn't know uses the default.
+pub fn deserialize_lenient_tally_pdf_policy<'de, D>(
+    deserializer: D,
+) -> Result<Option<TallyPdfPolicy>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 #[allow(non_camel_case_types)]
@@ -3387,6 +3433,56 @@ mod public_ballot_lookup_tests {
                 serde_json::from_value(presentation).unwrap();
             assert_eq!(presentation.public_ballot_lookup_policy, None);
         }
+    }
+}
+
+#[cfg(test)]
+mod tally_pdf_policy_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_presentation_reads_its_tally_pdf_policy() {
+        for (code, policy) in [
+            ("enabled", TallyPdfPolicy::ENABLED),
+            ("disabled", TallyPdfPolicy::DISABLED),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(json!({ "tally_pdf_policy": code }))
+                    .unwrap();
+            assert_eq!(presentation.tally_pdf_policy, Some(policy));
+        }
+    }
+
+    #[test]
+    fn an_older_or_unknown_tally_pdf_policy_reads_as_none() {
+        for presentation in [
+            json!({"logo_url": null}),
+            json!({"tally_pdf_policy": null}),
+            json!({"tally_pdf_policy": "a-newer-policy"}),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(presentation).unwrap();
+            assert_eq!(presentation.tally_pdf_policy, None);
+        }
+    }
+
+    #[test]
+    fn pdfs_are_converted_by_default() {
+        assert_eq!(TallyPdfPolicy::default(), TallyPdfPolicy::ENABLED);
+    }
+
+    #[test]
+    fn the_policy_does_not_change_the_signed_presentation_bytes() {
+        let without = ElectionEventPresentation::default();
+        let with = ElectionEventPresentation {
+            tally_pdf_policy: Some(TallyPdfPolicy::DISABLED),
+            ..Default::default()
+        };
+        assert_eq!(
+            borsh::to_vec(&without).unwrap(),
+            borsh::to_vec(&with).unwrap()
+        );
     }
 }
 

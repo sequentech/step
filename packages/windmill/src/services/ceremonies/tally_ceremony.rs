@@ -439,6 +439,7 @@ pub async fn create_tally_ceremony(
     let decoded_ballots_inclusion_policy = election_event.get_decoded_ballots_inclusion_policy();
     let delegated_voting_policy = election_event.get_delegated_voting_policy();
     let weighted_voting_policy = election_event.get_weighted_voting_policy();
+    let tally_pdf_policy = election_event.get_tally_pdf_policy();
     let published_ballot_styles =
         get_published_style_summaries(transaction, &tenant_id, &election_event_id, &election_ids)
             .await?;
@@ -566,6 +567,7 @@ pub async fn create_tally_ceremony(
     final_configuration.weighted_voting_policy = Some(weighted_voting_policy);
     final_configuration.tally_partial_results_policy =
         Some(election_event.get_tally_partial_results_policy());
+    final_configuration.tally_pdf_policy = Some(tally_pdf_policy);
     let contests: Vec<Contest> = all_contests
         .into_iter()
         .filter(|contest| election_ids.contains(&contest.election_id))

@@ -7,7 +7,7 @@ use crate::{
         Contest, ContestEncryptionPolicy, ContestPresentation,
         DecodedBallotsInclusionPolicy, DelegatedVotingPolicy,
         ElectionEventPresentation, ElectionPresentation, I18nContent,
-        LanguageDetectionPolicy, TallyPartialResultsPolicy,
+        LanguageDetectionPolicy, TallyPartialResultsPolicy, TallyPdfPolicy,
         VotingPortalDateTimeFormat, WeightedVotingPolicy,
     },
     serialization::deserialize_with_path::deserialize_value,
@@ -75,6 +75,12 @@ impl ElectionEvent {
     ) -> DecodedBallotsInclusionPolicy {
         parse_presentation::<ElectionEventPresentation>(&self.presentation)
             .and_then(|p| p.decoded_ballot_inclusion_policy)
+            .unwrap_or_default()
+    }
+
+    pub fn get_tally_pdf_policy(&self) -> TallyPdfPolicy {
+        parse_presentation::<ElectionEventPresentation>(&self.presentation)
+            .and_then(|p| p.tally_pdf_policy)
             .unwrap_or_default()
     }
 

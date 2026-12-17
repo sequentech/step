@@ -623,6 +623,10 @@ const catalanTranslation: TranslationType = {
                         "not-locked-down": "No Confinat",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Converteix els informes del recompte a PDF",
+                    options: {enabled: "Converteix", disabled: "No converteixis"},
+                },
                 decodedBallots: {
                     policyLabel:
                         "Inclou les paperetes descodificades a la base de dades de resultats",

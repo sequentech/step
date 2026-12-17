@@ -625,6 +625,10 @@ const tagalogTranslation: TranslationType = {
                         "not-locked-down": "Hindi naka-lockdown",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "I-convert sa PDF ang mga ulat ng bilangan",
+                    options: {enabled: "I-convert", disabled: "Huwag i-convert"},
+                },
                 decodedBallots: {
                     policyLabel: "Isama ang mga na-decode na balota sa database ng mga resulta",
                     options: {"included": "Isama", "not-included": "Huwag isama"},
