@@ -1425,10 +1425,13 @@ fn kw_start_benchmark(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let name = ctx.test_name().unwrap_or_default();
     on(ctx, |me, ctx| {
         let case = Case::start(profile, &name);
-        let rates = case.before();
+        let before = case.before();
         ctx.info(format!(
-            "Before the case the runner signs {:.0} Ed25519 signatures per second on one core and {:.0} on all.",
-            rates.single, rates.multi
+            "Before the case {}; the runner signs {:.0} Ed25519 signatures per second on one core \
+             and {:.0} on all.",
+            before.quiet.describe(),
+            before.rates.single,
+            before.rates.multi
         ));
         me.bench = Some(case);
         Ok(())

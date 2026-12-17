@@ -42,7 +42,8 @@ Schema of sequent-core's configuration types (`scripts/e2e/robot/battery/coverag
 written by the `battery_enum_schema` example and kept current by a core-lane case) gives each
 enum's serialized variants. A variant without a documented level or an `unreachable` record, or a
 level that names no variant, fails every mode, the dry run included. `enum-variants.json` gives the
-state of each variant (runtime, refused, unreachable, admin-only, storage-only or missing), and
+state of each variant for each row that maps to the enum (runtime, refused, unreachable,
+admin-only, storage-only or missing), and
 `coverage.md` lists the levels covered only through the admin form or only by a storage read-back.
 The coverage README (`scripts/e2e/robot/battery/coverage/README.md`) describes both.
 
@@ -122,7 +123,7 @@ Served from the whole output directory, the Explorer adds views beside **Tests**
   each level with its credits and the cases that cover it; a case opens its test. In the test list,
   `field:scope.field` and `value:level` find the tests that cover a field or level.
 - **Enum variants**: from `coverage/enum-variants.json` when the run has one, which variants of each
-  enum are covered at runtime, only through the admin portal, only in storage, refused,
+  enum, for each row that maps to it, are covered at runtime, only through the admin portal, only in storage, refused,
   unreachable or missing.
 - **Families**: each battery family's rows (`scripts/e2e/robot/battery/*/family.json`) as a grid of
   its five factors, with the matched controls and the four corners marked and each row's case and
@@ -142,7 +143,9 @@ command that replays it, rebuilt from its seed, its lane and the run's product. 
 removed tests, and durations that changed by more than 20% (when either is at least one second; a
 test that took 0 ms or was untimed before is slower once it takes a second). A test the other run
 did not reach (another lane or shard, other paths, the `pr` browser set) is listed as not run there,
-not as new or removed.
+not as new or removed. A lane counts as whole only when the report holds every shard the full run's
+plan gave it (each shard records its name and the plan, `Shard` and `Plan`); with a shard's report
+missing, the lane is only the paths its other shards list.
 
 A stack run needs free space for Docker's data and the results: below `STEP_E2E_MIN_FREE_GB`
 (20 GB by default) the run stops before the stack starts and before each lane.
@@ -169,12 +172,18 @@ STEP_ROBOT_ELECTORATE=1000 scripts/e2e/run-battery.sh --lanes plurality --test '
 STEP_ROBOT_ELECTORATE=1000 scripts/e2e/run-battery.sh --lanes plurality
 ```
 
-`--paths event,tally` limits the core, stack and browser lanes to those battery directories; an
-entry may also name one suite file, such as `portal/ballot-layout.robot`. `--include TAG`,
+`--lanes` takes lane names separated by commas, without spaces (`--lanes core,stack`): a name with a
+space is refused rather than dropped. `--paths event,tally` limits the core, stack and browser lanes
+to those battery directories; an entry may also name one suite file, such as
+`portal/ballot-layout.robot`. `--include TAG`,
 `--exclude TAG` and `--test NAME` narrow every lane. A selection that picks no case fails, in the
 dry run and after the run. `--skip-images` and `--skip-build` reuse what an earlier run built.
 `--build-only` builds and stops. `--keep` leaves the stack running; remove it with
 `STEP_E2E_PROJECT=<name> scripts/e2e/run-battery.sh --down`.
+
+`STEP_E2E_LANE_MINUTES` gives each lane a budget: past it the lane's step-robot is interrupted
+(it stops after the running case and fails the cases left), and the lane fails even when every case
+it ran passed.
 
 `STEP_E2E_IMAGE_TAG` tags the two portal images: `local` by default, any name, or `tree` for the
 HEAD commit plus a digest of uncommitted changes, so two worktrees never share a portal image.
@@ -372,7 +381,8 @@ Windmill's beat reviews the boards, every 15 seconds by default on both lines
 may exceed the median by one tick (15 seconds, or its share per ballot) even when that is more than
 the tolerance. The marginal cost is the difference of two such times, so it has two ticks.
 
-Report-only values are measured, shown and recorded, and never fail: the 99th percentile of a
+Report-only values are measured, shown and recorded, and fail only when the runner is too noisy to
+judge their case (below): the 99th percentile of a
 minute's casts, the sign-in, the import and the fill (on the uncapped services, which other work on
 a shared runner slows), the load case's storage (a few thousand ballots, whose per-ballot size the
 tables' fixed overhead moves) and the tally's time per ballot (which includes the tally's fixed
@@ -384,7 +394,7 @@ Every case requires its values: the load its casts per second, latencies, sign-i
 10,000 tally its time and time per ballot, the 100,000 tally its import, fill, key ceremony, tally
 time, time per ballot, marginal cost, ballot box, bulletin board, results documents and one peak per
 limited service sampled. A required value the case did not measure is `missing` and fails the case,
-with the reason when the case knows it. The absences by design are declared, not missing: the
+with the reason when the case knows it. The marginal cost needs the 10,000-ballot tally of the same run: when no 10,000-ballot case ran (a narrowed selection) it is not measured and the case says so in a warning; when that case ran and did not finish, failed, or had its tally unjudged, the marginal cost is `missing` and fails the 100,000-ballot case. The absences by design are declared, not missing: the
 tally's phases (which fall between two executions when they are short), the results documents when
 the archive was already there at the first look, and on release 10.1 the results documents (its
 tally stores them before it reports success) and the electoral log (in immudb, which has no tables
@@ -425,24 +435,36 @@ the import, the fill, casting under load) by the rate on every core the driver s
 memory are absolute and never scaled.
 
 Each rate is the fastest of five one-second rounds, since other work on the runner only slows a
-round. Each case measures both rates before and after its work, and uses their mean. Their drift is
-the larger of the two rates' change, since other work that takes the runner's cores slows the
-CPU-capped services too while one core's rate does not show it. Up to 5% it changes nothing. Beyond
-5% the runner's speed changed under the case, and every normalised value's tolerance is widened by
-the drift (a drift of 12% adds 12 points), shown as "tolerance widened by the drift" in the table.
-Beyond 25% a normalised value is `unjudged`: shown, never recorded, and the run's `unjudged` is
-true. Unjudged values warn on a pull request; on a run that records the history (a push to the base
-branch, or a reset, below: `STEP_ROBOT_BENCHMARK_RECORD=true`) they fail the case, so the history
-never stops silently. The absolute values are judged and recorded whatever the drift.
+round. Each case measures both rates on a quiet host: before its work, and after it, each time once
+the stack has gone idle. The run script's sampler writes each sampled service's CPU time
+(`cpu.stat`'s `usage_usec`) beside its memory, and a calibration waits until those services have
+used less than 0.75 of a core together over the last 5 seconds (an idle release 10.1 stack used 0.44
+to 0.46), at most 180 seconds; past that it calibrates anyway and the case's table row says the
+stack was still busy. So a stack still busy with the case's work, or with a pull request that leaves
+it busy, never slows a calibration. Each wait is recorded in `run.json`'s `cases` and in the
+summary. A normalised value is scaled once, by the mean of its own calibration's two rates (one core
+for a one-core metric, all cores for an all-core one), and its drift is how far that rate moved
+between them. The mean is within half the drift of either rate, so the value's tolerance is widened
+by half its drift, never past the metric's largest tolerance (20% for a time, 30% for the load),
+shown as "tolerance widened by ... points for the runner's drift" in the table: at a 10% drift a
+tally may be 15% slower than its recorded runs scaled to this runner, so a 20% slower one fails.
+Beyond 10% the runner itself changed speed (both calibrations were taken with the stack idle): the
+case waits for the idle stack and calibrates once more, and when the drift is still beyond 10% it
+fails on every run, pull request or push, with "the runner is too noisy to judge this case": its
+normalised values, report-only ones included, are `unjudged`, and nothing of the case is recorded.
+The absolute values are judged whatever the drift.
 
 #### Memory
 
 While the plurality lane runs, the run script samples every second the working set of
 `windmill`, `trustee1`, `trustee2`, `harvest`, `postgres` (Hasura, the electoral log and the ballot box), `postgres-b4v6` (the bulletin board) and `keycloak`: the cgroup's `memory.current` less its inactive file cache, as `docker stats` shows it
 (`scripts/e2e/sample-memory.sh`, into `benchmarks/memory.tsv` in the results directory,
-which starts with one `# service` line per service and its memory limit). The driver has no
-Docker access; the 100,000-ballot case reads the samples of its own window when it ends. A limited
-service with no sample in the window fails the case, as does a file that names no service.
+which starts with one `# service` line per service and its memory limit). The driver has no Docker access; each benchmark case reads the samples of its own window when it
+ends: every case fails on an OOM kill in its window, and the 100,000-ballot case also judges each
+service's peak. A limited service with no sample in the 100,000-ballot case's window fails it, a
+file that names no service fails every case, and so does a sampler that stopped: a last sample older
+than three of its intervals (the file's `# interval` line) before the case's end fails the case
+rather than judge a partial window.
 `memory.peak` is not used: it counts the file cache the kernel reclaims before any OOM kill, and
 before Linux 6.12 it cannot be reset, so it cannot cover one case. A sample's interval can miss a
 peak shorter than a second.
@@ -453,13 +475,13 @@ or 64 MiB, whichever is more, the tolerance widened by the recorded peaks' sprea
 Only a service with a memory limit is judged: without one its peak depends on the host's memory (a
 release 10.1 run on a 58 GB host saw Keycloak's JVM reach 10.5 GB), so it is reported, recorded and
 marked `report-only` in the table, whose note says why. The databases (`postgres`, `postgres-b4v6`,
-`postgres-b3`, `immudb`) and Keycloak, whose JVM heap grows to its maximum, are judged against their
-limit only, their median shown but never failing:
+`postgres-b3`, `immudb`), Keycloak, whose JVM heap grows to its maximum, and Windmill, whose peak
+moved from 807 to 998 MiB over three OVCS runs of the same work, are judged against their limit
+only, their median shown but never failing:
 with the default 128 MB of shared buffers PostgreSQL's working set is mostly the page cache it keeps
 active, which moved by 700 MiB between two OVCS runs of the same work, and immudb's is mostly its
 in-memory index and page cache (929 to 1,050 MiB in three release 10.1 runs). Each limit leaves the
-peaks measured on both lines well under 80% of it. Any OOM
-kill during the case fails it: `memory.events`' `oom_kill`, counted across a restart (a container
+peaks measured on both lines well under 80% of it. Any OOM kill during a benchmark case fails it: `memory.events`' `oom_kill`, counted across a restart (a container
 that restarts gets a new cgroup whose counter starts again at 0, so the sampler adds the kills seen
 before), or Docker's `oom` event for the container, which a kill and restart between two samples
 leaves even when no sample saw the cgroup's counter. Where the cgroup cannot be read, the sampler
@@ -474,22 +496,28 @@ this run's values) and `benchmarks/summary.md` (a table of metric, value, allowa
 the results directory. `STEP_ROBOT_BENCHMARK_HISTORY` names the history a run is judged against, a
 path in the checkout.
 
-A case records its values in the history only when nothing else failed it (a refused cast, a
-missing value, an OOM kill), and never an unjudged one. A history that is not one (not JSON, another
-`version`, an entry without a key, a value or a calibration) fails every case of the run, and is
-never judged against nor overwritten; replace it deliberately, as below.
+A case records its values in the history only when nothing failed it (a refused cast, a missing
+value, an OOM kill, a stopped sampler, a runner too noisy to judge): a case with a missing value
+records none of its values. A value of a commit the history already holds a value of the same key
+from is not recorded again, so a re-run of a push counts its commit once. A history that is not one
+(not JSON, another `version`, an entry without a key, a value or a calibration), or a
+`STEP_ROBOT_BENCHMARK_HISTORY` that names no file, fails every case of the run, and is never judged
+against nor overwritten; replace it deliberately, as below. A run without a history leaves the
+variable unset.
 
 In CI, a push to the base branch runs only the plurality shard, without the coverage and Explorer
-jobs. When it reached a benchmark, it saves its history as the Actions cache
-`benchmarks-<product>-<run id>-<attempt>` (one key per attempt, so a re-run saves too), and pull
-requests restore the newest one. A push that was worse is recorded too, so a change that was merged
-becomes the baseline within three pushes. To accept an intended change at once, or to replace a
-corrupt history, run the workflow by hand on the base branch with `reset_benchmark_history`: it
-skips the restore and records its run as the new history. The caches can also be deleted, newest
-first:
+jobs. When it reached a benchmark, it saves its history as the Actions cache `benchmarks-v1-<product>-<run
+id>-<attempt>` (`v1` is the history's format, step-robot's `benchmark::VERSION`, so a history of
+another format is never restored; one key per attempt, so a re-run saves too), and pull requests
+restore the newest one. A push that was worse is recorded too, so a change that was merged becomes
+the baseline within three pushes. To accept an intended change at once, or to replace a corrupt
+history, delete the product's caches: the next push records a first run, and its values have no
+baseline until three pushes recorded theirs. The workflow's `reset_benchmark_history` input does the
+same from a manual run on the base branch, but GitHub offers a manual run only for a workflow the
+default branch has, so until the workflow is on `main` deleting the caches is the reset:
 
 ```bash
-gh cache list --key benchmarks-<product>- --limit 100 --json id --jq '.[].id' | xargs -r -n1 gh cache delete
+gh cache list --key benchmarks-v1-<product>- --limit 100 --json id --jq '.[].id' | xargs -r -n1 gh cache delete
 ```
 
 A newer push never cancels the running one, which finishes and records its benchmarks; GitHub keeps
@@ -511,6 +539,51 @@ STEP_ROBOT_BENCHMARK_HISTORY=.cache/benchmarks/history.json scripts/e2e/run-batt
 
 #### Measured
 
+The latest run, with the rules and limits above (calibrations on the idle stack, half the drift,
+the 10% bound, Windmill judged against its limit, `postgres` and `keycloak` at 3 GiB with a
+1,536 MiB heap), judged against the three runs further below, on the same 16-CPU development
+host while other agents' builds and stacks shared it (debug binaries):
+
+| Case | Wait for the idle stack, before / after | Drift, one core / all cores | Result |
+| --- | ---: | ---: | --- |
+| Load | 0 s (0.56 cores) / 3 s (0.27) | – / 5.3% | passed |
+| 10,000 ballots | 0 s (0.14) / 0 s (0.55) | 7.8% / – | passed |
+| 100,000 ballots | 0 s (0.44) / 2 s (0.69), again 9 s (0.69) | 6.7% / 24.8%, again 60.7% | failed: too noisy to judge, and three values |
+
+| Metric | Value | Allowed | Verdict |
+| --- | ---: | ---: | --- |
+| `6000x2-8voters-60s/casts_per_second` | 44.3 | – | no-baseline (one recorded value) |
+| `6000x2-8voters-60s/cast_p50_ms`, `cast_p99_ms` | 78, 128 | – | no-baseline, report-only |
+| `6000x2-8voters-60s/login_p50_ms` | 100 | – | report-only |
+| `6000x2-8voters-60s/ballot_box_bytes_per_ballot`, `electoral_log_bytes_per_ballot` | 2,499, 6,150 | – | report-only |
+| `10000x10/tally_seconds` | 59.4 | – | no-baseline (two recorded values) |
+| `100000x10/voter_import_seconds`, `ballot_box_fill_seconds` | 22.4, 144 | – | unjudged (all cores) |
+| `100000x10/key_ceremony_seconds` | 16.3 | 40.1 | within |
+| `100000x10/tally_seconds` | 284 | 274 | slower (widened by 3.3 points) |
+| `100000x10/tally_marginal_ms_per_ballot` | 2.50 | – | no-baseline |
+| `100000x10/mixing_ms_per_ballot` | 1.59 | 1.56 | slower |
+| `100000x10/results_ms_per_ballot` | 0.264 | 0.389 | within |
+| `100000x10/results_documents_seconds` | 26.8 | – | no-baseline |
+| `100000x10/ballot_box_bytes_per_ballot`, `bulletin_board_bytes_per_ballot` | 2,145, 769 | 2,198, 784 | within |
+| `100000x10/peak_memory_windmill` | 1,054 MiB | 2,048 (80% of 2.5 GiB) | within |
+| `100000x10/peak_memory_trustee1`, `trustee2` | 214, 203 MiB | 297, 280 | within |
+| `100000x10/peak_memory_harvest` | 201 MiB | 197 | slower |
+| `100000x10/peak_memory_postgres` | 932 MiB | 2,458 (80% of 3 GiB) | within |
+| `100000x10/peak_memory_postgres_b4v6` | 49 MiB | 410 | within |
+| `100000x10/peak_memory_keycloak` | 1,416 MiB | 2,458 (80% of 3 GiB) | within |
+
+The stack went idle within seconds of every case (its own background work took 0.14 to 0.69 of a
+core). Other work held the host's cores when the 100,000-ballot case calibrated before its work
+(54,773 signatures per second on all cores against 85,000 to 88,000 otherwise): the all-core rate
+was 24.8% faster after the work and 60.7% faster when calibrated again, so the case failed as too
+noisy to judge, its import and fill unjudged and none of its values recorded. Its one-core rate
+held (6.7%), so its one-core times were judged: the tally 284 s against 274 allowed and the mixing
+slower by 2%, which the same host contention explains (the capped services wait for cores the
+one-core rate does not miss). Harvest's peak, 201 MiB against peaks of 115 to 156 MiB recorded, was 4 MiB over their median
+plus the 64 MiB slack. The lane took 20 minutes with the stack start.
+
+Before these rules:
+
 Two runs of the plurality lane, one after the other on a 16-CPU development host shared with
 other work (Intel Xeon Platinum 8581C, about 9,400 to 9,950 signatures per second on one core and
 88,000 to 97,000 on all), with debug binaries; the second was judged against the first. Before
@@ -521,7 +594,7 @@ the rate on all cores fell 6.5% during that case.
 
 | Metric | Run 1 | Run 2 | Run 2's verdict |
 | --- | ---: | ---: | --- |
-| `6000x2-8voters-60s/casts_per_second` | 39.5 | 41.6 | discarded |
+| `6000x2-8voters-60s/casts_per_second` | 39.5 | 41.6 | discarded (now judged: 6.5% is within the 10% bound) |
 | `6000x2-8voters-60s/cast_p50_ms`, `cast_p99_ms` | 75, 122 | 79, 230 | discarded |
 | `6000x2-8voters-60s/login_p50_ms` | 96 | 105 | discarded |
 | `6000x2-8voters-60s/ballot_box_bytes_per_ballot` | 2,540 | 2,502 | within |
@@ -539,7 +612,7 @@ the rate on all cores fell 6.5% during that case.
 | `100000x10/mixing_ms_per_ballot` | 1.39 | 1.35 | within |
 | `100000x10/decryption_ms_per_ballot` | not seen | not seen | |
 | `100000x10/results_ms_per_ballot` | 0.238 | 0.230 | within |
-| `100000x10/peak_memory_windmill` | 897 | 998 | slower (allowed 987) |
+| `100000x10/peak_memory_windmill` | 897 | 998 | slower (allowed 987; within now: judged against its limit only) |
 | `100000x10/peak_memory_trustee1`, `trustee2` | 264, 228 | 233, 208 | within |
 | `100000x10/peak_memory_harvest` | 115 | 156 | within |
 | `100000x10/peak_memory_postgres` | 1,637 | 922 | within |
