@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Email and SMS OTP for Imported Voters | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5053/docs/developers/tutorials/otp_for_imported_voters"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Email and SMS OTP for Imported Voters | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5053/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5053/docs/developers/tutorials/otp_for_imported_voters"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5053/docs/developers/tutorials/otp_for_imported_voters" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5053/docs/developers/tutorials/otp_for_imported_voters" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Email and SMS OTP for Imported Voters","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5053/docs/developers/tutorials/otp_for_imported_voters"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5053/assets/css/styles.fc78c976.css">
-<script src="/docusaurus/pr-preview/pr-5053/assets/js/runtime~main.81a43738.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5053/assets/js/runtime~main.b8fea3fa.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5053/assets/js/main.5218c55e.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -96,7 +96,8 @@ Code</strong> on this Message OTP execution in an isolated development realm. Us
 configured number of digits. Restore the previous settings after the run; do not
 enable test mode in a production realm.</p>
 <p>The test code also works in the screens where a voter without a mobile number or an
-email address registers one, as long as test mode is on in the flow they log in with.</p>
+email address registers one. Test mode has to be on in a Message OTP step of the flow
+they log in with, and that step has to send through the same channel.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="step-4-verify-the-credential-was-created">Step 4: verify the credential was created<a href="#step-4-verify-the-credential-was-created" class="hash-link" aria-label="Direct link to Step 4: verify the credential was created" title="Direct link to Step 4: verify the credential was created" translate="no">​</a></h2>
 <p>Open the voter in <strong>Users → Credentials</strong>. The <code>message-otp</code> credential now exists
 alongside the password, created at the moment of that first login:</p>
