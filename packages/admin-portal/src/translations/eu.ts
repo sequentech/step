@@ -619,6 +619,13 @@ const basqueTranslation: TranslationType = {
                     policyLabel: "Zenbaketaren txostenak PDF bihurtu",
                     options: {enabled: "Bihurtu", disabled: "Ez bihurtu"},
                 },
+                tallyReportsPolicy: {
+                    policyLabel: "Zenbaketaren txostenak",
+                    options: {
+                        all: "Txosten guztiak",
+                        "no-area-reports": "Eremuko txostenik gabe",
+                    },
+                },
                 decodedBallots: {
                     policyLabel: "Deskodetutako boto-paperak emaitzen datu-basean sartu",
                     options: {"included": "Sartu", "not-included": "Ez sartu"},

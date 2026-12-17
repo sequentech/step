@@ -627,6 +627,13 @@ const frenchTranslation: TranslationType = {
                     policyLabel: "Convertir les rapports de dépouillement en PDF",
                     options: {enabled: "Convertir", disabled: "Ne pas convertir"},
                 },
+                tallyReportsPolicy: {
+                    policyLabel: "Rapports du dépouillement",
+                    options: {
+                        all: "Tous les rapports",
+                        "no-area-reports": "Sans rapports par zone",
+                    },
+                },
                 decodedBallots: {
                     policyLabel:
                         "Inclure les bulletins décodés dans la base de données de résultats",

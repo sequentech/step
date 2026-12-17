@@ -627,6 +627,13 @@ const catalanTranslation: TranslationType = {
                     policyLabel: "Converteix els informes del recompte a PDF",
                     options: {enabled: "Converteix", disabled: "No converteixis"},
                 },
+                tallyReportsPolicy: {
+                    policyLabel: "Informes del recompte",
+                    options: {
+                        all: "Tots els informes",
+                        "no-area-reports": "Sense informes per àrea",
+                    },
+                },
                 decodedBallots: {
                     policyLabel:
                         "Inclou les paperetes descodificades a la base de dades de resultats",

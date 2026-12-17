@@ -1252,6 +1252,12 @@ pub struct ElectionEventPresentation {
         deserialize_with = "deserialize_lenient_tally_pdf_policy"
     )]
     pub tally_pdf_policy: Option<TallyPdfPolicy>,
+    #[borsh(skip)]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_lenient_tally_reports_policy"
+    )]
+    pub tally_reports_policy: Option<TallyReportsPolicy>,
 }
 
 impl ElectionEvent {
@@ -2026,6 +2032,48 @@ pub enum TallyPdfPolicy {
 pub fn deserialize_lenient_tally_pdf_policy<'de, D>(
     deserializer: D,
 ) -> Result<Option<TallyPdfPolicy>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+}
+
+/// Which reports the tally renders. Events with many areas produce one
+/// report per area and contest, plus one per area, and rendering and
+/// storing them all can take longer than the tally itself.
+#[allow(non_camel_case_types)]
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Default,
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    EnumString,
+    JsonSchema,
+)]
+pub enum TallyReportsPolicy {
+    #[default]
+    #[strum(serialize = "all")]
+    #[serde(rename = "all")]
+    ALL,
+    /// Only the per-contest and per-election reports; no report for any
+    /// area, contest within an area, or all areas together.
+    #[strum(serialize = "no-area-reports")]
+    #[serde(rename = "no-area-reports")]
+    NO_AREA_REPORTS,
+}
+
+/// Reads the policy without failing the whole presentation: a value this
+/// version doesn't know uses the default.
+pub fn deserialize_lenient_tally_reports_policy<'de, D>(
+    deserializer: D,
+) -> Result<Option<TallyReportsPolicy>, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -3477,6 +3525,67 @@ mod tally_pdf_policy_tests {
         let without = ElectionEventPresentation::default();
         let with = ElectionEventPresentation {
             tally_pdf_policy: Some(TallyPdfPolicy::DISABLED),
+            ..Default::default()
+        };
+        assert_eq!(
+            borsh::to_vec(&without).unwrap(),
+            borsh::to_vec(&with).unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
+mod tally_reports_policy_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_presentation_reads_its_tally_reports_policy() {
+        for (code, policy) in [
+            ("all", TallyReportsPolicy::ALL),
+            ("no-area-reports", TallyReportsPolicy::NO_AREA_REPORTS),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(json!({ "tally_reports_policy": code }))
+                    .unwrap();
+            assert_eq!(presentation.tally_reports_policy, Some(policy));
+        }
+    }
+
+    #[test]
+    fn an_older_or_unknown_tally_reports_policy_reads_as_none() {
+        for presentation in [
+            json!({"logo_url": null}),
+            json!({"tally_reports_policy": null}),
+            json!({"tally_reports_policy": "a-newer-policy"}),
+            json!({"tally_reports_policy": 1}),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(presentation).unwrap();
+            assert_eq!(presentation.tally_reports_policy, None);
+        }
+    }
+
+    #[test]
+    fn all_reports_are_rendered_by_default() {
+        assert_eq!(TallyReportsPolicy::default(), TallyReportsPolicy::ALL);
+    }
+
+    #[test]
+    fn the_policy_reads_from_its_code() {
+        assert_eq!(
+            "no-area-reports".parse::<TallyReportsPolicy>().unwrap(),
+            TallyReportsPolicy::NO_AREA_REPORTS
+        );
+        assert_eq!(TallyReportsPolicy::ALL.to_string(), "all");
+        assert!("none".parse::<TallyReportsPolicy>().is_err());
+    }
+
+    #[test]
+    fn the_policy_does_not_change_the_signed_presentation_bytes() {
+        let without = ElectionEventPresentation::default();
+        let with = ElectionEventPresentation {
+            tally_reports_policy: Some(TallyReportsPolicy::NO_AREA_REPORTS),
             ..Default::default()
         };
         assert_eq!(

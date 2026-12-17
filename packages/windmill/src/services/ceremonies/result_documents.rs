@@ -858,6 +858,9 @@ pub async fn save_result_documents(
                 contest_report.area.clone().map(|value| value.id),
                 base_tally_path,
             );
+            if !has_documents(&contest_document_paths) {
+                continue;
+            }
             writer
                 .push(PendingResultDocuments::for_report(
                     contest_report,
@@ -1504,6 +1507,13 @@ async fn upload_documents(uploads: Vec<DocumentUpload>, concurrency: usize) -> R
     .try_collect::<Vec<()>>()
     .await?;
     Ok(())
+}
+
+/// Whether the tally rendered any document for a report. The tally
+/// reports policy can leave out the reports of each area, and then their
+/// results rows keep a null `documents`.
+fn has_documents(document_paths: &ResultDocumentPaths) -> bool {
+    *document_paths != ResultDocumentPaths::default()
 }
 
 fn get_area_document_paths(
@@ -2434,5 +2444,83 @@ mod tests {
             contest_folder.starts_with("Contest Name"),
             "expected name in contest folder when no alias, got: {contest_folder}"
         );
+    }
+}
+
+#[cfg(test)]
+mod rendered_documents_tests {
+    use super::*;
+    use sequent_core::ballot::Contest;
+
+    fn area_contest_report(election_id: &str, contest_id: &str) -> ReportDataComputed {
+        ReportDataComputed {
+            election_name: String::new(),
+            election_alias: String::new(),
+            election_id: election_id.to_string(),
+            election_event_id: String::new(),
+            tenant_id: String::new(),
+            contest: Some(Contest {
+                id: contest_id.to_string(),
+                election_id: election_id.to_string(),
+                ..Default::default()
+            }),
+            contest_result: None,
+            election_description: String::new(),
+            election_dates: None,
+            election_annotations: HashMap::new(),
+            election_event_annotations: HashMap::new(),
+            area: None,
+            area_annotations: HashMap::new(),
+            is_aggregate: false,
+            tally_sheet_id: None,
+            candidate_result: vec![],
+            channel_type: None,
+            election_results: None,
+            participation_by_channel: vec![],
+            show_candidate_results: false,
+        }
+    }
+
+    #[test]
+    fn a_report_with_any_rendered_document_has_documents() {
+        for document_paths in [
+            ResultDocumentPaths {
+                json: Some("report.json".to_string()),
+                ..Default::default()
+            },
+            ResultDocumentPaths {
+                html: Some("report.html".to_string()),
+                ..Default::default()
+            },
+            ResultDocumentPaths {
+                all_areas_html: Some("all_areas_results.html".to_string()),
+                ..Default::default()
+            },
+        ] {
+            assert!(has_documents(&document_paths), "{document_paths:?}");
+        }
+    }
+
+    #[test]
+    fn a_report_with_no_rendered_document_has_none() {
+        assert!(!has_documents(&ResultDocumentPaths::default()));
+    }
+
+    #[test]
+    fn an_area_contest_report_is_saved_only_when_it_was_rendered() {
+        let base = tempfile::tempdir().unwrap();
+        let report = area_contest_report("election", "contest");
+        let folder = base
+            .path()
+            .join("output/velvet-generate-reports/election__election/contest__contest/area__area");
+
+        let skipped = report.get_document_paths(Some("area".to_string()), &base.path().into());
+        assert!(!has_documents(&skipped));
+
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(OUTPUT_JSON), "{}").unwrap();
+        std::fs::write(folder.join(OUTPUT_HTML), "<html></html>").unwrap();
+        let rendered = report.get_document_paths(Some("area".to_string()), &base.path().into());
+        assert!(has_documents(&rendered));
     }
 }

@@ -59,6 +59,7 @@ import {
     EShowCastVoteLogsPolicy,
     EElectionEventDecodedBallots,
     EElectionEventTallyPdfPolicy,
+    EElectionEventTallyReportsPolicy,
     EElectionEventCeremoniesPolicy,
     EElectionEventAutomaticRecountPolicy,
     EElectionEventWeightedVotingPolicy,
@@ -777,6 +778,13 @@ export const EditElectionEventDataForm: React.FC<{
         return Object.values(EElectionEventTallyPdfPolicy).map((value) => ({
             id: value,
             name: t(`electionEventScreen.field.tallyPdfPolicy.options.${value}`),
+        }))
+    }
+
+    const tallyReportsPolicyChoices = () => {
+        return Object.values(EElectionEventTallyReportsPolicy).map((value) => ({
+            id: value,
+            name: t(`electionEventScreen.field.tallyReportsPolicy.options.${value}`),
         }))
     }
 
@@ -1826,6 +1834,16 @@ export const EditElectionEventDataForm: React.FC<{
                                 t("electionEventScreen.field.tallyPdfPolicy.policyLabel")
                             )}
                             defaultValue={EElectionEventTallyPdfPolicy.ENABLED}
+                            emptyText={undefined}
+                            validate={required()}
+                        />
+                        <SelectInput
+                            source={"presentation.tally_reports_policy"}
+                            choices={tallyReportsPolicyChoices()}
+                            label={String(
+                                t("electionEventScreen.field.tallyReportsPolicy.policyLabel")
+                            )}
+                            defaultValue={EElectionEventTallyReportsPolicy.ALL}
                             emptyText={undefined}
                             validate={required()}
                         />

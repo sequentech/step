@@ -750,6 +750,10 @@ async fn build_reports_pipe_config(
         tally_type: tally_type.clone(),
         tally_session_configuration: tally_session.configuration.clone(),
         number_format_policy: get_number_format_policy(election_event),
+        tally_reports_policy: tally_session
+            .configuration
+            .as_ref()
+            .and_then(|configuration| configuration.tally_reports_policy.clone()),
     })
 }
 
