@@ -204,7 +204,7 @@ async fn render_tally_pdfs(
 
     // Create the archive again
     let (_tar_file_temp_path, tar_file_str, file_size) =
-        create_archive_from_folder(tally_path.path(), false)?;
+        create_archive_from_folder(tally_path.path(), true)?;
     drop(tally_path);
 
     let tar_document_id = Uuid::new_v4().to_string();

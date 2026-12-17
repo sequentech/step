@@ -661,7 +661,10 @@ fn scaling_election() -> SyntheticElection {
     }
 }
 
+// Slow (about a minute and a half), so left out of the default suite. Run it
+// with: cd packages/velvet && cargo test --lib tally_of_a_large_area_tree_scales -- --ignored --nocapture
 #[test]
+#[ignore = "slow scaling test; run with --ignored"]
 fn tally_of_a_large_area_tree_scales() -> Result<()> {
     let root = tempfile::tempdir()?;
     let start = Instant::now();
