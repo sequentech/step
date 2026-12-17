@@ -19,8 +19,9 @@ use crate::{
         results_event::update_results_event_documents,
     },
     services::{
-        compress::create_archive_from_folder, documents::upload_and_return_document,
-        folders::copy_to_temp_dir,
+        compress::create_archive_from_folder,
+        documents::upload_and_return_document,
+        folders::{copy_to_temp_dir, RemoveFileOnDrop},
     },
 };
 use anyhow::{anyhow, Context, Result};
@@ -292,6 +293,8 @@ impl GenerateResultDocuments for Vec<ElectionReportDataComputed> {
             )
             .await
             .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?;
+            let original_encrypted_copy =
+                RemoveFileOnDrop::unless_same(&upload_path, &original_tarfile_path);
 
             // upload binary data into a document (s3 and hasura)
             let original_document = upload_and_return_document(
@@ -306,6 +309,9 @@ impl GenerateResultDocuments for Vec<ElectionReportDataComputed> {
                 false,
             )
             .await?;
+            // Uploaded: free the disk before the renamed copy is made.
+            drop(original_encrypted_copy);
+            drop(_original_tarfile_temp_path);
 
             // PART 2: renamed folders zip
             // Spawn the task
@@ -358,6 +364,7 @@ impl GenerateResultDocuments for Vec<ElectionReportDataComputed> {
             )
             .await
             .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?;
+            let _encrypted_copy = RemoveFileOnDrop::unless_same(&upload_path, &tarfile_path);
 
             // upload binary data into a document (s3 and hasura)
             let document = upload_and_return_document(

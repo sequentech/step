@@ -42,7 +42,9 @@ use tempfile::NamedTempFile;
 use tokio::task;
 use walkdir::WalkDir;
 
-use crate::services::pg_lock::PgLock;
+use crate::services::pg_lock::{
+    run_while_held, LeaseKeeper, LeaseOutcome, PgLock, DEFAULT_LEASE_SECONDS,
+};
 use crate::services::tasks_semaphore::acquire_semaphore;
 use chrono::Duration;
 
@@ -51,7 +53,6 @@ use crate::postgres::tally_session::{
     get_tally_session_by_id, lock_tally_session_for_update, set_post_tally_task_completed,
 };
 use crate::services::documents::get_document_as_temp_file;
-use tokio::time::Duration as ChronoDuration;
 
 use rayon::iter::IntoParallelIterator;
 use rayon::iter::ParallelIterator;
@@ -161,6 +162,7 @@ pub async fn post_tally_task_impl(
     tenant_id: String,
     election_event_id: String,
     tally_session_id: String,
+    lock: PgLock,
 ) -> Result<()> {
     let mut hasura_db_client: DbClient = get_hasura_pool()
         .await
@@ -171,6 +173,21 @@ pub async fn post_tally_task_impl(
         .transaction()
         .await
         .map_err(|err| format!("Error starting hasura transaction: {err}"))?;
+
+    let session_at_start = get_tally_session_by_id(
+        &hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        &tally_session_id,
+    )
+    .await?;
+    if post_task_already_completed(session_at_start.annotations.as_ref()) {
+        info!(
+            "Skipping: post tally already completed for event {} and session id {}",
+            election_event_id, tally_session_id
+        );
+        return Ok(());
+    }
 
     let tally_session_execution = get_last_tally_session_execution(
         &hasura_transaction,
@@ -267,6 +284,7 @@ pub async fn post_tally_task_impl(
     // Unpack targz
 
     let tally_path: tempfile::TempDir = extract_archive_to_temp_dir(tar_gz_file.path(), false)?;
+    drop(tar_gz_file);
 
     let pdf_options = get_tally_pdf_config(
         &hasura_transaction,
@@ -289,6 +307,7 @@ pub async fn post_tally_task_impl(
     // Create the archive again
     let (_tar_file_temp_path, tar_file_str, file_size) =
         create_archive_from_folder(tally_path.path(), false)?;
+    drop(tally_path);
 
     let tar_document_id = Uuid::new_v4().to_string();
     let updated_targz_document = upload_and_return_document(
@@ -303,6 +322,7 @@ pub async fn post_tally_task_impl(
         false,
     )
     .await?;
+    drop(_tar_file_temp_path);
     if let Some(origin) = result_origin {
         write_origin(
             &hasura_transaction,
@@ -403,6 +423,8 @@ pub async fn post_tally_task_impl(
         &tally_session_id,
     )
     .await?;
+    // Commit only while this run still owns the post-tally lock.
+    lock.ensure_held(&hasura_transaction).await?;
     let latest_execution = get_last_tally_session_execution(
         &hasura_transaction,
         &tenant_id,
@@ -507,25 +529,54 @@ pub async fn post_tally_task(
         );
         return Ok(());
     };
-    let mut interval = tokio::time::interval(ChronoDuration::from_secs(30));
-    let mut current_task = tokio::spawn(post_tally_task_impl(
+    let keeper = LeaseKeeper::start(&lock, DEFAULT_LEASE_SECONDS);
+    let current_task = tokio::spawn(post_tally_task_impl(
         tenant_id,
-        election_event_id,
-        tally_session_id,
+        election_event_id.clone(),
+        tally_session_id.clone(),
+        lock.clone(),
     ));
-    let result = loop {
-        tokio::select! {
-            _ = interval.tick() => {
-                // Execute the callback function here
-                lock.update_expiry().await?;
-            }
-            res = &mut current_task => {
-
-                break res.map_err(|err| Error::String(format!("Error executing loop: {:?}", err))).flatten();
-            }
-        }
-    };
+    let outcome = run_while_held(current_task, keeper.lost()).await;
+    drop(keeper);
     lock.release().await?;
 
-    result
+    match outcome {
+        Ok(LeaseOutcome::Finished(result)) => result,
+        Ok(LeaseOutcome::Lost) => Err(Error::String(format!(
+            "Stopped post tally for event {election_event_id} and session id {tally_session_id}: \
+             its lock was lost"
+        ))),
+        Err(err) => Err(Error::String(format!("Error executing loop: {:?}", err))),
+    }
+}
+
+/// Whether a tally session's annotations say post-tally already finished.
+/// `process_board` enqueues post_tally on every run while it is pending, so a
+/// task that waited for a worker slot can start after another one finished.
+fn post_task_already_completed(annotations: Option<&serde_json::Value>) -> bool {
+    annotations
+        .and_then(|annotations| annotations.get("is_post_task_completed"))
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::post_task_already_completed;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_completed_flag_means_post_tally_already_ran() {
+        assert!(post_task_already_completed(Some(
+            &json!({"is_post_task_completed": true, "other": 1})
+        )));
+        assert!(!post_task_already_completed(Some(
+            &json!({"is_post_task_completed": false})
+        )));
+        assert!(!post_task_already_completed(Some(&json!({}))));
+        assert!(!post_task_already_completed(Some(
+            &json!({"is_post_task_completed": "true"})
+        )));
+        assert!(!post_task_already_completed(None));
+    }
 }
