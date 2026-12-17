@@ -557,7 +557,8 @@ impl RandomElectionStack {
         let stored = self.prepare(ctx, election)?;
         let results = self.tally(ctx)?;
         let mut problems = area_row_problems(election, &stored, &results);
-        problems.extend(lot_problems(election, &stored, &results));
+        // The session's only run carries nothing.
+        problems.extend(lot_problems(election, &stored, &results, &[]));
         Ok((stored_count(election, &stored, &results), problems))
     }
 }
@@ -685,8 +686,16 @@ fn stored_count(election: &Election, stored: &Stored, results: &Json) -> Count {
 /// so each draw is redone from the seed it recorded, in its contest's scope.
 /// Every lot of the run is drawn from one seed, the one its results event
 /// records (`annotations.lot`), and a draw carried from an earlier run
-/// names a seed and results the run's record carried.
-fn lot_problems(election: &Election, stored: &Stored, results: &Json) -> Vec<String> {
+/// names a seed and results the run's record carried. Both the draws and
+/// the ties the run carried must come from `carried_from`, the earlier runs
+/// of the tally session the test saw (none for its first run): the record
+/// under test names its own origins, so they cannot vouch for themselves.
+fn lot_problems(
+    election: &Election,
+    stored: &Stored,
+    results: &Json,
+    carried_from: &[lot::Origin],
+) -> Vec<String> {
     let mut found = Vec::new();
     let run = &results["event"][0]["annotations"]["lot"];
     if run["algorithm"] != ALGORITHM {
@@ -706,10 +715,20 @@ fn lot_problems(election: &Election, stored: &Stored, results: &Json) -> Vec<Str
             )
         })
         .collect();
+    for (seed, results) in &carried {
+        let origin = (seed.clone(), results.clone().unwrap_or_default());
+        if !carried_from.contains(&origin) {
+            found.push(format!(
+                "the run carried a tie drawn from seed {seed} of results {results:?}, \
+                 which no earlier run of the tally session drew from (expected {carried_from:?})"
+            ));
+        }
+    }
     let mut check = |row: &Json, at: &str, scope: &str| {
         let expected = lot::Expected {
             seed: None,
             scope: Some(scope),
+            carried_from,
         };
         found.extend(lot::check_result(&row["annotations"], at, expected));
         let (own, from) = lot::seeds_of(&row["annotations"]);
@@ -1078,6 +1097,10 @@ impl RandomElectionStack {
                 tie.tied, run.expected.contests[run.waiting].name
             ));
         }
+        // windmill links the paused run's results event to its execution,
+        // creates the pending record and sets AWAITING_INPUT in one
+        // transaction (`execute_tally_session`), so the wait above already
+        // sees the results linked.
         let results = stored_results(&session)?;
         let actual = stored_count(&run.election, &stored, &results);
         problems.extend(check::differences(
@@ -1086,7 +1109,8 @@ impl RandomElectionStack {
             CheckScope::Stack,
         ));
         problems.extend(area_row_problems(&run.election, &stored, &results));
-        problems.extend(lot_problems(&run.election, &stored, &results));
+        // The session's first run carries nothing.
+        problems.extend(lot_problems(&run.election, &stored, &results, &[]));
         let drawn = actual.contests[run.by_lot]
             .contest
             .tie
@@ -1300,7 +1324,13 @@ fn resolved_problems(run: &Resolving, results: &Json) -> Result<Vec<String>, Fai
         CheckScope::Stack,
     ));
     problems.extend(area_row_problems(&run.election, stored, results));
-    problems.extend(lot_problems(&run.election, stored, results));
+    // The rerun may carry only the first run's draws.
+    problems.extend(lot_problems(
+        &run.election,
+        stored,
+        results,
+        &[(first_seed.clone(), first_id.clone())],
+    ));
     Ok(problems)
 }
 
