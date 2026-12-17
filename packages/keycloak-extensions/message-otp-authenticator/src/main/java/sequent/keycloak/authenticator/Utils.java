@@ -26,9 +26,11 @@ import java.util.Properties;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.experimental.UtilityClass;
 import lombok.extern.jbosslog.JBossLog;
 import org.keycloak.authentication.AuthenticationFlowContext;
+import org.keycloak.authentication.AuthenticationProcessor;
 import org.keycloak.authentication.RequiredActionContext;
 import org.keycloak.authentication.actiontoken.ActionTokenContext;
 import org.keycloak.authentication.actiontoken.DefaultActionToken;
@@ -41,12 +43,15 @@ import org.keycloak.email.freemarker.beans.ProfileBean;
 import org.keycloak.events.Event;
 import org.keycloak.events.EventBuilder;
 import org.keycloak.forms.login.freemarker.model.UrlBean;
+import org.keycloak.models.AuthenticationExecutionModel;
+import org.keycloak.models.AuthenticationFlowModel;
 import org.keycloak.models.AuthenticatorConfigModel;
 import org.keycloak.models.Constants;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.KeycloakUriInfo;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
+import org.keycloak.models.utils.AuthenticationFlowResolver;
 import org.keycloak.representations.userprofile.config.UPAttribute;
 import org.keycloak.representations.userprofile.config.UPConfig;
 import org.keycloak.services.Urls;
@@ -475,10 +480,112 @@ public class Utils {
   }
   ;
 
+  /**
+   * Settings of the enabled message OTP steps in the flow the voter is going through, in order. A
+   * step with no saved settings is returned with the default ones. Empty when the flow has no such
+   * step or there is no login in progress.
+   */
+  List<AuthenticatorConfigModel> getFlowConfigs(AuthenticationSessionModel authSession) {
+    if (authSession == null || authSession.getClient() == null) {
+      return List.of();
+    }
+    RealmModel realm = authSession.getRealm();
+    String flowPath = authSession.getAuthNote(AuthenticationProcessor.CURRENT_FLOW_PATH);
+    AuthenticationFlowModel flow;
+    if (LoginActionsService.REGISTRATION_PATH.equals(flowPath)) {
+      flow = realm.getRegistrationFlow();
+    } else if (LoginActionsService.RESET_CREDENTIALS_PATH.equals(flowPath)) {
+      flow = realm.getResetCredentialsFlow();
+    } else {
+      // Also used in the required actions, which run after the login flow
+      flow = AuthenticationFlowResolver.resolveBrowserFlow(authSession);
+    }
+    if (flow == null) {
+      return List.of();
+    }
+    return getOtpSteps(realm, flow.getId())
+        .map(step -> getStepConfig(realm, step))
+        .collect(Collectors.toList());
+  }
+
+  /**
+   * Settings of the message OTP step in the flow the voter is going through, preferring one that
+   * sends through the given channel.
+   */
+  Optional<AuthenticatorConfigModel> getFlowConfig(
+      AuthenticationSessionModel authSession, MessageCourier courier) {
+    List<AuthenticatorConfigModel> configs = getFlowConfigs(authSession);
+    return configs.stream()
+        .filter(
+            config -> {
+              MessageCourier stepCourier =
+                  MessageCourier.fromString(config.getConfig().get(MESSAGE_COURIER_ATTRIBUTE));
+              return stepCourier == courier || stepCourier == MessageCourier.BOTH;
+            })
+        .findFirst()
+        .or(() -> configs.stream().findFirst());
+  }
+
+  /** Same as {@link #getFlowConfig}, or any step of the realm when the flow has none. */
+  Optional<AuthenticatorConfigModel> getConfig(
+      AuthenticationSessionModel authSession, MessageCourier courier) {
+    return getFlowConfig(authSession, courier).or(() -> getConfig(authSession.getRealm()));
+  }
+
+  private Stream<AuthenticationExecutionModel> getOtpSteps(RealmModel realm, String flowId) {
+    return realm
+        .getAuthenticationExecutionsStream(flowId)
+        .filter(execution -> !execution.isDisabled())
+        .flatMap(
+            execution ->
+                execution.isAuthenticatorFlow()
+                    ? getOtpSteps(realm, execution.getFlowId())
+                    : Stream.of(execution))
+        .filter(
+            execution ->
+                MessageOTPAuthenticatorFactory.PROVIDER_ID.equals(execution.getAuthenticator()));
+  }
+
+  private AuthenticatorConfigModel getStepConfig(
+      RealmModel realm, AuthenticationExecutionModel step) {
+    AuthenticatorConfigModel config =
+        step.getAuthenticatorConfig() == null
+            ? null
+            : realm.getAuthenticatorConfigById(step.getAuthenticatorConfig());
+    if (config != null && config.getConfig() != null) {
+      return config;
+    }
+    AuthenticatorConfigModel defaults = new AuthenticatorConfigModel();
+    defaults.setConfig(MessageOTPAuthenticatorFactory.getConfigMap(null));
+    return defaults;
+  }
+
+  /** Whether the step is in test mode and the voter entered its test code. */
+  boolean isTestCode(AuthenticatorConfigModel config, String enteredCode) {
+    Map<String, String> configMap = MessageOTPAuthenticatorFactory.getConfigMap(config);
+    String testCode = configMap.get(TEST_MODE_CODE_ATTRIBUTE);
+    return "true".equals(configMap.get(TEST_MODE_ATTRIBUTE))
+        && !Strings.isNullOrEmpty(testCode)
+        && enteredCode != null
+        && constantTimeIsEqual(enteredCode.getBytes(), testCode.getBytes());
+  }
+
+  /**
+   * Same as {@link #isTestCode}, for the steps that register a phone or an email. They have no
+   * settings of their own, so only a step of the flow in use can put them in test mode.
+   */
+  boolean isFlowTestCode(
+      AuthenticationSessionModel authSession, MessageCourier courier, String enteredCode) {
+    return getFlowConfig(authSession, courier)
+        .filter(config -> isTestCode(config, enteredCode))
+        .isPresent();
+  }
+
+  /**
+   * Settings of the first message OTP step of the realm, whatever its flow. Only for when the login
+   * flow has no such step: see {@link #getFlowConfigs}.
+   */
   Optional<AuthenticatorConfigModel> getConfig(RealmModel realm) {
-    // Using streams to find the first matching configuration
-    // TODO: We're assuming there's only one instance in this realm of this
-    // authenticator
     Optional<AuthenticatorConfigModel> configOptional =
         realm
             .getAuthenticationFlowsStream()
