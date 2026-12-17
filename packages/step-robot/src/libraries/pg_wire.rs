@@ -129,9 +129,7 @@ impl Connection {
     fn receive(&mut self) -> Result<Message> {
         let mut header = [0u8; 5];
         self.stream.read_exact(&mut header)?;
-        let length = i32::from_be_bytes([header[1], header[2], header[3], header[4]]);
-        let length = usize::try_from(length - 4).context("invalid message length")?;
-        let mut body = vec![0u8; length];
+        let mut body = vec![0u8; body_length(&header)?];
         self.stream.read_exact(&mut body)?;
         let message = Message {
             kind: header[0],
@@ -259,6 +257,24 @@ fn read_i32(body: &[u8], at: usize) -> Result<i32> {
     Ok(i32::from_be_bytes(bytes))
 }
 
+/// The longest message body read: the sizes the benchmarks query are a few
+/// rows of numbers, so a longer one is a corrupt or hostile length.
+const MAX_BODY: usize = 64 * 1024 * 1024;
+
+/// The body length a message header (kind, then a big-endian length that
+/// counts itself) announces.
+fn body_length(header: &[u8; 5]) -> Result<usize> {
+    let length = i32::from_be_bytes([header[1], header[2], header[3], header[4]]);
+    let body = length
+        .checked_sub(4)
+        .and_then(|body| usize::try_from(body).ok())
+        .ok_or_else(|| anyhow!("invalid message length {length}"))?;
+    if body > MAX_BODY {
+        bail!("message length {length} is beyond {MAX_BODY} bytes");
+    }
+    Ok(body)
+}
+
 fn data_row(body: &[u8]) -> Result<Vec<Option<String>>> {
     let count = u16::from_be_bytes([
         *body.first().ok_or_else(|| anyhow!("truncated row"))?,
@@ -273,7 +289,9 @@ fn data_row(body: &[u8]) -> Result<Vec<Option<String>>> {
             columns.push(None);
             continue;
         }
-        let end = at + usize::try_from(length)?;
+        let end = at
+            .checked_add(usize::try_from(length)?)
+            .ok_or_else(|| anyhow!("truncated column"))?;
         let text = body
             .get(at..end)
             .ok_or_else(|| anyhow!("truncated column"))?;
@@ -389,6 +407,23 @@ impl Scram {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review round 4: `length - 4` overflowed for a length below
+    /// `i32::MIN + 4`, and any length allocated its body.
+    #[test]
+    fn a_message_length_is_checked_before_it_is_used() {
+        let header = |length: i32| {
+            let bytes = length.to_be_bytes();
+            [b'D', bytes[0], bytes[1], bytes[2], bytes[3]]
+        };
+        assert_eq!(body_length(&header(4)).unwrap(), 0);
+        assert_eq!(body_length(&header(14)).unwrap(), 10);
+        for bad in [i32::MIN, -1, 0, 3, i32::MAX] {
+            assert!(body_length(&header(bad)).is_err(), "{bad}");
+        }
+        let row = [0u8, 1, 0x7f, 0xff, 0xff, 0xff, b'x'];
+        assert!(data_row(&row).is_err());
+    }
 
     #[test]
     fn scram_sha_256_matches_rfc_7677() {

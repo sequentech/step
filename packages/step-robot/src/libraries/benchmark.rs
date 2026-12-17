@@ -14,16 +14,21 @@
 //! (lower is better) scales inversely with that rate, a rate (higher is better)
 //! proportionally. An *absolute* metric (bytes, MiB) is compared as measured.
 //!
-//! A case calibrates before and after its measured work. When either rate
-//! moved by more than [`MAX_CALIBRATION_DRIFT`], the runner's speed changed
-//! under the case: its normalised metrics are `discarded` (reported, neither
-//! recorded nor failing); its absolute metrics are still judged and recorded.
+//! A case calibrates before and after its measured work, and its *drift* is
+//! how far the farther of the two rates moved. Up to [`MAX_CALIBRATION_DRIFT`]
+//! the case is judged as it is; beyond, each normalised value is judged with
+//! its tolerance widened by the drift; beyond [`MAX_JUDGED_DRIFT`] the
+//! runner's speed changed too much to judge anything by it, and the case's
+//! normalised values are `unjudged`: reported, never recorded, and failing a
+//! run that records (the history must not stop silently). Absolute values are
+//! judged whatever the drift.
 //!
 //! [`judge`] compares a value with the median of the recorded values of its
 //! key (the last [`KEPT_RUNS`]), after scaling them to this runner, by the
-//! metric's [`Rule`]. The history file holds every key's recorded values; a
-//! run writes `benchmarks/history.json` (the history it read plus its own
-//! values) and `benchmarks/run.json` to the results directory.
+//! metric's [`Rule`]; a key with fewer than [`MIN_RECORDED`] values has no
+//! baseline yet. The history file holds every key's recorded values; a run
+//! writes `benchmarks/history.json` (the history it read plus its own values)
+//! and `benchmarks/run.json` to the results directory.
 //!
 //! `benchmarks/run.json`, read by the Election Test Explorer:
 //!
@@ -35,7 +40,8 @@
 //!   "recorded_at": "<RFC 3339>",
 //!   "runner": {"cpu": "<model name>", "cpus": 4},
 //!   "calibration": {"before": 1.0, "after": 1.0, "multi_before": 1.0, "multi_after": 1.0},
-//!   "discarded": false,
+//!   "drift": 0.03,
+//!   "unjudged": false,
 //!   "metrics": [{
 //!     "key": "<product>/<shape>/<metric>",
 //!     "case": "<Robot test name>",
@@ -44,20 +50,24 @@
 //!     "direction": "lower | higher",
 //!     "kind": "normalised | absolute",
 //!     "value": 231.4,
-//!     "verdict": "no-baseline | within | slower | worse | report-only | discarded",
+//!     "verdict": "no-baseline | within | slower | worse | report-only | unjudged | missing",
 //!     "allowed": 254.5,
 //!     "tolerance": 0.1,
+//!     "drift": null,
 //!     "recorded": [230.1]
 //!   }]
 //! }
 //! ```
 //!
 //! `calibration` holds the first case's rates before its work and the last
-//! case's after it; `discarded` is true when any case's were too far apart.
-//! `allowed` and `tolerance` are null when nothing bounds the value
-//! (`no-baseline`, `report-only`); `recorded` holds the values the run was
-//! judged against, in the metric's unit and scaled to this runner. `slower`
-//! fails a lower-is-better metric, `worse` a higher-is-better one.
+//! case's after it; `drift` is the largest drift of any case, and `unjudged`
+//! is true when any case's values were unjudged. A metric's `allowed` and
+//! `tolerance` are null when nothing bounds the value (`no-baseline`,
+//! `report-only`, `unjudged`, `missing`); its `drift` is the widening its
+//! tolerance got, or null; `recorded` holds the values the run was judged
+//! against, in the metric's unit and scaled to this runner. `slower` fails a
+//! lower-is-better metric, `worse` a higher-is-better one, `missing` a metric
+//! the case requires and did not measure (its `value` is null).
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -69,10 +79,17 @@ use serde_json::{json, Value as Json};
 pub const VERSION: u64 = 1;
 /// How many recorded values a key keeps.
 pub const KEPT_RUNS: usize = 5;
-/// The most a calibration may move between the start and the end of a case.
+/// How many recorded values a key needs before a value can fail against them.
+pub const MIN_RECORDED: usize = 3;
+/// The most a calibration may move during a case for it to be judged as is.
 pub const MAX_CALIBRATION_DRIFT: f64 = 0.05;
+/// The most a calibration may move during a case for its normalised values
+/// to be judged at all (with their tolerance widened by the drift).
+pub const MAX_JUDGED_DRIFT: f64 = 0.25;
 /// The least growth of a peak that fails a memory benchmark.
 pub const MEMORY_TOLERANCE: f64 = 0.10;
+/// The most the recorded peaks' spread widens [`MEMORY_TOLERANCE`] to.
+pub const MEMORY_MAX_TOLERANCE: f64 = 0.25;
 /// The least growth of a peak, in MiB, that fails a memory benchmark.
 pub const MEMORY_SLACK_MIB: f64 = 64.0;
 /// The share of a container's memory limit no peak may exceed.
@@ -188,15 +205,14 @@ pub enum Rule {
     /// The memory peak of a service with a limit of `limit_mib`: more than
     /// [`MEMORY_LIMIT_SHARE`] of it fails, with or without history; with
     /// [`Footprint::Process`], so does more than the recorded median by
-    /// [`MEMORY_TOLERANCE`] or [`MEMORY_SLACK_MIB`], whichever is more. A
+    /// [`MEMORY_TOLERANCE`] (widened by the recorded peaks' spread up to
+    /// [`MEMORY_MAX_TOLERANCE`]) or [`MEMORY_SLACK_MIB`], whichever is more. A
     /// service without a limit is [`Rule::ReportOnly`]: its peak depends on the
     /// host's memory.
     Memory {
         limit_mib: f64,
         footprint: Footprint,
     },
-    /// A bound measured in the same run (no history): past it fails.
-    Limit(f64),
     /// Reported, never judged.
     ReportOnly,
 }
@@ -206,10 +222,11 @@ pub enum Rule {
 pub enum Footprint {
     /// The process's own memory, which the work it does sets.
     Process,
-    /// A database's caches (shared buffers and the page cache it keeps
-    /// active), which grow with what it has read up to what the host lets it
-    /// keep: judged against its limit only.
-    Cache,
+    /// Memory that grows into what the service is let keep: a JVM's heap (up
+    /// to its maximum, collected when it likes) or a database's caches (shared
+    /// buffers and the page cache it keeps active). Judged against its limit
+    /// only.
+    Elastic,
 }
 
 /// What a benchmark measures.
@@ -252,6 +269,13 @@ impl Metric {
             kind,
             rule,
         }
+    }
+
+    /// The same metric, reported and never judged.
+    #[must_use]
+    pub fn report_only(mut self) -> Self {
+        self.rule = Rule::ReportOnly;
+        self
     }
 
     /// A time of work in the capped services, judged by [`TIME_RULE`] with
@@ -304,7 +328,7 @@ impl Metric {
     /// A service's peak memory: report-only without a limit.
     pub fn memory(service: &str, limit_mib: Option<f64>, footprint: Footprint) -> Self {
         Self::new(
-            &format!("{MEMORY_PREFIX}{}", service.replace('-', "_")),
+            &memory_metric(service),
             Unit::Mebibytes,
             Direction::Lower,
             Kind::Absolute,
@@ -316,10 +340,15 @@ impl Metric {
     }
 }
 
+/// The name of a service's peak memory metric.
+pub fn memory_metric(service: &str) -> String {
+    format!("{MEMORY_PREFIX}{}", service.replace('-', "_"))
+}
+
 /// The verdict on one value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Verdict {
-    /// No recorded value of this key yet.
+    /// Fewer than [`MIN_RECORDED`] recorded values of this key yet.
     NoBaseline,
     /// Within what the rule allows.
     Within,
@@ -329,8 +358,11 @@ pub enum Verdict {
     Worse,
     /// Reported, not judged.
     ReportOnly,
-    /// Measured while the runner's speed changed: neither judged nor recorded.
-    Discarded,
+    /// Measured while the runner's speed moved by more than
+    /// [`MAX_JUDGED_DRIFT`]: neither judged nor recorded.
+    Unjudged,
+    /// Required by the case and not measured.
+    Missing,
 }
 
 impl Verdict {
@@ -342,13 +374,19 @@ impl Verdict {
             Verdict::Slower => "slower",
             Verdict::Worse => "worse",
             Verdict::ReportOnly => "report-only",
-            Verdict::Discarded => "discarded",
+            Verdict::Unjudged => "unjudged",
+            Verdict::Missing => "missing",
         }
     }
 
     /// Whether the verdict fails the case.
     pub fn fails(self) -> bool {
-        matches!(self, Verdict::Slower | Verdict::Worse)
+        matches!(self, Verdict::Slower | Verdict::Worse | Verdict::Missing)
+    }
+
+    /// Whether the value may join the recorded history.
+    pub fn records(self) -> bool {
+        !matches!(self, Verdict::Unjudged | Verdict::Missing)
     }
 }
 
@@ -368,6 +406,8 @@ pub struct Judgement {
     pub allowed: Option<f64>,
     /// The share of the median the bound allows.
     pub tolerance: Option<f64>,
+    /// How much the case's drift widened the tolerance.
+    pub drift: Option<f64>,
     /// The recorded values, scaled to this runner.
     pub recorded: Vec<f64>,
 }
@@ -396,13 +436,11 @@ impl Rates {
         }
     }
 
-    /// Whether either rate moved by more than [`MAX_CALIBRATION_DRIFT`] by
-    /// `after`. Either discards every normalised value: other work that takes
-    /// the host's cores also slows the CPU-capped services, though one core's
-    /// rate does not show it.
-    pub fn drifted(&self, after: &Self) -> bool {
-        drift(self.single, after.single) > MAX_CALIBRATION_DRIFT
-            || drift(self.multi, after.multi) > MAX_CALIBRATION_DRIFT
+    /// How far the farther rate moved by `after`. It counts for every
+    /// normalised value: other work that takes the host's cores also slows
+    /// the CPU-capped services, though one core's rate does not show it.
+    pub fn drift(&self, after: &Self) -> f64 {
+        drift(self.single, after.single).max(drift(self.multi, after.multi))
     }
 }
 
@@ -475,6 +513,14 @@ fn median(values: &mut [f64]) -> f64 {
     }
 }
 
+/// The spread of sorted positive `values`: the largest over the smallest, less one.
+fn spread(sorted: &[f64]) -> f64 {
+    match (sorted.first(), sorted.last()) {
+        (Some(low), Some(high)) if *low > 0.0 => high / low - 1.0,
+        _ => 0.0,
+    }
+}
+
 /// `recorded` scaled to a runner whose calibration is `calibration`: a time
 /// scales inversely with the runner's rate, a rate proportionally.
 pub fn scaled(metric: &Metric, recorded: &Recorded, calibration: Option<f64>) -> f64 {
@@ -489,24 +535,31 @@ pub fn scaled(metric: &Metric, recorded: &Recorded, calibration: Option<f64>) ->
     }
 }
 
-/// Judges `value`, measured with `calibration` (the rate of the metric's own
-/// calibration), against the `recorded` values of its key.
+/// Judges `value`, measured with `calibration` (the mean before and after the
+/// case of the metric's own calibration rate) during a case whose rates
+/// drifted by `drift` (see [`Rates::drift`]), against the `recorded` values of
+/// its key.
 pub fn judge(
     metric: &Metric,
     value: f64,
     calibration: Option<f64>,
     recorded: &[Recorded],
-    discarded: bool,
+    drift: f64,
 ) -> Judgement {
     let mut scaled_values: Vec<f64> = recorded
         .iter()
         .map(|entry| scaled(metric, entry, calibration))
         .collect();
     let shown = scaled_values.clone();
+    let normalised = matches!(metric.kind, Kind::Normalised(_));
+    // NaN (no calibration) is as far as a drift goes.
+    let drift = if drift.is_nan() { f64::INFINITY } else { drift };
+    let widened = (normalised && drift > MAX_CALIBRATION_DRIFT).then_some(drift);
     let judged = |verdict, allowed: Option<f64>, tolerance: Option<f64>| Judgement {
         verdict,
         allowed,
         tolerance,
+        drift: if allowed.is_some() { widened } else { None },
         recorded: shown.clone(),
     };
     let beyond = |allowed: f64| match metric.direction {
@@ -514,24 +567,25 @@ pub fn judge(
         Direction::Higher if value < allowed => Verdict::Worse,
         _ => Verdict::Within,
     };
-    if discarded && matches!(metric.kind, Kind::Normalised(_)) {
-        return judged(Verdict::Discarded, None, None);
+    if metric.rule == Rule::ReportOnly {
+        return judged(Verdict::ReportOnly, None, None);
+    }
+    if normalised && drift > MAX_JUDGED_DRIFT {
+        return judged(Verdict::Unjudged, None, None);
     }
     match metric.rule {
         Rule::ReportOnly => judged(Verdict::ReportOnly, None, None),
-        Rule::Limit(limit) => judged(beyond(limit), Some(limit), Some(0.0)),
         Rule::Recorded {
             tolerance,
             max_tolerance,
             slack,
         } => {
-            if scaled_values.is_empty() {
+            if scaled_values.len() < MIN_RECORDED {
                 return judged(Verdict::NoBaseline, None, None);
             }
             let typical = median(&mut scaled_values);
-            let (low, high) = (scaled_values[0], scaled_values[scaled_values.len() - 1]);
-            let spread = if low > 0.0 { high / low - 1.0 } else { 0.0 };
-            let tolerance = tolerance.max(spread.min(max_tolerance));
+            let tolerance =
+                tolerance.max(spread(&scaled_values).min(max_tolerance)) + widened.unwrap_or(0.0);
             let allowed = match metric.direction {
                 Direction::Lower => (typical * (1.0 + tolerance)).max(typical + slack),
                 Direction::Higher => (typical * (1.0 - tolerance)).min(typical - slack),
@@ -548,12 +602,14 @@ pub fn judge(
             footprint,
         } => {
             let ceiling = limit_mib * MEMORY_LIMIT_SHARE;
-            let history =
-                (footprint == Footprint::Process && !scaled_values.is_empty()).then(|| {
+            let history = (footprint == Footprint::Process && scaled_values.len() >= MIN_RECORDED)
+                .then(|| {
                     let typical = median(&mut scaled_values);
+                    let tolerance =
+                        MEMORY_TOLERANCE.max(spread(&scaled_values).min(MEMORY_MAX_TOLERANCE));
                     (
                         typical,
-                        (typical * (1.0 + MEMORY_TOLERANCE)).max(typical + MEMORY_SLACK_MIB),
+                        (typical * (1.0 + tolerance)).max(typical + MEMORY_SLACK_MIB),
                     )
                 });
             let allowed = history.map_or(ceiling, |(_, allowed)| allowed.min(ceiling));
@@ -564,7 +620,10 @@ pub fn judge(
                 (Verdict::Within, None, Footprint::Process) => Verdict::NoBaseline,
                 (verdict, _, _) => verdict,
             };
-            judged(verdict, Some(allowed), tolerance)
+            Judgement {
+                drift: None,
+                ..judged(verdict, Some(allowed), tolerance)
+            }
         }
     }
 }
@@ -619,17 +678,62 @@ pub fn with_entries(history: &Json, entries: &[Json]) -> Json {
     json!({"version": VERSION, "entries": all})
 }
 
+/// The problems of a history document: its version, and each entry's key,
+/// value and calibration. A history with any is not judged against: a run
+/// fails rather than compare with values it cannot trust.
+pub fn history_problems(history: &Json) -> Vec<String> {
+    let mut problems = Vec::new();
+    if history["version"].as_u64() != Some(VERSION) {
+        problems.push(format!(
+            "its version is {}, not {VERSION}",
+            history["version"]
+        ));
+    }
+    let Some(entries) = history["entries"].as_array() else {
+        problems.push("it has no list of entries".into());
+        return problems;
+    };
+    for (index, entry) in entries.iter().enumerate() {
+        let bad = |what: &str| format!("entry {index} {what}");
+        let keyed = entry["key"]
+            .as_str()
+            .is_some_and(|key| key.split('/').count() == 3);
+        if !keyed {
+            problems.push(bad("has no product/shape/metric key"));
+        }
+        if !entry["value"].as_f64().is_some_and(f64::is_finite) {
+            problems.push(bad("has no finite value"));
+        }
+        if !(entry["calibration"].is_null()
+            || entry["calibration"].as_f64().is_some_and(|rate| rate > 0.0))
+        {
+            problems.push(bad(
+                "has a calibration that is neither null nor a positive rate",
+            ));
+        }
+    }
+    problems
+}
+
 /// The history document at `path`; an empty history when there is none.
 ///
 /// # Errors
-/// When the file exists but is not a history document.
+/// When the file exists but is not a valid history document (see
+/// [`history_problems`]): it fails closed, and is replaced deliberately (see
+/// "Benchmarks" in the battery's run guide), never by a run's own values.
 pub fn read_history(path: Option<&Path>) -> anyhow::Result<Json> {
     let Some(path) = path.filter(|path| path.is_file()) else {
         return Ok(empty_history());
     };
-    let history: Json = serde_json::from_str(&std::fs::read_to_string(path)?)?;
-    if !history["entries"].is_array() {
-        anyhow::bail!("{} has no list of entries", path.display());
+    let history: Json = serde_json::from_str(&std::fs::read_to_string(path)?)
+        .map_err(|error| anyhow::anyhow!("{} is not JSON: {error}", path.display()))?;
+    let problems = history_problems(&history);
+    if !problems.is_empty() {
+        anyhow::bail!(
+            "{} is not a benchmark history: {}",
+            path.display(),
+            problems.join("; ")
+        );
     }
     Ok(history)
 }
@@ -668,8 +772,33 @@ pub fn metric_entry(
         "verdict": judgement.verdict.as_str(),
         "allowed": judgement.allowed.map(round),
         "tolerance": judgement.tolerance.map(round),
+        "drift": judgement.drift.map(round),
         "recorded": judgement.recorded.iter().copied().map(round).collect::<Vec<_>>(),
     })
+}
+
+/// The `run.json` entry of a metric a case requires and did not measure.
+pub fn missing_entry(key: &str, case: &str, metric: &Metric, reason: &str) -> Json {
+    json!({
+        "key": key,
+        "case": case,
+        "metric": metric.name,
+        "unit": metric.unit.as_str(),
+        "direction": metric.direction.as_str(),
+        "kind": metric.kind.as_str(),
+        "value": null,
+        "verdict": Verdict::Missing.as_str(),
+        "allowed": null,
+        "tolerance": null,
+        "drift": null,
+        "recorded": [],
+        "reason": reason,
+    })
+}
+
+/// A drift for the files: four decimals, or null when it cannot be measured.
+pub fn round_drift(drift: f64) -> Option<f64> {
+    drift.is_finite().then(|| (drift * 1e4).round() / 1e4)
 }
 
 /// Six significant decimals are plenty and keep the files readable.
@@ -685,42 +814,75 @@ pub fn summary(run: &Json) -> String {
         Some(value) => format!("{value:.4}"),
         None => "–".to_string(),
     };
-    let mut text =
-        String::from("| Benchmark | Value | Allowed | Verdict |\n| --- | ---: | ---: | --- |\n");
-    for metric in run["metrics"].as_array().into_iter().flatten() {
+    let all: Vec<&Json> = run["metrics"].as_array().into_iter().flatten().collect();
+    let has = |verdict: Verdict| {
+        all.iter()
+            .any(|metric| metric["verdict"] == verdict.as_str())
+    };
+    let mut text = String::new();
+    if run["unjudged"] == json!(true) || has(Verdict::Unjudged) {
+        text.push_str(&format!(
+            "**Unjudged:** the runner's speed moved by more than {:.0}% during a case, so its normalised values were neither judged nor recorded (`unjudged` below). A run that records the history fails on it.\n\n",
+            MAX_JUDGED_DRIFT * 100.0
+        ));
+    }
+    if has(Verdict::Missing) {
+        text.push_str(
+            "**Missing:** a case did not measure a value it requires (`missing` below).\n\n",
+        );
+    }
+    text.push_str("| Benchmark | Value | Allowed | Verdict |\n| --- | ---: | ---: | --- |\n");
+    for metric in &all {
         let unit = metric["unit"].as_str().unwrap_or_default();
         let verdict = metric["verdict"].as_str().unwrap_or_default();
-        let marked = if verdict == Verdict::Slower.as_str() || verdict == Verdict::Worse.as_str() {
+        let failing = [
+            Verdict::Slower,
+            Verdict::Worse,
+            Verdict::Missing,
+            Verdict::Unjudged,
+        ]
+        .iter()
+        .any(|known| known.as_str() == verdict);
+        let mut marked = if failing {
             format!("**{verdict}**")
         } else {
             verdict.to_string()
         };
+        if let Some(drift) = metric["drift"].as_f64() {
+            marked.push_str(&format!(
+                " (tolerance widened by the drift, {:.1}%)",
+                drift * 100.0
+            ));
+        }
+        if let Some(reason) = metric["reason"].as_str() {
+            marked.push_str(&format!(": {reason}"));
+        }
         let allowed = if metric["allowed"].is_null() {
             "–".to_string()
         } else {
             format!("{} {unit}", number(&metric["allowed"]))
         };
+        let value = if metric["value"].is_null() {
+            "–".to_string()
+        } else {
+            format!("{} {unit}", number(&metric["value"]))
+        };
         text.push_str(&format!(
-            "| `{}` | {} {unit} | {allowed} | {marked} |\n",
+            "| `{}` | {value} | {allowed} | {marked} |\n",
             metric["key"].as_str().unwrap_or_default(),
-            number(&metric["value"]),
         ));
     }
-    if run["discarded"] == json!(true) {
-        text.push_str(
-            "\nThe runner's speed moved by more than 5% during a case: its normalised values were discarded.\n",
-        );
+    if has(Verdict::NoBaseline) {
+        text.push_str(&format!(
+            "\nA value has no baseline until its key has {MIN_RECORDED} recorded values.\n"
+        ));
     }
-    let unlimited = run["metrics"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|metric| {
-            metric["metric"]
-                .as_str()
-                .is_some_and(|name| name.starts_with(MEMORY_PREFIX))
-                && metric["verdict"] == json!(Verdict::ReportOnly.as_str())
-        });
+    let unlimited = all.iter().any(|metric| {
+        metric["metric"]
+            .as_str()
+            .is_some_and(|name| name.starts_with(MEMORY_PREFIX))
+            && metric["verdict"] == json!(Verdict::ReportOnly.as_str())
+    });
     if unlimited {
         text.push_str(
             "\nA service without a memory limit in the benchmark overlay has its peak reported only: it depends on the host's memory.\n",
@@ -782,6 +944,24 @@ pub fn memory_peaks(samples: &str, start_ms: u64, end_ms: u64) -> BTreeMap<Strin
     peaks
 }
 
+/// The services the sampler watches and each one's memory limit in bytes (0
+/// for none), from the lines it writes when it starts:
+/// `#\tservice\t<service>\t<limit bytes>`.
+pub fn sampled_services(samples: &str) -> BTreeMap<String, u64> {
+    samples
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            match fields[..] {
+                ["#", "service", service, limit] => {
+                    Some((service.to_string(), limit.parse::<u64>().ok()?))
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -797,22 +977,34 @@ mod tests {
         }
     }
 
+    /// `count` recorded runs of `value` at `calibration`.
+    fn runs(value: f64, calibration: f64, count: usize) -> Vec<Recorded> {
+        vec![at(value, calibration); count]
+    }
+
+    fn absolute(value: f64) -> Recorded {
+        Recorded {
+            value,
+            calibration: None,
+        }
+    }
+
     fn verdict(metric: &Metric, value: f64, calibration: f64, recorded: &[Recorded]) -> Verdict {
-        judge(metric, value, Some(calibration), recorded, false).verdict
+        judge(metric, value, Some(calibration), recorded, 0.0).verdict
     }
 
     #[test]
     fn a_ticked_time_may_move_by_one_tick() {
         // 10% of 24 s is 2.4 s, less than the 15-second tick that ends the work.
         let ceremony = Metric::capped_time("key_ceremony_seconds", Unit::Seconds, 15.0);
-        let recorded = [at(24.0, 1000.0)];
-        let judged = judge(&ceremony, 39.0, Some(1000.0), &recorded, false);
+        let recorded = runs(24.0, 1000.0, 3);
+        let judged = judge(&ceremony, 39.0, Some(1000.0), &recorded, 0.0);
         assert_eq!(judged.verdict, Verdict::Within);
         assert_eq!(judged.allowed, Some(39.0));
         assert!((judged.tolerance.unwrap() - 0.625).abs() < 1e-9);
         assert_eq!(verdict(&ceremony, 39.5, 1000.0, &recorded), Verdict::Slower);
         // Past ten ticks the percentage is the larger allowance.
-        let recorded = [at(250.0, 1000.0)];
+        let recorded = runs(250.0, 1000.0, 3);
         assert_eq!(
             verdict(&ceremony, 275.0, 1000.0, &recorded),
             Verdict::Within
@@ -828,9 +1020,30 @@ mod tests {
         assert_eq!(verdict(&time(), 100.0, 1000.0, &[]), Verdict::NoBaseline);
     }
 
+    /// Review round 4: one or two recorded runs could fail every later pull
+    /// request; a key needs three before a value fails against them.
+    #[test]
+    fn no_value_fails_before_its_key_has_three_recorded_values() {
+        for count in 1..MIN_RECORDED {
+            let judged = judge(
+                &time(),
+                500.0,
+                Some(1000.0),
+                &runs(100.0, 1000.0, count),
+                0.0,
+            );
+            assert_eq!(judged.verdict, Verdict::NoBaseline, "{count} recorded");
+            assert_eq!(judged.recorded.len(), count);
+        }
+        assert_eq!(
+            verdict(&time(), 500.0, 1000.0, &runs(100.0, 1000.0, MIN_RECORDED)),
+            Verdict::Slower
+        );
+    }
+
     #[test]
     fn a_tally_ten_percent_slower_on_the_same_runner_passes_and_eleven_fails() {
-        let recorded = [at(100.0, 1000.0)];
+        let recorded = runs(100.0, 1000.0, 3);
         assert_eq!(verdict(&time(), 110.0, 1000.0, &recorded), Verdict::Within);
         assert_eq!(verdict(&time(), 111.0, 1000.0, &recorded), Verdict::Slower);
     }
@@ -838,10 +1051,10 @@ mod tests {
     #[test]
     fn a_slower_runner_is_allowed_proportionally_more_time() {
         // Half the signatures per second: twice the time is the same work.
-        let recorded = [at(100.0, 1000.0)];
-        let judged = judge(&time(), 200.0, Some(500.0), &recorded, false);
+        let recorded = runs(100.0, 1000.0, 3);
+        let judged = judge(&time(), 200.0, Some(500.0), &recorded, 0.0);
         assert_eq!(judged.verdict, Verdict::Within);
-        assert_eq!(judged.recorded, [200.0]);
+        assert_eq!(judged.recorded, [200.0, 200.0, 200.0]);
         assert_eq!(verdict(&time(), 230.0, 500.0, &recorded), Verdict::Slower);
     }
 
@@ -854,9 +1067,9 @@ mod tests {
             Kind::Normalised(Calibration::MultiCore),
             LOAD_RULE,
         );
-        let recorded = [at(100.0, 1000.0)];
-        let judged = judge(&rate, 171.0, Some(2000.0), &recorded, false);
-        assert_eq!(judged.recorded, [200.0]);
+        let recorded = runs(100.0, 1000.0, 3);
+        let judged = judge(&rate, 171.0, Some(2000.0), &recorded, 0.0);
+        assert_eq!(judged.recorded, [200.0, 200.0, 200.0]);
         assert_eq!(judged.allowed, Some(170.0));
         assert_eq!(judged.verdict, Verdict::Within);
         assert_eq!(verdict(&rate, 169.0, 2000.0, &recorded), Verdict::Worse);
@@ -865,7 +1078,7 @@ mod tests {
     #[test]
     fn a_noisy_baseline_widens_the_tolerance_to_its_spread() {
         let recorded = [at(100.0, 1000.0), at(115.0, 1000.0), at(110.0, 1000.0)];
-        let judged = judge(&time(), 125.0, Some(1000.0), &recorded, false);
+        let judged = judge(&time(), 125.0, Some(1000.0), &recorded, 0.0);
         assert_eq!(judged.verdict, Verdict::Within);
         assert!((judged.tolerance.unwrap() - 0.15).abs() < 1e-9);
         assert!((judged.allowed.unwrap() - 126.5).abs() < 1e-9);
@@ -874,37 +1087,54 @@ mod tests {
     #[test]
     fn one_slow_recorded_run_widens_the_tolerance_to_twenty_percent_at_most() {
         let recorded = [at(100.0, 1000.0), at(150.0, 1000.0), at(110.0, 1000.0)];
-        let judged = judge(&time(), 140.0, Some(1000.0), &recorded, false);
+        let judged = judge(&time(), 140.0, Some(1000.0), &recorded, 0.0);
         assert_eq!(judged.verdict, Verdict::Slower);
         assert!((judged.tolerance.unwrap() - 0.20).abs() < 1e-9);
         assert!((judged.allowed.unwrap() - 132.0).abs() < 1e-9);
     }
 
+    /// Review round 4: a drift over 5% discarded every normalised value and
+    /// the case passed. A drift up to 25% is judged, its tolerance widened by
+    /// the drift; past it the value is unjudged, and never recorded.
     #[test]
-    fn a_drifting_calibration_discards_normalised_values_but_not_absolute_ones() {
-        let recorded = [at(100.0, 1000.0)];
-        let judged = judge(&time(), 500.0, Some(1000.0), &recorded, true);
-        assert_eq!(judged.verdict, Verdict::Discarded);
-        assert!(!judged.verdict.fails());
-        let storage = Metric::storage("ballot_box_bytes_per_ballot");
-        let bytes = [Recorded {
-            value: 1000.0,
-            calibration: None,
-        }];
+    fn a_drifting_calibration_widens_the_tolerance_and_past_a_bound_leaves_the_value_unjudged() {
+        let recorded = runs(100.0, 1000.0, 3);
+        // 4%: as is.
+        let steady = judge(&time(), 111.0, Some(1000.0), &recorded, 0.04);
+        assert_eq!(steady.verdict, Verdict::Slower);
+        assert_eq!(steady.drift, None);
+        // 12%: 10% + 12% = 22% allowed, and a 30% slower tally still fails.
+        let drifting = judge(&time(), 121.0, Some(1000.0), &recorded, 0.12);
+        assert_eq!(drifting.verdict, Verdict::Within);
+        assert_eq!(drifting.drift, Some(0.12));
+        assert!((drifting.allowed.unwrap() - 122.0).abs() < 1e-9);
         assert_eq!(
-            judge(&storage, 1030.0, None, &bytes, true).verdict,
+            judge(&time(), 130.0, Some(1000.0), &recorded, 0.12).verdict,
             Verdict::Slower
         );
+        // Past 25%: unjudged, not failing by itself, never recorded.
+        let unjudged = judge(&time(), 500.0, Some(1000.0), &recorded, 0.26);
+        assert_eq!(unjudged.verdict, Verdict::Unjudged);
+        assert!(!unjudged.verdict.fails());
+        assert!(!unjudged.verdict.records());
         assert_eq!(
-            judge(&storage, 1020.0, None, &bytes, true).verdict,
+            judge(&time(), 100.0, Some(1000.0), &recorded, f64::NAN).verdict,
+            Verdict::Unjudged
+        );
+        // Absolute values are judged whatever the drift.
+        let storage = Metric::storage("ballot_box_bytes_per_ballot");
+        let bytes = vec![absolute(1000.0); 3];
+        let judged = judge(&storage, 1030.0, None, &bytes, 0.9);
+        assert_eq!(judged.verdict, Verdict::Slower);
+        assert_eq!(judged.drift, None);
+        assert_eq!(
+            judge(&storage, 1020.0, None, &bytes, 0.9).verdict,
             Verdict::Within
         );
-        assert!(drift(1000.0, 1051.0) > MAX_CALIBRATION_DRIFT);
-        assert!(drift(1000.0, 951.0) < MAX_CALIBRATION_DRIFT);
     }
 
     #[test]
-    fn either_rate_drifting_discards_the_case() {
+    fn the_farther_rate_is_the_drift() {
         let before = Rates {
             single: 10_000.0,
             multi: 90_000.0,
@@ -912,19 +1142,15 @@ mod tests {
         // A build on the host took the cores; one core still signed as fast.
         let busy = Rates {
             single: 10_100.0,
-            multi: 80_000.0,
+            multi: 81_000.0,
         };
-        assert!(before.drifted(&busy));
+        assert!((before.drift(&busy) - 0.1).abs() < 1e-9);
         let slower_core = Rates {
             single: 9_400.0,
             multi: 89_000.0,
         };
-        assert!(before.drifted(&slower_core));
-        let steady = Rates {
-            single: 10_200.0,
-            multi: 86_000.0,
-        };
-        assert!(!before.drifted(&steady));
+        assert!((before.drift(&slower_core) - 0.06).abs() < 1e-9);
+        assert!(drift(0.0, 1.0).is_infinite());
     }
 
     #[test]
@@ -935,7 +1161,7 @@ mod tests {
             calibration: Some(10.0),
         }];
         assert_eq!(
-            judge(&storage, 1000.0, Some(20.0), &bytes, false).recorded,
+            judge(&storage, 1000.0, Some(20.0), &bytes, 0.0).recorded,
             [1000.0]
         );
     }
@@ -943,97 +1169,80 @@ mod tests {
     #[test]
     fn memory_may_grow_by_ten_percent_or_sixty_four_mib_and_never_past_eighty_percent_of_the_limit()
     {
-        let absolute = |value| Recorded {
-            value,
-            calibration: None,
-        };
         let small = Metric::memory("trustee1", Some(100_000.0), Footprint::Process);
+        let judge_at = |metric: &Metric, value: f64, recorded: f64| {
+            judge(metric, value, None, &[absolute(recorded); 3], 0.0)
+        };
         // 100 MiB recorded: the 64 MiB slack is the larger allowance.
-        assert_eq!(
-            judge(&small, 164.0, None, &[absolute(100.0)], false).verdict,
-            Verdict::Within
-        );
-        assert_eq!(
-            judge(&small, 165.0, None, &[absolute(100.0)], false).verdict,
-            Verdict::Slower
-        );
+        assert_eq!(judge_at(&small, 164.0, 100.0).verdict, Verdict::Within);
+        assert_eq!(judge_at(&small, 165.0, 100.0).verdict, Verdict::Slower);
         // 1,000 MiB recorded: 10% is.
-        assert_eq!(
-            judge(&small, 1100.0, None, &[absolute(1000.0)], false).verdict,
-            Verdict::Within
-        );
-        assert_eq!(
-            judge(&small, 1101.0, None, &[absolute(1000.0)], false).verdict,
-            Verdict::Slower
-        );
+        assert_eq!(judge_at(&small, 1100.0, 1000.0).verdict, Verdict::Within);
+        assert_eq!(judge_at(&small, 1101.0, 1000.0).verdict, Verdict::Slower);
         let limited = Metric::memory("windmill", Some(1000.0), Footprint::Process);
-        let judged = judge(&limited, 801.0, None, &[absolute(790.0)], false);
+        let judged = judge_at(&limited, 801.0, 790.0);
         assert_eq!(judged.allowed, Some(800.0));
         assert_eq!(judged.verdict, Verdict::Slower);
         assert_eq!(
-            judge(&limited, 801.0, None, &[], false).verdict,
+            judge(&limited, 801.0, None, &[], 0.0).verdict,
             Verdict::Slower
         );
         assert_eq!(
-            judge(&limited, 700.0, None, &[], false).verdict,
+            judge(&limited, 700.0, None, &[], 0.0).verdict,
             Verdict::NoBaseline
         );
         assert_eq!(
-            judge(&small, 700.0, None, &[], false).verdict,
+            judge(&small, 700.0, None, &[absolute(100.0)], 0.0).verdict,
             Verdict::NoBaseline
         );
+    }
+
+    /// Review round 4: memory is noisy; the recorded peaks' spread widens its
+    /// tolerance, up to 25%.
+    #[test]
+    fn memory_tolerance_widens_by_the_recorded_spread() {
+        let windmill = Metric::memory("windmill", Some(100_000.0), Footprint::Process);
+        // The measured Windmill peaks of three OVCS runs: 897, 998 and 807 MiB.
+        let recorded = [absolute(897.0), absolute(998.0), absolute(807.0)];
+        let judged = judge(&windmill, 1_100.0, None, &recorded, 0.0);
+        // Spread 998 / 807 - 1 = 23.7% over the median 897: allowed 1,109.
+        assert_eq!(judged.verdict, Verdict::Within);
+        assert!((judged.allowed.unwrap() - 897.0 * (998.0 / 807.0)).abs() < 1e-6);
+        let wide = [absolute(500.0), absolute(1_000.0), absolute(900.0)];
+        let judged = judge(&windmill, 1_126.0, None, &wide, 0.0);
+        assert!((judged.allowed.unwrap() - 1_125.0).abs() < 1e-6);
+        assert_eq!(judged.verdict, Verdict::Slower);
     }
 
     #[test]
     fn memory_without_a_limit_is_report_only() {
-        let keycloak = Metric::memory("keycloak", None, Footprint::Process);
+        let keycloak = Metric::memory("keycloak", None, Footprint::Elastic);
         assert_eq!(keycloak.rule, Rule::ReportOnly);
-        let recorded = [Recorded {
-            value: 6_400.0,
-            calibration: None,
-        }];
-        let judged = judge(&keycloak, 10_600.0, None, &recorded, false);
+        let recorded = vec![absolute(6_400.0); 3];
+        let judged = judge(&keycloak, 10_600.0, None, &recorded, 0.0);
         assert_eq!(judged.verdict, Verdict::ReportOnly);
         assert!(!judged.verdict.fails());
-        assert_eq!(judged.recorded, [6_400.0]);
+        assert_eq!(judged.recorded, [6_400.0, 6_400.0, 6_400.0]);
     }
 
     #[test]
-    fn a_database_cache_is_judged_against_its_limit_only() {
-        let postgres = Metric::memory("postgres", Some(4_096.0), Footprint::Cache);
-        let recorded = [Recorded {
-            value: 413.0,
-            calibration: None,
-        }];
+    fn an_elastic_footprint_is_judged_against_its_limit_only() {
+        let postgres = Metric::memory("postgres", Some(4_096.0), Footprint::Elastic);
+        let recorded = vec![absolute(413.0); 3];
         // 75 MiB over the median, which a process's peak may not grow by.
-        let judged = judge(&postgres, 488.0, None, &recorded, false);
+        let judged = judge(&postgres, 488.0, None, &recorded, 0.0);
         assert_eq!(judged.verdict, Verdict::Within);
         assert_eq!(judged.allowed, Some(4_096.0 * MEMORY_LIMIT_SHARE));
-        assert_eq!(judged.recorded, [413.0]);
+        assert_eq!(judged.recorded, [413.0, 413.0, 413.0]);
         assert_eq!(
-            judge(&postgres, 3_300.0, None, &recorded, false).verdict,
+            judge(&postgres, 3_300.0, None, &recorded, 0.0).verdict,
             Verdict::Slower
         );
         // Without history the limit still judges it.
         assert_eq!(
-            judge(&postgres, 488.0, None, &[], false).verdict,
+            judge(&postgres, 488.0, None, &[], 0.0).verdict,
             Verdict::Within
         );
-    }
-
-    #[test]
-    fn a_limit_measured_in_the_run_bounds_the_value_without_history() {
-        let scaling = Metric::new(
-            "tally_ms_per_ballot",
-            Unit::Milliseconds,
-            Direction::Lower,
-            Kind::Normalised(Calibration::SingleCore),
-            Rule::Limit(1.3),
-        );
-        let judged = judge(&scaling, 1.31, Some(1.0), &[at(1.0, 1.0)], false);
-        assert_eq!(judged.verdict, Verdict::Slower);
-        assert_eq!(judged.allowed, Some(1.3));
-        assert_eq!(verdict(&scaling, 1.29, 1.0, &[]), Verdict::Within);
     }
 
     #[test]
@@ -1046,7 +1255,18 @@ mod tests {
             Rule::ReportOnly,
         );
         assert_eq!(
-            verdict(&metric, 1e9, 1.0, &[at(1.0, 1.0)]),
+            verdict(&metric, 1e9, 1.0, &runs(1.0, 1.0, 3)),
+            Verdict::ReportOnly
+        );
+        assert_eq!(
+            judge(
+                &time().report_only(),
+                1e9,
+                Some(1.0),
+                &runs(1.0, 1.0, 3),
+                0.9
+            )
+            .verdict,
             Verdict::ReportOnly
         );
     }
@@ -1064,10 +1284,7 @@ mod tests {
         assert_eq!(recorded(&history, &ours), [at(100.0, 1000.0)]);
         assert_eq!(
             recorded(&history, "ovcs/100000x10/ballot_box_bytes_per_ballot"),
-            [Recorded {
-                value: 900.0,
-                calibration: None
-            }]
+            [absolute(900.0)]
         );
     }
 
@@ -1093,19 +1310,39 @@ mod tests {
         assert_eq!(recorded(&history, &other).len(), 1);
     }
 
+    /// Review round 4: the history's version was never checked, and a
+    /// corrupt entry was skipped. It fails closed instead.
     #[test]
-    fn a_missing_history_file_is_an_empty_history() {
+    fn a_history_of_another_version_or_with_a_corrupt_entry_is_refused() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("none.json");
         assert_eq!(read_history(Some(&path)).unwrap(), empty_history());
         assert_eq!(read_history(None).unwrap(), empty_history());
-        std::fs::write(&path, "{\"entries\": 3}").unwrap();
+        let good = json!({"version": 1, "entries": [
+            {"key": "ovcs/10000x10/tally_seconds", "value": 56.4, "calibration": 9400.0},
+            {"key": "ovcs/10000x10/peak_memory_windmill", "value": 900.0, "calibration": null}]});
+        std::fs::write(&path, good.to_string()).unwrap();
+        assert_eq!(read_history(Some(&path)).unwrap(), good);
+        for bad in [
+            json!({"entries": 3}),
+            json!({"version": 2, "entries": []}),
+            json!({"version": 1, "entries": [{"key": "ovcs/10000x10/tally_seconds", "value": "slow"}]}),
+            json!({"version": 1, "entries": [{"key": "tally_seconds", "value": 1.0}]}),
+            json!({"version": 1, "entries": [{"key": "a/b/c", "value": 1.0, "calibration": -1.0}]}),
+        ] {
+            std::fs::write(&path, bad.to_string()).unwrap();
+            let error = read_history(Some(&path)).unwrap_err().to_string();
+            assert!(error.contains("is not a benchmark history"), "{error}");
+        }
+        std::fs::write(&path, "{").unwrap();
         assert!(read_history(Some(&path)).is_err());
     }
 
     #[test]
     fn memory_peaks_cover_only_the_window_and_count_its_oom_kills() {
         let samples = "\
+#\tservice\twindmill\t6000
+#\tservice\ttrustee1\t0
 1000\twindmill\t500\t6000\t0
 1000\ttrustee1\t300\t0\t2
 2000\twindmill\t900\t6000\t0
@@ -1133,12 +1370,16 @@ broken line
             }
         );
         assert!(memory_peaks(samples, 5000, 6000).is_empty());
+        assert_eq!(
+            sampled_services(samples),
+            BTreeMap::from([("trustee1".to_string(), 0), ("windmill".to_string(), 6000)])
+        );
     }
 
     #[test]
     fn the_summary_is_a_table_of_value_allowed_and_verdict() {
         let metric = time();
-        let judged = judge(&metric, 120.0, Some(1.0), &[at(100.0, 1.0)], false);
+        let judged = judge(&metric, 120.0, Some(1.0), &runs(100.0, 1.0, 3), 0.0);
         let entry = metric_entry(
             "ovcs/100000x10/tally_seconds",
             "A case",
@@ -1149,17 +1390,60 @@ broken line
         assert_eq!(entry["verdict"], "slower");
         assert_eq!(entry["unit"], "s");
         assert_eq!(entry["kind"], "normalised");
-        let text = summary(&json!({"metrics": [entry], "discarded": false}));
+        let text = summary(&json!({"metrics": [entry], "unjudged": false}));
         assert!(
             text.contains("| `ovcs/100000x10/tally_seconds` | 120 s | 110 s | **slower** |"),
             "{text}"
         );
     }
 
+    /// Review round 4: unjudged and missing values are visible in the table
+    /// and above it, and a widened tolerance says so.
+    #[test]
+    fn the_summary_shows_unjudged_missing_and_widened_values() {
+        let metric = time();
+        let unjudged = judge(&metric, 120.0, Some(1.0), &runs(100.0, 1.0, 3), 0.3);
+        let widened = judge(&metric, 120.0, Some(1.0), &runs(100.0, 1.0, 3), 0.12);
+        let entries = [
+            metric_entry(
+                "ovcs/10000x10/tally_seconds",
+                "A",
+                &metric,
+                120.0,
+                &unjudged,
+            ),
+            metric_entry(
+                "ovcs/100000x10/tally_seconds",
+                "B",
+                &metric,
+                120.0,
+                &widened,
+            ),
+            missing_entry(
+                "ovcs/100000x10/ballot_box_bytes_per_ballot",
+                "B",
+                &Metric::storage("ballot_box_bytes_per_ballot"),
+                "STEP_ROBOT_BALLOT_BOX_PG_URL is not set",
+            ),
+        ];
+        let text = summary(&json!({"metrics": entries, "unjudged": true}));
+        assert!(text.starts_with("**Unjudged:**"), "{text}");
+        assert!(text.contains("**Missing:**"), "{text}");
+        assert!(text.contains("| 120 s | – | **unjudged** |"), "{text}");
+        assert!(
+            text.contains("| 120 s | 122 s | within (tolerance widened by the drift, 12.0%) |"),
+            "{text}"
+        );
+        assert!(
+            text.contains("| – | – | **missing**: STEP_ROBOT_BALLOT_BOX_PG_URL is not set |"),
+            "{text}"
+        );
+    }
+
     #[test]
     fn the_summary_says_why_an_unlimited_service_s_memory_is_report_only() {
-        let memory = Metric::memory("keycloak", None, Footprint::Process);
-        let judged = judge(&memory, 10_568.0, None, &[], false);
+        let memory = Metric::memory("keycloak", None, Footprint::Elastic);
+        let judged = judge(&memory, 10_568.0, None, &[], 0.0);
         let entry = metric_entry(
             "release-10.1/100000x10/peak_memory_keycloak",
             "A case",
@@ -1167,13 +1451,13 @@ broken line
             10_568.0,
             &judged,
         );
-        let text = summary(&json!({"metrics": [entry], "discarded": false}));
+        let text = summary(&json!({"metrics": [entry]}));
         assert!(text.contains("| 10568 MiB | – | report-only |"), "{text}");
         assert!(text.contains("without a memory limit"), "{text}");
         let limited = Metric::memory("windmill", Some(6_144.0), Footprint::Process);
-        let judged = judge(&limited, 900.0, None, &[], false);
+        let judged = judge(&limited, 900.0, None, &[], 0.0);
         let entry = metric_entry("k", "A case", &limited, 900.0, &judged);
-        let text = summary(&json!({"metrics": [entry], "discarded": false}));
+        let text = summary(&json!({"metrics": [entry]}));
         assert!(!text.contains("without a memory limit"), "{text}");
     }
 

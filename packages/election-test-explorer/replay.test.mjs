@@ -26,6 +26,15 @@ function builtStepRobot() {
     return null
 }
 
+// Under CI (GitHub sets CI=true) a missing step-robot is an error, not a skip: the workflow
+// builds it before these tests, and a skip there would hide that they never ran.
+const NEEDS_STEP_ROBOT = process.env.CI === "true" ? false : !builtStepRobot() && "needs a built step-robot"
+function requiredStepRobot() {
+    const robot = builtStepRobot()
+    assert.ok(robot, "no built step-robot: set STEP_E2E_STEP_ROBOT, or build packages/target/debug/step-robot")
+    return robot
+}
+
 const run = (metadata, name = "Stack lane") => ({name, metadata})
 const story = {name: "Alice's ballot is counted", tags: ["lane-stack"]}
 const seeded = {"Background seed": "4711", Lane: "stack", Paths: "tally,portal/cast-dialogs.robot"}
@@ -102,7 +111,8 @@ test("the test name is a pattern that matches only itself: *, ? and [ are not wi
     assert.equal(replay.command, "scripts/e2e/run-battery.sh --lanes stack --test 'Votes for [[]x] [*]'")
 })
 
-test("step-robot selects exactly the named test with the escaped pattern", {skip: !builtStepRobot() && "needs a built step-robot"}, () => {
+test("step-robot selects exactly the named test with the escaped pattern", {skip: NEEDS_STEP_ROBOT}, () => {
+    const robot = requiredStepRobot()
     const work = mkdtempSync(join(tmpdir(), "explorer-pattern-"))
     try {
         const names = ["Star * here", "Star X here", "Bracket [a] case", "Bracket a case", "Q? mark", "QX mark"]
@@ -110,7 +120,7 @@ test("step-robot selects exactly the named test with the escaped pattern", {skip
         writeFileSync(suite, "*** Test Cases ***\n" + names.map(name => name + "\n    No Operation\n").join(""))
         for (const name of names) {
             const output = join(work, "out.xml")
-            execFileSync(builtStepRobot(), ["--dryrun", "--output", output, "--log", "NONE", "--report", "NONE", "--console", "none",
+            execFileSync(robot, ["--dryrun", "--output", output, "--log", "NONE", "--report", "NONE", "--console", "none",
                 "--test", testPattern(name), suite], {stdio: "ignore"})
             const selected = [...readFileSync(output, "utf8").matchAll(/<test id="[^"]*" name="([^"]+)"/g)].map(match => match[1])
             assert.deepEqual(selected, [name], name)
@@ -141,8 +151,8 @@ test("a random election's replay is rebuilt from its seed, lane and the run's pr
 
 // The replay of a browser case outside the pr set, run as its dry run on this checkout's line:
 // it must select the case (and a name no case has must fail). Needs a built step-robot.
-test("a browser replay selects its case on this checkout's line", {skip: !builtStepRobot() && "needs a built step-robot"}, () => {
-    const robot = builtStepRobot()
+test("a browser replay selects its case on this checkout's line", {skip: NEEDS_STEP_ROBOT}, () => {
+    const robot = requiredStepRobot()
     const product = readFileSync(join(checkout, "scripts/e2e/product"), "utf8").trim()
     const work = mkdtempSync(join(tmpdir(), "explorer-replay-"))
     try {

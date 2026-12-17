@@ -14,11 +14,19 @@
 # path in the checkout).
 
 services:
+  # Memory: GitHub's standard runner for a public repository (ubuntu-24.04) has
+  # 16 GB, so the limits below add up to at most 12 GiB, leaving the rest to
+  # the services without one (Hasura, the queues, the object store, the
+  # driver) and to the runner. Every service whose peak memory the benchmarks
+  # judge has a fixed limit, so the peak does not depend on the host's memory
+  # (a service without one is only reported), and each limit leaves its
+  # measured peaks well under the 80% the judgement allows
+  # (packages/step-robot/tests/harness_tools.rs checks the sum).
   windmill:
     # Two CPUs: with one, a long import starves the task-queue lease renewal and
-    # Windmill stops its own worker mid-task.
+    # Windmill stops its own worker mid-task. Peaks of 807 to 998 MiB.
     cpus: 2.0
-    mem_limit: 6g
+    mem_limit: 2560m
     environment:
       # Windmill's database pools default to two connections per CPU it may use,
       # too few for the import. Eight is a 4-CPU host's.
@@ -26,35 +34,37 @@ services:
       KEYCLOAK_DB__POOL__MAX_SIZE: "8"
 
   trustee1:
+    # Peaks of 233 to 264 MiB.
     cpus: 1.0
-    mem_limit: 4g
+    mem_limit: 768m
 
   trustee2:
     cpus: 1.0
-    mem_limit: 4g
+    mem_limit: 768m
 
-  # Every service whose peak memory the benchmarks judge has a fixed limit, so
-  # the peak does not depend on the host's memory (a service without one is
-  # only reported). Each limit leaves its measured peaks well under the 80%
-  # the judgement allows.
   harvest:
-    mem_limit: 1g
+    # Peaks of 115 to 156 MiB.
+    mem_limit: 512m
 
   keycloak:
-    mem_limit: 4g
+    # Judged against this limit only: the JVM's heap grows to its maximum.
+    mem_limit: 3g
     environment:
       # kc.sh sizes the heap at 70% of the container's memory (of the host's
       # without a limit) unless this is set: a fixed heap keeps the JVM's
-      # footprint the same on every host.
-      JAVA_OPTS_KC_HEAP: -Xms1g -Xmx2g
+      # footprint the same on every host, and its maximum plus the JVM's own
+      # memory under 80% of the limit. Peaks of 1,468 to 1,504 MiB with 2 GiB.
+      JAVA_OPTS_KC_HEAP: -Xms512m -Xmx1536m
 
   postgres:
     # Judged against this limit only: its working set is mostly page cache.
-    mem_limit: 6g
+    # Peaks of 922 to 1,637 MiB.
+    mem_limit: 3g
 
   postgres-b4v6:
     # Judged against this limit only: its working set is mostly page cache.
-    mem_limit: 1g
+    # Peaks of 51 to 54 MiB.
+    mem_limit: 512m
 
   driver:
     environment:
@@ -91,6 +101,8 @@ services:
       ELECTORAL_LOG_PG_DATABASE: ${ELECTORAL_LOG_PG_DATABASE}
       ELECTORAL_LOG_PG_SSLMODE: ${ELECTORAL_LOG_PG_SSLMODE}
       STEP_ROBOT_BENCHMARK_HISTORY: ${STEP_ROBOT_BENCHMARK_HISTORY:-}
+      # true when this run records the history: an unjudged value then fails.
+      STEP_ROBOT_BENCHMARK_RECORD: ${STEP_ROBOT_BENCHMARK_RECORD:-false}
       # The stores the benchmarks size (step-robot's benchmark_storage): the ballot box and
       # the electoral log share each event's electoral-log database, which the base
       # database's electoral_log_events names; the bulletin board keeps its

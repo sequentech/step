@@ -173,8 +173,12 @@ To reproduce an export locally, supply a new destination and scan it before shar
 ```sh
 node packages/election-test-explorer/index.mjs export OUTPUT_DIR/robot NEW_REPORT_DIR
 packages/target/debug/step-robot scan-artifacts NEW_REPORT_DIR
-node --test packages/election-test-explorer/*.test.mjs
+STEP_E2E_STEP_ROBOT=$PWD/packages/target/debug/step-robot node --test packages/election-test-explorer/*.test.mjs
 ```
+
+The replay and pattern tests run a built step-robot (`STEP_E2E_STEP_ROBOT`, else this
+checkout's `packages/target/debug/step-robot`). Without one they skip locally; under CI
+(`CI=true`) they fail, so the workflow runs them after its build.
 
 ## The run's other outputs
 
@@ -188,7 +192,7 @@ it never stops the report.
 | Coverage | `coverage/row-states.json` | Every reviewed configuration row with its state, and each level with its state, credit kinds and the cases that cover it; a case opens its test |
 | Enum variants | `coverage/enum-variants.json` | Per enum, which variants are covered at runtime, only through the admin portal, only in storage, refused, unreachable or missing; the view is left out without the file |
 | Families | `scripts/e2e/robot/battery/*/family.json` | Each family's rows as a grid of its factors, the matched controls (the cell where a row differs from its partner) and the four corners, with each row's case and status |
-| Benchmarks | `benchmarks/run.json` (or an older run's `tally-benchmark/run.json`) | Each metric's value, allowance and verdict, and a sparkline of the recorded runs with this one |
+| Benchmarks | `benchmarks/run.json` (or an older run's `tally-benchmark/run.json`) | Each metric's value, allowance and verdict (within, slower, worse, no baseline, report only, unjudged, missing), the tolerance a drifting runner widened, why a value is missing, and a sparkline of the recorded runs with this one |
 | Slowest | the lanes | Per lane, the slowest tests and story steps |
 | History | `--history FILE` | Each test's pass rate and durations over the recorded full runs, and the tests that passed and failed on one commit, in two runs or two attempts of one run (flaky) |
 | On a test | `random-election/<seed>.json` | The generated election the test ran |

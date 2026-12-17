@@ -17,8 +17,10 @@ const VIEWS = [
 ]
 const VARIANT_NAMES = {runtime: "Runtime", "admin-only": "Admin only", "storage-only": "Storage only", refused: "Refused",
     unreachable: "Unreachable", missing: "Missing"}
-const VERDICT_NAMES = {"no-baseline": "No baseline", within: "Within", slower: "Slower", "report-only": "Report only",
-    discarded: "Discarded"}
+const VERDICT_NAMES = {"no-baseline": "No baseline", within: "Within", slower: "Slower", worse: "Worse",
+    "report-only": "Report only", unjudged: "Unjudged", missing: "Missing", discarded: "Discarded"}
+const VERDICT_BADGES = {within: "passed", slower: "failed", worse: "failed", missing: "failed", unjudged: "skipped",
+    "no-baseline": "not-run", "report-only": "not-run", discarded: "skipped"}
 let view = "tests", prepared = null, findTest = () => undefined, drawnView = null, coverageFilter = ""
 
 // ---- Shared pieces ---------------------------------------------------------------------
@@ -508,6 +510,14 @@ function benchmarksView() {
             benchmark.runner?.cpu && benchmark.runner.cpu + (benchmark.runner.cpus ? " × " + benchmark.runner.cpus : "")].filter(Boolean)
         box.append(make("p", facts.join(" · "), "time"))
         if (benchmark.discarded) box.append(make("p", "This run's measurements were discarded: they are shown but judge nothing.", "note"))
+        if (benchmark.unjudged) {
+            box.append(make("p", "Unjudged: the runner's speed moved too much during a case to judge its normalised values" +
+                (Number.isFinite(benchmark.drift) ? " (" + number(benchmark.drift * 100) + "%)" : "") +
+                ". They are shown, never recorded, and fail a run that records the history.", "note"))
+        }
+        if (benchmark.metrics.some(metric => metric.verdict === "missing")) {
+            box.append(make("p", "Missing: a case did not measure a value it requires.", "note"))
+        }
         const table = make("table", null, "grid")
         const header = make("tr")
         for (const name of ["Metric", "Value", "Allowed", "Verdict", "Recorded runs"]) header.append(make("th", name))
@@ -519,20 +529,22 @@ function benchmarksView() {
             const name = make("td")
             name.append(make("strong", metric.metric))
             if (metric.case) name.append(make("span", " " + metric.case, "time"))
-            const values = [...metric.recorded, metric.value]
+            const values = [...metric.recorded, ...(Number.isFinite(metric.value) ? [metric.value] : [])]
             const trend = make("td")
             trend.append(sparklineSvg(values, {
                 label: metric.metric + ": " + metric.recorded.length + " recorded runs and this run",
-                marks: values.map((_, index) => index === values.length - 1 ? (metric.verdict === "slower" ? "failed" : "current") : ""),
+                marks: values.map((_, index) => index === values.length - 1 && Number.isFinite(metric.value)
+                    ? (VERDICT_BADGES[metric.verdict] === "failed" ? "failed" : "current") : ""),
                 titles: values.map((value, index) => (index === values.length - 1 ? "This run: " : "Recorded: ") + number(value, metric.unit)),
             }))
             const verdict = make("td")
-            verdict.append(make("span", VERDICT_NAMES[metric.verdict], "badge " +
-                ({within: "passed", slower: "failed", "no-baseline": "not-run", "report-only": "not-run", discarded: "skipped"}[metric.verdict])))
+            verdict.append(make("span", VERDICT_NAMES[metric.verdict], "badge " + VERDICT_BADGES[metric.verdict]))
+            if (metric.reason) verdict.append(make("span", " " + metric.reason, "time"))
             const allowed = Number.isFinite(metric.allowed) ? number(metric.allowed, metric.unit) +
-                (Number.isFinite(metric.tolerance) ? " (tolerance " + number(metric.tolerance) + ")" : "") : "–"
-            row.append(name, make("td", number(metric.value, metric.unit) + (metric.direction === "higher" ? " ↑" : "")),
-                make("td", allowed), verdict, trend)
+                (Number.isFinite(metric.tolerance) ? " (tolerance " + number(metric.tolerance) +
+                    (Number.isFinite(metric.drift) ? ", widened by the drift " + number(metric.drift) : "") + ")" : "") : "–"
+            const value = Number.isFinite(metric.value) ? number(metric.value, metric.unit) + (metric.direction === "higher" ? " ↑" : "") : "–"
+            row.append(name, make("td", value), make("td", allowed), verdict, trend)
             body.append(row)
         }
         table.append(thead, body)

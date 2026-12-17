@@ -73,6 +73,12 @@ on:
         description: Seed of the seeded background suites (blank = this run's id)
         type: string
         required: false
+      reset_benchmark_history:
+        description: >-
+          On the base branch: run the plurality benchmarks without the recorded runs and record
+          this run as the new history (replaces a corrupt or outdated one)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -81,7 +87,9 @@ concurrency:
   # Pushes have a group of their own: cancel-in-progress is read from the incoming run, so a
   # dispatch on the base branch would otherwise cancel a running push and its benchmark record.
   group: robot-election-${{ github.event_name == 'push' && 'push' || 'other' }}-${{ github.event.pull_request.number || github.ref }}
-  # A newer push queues behind a running one: each push records a benchmark run.
+  # A newer push never cancels a running one, which finishes and records its benchmarks. GitHub
+  # keeps at most one more run of the group pending, though: a third push replaces the pending
+  # second, so of several quick pushes only the running one and the last record.
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
@@ -175,9 +183,6 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Test the Election Test Explorer
-        run: node --test packages/election-test-explorer/*.test.mjs
-
       # step-robot's tests include the harness tools' (the battery examples' format check needs rustfmt).
       - name: Test step-robot, the Rust runner of the .robot suites and its harness tools, and the PC-08 importer
         working-directory: packages
@@ -201,10 +206,17 @@ jobs:
           "$robot" --dryrun --require-ported --console dotted --output NONE --exclude "$exclusion" \
             --variable ELECTORATE:5 scripts/e2e/robot/plurality.robot
 
+      # After the build: the replay and pattern tests run the step-robot just built, and
+      # under CI (CI=true) a missing one fails them instead of skipping them.
+      - name: Test the Election Test Explorer
+        env:
+          STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot
+        run: node --test packages/election-test-explorer/*.test.mjs
+
       - name: Check the runner's safety around its project and ownership
         env:
           STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot
-        run: python3 -m unittest scripts.e2e.test_run_safety -v
+        run: python3 -m unittest scripts.e2e.test_run_safety scripts.e2e.test_sample_memory -v
 
       - name: Dry-run every lane, check the harness and the shard partition, and report coverage
         env:
@@ -304,6 +316,9 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       STEP_E2E_PROJECT: step-e2e-battery-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
+      # A full run's shards partition the battery: the Explorer's diff reads a shard's suite
+      # files as their directory, which the other shards hold.
+      STEP_E2E_SCOPE: ${{ needs.plan.outputs.full == 'true' && 'full' || '' }}
       # Past a lane's budget Robot is interrupted, fails the cases left and writes its output.
       STEP_E2E_LANE_MINUTES: "200"
       STEP_E2E_MIN_FREE_GB: "3"
@@ -320,6 +335,10 @@ jobs:
       # The harness tools run the step-robot of the binaries artifact, built for this runner's
       # glibc like the step-record-pc08 below.
       STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/.cache/robot-election/bin/step-robot
+      # Whether this run records the benchmarks' history: a push to the base branch, or a
+      # dispatch on it that resets the history. Such a run fails on a value it could not
+      # judge (the runner's speed moved too much), so the history never stops silently.
+      STEP_ROBOT_BENCHMARK_RECORD: ${{ (github.event_name == 'push' || (inputs.reset_benchmark_history && github.ref == 'refs/heads/ovcs')) && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -342,13 +361,15 @@ jobs:
         run: find "$STEP_E2E_BIN_DIR" -maxdepth 1 -type f -exec chmod +x {} +
 
       # The benchmarks compare their values with the runs pushes to the base branch
-      # recorded (the newest cache of this product); without one they record a first run.
+      # recorded (the newest cache of this product); without one they record a first run. A
+      # corrupt history fails the benchmarks (it is never judged against nor overwritten by a
+      # run's own values); a dispatch with reset_benchmark_history replaces it.
       - name: Restore the benchmarks' recorded runs
-        if: contains(matrix.lanes, 'plurality')
+        if: contains(matrix.lanes, 'plurality') && !inputs.reset_benchmark_history
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/benchmarks/history.json
-          key: benchmarks-ovcs-${{ github.run_id }}
+          key: benchmarks-ovcs-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: benchmarks-ovcs-
 
       - name: Run the ${{ matrix.shard }} shard
@@ -373,25 +394,14 @@ jobs:
           fi
           scripts/e2e/run-battery.sh "${args[@]}"
 
-      # The driver writes the run's benchmarks as a Markdown table beside run.json.
-      - name: Report the benchmarks
-        if: always() && contains(matrix.lanes, 'plurality')
-        run: |
-          summary="$STEP_E2E_OUTPUT_DIR/benchmarks/summary.md"
-          if [[ -f $summary ]]; then
-            {
-              echo "### Benchmarks"
-              cat "$summary"
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-
       # Every push to the base branch that reached a benchmark adds its values to the
       # recorded runs, worse ones too: a merged slowdown becomes the new baseline
-      # within three pushes instead of failing every later pull request. Values measured
-      # while the runner's speed moved are discarded and never recorded.
+      # within three pushes instead of failing every later pull request. Values the
+      # runner's drift left unjudged, and those of a case that failed besides its
+      # values (a refused cast, an OOM kill), are never recorded.
       - name: Keep this run among the benchmarks' recorded runs
         id: benchmark-history
-        if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.lanes, 'plurality') }}
+        if: ${{ !cancelled() && env.STEP_ROBOT_BENCHMARK_RECORD == 'true' && contains(matrix.lanes, 'plurality') }}
         run: |
           history="$STEP_E2E_OUTPUT_DIR/benchmarks/history.json"
           if [[ -f $history ]]; then
@@ -400,12 +410,14 @@ jobs:
             echo "kept=true" >> "$GITHUB_OUTPUT"
           fi
 
+      # One key per attempt: a re-run's save would otherwise collide with the first
+      # attempt's cache and fail.
       - name: Save the benchmarks' recorded runs
         if: ${{ !cancelled() && steps.benchmark-history.outputs.kept == 'true' }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/benchmarks/history.json
-          key: benchmarks-ovcs-${{ github.run_id }}
+          key: benchmarks-ovcs-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Record the background seed and its replay commands in the summary
         if: always()
@@ -431,20 +443,25 @@ jobs:
           # Only these files are published: Robot outputs, Explorer data, evidence and
           # screenshots, the coverage report, the benchmarks, the background seed and the
           # service status.
+          # Each find runs only on a directory that exists: a shard that failed before its
+          # lanes ran has no robot/, and its diagnostics (services, teardown, bootstrap and
+          # benchmarks) must still be uploaded.
           (
             cd "$results"
-            find robot coverage -type f \( -name output.xml \
-              -o -name '*.png' -o -name 'coverage.md' -o -name 'coverage.json' -o -name explorer.json \) 2> /dev/null
+            for directory in robot coverage; do
+              if [[ -d $directory ]]; then
+                find "$directory" -type f \( -name output.xml -o -name '*.png' -o -name 'coverage.md' \
+                  -o -name 'coverage.json' -o -name explorer.json \)
+              fi
+            done
             # Evidence of failed tests and of one test per story: the Explorer's downloads and
             # portal views. The scanner below also reads inside its archives and databases.
-            find robot -type f -path 'robot/*/evidence/s*/*' 2> /dev/null
+            if [[ -d robot ]]; then find robot -type f -path 'robot/*/evidence/s*/*'; fi
             # The benchmarks (run.json, history.json, summary.md, the memory samples)
             # and the generated elections tests failed on, which the Explorer shows.
-            if [[ -d benchmarks ]]; then
-              find benchmarks -type f \( -name '*.json' -o -name '*.md' -o -name '*.tsv' \)
-            fi
+            if [[ -d benchmarks ]]; then find benchmarks -type f \( -name '*.json' -o -name '*.md' -o -name '*.tsv' \); fi
             if [[ -d random-election ]]; then find random-election -maxdepth 1 -type f -name '*.json'; fi
-            for file in bootstrap.json background-seed.json services.txt; do
+            for file in bootstrap.json background-seed.json services.txt battery-down.log; do
               if [[ -f $file ]]; then echo "$file"; fi
             done
           ) | while IFS= read -r file; do
@@ -452,6 +469,21 @@ jobs:
             cp "$results/$file" "$upload/$file"
           done
           "$STEP_E2E_STEP_ROBOT" scan-artifacts --redact-diagnostics "$upload"
+
+      # The driver writes the run's benchmarks as a Markdown table beside run.json; the step
+      # summary shows the copy the scan above passed, never the unscanned original.
+      - name: Report the benchmarks
+        if: always() && contains(matrix.lanes, 'plurality') && steps.collect.outcome == 'success'
+        run: |
+          summary="$RUNNER_TEMP/robot-upload/benchmarks/summary.md"
+          if [[ -f $summary ]]; then
+            {
+              echo "### Benchmarks"
+              cat "$summary"
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Benchmarks: no summary was written" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       # A refused report is never uploaded; a scrubbed summary takes its place so the
       # aggregate job can name the withheld shard.

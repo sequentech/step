@@ -6,36 +6,68 @@
 #
 #   scripts/e2e/sample-memory.sh OUTPUT INTERVAL SERVICE=CONTAINER...
 #
-# Appends one line per service every INTERVAL seconds to OUTPUT, until killed:
+# First appends one line per service naming it and its memory limit (docker inspect's
+# HostConfig.Memory, 0 for none), so a reader knows which services it should find:
+#
+#   #\tservice\t<service>\t<limit bytes, 0 for none>
+#
+# then one line per service every INTERVAL seconds to OUTPUT, until killed:
 #
 #   <unix ms>\t<service>\t<working set bytes>\t<limit bytes, 0 for none>\t<OOM kills so far>
 #
 # The working set is the container's cgroup v2 memory.current less its inactive file
 # cache (memory.stat inactive_file), as docker stats shows it: the cache the kernel
 # reclaims before any OOM kill does not count. memory.peak is not used: it counts that
-# cache, and before Linux 6.12 it cannot be reset, so it cannot cover one case. OOM kills
-# are memory.events oom_kill, plus one each time the container's main process was
-# OOM-killed (docker inspect .State.OOMKilled) and the container restarted. Without
-# cgroup v2 files the sample comes from docker stats.
+# cache, and before Linux 6.12 it cannot be reset, so it cannot cover one case.
+#
+# OOM kills so far are the larger of two counts. One is the cgroup's memory.events
+# oom_kill, summed over the container's lives: a restarted container's cgroup starts
+# again from 0, so a count that went down carries the last one over. The other is
+# Docker's own oom events for the container (docker events, watched from the start),
+# which also see a kill and a restart that both fell between two samples. Without
+# cgroup v2 files the working set comes from docker stats, and the limit is still
+# HostConfig.Memory: docker stats shows the host's memory for a container without one.
 #
 # The driver, which has no Docker access, reads the samples of each benchmark case's
-# own window from OUTPUT (benchmarks/memory.tsv in the lane's results).
+# own window from OUTPUT: the run scripts write benchmarks/memory.tsv in the run's results
+# directory (STEP_E2E_OUTPUT_DIR), mounted at /out in the driver, beside run.json, not under
+# robot/plurality.
+#
+# SAMPLE_MEMORY_PROC and SAMPLE_MEMORY_CGROUP (default /proc and /sys/fs/cgroup) are
+# for the script's tests.
 set -uo pipefail
 
 DOCKER=${DOCKER:-docker}
+PROC=${SAMPLE_MEMORY_PROC:-/proc}
+CGROUP=${SAMPLE_MEMORY_CGROUP:-/sys/fs/cgroup}
 output=${1:?OUTPUT is required}
 interval=${2:?INTERVAL is required}
 shift 2
 # Parallel arrays, one entry per service (Bash 3.2 has no associative arrays).
-services=() containers=() cgroups=() kills_before=() last_kills=()
+services=() containers=() cgroups=() limits=() kills_before=() last_kills=()
 for pair in "$@"; do
     services+=("${pair%%=*}")
     containers+=("${pair#*=}")
     cgroups+=('')
+    limits+=(0)
     kills_before+=(0)
     last_kills+=(0)
 done
 mkdir -p -- "$(dirname -- "$output")"
+
+# Docker's oom events of the containers, one container ID per line.
+events=$(mktemp "${TMPDIR:-/tmp}/sample-memory-events.XXXXXX")
+filters=()
+for container in "${containers[@]}"; do filters+=(--filter "container=$container"); done
+$DOCKER events --filter event=oom ${filters[@]+"${filters[@]}"} --format '{{.Actor.ID}}' \
+    >> "$events" 2> /dev/null &
+watcher=$!
+stop() {
+    kill "$watcher" 2> /dev/null
+    rm -f -- "$events"
+    exit 0
+}
+trap stop TERM INT
 
 # The cgroup directory of service i's main process, or nothing.
 resolve() {
@@ -43,9 +75,9 @@ resolve() {
     cgroups[i]=''
     pid=$($DOCKER inspect --format '{{.State.Pid}}' "${containers[i]}" 2> /dev/null) || return 0
     [[ $pid =~ ^[1-9][0-9]*$ ]] || return 0
-    path=$(sed -n 's/^0:://p' "/proc/$pid/cgroup" 2> /dev/null)
-    if [[ -n $path && -r /sys/fs/cgroup$path/memory.current ]]; then
-        cgroups[i]=/sys/fs/cgroup$path
+    path=$(sed -n 's/^0:://p' "$PROC/$pid/cgroup" 2> /dev/null)
+    if [[ -n $path && -r $CGROUP$path/memory.current ]]; then
+        cgroups[i]=$CGROUP$path
     fi
 }
 
@@ -79,21 +111,30 @@ now_ms() {
     fi
 }
 
-for i in "${!services[@]}"; do resolve "$i"; done
+# Docker's oom events of service i so far.
+events_of() {
+    local count
+    count=$(grep -c -- "^${containers[$1]}" "$events" 2> /dev/null) || count=0
+    echo "${count:-0}"
+}
+
+for i in "${!services[@]}"; do
+    limit=$($DOCKER inspect --format '{{.HostConfig.Memory}}' "${containers[i]}" 2> /dev/null)
+    [[ $limit =~ ^[0-9]+$ ]] || limit=0
+    limits[i]=$limit
+    printf '#\tservice\t%s\t%s\n' "${services[i]}" "$limit" >> "$output"
+    resolve "$i"
+done
 
 while true; do
     now=$(now_ms)
     for i in "${!services[@]}"; do
         dir=${cgroups[i]}
         if [[ -z $dir || ! -r $dir/memory.current ]]; then
-            # The container restarted or stopped: its old cgroup's kills carry over, and an
-            # OOM-killed main process counts once.
+            # The container restarted or stopped: its old cgroup's kills carry over.
             if [[ -n $dir ]]; then
                 kills_before[i]=$((kills_before[i] + last_kills[i]))
                 last_kills[i]=0
-                if [[ $($DOCKER inspect --format '{{.State.OOMKilled}}' "${containers[i]}" 2> /dev/null) == true ]]; then
-                    kills_before[i]=$((kills_before[i] + 1))
-                fi
             fi
             resolve "$i"
             dir=${cgroups[i]}
@@ -101,21 +142,26 @@ while true; do
         if [[ -n $dir ]]; then
             current=$(< "$dir/memory.current") || continue
             inactive=$(field "$dir/memory.stat" inactive_file)
-            limit=$(< "$dir/memory.max")
-            [[ $limit == max ]] && limit=0
             kills=$(field "$dir/memory.events" oom_kill)
+            # A count that went down is a new cgroup at the same path: a restart.
+            if ((kills < last_kills[i])); then
+                kills_before[i]=$((kills_before[i] + last_kills[i]))
+            fi
             last_kills[i]=$kills
             working=$((current > inactive ? current - inactive : 0))
         else
-            read -r usage _ total < <($DOCKER stats --no-stream --format '{{.MemUsage}}' \
+            read -r usage _ < <($DOCKER stats --no-stream --format '{{.MemUsage}}' \
                 "${containers[i]}" 2> /dev/null) || continue
             [[ -n ${usage:-} ]] || continue
             working=$(bytes_of "$usage")
-            limit=$(bytes_of "$total")
             kills=0
         fi
-        printf '%s\t%s\t%s\t%s\t%s\n' "$now" "${services[i]}" "$working" "$limit" \
-            "$((kills + kills_before[i]))" >> "$output"
+        counted=$((kills + kills_before[i]))
+        seen=$(events_of "$i")
+        ((seen > counted)) && counted=$seen
+        printf '%s\t%s\t%s\t%s\t%s\n' "$now" "${services[i]}" "$working" "${limits[i]}" \
+            "$counted" >> "$output"
     done
-    sleep "$interval"
+    sleep "$interval" &
+    wait $! || true
 done
