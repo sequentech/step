@@ -81,7 +81,9 @@ pub struct AreaContestDataType {
     /// The area's decrypted ballots, one entry per weight batch it posted.
     /// Every policy but voter-weighted voting has a single batch counted once.
     pub plaintext_batches: Vec<PlaintextBatch>,
-    pub contest: Contest,
+    /// Shared with every other area-contest whose ballot style has an equal
+    /// copy of the contest, rather than copied into each.
+    pub contest: Arc<Contest>,
     /// Shared with every other area-contest of the same ballot style: an
     /// election with tens of thousands of areas would otherwise hold one copy
     /// of the style, with all its contests, per area-contest.
@@ -1256,7 +1258,7 @@ mod tests {
             let base = base.to_path_buf();
             let area_contest = AreaContestDataType {
                 plaintext_batches,
-                contest: self.contest.clone(),
+                contest: Arc::new(self.contest.clone()),
                 ballot_style: Arc::new(self.ballot_style.clone()),
                 eligible_voters: 8,
                 area: Arc::new(self.area.clone()),
@@ -1813,7 +1815,7 @@ mod tests {
                 }
                 area_contests.push(AreaContestDataType {
                     plaintext_batches: vec![],
-                    contest,
+                    contest: Arc::new(contest),
                     ballot_style,
                     eligible_voters: 1,
                     area,
@@ -2227,7 +2229,7 @@ mod tests {
                 contest.id = Uuid::new_v4().to_string();
                 AreaContestDataType {
                     plaintext_batches: vec![],
-                    contest,
+                    contest: Arc::new(contest),
                     ballot_style,
                     eligible_voters: 0,
                     area: Arc::new(area),
@@ -2314,7 +2316,7 @@ mod tests {
             for contest in &ballot_style.contests {
                 area_contests.push(AreaContestDataType {
                     plaintext_batches: vec![],
-                    contest: contest.clone(),
+                    contest: Arc::new(contest.clone()),
                     ballot_style: Arc::clone(&ballot_style),
                     eligible_voters: 0,
                     area: Arc::clone(&area),
@@ -2372,9 +2374,9 @@ mod tests {
         // test can tell which one is left on disk
         let shared = area_contests[0].contest.clone();
         for (index, position) in [0usize, 4, 10, 16].into_iter().enumerate() {
-            let mut contest = shared.clone();
+            let mut contest = Contest::clone(&shared);
             contest.name = Some(format!("copy {index}"));
-            area_contests[position].contest = contest;
+            area_contests[position].contest = Arc::new(contest);
         }
         let tie_resolutions = HashMap::from([(
             shared.id.clone(),
@@ -2430,7 +2432,7 @@ mod tests {
                 "input/{DEFAULT_DIR_CONFIGS}/election__{}/contest__{}/contest-config.json",
                 area_contest.contest.election_id, area_contest.contest.id
             ));
-            let mut contest = area_contest.contest.clone();
+            let mut contest = Contest::clone(&area_contest.contest);
             Contest::insert_tie_resolutions(
                 &mut contest,
                 tie_resolutions

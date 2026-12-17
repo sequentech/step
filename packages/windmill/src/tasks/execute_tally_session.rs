@@ -147,12 +147,38 @@ fn get_ballot_styles(ballot_styles: &Vec<BallotStyleHasura>) -> Result<Vec<Ballo
         .collect::<Result<Vec<BallotStyle>>>()
 }
 
+/// Shares equal copies of a contest among area-contests. Every area's ballot
+/// style carries its own copy of each of its contests, so cloning the
+/// style's copy made one per area-contest. A copy is reused only when it is
+/// equal to the style's, so each area-contest keeps the value it had. Only
+/// the latest copy of each contest is compared, which keeps a lookup to one
+/// comparison even if the copies differ from area to area.
+#[derive(Default)]
+struct SharedContests<'a> {
+    latest: HashMap<(&'a str, &'a str), Arc<Contest>>,
+}
+
+impl<'a> SharedContests<'a> {
+    fn get(&mut self, contest: &'a Contest) -> Arc<Contest> {
+        let key = (contest.election_id.as_str(), contest.id.as_str());
+        if let Some(shared) = self.latest.get(&key) {
+            if **shared == *contest {
+                return Arc::clone(shared);
+            }
+        }
+        let shared = Arc::new(contest.clone());
+        self.latest.insert(key, Arc::clone(&shared));
+        shared
+    }
+}
+
 fn generate_acclaimed_area_contests(
     ballot_styles: &[Arc<BallotStyle>],
     areas_map: &HashMap<&str, Arc<Area>>,
 ) -> Vec<AreaContestDataType> {
     let mut found = HashSet::new();
     let mut result = Vec::new();
+    let mut shared_contests = SharedContests::default();
 
     for ballot_style in ballot_styles {
         let Some(area) = areas_map.get(ballot_style.area_id.as_str()) else {
@@ -169,7 +195,7 @@ fn generate_acclaimed_area_contests(
             }
             result.push(AreaContestDataType {
                 plaintext_batches: Vec::new(),
-                contest: contest.clone(),
+                contest: shared_contests.get(contest),
                 ballot_style: Arc::clone(ballot_style),
                 eligible_voters: 0,
                 area: Arc::clone(area),
@@ -218,6 +244,7 @@ fn generate_area_contests_mc(
     weight_batches: u32,
 ) -> AnyhowResult<Vec<AreaContestDataType>> {
     let styles_index = ballot_styles_by_area_election(ballot_styles);
+    let mut shared_contests = SharedContests::default();
     let mut almost_vec: Vec<AreaContestDataType> = vec![];
     for session_election in tally_session_contest {
         // the first style of this area and election
@@ -301,7 +328,7 @@ fn generate_area_contests_mc(
 
             almost_vec.push(AreaContestDataType {
                 plaintext_batches,
-                contest: contest.clone(),
+                contest: shared_contests.get(contest),
                 ballot_style: Arc::clone(ballot_style),
                 eligible_voters,
                 auditable_votes,
@@ -328,6 +355,7 @@ fn generate_area_contests(
         &tally_session_contest.len()
     );
     let styles_index = ballot_styles_by_area_election(ballot_styles);
+    let mut shared_contests = SharedContests::default();
 
     // A loop rather than `filter_map`, because gathering the plaintexts can
     // fail and a closure has nowhere to report it. Hoisting that call above the
@@ -400,7 +428,7 @@ fn generate_area_contests(
 
         almost_vec.push(AreaContestDataType {
             plaintext_batches,
-            contest: contest.clone(),
+            contest: shared_contests.get(contest),
             ballot_style: Arc::clone(ballot_style),
             eligible_voters,
             auditable_votes,
@@ -2669,6 +2697,117 @@ mod area_contest_lookup_tests {
         assert!(actual_ids.contains(&("s1".to_string(), "a1".to_string(), "c1".to_string())));
     }
 
+    /// Every area's ballot style carries its own copy of each contest. Equal
+    /// copies are now held once for all area-contests; a copy that differs
+    /// keeps its own value.
+    #[test]
+    fn area_contests_share_equal_contests_and_keep_different_ones() {
+        let mut different = style("s3", "a3", "e1", &["c1", "c2"]);
+        different.contests[0].name = Some("a different copy".to_string());
+        let mut acclaimed = style("s4", "a1", "e2", &["c4"]);
+        acclaimed.contests[0].is_acclaimed = Some(true);
+        let mut acclaimed_too = style("s5", "a2", "e2", &["c4"]);
+        acclaimed_too.contests[0].is_acclaimed = Some(true);
+        let styles: Vec<Arc<BallotStyle>> = [
+            style("s1", "a1", "e1", &["c1", "c2"]),
+            style("s2", "a2", "e1", &["c1", "c2"]),
+            different,
+            acclaimed,
+            acclaimed_too,
+        ]
+        .into_iter()
+        .map(Arc::new)
+        .collect();
+        let areas = areas();
+        let areas_map = shared_areas_by_id(&areas);
+        let mut rows = Vec::new();
+        for (index, area_id) in ["a1", "a2", "a3"].into_iter().enumerate() {
+            rows.push(session_contest(area_id, "e1", None, index as i32));
+        }
+        let single_rows: Vec<_> = ["a1", "a2", "a3"]
+            .into_iter()
+            .flat_map(|area_id| ["c1", "c2"].map(|contest_id| (area_id, contest_id)))
+            .enumerate()
+            .map(|(index, (area_id, contest_id))| {
+                session_contest(area_id, "e1", Some(contest_id), index as i32)
+            })
+            .collect();
+        let messages: Vec<Message> = (0..single_rows.len())
+            .map(|batch| {
+                board_message(
+                    StatementType::Plaintexts,
+                    batch,
+                    1,
+                    Some(plaintexts_artifact(&[])),
+                )
+            })
+            .collect();
+        let message_refs: Vec<&Message> = messages.iter().collect();
+        let plaintexts = plaintexts_by_batch(&message_refs);
+        let weight_batches = sequent_core::types::keycloak::VOTE_WEIGHT_BATCHES;
+
+        let generated = [
+            generate_area_contests_mc(&plaintexts, &styles, &rows, &areas_map, weight_batches)
+                .unwrap(),
+            generate_area_contests(
+                &plaintexts,
+                &styles,
+                &single_rows,
+                &areas_map,
+                weight_batches,
+            )
+            .unwrap(),
+            generate_acclaimed_area_contests(&styles, &areas_map),
+        ];
+        for area_contests in &generated {
+            // the value of each is still its own style's copy
+            for area_contest in area_contests {
+                let own = area_contest
+                    .ballot_style
+                    .contests
+                    .iter()
+                    .find(|contest| contest.id == area_contest.contest.id)
+                    .unwrap();
+                assert_eq!(*area_contest.contest, *own);
+            }
+        }
+        let [mc, single, acclaimed] = &generated;
+        assert_eq!(mc.len(), 6);
+        assert_eq!(single.len(), 6);
+        assert_eq!(acclaimed.len(), 2);
+        let find = |area_contests: &[AreaContestDataType], area_id: &str, contest_id: &str| {
+            area_contests
+                .iter()
+                .find(|area_contest| {
+                    area_contest.area.id == area_id && area_contest.contest.id == contest_id
+                })
+                .map(|area_contest| Arc::clone(&area_contest.contest))
+                .unwrap()
+        };
+        for area_contests in [mc, single] {
+            for contest_id in ["c1", "c2"] {
+                assert!(Arc::ptr_eq(
+                    &find(area_contests, "a1", contest_id),
+                    &find(area_contests, "a2", contest_id)
+                ));
+            }
+            assert!(!Arc::ptr_eq(
+                &find(area_contests, "a1", "c1"),
+                &find(area_contests, "a3", "c1")
+            ));
+            assert!(Arc::ptr_eq(
+                &find(area_contests, "a1", "c2"),
+                &find(area_contests, "a3", "c2")
+            ));
+            // c2 is held once by its three area-contests (and this lookup)
+            assert_eq!(Arc::strong_count(&find(area_contests, "a1", "c2")), 4);
+        }
+        assert!(Arc::ptr_eq(
+            &find(acclaimed, "a1", "c4"),
+            &find(acclaimed, "a2", "c4")
+        ));
+    }
+
     /// The board message whose timestamp a run starts from, found from the
     /// message ids alone, is the one the search over the board rows found.
     #[test]
@@ -2691,7 +2830,7 @@ mod area_contest_lookup_tests {
     fn area_contest(area: Area) -> AreaContestDataType {
         AreaContestDataType {
             plaintext_batches: vec![],
-            contest: Contest::default(),
+            contest: Arc::new(Contest::default()),
             ballot_style: Arc::new(style("s", &area.id, "e", &[])),
             eligible_voters: 0,
             auditable_votes: 0,
