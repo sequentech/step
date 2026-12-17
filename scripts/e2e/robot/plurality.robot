@@ -23,24 +23,64 @@ Five ballots elect two council members
     And the candidate totals should be    Alice=4    Bob=3    Carol=1
     And the elected candidates in order should be    Alice    Bob
 
+Eight voters at a time cast ballots no slower than the recorded runs
+    [Documentation]    Votes per second. 6,000 voters in two areas; eight virtual voters at a
+    ...                time each sign a voter in on the event's realm and cast a ballot
+    ...                encrypted beforehand through the voting portal's InsertCastVote, one
+    ...                voter after another. Casts completed in the first 15 seconds warm the
+    ...                stack up; those completed in the next 60 count. Accepted casts per
+    ...                second and the cast latency's p50 and p99 are judged against the
+    ...                recorded runs (15%), with the bytes per ballot of the ballot box and
+    ...                the electoral log (2%); any refused cast fails the case. See
+    ...                "Benchmarks" in the battery's run guide.
+    [Tags]    benchmark    -smoke
+    Given this case is the cast load benchmark
+    And a two-seat plurality-at-large election with 6000 eligible voters in 2 areas
+    And two trustees complete the automatic key ceremony
+    And the administrator publishes the ballot and opens online voting
+    When 8 voters at a time cast ballots for 60 seconds after a 15-second warm-up
+    Then every benchmark of this case should be within its recorded runs
+
+Ten thousand ballots in ten areas are tallied no slower than the recorded runs
+    [Documentation]    The reference of the tally's scaling: the 100,000-ballot case below
+    ...                fails when its tally takes more than 1.3 times this tally's time per
+    ...                ballot. 10,000 voters in ten areas, filled as below. It waits for the
+    ...                results documents, so their generation does not overlap the next case.
+    [Tags]    benchmark    -smoke
+    Given this case is the scaling tally benchmark
+    And a two-seat plurality-at-large election with 10000 eligible voters in 10 areas
+    When two trustees complete the automatic key ceremony
+    And the administrator publishes the ballot and opens online voting
+    And the voters of every area cast these ballots    Alice,Bob=400    Alice,Carol=300    Bob=200    Carol=100
+    When the administrator closes voting and completes the tally
+    Then the results documents should be generated
+    And there should be 10000 valid ballots, 0 blank ballots and 0 invalid ballots
+    And the candidate totals should be    Alice=7000    Bob=6000    Carol=4000
+    And every benchmark of this case should be within its recorded runs
+
 A hundred thousand ballots in ten areas are tallied no slower than the recorded runs
     [Documentation]    The tally benchmark. 100,000 voters in ten areas of one contest each
     ...                have a ballot in the box: in every area four voters cast through the
     ...                voting portal and step-cli's duplicate-votes copies their ballots to
     ...                the area's other voters through the ballot box's own rules. The tally
     ...                runs under the CPU and memory limits of
-    ...                .devcontainer/docker-compose-robot-benchmark.yml. Its time is compared
-    ...                with the runs the base branch recorded (STEP_ROBOT_TALLY_BASELINE),
-    ...                scaled by each runner's single-core speed: it fails when it is more
-    ...                than 10% slower, or more than the recorded runs' own spread when that
-    ...                is wider. Each run's time is in tally-benchmark/ in the lane's output.
+    ...                .devcontainer/docker-compose-robot-benchmark.yml. The voter import,
+    ...                the ballot box's fill, the key ceremony, the tally, its mixing,
+    ...                decryption and results per ballot, the results documents, the bytes
+    ...                per ballot of the ballot box and the bulletin board, and each
+    ...                service's peak memory are judged against the runs the base branch
+    ...                recorded (STEP_ROBOT_BENCHMARK_HISTORY); see "Benchmarks" in the
+    ...                battery's run guide. Each run's values are in benchmarks/ in the
+    ...                lane's output.
     [Tags]    benchmark    -smoke
-    Given a two-seat plurality-at-large election with 100000 eligible voters in 10 areas
+    Given this case is the full tally benchmark
+    And a two-seat plurality-at-large election with 100000 eligible voters in 10 areas
     When two trustees complete the automatic key ceremony
     And the administrator publishes the ballot and opens online voting
     And the voters of every area cast these ballots    Alice,Bob=4000    Alice,Carol=3000    Bob=2000    Carol=1000
     When the administrator closes voting and completes the tally
-    Then there should be 100000 valid ballots, 0 blank ballots and 0 invalid ballots
+    Then the results documents should be generated
+    And there should be 100000 valid ballots, 0 blank ballots and 0 invalid ballots
     And the candidate totals should be    Alice=70000    Bob=60000    Carol=40000
     And the elected candidates in order should be    Alice    Bob
-    And the tally should take no longer than its recorded runs allow
+    And every benchmark of this case should be within its recorded runs

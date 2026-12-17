@@ -138,7 +138,7 @@ const DROPPED: &str = "[line dropped: not a Compose status line]";
 const SIGNER_POLICY: &str = "electoral_log_signer_policy";
 static PUBLIC_LOG_REFERENCES: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r"electoral_log_signer_policy|services/electoral_log_(?:board|signers)\.rs|routes/voter_electoral_log\.rs",
+        r"electoral_log_signer_policy|electoral_log_bytes_per_ballot|services/electoral_log_(?:board|signers)\.rs|routes/voter_electoral_log\.rs",
     )
 });
 

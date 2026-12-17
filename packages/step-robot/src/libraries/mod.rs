@@ -15,7 +15,11 @@ pub mod ballot_layout;
 pub mod ballot_service;
 pub mod ballot_stack;
 pub mod battery_election;
+pub mod benchmark;
+pub mod benchmark_case;
+pub mod benchmark_storage;
 pub mod browser;
+pub mod cast_load;
 pub mod election_rules;
 pub mod election_stack;
 pub mod event_branding;
@@ -30,6 +34,7 @@ pub mod lane_guard;
 #[cfg(test)]
 mod live_pages;
 pub mod observations;
+pub mod pg_wire;
 pub mod plurality_election;
 #[cfg(test)]
 mod portal_offline_tests;
@@ -42,7 +47,6 @@ pub mod review_rules;
 pub mod scratch;
 pub mod settings;
 pub mod shared_events;
-pub mod tally_benchmark;
 pub mod tally_stack;
 pub mod telephone_voting;
 pub mod velvet_count;
