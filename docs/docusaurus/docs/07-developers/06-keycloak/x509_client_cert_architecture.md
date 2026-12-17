@@ -177,8 +177,9 @@ Results are cached in-memory keyed by realm ID. These CAs are the only ones
 trusted for the event's voter certificates. If the event has no CAs, or the
 Harvest fetch fails and nothing is cached yet, every voter certificate is
 refused. After a failed fetch, Keycloak logs a warning and tries again on the
-next request. The only exception: when `HARVEST_DOMAIN` is not set, event realms
-trust the CAs at `KC_SPI_TRUSTSTORE_URL_URL`, if that is set.
+next request. The only exception: when neither `HARVEST_INTERNAL_URL` nor
+`HARVEST_DOMAIN` is set, event realms trust the CAs at
+`KC_SPI_TRUSTSTORE_URL_URL`, if that is set.
 
 Only the background refresh replaces a cached list, also an empty one. It is off
 unless `KC_SPI_TRUSTSTORE_URL_REFRESH_INTERVAL_SECONDS` is set. If a refresh
