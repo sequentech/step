@@ -52,6 +52,7 @@ OUT = Path(
 TENANT_REALM = f"tenant-{TENANT_ID}"
 STATE_FILE = OUT / "state.json"
 TEST_ADMIN = "upgrade-tests-admin"
+TEST_ADMIN_PASSWORD_KEY = f"test_admin_password_{TENANT_ID}"
 TASK_FINAL_STATUSES = {"SUCCESS", "FAILED", "ERROR", "CANCELLED"}
 
 OUT.mkdir(parents=True, exist_ok=True)
@@ -154,7 +155,7 @@ def _token(realm: str, request: Callable[[], Response]) -> str:
         return cached[0]
     response = request()
     if response.status != 200:
-        sys.exit(f"token request in {realm} failed: HTTP {response.status}")
+        raise RuntimeError(f"token request in {realm} failed: HTTP {response.status}")
     token = response.json()["access_token"]
     _tokens[realm] = (token, time.monotonic() + _TOKEN_REUSE_SECONDS)
     return token
@@ -212,7 +213,7 @@ def _admin_portal_login() -> Response:
     form = re.search(r'<form[^>]*\bid="kc-form-login"[^>]*>', page.body)
     action = form and re.search(r'\baction="([^"]+)"', form.group())
     if not action:
-        sys.exit(f"no admin login form in {TENANT_REALM}: HTTP {page.status}")
+        raise RuntimeError(f"no admin login form in {TENANT_REALM}: HTTP {page.status}")
     # The form points at Keycloak's public hostname: keep the request on KEYCLOAK_URL.
     target = urllib.parse.urlsplit(html.unescape(action.group(1)))
     answer = http(
@@ -225,7 +226,7 @@ def _admin_portal_login() -> Response:
     location = urllib.parse.urlsplit(answer.headers.get("Location", ""))
     code = urllib.parse.parse_qs(location.query).get("code")
     if not code:
-        sys.exit(
+        raise RuntimeError(
             f"login of {username} in {TENANT_REALM} failed: HTTP {answer.status} {location.path}"
         )
     return _token_endpoint(
@@ -259,7 +260,7 @@ def test_admin() -> tuple[str, str]:
     It has no email or mobile number, so the admin login sends it no one-time code, and it owns an
     authenticator app credential, so the login doesn't ask it to set up a second factor.
     """
-    password = load_state().get("test_admin_password")
+    password = load_state().get(TEST_ADMIN_PASSWORD_KEY)
     admin_id = user_id(TENANT_REALM, TEST_ADMIN)
     if password and admin_id:
         return TEST_ADMIN, password
@@ -295,8 +296,10 @@ def test_admin() -> tuple[str, str]:
         },
     )
     if created.status != 201:
-        sys.exit(f"could not create {TEST_ADMIN}: HTTP {created.status} {created.body}")
-    save_state(test_admin_password=password)
+        raise RuntimeError(
+            f"could not create {TEST_ADMIN}: HTTP {created.status} {created.body}"
+        )
+    save_state(**{TEST_ADMIN_PASSWORD_KEY: password})
     return TEST_ADMIN, password
 
 
@@ -309,7 +312,7 @@ def delete_test_admin(checks: "Checks") -> None:
         "test admin deleted", user_id(TENANT_REALM, TEST_ADMIN) is None, ""
     ):
         _tokens.pop(TENANT_REALM, None)
-        forget_state("test_admin_password")
+        forget_state(TEST_ADMIN_PASSWORD_KEY)
 
 
 def graphql(query: str, variables: Optional[dict] = None) -> dict:
@@ -402,6 +405,15 @@ class Checks:
             self.check(
                 label, False, str(error).splitlines()[0] if str(error) else repr(error)
             )
+
+    def attempt(self, label: str, run: Callable[[], Any]) -> None:
+        """Runs one part of a cleanup: an error is a failed check and the next part still runs."""
+        try:
+            run()
+        except (
+            Exception
+        ) as error:  # noqa: BLE001 - every failure is reported, not raised
+            self.check(label, False, str(error) or repr(error))
 
     def finish(self) -> int:
         print(f"FAILURES={self.failures}", flush=True)
