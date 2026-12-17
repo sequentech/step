@@ -46,6 +46,8 @@
 #   STEP_E2E_MIN_FREE_GB, STEP_E2E_WARN_FREE_GB  free-space gate (scripts/e2e/free_space.sh)
 #   STEP_ROBOT_RANDOM_EXTRA_SEEDS  random elections the core lane adds, derived from the seed (default 0)
 #   STEP_ROBOT_RANDOM_STACK_SEEDS  random elections the stack case runs, the seed's first (default 1)
+#   STEP_E2E_COMMIT            the commit the Explorer records (default: git rev-parse HEAD; CI
+#                              names a pull request's head, not its merge commit)
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -295,7 +297,7 @@ OWNERSHIP_FILE=$OUTPUT/.owned-$RUN_TOKEN
 
 # The Explorer's run metadata: with the lane, paths and seed, a test's replay command; with the
 # commit and the Actions run, its history (packages/step-robot/src/explorer.rs).
-commit=$(git rev-parse HEAD 2> /dev/null || true)
+commit=${STEP_E2E_COMMIT:-$(git rev-parse HEAD 2> /dev/null || true)}
 # The seeded background suites read BACKGROUND_SEED; the seed and its replay commands are recorded.
 seed_line=$("$STEP_ROBOT" background-seed ${seed:+--seed "$seed"} \
     --record "$OUTPUT/background-seed.json") || exit 2
@@ -506,6 +508,8 @@ robot_in() {
         --variable "RANDOM_STACK_SEEDS:${STEP_ROBOT_RANDOM_STACK_SEEDS:-1}" \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
     if [[ -n $watchdog ]]; then kill "$watchdog" 2>/dev/null || true; fi
+    # A lane that wrote no output ran nothing anyone can read: it fails.
+    if [[ ! -f $results/$lane/output.xml && " ${failed[*]-} " != *" $lane "* ]]; then failed+=("$lane"); fi
 }
 report() {
     local outputs=() lane mode=--report-only ran=() set=pr

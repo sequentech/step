@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {strict as assert} from "node:assert"
-import {execFileSync} from "node:child_process"
+import {execFileSync, spawnSync} from "node:child_process"
+import {accessSync, constants, mkdtempSync, readFileSync, rmSync} from "node:fs"
+import {tmpdir} from "node:os"
+import {join} from "node:path"
 import {test} from "node:test"
-import {replayCommand, runLane, shellQuote} from "./replay.mjs"
+import {fileURLToPath} from "node:url"
+import {randomElectionReplay, replayCommand, runLane, shellQuote, testPattern} from "./replay.mjs"
 
 const run = (metadata, name = "Stack lane") => ({name, metadata})
 const story = {name: "Alice's ballot is counted", tags: ["lane-stack"]}
@@ -65,5 +69,82 @@ test("a quoted test name reaches the shell as one argument, whatever it holds", 
     for (const name of ["It's $HOME `id` \"x\" \\ $(reboot)", "a\nb", "*?[x]"]) {
         const echoed = execFileSync("sh", ["-c", "printf %s " + shellQuote(name)], {encoding: "utf8"})
         assert.equal(echoed, name)
+    }
+})
+
+test("a run named like an object's own property has no lane by that name", () => {
+    for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+        assert.equal(runLane(run({}, name), {tags: []}), null)
+        assert.equal(replayCommand({name: "A", tags: []}, run({Product: "ovcs"}, name)), null)
+    }
+})
+
+test("the test name is a pattern that matches only itself: *, ? and [ are not wildcards", () => {
+    assert.equal(testPattern("Plain name"), "Plain name")
+    assert.equal(testPattern("Star * and Q? and [a] class"), "Star [*] and Q[?] and ?a] class")
+    const replay = replayCommand({name: "Votes for [x] *", tags: ["lane-stack"]}, run({Product: "ovcs", Lane: "stack"}))
+    assert.equal(replay.command, "scripts/e2e/run-battery.sh --lanes stack --test 'Votes for ?x] [*]'")
+})
+
+test("a random election's replay is rebuilt from its seed, lane and the run's product, never its own text", () => {
+    const record = {seed: "42", lane: "core", test: "x", replay: "scripts/e2e/run-battery.sh --seed 42\nrm -rf ~"}
+    assert.equal(randomElectionReplay(record, run({Product: "ovcs"})),
+        "scripts/e2e/run-battery.sh --lanes core --paths tally/random_elections.robot --seed 42 " +
+        "--test 'Velvet counts the random election of RANDOM_SEED as the reference does'")
+    assert.equal(randomElectionReplay({...record, lane: "stack"}, run({Product: "release-10.1"})),
+        "scripts/e2e/run.sh --suite robot --lanes stack --paths tally/random_election_stack.robot --seed 42 " +
+        "--test 'The stack stores the results of the random election of RANDOM_SEED as the reference counts them'")
+    for (const [bad, from] of [[{...record, lane: "browser"}, run({Product: "ovcs"})], [{...record, lane: "constructor"}, run({Product: "ovcs"})],
+        [{...record, lane: undefined}, run({Product: "ovcs"})], [{...record, seed: "1; reboot"}, run({Product: "ovcs"})],
+        [record, run({})], [record, run({Product: "ovcs-9"})]]) {
+        assert.equal(randomElectionReplay(bad, from), null)
+    }
+    // The page shows only the rebuilt command.
+    const panels = readFileSync(new URL("./panels.js", import.meta.url), "utf8")
+    assert.doesNotMatch(panels, /record\.replay/)
+    assert.match(panels, /Replay\.randomElectionReplay\(record, report\.runs\[test\.run\]\)/)
+})
+
+// The replay of a browser case outside the pr set, run as its dry run on this checkout's line:
+// it must select the case (and a name no case has must fail). Needs a built step-robot.
+const checkout = fileURLToPath(new URL("../..", import.meta.url))
+function builtStepRobot() {
+    for (const candidate of [process.env.STEP_E2E_STEP_ROBOT, join(checkout, "packages/target/debug/step-robot")]) {
+        try {
+            if (candidate) {
+                accessSync(candidate, constants.X_OK)
+                return candidate
+            }
+        } catch {
+            // Not built here.
+        }
+    }
+    return null
+}
+
+test("a browser replay selects its case on this checkout's line", {skip: !builtStepRobot() && "needs a built step-robot"}, () => {
+    const robot = builtStepRobot()
+    const product = readFileSync(join(checkout, "scripts/e2e/product"), "utf8").trim()
+    const work = mkdtempSync(join(tmpdir(), "explorer-replay-"))
+    try {
+        const exclusion = execFileSync(robot, ["product", "--exclude"], {cwd: checkout, encoding: "utf8"}).trim()
+        execFileSync(robot, ["--dryrun", "--output", join(work, "browser.xml"), "--log", "NONE", "--report", "NONE",
+            "--console", "none", "--include", "lane-browser", "--exclude", "pr", "--exclude", exclusion,
+            "scripts/e2e/robot/battery"], {cwd: checkout, stdio: "ignore"})
+        const name = /<test id="[^"]*" name="([^"]+)"/.exec(readFileSync(join(work, "browser.xml"), "utf8"))[1]
+            .replaceAll("&apos;", "'").replaceAll("&quot;", '"').replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&")
+        const dryRun = testName => {
+            const replay = replayCommand({name: testName, tags: ["lane-browser"]}, run({Product: product, Lane: "browser"}))
+            assert.match(replay.command, / --nightly$/)
+            return spawnSync("sh", ["-c", replay.command + " --dry-run-only"], {cwd: checkout, encoding: "utf8",
+                env: {...process.env, STEP_E2E_STEP_ROBOT: robot, STEP_E2E_OUTPUT_DIR: join(work, "out")}})
+        }
+        const found = dryRun(name)
+        assert.equal(found.status, 0, found.stderr)
+        const missing = dryRun("No case of the battery has this name")
+        assert.notEqual(missing.status, 0)
+        assert.match(missing.stderr, /selected no case/)
+    } finally {
+        rmSync(work, {recursive: true, force: true})
     }
 })

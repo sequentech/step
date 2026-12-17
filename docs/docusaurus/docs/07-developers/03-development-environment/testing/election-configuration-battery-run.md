@@ -112,8 +112,9 @@ download or portal view tab the failed step is about.
 Every test in the Explorer shows the command that runs it again locally, with a copy button:
 `scripts/e2e/run-battery.sh --lanes L --paths P --test 'NAME' --seed N`, with the lane, the paths
 and the background seed of the run it came from (step-robot records the product, lane, paths,
-commit and Actions run id in each lane's Explorer data). A failed test's command is also in the
-failure panel and in the CI job summary.
+commit and Actions run id in each lane's Explorer data). The name is a `--test` pattern that matches
+only that test (`*` and `?` written `[*]` and `[?]`, `[` as `?`). A failed test's command is also in
+the failure panel and in the CI job summary.
 
 Served from the whole output directory, the Explorer adds views beside **Tests**:
 
@@ -131,12 +132,17 @@ Served from the whole output directory, the Explorer adds views beside **Tests**
 - **Slowest**: per lane, the slowest tests and story steps; the test list can also be ordered by
   duration.
 - **History**: with `--history FILE`, each test's pass rate and duration trend over recorded runs,
-  and the tests that both passed and failed on one commit (flaky).
+  and the tests that both passed and failed on one commit (flaky), a re-run's attempt included: each
+  attempt of a run is recorded beside the first.
 
-A generated election a test failed on (`random-election/<seed>.json`) is shown on that test with its
-replay command. Compare two runs (results directories or Actions run ids) with
+A generated election a test failed on (`random-election/<seed>.json`) is shown on that test with the
+command that replays it, rebuilt from its seed, its lane and the run's product. Compare two runs
+(results directories or Actions run ids) with
 `node packages/election-test-explorer/index.mjs diff A B --out NEW_DIR`: status changes, new and
-removed tests, and durations that changed by more than 20% (when either is at least one second).
+removed tests, and durations that changed by more than 20% (when either is at least one second; a
+test that took 0 ms or was untimed before is slower once it takes a second). A test the other run
+did not reach (another lane or shard, other paths, the `pr` browser set) is listed as not run there,
+not as new or removed.
 
 A stack run needs free space for Docker's data and the results: below `STEP_E2E_MIN_FREE_GB`
 (20 GB by default) the run stops before the stack starts and before each lane.
@@ -315,6 +321,14 @@ plurality and stack case and every browser combination, with strict coverage. A 
 touches the same paths runs only the plurality shard, to record the tally benchmark's time (see
 "Tally benchmark" above); it takes effect once the workflow is on `ovcs`. Pushes have a
 concurrency group of their own, so no other run on `ovcs` cancels one.
+
+The coverage job adds every full run (no lane, path or tag filter, every browser combination) to the
+Explorer's history of full runs, one entry per attempt, so a test that fails and then passes on a
+re-run shows as flaky. Pull requests only read the history; a full dispatch (or, once the workflow is
+on `main`, the schedule) on `ovcs` saves it, under a cache key of its run and attempt. A history that
+cannot be read is never replaced: the job warns, says in its summary that the run was not added,
+and does not save. Each lane records the commit under test, a pull request's head rather than its
+merge commit (`STEP_E2E_COMMIT`), as the history does.
 
 | Job | What it does |
 | --- | --- |

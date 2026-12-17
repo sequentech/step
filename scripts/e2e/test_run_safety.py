@@ -803,6 +803,8 @@ elif args[0] == "compose" and "config" in args:
     print(json.dumps({"services": services}))
 elif args[0] == "compose" and "run" in args and "bootstrap" in args and mode == "bootstrap-failure":
     sys.exit(9)
+elif args[0] == "compose" and "run" in args and "--outputdir" in args and mode == "no-output":
+    sys.exit(0)
 elif args[0] == "compose" and "run" in args and "--outputdir" in args:
     lane = args[args.index("--outputdir") + 1].rsplit("/", 1)[1]
     output = Path(os.environ["STEP_E2E_OUTPUT_DIR"], "robot", lane, "output.xml")
@@ -859,7 +861,11 @@ class BatteryRunSafety(unittest.TestCase):
     packages/target/debug/step-robot) runs those the fake does not stand in for.
     """
 
-    TOOLS = ["battery_rules", "battery_audit_ballot", "velvet", "step-robot"]
+    # Every tool scripts/e2e/robot/battery/common/core-tools.txt names, as build.sh installs them.
+    TOOLS = [name.removeprefix("bin:")
+             for line in (ROOT / "scripts/e2e/robot/battery/common/core-tools.txt").read_text().splitlines()
+             if line.strip() and not line.startswith("#")
+             for name in line.split()[2].split(",")]  # fmt: skip
 
     def setUp(self):
         real = real_step_robot()
@@ -1055,6 +1061,21 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("Failed: core", result.stderr)
         self.assertEqual(len(self.compose("down")), 1)
+
+    def test_a_lane_that_writes_no_output_fails_the_run(self):
+        # Another lane's cases must not hide a selected lane that ran nothing.
+        result = self.run_battery("--lanes", "core", "--skip-images",
+                                  STEP_E2E_PROJECT="battery-silent", FAKE_DOCKER_MODE="no-output")  # fmt: skip
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Failed: core", result.stderr)
+        self.assertEqual(len(self.compose("down")), 1)
+
+    def test_the_explorer_records_the_commit_it_is_given(self):
+        commit = "0123456789abcdef0123456789abcdef01234567"
+        result = self.run_battery("--lanes", "core", "--skip-images",
+                                  STEP_E2E_PROJECT="battery-commit", STEP_E2E_COMMIT=commit)  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("STEP_E2E_COMMIT=" + commit, self.lane_run())
 
     def test_a_collision_leaves_the_other_project_alone(self):
         result = self.run_battery("--lanes", "core", "--skip-images", STEP_E2E_PROJECT="battery-taken",
