@@ -1,0 +1,45 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OCR backtest</title>
+<style>
+  :root { --bg:#fafafa; --fg:#111; --mut:#666; --card:#fff; --line:#ddd; --bad:#b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151515; --fg:#eee; --mut:#999; --card:#1f1f1f; --line:#333; --bad:#ff8a80; } }
+  body { font: 15px/1.4 system-ui, sans-serif; margin: 0; padding: 16px; background: var(--bg); color: var(--fg); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 16px; overflow-x: auto; }
+  pre { white-space: pre; font-size: 12px; margin: 0; }
+  .mut { color: var(--mut); font-size: 13px; } .bad { color: var(--bad); }
+  button { font-size: 15px; padding: 6px 10px; } a { color: inherit; }
+</style>
+</head>
+<body>
+<p><a href="/">← home</a></p>
+<div class="card">
+  <h2 style="margin-top:0">Backtest</h2>
+  <p class="mut">Re-runs the current pipeline over every stored capture and compares with the capture-time result,
+    the previous backtest and the ground-truth labels. The summary is anonymised (ids, tiers, booleans, counts).
+    Same as <code>./run.sh backtest</code>.</p>
+  <button id="go">Run backtest</button> <span id="st" class="mut"></span>
+</div>
+<div class="card"><pre id="out" class="mut">no backtest run in this server session yet</pre></div>
+<script>
+const $ = id => document.getElementById(id);
+async function poll() {
+  const s = await (await fetch("/api/backtest")).json();
+  $("st").textContent = s.running ? "running: " + (s.progress || "") : (s.report ? "done " + s.report.created : "");
+  if (s.error) { $("out").className = "bad"; $("out").textContent = s.error; }
+  else if (s.summary) { $("out").className = ""; $("out").textContent = s.summary; }
+  $("go").disabled = !!s.running;
+  if (s.running) setTimeout(poll, 1500);
+}
+$("go").onclick = async () => { await fetch("/api/backtest", {method: "POST"}); setTimeout(poll, 300); };
+poll();
+</script>
+</body>
+</html>
