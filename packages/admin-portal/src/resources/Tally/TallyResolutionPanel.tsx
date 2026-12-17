@@ -555,7 +555,14 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
                     label={chipLabel}
                     size="small"
                     color={chipColor}
-                    sx={{ml: 1, flexShrink: 0, borderRadius: "100px"}}
+                    sx={{
+                        ml: 1,
+                        flexShrink: 0,
+                        borderRadius: "100px",
+                        // White text on the warning orange and the info blue is below
+                        // 4.5:1 contrast; black text on them is above it.
+                        ...(chipColor === "success" ? {} : {color: "common.black"}),
+                    }}
                 />
                 <ChevronRightIcon fontSize="small" color="action" sx={{ml: 0.5, flexShrink: 0}} />
             </Box>
@@ -881,7 +888,18 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
                                             [selectedResolution.id]: candidate?.id ?? "",
                                         }))
                                     }}
-                                    renderInput={(params) => <TextField {...params} size="small" />}
+                                    renderInput={(params) => (
+                                        <TextField
+                                            {...params}
+                                            size="small"
+                                            inputProps={{
+                                                ...params.inputProps,
+                                                "aria-label": t(
+                                                    "tally.pendingResolutions.selectCandidateToAdvance"
+                                                ),
+                                            }}
+                                        />
+                                    )}
                                 />
                             </Box>
                         </Box>
