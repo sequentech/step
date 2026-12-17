@@ -27,7 +27,7 @@ use std::cmp;
 use std::collections::HashMap;
 use std::{fs, path::PathBuf};
 use strum_macros::{Display, EnumString};
-use tracing::instrument;
+use tracing::{debug, instrument, trace};
 
 /// A file of decoded ballots and how they count. `weight` is the area weight,
 /// which scales the votes a ballot gives the candidates it selects.
@@ -478,12 +478,15 @@ pub fn create_tally(
         return Ok(Box::new(Acclaimed::new(contest)));
     }
 
+    // Most areas of a large event have no ballots, so a missing file is
+    // expected and logged at trace level only.
+    let total_files = ballots_files.len();
     let ballots_files: Vec<BallotsFile> = ballots_files
         .into_iter()
         .filter(|file| {
             let exist = file.path.exists();
             if !exist {
-                println!(
+                trace!(
                     "[{}] File not found: {} -- Not processed",
                     PipeName::DoTally.as_ref(),
                     file.path.display()
@@ -492,6 +495,14 @@ pub fn create_tally(
             exist
         })
         .collect();
+    if ballots_files.len() < total_files {
+        debug!(
+            "[{}] {} of {} ballots files not found -- Not processed",
+            PipeName::DoTally.as_ref(),
+            total_files - ballots_files.len(),
+            total_files
+        );
+    }
 
     let tally = Tally::new(
         contest,

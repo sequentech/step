@@ -5,21 +5,20 @@
 use super::tally::{self, BallotsFile};
 use crate::pipes::{
     decode_ballots::OUTPUT_DECODED_BALLOTS_FILE,
-    do_tally::counting_algorithm::utils::{
-        get_area_tally_operation, get_area_weight, get_contest_tally_operation,
-    },
+    do_tally::counting_algorithm::utils::{get_contest_tally_operation, AreaBallotStyles},
     error::{Error, Result},
-    pipe_inputs::{list_batch_files, PipeInputs, PREFIX_TALLY_SHEET},
+    pipe_inputs::{list_batch_files, write_json, JsonLayout, PipeInputs, PREFIX_TALLY_SHEET},
     pipe_name::PipeNameOutputDir,
     Pipe,
 };
 
 use crate::utils::HasId;
 use rayon::prelude::*;
+use sequent_core::ballot::{Contest, Weight};
 use sequent_core::{
     ballot::{BallotStyle, Candidate},
     ballot_style,
-    services::area_tree::TreeNodeArea,
+    services::area_tree::AreaTreeIndex,
     sqlite::election_event,
     types::ceremonies::{ScopeOperation, TallyOperation},
     types::hasura::core::TallySheet,
@@ -27,16 +26,11 @@ use sequent_core::{
     types::tally_sheets::VotingChannel,
     util::path::{get_folder_name, list_subfolders},
 };
-use sequent_core::{
-    ballot::{Contest, Weight},
-    services::area_tree::TreeNode,
-};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::cmp;
 use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -152,7 +146,7 @@ impl DoTally {
             let breakdown_file_path = breakdown_folder_path.join(OUTPUT_CONTEST_RESULT_FILE);
             debug!("breakdown_file_path: {}", breakdown_file_path.display());
             let contest_result_file = fs::File::create(&breakdown_file_path)?;
-            serde_json::to_writer(contest_result_file, &contest_result)?;
+            write_json(contest_result_file, &contest_result, JsonLayout::Compact)?;
         }
 
         Ok(())
@@ -289,6 +283,33 @@ impl Pipe for DoTally {
         let tally_sheets_dir_base = self.pipe_inputs.root_path_tally_sheets.clone();
 
         for election_input in &self.pipe_inputs.election_list {
+            if election_input.contest_list.is_empty() {
+                continue;
+            }
+            // Built once per election and shared by every contest: the area
+            // tree and ballot style lookups run for each area-contest and
+            // for each descendant of a parent area.
+            let areas_tree =
+                AreaTreeIndex::from_areas(election_input.areas.clone()).map_err(|err| {
+                    Error::UnexpectedError(format!(
+                        "Error building area tree for election {}: {:?}",
+                        election_input.id, err
+                    ))
+                })?;
+            let ballot_styles = AreaBallotStyles::new(&election_input.ballot_styles);
+            let area_contests: usize = election_input
+                .contest_list
+                .iter()
+                .map(|contest_input| contest_input.area_list.len())
+                .sum();
+            info!(
+                "Tallying election {}: {} contests, {} area-contests, {} areas",
+                election_input.id,
+                election_input.contest_list.len(),
+                area_contests,
+                areas_tree.len()
+            );
+
             // Parallelize the processing of each contest
             election_input
                 .contest_list
@@ -305,25 +326,10 @@ impl Pipe for DoTally {
                     let contest_op = get_contest_tally_operation(&contest_object);
 
                     // --- Start of logic for a single contest ---
-                    let _areas_info: Vec<TreeNodeArea> = contest_input // Renamed, original `areas` was unused after info
-                        .area_list
-                        .iter()
-                        .map(|area| (&area.area).into())
-                        .collect();
-                    info!(
-                        "areas for contest {}: {:?}",
-                        contest_id_for_contest, _areas_info
-                    );
-
-                    let areas_tree = Arc::new(
-                        TreeNode::<()>::from_areas(election_input.areas.clone()).map_err(
-                            |err| {
-                                Error::UnexpectedError(format!(
-                                    "Error building area tree for contest {}: {:?}",
-                                    contest_id_for_contest, err
-                                ))
-                            },
-                        )?,
+                    debug!(
+                        "contest {}: {} areas",
+                        contest_id_for_contest,
+                        contest_input.area_list.len()
                     );
 
                     let census_map: HashMap<String, u64> = contest_input
@@ -375,22 +381,20 @@ impl Pipe for DoTally {
                             );
 
                             // Create aggregate tally from children areas
-                            let Some(area_tree_node) =
-                                areas_tree.as_ref().find_area(&area_input.id.to_string())
+                            let Some(children_areas) =
+                                areas_tree.subtree(&area_input.id.to_string())
                             else {
                                 return Err(Error::UnexpectedError(format!(
                                     "Error finding area {} in areas tree for contest {}",
                                     area_input.id, contest_id
                                 )));
                             };
-                            let children_areas = area_tree_node.get_all_children();
                             let num_children_areas = children_areas
                                 .iter()
                                 .filter(|child| child.id != area_input.id.to_string())
                                 .count();
 
-                            let area_op = get_area_tally_operation(
-                                &election_input.ballot_styles,
+                            let area_op = ballot_styles.tally_operation(
                                 contest_object.get_counting_algorithm(),
                                 &area_input.id,
                             );
@@ -418,7 +422,7 @@ impl Pipe for DoTally {
                                     })?;
 
                                 let mut children_area_files: Vec<BallotsFile> = vec![];
-                                for child_area in &children_areas {
+                                for child_area in children_areas {
                                     let child_area_id =
                                         Uuid::parse_str(&child_area.id).map_err(|err| {
                                             Error::UnexpectedError(format!(
@@ -426,10 +430,7 @@ impl Pipe for DoTally {
                                             ))
                                         })?;
 
-                                    let child_area_weight = get_area_weight(
-                                        &election_input.ballot_styles,
-                                        &child_area_id,
-                                    );
+                                    let child_area_weight = ballot_styles.weight(&child_area_id);
 
                                     children_area_files.extend(area_ballots_files(
                                         &PipeInputs::build_path(
@@ -474,7 +475,7 @@ impl Pipe for DoTally {
                                 };
 
                                 let mut aggregate_tally_sheet_results = vec![];
-                                for child_area in &children_areas {
+                                for child_area in children_areas {
                                     let child_area_id =
                                         Uuid::parse_str(&child_area.id).map_err(|error| {
                                             Error::UnexpectedError(format!(
@@ -510,12 +511,11 @@ impl Pipe for DoTally {
                                 let file_path =
                                     base_aggregate_path.join(OUTPUT_CONTEST_RESULT_FILE);
                                 let file = fs::File::create(file_path)?;
-                                serde_json::to_writer_pretty(file, &aggregate_result)?;
+                                write_json(file, &aggregate_result, JsonLayout::Pretty)?;
                                 // Using pretty for readability
                             }
 
-                            let area_weight =
-                                get_area_weight(&election_input.ballot_styles, &area_input.id);
+                            let area_weight = ballot_styles.weight(&area_input.id);
                             let area_files = area_ballots_files(&base_input_path, area_weight)?;
 
                             // Create area tally
@@ -575,9 +575,10 @@ impl Pipe for DoTally {
                                     .join(OUTPUT_CONTEST_RESULT_FILE);
                                 let contest_result_file_sheet =
                                     fs::File::create(&output_tally_sheets_file_path)?;
-                                serde_json::to_writer_pretty(
+                                write_json(
                                     contest_result_file_sheet,
                                     contest_result_sheet,
+                                    JsonLayout::Pretty,
                                 )?;
                             }
 
@@ -599,9 +600,10 @@ impl Pipe for DoTally {
                             fs::create_dir_all(&base_output_path)?;
                             let file_path_area = base_output_path.join(OUTPUT_CONTEST_RESULT_FILE);
                             let file_area = fs::File::create(file_path_area)?;
-                            serde_json::to_writer_pretty(
+                            write_json(
                                 file_area,
                                 &area_result_with_tally_sheets,
+                                JsonLayout::Pretty,
                             )?;
 
                             // Return data needed for final aggregation for the contest
@@ -697,7 +699,7 @@ impl Pipe for DoTally {
                     let final_contest_result_file_path =
                         contest_output_dir_path.join(OUTPUT_CONTEST_RESULT_FILE);
                     let final_file = fs::File::create(final_contest_result_file_path)?;
-                    serde_json::to_writer_pretty(final_file, &final_res)?; // Using pretty
+                    write_json(final_file, &final_res, JsonLayout::Pretty)?;
 
                     Ok(()) // Result for this contest's processing
                 })

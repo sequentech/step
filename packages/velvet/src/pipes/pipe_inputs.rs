@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     fs,
+    io::{BufWriter, Write},
     path::{Path, PathBuf},
 };
 use tracing::{info, instrument};
@@ -153,6 +154,30 @@ pub fn ensure_unbatched(dir: &Path, file_name: &str, output: &str) -> Result<()>
         ))),
         None => Ok(()),
     }
+}
+
+/// How [`write_json`] lays out a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JsonLayout {
+    Compact,
+    Pretty,
+}
+
+/// Writes `value` as JSON to `file` through a buffer. Written straight to a
+/// file, serde_json makes a system call for every token, which dominates the
+/// time of a pipe that writes a file per area-contest.
+pub fn write_json<T: Serialize + ?Sized>(
+    file: fs::File,
+    value: &T,
+    layout: JsonLayout,
+) -> Result<()> {
+    let mut writer = BufWriter::new(file);
+    match layout {
+        JsonLayout::Compact => serde_json::to_writer(&mut writer, value)?,
+        JsonLayout::Pretty => serde_json::to_writer_pretty(&mut writer, value)?,
+    }
+    writer.flush()?;
+    Ok(())
 }
 
 #[derive(Debug)]

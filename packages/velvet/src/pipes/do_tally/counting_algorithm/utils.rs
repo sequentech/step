@@ -9,7 +9,7 @@ use sequent_core::{
     ballot::{BallotStyle, Candidate, Contest, Weight},
     types::ceremonies::{CountingAlgType, TallyOperation},
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
 use tracing::{info, instrument};
 use uuid::Uuid;
@@ -218,39 +218,48 @@ pub fn get_contest_tally_operation(contest: &Contest) -> TallyOperation {
     TallyOperation::from_str(&operation).unwrap_or(default_tally_op)
 }
 
-#[instrument(skip_all)]
-pub fn get_area_tally_operation(
-    ballot_styles: &Vec<BallotStyle>,
-    counting_alg: CountingAlgType,
-    area_id: &Uuid,
-) -> TallyOperation {
-    let area_ballot_style: Option<&BallotStyle> = ballot_styles
-        .iter()
-        .find(|bs| bs.area_id == area_id.to_string());
-
-    match area_ballot_style
-        .and_then(|bs| bs.area_annotations.as_ref())
-        .and_then(|area_annotations| area_annotations.tally_operation)
-    {
-        Some(tally_op) => tally_op,
-        None => counting_alg.get_default_tally_operation_for_area(),
-    }
+/// The ballot style of each area of an election, looked up in constant time.
+///
+/// An election can list several ballot styles for the same area. The first
+/// one listed is the area's, as a search from the start of the list finds.
+pub struct AreaBallotStyles<'a> {
+    by_area: HashMap<&'a str, &'a BallotStyle>,
 }
 
-#[instrument(skip_all)]
-pub fn get_area_weight(ballot_styles: &Vec<BallotStyle>, area_id: &Uuid) -> Weight {
-    let area_ballot_style: Option<&BallotStyle> = ballot_styles
-        .iter()
-        .find(|bs| bs.area_id == area_id.to_string());
+impl<'a> AreaBallotStyles<'a> {
+    pub fn new(ballot_styles: &'a [BallotStyle]) -> Self {
+        let mut by_area: HashMap<&'a str, &'a BallotStyle> = HashMap::new();
+        for ballot_style in ballot_styles {
+            by_area
+                .entry(ballot_style.area_id.as_str())
+                .or_insert(ballot_style);
+        }
+        Self { by_area }
+    }
 
-    area_ballot_style
-        .map(|bs| {
-            bs.area_annotations
-                .as_ref()
-                .map(|area_annotations| area_annotations.get_weight())
-        })
-        .flatten()
-        .unwrap_or_default()
+    pub fn get(&self, area_id: &Uuid) -> Option<&'a BallotStyle> {
+        let mut buffer = Uuid::encode_buffer();
+        let area_id: &str = area_id.hyphenated().encode_lower(&mut buffer);
+        self.by_area.get(area_id).copied()
+    }
+
+    pub fn tally_operation(&self, counting_alg: CountingAlgType, area_id: &Uuid) -> TallyOperation {
+        match self
+            .get(area_id)
+            .and_then(|bs| bs.area_annotations.as_ref())
+            .and_then(|area_annotations| area_annotations.tally_operation)
+        {
+            Some(tally_op) => tally_op,
+            None => counting_alg.get_default_tally_operation_for_area(),
+        }
+    }
+
+    pub fn weight(&self, area_id: &Uuid) -> Weight {
+        self.get(area_id)
+            .and_then(|bs| bs.area_annotations.as_ref())
+            .map(|area_annotations| area_annotations.get_weight())
+            .unwrap_or_default()
+    }
 }
 
 #[cfg(test)]
@@ -297,7 +306,10 @@ mod tests {
     fn area_weight_is_applied_whenever_the_ballot_style_carries_one() {
         let area_id = Uuid::new_v4();
         let ballot_styles = vec![ballot_style_with(&area_id, Some(5))];
-        assert_eq!(*get_area_weight(&ballot_styles, &area_id), Some(5));
+        assert_eq!(
+            *AreaBallotStyles::new(&ballot_styles).weight(&area_id),
+            Some(5)
+        );
     }
 
     /// An area with no ballot style, and one whose ballot style carries no
@@ -305,10 +317,47 @@ mod tests {
     #[test]
     fn area_weight_falls_back_to_the_neutral_weight() {
         let area_id = Uuid::new_v4();
-        assert_eq!(*get_area_weight(&vec![], &area_id), Some(1));
+        assert_eq!(*AreaBallotStyles::new(&[]).weight(&area_id), Some(1));
 
         let ballot_styles = vec![ballot_style_with(&area_id, None)];
-        assert_eq!(*get_area_weight(&ballot_styles, &area_id), Some(1));
+        assert_eq!(
+            *AreaBallotStyles::new(&ballot_styles).weight(&area_id),
+            Some(1)
+        );
+    }
+
+    /// With several ballot styles for an area, the first one listed decides
+    /// its weight and tally operation.
+    #[test]
+    fn the_first_ballot_style_of_an_area_is_its_own() {
+        let area_id = Uuid::new_v4();
+        let other_area_id = Uuid::new_v4();
+        let mut first = ballot_style_with(&area_id, Some(3));
+        first.area_annotations = Some(
+            serde_json::from_value(serde_json::json!({
+                "weight": 3,
+                "tally_operation": "skip-candidate-results"
+            }))
+            .expect("area annotations parse"),
+        );
+        let ballot_styles = vec![
+            ballot_style_with(&other_area_id, Some(7)),
+            first,
+            ballot_style_with(&area_id, Some(9)),
+        ];
+        let styles = AreaBallotStyles::new(&ballot_styles);
+
+        assert_eq!(*styles.weight(&area_id), Some(3));
+        assert_eq!(*styles.weight(&other_area_id), Some(7));
+        assert_eq!(
+            styles.tally_operation(CountingAlgType::PluralityAtLarge, &area_id),
+            TallyOperation::SkipCandidateResults
+        );
+        assert_eq!(
+            styles.tally_operation(CountingAlgType::PluralityAtLarge, &other_area_id),
+            CountingAlgType::PluralityAtLarge.get_default_tally_operation_for_area()
+        );
+        assert!(styles.get(&Uuid::new_v4()).is_none());
     }
 
     fn candidate(id: &str, is_explicit_blank: bool) -> Candidate {
