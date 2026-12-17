@@ -53,11 +53,20 @@ public abstract class BaseResetMessageOTPRequiredAction implements RequiredActio
   static final String TOO_MANY_ATTEMPTS_KEY = MessageOTPAuthenticator.TOO_MANY_ATTEMPTS_KEY;
 
   /**
-   * The code settings (lifetime, length, resend timer, attempts, allowed countries): by default the
-   * realm's first message OTP step. An action may read its own configuration instead.
+   * The code settings (lifetime, length, resend timer, attempts, allowed countries): by default
+   * those of the message OTP step in the login flow in use. An action may read its own
+   * configuration instead.
    */
   protected AuthenticatorConfigModel codeConfig(RequiredActionContext context) {
-    return Utils.getConfig(context.getRealm()).orElse(null);
+    return Utils.getConfig(context.getAuthenticationSession(), getCourier()).orElse(null);
+  }
+
+  /**
+   * Whether the voter entered the test code of the login flow in use. An action that doesn't follow
+   * the login flow's settings must not accept it.
+   */
+  protected boolean isTestCode(AuthenticationSessionModel authSession, String enteredCode) {
+    return Utils.isFlowTestCode(authSession, getCourier(), enteredCode);
   }
 
   /**
@@ -360,9 +369,10 @@ public abstract class BaseResetMessageOTPRequiredAction implements RequiredActio
       return;
     }
     boolean isValid =
-        enteredCode != null
-            && enteredCode.length() == codeLength
-            && Utils.constantTimeIsEqual(enteredCode.getBytes(), code.getBytes());
+        isTestCode(authSession, enteredCode)
+            || (enteredCode != null
+                && enteredCode.length() == codeLength
+                && Utils.constantTimeIsEqual(enteredCode.getBytes(), code.getBytes()));
     if (isValid) {
       // Check if code is expired
       if (Long.parseLong(ttl) < System.currentTimeMillis()) {
