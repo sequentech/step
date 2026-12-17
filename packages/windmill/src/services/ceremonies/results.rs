@@ -118,6 +118,9 @@ pub async fn save_results(
             if let Some(process_results) = contest_result.process_results.clone() {
                 annotations[PROCESS_RESULTS] = process_results;
             }
+            if let Some(tie_break) = &contest_result.tie_break {
+                annotations[TIE_BREAK] = serde_json::to_value(tie_break)?;
+            }
 
             if let Some(area) = &contest.area {
                 results_area_contests.push(ResultsAreaContest {

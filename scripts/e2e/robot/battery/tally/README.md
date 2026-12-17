@@ -207,11 +207,11 @@ rules. See "Random elections" in the battery run guide
   approved or not, and checks every area's stored result, parents included
   (windmill stores each area's own ballots, not its children's aggregate), and
   the instant-runoff rounds windmill stores with the contest.
-- A contest whose last round is a tie settled by lot must elect the candidate the
-  lot drew; one left to an external tie-break procedure must publish no winner.
-  Velvet's mark-winners elects the first name of the tied counts instead
-  (`packages/velvet/src/pipes/mark_winners/mark_winners.rs`). Velvet draws lots at random
-  (`thread_rng` in `instant_runoff.rs`), so an election tied by lot fails whenever the draw
-  is not that first name: which fixed seeds fail varies between runs (30, 102, 161 and 197
-  have such ties), while the regression election `seed-161-pending-external-tie.json`
-  fails every run, until velvet is fixed.
+- Ties are checked exactly. A contest whose last round is a full tie must publish the round's
+  winner, the candidate the recorded lot drew, or, left to an external procedure, no winner and a
+  pending tie. A tie for the last seats of a count (plurality, an area, an aggregate) must elect
+  the candidates above it plus one distinct drawn tied candidate per seat left, or leave those
+  seats empty and pending. The core lane gives velvet a lot seed derived from the election's seed
+  (do-tally's `lot_seed`); both lanes redo every recorded draw from its seed with the harness's own
+  implementation of velvet's lot procedure (`libraries/random_election/lot.rs`). The stack lane
+  settles a contest's tie by lot where an external procedure would pause the tally.

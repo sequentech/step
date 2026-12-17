@@ -6,12 +6,12 @@
     {
       "seed": 161,
       "election": "seed-161-pending-external-tie.json",
-      "note": "Product bug, fails until velvet is fixed: the instant-runoff contest ends in a full tie left to an external procedure (pending_tie_resolution set, round winner null), yet mark-winners publishes Ada, the first name among the tied last-round counts (velvet mark_winners.rs get_winners sorts the tied counts by name). Deterministic. Drawn on OVCS by the generator of PR 4996 round 3."
+      "note": "The instant-runoff contest ends in a full tie left to an external procedure (pending_tie_resolution set, round winner null): no winner may be published. Mark-winners used to publish Ada, the first name among the tied last-round counts, until it took the winner from the rounds. Drawn on OVCS by the generator of PR 4996 round 3."
     },
     {
       "seed": 527653222699,
       "election": "seed-527653222699-tie-by-lot.json",
-      "note": "Product bug, fails about half the runs until velvet is fixed: the instant-runoff contest ends in a full tie of Bo and Di settled by lot (determine_winner_by_lot records the draw in tie_resolutions), but mark-winners always publishes Bo, the first name among the tied last-round counts, whichever candidate the lot drew. Drawn on OVCS by the generator of PR 4996 round 3."
+      "note": "The instant-runoff contest ends in a full tie of Bo and Di settled by lot: the published winner must be the candidate the recorded draw names, which the core lane's fixed lot seed makes the same on every run. Mark-winners used to publish Bo, the first name among the tied last-round counts, whichever candidate the lot drew. Drawn on OVCS by the generator of PR 4996 round 3."
     }
   ],
   "stack": [

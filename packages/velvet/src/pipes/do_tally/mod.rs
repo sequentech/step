@@ -4,7 +4,9 @@
 
 pub mod counting_algorithm;
 mod error;
+pub mod lot;
 pub mod tally;
+pub mod tie_break;
 
 mod do_tally;
 pub use do_tally::*;

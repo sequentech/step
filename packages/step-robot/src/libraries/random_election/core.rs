@@ -13,6 +13,11 @@
 //! its own decode-ballots, do-tally and mark-winners, and its result files
 //! are read back. Only encryption and the mixnet are left out.
 //!
+//! Velvet draws its lots from a seed given by the election's seed
+//! ([`super::lot::seed_for`], the do-tally pipe's `lot_seed`), so an
+//! election draws the same lots on every run, and each recorded draw is
+//! redone from it ([`super::lot::check_result`]).
+//!
 //! Each area's census is velvet's input, as windmill gives it from the
 //! voters registered in the area: the core lane writes the area's voters,
 //! who cast a ballot or abstained, so a leaf area's census only shows the
@@ -28,8 +33,9 @@ use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 
 use super::document::Document;
+use super::lot;
 use super::model::{Election, SheetStatus};
-use super::reference::{micro_percent, ContestCount, Count, Published, Round, Tally};
+use super::reference::{micro_percent, ContestCount, Count, Published, Round, SeatTie, Tally};
 use crate::exec::Ctx;
 use crate::libraries::process::{self, NotFinished};
 use crate::libraries::{election_rules, py, velvet_count};
@@ -87,6 +93,9 @@ pub struct Counted {
     pub count: Count,
     /// Ballots the voting screen let through.
     pub accepted: u64,
+    /// What is wrong with the lots velvet recorded
+    /// ([`super::lot::check_result`]).
+    pub lots: Vec<String>,
 }
 
 fn write(path: &Path, value: &Json) -> Result<(), String> {
@@ -397,11 +406,12 @@ pub fn count(
         write(&folder.join("tally-sheet.json"), &item)?;
     }
     let config = dir.join("velvet-config.json");
+    let seed = lot::seed_for(election.seed);
     write(
         &config,
         &json!({"version": "0.0.0", "stages": {"order": ["main"], "main": {"pipeline": [
             {"id": "decode-ballots", "pipe": "DecodeBallots", "config": null},
-            {"id": "do-tally", "pipe": "DoTally", "config": null},
+            {"id": "do-tally", "pipe": "DoTally", "config": {"lot_seed": seed}},
             {"id": "mark-winners", "pipe": "MarkWinners", "config": null},
         ]}}}),
     )?;
@@ -420,6 +430,7 @@ pub fn count(
     .map(|arg| (*arg).to_string())
     .collect();
     run(ctx, &tools.velvet, &args, "velvet")?;
+    let mut lots = Vec::new();
     let contests = election
         .contests
         .iter()
@@ -432,12 +443,14 @@ pub fn count(
                 &contest.name,
                 &output.join(DO_TALLY).join(&election_dir),
                 &output.join(MARK_WINNERS).join(&election_dir),
+                (&seed, &mut lots),
             )
         })
         .collect::<Result<Vec<_>, String>>()?;
     Ok(Counted {
         count: Count { refused, contests },
         accepted,
+        lots,
     })
 }
 
@@ -445,12 +458,41 @@ fn number(value: &Json, pointer: &str) -> u64 {
     value.pointer(pointer).and_then(Json::as_u64).unwrap_or(0)
 }
 
+/// A tie for the last seats of a count as a result records it (`tie_break`
+/// of a contest result, or of the annotations windmill stores with it).
+pub fn seat_tie_of(result: &Json, names: &HashMap<String, String>) -> Option<SeatTie> {
+    let tie = result.get("tie_break").filter(|tie| !tie.is_null())?;
+    let named = |list: &Json| -> Vec<String> {
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .map(|id| {
+                let id = py::str(id);
+                names.get(&id).cloned().unwrap_or(id)
+            })
+            .collect()
+    };
+    let mut tied = named(&tie["tied_candidate_ids"]);
+    tied.sort();
+    Some(SeatTie {
+        tied,
+        seats: number(tie, "/seats"),
+        votes: number(tie, "/vote_count"),
+        pending: !tie["pending_tie_resolution"].is_null(),
+        drawn: named(&tie["elected_candidate_ids"]),
+    })
+}
+
 fn tally_at(
     results: &Path,
     winners: &Path,
     names: &HashMap<String, String>,
+    lots: (&str, &mut Vec<String>),
+    at: &str,
 ) -> Result<Tally, String> {
     let result = read(&results.join(RESULT))?;
+    let (seed, found) = lots;
+    found.extend(lot::check_result(&result, at, Some(seed)));
     let mut percentages: BTreeMap<String, u64> = PERCENTAGES
         .iter()
         .filter_map(|field| {
@@ -507,6 +549,7 @@ fn tally_at(
         expected_votes: number(&result, "/extended_metrics/expected_votes"),
         candidates,
         winners: elected.into_iter().map(|(_, name)| name).collect(),
+        tie: seat_tie_of(&result, names),
         published: Published {
             positions,
             percentages,
@@ -587,7 +630,9 @@ fn read_contest(
     name: &str,
     results: &Path,
     winners: &Path,
+    lots: (&str, &mut Vec<String>),
 ) -> Result<ContestCount, String> {
+    let (seed, found) = lots;
     let contest_id = document.contests.get(index).cloned().unwrap_or_default();
     let names: HashMap<String, String> = election
         .contests
@@ -603,7 +648,8 @@ fn read_contest(
         .unwrap_or_default();
     let results = results.join(format!("contest__{contest_id}"));
     let winners = winners.join(format!("contest__{contest_id}"));
-    let contest = tally_at(&results, &winners, &names)?;
+    let at = format!("contest {name}");
+    let contest = tally_at(&results, &winners, &names, (seed, &mut *found), &at)?;
     let rounds = rounds_of(&read(&results.join(RESULT))?, &names);
     let mut areas = BTreeMap::new();
     let mut aggregates = BTreeMap::new();
@@ -613,17 +659,27 @@ fn read_contest(
             "area__{}",
             document.areas.get(area_index).cloned().unwrap_or_default()
         );
+        let at = format!("contest {name} area {}", area.name);
         areas.insert(
             area.name.clone(),
-            tally_at(&results.join(&folder), &winners.join(&folder), &names)?,
+            tally_at(
+                &results.join(&folder),
+                &winners.join(&folder),
+                &names,
+                (seed, &mut *found),
+                &at,
+            )?,
         );
         if parents.contains(&area_index) {
+            let at = format!("contest {name} aggregate {}", area.name);
             aggregates.insert(
                 area.name.clone(),
                 tally_at(
                     &results.join(&folder).join(AGGREGATE),
                     &winners.join(&folder).join(AGGREGATE),
                     &names,
+                    (seed, &mut *found),
+                    &at,
                 )?,
             );
         }

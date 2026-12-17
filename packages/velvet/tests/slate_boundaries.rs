@@ -85,6 +85,7 @@ fn count(ballots: Vec<DecodedVoteContest>) -> ContestResult {
         auditable_votes: 0,
         tally_sheet_results: vec![],
         tally_results: vec![],
+        lot: None,
     })
     .tally()
     .unwrap()

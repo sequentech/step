@@ -191,12 +191,37 @@ pub struct Tally {
     /// Votes per candidate name; empty where the scope skips candidate results.
     pub candidates: BTreeMap<String, u64>,
     /// The elected candidates in winning order (`MarkWinners::get_winners`).
+    /// In the reference, a tie for the last seats elects only the candidates
+    /// above it: who of the tied gets the seats is the product's lot's or the
+    /// external procedure's ([`super::check::settle_seats`]).
     pub winners: Vec<String>,
+    /// A tie for the last seats of a count (`tie_break` of the result).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tie: Option<SeatTie>,
     /// What only the product publishes; the reference leaves it empty, so
     /// [`super::check::differences`] skips it and
     /// [`super::check::invariants`] checks it against the other figures.
     #[serde(default, skip_serializing_if = "Published::is_empty")]
     pub published: Published,
+}
+
+/// Candidates tying for the last seats of a count, more of them than seats
+/// left (`TieBreak`, `packages/velvet/src/pipes/do_tally/tie_break.rs`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SeatTie {
+    /// The tied candidates, sorted.
+    pub tied: Vec<String>,
+    /// The seats they share.
+    pub seats: u64,
+    /// The votes each has.
+    pub votes: u64,
+    /// The contest leaves ties to an external procedure: the seats stay
+    /// empty until it is resolved (`pending_tie_resolution`).
+    pub pending: bool,
+    /// The product's count only: the tied candidates its lot drew, in the
+    /// order of the draws (`elected_candidate_ids`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drawn: Vec<String>,
 }
 
 /// The winning positions and percentages a result publishes.
@@ -372,7 +397,7 @@ fn count_contest(
         tally.census = census.get(area_index).copied().unwrap_or(0);
         area_ballots.add(&tally);
         tally.add(&sheets_in(&|at| at == area_index));
-        tally.winners = winners(contest, &tally.candidates);
+        (tally.winners, tally.tie) = winners(contest, &tally.candidates);
         areas.insert(area.name.clone(), tally);
     }
     // A parent's aggregate: its subtree's ballots, with the parent's area
@@ -391,7 +416,7 @@ fn count_contest(
             .filter_map(|area| census.get(area))
             .sum();
         tally.add(&sheets_in(&|at| election.within(at, parent)));
-        tally.winners = winners(contest, &tally.candidates);
+        (tally.winners, tally.tie) = winners(contest, &tally.candidates);
         if let Some(area) = election.areas.get(parent) {
             aggregates.insert(area.name.clone(), tally);
         }
@@ -420,11 +445,11 @@ fn count_contest(
         (tally, rounds)
     };
     total.add(&sheets_in(&|_| true));
-    total.winners = if plurality {
-        winners(contest, &total.candidates)
+    if plurality {
+        (total.winners, total.tie) = winners(contest, &total.candidates);
     } else {
-        runoff_winners(&rounds)
-    };
+        total.winners = runoff_winners(&rounds);
+    }
     ContestCount {
         name: contest.name.clone(),
         contest: total,
@@ -515,11 +540,19 @@ fn sheet_tally(contest: &Contest, sheet: &super::model::Sheet) -> Tally {
     tally
 }
 
-/// `MarkWinners::get_winners`
-/// (`packages/velvet/src/pipes/mark_winners/mark_winners.rs`): the explicit
-/// blank option never wins, a write-in line can; more votes first, then the name; as many as the
-/// contest elects, even with no votes.
-pub fn winners(contest: &Contest, candidates: &BTreeMap<String, u64>) -> Vec<String> {
+/// The seats of a count (`tie_break::seat_cut` and `decide`,
+/// `packages/velvet/src/pipes/do_tally/tie_break.rs`, as
+/// `MarkWinners::get_winners` publishes them): the explicit blank option never
+/// wins, a write-in line can; more votes first, then the name; as many as the
+/// contest elects, even with no votes. When more candidates tie for the last
+/// seats than there are seats left, the candidates above the tie are elected
+/// and the tie is returned: the contest's policy settles it, a lot the
+/// reference cannot know or an external procedure that leaves the seats
+/// empty.
+pub fn winners(
+    contest: &Contest,
+    candidates: &BTreeMap<String, u64>,
+) -> (Vec<String>, Option<SeatTie>) {
     let mut ranked: Vec<(&String, u64)> = contest
         .candidates
         .iter()
@@ -531,19 +564,39 @@ pub fn winners(contest: &Contest, candidates: &BTreeMap<String, u64>) -> Vec<Str
         })
         .collect();
     ranked.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(right.0)));
-    ranked
-        .into_iter()
-        .take(contest.seats as usize)
-        .map(|(name, _)| name.clone())
-        .collect()
+    let seats = usize::try_from(contest.seats).unwrap_or(usize::MAX);
+    if seats == 0 || ranked.len() <= seats || ranked[seats].1 < ranked[seats - 1].1 {
+        let elected = ranked.into_iter().take(seats);
+        return (elected.map(|(name, _)| name.clone()).collect(), None);
+    }
+    let votes = ranked[seats - 1].1;
+    let elected: Vec<String> = ranked
+        .iter()
+        .filter(|(_, count)| *count > votes)
+        .map(|(name, _)| (*name).clone())
+        .collect();
+    let mut tied: Vec<String> = ranked
+        .iter()
+        .filter(|(_, count)| *count == votes)
+        .map(|(name, _)| (*name).clone())
+        .collect();
+    tied.sort();
+    let tie = SeatTie {
+        tied,
+        seats: (seats - elected.len()) as u64,
+        votes,
+        pending: contest.policies.tie_breaking == TieBreaking::ExternalProcedure,
+        drawn: Vec::new(),
+    };
+    (elected, Some(tie))
 }
 
 /// The elected candidate of an instant-runoff contest, from its rounds rather
 /// than from the last round's counts: the round's majority winner; nobody for
 /// a full tie, whose winner the product's lot decides
 /// ([`super::check::differences`] takes it from the product's recorded draw)
-/// or an external procedure has yet to decide (the tally pauses and
-/// "winner determination is left to manual tie-breaking procedures",
+/// or an external procedure has yet to decide (no winner is published and
+/// the tally pauses,
 /// `docs/docusaurus/docs/07-developers/07-velvet/05-instant-runoff.md`, Winner Tie).
 pub fn runoff_winners(rounds: &[Round]) -> Vec<String> {
     rounds
@@ -793,8 +846,19 @@ mod tests {
             total.candidates,
             named(&[("Ada", 2), ("Bo", 1), ("Cy", 1), ("Blank", 1)])
         );
-        // Bo and Cy tie with one vote: the name settles it.
-        assert_eq!(total.winners, vec!["Ada", "Bo"]);
+        // Bo and Cy tie with one vote for the second seat: the lot settles it,
+        // not the name.
+        assert_eq!(total.winners, vec!["Ada"]);
+        assert_eq!(
+            total.tie,
+            Some(SeatTie {
+                tied: vec!["Bo".to_string(), "Cy".to_string()],
+                seats: 1,
+                votes: 1,
+                pending: false,
+                drawn: Vec::new(),
+            })
+        );
         // Under-votes: 0+1+1+2+2+1+0+2; the over-vote marks one too many.
         assert_eq!((total.under_votes, total.over_votes), (9, 1));
         assert_eq!(total.expected_votes, 16);

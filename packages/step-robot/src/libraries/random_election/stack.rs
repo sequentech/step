@@ -17,9 +17,9 @@
 //! no windmill, hands velvet the approved ones.
 //!
 //! The stack runs a smaller copy of the drawn election, the same on every
-//! run: its first [`STACK_BALLOTS`] ballots, and a full instant-runoff tie
-//! settled by lot where the election would wait for an external procedure,
-//! which pauses the tally.
+//! run: its first [`STACK_BALLOTS`] ballots, and a contest's tie (a full
+//! instant-runoff tie or one for the last seats) settled by lot where the
+//! election would leave it to an external procedure, which pauses the tally.
 
 use std::collections::HashMap;
 
@@ -29,6 +29,7 @@ use std::collections::BTreeMap;
 use super::check::{self, Scope as CheckScope};
 use super::document;
 use super::generate::{self, Plan};
+use super::lot;
 use super::model::{Election, SheetStatus, TieBreaking};
 use super::reference::{self, ContestCount, Count, Tally};
 use super::report::{self, Lane};
@@ -62,15 +63,19 @@ pub fn for_stack(election: &Election) -> (Election, Vec<String>) {
         ));
         smaller.ballots.truncate(STACK_BALLOTS);
     }
-    let pending = reference::count(&smaller)
-        .contests
-        .iter()
-        .any(|contest| contest.rounds.iter().any(|round| round.pending));
+    // A contest's tie left to an external procedure pauses the tally until
+    // an administrator resolves it (`check_for_tie_resolutions`,
+    // `packages/windmill/src/services/ceremonies/tally_resolution.rs`); an
+    // area's does not.
+    let pending = reference::count(&smaller).contests.iter().any(|contest| {
+        contest.rounds.iter().any(|round| round.pending)
+            || contest.contest.tie.as_ref().is_some_and(|tie| tie.pending)
+    });
     if pending {
         for contest in &mut smaller.contests {
             contest.policies.tie_breaking = TieBreaking::Random;
         }
-        changes.push("a full tie settled by lot instead of an external procedure".to_string());
+        changes.push("a contest's tie settled by lot instead of an external procedure".to_string());
     }
     (smaller, changes)
 }
@@ -479,7 +484,7 @@ impl RandomElectionStack {
                   contests: sequent_backend_results_contest(where: {{results_event_id: {{_eq: $result}}}}) {{ {fields} annotations }}
                   candidates: sequent_backend_results_contest_candidate(where: {{results_event_id: {{_eq: $result}}}}) {{
                     contest_id candidate_id cast_votes winning_position }}
-                  areas: sequent_backend_results_area_contest(where: {{results_event_id: {{_eq: $result}}}}) {{ area_id {fields} }}
+                  areas: sequent_backend_results_area_contest(where: {{results_event_id: {{_eq: $result}}}}) {{ area_id {fields} annotations }}
                   area_candidates: sequent_backend_results_area_contest_candidate(where: {{results_event_id: {{_eq: $result}}}}) {{
                     area_id contest_id candidate_id cast_votes winning_position }}
                 }}"
@@ -489,7 +494,7 @@ impl RandomElectionStack {
     }
 
     /// Runs `election`; returns the stored count and what is wrong with its
-    /// parent areas' stored results.
+    /// parent areas' stored results and with the lots stored with them.
     fn run_one(
         &mut self,
         ctx: &mut Ctx<'_>,
@@ -518,8 +523,9 @@ impl RandomElectionStack {
         self.base.set_event_voting(ctx, "CLOSED")?;
         self.enter_sheets(ctx, election, &stored)?;
         let results = self.tally(ctx)?;
-        let parents = area_row_problems(election, &stored, &results);
-        Ok((stored_count(election, &stored, &results), parents))
+        let mut problems = area_row_problems(election, &stored, &results);
+        problems.extend(lot_problems(election, &stored, &results));
+        Ok((stored_count(election, &stored, &results), problems))
     }
 }
 
@@ -539,6 +545,9 @@ fn stored_tally<'a>(
 ) -> Tally {
     let mut tally = Tally::default();
     if let Some(row) = row {
+        // windmill stores velvet's tie for the last seats with the result
+        // (`save_results`, annotations.tie_break).
+        tally.tie = super::core::seat_tie_of(&row["annotations"], names);
         tally.census = number(row, "elegible_census");
         tally.total_votes = number(row, "total_votes");
         tally.valid = number(row, "total_valid_votes");
@@ -607,6 +616,30 @@ fn stored_count(election: &Election, stored: &Stored, results: &Json) -> Count {
         refused: Vec::new(),
         contests,
     }
+}
+
+/// What is wrong with the lots stored with the results
+/// ([`super::lot::check_result`]): the stack lets velvet draw its own seed,
+/// so each draw is redone from the seed it recorded.
+fn lot_problems(election: &Election, stored: &Stored, results: &Json) -> Vec<String> {
+    let mut found = Vec::new();
+    for (index, contest) in election.contests.iter().enumerate() {
+        let id = stored.contests.get(index).cloned().unwrap_or_default();
+        let of_contest = |row: &&Json| py::str(&row["contest_id"]) == id;
+        for row in rows(results, "contests").filter(of_contest) {
+            let at = format!("contest {}", contest.name);
+            found.extend(lot::check_result(&row["annotations"], &at, None));
+        }
+        for (area_index, area) in election.areas.iter().enumerate() {
+            let area_id = stored.areas.get(area_index).cloned().unwrap_or_default();
+            let here = |row: &&Json| of_contest(row) && py::str(&row["area_id"]) == area_id;
+            for row in rows(results, "areas").filter(here) {
+                let at = format!("contest {} area {}", contest.name, area.name);
+                found.extend(lot::check_result(&row["annotations"], &at, None));
+            }
+        }
+    }
+    found
 }
 
 /// Each area has exactly one stored result of each contest, its own
@@ -868,10 +901,10 @@ mod tests {
             assert_eq!(election.sheets, drawn.sheets);
             assert!(election.problems().is_empty());
             assert_eq!(changes.is_empty(), election == drawn);
-            assert!(!reference::count(&election)
-                .contests
-                .iter()
-                .any(|contest| contest.rounds.iter().any(|round| round.pending)));
+            assert!(!reference::count(&election).contests.iter().any(|contest| {
+                contest.rounds.iter().any(|round| round.pending)
+                    || contest.contest.tie.as_ref().is_some_and(|tie| tie.pending)
+            }));
         }
     }
 
