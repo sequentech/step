@@ -55,7 +55,9 @@ use crate::services::election::get_election_event_elections;
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::election_event_status::get_election_event_status;
 use crate::services::electoral_log::ElectoralLog;
-use crate::services::pg_lock::PgLock;
+use crate::services::pg_lock::{
+    run_while_held, LeaseKeeper, LeaseOutcome, PgLock, DEFAULT_LEASE_SECONDS,
+};
 use crate::services::protocol_manager;
 use crate::services::reports::electoral_results::ElectoralResults;
 use crate::services::reports::initialization::InitializationTemplate;
@@ -125,7 +127,6 @@ use std::collections::HashSet;
 use std::str::FromStr;
 use strand::serialization::StrandDeserialize;
 use tempfile::tempdir;
-use tokio::time::Duration as ChronoDuration;
 use tracing::{event, info, instrument, warn, Level};
 use uuid::Uuid;
 
@@ -1908,8 +1909,12 @@ pub async fn execute_tally_session(
         );
         return Ok(());
     };
-    let mut interval = tokio::time::interval(ChronoDuration::from_secs(30));
-    let mut current_task = tokio::spawn(transactions_wrapper(
+    // Renewals run on the lease keeper's own runtime, so CPU-bound tally work
+    // on the worker runtime can't let the lock expire under a running tally.
+    // If the lock is lost anyway the task is aborted rather than racing the
+    // run that took it over.
+    let keeper = LeaseKeeper::start(&lock, DEFAULT_LEASE_SECONDS);
+    let current_task = tokio::spawn(transactions_wrapper(
         tenant_id.clone(),
         election_event_id.clone(),
         tally_session_id.clone(),
@@ -1917,20 +1922,18 @@ pub async fn execute_tally_session(
         election_ids.clone(),
         force_new_results_id,
     ));
-    let res = loop {
-        tokio::select! {
-            _ = interval.tick() => {
-                // Execute the callback function here
-                lock.update_expiry().await?;
-            }
-            res = &mut current_task => {
-
-                break res.map_err(|err| Error::String(format!("Error executing loop: {:?}", err))).flatten();
-            }
-        }
-    };
+    let outcome = run_while_held(current_task, keeper.lost()).await;
+    drop(keeper);
     lock.release().await?;
-    res
+
+    match outcome {
+        Ok(LeaseOutcome::Finished(result)) => result,
+        Ok(LeaseOutcome::Lost) => Err(Error::String(format!(
+            "Stopped tally for event {election_event_id} and session id {tally_session_id}: \
+             its lock was lost"
+        ))),
+        Err(err) => Err(Error::String(format!("Error executing loop: {:?}", err))),
+    }
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ use crate::services::celery_app::get_worker_threads;
 use crate::services::ceremonies::auditable_ballots::{
     remove_auditable_upload, save_auditable_ballots, write_ballot,
 };
+use crate::services::cpu_bound::{board_verification_pool, spawn_cpu_bound};
 use crate::services::database::{get_hasura_pool, get_keycloak_pool, PgConfig};
 use crate::services::election::get_election_event_elections;
 use crate::services::join::merge_join_csv;
@@ -27,6 +28,7 @@ use b3::messages::message::Message;
 use b3::messages::newtypes::BatchNumber;
 use b3::messages::newtypes::TrusteeSet;
 use b3::messages::statement::StatementType;
+use b3::messages::trusted_board::verify_board_in_pool;
 use base64::{
     alphabet,
     engine::{self, general_purpose},
@@ -120,12 +122,25 @@ pub async fn insert_ballots_messages(
         )
         .await?,
     );
-    let mut board_client = get_b3_pgsql_client().await?;
-    let board_messages =
-        Arc::new(get_board_messages::<RistrettoCtx>(board_name, &mut board_client).await?);
+    let board_client = get_b3_pgsql_client().await?;
+    let board_rows = board_client.get_messages(board_name, -1).await?;
     let manager_pk = strand::signature::StrandSignaturePk::from_sk(&protocol_manager.signing_key)?;
-    let configuration = get_configuration(&board_messages, &manager_pk)?;
-    let public_key_hash = get_public_key_hash::<RistrettoCtx>(&board_messages, &configuration)?;
+    // Converting and verifying the whole board takes time in proportion to
+    // its size, minutes on a large one, so it runs on blocking threads and
+    // checks signatures on the board verification pool, as the board read in
+    // `execute_tally_session` does.
+    let (board_messages, configuration, public_key_hash) = spawn_cpu_bound(move || -> Result<_> {
+        let messages = convert_board_messages(&board_rows)?;
+        let configuration = verify_board_in_pool::<RistrettoCtx>(
+            &messages,
+            &manager_pk,
+            board_verification_pool(),
+        )?;
+        let public_key_hash = get_public_key_hash::<RistrettoCtx>(&messages, &configuration)?;
+        Ok((messages, configuration, public_key_hash))
+    })
+    .await??;
+    let board_messages = Arc::new(board_messages);
     let selected_trustees: TrusteeSet =
         generate_trustee_set(&configuration, deserialized_trustee_pks.clone());
 
