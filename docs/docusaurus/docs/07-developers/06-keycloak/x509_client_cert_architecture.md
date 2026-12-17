@@ -163,6 +163,29 @@ production.
 is a custom Keycloak SPI that replaces Keycloak's built-in `file` truststore
 provider. It fetches CA certificates per election event realm from Harvest.
 
+#### CA lists
+
+| List | Contents |
+|---|---|
+| **Event CAs**, one list per event | The CAs imported in that event, fetched from Harvest |
+| **Java's CAs**, one list per Keycloak node | The public CAs, plus any file in Keycloak's `conf/truststores` folder |
+| **Global file**, optional | The PEM bundle at `KC_SPI_TRUSTSTORE_URL_URL`. Replaces Java's CAs in the answers below |
+
+Keycloak's truststore provider chooses between them. In an election event realm,
+`UrlTruststoreProvider` answers:
+
+| Question | Answer |
+|---|---|
+| Which CAs for a **voter's certificate**? | Only the event CAs. Without any, the certificate is refused |
+| Which CAs for an **outgoing connection**? | Java's CAs, or the global file when it is set |
+
+Keycloak asks the provider for voter certificates, reCAPTCHA, external identity
+providers and the revocation check of digital wallet credentials. SMS, AWS SES
+email and the enrollment calls to Harvest don't ask it: they always use Java's
+CAs.
+
+#### How the event CAs are loaded
+
 **Per-realm URL:** If the realm name contains `-event-` (format:
 `tenant-{UUID}-event-{UUID}`), the provider extracts the election event ID and
 fetches:
