@@ -53,8 +53,11 @@ use crate::postgres::tally_session::{
 use crate::services::documents::get_document_as_temp_file;
 use tokio::time::Duration as ChronoDuration;
 
+use crate::services::rayon_pools::pdf_render_pool;
 use rayon::iter::IntoParallelIterator;
 use rayon::iter::ParallelIterator;
+use rayon::ThreadPool;
+use std::path::PathBuf;
 
 #[instrument(skip(hasura_transaction), err)]
 pub async fn download_sqlite_database(
@@ -103,9 +106,53 @@ pub fn find_and_process_html_reports_parallel(
     root_path: &Path,
     pdf_options: PrintToPdfOptionsLocal,
 ) -> Result<()> {
+    // Rendering runs a browser per file, so it gets its own pool: on the
+    // global one it would starve every other caller of rayon.
+    for_each_html_report(root_path, pdf_render_pool()?, |path| -> Result<()> {
+        // The processing logic for a single file is almost identical.
+        let render = fs::read_to_string(&path)?;
+
+        let bytes = PdfRenderer::render_pdf(render, Some(pdf_options.to_print_to_pdf_options()))
+            .with_context(|| "Error converting html to pdf format")?;
+
+        // Note: Creating temp files in parallel needs care, but `write_into_named_temp_file`
+        // should be fine as it creates unique files.
+        let (temp_path, _, _) = write_into_named_temp_file(&bytes, "reports-", ".pdf") // Changed extension to pdf for clarity
+            .with_context(|| "Error writing to temp file")?;
+
+        let filename: String = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .ok_or(anyhow!("Could not get filename"))?
+            .to_string();
+
+        let document_name = change_file_extension(&filename, "pdf")
+            .ok_or(anyhow!("Error changing file extension"))?;
+
+        let parent_dir = path
+            .parent()
+            .ok_or_else(|| anyhow!("Could not get parent directory for '{}'", path.display()))?;
+
+        let dest_path = parent_dir.join(&document_name);
+
+        fs::copy(&temp_path, &dest_path)
+            .with_context(|| format!("Failed to copy PDF to '{}'", dest_path.display()))?;
+
+        // The temp file will be automatically deleted when `temp_path` goes out of scope.
+
+        Ok(())
+    })
+}
+
+/// Runs `process` on every HTML file under `root_path`, in parallel on
+/// `pool`, stopping at the first error.
+fn for_each_html_report<F>(root_path: &Path, pool: &ThreadPool, process: F) -> Result<()>
+where
+    F: Fn(PathBuf) -> Result<()> + Send + Sync,
+{
     // Walk the directory and collect all valid HTML file paths first.
     // We filter and collect upfront to create a work queue.
-    let html_files: Vec<_> = WalkDir::new(root_path)
+    let html_files: Vec<PathBuf> = WalkDir::new(root_path)
         .into_iter()
         .filter_map(|e| e.ok()) // Filter out directory read errors
         .filter(|e| e.file_type().is_file()) // Keep only files
@@ -113,47 +160,8 @@ pub fn find_and_process_html_reports_parallel(
         .map(|e| e.into_path()) // Convert to PathBuf
         .collect();
 
-    // Use `par_iter` to process the collected paths in parallel.
     // `try_for_each` will process items in parallel and stop on the first error.
-    html_files
-        .into_par_iter()
-        .try_for_each(|path| -> Result<()> {
-            // The processing logic for a single file is almost identical.
-            let render = fs::read_to_string(&path)?;
-
-            let bytes =
-                PdfRenderer::render_pdf(render, Some(pdf_options.to_print_to_pdf_options()))
-                    .with_context(|| "Error converting html to pdf format")?;
-
-            // Note: Creating temp files in parallel needs care, but `write_into_named_temp_file`
-            // should be fine as it creates unique files.
-            let (temp_path, _, _) = write_into_named_temp_file(&bytes, "reports-", ".pdf") // Changed extension to pdf for clarity
-                .with_context(|| "Error writing to temp file")?;
-
-            let filename: String = path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .ok_or(anyhow!("Could not get filename"))?
-                .to_string();
-
-            let document_name = change_file_extension(&filename, "pdf")
-                .ok_or(anyhow!("Error changing file extension"))?;
-
-            let parent_dir = path.parent().ok_or_else(|| {
-                anyhow!("Could not get parent directory for '{}'", path.display())
-            })?;
-
-            let dest_path = parent_dir.join(&document_name);
-
-            fs::copy(&temp_path, &dest_path)
-                .with_context(|| format!("Failed to copy PDF to '{}'", dest_path.display()))?;
-
-            // The temp file will be automatically deleted when `temp_path` goes out of scope.
-
-            Ok(())
-        })?;
-
-    Ok(())
+    pool.install(|| html_files.into_par_iter().try_for_each(process))
 }
 
 #[instrument(err)]
@@ -528,4 +536,75 @@ pub async fn post_tally_task(
     lock.release().await?;
 
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::rayon_pools::tests::{run_with_timeout, GlobalPoolBlocker};
+    use crate::services::rayon_pools::{build_pool, PDF_RENDER_THREAD_PREFIX};
+    use std::collections::BTreeSet;
+    use std::sync::Mutex;
+
+    /// HTML reports are processed on the given pool, never on the global
+    /// one, so they finish while the global pool is fully busy.
+    #[test]
+    fn html_reports_run_on_the_given_pool() {
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("election/contest/area");
+        fs::create_dir_all(&nested).unwrap();
+        let mut expected = BTreeSet::new();
+        for (dir, name) in [
+            (root.path(), "a.html"),
+            (nested.as_path(), "b.html"),
+            (nested.as_path(), "c.html"),
+        ] {
+            let path = dir.join(name);
+            fs::write(&path, "<html></html>").unwrap();
+            expected.insert(path);
+        }
+        fs::write(nested.join("report.json"), "{}").unwrap();
+
+        let pool = build_pool(PDF_RENDER_THREAD_PREFIX, 2).unwrap();
+        let root_path = root.path().to_path_buf();
+
+        let blocker = GlobalPoolBlocker::occupy();
+        let visited = run_with_timeout(move || {
+            let visited = Mutex::new(Vec::new());
+            for_each_html_report(&root_path, &pool, |path| {
+                let thread = std::thread::current().name().map(str::to_string);
+                visited.lock().unwrap().push((path, thread));
+                Ok(())
+            })
+            .map(|_| visited.into_inner().unwrap())
+            .map_err(|err| err.to_string())
+        });
+        drop(blocker);
+
+        let visited = visited
+            .expect("processing HTML reports blocked on the busy global rayon pool")
+            .unwrap();
+        let paths: BTreeSet<PathBuf> = visited.iter().map(|(path, _)| path.clone()).collect();
+        assert_eq!(paths, expected);
+        assert_eq!(visited.len(), expected.len());
+        for (path, thread) in visited {
+            let thread = thread.unwrap_or_default();
+            assert!(
+                thread.starts_with(PDF_RENDER_THREAD_PREFIX),
+                "{} was processed on thread {thread:?}",
+                path.display()
+            );
+        }
+    }
+
+    #[test]
+    fn html_reports_stop_at_the_first_error() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("a.html"), "<html></html>").unwrap();
+        let pool = build_pool(PDF_RENDER_THREAD_PREFIX, 1).unwrap();
+
+        let result =
+            for_each_html_report(root.path(), &pool, |_| Err(anyhow!("render failed").into()));
+        assert!(result.is_err());
+    }
 }

@@ -51,6 +51,7 @@ pub mod probe;
 pub mod protocol_manager;
 pub mod providers;
 pub mod public_keys;
+pub mod rayon_pools;
 pub mod reports;
 pub mod reports_vault;
 pub mod results_publication;

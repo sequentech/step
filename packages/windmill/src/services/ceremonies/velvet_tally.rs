@@ -13,6 +13,7 @@ use crate::services::cast_votes::ElectionCastVotes;
 use crate::services::consolidation::acm_json::get_acm_key_pair;
 use crate::services::database::get_hasura_pool;
 use crate::services::election_dates::get_election_dates;
+use crate::services::rayon_pools::tally_pipe_pool;
 use crate::services::reports::ballot_images::BallotImagesTemplate;
 use crate::services::reports::report_variables::{get_app_hash, get_app_version, get_report_hash};
 use crate::services::reports::template_renderer::{
@@ -514,6 +515,10 @@ pub async fn call_velvet(base_tally_path: PathBuf, pipe_id: &str) -> Result<Stat
 
         event!(Level::INFO, "Exec {}", next_stage);
 
+        // The pipes' parallel loops run on their own pool, so a long tally
+        // never starves other users of the global rayon pool.
+        let pool = tally_pipe_pool()?;
+
         // Move the state into a block for mutable borrow
         let handle = tokio::task::spawn_blocking({
             let mut state = state_opt
@@ -521,7 +526,7 @@ pub async fn call_velvet(base_tally_path: PathBuf, pipe_id: &str) -> Result<Stat
                 .ok_or_else(|| anyhow!("Failed to take state for execution"))?;
 
             move || {
-                let result = state.exec_next();
+                let result = pool.install(|| state.exec_next());
                 (state, result)
             }
         });
