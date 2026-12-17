@@ -1618,5 +1618,101 @@
     "suite": "scripts/e2e/robot/battery/tally/sheet_import_stack.robot",
     "case": "A paper count import resolves the area it names to that area's ballot box",
     "rationale": "The supervisor approves this import and the resulting sheet for the named area references the submitted import ID."
+  },
+  {
+    "scope": "contest",
+    "field": "counting_algorithm",
+    "value": "borda-nauru",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/counting_algorithms_stack.robot",
+    "case": "A contest counted by borda-nauru holds the tally without results",
+    "rationale": "The import, publication and vote accept a contest counted by borda-nauru; velvet answers it with TallyTypeNotImplemented (packages/velvet/src/pipes/do_tally/tally.rs, the match on the tally's counting algorithm), so the tally is held with that error in its log and stores no results. Accepted counterparts: plurality-at-large and instant-runoff in family_stack.robot.",
+    "credit": "refused-level"
+  },
+  {
+    "scope": "contest",
+    "field": "counting_algorithm",
+    "value": "borda",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/counting_algorithms_stack.robot",
+    "case": "A contest counted by borda holds the tally without results",
+    "rationale": "The import, publication and vote accept a contest counted by borda; velvet answers it with TallyTypeNotImplemented (packages/velvet/src/pipes/do_tally/tally.rs, the match on the tally's counting algorithm), so the tally is held with that error in its log and stores no results. Accepted counterparts: plurality-at-large and instant-runoff in family_stack.robot.",
+    "credit": "refused-level"
+  },
+  {
+    "scope": "contest",
+    "field": "counting_algorithm",
+    "value": "borda-mas-madrid",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/counting_algorithms_stack.robot",
+    "case": "A contest counted by borda-mas-madrid holds the tally without results",
+    "rationale": "The import, publication and vote accept a contest counted by borda-mas-madrid; velvet answers it with TallyTypeNotImplemented (packages/velvet/src/pipes/do_tally/tally.rs, the match on the tally's counting algorithm), so the tally is held with that error in its log and stores no results. Accepted counterparts: plurality-at-large and instant-runoff in family_stack.robot.",
+    "credit": "refused-level"
+  },
+  {
+    "scope": "contest",
+    "field": "counting_algorithm",
+    "value": "pairwise-beta",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/counting_algorithms_stack.robot",
+    "case": "A contest counted by pairwise-beta holds the tally without results",
+    "rationale": "The import, publication and vote accept a contest counted by pairwise-beta; velvet answers it with TallyTypeNotImplemented (packages/velvet/src/pipes/do_tally/tally.rs, the match on the tally's counting algorithm), so the tally is held with that error in its log and stores no results. Accepted counterparts: plurality-at-large and instant-runoff in family_stack.robot.",
+    "credit": "refused-level"
+  },
+  {
+    "scope": "contest",
+    "field": "counting_algorithm",
+    "value": "desborda3",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/counting_algorithms_stack.robot",
+    "case": "A contest counted by desborda3 holds the tally without results",
+    "rationale": "The import, publication and vote accept a contest counted by desborda3; velvet answers it with TallyTypeNotImplemented (packages/velvet/src/pipes/do_tally/tally.rs, the match on the tally's counting algorithm), so the tally is held with that error in its log and stores no results. Accepted counterparts: plurality-at-large and instant-runoff in family_stack.robot.",
+    "credit": "refused-level"
+  },
+  {
+    "scope": "contest",
+    "field": "counting_algorithm",
+    "value": "desborda2",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/counting_algorithms_stack.robot",
+    "case": "A contest counted by desborda2 holds the tally without results",
+    "rationale": "The import, publication and vote accept a contest counted by desborda2; velvet answers it with TallyTypeNotImplemented (packages/velvet/src/pipes/do_tally/tally.rs, the match on the tally's counting algorithm), so the tally is held with that error in its log and stores no results. Accepted counterparts: plurality-at-large and instant-runoff in family_stack.robot.",
+    "credit": "refused-level"
+  },
+  {
+    "scope": "contest",
+    "field": "counting_algorithm",
+    "value": "desborda",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/counting_algorithms_stack.robot",
+    "case": "A contest counted by desborda holds the tally without results",
+    "rationale": "The import, publication and vote accept a contest counted by desborda; velvet answers it with TallyTypeNotImplemented (packages/velvet/src/pipes/do_tally/tally.rs, the match on the tally's counting algorithm), so the tally is held with that error in its log and stores no results. Accepted counterparts: plurality-at-large and instant-runoff in family_stack.robot.",
+    "credit": "refused-level"
+  },
+  {
+    "scope": "contest",
+    "field": "counting_algorithm",
+    "value": "cumulative",
+    "layer": "expected-refusal",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/tally/counting_algorithms_stack.robot",
+    "case": "A contest counted by cumulative holds the tally without results",
+    "rationale": "The import, publication and vote accept a contest counted by cumulative; velvet answers it with TallyTypeNotImplemented (packages/velvet/src/pipes/do_tally/tally.rs, the match on the tally's counting algorithm), so the tally is held with that error in its log and stores no results. Accepted counterparts: plurality-at-large and instant-runoff in family_stack.robot.",
+    "credit": "refused-level"
   }
 ]

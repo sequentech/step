@@ -103,6 +103,14 @@ weight multiplies its votes, not its ballots, so North stores 4 valid ballots at
 rows (F) holding it. 39 of the 40 pairs are held by a service row. The 40th, instant runoff with
 an approved paper count, is held only by the open rules F17 to F20.
 
+### Counting algorithms velvet does not count
+
+`counting_algorithms_stack.robot` holds one complete election per counting algorithm that
+sequent-core's `CountingAlgType` declares and velvet does not count (the borda variants,
+pairwise-beta, the desborda variants, cumulative). Import, publication and voting accept each, so
+the case asserts what happens: the tally is held, its log names `TallyTypeNotImplemented` and the
+algorithm, and no results are stored. Each is a `refused-level` of `contest.counting_algorithm`.
+
 ### Cross-background scenario and its replay
 
 `background_stack.robot` is a non-interference check: one full election whose North and South areas carry a seeded

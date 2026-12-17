@@ -1,0 +1,681 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The variant check: the levels of the field index against the Rust enums.
+//!
+//! sequent-core's `battery_enum_schema` example writes the JSON Schema of the
+//! presentation and status structs (`roots`, by field-index scope) and of the
+//! enums stored as text (`types`); the committed copy for each product is
+//! `coverage/rust-enums/<product>.json`, which the core lane compares with the
+//! example's output. A row of finite levels maps to its enum through the
+//! struct field it names, or through `coverage/enum-map.json` where the field
+//! is stored as text or in a struct without a schema. The serialized variant
+//! names must be the documented levels: a variant with no level needs an
+//! `unreachable` record with a `file:line` rationale, and a level that names
+//! no variant is an error. A row of finite levels with no Rust enum is listed
+//! under `no_enum` with a `file:line` rationale; a row of `false` and `true`
+//! is a boolean and needs no entry.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use indexmap::IndexMap;
+use serde_json::{json, Map, Value as Json};
+
+use super::split::Split;
+use super::{citation_errors, get, py_str, relative, Row};
+use crate::libraries::py;
+
+/// The format of the schema and mapping files and of enum-variants.json.
+pub const VERSION: u64 = 1;
+/// The committed schemas, one file per product, under the battery.
+pub const SCHEMA_DIR: &str = "coverage/rust-enums";
+/// The explicit mapping, under the battery.
+pub const MAP: &str = "coverage/enum-map.json";
+/// The output written beside coverage.md.
+pub const OUTPUT: &str = "enum-variants.json";
+/// The crate whose sources declare the enums.
+const SOURCES: &str = "packages/sequent-core/src";
+/// The levels of a boolean row.
+const BOOLEAN: [&str; 2] = ["false", "true"];
+const NULL: &str = "null";
+
+/// The committed schema of one product.
+pub fn schema_path(base: &Path, product: &str) -> PathBuf {
+    base.join(SCHEMA_DIR).join(format!("{product}.json"))
+}
+
+/// What a schema node holds once `$ref`s and `Option`s are resolved.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Shape {
+    /// An enum of these serialized variants, with its definition name.
+    Enum(Option<String>, Vec<String>),
+    /// `true` or `false`.
+    Boolean,
+    /// Anything else.
+    Other,
+}
+
+/// The definitions of every root and type, by name.
+type Definitions = BTreeMap<String, Json>;
+
+fn reference(node: &Json) -> Option<&str> {
+    node.get("$ref")
+        .and_then(Json::as_str)
+        .and_then(|target| target.rsplit('/').next())
+}
+
+fn is_null(node: &Json) -> bool {
+    node.get("type").and_then(Json::as_str) == Some(NULL)
+}
+
+/// The alternative of an `Option` (`anyOf` or `allOf` of one schema and `null`).
+fn only_alternative(node: &Json) -> Option<&Json> {
+    ["anyOf", "allOf"].iter().find_map(|key| {
+        let alternatives: Vec<&Json> = node
+            .get(*key)?
+            .as_array()?
+            .iter()
+            .filter(|item| !is_null(item))
+            .collect();
+        match alternatives.as_slice() {
+            [single] => Some(*single),
+            _ => None,
+        }
+    })
+}
+
+/// Follows `$ref`s and `Option`s; returns the node and the last definition name.
+fn resolve<'a>(mut node: &'a Json, definitions: &'a Definitions) -> (&'a Json, Option<String>) {
+    let mut name = None;
+    for _ in 0..definitions.len() + 2 {
+        if let Some(target) = reference(node) {
+            match definitions.get(target) {
+                Some(found) => {
+                    name = Some(target.to_string());
+                    node = found;
+                }
+                None => return (node, name),
+            }
+        } else if let Some(single) = only_alternative(node) {
+            node = single;
+        } else {
+            break;
+        }
+    }
+    (node, name)
+}
+
+fn is_type(node: &Json, wanted: &str) -> bool {
+    match node.get("type") {
+        Some(Json::String(kind)) => kind == wanted,
+        Some(Json::Array(kinds)) => {
+            kinds.iter().any(|k| k == wanted) && kinds.iter().all(|k| k == wanted || k == NULL)
+        }
+        _ => false,
+    }
+}
+
+fn enum_values(node: &Json) -> Option<Vec<String>> {
+    let values = node.get("enum")?.as_array()?;
+    Some(
+        values
+            .iter()
+            .filter(|value| !value.is_null())
+            .map(py_str)
+            .collect(),
+    )
+}
+
+/// The serialized variants of one `oneOf` or `anyOf` alternative: unit
+/// variants as `enum` or `const`, a newtype or struct variant as an object of
+/// one required property (serde's external tag).
+fn alternative_variants(node: &Json, definitions: &Definitions) -> Option<Vec<String>> {
+    let (node, _) = resolve(node, definitions);
+    if is_null(node) {
+        return Some(Vec::new());
+    }
+    if let Some(values) = enum_values(node) {
+        return Some(values);
+    }
+    if let Some(value) = node.get("const") {
+        return Some(vec![py_str(value)]);
+    }
+    let required = node.get("required")?.as_array()?;
+    match required.as_slice() {
+        [tag] if is_type(node, "object") => Some(vec![py_str(tag)]),
+        _ => None,
+    }
+}
+
+/// What a schema node holds.
+pub fn shape(node: &Json, definitions: &Definitions) -> Shape {
+    let (node, name) = resolve(node, definitions);
+    if is_type(node, "boolean") {
+        return Shape::Boolean;
+    }
+    if let Some(values) = enum_values(node) {
+        return Shape::Enum(name, values);
+    }
+    for key in ["oneOf", "anyOf"] {
+        let Some(alternatives) = node.get(key).and_then(Json::as_array) else {
+            continue;
+        };
+        let mut variants = Vec::new();
+        for alternative in alternatives {
+            match alternative_variants(alternative, definitions) {
+                Some(found) => variants.extend(found),
+                None => return Shape::Other,
+            }
+        }
+        return Shape::Enum(name, variants);
+    }
+    Shape::Other
+}
+
+/// The node of a field below a struct node: through properties, `Option`s,
+/// map values (`additionalProperties`) and list items.
+fn field<'a>(node: &'a Json, name: &str, definitions: &'a Definitions) -> Option<&'a Json> {
+    let mut node = resolve(node, definitions).0;
+    for _ in 0..3 {
+        if let Some(found) = node.get("properties").and_then(|p| p.get(name)) {
+            return Some(found);
+        }
+        let inner = node
+            .get("additionalProperties")
+            .filter(|inner| inner.is_object())
+            .or_else(|| node.get("items").filter(|inner| inner.is_object()))?;
+        node = resolve(inner, definitions).0;
+    }
+    None
+}
+
+/// The committed schema, read.
+pub struct Schema {
+    roots: IndexMap<String, Json>,
+    definitions: Definitions,
+}
+
+impl Schema {
+    /// Reads a schema document; conflicting definitions of one name are errors.
+    pub fn from_json(document: &Json) -> std::result::Result<Self, Vec<String>> {
+        let mut errors = Vec::new();
+        if get(document, "version").and_then(Json::as_u64) != Some(VERSION) {
+            errors.push(format!("its version is not {VERSION}"));
+        }
+        let mut definitions = Definitions::new();
+        let mut define =
+            |name: &str, schema: &Json, errors: &mut Vec<String>| match definitions.get(name) {
+                Some(known) if known != schema => errors.push(format!(
+                    "two different types are both called {name}; the check cannot tell them apart"
+                )),
+                _ => {
+                    definitions.insert(name.to_string(), schema.clone());
+                }
+            };
+        let mut roots = IndexMap::new();
+        let section = |key: &str| {
+            get(document, key)
+                .and_then(Json::as_object)
+                .cloned()
+                .unwrap_or_default()
+        };
+        for (key, schema) in section("roots") {
+            for (name, found) in schema
+                .get("definitions")
+                .and_then(Json::as_object)
+                .into_iter()
+                .flatten()
+            {
+                define(name, found, &mut errors);
+            }
+            roots.insert(key, schema);
+        }
+        for (name, schema) in section("types") {
+            for (inner, found) in schema
+                .get("definitions")
+                .and_then(Json::as_object)
+                .into_iter()
+                .flatten()
+            {
+                define(inner, found, &mut errors);
+            }
+            let mut own = schema.clone();
+            if let Some(map) = own.as_object_mut() {
+                for key in ["$schema", "title", "definitions"] {
+                    map.shift_remove(key);
+                }
+            }
+            define(&name, &own, &mut errors);
+        }
+        if roots.is_empty() && definitions.is_empty() {
+            errors.push("it holds no roots and no types".into());
+        }
+        if errors.is_empty() {
+            Ok(Self { roots, definitions })
+        } else {
+            Err(errors)
+        }
+    }
+
+    /// The variants of a named enum, or `None` when it is not an enum.
+    pub fn named(&self, name: &str) -> Option<Vec<String>> {
+        let schema = self.definitions.get(name)?;
+        match shape(schema, &self.definitions) {
+            Shape::Enum(_, variants) => Some(variants),
+            _ => None,
+        }
+    }
+
+    /// What the struct field a row names holds: the root of the longest scope
+    /// prefix, then each remaining scope segment and the field.
+    pub fn row_shape(&self, scope: &str, field_name: &str) -> Option<Shape> {
+        let parts: Vec<&str> = scope.split('.').chain([field_name]).collect();
+        let (root, schema) = self
+            .roots
+            .iter()
+            .filter(|(root, _)| {
+                let own: Vec<&str> = root.split('.').collect();
+                parts.len() > own.len() && parts[..own.len()] == own[..]
+            })
+            .max_by_key(|(root, _)| root.split('.').count())?;
+        let mut node = schema;
+        for part in &parts[root.split('.').count()..] {
+            node = field(node, part, &self.definitions)?;
+        }
+        Some(shape(node, &self.definitions))
+    }
+}
+
+/// One entry of enum-map.json that applies to this product.
+#[derive(Clone, Debug)]
+struct MapEntry {
+    place: String,
+    data: Map<String, Json>,
+}
+
+impl MapEntry {
+    fn text(&self, key: &str) -> String {
+        self.data.get(key).map(py_str).unwrap_or_default()
+    }
+}
+
+/// The explicit mapping, read.
+#[derive(Default)]
+pub struct Mapping {
+    rows: Vec<MapEntry>,
+    no_enum: Vec<MapEntry>,
+    unreachable: Vec<MapEntry>,
+}
+
+impl Mapping {
+    /// The entries of a mapping document for one product, and the format errors.
+    pub fn from_json(document: &Json, product: &str, place: &str) -> (Self, Vec<String>) {
+        let mut errors = Vec::new();
+        if get(document, "version").and_then(Json::as_u64) != Some(VERSION) {
+            errors.push(format!("{place}: its version is not {VERSION}"));
+        }
+        let mut section = |key: &str, needed: &[&str]| -> Vec<MapEntry> {
+            let mut found = Vec::new();
+            for (n, item) in get(document, key)
+                .and_then(Json::as_array)
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                let at = format!("{place}#{key}[{n}]");
+                let Some(data) = item.as_object() else {
+                    errors.push(format!("{at}: must be a JSON object"));
+                    continue;
+                };
+                if data
+                    .get("product")
+                    .is_some_and(|p| p.as_str() != Some(product))
+                {
+                    continue;
+                }
+                for key in needed {
+                    if data
+                        .get(*key)
+                        .and_then(Json::as_str)
+                        .is_none_or(|text| text.trim().is_empty())
+                    {
+                        errors.push(format!("{at}: {key} must be text"));
+                    }
+                }
+                found.push(MapEntry {
+                    place: at,
+                    data: data.clone(),
+                });
+            }
+            found
+        };
+        let mapping = Self {
+            rows: section("rows", &["row", "enum", "reason"]),
+            no_enum: section("no_enum", &["row", "rationale"]),
+            unreachable: section("unreachable", &["enum", "variant", "rationale"]),
+        };
+        (mapping, errors)
+    }
+
+    fn row(&self, name: &str) -> Option<&MapEntry> {
+        self.rows.iter().find(|entry| entry.text("row") == name)
+    }
+
+    fn no_enum(&self, name: &str) -> Option<&MapEntry> {
+        self.no_enum.iter().find(|entry| entry.text("row") == name)
+    }
+
+    fn unreachable(&self, name: &str, variant: &str) -> Option<&MapEntry> {
+        self.unreachable
+            .iter()
+            .find(|entry| entry.text("enum") == name && entry.text("variant") == variant)
+    }
+}
+
+/// One enum and the rows that map to it.
+struct Mapped {
+    variants: Vec<String>,
+    rows: Vec<String>,
+    /// Documented in every row that maps to it.
+    documented: BTreeSet<String>,
+    splits: BTreeMap<String, Split>,
+}
+
+/// The result of the check: enum-variants.json and the errors.
+pub struct Checked {
+    /// enum-variants.json.
+    pub document: Json,
+    /// Each error, one line.
+    pub problems: Vec<String>,
+}
+
+/// Where `enum NAME` is declared under sequent-core's sources.
+fn source_of(root: &Path, name: &str, files: &[PathBuf]) -> Json {
+    let needle = regex::Regex::new(&format!(r"\benum\s+{}\b", regex::escape(name)));
+    let Ok(needle) = needle else {
+        return Json::Null;
+    };
+    files
+        .iter()
+        .find(|path| std::fs::read_to_string(path).is_ok_and(|text| needle.is_match(&text)))
+        .and_then(|path| path.strip_prefix(root).ok())
+        .map_or(Json::Null, |path| json!(path.to_string_lossy()))
+}
+
+fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            rust_files(&path, found);
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            found.push(path);
+        }
+    }
+}
+
+fn is_boolean(levels: &[String]) -> bool {
+    let mut sorted: Vec<&str> = levels.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    sorted == BOOLEAN
+}
+
+/// Compares each row's levels with its enum and writes enum-variants.json.
+///
+/// `splits` gives each row's level splits, by row name.
+pub fn compare(
+    root: &Path,
+    product: &str,
+    schema: &Schema,
+    mapping: &Mapping,
+    rows: &[Row],
+    splits: &BTreeMap<String, Vec<(String, Split)>>,
+) -> Checked {
+    let mut problems = Vec::new();
+    let mut enums: IndexMap<String, Mapped> = IndexMap::new();
+    let names: BTreeSet<String> = rows.iter().map(Row::name).collect();
+    for entry in mapping.rows.iter().chain(&mapping.no_enum) {
+        if !names.contains(&entry.text("row")) {
+            problems.push(format!(
+                "{}: {} is not a row of this product's field index",
+                entry.place,
+                entry.text("row")
+            ));
+        }
+    }
+    for entry in mapping.no_enum.iter().chain(&mapping.unreachable) {
+        problems.extend(citation_errors(
+            &entry.place,
+            &entry.text("rationale"),
+            root,
+        ));
+    }
+    for row in rows.iter().filter(|row| !row.discrete.is_empty()) {
+        let name = row.name();
+        let scope = row.scope.as_deref().unwrap_or_default();
+        let resolved = row_enum(schema, mapping, row, scope, &name, &mut problems);
+        let Some((enum_name, variants)) = resolved else {
+            continue;
+        };
+        for level in &row.discrete {
+            if !variants.contains(level) {
+                problems.push(format!(
+                    "{name}: the documented level {level} is not a variant of {enum_name} ({})",
+                    variants.join(", ")
+                ));
+            }
+        }
+        let mapped = enums.entry(enum_name.clone()).or_insert_with(|| Mapped {
+            documented: variants.iter().cloned().collect(),
+            variants: variants.clone(),
+            rows: Vec::new(),
+            splits: BTreeMap::new(),
+        });
+        mapped.rows.push(name.clone());
+        mapped
+            .documented
+            .retain(|variant| row.discrete.contains(variant));
+        for (level, split) in splits.get(&name).into_iter().flatten() {
+            mapped.splits.entry(level.clone()).or_default().merge(split);
+        }
+        for variant in &variants {
+            if row.discrete.contains(variant) {
+                if let Some(entry) = mapping.unreachable(&enum_name, variant) {
+                    problems.push(format!(
+                        "{}: {enum_name} {variant} is a documented level of {name}, so it is not unreachable",
+                        entry.place
+                    ));
+                }
+            } else if mapping.unreachable(&enum_name, variant).is_none() {
+                problems.push(format!(
+                    "{name}: {enum_name} has the variant {variant}, which the field index does not document; add it as a level or record it under unreachable in {MAP} with a file:line rationale"
+                ));
+            }
+        }
+    }
+    for entry in &mapping.unreachable {
+        let (enum_name, variant) = (entry.text("enum"), entry.text("variant"));
+        match enums.get(&enum_name) {
+            None => problems.push(format!(
+                "{}: {enum_name} is not the enum of any row of this product",
+                entry.place
+            )),
+            Some(mapped) if !mapped.variants.contains(&variant) => problems.push(format!(
+                "{}: {variant} is not a variant of {enum_name}",
+                entry.place
+            )),
+            Some(_) => {}
+        }
+    }
+    let mut files = Vec::new();
+    rust_files(&root.join(SOURCES), &mut files);
+    files.sort();
+    let document_enums: Vec<Json> = enums
+        .iter()
+        .map(|(enum_name, mapped)| {
+            let variants: Vec<Json> = mapped
+                .variants
+                .iter()
+                .map(|variant| {
+                    let documented = mapped.documented.contains(variant);
+                    let mut split = mapped.splits.get(variant).cloned().unwrap_or_default();
+                    if !documented && split.unreachable.is_none() {
+                        split.unreachable = mapping
+                            .unreachable(enum_name, variant)
+                            .map(|entry| entry.text("rationale"));
+                    }
+                    let cases: Vec<Json> = split
+                        .cases
+                        .iter()
+                        .map(|(suite, case)| json!({"source": suite, "name": case}))
+                        .collect();
+                    let state = split.state();
+                    json!({
+                        "variant": variant,
+                        "documented": documented,
+                        "state": state,
+                        "credits": split.credit_list(),
+                        "cases": cases,
+                        "rationale": if state == super::split::STATE_UNREACHABLE { json!(split.unreachable) } else { Json::Null },
+                    })
+                })
+                .collect();
+            json!({
+                "enum": enum_name,
+                "source": source_of(root, enum_name, &files),
+                "rows": mapped.rows,
+                "variants": variants,
+            })
+        })
+        .collect();
+    Checked {
+        document: json!({"version": VERSION, "product": product, "enums": document_enums}),
+        problems,
+    }
+}
+
+/// The enum a row maps to and its variants, or `None` (a boolean, a row
+/// recorded without an enum, or an error already pushed).
+fn row_enum(
+    schema: &Schema,
+    mapping: &Mapping,
+    row: &Row,
+    scope: &str,
+    name: &str,
+    problems: &mut Vec<String>,
+) -> Option<(String, Vec<String>)> {
+    let walked = schema.row_shape(scope, &row.field);
+    if let Some(entry) = mapping.row(name) {
+        let enum_name = entry.text("enum");
+        if let Some(Shape::Enum(Some(found), _)) = &walked {
+            problems.push(format!(
+                "{}: {name} already maps to {found} through its struct field; remove the entry",
+                entry.place
+            ));
+        }
+        return match schema.named(&enum_name) {
+            Some(variants) => Some((enum_name, variants)),
+            None => {
+                problems.push(format!(
+                    "{}: {enum_name} is not an enum of the committed schema",
+                    entry.place
+                ));
+                None
+            }
+        };
+    }
+    let no_enum = mapping.no_enum(name);
+    match (walked, no_enum) {
+        (Some(Shape::Enum(found, variants)), None) => {
+            Some((found.unwrap_or_else(|| name.to_string()), variants))
+        }
+        (Some(Shape::Enum(found, _)), Some(entry)) => {
+            problems.push(format!(
+                "{}: {name} maps to {} through its struct field; remove the no_enum entry",
+                entry.place,
+                found.unwrap_or_else(|| "an enum".into())
+            ));
+            None
+        }
+        (Some(Shape::Boolean), _) if is_boolean(&row.discrete) => None,
+        (Some(Shape::Boolean), _) => {
+            problems.push(format!(
+                "{name}: the field is a boolean, so its levels are false and true, not {}",
+                row.discrete.join(", ")
+            ));
+            None
+        }
+        (_, Some(_)) => None,
+        (_, None) if is_boolean(&row.discrete) => None,
+        (_, None) => {
+            problems.push(format!(
+                "{name}: documents finite levels but maps to no Rust enum; map it in {MAP} (rows) or record it under no_enum with a file:line rationale"
+            ));
+            None
+        }
+    }
+}
+
+/// Reads the committed schema and the mapping and compares them with the rows.
+///
+/// # Errors
+/// When a file exists but cannot be read.
+pub fn check(
+    root: &Path,
+    base: &Path,
+    product: &str,
+    rows: &[Row],
+    splits: &BTreeMap<String, Vec<(String, Split)>>,
+) -> Result<Checked> {
+    let schema_file = schema_path(base, product);
+    let map_file = base.join(MAP);
+    let read = |path: &Path| -> Result<Option<std::result::Result<Json, String>>> {
+        if !path.is_file() {
+            return Ok(None);
+        }
+        let text =
+            std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        Ok(Some(py::json_loads(&text).map_err(|error| error.message)))
+    };
+    let failed = |problems: Vec<String>| Checked {
+        document: json!({"version": VERSION, "product": product, "enums": []}),
+        problems,
+    };
+    let schema_place = relative(&schema_file);
+    let schema = match read(&schema_file)? {
+        None => {
+            return Ok(failed(vec![format!(
+                "{schema_place} does not exist; write it with sequent-core's battery_enum_schema example"
+            )]))
+        }
+        Some(Err(error)) => return Ok(failed(vec![format!("{schema_place}: not JSON ({error})")])),
+        Some(Ok(document)) => match Schema::from_json(&document) {
+            Ok(schema) => schema,
+            Err(errors) => {
+                return Ok(failed(
+                    errors
+                        .into_iter()
+                        .map(|error| format!("{schema_place}: {error}"))
+                        .collect(),
+                ))
+            }
+        },
+    };
+    let map_place = relative(&map_file);
+    let (mapping, mut problems) = match read(&map_file)? {
+        None => (Mapping::default(), Vec::new()),
+        Some(Err(error)) => (
+            Mapping::default(),
+            vec![format!("{map_place}: not JSON ({error})")],
+        ),
+        Some(Ok(document)) => Mapping::from_json(&document, product, &map_place),
+    };
+    let mut checked = compare(root, product, &schema, &mapping, rows, splits);
+    problems.append(&mut checked.problems);
+    checked.problems = problems;
+    Ok(checked)
+}

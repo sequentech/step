@@ -1,0 +1,538 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The variant check and the credit split on small schemas and entries.
+
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde_json::{json, Value as Json};
+
+use super::split::{self, Split};
+use super::variants::{self, Mapping, Schema, Shape};
+use super::{Case, Entry, Row};
+
+fn definitions(items: &[(&str, Json)]) -> BTreeMap<String, Json> {
+    items
+        .iter()
+        .map(|(name, schema)| ((*name).to_string(), schema.clone()))
+        .collect()
+}
+
+fn strings(items: &[&str]) -> Vec<String> {
+    items.iter().map(|item| (*item).to_string()).collect()
+}
+
+#[test]
+fn unit_variants_are_read_from_enum_one_of_and_const() {
+    let defs = definitions(&[
+        (
+            "Plain",
+            json!({"type": "string", "enum": ["random", "custom"]}),
+        ),
+        (
+            "Described",
+            json!({"oneOf": [{"type": "string", "enum": ["warn"]}, {"const": "refuse"}]}),
+        ),
+    ]);
+    let option = json!({"anyOf": [{"$ref": "#/definitions/Plain"}, {"type": "null"}]});
+    assert_eq!(
+        variants::shape(&option, &defs),
+        Shape::Enum(Some("Plain".into()), strings(&["random", "custom"]))
+    );
+    let all_of = json!({"allOf": [{"$ref": "#/definitions/Described"}]});
+    assert_eq!(
+        variants::shape(&all_of, &defs),
+        Shape::Enum(Some("Described".into()), strings(&["warn", "refuse"]))
+    );
+}
+
+#[test]
+fn a_data_variant_is_named_by_its_external_tag() {
+    let defs = definitions(&[(
+        "Format",
+        json!({"oneOf": [
+            {"type": "string", "enum": ["iso-local", "date-only"]},
+            {"type": "object", "additionalProperties": false,
+             "properties": {"custom": {"type": "string"}}, "required": ["custom"]}
+        ]}),
+    )]);
+    assert_eq!(
+        variants::shape(&json!({"$ref": "#/definitions/Format"}), &defs),
+        Shape::Enum(
+            Some("Format".into()),
+            strings(&["iso-local", "date-only", "custom"])
+        )
+    );
+}
+
+#[test]
+fn booleans_and_free_text_are_not_enums() {
+    let defs = definitions(&[]);
+    assert_eq!(
+        variants::shape(&json!({"type": ["boolean", "null"]}), &defs),
+        Shape::Boolean
+    );
+    assert_eq!(
+        variants::shape(&json!({"type": ["string", "null"]}), &defs),
+        Shape::Other
+    );
+    let untagged = json!({"oneOf": [{"type": "string"}, {"type": "integer"}]});
+    assert_eq!(variants::shape(&untagged, &defs), Shape::Other);
+}
+
+fn schema() -> Schema {
+    Schema::from_json(&json!({
+        "version": 1,
+        "roots": {
+            "event.presentation": {
+                "type": "object",
+                "properties": {
+                    "order": {"anyOf": [{"$ref": "#/definitions/Order"}, {"type": "null"}]},
+                    "flag": {"type": ["boolean", "null"]},
+                    "note": {"type": ["string", "null"]},
+                    "receipts": {"anyOf": [{"$ref": "#/definitions/Receipts"}, {"type": "null"}]},
+                    "types": {"type": "object", "additionalProperties": {"$ref": "#/definitions/Type"}},
+                    "urls": {"type": "array", "items": {"$ref": "#/definitions/Url"}}
+                },
+                "definitions": {
+                    "Order": {"type": "string", "enum": ["random", "custom", "alphabetical"]},
+                    "Receipts": {"type": "object", "properties": {"policy": {"$ref": "#/definitions/Policy"}}},
+                    "Policy": {"type": "string", "enum": ["disabled", "signed"]},
+                    "Type": {"type": "object", "properties": {"layout": {"$ref": "#/definitions/Order"}}},
+                    "Url": {"type": "object", "properties": {"is_image": {"type": "boolean"}}}
+                }
+            },
+            "event.presentation.receipts": {
+                "type": "object",
+                "properties": {"policy": {"type": "string", "enum": ["only-here"]}}
+            }
+        },
+        "types": {
+            "Algorithm": {"$schema": "x", "title": "Algorithm", "type": "string",
+                          "enum": ["plurality", "borda", "cumulative"]}
+        }
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_row_maps_through_its_struct_field_and_the_longest_root() {
+    let schema = schema();
+    let enum_of = |scope: &str, field: &str| match schema.row_shape(scope, field) {
+        Some(Shape::Enum(name, variants)) => (name, variants),
+        other => panic!("{scope}.{field}: {other:?}"),
+    };
+    assert_eq!(
+        enum_of("event.presentation", "order").0.as_deref(),
+        Some("Order")
+    );
+    // The root of the nested scope wins over walking from event.presentation.
+    assert_eq!(
+        enum_of("event.presentation.receipts", "policy").1,
+        strings(&["only-here"])
+    );
+    // Map values and list items.
+    assert_eq!(
+        enum_of("event.presentation.types", "layout").0.as_deref(),
+        Some("Order")
+    );
+    assert_eq!(
+        schema.row_shape("event.presentation.urls", "is_image"),
+        Some(Shape::Boolean)
+    );
+    assert_eq!(schema.row_shape("event.presentation", "missing"), None);
+    assert_eq!(schema.row_shape("tally", "anything"), None);
+    assert_eq!(
+        schema.named("Algorithm"),
+        Some(strings(&["plurality", "borda", "cumulative"]))
+    );
+}
+
+#[test]
+fn two_types_of_one_name_cannot_be_told_apart() {
+    let errors = Schema::from_json(&json!({
+        "version": 1,
+        "roots": {"a": {"definitions": {"X": {"enum": ["a"]}}}},
+        "types": {"X": {"enum": ["b"]}}
+    }))
+    .err()
+    .unwrap();
+    assert!(errors[0].contains("both called X"), "{errors:?}");
+}
+
+fn row(scope: &str, field: &str, levels: &[&str]) -> Row {
+    Row {
+        scope: Some(scope.to_string()),
+        field: field.to_string(),
+        values: String::new(),
+        discrete: strings(levels),
+        partition_note: String::new(),
+        source: String::new(),
+        bindings: Vec::new(),
+        binding_changed: false,
+        readers: Vec::new(),
+        class: None,
+    }
+}
+
+fn mapping(document: &Json) -> Mapping {
+    let (mapping, errors) = Mapping::from_json(document, "ovcs", "enum-map.json");
+    assert!(errors.is_empty(), "{errors:?}");
+    mapping
+}
+
+/// A repository root with one source file a rationale can cite.
+fn repository() -> tempfile::TempDir {
+    let directory = tempfile::tempdir().unwrap();
+    let source = directory.path().join("packages/sequent-core/src/types.rs");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    std::fs::write(&source, "pub enum Order {}\npub enum Algorithm {}\nline\n").unwrap();
+    directory
+}
+
+fn compare(root: &Path, map: &Json, rows: &[Row]) -> variants::Checked {
+    variants::compare(
+        root,
+        "ovcs",
+        &schema(),
+        &mapping(map),
+        rows,
+        &BTreeMap::new(),
+    )
+}
+
+const EMPTY_MAP: &str = r#"{"version": 1, "rows": [], "no_enum": [], "unreachable": []}"#;
+
+fn empty_map() -> Json {
+    serde_json::from_str(EMPTY_MAP).unwrap()
+}
+
+#[test]
+fn matching_levels_pass_and_name_the_enum_and_its_source() {
+    let repo = repository();
+    let checked = compare(
+        repo.path(),
+        &empty_map(),
+        &[
+            row(
+                "event.presentation",
+                "order",
+                &["random", "custom", "alphabetical"],
+            ),
+            row("event.presentation", "flag", &["false", "true"]),
+            row("tenant", "mail", &["false", "true"]),
+        ],
+    );
+    assert!(checked.problems.is_empty(), "{:?}", checked.problems);
+    let document = &checked.document;
+    assert_eq!(document["version"], 1);
+    assert_eq!(document["product"], "ovcs");
+    let only = &document["enums"][0];
+    assert_eq!(document["enums"].as_array().unwrap().len(), 1);
+    assert_eq!(only["enum"], "Order");
+    assert_eq!(only["source"], "packages/sequent-core/src/types.rs");
+    assert_eq!(only["rows"], json!(["event.presentation.order"]));
+    assert_eq!(
+        only["variants"][0],
+        json!({"variant": "random", "documented": true, "state": "missing",
+               "credits": [], "cases": [], "rationale": null})
+    );
+}
+
+#[test]
+fn a_variant_without_a_level_fails_unless_recorded_unreachable() {
+    let repo = repository();
+    let rows = [row("event.presentation", "order", &["random", "custom"])];
+    let checked = compare(repo.path(), &empty_map(), &rows);
+    assert_eq!(checked.problems.len(), 1, "{:?}", checked.problems);
+    assert!(checked.problems[0].contains("Order has the variant alphabetical"));
+    assert_eq!(
+        checked.document["enums"][0]["variants"][2]["state"],
+        "missing"
+    );
+    assert_eq!(
+        checked.document["enums"][0]["variants"][2]["documented"],
+        false
+    );
+
+    let recorded = json!({"version": 1, "unreachable": [
+        {"enum": "Order", "variant": "alphabetical",
+         "rationale": "No writer sets it (packages/sequent-core/src/types.rs:1)."}]});
+    let checked = compare(repo.path(), &recorded, &rows);
+    assert!(checked.problems.is_empty(), "{:?}", checked.problems);
+    let variant = &checked.document["enums"][0]["variants"][2];
+    assert_eq!(variant["state"], "unreachable");
+    assert_eq!(
+        variant["rationale"],
+        "No writer sets it (packages/sequent-core/src/types.rs:1)."
+    );
+
+    let uncited = json!({"version": 1, "unreachable": [
+        {"enum": "Order", "variant": "alphabetical", "rationale": "No writer sets it."}]});
+    let checked = compare(repo.path(), &uncited, &rows);
+    assert!(
+        checked
+            .problems
+            .iter()
+            .any(|p| p.contains("file:line rationale")),
+        "{:?}",
+        checked.problems
+    );
+}
+
+#[test]
+fn a_level_that_names_no_variant_fails() {
+    let repo = repository();
+    let checked = compare(
+        repo.path(),
+        &empty_map(),
+        &[row(
+            "event.presentation",
+            "order",
+            &["random", "custom", "alphabetical", "by-size"],
+        )],
+    );
+    assert_eq!(checked.problems.len(), 1, "{:?}", checked.problems);
+    assert!(checked.problems[0].contains("the documented level by-size is not a variant of Order"));
+}
+
+#[test]
+fn a_documented_variant_recorded_unreachable_is_a_contradiction() {
+    let repo = repository();
+    let map = json!({"version": 1, "unreachable": [
+        {"enum": "Order", "variant": "random", "rationale": "x (packages/sequent-core/src/types.rs:1)"},
+        {"enum": "Order", "variant": "sideways", "rationale": "x (packages/sequent-core/src/types.rs:1)"}]});
+    let checked = compare(
+        repo.path(),
+        &map,
+        &[row(
+            "event.presentation",
+            "order",
+            &["random", "custom", "alphabetical"],
+        )],
+    );
+    assert!(checked
+        .problems
+        .iter()
+        .any(|p| p.contains("so it is not unreachable")));
+    assert!(checked
+        .problems
+        .iter()
+        .any(|p| p.contains("sideways is not a variant of Order")));
+}
+
+#[test]
+fn text_fields_map_explicitly_or_are_recorded_without_an_enum() {
+    let repo = repository();
+    let rows = [
+        row(
+            "contest",
+            "counting_algorithm",
+            &["plurality", "borda", "cumulative"],
+        ),
+        row("event.presentation", "note", &["a", "b"]),
+    ];
+    let checked = compare(repo.path(), &empty_map(), &rows);
+    assert_eq!(checked.problems.len(), 2, "{:?}", checked.problems);
+    assert!(checked
+        .problems
+        .iter()
+        .all(|p| p.contains("maps to no Rust enum")));
+
+    let map = json!({"version": 1,
+        "rows": [{"row": "contest.counting_algorithm", "enum": "Algorithm", "reason": "stored as text"}],
+        "no_enum": [{"row": "event.presentation.note", "rationale": "free text (packages/sequent-core/src/types.rs:3)"}]});
+    let checked = compare(repo.path(), &map, &rows);
+    assert!(checked.problems.is_empty(), "{:?}", checked.problems);
+    assert_eq!(checked.document["enums"][0]["enum"], "Algorithm");
+    assert_eq!(
+        checked.document["enums"][0]["rows"],
+        json!(["contest.counting_algorithm"])
+    );
+}
+
+#[test]
+fn stale_or_unneeded_mapping_entries_fail() {
+    let repo = repository();
+    let map = json!({"version": 1,
+        "rows": [{"row": "event.presentation.order", "enum": "Order", "reason": "x"},
+                 {"row": "gone.field", "enum": "Algorithm", "reason": "x"}],
+        "no_enum": [],
+        "unreachable": []});
+    let checked = compare(
+        repo.path(),
+        &map,
+        &[row(
+            "event.presentation",
+            "order",
+            &["random", "custom", "alphabetical"],
+        )],
+    );
+    assert!(checked
+        .problems
+        .iter()
+        .any(|p| p.contains("already maps to Order through its struct field")));
+    assert!(checked
+        .problems
+        .iter()
+        .any(|p| p.contains("gone.field is not a row")));
+}
+
+#[test]
+fn mapping_entries_of_the_other_product_are_left_out() {
+    let document = json!({"version": 1, "no_enum": [
+        {"row": "a.b", "product": "release-10.1", "rationale": "x"},
+        {"row": "a.c", "rationale": ""}]});
+    let (_, errors) = Mapping::from_json(&document, "ovcs", "enum-map.json");
+    assert_eq!(errors, ["enum-map.json#no_enum[1]: rationale must be text"]);
+}
+
+#[test]
+fn a_missing_schema_file_is_a_problem() {
+    let repo = repository();
+    let checked = variants::check(
+        repo.path(),
+        &repo.path().join("battery"),
+        "ovcs",
+        &[],
+        &BTreeMap::new(),
+    )
+    .unwrap();
+    assert_eq!(checked.problems.len(), 1);
+    assert!(checked.problems[0].contains("does not exist"));
+}
+
+fn entry(value: &str, state: &str, layer: &str, extra: &Json) -> Entry {
+    let mut data = json!({"scope": "event.presentation", "field": "order", "value": value,
+        "state": state, "layer": layer, "kind": "configurable", "rationale": "r",
+        "suite": "s.robot", "case": format!("{layer} {value}")});
+    for (key, item) in extra.as_object().unwrap() {
+        data[key] = item.clone();
+    }
+    let mut entry = Entry::new(data);
+    if state != "unreachable" {
+        entry.case = Some(Case {
+            verdict: "PASS".into(),
+            tags: vec!["lane-stack".into()],
+            in_scope: true,
+        });
+        entry.class = Some("verified".into());
+    }
+    entry
+}
+
+#[test]
+fn each_level_gets_its_credit_kinds_and_strongest_state() {
+    let none = json!({});
+    let entries = vec![
+        entry("random", "observed", "admin-authoring", &none),
+        entry(
+            "random",
+            "read-back",
+            "import-persistence-publication-contract",
+            &none,
+        ),
+        entry("custom", "observed", "portal-behaviour", &none),
+        entry("custom", "observed", "admin-authoring", &none),
+        entry(
+            "alphabetical",
+            "read-back",
+            "import-persistence-publication-contract",
+            &none,
+        ),
+        entry(
+            "sideways",
+            "observed",
+            "expected-refusal",
+            &json!({"credit": "refused-level"}),
+        ),
+        entry(
+            "hidden",
+            "unreachable",
+            "service-behaviour",
+            &json!({"reason": "no-behaviour-reader", "rationale": "x.rs:1"}),
+        ),
+        entry(
+            "admin-but-storage",
+            "observed",
+            "admin-authoring",
+            &json!({"credit": "storage"}),
+        ),
+    ];
+    let state = |level: &str| split::level_split(&entries, level);
+    assert_eq!(state("random").credit_list(), ["admin", "storage"]);
+    assert_eq!(state("random").state(), "admin-only");
+    assert_eq!(state("custom").credit_list(), ["runtime", "admin"]);
+    assert_eq!(state("custom").state(), "runtime");
+    assert_eq!(state("alphabetical").state(), "storage-only");
+    assert_eq!(state("sideways").credit_list(), ["refusal"]);
+    assert_eq!(state("sideways").state(), "refused");
+    assert_eq!(state("hidden").state(), "unreachable");
+    assert_eq!(state("hidden").unreachable.as_deref(), Some("x.rs:1"));
+    assert_eq!(state("admin-but-storage").state(), "storage-only");
+    assert_eq!(state("nothing").state(), "missing");
+    assert_eq!(state("custom").cases.len(), 2);
+}
+
+#[test]
+fn a_case_its_suite_lacks_gives_no_credit_and_a_whole_row_record_reaches_every_level() {
+    let mut missing = entry("random", "observed", "portal-behaviour", &json!({}));
+    missing.class = Some("missing case".into());
+    let whole = entry(
+        "*",
+        "unreachable",
+        "service-behaviour",
+        &json!({"reason": "no-behaviour-reader", "rationale": "y.rs:2"}),
+    );
+    let split = split::level_split(&[missing, whole], "random");
+    assert!(split.credits.is_empty());
+    assert_eq!(split.state(), "unreachable");
+}
+
+#[test]
+fn an_enum_of_two_rows_joins_their_credits() {
+    let repo = repository();
+    let mut runtime = Split::default();
+    runtime.credits.insert(split::RUNTIME);
+    let mut admin = Split::default();
+    admin.credits.insert(split::ADMIN);
+    let splits: BTreeMap<String, Vec<(String, Split)>> = [
+        (
+            "event.presentation.order".to_string(),
+            vec![("random".to_string(), admin.clone())],
+        ),
+        (
+            "event.presentation.types.layout".to_string(),
+            vec![("random".to_string(), runtime)],
+        ),
+    ]
+    .into_iter()
+    .collect();
+    let rows = [
+        row(
+            "event.presentation",
+            "order",
+            &["random", "custom", "alphabetical"],
+        ),
+        row("event.presentation.types", "layout", &["random", "custom"]),
+    ];
+    let map = json!({"version": 1, "unreachable": []});
+    let checked = variants::compare(
+        repo.path(),
+        "ovcs",
+        &schema(),
+        &mapping(&map),
+        &rows,
+        &splits,
+    );
+    // The second row leaves alphabetical out, so it is undocumented there.
+    assert_eq!(checked.problems.len(), 1, "{:?}", checked.problems);
+    let order = &checked.document["enums"][0];
+    assert_eq!(order["rows"].as_array().unwrap().len(), 2);
+    assert_eq!(order["variants"][0]["credits"], json!(["runtime", "admin"]));
+    assert_eq!(order["variants"][0]["state"], "runtime");
+    assert_eq!(order["variants"][2]["documented"], false);
+}

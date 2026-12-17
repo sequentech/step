@@ -16,15 +16,16 @@ its cases.
 | `slates.robot` | `lane-core` | Slate configuration checks and choosing a slate |
 | `election_stack.robot` | `lane-stack` | Stored election settings, tally permission, opening and closing, republishing |
 | `contest_stack.robot` | `lane-stack` | Stored contest settings, winners and mark limits in the tally |
+| `enum_schema.robot` | `lane-core` | The committed Rust enum schema the coverage gate's variant check reads is what sequent-core's types give (`battery_enum_schema` example) |
 
 ## Running
 
-`lane-core` needs only the `battery_rules` example of sequent-core. Build it
+`lane-core` needs only the `battery_rules` and `battery_enum_schema` examples of sequent-core. Build them
 from `packages/` (Cargo reads `packages/.cargo/config.toml` only from there),
 with the release lock:
 
 ```bash
-cd packages && cargo build --locked -p sequent-core --features default_features --example battery_rules
+cd packages && cargo build --locked -p sequent-core --features default_features --example battery_rules --example battery_enum_schema
 ```
 
 `ElectionRules` (step-robot) looks for the binary in `$STEP_E2E_BATTERY_RULES`, then

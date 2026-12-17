@@ -18,6 +18,7 @@ pub mod battery_election;
 pub mod browser;
 pub mod election_rules;
 pub mod election_stack;
+pub mod enum_schema;
 pub mod event_branding;
 pub mod event_contracts;
 pub mod evidence;
@@ -77,5 +78,6 @@ pub fn all() -> Vec<LibraryDef> {
         voter_options::library(),
         random_election::library(),
         random_election::stack::library(),
+        enum_schema::library(),
     ]
 }

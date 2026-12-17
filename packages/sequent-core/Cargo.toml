@@ -26,6 +26,10 @@ required-features = ["default_features"]
 name = "battery_audit_ballot"
 required-features = ["default_features"]
 
+[[example]]
+name = "battery_enum_schema"
+required-features = ["default_features"]
+
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
