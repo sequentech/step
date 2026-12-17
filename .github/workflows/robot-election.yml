@@ -261,6 +261,23 @@ jobs:
           name: robot-election-step-robot
           path: ${{ runner.temp }}/step-robot
 
+      # Docker Hub serves the published images (Hasura, the AWS CLI, Alpine, the builds' base
+      # images). Logged in, pulls count against the account's much higher limit instead of the
+      # shared runners' anonymous one, which Docker Hub sometimes refuses outright. Without the
+      # credentials (a fork's pull request) or if Docker Hub refuses the login, pulls go on
+      # anonymously and the warning says so.
+      - name: Log in to Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [[ -z $DOCKERHUB_USERNAME || -z $DOCKERHUB_TOKEN ]]; then
+            echo '::notice::No Docker Hub credentials for this run; pulling anonymously'
+          elif ! printf '%s' "$DOCKERHUB_TOKEN" |
+              docker login docker.io --username "$DOCKERHUB_USERNAME" --password-stdin; then
+            echo '::warning::Docker Hub refused the login; pulling anonymously. Check the DOCKERHUB_TOKEN secret.'
+          fi
+
       - name: Build the images, the binaries and the battery tools once for every shard
         env:
           LANES: ${{ needs.plan.outputs.lanes }}
@@ -350,6 +367,23 @@ jobs:
           path: .cache/tally-benchmark/history.json
           key: tally-benchmark-ovcs-${{ github.run_id }}
           restore-keys: tally-benchmark-ovcs-
+
+      # Docker Hub serves the published images (Hasura, the AWS CLI, Alpine, the builds' base
+      # images). Logged in, pulls count against the account's much higher limit instead of the
+      # shared runners' anonymous one, which Docker Hub sometimes refuses outright. Without the
+      # credentials (a fork's pull request) or if Docker Hub refuses the login, pulls go on
+      # anonymously and the warning says so.
+      - name: Log in to Docker Hub
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [[ -z $DOCKERHUB_USERNAME || -z $DOCKERHUB_TOKEN ]]; then
+            echo '::notice::No Docker Hub credentials for this run; pulling anonymously'
+          elif ! printf '%s' "$DOCKERHUB_TOKEN" |
+              docker login docker.io --username "$DOCKERHUB_USERNAME" --password-stdin; then
+            echo '::warning::Docker Hub refused the login; pulling anonymously. Check the DOCKERHUB_TOKEN secret.'
+          fi
 
       - name: Run the ${{ matrix.shard }} shard
         env:
