@@ -286,7 +286,7 @@ impl GenerateResultDocuments for Vec<ElectionReportDataComputed> {
             let tar_gz_path_clone = tar_gz_path.clone();
             let original_handle = tokio::task::spawn_blocking(move || {
                 let path = Path::new(&tar_gz_path_clone);
-                create_archive_from_folder(&path, false)
+                create_archive_from_folder(&path, true)
             });
 
             // Await the result
@@ -710,7 +710,7 @@ fn create_renamed_archive(
 ) -> Result<(tempfile::TempPath, String, u64)> {
     let renamer = FolderRenamer::new(renames);
     let encryption = RenamedFileEncryption::new(report_secrets_map, all_reports);
-    let archive = create_mapped_archive_from_folder(folder_path, false, |relative, is_dir| {
+    let archive = create_mapped_archive_from_folder(folder_path, true, |relative, is_dir| {
         let name = renamer.rename_relative_path(relative, is_dir);
         if is_dir {
             return Ok(ArchiveEntryPlan {
@@ -2190,7 +2190,13 @@ mod tests {
         /// (decrypted for `.enc` files).
         fn read_archive(path: &Path) -> (Vec<String>, BTreeMap<String, (bool, Vec<u8>)>) {
             let scratch = tempfile::tempdir().unwrap();
-            let mut archive = tar::Archive::new(fs::File::open(path).unwrap());
+            let bytes = fs::read(path).unwrap();
+            let reader: Box<dyn Read> = if bytes.starts_with(&[0x1f, 0x8b]) {
+                Box::new(flate2::read::GzDecoder::new(bytes.as_slice()))
+            } else {
+                Box::new(bytes.as_slice())
+            };
+            let mut archive = tar::Archive::new(reader);
             let mut order = vec![];
             let mut entries = BTreeMap::new();
             for entry in archive.entries().unwrap() {
@@ -2233,6 +2239,7 @@ mod tests {
 
             let (new_path, _, _) =
                 create_renamed_archive(folder.path(), &renames, &secrets, &all_reports).unwrap();
+            assert_eq!(fs::read(&new_path).unwrap()[..2], [0x1f, 0x8b]);
 
             let (_, reference) = read_archive(&reference_path);
             let (new_order, new) = read_archive(&new_path);
