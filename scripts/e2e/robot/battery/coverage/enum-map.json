@@ -1,0 +1,124 @@
+{
+  "version": 1,
+  "rows": [
+    {
+      "row": "contest.counting_algorithm",
+      "enum": "CountingAlgType",
+      "reason": "The Hasura column is text; sequent-core parses it with CountingAlgType (Contest::get_counting_algorithm in packages/sequent-core/src/ballot.rs)."
+    },
+    {
+      "row": "contest.tally_configuration.tie_breaking_policy",
+      "enum": "TieBreakingPolicy",
+      "reason": "The Hasura column is a JSON value; publication copies tie_breaking_policy into the ballot style's Contest, typed TieBreakingPolicy (packages/sequent-core/src/ballot.rs)."
+    },
+    {
+      "row": "area.annotations.tally_operation",
+      "enum": "TallyOperation",
+      "reason": "Velvet reads the published style's AreaAnnotations, whose tally_operation is a TallyOperation; AreaAnnotations has no JSON Schema."
+    },
+    {
+      "row": "published_style.multi_contest_encoding_mode",
+      "enum": "MultiContestEncodingMode",
+      "reason": "A field of BallotStyle, which has no JSON Schema."
+    },
+    {
+      "row": "tally_sheet.channel",
+      "enum": "VotingChannel",
+      "reason": "The Hasura column is text; velvet and windmill parse it as VotingChannel (packages/sequent-core/src/types/tally_sheets.rs)."
+    },
+    {
+      "row": "tally_sheet.status",
+      "enum": "TallySheetStatus",
+      "reason": "A field of the Hasura TallySheet, which has no JSON Schema."
+    },
+    {
+      "row": "election.annotations.sequent.slates.mobile_candidate_lists",
+      "enum": "MobileCandidateLists",
+      "reason": "Stored as a JSON string in the election's annotations and read as the slates configuration, which has no JSON Schema."
+    },
+    {
+      "product": "ovcs",
+      "row": "tally.configuration.batch_anonymity_policy",
+      "enum": "BatchAnonymityPolicy",
+      "reason": "A field of the tally session's TallySessionConfiguration (packages/sequent-core/src/types/hasura/core.rs), which has no JSON Schema; the enum is the event presentation's."
+    },
+    {
+      "row": "tally.configuration.consolidated_report_policy",
+      "enum": "ConsolidatedReportPolicy",
+      "reason": "A field of the tally session's TallySessionConfiguration (packages/sequent-core/src/types/hasura/core.rs), which has no JSON Schema; the enum is the event presentation's."
+    },
+    {
+      "row": "tally.configuration.contest_encryption_policy",
+      "enum": "ContestEncryptionPolicy",
+      "reason": "A field of the tally session's TallySessionConfiguration (packages/sequent-core/src/types/hasura/core.rs), which has no JSON Schema; the enum is the event presentation's."
+    },
+    {
+      "row": "tally.configuration.decoded_ballots_inclusion_policy",
+      "enum": "DecodedBallotsInclusionPolicy",
+      "reason": "A field of the tally session's TallySessionConfiguration (packages/sequent-core/src/types/hasura/core.rs), which has no JSON Schema; the enum is the event presentation's."
+    },
+    {
+      "row": "tally.configuration.delegated_voting_policy",
+      "enum": "DelegatedVotingPolicy",
+      "reason": "A field of the tally session's TallySessionConfiguration (packages/sequent-core/src/types/hasura/core.rs), which has no JSON Schema; the enum is the event presentation's."
+    },
+    {
+      "row": "tally.configuration.weighted_voting_policy",
+      "enum": "WeightedVotingPolicy",
+      "reason": "A field of the tally session's TallySessionConfiguration (packages/sequent-core/src/types/hasura/core.rs), which has no JSON Schema; the enum is the event presentation's."
+    }
+  ],
+  "no_enum": [
+    {
+      "row": "event.presentation.automatic_recount_policy",
+      "product": "ovcs",
+      "rationale": "Declared only in TypeScript (packages/ui-core/src/types/ElectionEventPresentation.ts:309); sequent-core's ElectionEventPresentation has no such field."
+    },
+    {
+      "row": "election.presentation.initialization_report_generated",
+      "product": "ovcs",
+      "rationale": "Declared only in TypeScript (packages/ui-core/src/types/ElectionPresentation.ts:89); sequent-core's ElectionPresentation has no such field."
+    },
+    {
+      "row": "contest.presentation.enable_checkable_lists",
+      "product": "ovcs",
+      "rationale": "sequent-core stores it as free text (packages/sequent-core/src/ballot.rs:2082); the levels are the TypeScript enum's."
+    },
+    {
+      "row": "contest.presentation.collapsible_lists",
+      "product": "ovcs",
+      "rationale": "sequent-core stores it as free text (packages/sequent-core/src/ballot.rs:2083); the levels are the TypeScript enum's."
+    },
+    {
+      "row": "candidate.presentation.invalid_vote_position",
+      "product": "ovcs",
+      "rationale": "sequent-core stores it as free text (packages/sequent-core/src/ballot.rs:515); the levels are the TypeScript enum's."
+    },
+    {
+      "row": "event.presentation.automatic_recount_policy",
+      "product": "release-10.1",
+      "rationale": "Declared only in TypeScript (packages/ui-core/src/types/ElectionEventPresentation.ts:249); sequent-core's ElectionEventPresentation has no such field."
+    },
+    {
+      "row": "election.presentation.initialization_report_generated",
+      "product": "release-10.1",
+      "rationale": "Declared only in TypeScript (packages/ui-core/src/types/ElectionPresentation.ts:69); sequent-core's ElectionPresentation has no such field."
+    },
+    {
+      "row": "contest.presentation.enable_checkable_lists",
+      "product": "release-10.1",
+      "rationale": "sequent-core stores it as free text (packages/sequent-core/src/ballot.rs:1686); the levels are the TypeScript enum's."
+    },
+    {
+      "row": "contest.presentation.collapsible_lists",
+      "product": "release-10.1",
+      "rationale": "sequent-core stores it as free text (packages/sequent-core/src/ballot.rs:1687); the levels are the TypeScript enum's."
+    },
+    {
+      "row": "candidate.presentation.invalid_vote_position",
+      "product": "release-10.1",
+      "rationale": "sequent-core stores it as free text (packages/sequent-core/src/ballot.rs:479); the levels are the TypeScript enum's."
+    }
+  ],
+  "unreachable": []
+}

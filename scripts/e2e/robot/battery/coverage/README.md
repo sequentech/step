@@ -8,7 +8,7 @@
 The evidence and family schemas are the release ones; every new key is optional.
 
 - The denominator is the **OVCS** rows of the field index: 246 rows in 38 scopes, 113 finite domains,
-  260 levels, with the OVCS levels of a branch-labelled cell (`voter_signing_policy` has
+  268 levels, with the OVCS levels of a branch-labelled cell (`voter_signing_policy` has
   `with-credential`). The election column `initialization_report_generated` and the presentation key
   `election.presentation.initialization_report_generated` are two rows. Evidence for a release-only
   row is a structural problem.
@@ -26,6 +26,8 @@ The evidence and family schemas are the release ones; every new key is optional.
 - Strict also fails on a repeated evidence entry, a case executed in more than one output, and a
   shard artifact that no `--expect-shard` names.
 - New output `row-states.json`, and the two-credit table at the top of `coverage.md`.
+- New: the variant check against the Rust enums, `enum-variants.json`, and the credit split
+  (below).
 
 ## Inputs
 
@@ -33,7 +35,7 @@ The evidence and family schemas are the release ones; every new key is optional.
 
 1. the denominator: OVCS rows of
    `docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-fields.md`
-   (a row whose source cell links the OVCS revision), pinned at 246 / 38 / 113 / 260. A different
+   (a row whose source cell links the OVCS revision), pinned at 246 / 38 / 113 / 268. A different
    count fails every mode;
 2. every `battery/*/evidence.json`, a list of entries:
    `scope`, `field`, `value` (a finite level, `""` for the row, `*` for the whole row when
@@ -64,6 +66,70 @@ A refusal shows only that one value is refused. It credits the level's behaviour
 `area.annotations.tally_operation = aggregate-results` (refused by both counting methods) beside the
 observed `process-ballots-all` and `skip-candidate-results`. A refusal that holds only in some
 combination with other settings is `refusal only`.
+
+## Rust enum variants
+
+The field index lists levels by hand; the variant check compares them with the Rust types, so a
+variant added in Rust is noticed even when nobody edits the index.
+
+- `coverage/rust-enums/<product>.json` (`ovcs.json`, `release-10.1.json`) is the JSON Schema that
+  sequent-core's `battery_enum_schema` example writes from `schemars::JsonSchema`: under `roots`,
+  the presentation and status structs by the field-index scope they are stored at (for example
+  `event.presentation` is `ElectionEventPresentation`); under `types`, enums whose field is stored
+  as text or in a struct without a schema (`CountingAlgType`, `TallyOperation`, `VotingChannel`,
+  ...). Variant names are the serialized (serde-renamed) ones. Descriptions and defaults are left
+  out, so a doc comment does not change the file. Regenerate it from `packages/`:
+
+  ```bash
+  cargo run --locked -p sequent-core --features default_features \
+      --example battery_enum_schema -- --out ../scripts/e2e/robot/battery/coverage/rust-enums/<product>.json
+  ```
+
+  The core-lane case `election/enum_schema.robot` runs the example and fails, naming the paths
+  that differ, when the committed file is not its output.
+- A row of finite levels maps to its enum through the struct field it names: the root of the
+  longest scope prefix, then each remaining scope segment and the field, through `Option`s, map
+  values and list items. Where the field is text or its struct has no schema, `coverage/enum-map.json`
+  maps it: `rows` (`row`, `enum`, `reason`). A row whose levels have no Rust enum (TypeScript-only,
+  or free text in Rust) is listed under `no_enum` with a `file:line` rationale. A row of `false`
+  and `true` is a boolean and needs no entry. An entry may carry `product` to apply to one product.
+- Every mode fails (as on denominator drift) when a variant has no documented level and no
+  `unreachable` entry in `enum-map.json` (`enum`, `variant`, `rationale` with `file:line`), when a
+  documented level names no variant, when a row of finite levels maps to no enum and has no
+  `no_enum` entry, or when an entry is stale (its row is gone, the struct field already maps it, the
+  variant is documented or does not exist). The dry run's coverage step therefore catches them.
+- A variant that is declared but not implemented is documented as a level whose expected behaviour
+  is a refusal, with a case that shows where the product refuses it. `contest.counting_algorithm`
+  lists all ten `CountingAlgType` variants; velvet counts only `plurality-at-large` and
+  `instant-runoff`, and the import, publication and vote accept the other eight, so
+  `tally/counting_algorithms_stack.robot` holds one election per algorithm whose tally is held with
+  `TallyTypeNotImplemented` and stores no results (a `refused-level` each).
+- `enum-variants.json` (beside `coverage.md`) gives, per enum, its source file, the rows that map
+  to it and each variant's `documented`, `state`, `credits`, `cases` and, when unreachable, its
+  `rationale`:
+
+  ```json
+  {"version": 1, "product": "ovcs", "enums": [{"enum": "CountingAlgType",
+    "source": "packages/sequent-core/src/types/ceremonies.rs", "rows": ["contest.counting_algorithm"],
+    "variants": [{"variant": "borda", "documented": true, "state": "refused", "credits": ["refusal"],
+      "cases": [{"source": "scripts/e2e/robot/battery/tally/counting_algorithms_stack.robot",
+                 "name": "A contest counted by borda holds the tally without results"}],
+      "rationale": null}]}]}
+  ```
+
+## Credit split
+
+Each row and finite level also gets the kinds of case its evidence names, whatever the verdict
+(whether they passed is the row state's business): `runtime` (an observed `portal-behaviour`,
+`service-behaviour`, `tally-behaviour` or `core-library` case), `admin` (an observed
+`admin-authoring` case), `storage` (a read-back, or a `storage` or `ignored-path` credit),
+`refusal` (an `expected-refusal` case). Its state is the strongest of `runtime`, `refused`,
+`unreachable` (an unreachable record), `admin-only`, `storage-only` and `missing`. `row-states.json`
+adds `credits`, `credit_state` and `level_credits` (`{"<level>": {"credits": [...], "state": "..."}}`)
+to each row and `credit_split` (levels per state) at the top, beside the keys readers already use.
+`coverage.md` lists the levels "Covered only through the admin form" and "Covered only by storage
+read-back" with their cases. The split does not fail the gate yet: it shows where behaviour rests on
+the admin form or on a read-back alone.
 
 ## Row states
 

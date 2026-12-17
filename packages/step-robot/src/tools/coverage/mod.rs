@@ -41,8 +41,12 @@ mod family;
 mod index;
 mod markdown;
 mod outputs;
+mod split;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod variant_tests;
+mod variants;
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -58,6 +62,7 @@ use serde_json::{json, Map, Value as Json};
 pub use family::check_family;
 pub use index::{branch_levels, index_rows, Row};
 pub use outputs::{read_outputs, Executed};
+pub use variants::SCHEMA_DIR as ENUM_SCHEMA_DIR;
 
 use crate::libraries::product::PRODUCTS;
 use crate::libraries::py;
@@ -187,9 +192,9 @@ pub fn branch_of(product: &str) -> &'static str {
 /// Rows, scopes, finite domains and levels of each product's denominator.
 pub fn expected_for(product: &str) -> [usize; 4] {
     if product == "ovcs" {
-        [246, 38, 113, 260]
+        [246, 38, 113, 268]
     } else {
-        [224, 34, 96, 225]
+        [224, 34, 96, 233]
     }
 }
 
@@ -357,6 +362,8 @@ pub struct Gate {
     pub product: String,
     /// Its branch label in the index.
     pub branch: &'static str,
+    /// Compare the index's levels with the committed Rust enum schema.
+    pub check_variants: bool,
     suites: RefCell<HashMap<String, Option<SuiteCases>>>,
 }
 
@@ -370,6 +377,7 @@ impl Gate {
             expected: expected_for(product),
             product: product.to_string(),
             branch: branch_of(product),
+            check_variants: true,
             suites: RefCell::new(HashMap::new()),
         }
     }
@@ -1615,6 +1623,8 @@ impl Gate {
         let mut report_rows: Vec<Json> = Vec::new();
         let mut row_states: Vec<Json> = Vec::new();
         let mut accounts: Vec<(String, Json, IndexMap<String, Json>)> = Vec::new();
+        let mut level_splits: std::collections::BTreeMap<String, Vec<(String, split::Split)>> =
+            std::collections::BTreeMap::new();
         let empty = Vec::new();
         for row in &mut rows {
             let mine = by_row
@@ -1623,6 +1633,16 @@ impl Gate {
             let name = row.name();
             let state = row_state(row, mine, options.require_integration);
             let mut record = state_record(row, mine, &state);
+            let levels: Vec<(String, split::Split)> = row
+                .discrete
+                .iter()
+                .map(|level| (level.clone(), split::level_split(mine, level)))
+                .collect();
+            let whole = split::split_of(mine);
+            record.insert("credits".into(), json!(whole.credit_list()));
+            record.insert("credit_state".into(), json!(whole.state()));
+            record.insert("level_credits".into(), split::levels_json(&levels));
+            level_splits.insert(name.clone(), levels);
             problems.extend(self.reader_conflicts(row, mine));
             let assumed: Vec<Entry> = mine
                 .iter()
@@ -1818,6 +1838,12 @@ impl Gate {
         for record in &row_states {
             states.add(record["state"].as_str().unwrap_or_default());
         }
+        object.insert("credit_split".into(), credit_split(&rows, &level_splits));
+        if self.check_variants {
+            let checked = variants::check(&self.root, base, &self.product, &rows, &level_splits)?;
+            object.insert("enum_variants".into(), checked.document);
+            object.insert("enum_variant_problems".into(), json!(checked.problems));
+        }
         object.insert("row_states".into(), Json::Array(row_states.clone()));
         object.insert("states".into(), states.json());
         let covered = states.get("covered");
@@ -1879,6 +1905,39 @@ impl Gate {
         object.insert("outputs".into(), Json::Object(outputs_json));
         Ok(report)
     }
+}
+
+/// Levels per split state, and the levels observed only through the admin
+/// form or only by a storage read-back, with their cases.
+fn credit_split(
+    rows: &[Row],
+    splits: &std::collections::BTreeMap<String, Vec<(String, split::Split)>>,
+) -> Json {
+    let mut counts: IndexMap<&str, usize> = split::SPLIT_STATES.iter().map(|s| (*s, 0)).collect();
+    let mut only: IndexMap<&str, Vec<Json>> = IndexMap::new();
+    for state in [split::STATE_ADMIN_ONLY, split::STATE_STORAGE_ONLY] {
+        only.insert(state, Vec::new());
+    }
+    for row in rows {
+        let name = row.name();
+        for (level, split) in splits.get(&name).into_iter().flatten() {
+            let state = split.state();
+            *counts.entry(state).or_insert(0) += 1;
+            if let Some(list) = only.get_mut(state) {
+                let cases: Vec<Json> = split
+                    .cases
+                    .iter()
+                    .map(|(suite, case)| json!({"suite": suite, "case": case}))
+                    .collect();
+                list.push(json!({"row": name, "level": level, "cases": cases}));
+            }
+        }
+    }
+    json!({
+        "levels": object(counts.into_iter().map(|(k, v)| (k.to_string(), json!(v)))),
+        "admin_only": only[split::STATE_ADMIN_ONLY],
+        "storage_only": only[split::STATE_STORAGE_ONLY],
+    })
 }
 
 fn integration_account(rows: &[(String, Json, IndexMap<String, Json>)]) -> Json {
@@ -2449,12 +2508,19 @@ fn run_with(gate: &Gate, options: &Options) -> Result<u8> {
         "denominator": report["denominator"],
         "credit_totals": report["credit_totals"],
         "states": report["states"],
+        "credit_split": report["credit_split"]["levels"],
         "rows": report["row_states"],
     });
     std::fs::write(
         Path::new(&report_dir).join("row-states.json"),
         indented.write(&states),
     )?;
+    if !report["enum_variants"].is_null() {
+        std::fs::write(
+            Path::new(&report_dir).join(variants::OUTPUT),
+            indented.write(&report["enum_variants"]),
+        )?;
+    }
     let counted: Vec<String> = ROW_STATES
         .iter()
         .filter_map(|name| {
@@ -2493,6 +2559,19 @@ fn run_with(gate: &Gate, options: &Options) -> Result<u8> {
     .collect();
     if actual != gate.expected.map(|n| n as u64) {
         eprintln!("The reviewed index drifted: {}", repr(index));
+        return Ok(1);
+    }
+    if let Some(problems) = report["enum_variant_problems"]
+        .as_array()
+        .filter(|problems| !problems.is_empty())
+    {
+        eprintln!(
+            "The field index's levels and the Rust enums disagree ({} problems):",
+            problems.len()
+        );
+        for line in problems {
+            eprintln!("{}", py_str(line));
+        }
         return Ok(1);
     }
     if options.strict && (length("problems") > 0 || length("failures") > 0) {

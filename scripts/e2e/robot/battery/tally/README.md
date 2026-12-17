@@ -118,6 +118,11 @@ an approved paper count, is held only by the open rules F17 to F20.
 - `batch_anonymity_stack.robot`: under warn an area of four voters is counted; under refuse it holds
   the tally without results, and areas of five voters are counted.
 - `area_operations_stack.robot`: an area's tally operation overriding its algorithm's default.
+- `counting_algorithms_stack.robot`: one complete election per counting algorithm that sequent-core's
+  `CountingAlgType` declares and velvet does not count (the borda variants, pairwise-beta, the desborda
+  variants, cumulative). Import, publication and voting accept each, so the case asserts what happens:
+  the tally is held, its log names `TallyTypeNotImplemented` and the algorithm, and no results are
+  stored. Each is a `refused-level` of `contest.counting_algorithm`.
 - `sheet_import_stack.robot`: the canonical CSV import preview resolves areas by name and bounds a
   cumulative contest's marks by `cumulative_number_of_checkboxes`.
 - `ceremony_stack.robot`: native trustees; the automated policy completes and allows publication,

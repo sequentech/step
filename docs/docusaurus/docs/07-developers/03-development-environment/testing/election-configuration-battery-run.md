@@ -37,6 +37,15 @@ whose only public contract is storage and from objects checked through their chi
 The four instant-runoff examples with approved sheets record current behaviour while the
 expected rule is unsettled. They cannot establish that a particular policy is correct.
 
+The coverage gate also checks the field index's levels against the Rust enums: the committed JSON
+Schema of sequent-core's configuration types (`scripts/e2e/robot/battery/coverage/rust-enums/`,
+written by the `battery_enum_schema` example and kept current by a core-lane case) gives each
+enum's serialized variants. A variant without a documented level or an `unreachable` record, or a
+level that names no variant, fails every mode, the dry run included. `enum-variants.json` gives the
+state of each variant (runtime, refused, unreachable, admin-only, storage-only or missing), and
+`coverage.md` lists the levels covered only through the admin form or only by a storage read-back.
+The coverage README (`scripts/e2e/robot/battery/coverage/README.md`) describes both.
+
 ## Lanes
 
 Every case carries exactly one lane tag and one `layer:` tag. Every lane runs with **step-robot**

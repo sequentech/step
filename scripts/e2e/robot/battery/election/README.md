@@ -27,15 +27,16 @@ may add product-only settings under `products.<product>`.
 | `import_check_stack.robot` | `lane-stack` | Values the OVCS import check refuses before any import task |
 | `publication_stack.robot` | `lane-stack` | Settings read back from the published ballot style |
 | `tally_results_database_stack.robot` | `lane-stack` | Columns carried into the tally results database |
+| `enum_schema.robot` | `lane-core` | The committed Rust enum schema the coverage gate's variant check reads is what sequent-core's types give (`battery_enum_schema` example) |
 
 ## Running
 
-`lane-core` needs only the `battery_rules` example of sequent-core. Build it
+`lane-core` needs only the `battery_rules` and `battery_enum_schema` examples of sequent-core. Build them
 from `packages/` (Cargo reads `packages/.cargo/config.toml` only from there),
 with the lock file:
 
 ```bash
-cd packages && cargo build --locked -p sequent-core --features default_features --example battery_rules
+cd packages && cargo build --locked -p sequent-core --features default_features --example battery_rules --example battery_enum_schema
 ```
 
 `ElectionRules` (step-robot) looks for the binary in `$STEP_E2E_BATTERY_RULES`, then
