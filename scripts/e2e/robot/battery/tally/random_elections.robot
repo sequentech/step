@@ -25,8 +25,8 @@ ${RANDOM_SEED}           1
 ${RANDOM_EXTRA_SEEDS}    0
 
 *** Test Cases ***
-Velvet counts the random elections of the fixed and regression seeds as the reference does
-    Given the random elections of the fixed and regression seeds
+Velvet counts the random elections of the fixed seeds and the pinned elections as the reference does
+    Given the random elections of the fixed seeds and the pinned elections
     And ${RANDOM_EXTRA_SEEDS} more seeds derived from ${RANDOM_SEED}
     When velvet counts each election
     Then every count matches the reference and keeps the invariants

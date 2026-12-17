@@ -81,6 +81,26 @@ fn strip_chars<'a>(text: &'a str, chars: &[char]) -> &'a str {
     text.trim_matches(|c| chars.contains(&c))
 }
 
+/// Every backticked level of one branch in a "Declared values" cell, however
+/// few: a row with fewer than two has no finite levels ([`branch_levels`]),
+/// but the variant check still compares them with the field's enum.
+pub fn branch_tokens(cell: &str, branch: &str) -> Vec<String> {
+    let ovcs = branch == "OVCS";
+    let mut part = cell;
+    if let Some((before, after)) = cell.split_once("/ OVCS") {
+        part = if ovcs { after } else { before };
+    } else if cell.starts_with("OVCS") {
+        if let Some((before, after)) = cell.split_once("/ 10.1") {
+            part = if ovcs { before } else { after };
+        }
+    }
+    let part = BRANCH_PREFIX.replace(part.trim(), "").into_owned();
+    LEVEL
+        .captures_iter(&part)
+        .map(|found| found[1].to_string())
+        .collect()
+}
+
 /// The finite levels of one branch in a "Declared values" cell, and any prose beside them.
 pub fn branch_levels(cell: &str, branch: &str) -> (Vec<String>, String) {
     let ovcs = branch == "OVCS";

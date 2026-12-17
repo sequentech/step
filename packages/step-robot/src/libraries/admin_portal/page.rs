@@ -316,10 +316,13 @@ pub fn operation(body: Option<&str>) -> String {
 }
 
 /// The request events GraphQL traffic is followed by.
+/// The request events [`GraphqlTraffic`] follows, its ends first: a request
+/// whose start it sees is then sure to have its end seen too, even when
+/// events arrive while it subscribes.
 const TRAFFIC_EVENTS: [EventKind; 3] = [
-    EventKind::Request,
     EventKind::RequestFinished,
     EventKind::RequestFailed,
+    EventKind::Request,
 ];
 
 /// The admin portal's GraphQL requests from the moment a save is clicked.
@@ -346,17 +349,23 @@ impl<'p, P: Traffic> GraphqlTraffic<'p, P> {
     /// The driver's error.
     pub fn new(page: &'p P) -> Result<Self, Error> {
         let pending: Rc<RefCell<Vec<P::Request>>> = Rc::default();
+        // Requests that ended before their start was seen: their start, if it
+        // comes, opens nothing.
+        let ended: Rc<RefCell<Vec<P::Request>>> = Rc::default();
         let mut traffic = Self {
             page,
             pending: pending.clone(),
             watches: Vec::new(),
         };
         for kind in TRAFFIC_EVENTS {
-            let pending = pending.clone();
+            let (pending, ended) = (pending.clone(), ended.clone());
             let handler: RequestHandler<P::Request> = if kind == EventKind::Request {
                 Box::new(move |request| {
                     let (method, url, _) = P::parts(request);
-                    if method == "POST" && url.contains("/v1/graphql") {
+                    let mut ended = ended.borrow_mut();
+                    if let Some(index) = ended.iter().position(|done| done == request) {
+                        ended.remove(index);
+                    } else if method == "POST" && url.contains("/v1/graphql") {
                         pending.borrow_mut().push(request.clone());
                     }
                 })
@@ -365,6 +374,8 @@ impl<'p, P: Traffic> GraphqlTraffic<'p, P> {
                     let mut pending = pending.borrow_mut();
                     if let Some(index) = pending.iter().position(|open| open == request) {
                         pending.remove(index);
+                    } else {
+                        ended.borrow_mut().push(request.clone());
                     }
                 })
             };
@@ -2292,6 +2303,8 @@ mod tests {
     /// Emits the requests a test scripts for each frame the settle step waits for.
     struct TrafficPage {
         handlers: RefCell<Vec<(usize, EventKind, RequestHandler<FakeRequest>)>>,
+        /// Events that arrive while the page subscribes, by subscription.
+        during_watch: RefCell<Script>,
         next: Cell<usize>,
         script: RefCell<Script>,
         urls: RefCell<Vec<&'static str>>,
@@ -2303,6 +2316,7 @@ mod tests {
         fn new(script: Script, urls: Vec<&'static str>) -> Self {
             Self {
                 handlers: RefCell::default(),
+                during_watch: RefCell::default(),
                 next: Cell::new(0),
                 script: RefCell::new(script),
                 urls: RefCell::new(urls),
@@ -2313,6 +2327,16 @@ mod tests {
 
         fn listening(&self) -> usize {
             self.handlers.borrow().len()
+        }
+
+        fn deliver(&self, events: Vec<(EventKind, FakeRequest)>) {
+            for (kind, request) in events {
+                for (_, listened, handler) in self.handlers.borrow_mut().iter_mut() {
+                    if *listened == kind {
+                        handler(&request);
+                    }
+                }
+            }
         }
     }
 
@@ -2327,6 +2351,13 @@ mod tests {
         ) -> Result<usize, Error> {
             let id = self.next.get();
             self.next.set(id + 1);
+            let events = self
+                .during_watch
+                .borrow()
+                .get(id)
+                .cloned()
+                .unwrap_or_default();
+            self.deliver(events);
             self.handlers.borrow_mut().push((id, kind, handler));
             Ok(id)
         }
@@ -2358,13 +2389,7 @@ mod tests {
             } else {
                 self.script.borrow_mut().remove(0)
             };
-            for (kind, request) in events {
-                for (_, listened, handler) in self.handlers.borrow_mut().iter_mut() {
-                    if *listened == kind {
-                        handler(&request);
-                    }
-                }
-            }
+            self.deliver(events);
             Ok(())
         }
 
@@ -2401,6 +2426,46 @@ mod tests {
         assert!(pending.borrow().is_empty());
         assert!(page.frames.get() >= 4);
         assert_eq!(page.listening(), 0);
+    }
+
+    /// Review 10.1 #8: subscribing to the start first, a request that
+    /// started and ended while the end was being subscribed stayed open.
+    #[test]
+    fn a_request_that_ends_while_the_page_subscribes_is_not_left_open() {
+        let page = TrafficPage::new(vec![vec![], vec![]], vec![]);
+        *page.during_watch.borrow_mut() = vec![
+            vec![],
+            vec![
+                (EventKind::Request, refresh()),
+                (EventKind::RequestFinished, refresh()),
+            ],
+            vec![
+                (EventKind::Request, refresh()),
+                (EventKind::RequestFinished, refresh()),
+            ],
+        ];
+        let traffic = GraphqlTraffic::new(&page).expect("watching");
+        assert!(traffic.settle(0.0, "the save").is_ok());
+    }
+
+    /// An end seen before its start leaves nothing open.
+    #[test]
+    fn an_end_seen_before_its_start_opens_nothing() {
+        let page = TrafficPage::new(
+            vec![
+                vec![
+                    (EventKind::RequestFinished, refresh()),
+                    (EventKind::Request, refresh()),
+                ],
+                vec![],
+                vec![],
+            ],
+            vec![],
+        );
+        let traffic = GraphqlTraffic::new(&page).expect("watching");
+        let pending = traffic.pending.clone();
+        assert!(traffic.settle(10_000.0, "the save").is_ok());
+        assert!(pending.borrow().is_empty());
     }
 
     #[test]

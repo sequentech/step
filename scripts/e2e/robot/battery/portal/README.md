@@ -79,9 +79,10 @@ Core lane (needs only the `battery_audit_ballot` example binary, found through
     packages/target/debug/step-robot --include lane-core scripts/e2e/robot/battery/portal
     (cd packages && cargo test -p step-robot)
 
-Browser lane: `scripts/e2e/run.sh --lanes browser` with
-`STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml`. The overlay
-builds the release voting and admin portals with `packages/Dockerfile.prod` and starts the
+Browser lane: `scripts/e2e/run.sh --lanes browser`. When the browser lane is selected and
+`STEP_E2E_COMPOSE_OVERLAY` names no overlay, run.sh adds
+`.devcontainer/docker-compose-robot-portal.yml` itself, so a selected browser lane always runs
+(set the variable only to use another overlay). The overlay builds the release voting and admin portals with `packages/Dockerfile.prod` and starts the
 Playwright server in Microsoft's pinned Playwright image (`npx playwright-core@<the image's
 version> run-server`). The browser shares the voting portal's network
 namespace, so it reaches the portals at `http://localhost:3000` and `http://127.0.0.1:3002`

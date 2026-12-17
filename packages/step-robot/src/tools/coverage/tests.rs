@@ -2431,3 +2431,27 @@ fn row_states_split_each_levels_credits_and_coverage_md_lists_admin_only_levels(
     );
     assert!(storage.contains("| `fam.policy` | `off` | Off"));
 }
+
+/// Review F8: the enum-schema freshness case is only in supplementary.json,
+/// so a core run that never ran it passed strict coverage.
+#[test]
+fn a_core_run_must_have_run_the_enum_schema_case() {
+    let (_, suite, case) = REQUIRED_CASES[0];
+    let key = (suite.to_string(), case.to_string());
+    let core = RunScope::new(&["core"], "pr");
+    let mut verdicts = Verdicts::new();
+    let found = required_case_problems(&verdicts, &core);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("did not run"), "{found:?}");
+    verdicts.insert(key.clone(), "PASS".to_string());
+    assert!(required_case_problems(&verdicts, &core).is_empty());
+    // A failure is reported where every failed case is; a run without the
+    // core lane needs nothing.
+    verdicts.insert(key, "FAIL".to_string());
+    assert!(required_case_problems(&verdicts, &core).is_empty());
+    let stack = RunScope::new(&["stack"], "pr");
+    assert!(required_case_problems(&Verdicts::new(), &stack).is_empty());
+    let text = std::fs::read_to_string(crate::libraries::fixtures::repository_root().join(suite))
+        .expect("the enum schema suite");
+    assert!(text.contains(case));
+}

@@ -27,25 +27,18 @@ impl Glob {
                 '*' => regex.push_str(".*"),
                 '?' => regex.push('.'),
                 '[' => {
-                    let mut class = String::new();
-                    let mut closed = false;
-                    for next in chars.by_ref() {
-                        if next == ']' {
-                            closed = true;
-                            break;
+                    // As fnmatch reads a class: a leading `!` negates it, and a
+                    // `]` right after the `[` (or the `!`) is a member, so
+                    // `[[]` and `[]]` match a literal bracket.
+                    let rest: String = chars.clone().collect();
+                    match fnmatch_class(&rest) {
+                        Some((class, used)) => {
+                            regex.push_str(&class);
+                            for _ in 0..used {
+                                chars.next();
+                            }
                         }
-                        class.push(next);
-                    }
-                    if closed && !class.is_empty() {
-                        let class = class
-                            .strip_prefix('!')
-                            .map(|rest| format!("^{rest}"))
-                            .unwrap_or(class);
-                        regex.push('[');
-                        regex.push_str(&class.replace('\\', "\\\\"));
-                        regex.push(']');
-                    } else {
-                        regex.push_str(&regex::escape(&format!("[{class}")));
+                        None => regex.push_str(&regex::escape("[")),
                     }
                 }
                 other => regex.push_str(&regex::escape(&other.to_string())),
@@ -61,6 +54,41 @@ impl Glob {
     pub fn matches(&self, text: &str) -> bool {
         self.0.is_match(&normalize(text))
     }
+}
+
+/// The regex class of the fnmatch class that `rest` (what follows a `[`)
+/// starts, and how many characters of `rest` it used, its `]` included;
+/// `None` when no `]` closes it, so the `[` is a literal.
+fn fnmatch_class(rest: &str) -> Option<(String, usize)> {
+    let chars: Vec<char> = rest.chars().collect();
+    let mut index = 0;
+    let negated = chars.first() == Some(&'!');
+    if negated {
+        index += 1;
+    }
+    let first = index;
+    while index < chars.len() && (chars[index] != ']' || index == first) {
+        index += 1;
+    }
+    if index >= chars.len() {
+        return None;
+    }
+    let mut class = String::from(if negated { "[^" } else { "[" });
+    for &member in &chars[first..index] {
+        // `-` keeps making ranges; anything else a regex class reads
+        // (`[`, `]`, `\`, `^`, `&&`, `~~`) is a member.
+        if member != '-' && regex_syntax_meta(member) {
+            class.push('\\');
+        }
+        class.push(member);
+    }
+    class.push(']');
+    Some((class, index + 1))
+}
+
+/// Whether `character` means something in a regex class.
+fn regex_syntax_meta(character: char) -> bool {
+    matches!(character, '[' | ']' | '\\' | '^' | '&' | '~')
 }
 
 /// A tag pattern with Robot's `AND`, `OR` and `NOT` operators.
@@ -223,6 +251,27 @@ mod tests {
 
     fn pattern(text: &str) -> TagPattern {
         TagPattern::new(text).expect("a valid pattern")
+    }
+
+    /// The coordinator's replay selects a case whose name has brackets with
+    /// Robot's literal-bracket glob `[[]`, which step-robot refused.
+    #[test]
+    fn a_bracket_class_matches_a_literal_bracket_as_fnmatch_does() {
+        let name = "Velvet counts [seed 30] as the reference does";
+        let glob = |text: &str| Glob::new(text).expect(text);
+        assert!(glob("Velvet counts [[]seed 30] as the reference does").matches(name));
+        assert!(glob("*[[]seed 30[]]*").matches(name));
+        assert!(glob("*[]]*").matches(name));
+        assert!(!glob("*[[]seed 31]*").matches(name));
+        assert!(glob("seed [!a-z]").matches("seed 3"));
+        assert!(!glob("seed [!0-9]").matches("seed 3"));
+        assert!(glob("a[^]b").matches("a^b"));
+        assert!(glob("a[&~]b").matches("a~b"));
+        // An unclosed class is a literal bracket.
+        assert!(glob("a[b").matches("a[b"));
+        assert!(glob("a[]").matches("a[]"));
+        // A reversed range is still malformed.
+        assert!(Glob::new("lane-[z-a]").is_err());
     }
 
     #[test]

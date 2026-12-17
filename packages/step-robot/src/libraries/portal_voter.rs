@@ -957,10 +957,20 @@ pub fn enter_ballot_list<P: Surface>(
     Ok(())
 }
 
+/// How many diagnostic screenshots this process took: each gets its own name.
+static DIAGNOSTICS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The name of the next diagnostic screenshot of `step`, never one taken
+/// before, so a second sign-in diagnosis does not replace the first.
+fn diagnostic_name(step: &str) -> String {
+    let number = DIAGNOSTICS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    format!("browser/diagnostics/{step}-{number}")
+}
+
 /// Keycloak's visible error text, and a screenshot when the page may be captured.
 fn diagnose(page: &Page, step: &str) -> Result<String, Failure> {
     let mut detail = format!("visible login error: {}", session::login_error(page)?);
-    let name = format!("browser/diagnostics/{step}");
+    let name = diagnostic_name(step);
     match session::screenshot(
         page,
         &name,
@@ -1061,15 +1071,26 @@ fn kw_check_no_text(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
 ///
 /// # Errors
 /// When the portal treats the election as a demo, or nothing appears.
-pub fn open_start_screen(page: &Page) -> Result<(), Failure> {
-    if first_visible(page, &[("chooser", CLICK_TO_VOTE), ("start", START_VOTING)])? == "chooser" {
+pub fn open_start_screen<P: Surface>(page: &P) -> Result<(), Failure> {
+    let first_visible = |choices| session::first_visible(page, choices, TRANSITION_MS);
+    if first_visible(&[("chooser", CLICK_TO_VOTE), ("start", START_VOTING)])? == "chooser" {
         page.locator(CLICK_TO_VOTE).first().click()?;
     }
-    if first_visible(page, &[("start", START_VOTING), ("demo", DEMO_DIALOG)])? == "demo" {
-        return Err(assertion("The portal treats the election as a demo"));
+    // The demo dialog opens over the start screen, whose button stays
+    // visible under it: the dialog is looked for first, and again once the
+    // button shows.
+    let reached = first_visible(&[("demo", DEMO_DIALOG), ("start", START_VOTING)])?;
+    if reached == "demo" || page.locator(DEMO_DIALOG).first().is_visible()? {
+        return Err(assertion(DEMO_MESSAGE));
     }
     Ok(())
 }
+
+/// Why the start screen shows the demo dialog (`showDemo` in
+/// `packages/voting-portal/src/store/ballotStyles/ballotStylesSlice.ts`).
+const DEMO_MESSAGE: &str = "The start screen shows the portal's demo dialog: the election's \
+     ballot style was published to a demo key (ballot_eml.public_key.is_demo), or the session \
+     is a preview (sessionStorage isDemo)";
 
 fn kw_open_start_screen(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
     on(ctx, |me, _| open_start_screen(&page(me, "locator")?))
@@ -1592,6 +1613,21 @@ mod tests {
     use super::*;
     use crate::browser::session::DIALOG_CHARS;
     use crate::libraries::fake_page::{FakePage, State};
+
+    /// Review 10.1 #14: the start button stays visible under the demo
+    /// dialog, so the start screen was taken as reached.
+    #[test]
+    fn the_demo_dialog_over_the_start_screen_is_reported() {
+        let demo = FakePage::showing(&[(START_VOTING, "Start"), (DEMO_DIALOG, "Demo")]);
+        let error = open_start_screen(&demo).expect_err("a demo");
+        assert!(error.message.contains("demo dialog"), "{}", error.message);
+        assert!(open_start_screen(&FakePage::showing(&[(START_VOTING, "Start")])).is_ok());
+    }
+
+    #[test]
+    fn diagnostic_screenshots_never_share_a_name() {
+        assert_ne!(diagnostic_name("sign-in"), diagnostic_name("sign-in"));
+    }
 
     #[test]
     fn a_page_capture_masks_the_header_s_voter_details_and_the_audit_data() {

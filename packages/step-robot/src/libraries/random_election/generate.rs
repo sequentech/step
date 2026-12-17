@@ -19,7 +19,7 @@
 use std::path::Path;
 
 use serde_json::Value as Json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::model::{
     Algorithm, Area, Ballot, BlankPolicy, Candidate, CandidateKind, Channel, Contest, Election,
@@ -55,26 +55,30 @@ pub const APPLIED: [&str; 16] = [
 
 const SYSTEM_ALGORITHM: &str = "system.algorithm";
 const SYSTEM_GEOGRAPHY: &str = "system.geography";
-const SYSTEM_WEIGHT: &str = "system.weight";
+pub(super) const SYSTEM_WEIGHT: &str = "system.weight";
 const SYSTEM_SHEET: &str = "system.paper_sheet";
-const MARKS_INVALID: &str = "marks.invalid";
-const MARKS_OVER: &str = "marks.over";
-const MARKS_UNDER: &str = "marks.under";
-const MARKS_BLANK: &str = "marks.blank";
-const RANKS_DUPLICATES: &str = "ranks.duplicates";
-const RANKS_GAPS: &str = "ranks.gaps";
+pub(super) const MARKS_INVALID: &str = "marks.invalid";
+pub(super) const MARKS_OVER: &str = "marks.over";
+pub(super) const MARKS_UNDER: &str = "marks.under";
+pub(super) const MARKS_BLANK: &str = "marks.blank";
+pub(super) const RANKS_DUPLICATES: &str = "ranks.duplicates";
+pub(super) const RANKS_GAPS: &str = "ranks.gaps";
 const RANKS_BALLOTS: &str = "ranks.ballots";
-const RANKS_TIE_BREAKING: &str = "ranks.tie_breaking";
+pub(super) const RANKS_TIE_BREAKING: &str = "ranks.tie_breaking";
 const SHEETS_CHANNEL: &str = "sheets.sheet_channel";
 const SHEETS_STATUS: &str = "sheets.latest_status";
 const SHEETS_SCOPE: &str = "sheets.scope";
-const WEIGHTS_TURNOUT: &str = "weights.turnout";
+pub(super) const WEIGHTS_TURNOUT: &str = "weights.turnout";
 
 const NESTED: &str = "parent-and-two-children";
 const AREA_WEIGHTED: &str = "area-weighted";
+/// The `system.weight` level without area weights.
+pub(super) const UNWEIGHTED: &str = "unweighted";
 const APPROVED_SHEET: &str = "approved";
 const PARENT_SCOPE: &str = "parent";
 const ONE_ABSTENTION: &str = "one-abstention";
+/// The `weights.turnout` level where every voter votes.
+pub(super) const FULL_TURNOUT: &str = "all";
 const EQUAL_RANKS: &str = "attempt-equal-ranks";
 const GAP_RANKS: &str = "attempt-gap";
 const EXHAUSTED_RANKS: &str = "exhausted-ranking";
@@ -86,9 +90,26 @@ const AREA_NAMES: [&str; 4] = ["North", "South", "East", "West"];
 const CONTEST_NAMES: [&str; 3] = ["Mayor", "Council", "Treasurer"];
 const CANDIDATE_NAMES: [&str; 6] = ["Ada", "Bo", "Cy", "Di", "Ed", "Flo"];
 const BLANK_NAME: &str = "Blank vote";
+const WRITE_IN_NAME: &str = "Write-in";
+/// What voters write on a write-in line: capitals, which both of the
+/// codec's character maps hold.
+const WRITTEN: [&str; 3] = ["GUS", "HAL", "IVY"];
+/// Percent of plurality contests with a write-in line.
+const WRITE_IN_LINE: usize = 25;
 
-/// Fewest and most areas per election.
-pub const AREAS: (u64, u64) = (2, 4);
+/// Fewest and most areas per election: one under `one-area`, a parent with
+/// two or three children (and sometimes one more area beside it) under
+/// `parent-and-two-children`.
+pub const AREAS: (u64, u64) = (1, 5);
+/// Percent of nested elections with one more area beside the parent, so the
+/// contest also adds up areas side by side.
+const BESIDE_PARENT: usize = 35;
+/// Percent of contests after the first counted by the other algorithm, so
+/// one election mixes plurality and instant-runoff contests.
+const MIXED: usize = 25;
+/// Percent of ranked contests that rank fewer candidates than they have
+/// (`max_votes` one below the candidates), where a voter can over-rank.
+const SHORT_RANKING: usize = 35;
 /// Contests per election.
 pub const CONTESTS: (u64, u64) = (1, 3);
 /// Ordinary candidates per contest.
@@ -201,6 +222,19 @@ impl Plan {
         Ok(Self { batteries })
     }
 
+    /// The levels the feasible rows give `factor` (`battery.factor`).
+    pub fn levels(&self, factor: &str) -> BTreeSet<String> {
+        let Some((battery, name)) = factor.split_once('.') else {
+            return BTreeSet::new();
+        };
+        self.batteries
+            .iter()
+            .filter(|(id, _)| id == battery)
+            .flat_map(|(_, rows)| rows.iter())
+            .filter_map(|row| row.get(name).cloned())
+            .collect()
+    }
+
     /// One feasible row per battery; the applied factors, `battery.factor` to level.
     fn draw(&self, draw: &mut Draw) -> BTreeMap<String, String> {
         let mut factors = BTreeMap::new();
@@ -253,7 +287,17 @@ pub fn generate(plan: &Plan, seed: u64, product: &str) -> Result<Election, Strin
     };
     let areas = areas(&mut draw, &factors);
     let contests: Vec<Contest> = (0..draw.between(CONTESTS.0, CONTESTS.1))
-        .map(|index| contest(&mut draw, index as usize, algorithm, &policies))
+        .map(|index| {
+            let own = if index > 0 && draw.chance(MIXED) {
+                match algorithm {
+                    Algorithm::PluralityAtLarge => Algorithm::InstantRunoff,
+                    Algorithm::InstantRunoff => Algorithm::PluralityAtLarge,
+                }
+            } else {
+                algorithm
+            };
+            contest(&mut draw, index as usize, own, &policies)
+        })
         .collect();
     let ballots = ballots(&mut draw, &factors, &areas, &contests);
     let sheets = if text(&factors, SYSTEM_SHEET) == APPROVED_SHEET {
@@ -276,26 +320,26 @@ pub fn generate(plan: &Plan, seed: u64, product: &str) -> Result<Election, Strin
 fn areas(draw: &mut Draw, factors: &BTreeMap<String, String>) -> Vec<Area> {
     let nested = text(factors, SYSTEM_GEOGRAPHY) == NESTED;
     let weighted = text(factors, SYSTEM_WEIGHT) == AREA_WEIGHTED;
-    let count = if nested {
-        draw.between(AREAS.0 + 1, AREAS.1)
+    let area = |name: &str, parent: Option<usize>| Area {
+        name: name.to_string(),
+        parent,
+        weight: None,
+        abstentions: 0,
+    };
+    let mut areas = Vec::new();
+    if nested {
+        areas.push(area(PARENT_AREA, None));
+        let children = draw.between(2, 3) as usize;
+        for name in AREA_NAMES.iter().take(children) {
+            areas.push(area(name, Some(0)));
+        }
+        if draw.chance(BESIDE_PARENT) {
+            areas.push(area(AREA_NAMES[AREA_NAMES.len() - 1], None));
+        }
     } else {
-        draw.between(AREAS.0, AREAS.1)
-    } as usize;
-    let mut areas: Vec<Area> = (0..count)
-        .map(|index| {
-            let (name, parent) = match (nested, index) {
-                (true, 0) => (PARENT_AREA, None),
-                (true, _) => (AREA_NAMES[index - 1], Some(0)),
-                (false, _) => (AREA_NAMES[index], None),
-            };
-            Area {
-                name: name.to_string(),
-                parent,
-                weight: None,
-                abstentions: 0,
-            }
-        })
-        .collect();
+        // one-area: the election has one area.
+        areas.push(area(AREA_NAMES[0], None));
+    }
     if weighted {
         for area in &mut areas {
             area.weight = Some(draw.between(1, 5));
@@ -324,6 +368,14 @@ fn contest(draw: &mut Draw, index: usize, algorithm: Algorithm, policies: &Polic
         .collect();
     let (seats, max_votes) = match algorithm {
         Algorithm::PluralityAtLarge => {
+            // Write-in lines in plurality contests only: the voting portal
+            // offers them on plurality ballots.
+            if draw.chance(WRITE_IN_LINE) {
+                candidates.push(Candidate {
+                    name: WRITE_IN_NAME.to_string(),
+                    kind: CandidateKind::WriteIn,
+                });
+            }
             if draw.chance(30) {
                 candidates.push(Candidate {
                     name: BLANK_NAME.to_string(),
@@ -333,7 +385,10 @@ fn contest(draw: &mut Draw, index: usize, algorithm: Algorithm, policies: &Polic
             let seats = draw.between(1, (ordinary - 1).min(3));
             (seats, (seats + draw.between(0, 1)).min(ordinary))
         }
-        Algorithm::InstantRunoff => (1, ordinary),
+        Algorithm::InstantRunoff => {
+            let short = ordinary > 2 && draw.chance(SHORT_RANKING);
+            (1, if short { ordinary - 1 } else { ordinary })
+        }
     };
     Contest {
         name: CONTEST_NAMES[index].to_string(),
@@ -393,7 +448,10 @@ fn ballots(
                 .iter()
                 .zip(rankings.iter_mut())
                 .map(|(contest, ranking)| match contest.algorithm {
-                    Algorithm::PluralityAtLarge => plurality_vote(draw, contest),
+                    Algorithm::PluralityAtLarge => {
+                        let vote = plurality_vote(draw, contest);
+                        written(draw, contest, vote)
+                    }
                     Algorithm::InstantRunoff => ranked_vote(draw, factors, contest, ranking),
                 })
                 .collect();
@@ -419,6 +477,21 @@ fn some_of(draw: &mut Draw, candidates: &[usize], count: u64) -> Vec<usize> {
     chosen
 }
 
+/// The names a voter writes on the write-in lines they marked.
+fn written(draw: &mut Draw, contest: &Contest, mut vote: Vote) -> Vote {
+    for mark in &vote.marks {
+        let line = contest
+            .candidates
+            .get(mark.candidate)
+            .is_some_and(|candidate| candidate.kind == CandidateKind::WriteIn);
+        if line {
+            let name = WRITTEN[draw.below(WRITTEN.len())];
+            vote.write_ins.insert(mark.candidate, name.to_string());
+        }
+    }
+    vote
+}
+
 /// A plurality voter: mostly valid marks, up to the maximum, and sometimes a
 /// blank, explicit blank, explicit invalid, mixed or over-voted contest.
 fn plurality_vote(draw: &mut Draw, contest: &Contest) -> Vote {
@@ -442,11 +515,13 @@ fn plurality_vote(draw: &mut Draw, contest: &Contest) -> Vote {
                 } else {
                     valid(draw)
                 },
+                ..Vote::default()
             }
         }
         (14..=19, Some(blank)) => Vote {
             explicit_invalid: false,
             marks: marks(&[blank]),
+            ..Vote::default()
         },
         // The disabling policy keeps a voter from marking past the maximum.
         (20..=25, _)
@@ -457,6 +532,7 @@ fn plurality_vote(draw: &mut Draw, contest: &Contest) -> Vote {
             Vote {
                 explicit_invalid: false,
                 marks: marks(&some_of(draw, &ordinary, count)),
+                ..Vote::default()
             }
         }
         (26..=29, Some(blank)) if max > 1 => {
@@ -465,11 +541,13 @@ fn plurality_vote(draw: &mut Draw, contest: &Contest) -> Vote {
             Vote {
                 explicit_invalid: false,
                 marks: marks(&chosen),
+                ..Vote::default()
             }
         }
         _ => Vote {
             explicit_invalid: false,
             marks: valid(draw),
+            ..Vote::default()
         },
     }
 }
@@ -494,7 +572,8 @@ fn ranked_vote(
     rankings: &mut Rankings,
 ) -> Vote {
     let ordinary = contest.ordinary();
-    let total = ordinary.len() as u64;
+    // A voter ranks at most max_votes candidates, except when over-ranking.
+    let total = (ordinary.len() as u64).min(contest.max_votes);
     let gestures = text(factors, RANKS_BALLOTS);
     let equal = if gestures == EQUAL_RANKS { 15 } else { 3 };
     let gap = if gestures == GAP_RANKS { 15 } else { 3 };
@@ -512,6 +591,7 @@ fn ranked_vote(
             } else {
                 ranking(&some_of(draw, &ordinary, count))
             },
+            ..Vote::default()
         };
     }
     if gesture < 12 + equal {
@@ -525,6 +605,21 @@ fn ranked_vote(
         return Vote {
             explicit_invalid: false,
             marks,
+            ..Vote::default()
+        };
+    }
+    // Over-ranking: one candidate more than max_votes, and since no rank can
+    // reach max_votes (the codec's digit), two share the last rank.
+    if gesture < 12 + equal + 4 && contest.max_votes < ordinary.len() as u64 {
+        let count = contest.max_votes + 1;
+        let mut marks = ranking(&some_of(draw, &ordinary, count));
+        if let Some(last) = marks.last_mut() {
+            last.position = contest.max_votes - 1;
+        }
+        return Vote {
+            explicit_invalid: false,
+            marks,
+            ..Vote::default()
         };
     }
     if gesture < 12 + equal + gap {
@@ -537,6 +632,7 @@ fn ranked_vote(
         return Vote {
             explicit_invalid: false,
             marks,
+            ..Vote::default()
         };
     }
     let longest = if gestures == EXHAUSTED_RANKS && draw.chance(50) {
@@ -559,6 +655,7 @@ fn ranked_vote(
     Vote {
         explicit_invalid: false,
         marks: ranking(&chosen),
+        ..Vote::default()
     }
 }
 
@@ -589,7 +686,7 @@ fn sheets(
                 .candidates
                 .iter()
                 .map(|candidate| match candidate.kind {
-                    CandidateKind::Ordinary => draw.between(0, 12),
+                    CandidateKind::Ordinary | CandidateKind::WriteIn => draw.between(0, 12),
                     CandidateKind::ExplicitBlank => 0,
                 })
                 .collect();
@@ -652,12 +749,20 @@ mod tests {
                 let ballots = election.ballots.len() as u64;
                 assert!((BALLOTS.0..=BALLOTS.1).contains(&ballots));
                 for contest in &election.contests {
-                    let ordinary = contest.ordinary().len() as u64;
-                    assert!((CANDIDATES.0..=CANDIDATES.1).contains(&ordinary));
-                    // system excludes instant-runoff with approved sheets.
-                    if contest.algorithm == Algorithm::InstantRunoff {
-                        assert!(election.sheets.is_empty());
-                    }
+                    let people = contest
+                        .candidates
+                        .iter()
+                        .filter(|candidate| candidate.kind == CandidateKind::Ordinary)
+                        .count() as u64;
+                    assert!((CANDIDATES.0..=CANDIDATES.1).contains(&people));
+                }
+                // system excludes instant-runoff with approved sheets: a
+                // ranked contest has none of its own.
+                for sheet in &election.sheets {
+                    assert_eq!(
+                        election.contests[sheet.contest].algorithm,
+                        Algorithm::PluralityAtLarge
+                    );
                 }
                 for name in election.factors.keys() {
                     assert!(APPLIED.contains(&name.as_str()), "{name}");
@@ -698,6 +803,99 @@ mod tests {
             (true, true, true, true),
             "blank, invalid, over and under votes"
         );
+    }
+
+    /// What the fixed seeds reach, per product line, with how many seeds
+    /// reach it: the pinned elections of random-seeds.json cover the rest.
+    pub fn reach(product: &str) -> BTreeMap<&'static str, usize> {
+        use crate::libraries::random_election::reference::count;
+        let plan = plan(product);
+        let mut found: BTreeMap<&'static str, usize> = BTreeMap::new();
+        for seed in 1..=200 {
+            let election = generate(&plan, seed, product).expect("election");
+            let mut hit = |what: &'static str, yes: bool| {
+                if yes {
+                    *found.entry(what).or_default() += 1;
+                }
+            };
+            hit("one area", election.areas.len() == 1);
+            hit("nested areas", !election.parents().is_empty());
+            hit(
+                "an area beside a parent",
+                !election.parents().is_empty()
+                    && election
+                        .areas
+                        .iter()
+                        .filter(|area| area.parent.is_none())
+                        .count()
+                        > 1,
+            );
+            let algorithms: Vec<Algorithm> =
+                election.contests.iter().map(|c| c.algorithm).collect();
+            hit(
+                "mixed algorithms",
+                algorithms.contains(&Algorithm::PluralityAtLarge)
+                    && algorithms.contains(&Algorithm::InstantRunoff),
+            );
+            hit(
+                "a marked write-in",
+                election
+                    .ballots
+                    .iter()
+                    .any(|ballot| ballot.votes.iter().any(|vote| !vote.write_ins.is_empty())),
+            );
+            hit(
+                "a ranked over-vote",
+                election.ballots.iter().any(|ballot| {
+                    ballot
+                        .votes
+                        .iter()
+                        .zip(&election.contests)
+                        .any(|(vote, contest)| {
+                            contest.algorithm == Algorithm::InstantRunoff
+                                && vote.marks.len() as u64 > contest.max_votes
+                        })
+                }),
+            );
+            let counted = count(&election);
+            let last_rounds = || {
+                counted
+                    .contests
+                    .iter()
+                    .filter_map(|contest| contest.rounds.last())
+            };
+            hit("a tie by lot", last_rounds().any(|round| round.open_lot()));
+            hit("a pending tie", last_rounds().any(|round| round.pending));
+            hit(
+                "weighted areas",
+                election.areas.iter().any(|area| area.weight.is_some()),
+            );
+            hit("paper sheets", !election.sheets.is_empty());
+        }
+        found
+    }
+
+    #[test]
+    fn the_fixed_seeds_reach_every_shape_of_election() {
+        for product in ["ovcs", "release-10.1"] {
+            let found = reach(product);
+            println!("{product}: {found:?}");
+            for what in [
+                "one area",
+                "nested areas",
+                "an area beside a parent",
+                "mixed algorithms",
+                "a marked write-in",
+                "a ranked over-vote",
+                "weighted areas",
+                "paper sheets",
+            ] {
+                assert!(
+                    found.get(what).copied().unwrap_or(0) >= 3,
+                    "{product}: {what}: {found:?}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -4,19 +4,21 @@
 //! Compares the product's count with the reference count, and checks what
 //! must hold of any count whatever the reference says.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value as Json;
 
-use super::model::{Algorithm, CandidateKind, Election, SheetStatus};
-use super::reference::{Count, Round, Tally};
+use super::model::{Algorithm, CandidateKind, Contest, Election, SheetStatus};
+use super::reference::{micro_percent, ContestCount, Count, Round, Tally};
 
 /// What a lane can read of the product's count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
     /// Every result file velvet writes, and the voting screen's verdicts.
     Core,
-    /// The results the stack stores: contests and leaf areas.
+    /// The results the stack stores: contests and every area's own ballots
+    /// (windmill's `save_results` stores velvet's reports that are not
+    /// aggregates, `read_reports` in velvet's `generate_reports.rs`).
     Stack,
 }
 
@@ -35,12 +37,7 @@ const STORED: [&str; 9] = [
 ];
 
 /// Where `actual` differs from `expected`, one line per difference.
-pub fn differences(
-    election: &Election,
-    expected: &Count,
-    actual: &Count,
-    scope: Scope,
-) -> Vec<String> {
+pub fn differences(expected: &Count, actual: &Count, scope: Scope) -> Vec<String> {
     let mut found = Vec::new();
     if scope == Scope::Core && expected.refused != actual.refused {
         found.push(format!(
@@ -54,16 +51,10 @@ pub fn differences(
             continue;
         };
         let at = format!("contest {}", wanted.name);
-        tally(&mut found, &at, &wanted.contest, &got.contest, scope);
+        tally(&mut found, &at, &settled(wanted, got), &got.contest, scope);
+        // The stack stores one result per area, a parent's own ballots
+        // included; velvet's children aggregates are not stored.
         for (area, wanted_area) in &wanted.areas {
-            let leaf = election
-                .areas
-                .iter()
-                .position(|found_area| found_area.name == *area)
-                .is_some_and(|index| !election.parents().contains(&index));
-            if scope == Scope::Stack && !leaf {
-                continue;
-            }
             let at = format!("contest {} area {area}", wanted.name);
             match got.areas.get(area) {
                 Some(got_area) => tally(&mut found, &at, wanted_area, got_area, scope),
@@ -78,10 +69,34 @@ pub fn differences(
                     None => found.push(format!("{at}: no result")),
                 }
             }
-            rounds(&mut found, &wanted.name, &wanted.rounds, &got.rounds);
         }
+        // The stack reads the rounds from the stored result's annotations.
+        rounds(&mut found, &wanted.name, &wanted.rounds, &got.rounds);
     }
     found
+}
+
+/// The reference contest result with a full tie by lot settled as the
+/// product's recorded lot settled it: the contest elects the drawn candidate,
+/// whatever the order of names among the tied counts. Without a recorded draw
+/// among the tied candidates the seat stays empty, and [`rounds`] says why.
+pub fn settled(expected: &ContestCount, actual: &ContestCount) -> Tally {
+    let mut total = expected.contest.clone();
+    let lot = expected
+        .rounds
+        .last()
+        .filter(|round| round.open_lot())
+        .map(|round| (expected.rounds.len() - 1, &round.by_lot));
+    if let Some((index, tied)) = lot {
+        total.winners = actual
+            .rounds
+            .get(index)
+            .and_then(|round| round.drawn.clone())
+            .filter(|drawn| tied.contains(drawn))
+            .into_iter()
+            .collect();
+    }
+    total
 }
 
 fn tally(found: &mut Vec<String>, at: &str, expected: &Tally, actual: &Tally, scope: Scope) {
@@ -98,6 +113,108 @@ fn tally(found: &mut Vec<String>, at: &str, expected: &Tally, actual: &Tally, sc
         let got = actual.get(field).unwrap_or(&Json::Null);
         if got != wanted {
             found.push(format!("{at} {field}: expected {wanted}, got {got}"));
+        }
+    }
+}
+
+/// The percentages of `tally` as velvet computes them from its figures
+/// (`create_contest_result` in `packages/velvet/src/pipes/do_tally/tally.rs`
+/// and `ContestResult::calculate_percentages` in `do_tally.rs`): the cast
+/// votes over the census, the rest over the cast votes, and for a plurality
+/// contest each candidate's votes over all the votes candidates received.
+/// The explicit blank option's share (over the ballots) and instant-runoff
+/// candidates' shares (over a weight the result does not publish) are left
+/// out.
+pub fn percentages(contest: &Contest, tally: &Tally) -> BTreeMap<String, f64> {
+    let share = |part: u64, whole: u64| part as f64 * 100.0 / whole.max(1) as f64;
+    let invalid = tally.invalid_explicit + tally.invalid_implicit;
+    let blank = tally.blank_explicit + tally.blank_implicit;
+    let mut found: BTreeMap<String, f64> = [
+        (
+            "percentage_total_votes",
+            share(tally.total_votes, tally.census),
+        ),
+        (
+            "percentage_total_valid_votes",
+            share(tally.valid, tally.total_votes),
+        ),
+        (
+            "percentage_total_invalid_votes",
+            share(invalid, tally.total_votes),
+        ),
+        (
+            "percentage_total_blank_votes",
+            share(blank, tally.total_votes),
+        ),
+        (
+            "percentage_blank_votes_explicit",
+            share(tally.blank_explicit, tally.total_votes),
+        ),
+        (
+            "percentage_blank_votes_implicit",
+            share(tally.blank_implicit, tally.total_votes),
+        ),
+        (
+            "percentage_invalid_votes_explicit",
+            share(tally.invalid_explicit, tally.total_votes),
+        ),
+        (
+            "percentage_invalid_votes_implicit",
+            share(tally.invalid_implicit, tally.total_votes),
+        ),
+    ]
+    .into_iter()
+    .map(|(field, value)| (field.to_string(), value.clamp(0.0, 100.0)))
+    .collect();
+    if contest.algorithm == Algorithm::PluralityAtLarge {
+        let counted: Vec<&String> = contest
+            .ordinary()
+            .into_iter()
+            .filter_map(|index| contest.candidates.get(index))
+            .map(|candidate| &candidate.name)
+            .collect();
+        let votes: u64 = counted
+            .iter()
+            .filter_map(|name| tally.candidates.get(*name))
+            .sum();
+        for name in counted {
+            if let Some(count) = tally.candidates.get(name) {
+                found.insert(
+                    format!("candidate {name}"),
+                    share(*count, votes).clamp(0.0, 100.0),
+                );
+            }
+        }
+    }
+    found
+}
+
+/// The winning positions and percentages a result publishes agree with its
+/// winners and its figures. Velvet's percentages are checked here; the
+/// stack stores them divided by 100, and only its positions are read.
+fn published(found: &mut Vec<String>, at: &str, contest: &Contest, tally: &Tally) {
+    let shown = &tally.published;
+    let wanted: Vec<u64> = (1..=tally.winners.len() as u64).collect();
+    if !shown.positions.is_empty() && shown.positions != wanted {
+        found.push(format!(
+            "{at}: winning positions {:?} for {:?}, expected {wanted:?}",
+            shown.positions, tally.winners
+        ));
+    }
+    if shown.percentages.is_empty() {
+        return;
+    }
+    for (field, value) in percentages(contest, tally) {
+        let expected = micro_percent(value);
+        match shown.percentages.get(&field) {
+            // A millionth of a percent of rounding either way.
+            Some(got) if got.abs_diff(expected) <= 1 => {}
+            Some(got) => found.push(format!(
+                "{at} {field}: {}%, expected {}% from its figures",
+                *got as f64 / 1_000_000.0,
+                expected as f64 / 1_000_000.0
+            )),
+            None => found.push(format!("{at}: no {field}")),
         }
     }
 }
@@ -131,7 +248,7 @@ fn rounds(found: &mut Vec<String>, contest: &str, expected: &[Round], actual: &[
         if wanted.pending != got.pending {
             found.push(format!("{at} pending tie: expected {}", wanted.pending));
         }
-        if wanted.by_lot.is_empty() {
+        if !wanted.open_lot() {
             if wanted.winner != got.winner {
                 found.push(format!(
                     "{at} winner: expected {:?}, got {:?}",
@@ -145,17 +262,25 @@ fn rounds(found: &mut Vec<String>, contest: &str, expected: &[Round], actual: &[
                 ));
             }
         } else {
-            // determine_winner_by_lot: any tied candidate wins, the rest go.
+            // determine_winner_by_lot: the product records the tie and the
+            // candidate it drew (tie_resolutions); the drawn candidate wins
+            // the round and the rest of the tie goes.
             let tied = names(&wanted.by_lot);
-            let winner = got.winner.as_deref().filter(|name| tied.contains(name));
-            let mut settled = names(&got.eliminated);
-            if let Some(winner) = winner {
-                settled.insert(winner);
-            }
-            if winner.is_none() || settled != tied {
+            let drawn = got.drawn.as_deref().filter(|name| tied.contains(name));
+            if names(&got.by_lot) != tied || drawn.is_none() {
                 found.push(format!(
-                    "{at}: a tie by lot among {:?}, got winner {:?} and eliminated {:?}",
-                    wanted.by_lot, got.winner, got.eliminated
+                    "{at}: a tie by lot among {:?}, but the product recorded a draw of {:?} among {:?}",
+                    wanted.by_lot, got.drawn, got.by_lot
+                ));
+            }
+            let mut settled = names(&got.eliminated);
+            if let Some(drawn) = drawn {
+                settled.insert(drawn);
+            }
+            if drawn.is_none() || got.winner.as_deref() != drawn || settled != tied {
+                found.push(format!(
+                    "{at}: the lot drew {:?} among {:?}, got winner {:?} and eliminated {:?}",
+                    got.drawn, wanted.by_lot, got.winner, got.eliminated
                 ));
             }
         }
@@ -193,6 +318,7 @@ pub fn invariants(election: &Election, actual: &Count, accepted: u64, scope: Sco
             if tally.blank_explicit + tally.blank_implicit > tally.valid {
                 found.push(format!("{at}: more blank votes than valid ones"));
             }
+            published(&mut found, at, contest, tally);
         }
         let paper: u64 = election
             .sheets
@@ -248,10 +374,44 @@ pub fn invariants(election: &Election, actual: &Count, accepted: u64, scope: Sco
                 }
             }
         }
+        // The published winners are the ones the product's own rounds elected:
+        // the round's winner (a majority or the lot's draw), nobody while a
+        // tie waits for an external procedure.
+        let undecided = match result.rounds.last() {
+            Some(last) if last.pending => {
+                if !result.contest.winners.is_empty() {
+                    found.push(format!(
+                        "contest {name}: round {} waits for an external tie-break procedure, yet {:?} is published as elected",
+                        result.rounds.len(),
+                        result.contest.winners
+                    ));
+                }
+                true
+            }
+            Some(last) => match &last.winner {
+                Some(winner) => {
+                    if result.contest.winners != [winner.clone()] {
+                        let how = if last.by_lot.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" by lot among {:?}", last.by_lot)
+                        };
+                        found.push(format!(
+                            "contest {name}: round {} elected {winner}{how}, but the published winners are {:?}",
+                            result.rounds.len(),
+                            result.contest.winners
+                        ));
+                    }
+                    false
+                }
+                None => last.open_lot(),
+            },
+            None => false,
+        };
         let ordinary = contest.ordinary().len() as u64;
         let seats = contest.seats.min(ordinary) as usize;
         for (at, tally) in &tallies {
-            if tally.candidates.is_empty() {
+            if tally.candidates.is_empty() || (undecided && *at == format!("contest {name}")) {
                 continue;
             }
             let distinct: BTreeSet<&String> = tally.winners.iter().collect();
@@ -337,6 +497,23 @@ mod tests {
     use crate::libraries::random_election::generate::{generate, Plan};
     use crate::libraries::random_election::reference::count;
 
+    /// The reference count as a product that drew the first tied candidate
+    /// of each tie by lot would report it.
+    fn drawn_first(expected: &Count) -> Count {
+        let mut actual = expected.clone();
+        for contest in &mut actual.contests {
+            let Some(last) = contest.rounds.last_mut().filter(|round| round.open_lot()) else {
+                continue;
+            };
+            let first = last.by_lot[0].clone();
+            last.eliminated = last.by_lot[1..].to_vec();
+            last.winner = Some(first.clone());
+            last.drawn = Some(first.clone());
+            contest.contest.winners = vec![first];
+        }
+        actual
+    }
+
     #[test]
     fn the_reference_satisfies_every_invariant() {
         let plan = Plan::load(&repository_root(), "ovcs").expect("plan");
@@ -346,7 +523,11 @@ mod tests {
             let accepted = (election.ballots.len() - expected.refused.len()) as u64;
             let broken = invariants(&election, &expected, accepted, Scope::Core);
             assert!(broken.is_empty(), "seed {seed}: {broken:?}");
-            assert!(differences(&election, &expected, &expected, Scope::Core).is_empty());
+            let actual = drawn_first(&expected);
+            let broken = invariants(&election, &actual, accepted, Scope::Core);
+            assert!(broken.is_empty(), "seed {seed}: {broken:?}");
+            let found = differences(&expected, &actual, Scope::Core);
+            assert!(found.is_empty(), "seed {seed}: {found:?}");
         }
     }
 
@@ -357,36 +538,201 @@ mod tests {
         let expected = count(&election);
         let mut actual = expected.clone();
         actual.contests[0].contest.valid += 1;
-        let found = differences(&election, &expected, &actual, Scope::Stack);
+        let found = differences(&expected, &actual, Scope::Stack);
         assert_eq!(found.len(), 1, "{found:?}");
         let accepted = (election.ballots.len() - expected.refused.len()) as u64;
         assert!(!invariants(&election, &actual, accepted, Scope::Core).is_empty());
         let mut dropped = expected.clone();
         dropped.contests[0].contest.over_votes += 1;
-        assert!(differences(&election, &expected, &dropped, Scope::Stack).is_empty());
-        assert_eq!(
-            differences(&election, &expected, &dropped, Scope::Core).len(),
-            1
-        );
+        assert!(differences(&expected, &dropped, Scope::Stack).is_empty());
+        assert_eq!(differences(&expected, &dropped, Scope::Core).len(), 1);
+    }
+
+    fn lot_round(tied: &[&str], drawn: &str, winner: &str, eliminated: &[&str]) -> Round {
+        Round {
+            winner: Some(winner.to_string()),
+            eliminated: eliminated.iter().map(|name| (*name).to_string()).collect(),
+            by_lot: tied.iter().map(|name| (*name).to_string()).collect(),
+            drawn: Some(drawn.to_string()),
+            ..Round::default()
+        }
     }
 
     #[test]
-    fn a_tie_by_lot_accepts_any_tied_winner() {
+    fn a_tie_by_lot_accepts_the_drawn_winner_only() {
         let tied = vec!["Ada".to_string(), "Bo".to_string()];
         let expected = vec![Round {
             by_lot: tied.clone(),
             ..Round::default()
         }];
-        let got = |winner: &str, eliminated: &str| Round {
-            winner: Some(winner.to_string()),
-            eliminated: vec![eliminated.to_string()],
+        let mut found = Vec::new();
+        let both = ["Ada", "Bo"];
+        rounds(
+            &mut found,
+            "Mayor",
+            &expected,
+            &[lot_round(&both, "Bo", "Bo", &["Ada"])],
+        );
+        rounds(
+            &mut found,
+            "Mayor",
+            &expected,
+            &[lot_round(&both, "Ada", "Ada", &["Bo"])],
+        );
+        assert!(found.is_empty(), "{found:?}");
+        // Outside the tie, a winner other than the draw, or no recorded draw.
+        rounds(
+            &mut found,
+            "Mayor",
+            &expected,
+            &[lot_round(&both, "Cy", "Cy", &["Ada"])],
+        );
+        assert!(!found.is_empty());
+        found.clear();
+        rounds(
+            &mut found,
+            "Mayor",
+            &expected,
+            &[lot_round(&both, "Bo", "Ada", &["Bo"])],
+        );
+        assert!(!found.is_empty());
+        found.clear();
+        let mut undrawn = lot_round(&both, "Bo", "Bo", &["Ada"]);
+        undrawn.drawn = None;
+        rounds(&mut found, "Mayor", &expected, &[undrawn]);
+        assert!(!found.is_empty());
+    }
+
+    /// Seed 527653222699 drew a full tie of Bo and Cy decided by lot; the
+    /// lot drew Cy in some runs, yet winners.json always said Bo (the first
+    /// name among the tied counts) and the case passed.
+    #[test]
+    fn the_contest_must_elect_the_candidate_the_lot_drew() {
+        let wanted = ContestCount {
+            name: "Mayor".to_string(),
+            rounds: vec![Round {
+                by_lot: vec!["Bo".to_string(), "Cy".to_string()],
+                ..Round::default()
+            }],
+            ..ContestCount::default()
+        };
+        let mut got = wanted.clone();
+        got.rounds = vec![lot_round(&["Bo", "Cy"], "Cy", "Cy", &["Bo"])];
+        got.contest.winners = vec!["Bo".to_string()];
+        let expected = Count {
+            refused: Vec::new(),
+            contests: vec![wanted.clone()],
+        };
+        let mut actual = Count {
+            refused: Vec::new(),
+            contests: vec![got.clone()],
+        };
+        let found = differences(&expected, &actual, Scope::Core);
+        assert!(
+            found
+                .iter()
+                .any(|line| line.contains("winners: expected [\"Cy\"], got [\"Bo\"]")),
+            "{found:?}"
+        );
+        actual.contests[0].contest.winners = vec!["Cy".to_string()];
+        assert!(differences(&expected, &actual, Scope::Core).is_empty());
+        // The same disagreement is an invariant of any count.
+        assert_eq!(settled(&wanted, &got).winners, vec!["Cy"]);
+    }
+
+    /// Seed 161: a full tie waiting for an external procedure, round winner
+    /// null, and winners.json still elected Ada.
+    #[test]
+    fn a_tie_waiting_for_an_external_procedure_publishes_no_winner() {
+        let plan = Plan::load(&repository_root(), "ovcs").expect("plan");
+        let mut election = generate(&plan, 4, "ovcs").expect("election");
+        election.contests.truncate(1);
+        let name = election.contests[0].name.clone();
+        election.contests[0].algorithm = Algorithm::InstantRunoff;
+        let pending = Round {
+            pending: true,
             ..Round::default()
         };
-        let mut found = Vec::new();
-        rounds(&mut found, "Mayor", &expected, &[got("Bo", "Ada")]);
-        rounds(&mut found, "Mayor", &expected, &[got("Ada", "Bo")]);
-        assert!(found.is_empty(), "{found:?}");
-        rounds(&mut found, "Mayor", &expected, &[got("Cy", "Ada")]);
-        assert_eq!(found.len(), 1);
+        let mut actual = Count {
+            refused: Vec::new(),
+            contests: vec![ContestCount {
+                name: name.clone(),
+                rounds: vec![pending],
+                ..ContestCount::default()
+            }],
+        };
+        actual.contests[0].contest.winners = vec!["Ada".to_string()];
+        let found = invariants(&election, &actual, 0, Scope::Stack);
+        assert!(
+            found
+                .iter()
+                .any(|line| line.contains("waits for an external tie-break procedure")),
+            "{found:?}"
+        );
+        actual.contests[0].contest.winners.clear();
+        let found = invariants(&election, &actual, 0, Scope::Stack);
+        assert!(
+            !found.iter().any(|line| line.contains("elected")),
+            "{found:?}"
+        );
+    }
+
+    /// Review F9: the winning positions and percentages velvet publishes
+    /// were never read.
+    #[test]
+    fn published_positions_and_percentages_must_agree_with_the_figures() {
+        let plan = Plan::load(&repository_root(), "ovcs").expect("plan");
+        let (election, index) = (1..=200)
+            .map(|seed| generate(&plan, seed, "ovcs").expect("election"))
+            .find_map(|election| {
+                let index = election.contests.iter().position(|contest| {
+                    contest.algorithm == Algorithm::PluralityAtLarge && contest.seats > 1
+                })?;
+                Some((election, index))
+            })
+            .expect("a plurality contest of several seats");
+        let expected = count(&election);
+        let accepted = (election.ballots.len() - expected.refused.len()) as u64;
+        let contest = &election.contests[index];
+        let mut actual = drawn_first(&expected);
+        let tally = &mut actual.contests[index].contest;
+        tally.published.positions = (1..=tally.winners.len() as u64).collect();
+        tally.published.percentages = percentages(contest, tally)
+            .into_iter()
+            .map(|(field, value)| (field, micro_percent(value)))
+            .collect();
+        let at = format!("contest {}", contest.name);
+        let mine = |found: Vec<String>| -> Vec<String> {
+            found
+                .into_iter()
+                .filter(|line| {
+                    line.starts_with(&format!("{at}:"))
+                        || line.starts_with(&format!("{at} percentage"))
+                        || line.starts_with(&format!("{at} candidate"))
+                })
+                .collect()
+        };
+        assert!(mine(invariants(&election, &actual, accepted, Scope::Core)).is_empty());
+        let mut wrong = actual.clone();
+        let positions = &mut wrong.contests[index].contest.published.positions;
+        if let Some(last) = positions.last_mut() {
+            *last += 1;
+        }
+        let found = mine(invariants(&election, &wrong, accepted, Scope::Core));
+        assert!(
+            found.iter().any(|line| line.contains("winning positions")),
+            "{found:?}"
+        );
+        let mut wrong = actual.clone();
+        let shown = &mut wrong.contests[index].contest.published.percentages;
+        *shown
+            .get_mut("percentage_total_valid_votes")
+            .expect("published") += 10;
+        let candidate = contest.candidates[contest.ordinary()[0]].name.clone();
+        *shown
+            .get_mut(&format!("candidate {candidate}"))
+            .expect("published") += 10;
+        let found = mine(invariants(&election, &wrong, accepted, Scope::Core));
+        assert_eq!(found.len(), 2, "{found:?}");
     }
 }

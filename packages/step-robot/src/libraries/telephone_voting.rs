@@ -1008,16 +1008,27 @@ struct Call {
 
 /// The prompt the IVR plays when telephone voting is not open: the event's own
 /// `ivr:prompts` text in the call's language, else ivr-core's built-in one.
+///
+/// # Errors
+/// When the event configures an empty prompt: every log contains it, so it
+/// could not show the call was turned away.
 fn closed_prompt(document: &Json) -> Result<String, Failure> {
     let prompts = match document["election_event"]["annotations"].get(EVENT_ANNOTATIONS[1]) {
         Some(Json::String(text)) => py::json_loads(text)?,
         Some(other) => other.clone(),
         None => Json::Null,
     };
-    Ok(prompts[CALL_LANGUAGE][CLOSED_PROMPT_KEY]
+    let prompt = prompts[CALL_LANGUAGE][CLOSED_PROMPT_KEY]
         .as_str()
-        .unwrap_or(BUILTIN_CLOSED_PROMPT)
-        .to_string())
+        .unwrap_or(BUILTIN_CLOSED_PROMPT);
+    if prompt.trim().is_empty() {
+        return Err(assertion(format!(
+            "The event's {} prompt {CLOSED_PROMPT_KEY} in {CALL_LANGUAGE} is empty, so no call \
+             log could show it",
+            EVENT_ANNOTATIONS[1]
+        )));
+    }
+    Ok(prompt.to_string())
 }
 
 /// Why a call that should have been turned away was not: `None` when ivr-cli
@@ -1032,9 +1043,11 @@ fn not_turned_away(call: &Call, prompt: &str) -> Option<String> {
             call.code
         ));
     }
-    if !call.log.contains(prompt) {
+    // The prompt must be played before the session ends, not after it.
+    let ended = call.log.rfind(SESSION_ENDED).unwrap_or(0);
+    if !call.log[..ended].contains(prompt) {
         return Some(format!(
-            "ended without the closed-voting prompt {}",
+            "ended without the closed-voting prompt {} before the session ended",
             py::repr_str(prompt)
         ));
     }
@@ -1250,6 +1263,15 @@ mod tests {
                 call(0, "> System error\n[IVR session ended]\n", false),
                 "without the closed-voting prompt",
             ),
+            // Review N4: the prompt after the session ended is not the call's.
+            (
+                call(
+                    0,
+                    "> Welcome\n[IVR session ended]\n> Voting is closed.\n",
+                    false,
+                ),
+                "before the session ended",
+            ),
         ] {
             let found = not_turned_away(&turned, "Voting is closed.").expect(finding);
             assert!(found.contains(finding), "{found}");
@@ -1269,6 +1291,10 @@ mod tests {
         assert!(closed_prompt(&canonical)
             .unwrap()
             .contains("voting period is closed"));
+        // Review N4: an empty prompt is in every log.
+        let empty = json!({"en": {"election_closed": " "}}).to_string();
+        let document = json!({"election_event": {"annotations": {"ivr:prompts": empty}}});
+        assert!(closed_prompt(&document).is_err());
     }
 
     #[test]

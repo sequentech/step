@@ -2981,14 +2981,15 @@ mod logic {
                 return Json::Null;
             }
             let own = filter["type"] == json!({"_eq": "IMPORT_ELECTION_EVENT"});
-            let failed = filter.get("execution_status").is_some();
             let after = filter["created_at"] == json!({"_gt": "2026-01-01T00:00:01Z"});
-            let rows = match (own, failed, after) {
-                (true, false, _) => {
+            let rows = match (own, after) {
+                (true, false) => {
                     json!([{"id": "earlier", "created_at": "2026-01-01T00:00:01Z"}])
                 }
-                (true, true, true) => json!([{
+                // The one import task that began since: this import's.
+                (true, true) => json!([{
                     "id": "own", "created_at": "2026-01-01T00:00:02Z",
+                    "execution_status": "FAILED",
                     "annotations": {"problems": [warning("warning")]},
                     "logs": [{"log_text": "Error checking import: the import's own reason"}],
                 }]),
@@ -3029,7 +3030,6 @@ mod logic {
             [
                 json!({"tenant_id": {"_eq": "tenant"}, "type": {"_eq": "IMPORT_ELECTION_EVENT"}}),
                 json!({"tenant_id": {"_eq": "tenant"}, "type": {"_eq": "IMPORT_ELECTION_EVENT"},
-                       "execution_status": {"_eq": "FAILED"},
                        "created_at": {"_gt": "2026-01-01T00:00:01Z"}}),
             ]
         );

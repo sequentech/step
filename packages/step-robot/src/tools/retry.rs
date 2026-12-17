@@ -62,12 +62,13 @@ static PERMANENT_STATUS: LazyLock<Regex> = LazyLock::new(|| http_status(PERMANEN
 
 /// One of `codes` where a tool prints an HTTP status: after "status", "status code",
 /// "response code" or an HTTP version, after "error", "returned", "received" or "got"
-/// and a space, or before its reason phrase. A number elsewhere on an error line, such
-/// as a count of tests or files, is not a status.
+/// and a space, after curl's "returned error:", or before its reason phrase. A number
+/// elsewhere on an error line, such as a count of tests or files, is not a status.
 fn http_status(codes: &str) -> Regex {
     regex(&format!(
         concat!(
             r"(?i)(?:\b(?:status(?:\s+code)?|response\s+code|http/[0-9.]+)\s*[:=]?\s*",
+            r"|\breturned\s+error\s*:\s*",
             r"|\b(?:error|returned|received|got)\s+)(?P<code>{codes})\b",
             r"|\b(?P<phrased>{codes})\s+(?:too many requests|internal server error|bad gateway",
             r"|service unavailable|gateway time-?out|unauthori[sz]ed|forbidden|not found)\b",

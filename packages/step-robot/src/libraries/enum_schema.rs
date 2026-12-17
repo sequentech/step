@@ -23,6 +23,8 @@ use crate::value::Value;
 pub const NAME: &str = "battery_enum_schema";
 const TIMEOUT: Duration = Duration::from_secs(120);
 const STDERR_TAIL: usize = 800;
+/// Where each product line names the features its battery examples build with.
+const FEATURES: &str = "scripts/e2e/robot/battery/common/core-tools.txt";
 const DIFFERENCES_SHOWN: usize = 20;
 
 /// The example's path.
@@ -38,7 +40,7 @@ fn binary() -> Result<PathBuf, crate::library::Failure> {
     .ok_or_else(|| {
         assertion(format!(
             "The {NAME} example is not built: from packages/ run cargo build --locked -p sequent-core \
-             --features default_features --example {NAME}"
+             --features <the line's features in {FEATURES}> --example {NAME}"
         ))
     })
 }
@@ -100,7 +102,15 @@ fn kw_matches(ctx: &mut Ctx<'_>, _args: &Args) -> KwResult {
         .map_err(|e| assertion(format!("creating a directory for {NAME}: {e}")))?;
     let out = directory.path().join("schema.json");
     let program = binary()?;
-    let args = vec!["--out".to_string(), out.to_string_lossy().into_owned()];
+    // The checkout's sequent-core sources: the example fails when one of
+    // their JsonSchema enums is neither in the schema nor set aside.
+    let sources = fixtures::repository_root().join("packages/sequent-core/src");
+    let args = vec![
+        "--out".to_string(),
+        out.to_string_lossy().into_owned(),
+        "--sources".to_string(),
+        sources.to_string_lossy().into_owned(),
+    ];
     let finished = match process::run(ctx, &program, &args, TIMEOUT, None, &[]) {
         Ok(finished) => finished,
         Err(NotFinished::TimedOut(_)) => {
@@ -127,7 +137,7 @@ fn kw_matches(ctx: &mut Ctx<'_>, _args: &Args) -> KwResult {
     if !found.is_empty() {
         return Err(assertion(format!(
             "{relative} is not what sequent-core's types give; regenerate it from packages/ with \
-             cargo run --locked -p sequent-core --features default_features --example {NAME} -- --out ../{relative}\n{}",
+             cargo run --locked -p sequent-core --features <the line's features in {FEATURES}> --example {NAME} -- --out ../{relative}\n{}",
             found.join("\n")
         )));
     }

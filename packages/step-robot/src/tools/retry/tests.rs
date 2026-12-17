@@ -419,6 +419,8 @@ fn a_number_on_an_error_line_is_not_an_http_status() {
         ("Error: the registry returned 429", "429"),
         ("error 502 from the proxy", "502"),
         ("ERROR: status code: 500", "500"),
+        // Review F12: curl's own wording.
+        ("curl: (22) The requested URL returned error: 503", "503"),
     ] {
         assert_eq!(
             classify(output),
@@ -429,6 +431,10 @@ fn a_number_on_an_error_line_is_not_an_http_status() {
     assert_eq!(
         classify("Error: the registry returned 401"),
         ("permanent", "401".to_string())
+    );
+    assert_eq!(
+        classify("curl: (22) The requested URL returned error: 404"),
+        ("permanent", "404".to_string())
     );
     assert_eq!(
         kind("error: 404 tests failed: connection reset by peer"),

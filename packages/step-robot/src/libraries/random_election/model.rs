@@ -165,6 +165,19 @@ levels! {
         Ordinary = "ordinary",
         /// The explicit blank option (`presentation.is_explicit_blank`).
         ExplicitBlank = "explicit-blank",
+        /// A write-in line (`presentation.is_write_in`, with the contest's
+        /// `presentation.allow_writeins`): the voter writes a name, and the
+        /// count adds the line's marks as it does a person's, whatever is
+        /// written (velvet has no write-in rule of its own).
+        WriteIn = "write-in",
+    }
+}
+
+impl CandidateKind {
+    /// Whether votes for it are counted for it and it can be elected: a
+    /// person or a write-in line, not the explicit blank option.
+    pub fn counts(self) -> bool {
+        self != Self::ExplicitBlank
     }
 }
 
@@ -255,14 +268,22 @@ pub struct Contest {
 }
 
 impl Contest {
-    /// The indices of the ordinary candidates.
+    /// The indices of the candidates that can be voted for and elected:
+    /// people and write-in lines.
     pub fn ordinary(&self) -> Vec<usize> {
         self.candidates
             .iter()
             .enumerate()
-            .filter(|(_, candidate)| candidate.kind == CandidateKind::Ordinary)
+            .filter(|(_, candidate)| candidate.kind.counts())
             .map(|(index, _)| index)
             .collect()
+    }
+
+    /// Whether the contest has a write-in line.
+    pub fn writes_in(&self) -> bool {
+        self.candidates
+            .iter()
+            .any(|candidate| candidate.kind == CandidateKind::WriteIn)
     }
 
     /// The index of the explicit blank option.
@@ -298,6 +319,9 @@ pub struct Vote {
     pub explicit_invalid: bool,
     /// The marked candidates.
     pub marks: Vec<Mark>,
+    /// What the voter wrote on each marked write-in line, by candidate index.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub write_ins: BTreeMap<usize, String>,
 }
 
 /// One mark: a candidate and its position (0 for every plurality mark, the
@@ -375,8 +399,14 @@ impl Election {
             if contest.max_votes == 0 || contest.min_votes > contest.max_votes {
                 problems.push(format!("contest {} limits are inconsistent", contest.name));
             }
+            // A ranked contest elects one and ranks two candidates or more;
+            // the ballot codec gives each rank a digit below max_votes + 1,
+            // so no rank can reach max_votes.
             if contest.algorithm == Algorithm::InstantRunoff
-                && (contest.seats != 1 || blanks > 0 || contest.max_votes != ordinary)
+                && (contest.seats != 1
+                    || blanks > 0
+                    || contest.max_votes < 2
+                    || contest.max_votes > ordinary)
             {
                 problems.push(format!("ranked contest {} is malformed", contest.name));
             }

@@ -189,11 +189,21 @@ fn repository() -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("packages/sequent-core/src/types.rs");
     std::fs::create_dir_all(source.parent().unwrap()).unwrap();
-    std::fs::write(&source, "pub enum Order {}\npub enum Algorithm {}\nline\n").unwrap();
+    std::fs::write(
+        &source,
+        "pub enum Order { Random, Custom, Alphabetical }\npub enum Algorithm {}\n// note and counting_algorithm are free text\n",
+    )
+    .unwrap();
     directory
 }
 
-fn compare(root: &Path, map: &Json, rows: &[Row]) -> variants::Checked {
+/// The problems of the reverse direction (schema to index), which the
+/// tests of the index-to-enum direction leave out.
+fn reverse(problem: &str) -> bool {
+    problem.contains("no row of the field index names it") || problem.contains("no row maps to it")
+}
+
+fn compare_all(root: &Path, map: &Json, rows: &[Row]) -> variants::Checked {
     variants::compare(
         root,
         "ovcs",
@@ -202,6 +212,123 @@ fn compare(root: &Path, map: &Json, rows: &[Row]) -> variants::Checked {
         rows,
         &BTreeMap::new(),
     )
+}
+
+fn compare(root: &Path, map: &Json, rows: &[Row]) -> variants::Checked {
+    let mut checked = compare_all(root, map, rows);
+    checked.problems.retain(|problem| !reverse(problem));
+    checked
+}
+
+/// Review F5: `event.presentation.keys_ceremony_policy` documented no
+/// finite levels, so its enum was never compared, and a new variant passed.
+#[test]
+fn a_row_of_fewer_than_two_levels_is_still_compared_with_its_enum() {
+    let repo = repository();
+    let mut prose = row("event.presentation", "order", &[]);
+    prose.values = "Check the stored representation".to_string();
+    let checked = compare(repo.path(), &empty_map(), &[prose.clone()]);
+    for variant in ["random", "custom", "alphabetical"] {
+        assert!(
+            checked
+                .problems
+                .iter()
+                .any(|p| p.contains(&format!("Order has the variant {variant}"))),
+            "{:?}",
+            checked.problems
+        );
+    }
+    // One documented level counts as documented.
+    prose.values = "`random` or prose".to_string();
+    let checked = compare(repo.path(), &empty_map(), &[prose]);
+    assert_eq!(checked.problems.len(), 2, "{:?}", checked.problems);
+    // A prose row of a field that is no enum still needs nothing.
+    let mut note = row("event.presentation", "note", &[]);
+    note.values = "Free text".to_string();
+    assert!(compare(repo.path(), &empty_map(), &[note])
+        .problems
+        .is_empty());
+}
+
+/// Review F6: an enum field with no row, or a type no row maps, was silent.
+#[test]
+fn every_enum_field_and_type_of_the_schema_is_indexed_or_recorded() {
+    let repo = repository();
+    let rows = [row(
+        "event.presentation",
+        "order",
+        &["random", "custom", "alphabetical"],
+    )];
+    let checked = compare_all(repo.path(), &empty_map(), &rows);
+    let mut found: Vec<&str> = checked
+        .problems
+        .iter()
+        .map(|problem| problem.split(':').next().unwrap_or_default())
+        .collect();
+    found.sort_unstable();
+    assert_eq!(
+        found,
+        [
+            "Algorithm",
+            "event.presentation.receipts.policy",
+            "event.presentation.types.layout"
+        ],
+        "{:?}",
+        checked.problems
+    );
+    let source = repo.path().join("packages/sequent-core/src/types.rs");
+    std::fs::write(
+        &source,
+        "pub enum Order {}\npub enum Algorithm {}\n// layout is never read\nline\nline\nline\nline\nline\nline\n// receipts policy: only-here\n",
+    )
+    .unwrap();
+    let recorded = json!({"version": 1, "unindexed": [
+        {"field": "event.presentation.receipts.policy", "enum": "event.presentation.receipts.policy",
+         "rationale": "Not configured by events (packages/sequent-core/src/types.rs:10)."},
+        {"field": "event.presentation.types.layout", "enum": "Order",
+         "rationale": "Never read (packages/sequent-core/src/types.rs:3)."},
+        {"enum": "Algorithm", "rationale": "Stored elsewhere (packages/sequent-core/src/types.rs:2)."}]});
+    let checked = compare_all(repo.path(), &recorded, &rows);
+    assert!(checked.problems.is_empty(), "{:?}", checked.problems);
+    // A stale entry fails.
+    let stale = json!({"version": 1, "unindexed": [
+        {"field": "event.presentation.order", "enum": "Order",
+         "rationale": "x (packages/sequent-core/src/types.rs:1)"}]});
+    let checked = compare_all(repo.path(), &stale, &rows);
+    assert!(
+        checked
+            .problems
+            .iter()
+            .any(|p| p.contains("remove the unindexed entry")),
+        "{:?}",
+        checked.problems
+    );
+}
+
+/// Review F7: a rationale citing any existing line passed.
+#[test]
+fn a_rationale_must_cite_lines_that_mention_what_it_justifies() {
+    let repo = repository();
+    let source = repo.path().join("packages/sequent-core/src/long.rs");
+    let mut text: Vec<String> = (1..=20).map(|n| format!("line {n}")).collect();
+    text[14] = "    Alphabetical, // never written".to_string();
+    std::fs::write(&source, text.join("\n")).unwrap();
+    let rows = [row("event.presentation", "order", &["random", "custom"])];
+    let cite = |line: usize| {
+        json!({"version": 1, "unreachable": [{"enum": "Order", "variant": "alphabetical",
+            "rationale": format!("No writer sets it (packages/sequent-core/src/long.rs:{line}).")}]})
+    };
+    let far = compare(repo.path(), &cite(2), &rows);
+    assert!(
+        far.problems
+            .iter()
+            .any(|p| p.contains("never mention alphabetical")),
+        "{:?}",
+        far.problems
+    );
+    // The line itself, or three lines around it.
+    assert!(compare(repo.path(), &cite(15), &rows).problems.is_empty());
+    assert!(compare(repo.path(), &cite(12), &rows).problems.is_empty());
 }
 
 const EMPTY_MAP: &str = r#"{"version": 1, "rows": [], "no_enum": [], "unreachable": []}"#;
@@ -424,6 +551,26 @@ fn entry(value: &str, state: &str, layer: &str, extra: &Json) -> Entry {
     entry
 }
 
+/// Review F14: a case that failed or was skipped in the run still earned the
+/// level its credit.
+#[test]
+fn a_failed_or_skipped_case_earns_no_credit() {
+    let none = json!({});
+    for class in ["failed", "skipped"] {
+        let mut ran = entry("custom", "observed", "portal-behaviour", &none);
+        ran.class = Some(class.into());
+        let split = split::level_split(std::slice::from_ref(&ran), "custom");
+        assert!(split.credit_list().is_empty(), "{class}");
+        assert_eq!(split.state(), "missing", "{class}");
+    }
+    let mut not_run = entry("custom", "observed", "portal-behaviour", &none);
+    not_run.class = Some("not run in scope".into());
+    assert_eq!(
+        split::level_split(std::slice::from_ref(&not_run), "custom").credit_list(),
+        ["runtime"]
+    );
+}
+
 #[test]
 fn each_level_gets_its_credit_kinds_and_strongest_state() {
     let none = json!({});
@@ -529,7 +676,8 @@ fn an_enum_of_two_rows_joins_their_credits() {
         &splits,
     );
     // The second row leaves alphabetical out, so it is undocumented there.
-    assert_eq!(checked.problems.len(), 1, "{:?}", checked.problems);
+    let problems: Vec<&String> = checked.problems.iter().filter(|p| !reverse(p)).collect();
+    assert_eq!(problems.len(), 1, "{problems:?}");
     let order = &checked.document["enums"][0];
     assert_eq!(order["rows"].as_array().unwrap().len(), 2);
     assert_eq!(order["variants"][0]["credits"], json!(["runtime", "admin"]));

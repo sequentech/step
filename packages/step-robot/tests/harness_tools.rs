@@ -1221,13 +1221,96 @@ fn ci_tests_step_robot_and_dry_runs_every_lane_with_it() {
     for gone in ["pip ", "robotframework", "PIP_", "wheel"] {
         assert!(!workflow.contains(gone), "{gone}");
     }
-    // Python runs only the unit tests of the stack bootstrap the driver uses.
-    assert_eq!(
-        workflow
-            .lines()
-            .filter(|line| line.contains("python3"))
-            .map(str::trim)
-            .collect::<Vec<_>>(),
-        ["run: python3 -m unittest scripts.e2e.journeys.test_runtime_client -v"]
+    // Python runs only the unit tests of the stack bootstrap the driver uses,
+    // and those of run.sh, which drive the step-robot the job built.
+    if let Err(problem) = python_runs_only_unit_tests(&workflow) {
+        panic!("{problem}");
+    }
+}
+
+const RUNTIME_CLIENT_TESTS: &str =
+    "run: python3 -m unittest scripts.e2e.journeys.test_runtime_client -v";
+const RUN_SCRIPT_TESTS: &str = "run: python3 -m unittest scripts.e2e.test_run_robot -v";
+
+/// Whether `line` opens a job: `  name:`, indented two spaces.
+fn opens_job(line: &str) -> bool {
+    line.starts_with("  ") && !line.starts_with("   ") && line.trim_end().ends_with(':')
+}
+
+/// Byte offsets of the lines of `text`, with the lines.
+fn lines_at(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.split_inclusive('\n').scan(0, |offset, line| {
+        let at = *offset;
+        *offset += line.len();
+        Some((at, line.trim_end_matches('\n')))
+    })
+}
+
+/// The workflow step holding byte `at`: from its `      - ` line to the next
+/// step or job.
+fn step_around(workflow: &str, at: usize) -> &str {
+    let start = lines_at(workflow)
+        .filter(|(offset, line)| *offset <= at && line.starts_with("      - "))
+        .map(|(offset, _)| offset)
+        .last()
+        .unwrap_or(0);
+    let end = lines_at(workflow)
+        .find(|(offset, line)| *offset > at && (line.starts_with("      - ") || opens_job(line)))
+        .map_or(workflow.len(), |(offset, _)| offset);
+    &workflow[start..end]
+}
+
+/// Python in the workflow runs only the stack bootstrap's unit tests and,
+/// optionally, run.sh's (`scripts/e2e/test_run_robot.py`): the latter with
+/// `STEP_E2E_STEP_ROBOT` set, after its job has built step-robot.
+fn python_runs_only_unit_tests(workflow: &str) -> Result<(), String> {
+    let lines: Vec<&str> = workflow
+        .lines()
+        .filter(|line| line.contains("python3"))
+        .map(str::trim)
+        .collect();
+    if lines != [RUNTIME_CLIENT_TESTS] && lines != [RUNTIME_CLIENT_TESTS, RUN_SCRIPT_TESTS] {
+        return Err(format!("the workflow runs other Python: {lines:?}"));
+    }
+    let Some(at) = workflow.find(RUN_SCRIPT_TESTS) else {
+        return Ok(());
+    };
+    let step = step_around(workflow, at);
+    if !step.contains("STEP_E2E_STEP_ROBOT:") {
+        return Err(format!(
+            "run.sh's tests run without STEP_E2E_STEP_ROBOT:\n{step}"
+        ));
+    }
+    let job = lines_at(workflow)
+        .filter(|(offset, line)| *offset <= at && opens_job(line))
+        .map(|(offset, _)| offset)
+        .last()
+        .unwrap_or(0);
+    if !workflow[job..at].contains("cargo build --locked -p step-robot") {
+        return Err("run.sh's tests run before their job builds step-robot".to_string());
+    }
+    Ok(())
+}
+
+#[test]
+fn python_may_also_run_the_run_script_tests_with_the_built_step_robot() {
+    let job =
+        |steps: &str| format!("jobs:\n  checks:\n    steps:\n{steps}\n  build:\n    steps:\n");
+    let client = format!("      - name: Client\n        {RUNTIME_CLIENT_TESTS}\n");
+    let build = "      - name: Build\n        run: |\n          (cd packages && cargo build --locked -p step-robot)\n";
+    let tests = |env: &str| format!("      - name: run.sh\n{env}        {RUN_SCRIPT_TESTS}\n");
+    let with_env =
+        "        env:\n          STEP_E2E_STEP_ROBOT: packages/target/debug/step-robot\n";
+    assert!(python_runs_only_unit_tests(&job(&client)).is_ok());
+    assert!(
+        python_runs_only_unit_tests(&job(&format!("{client}{build}{}", tests(with_env)))).is_ok()
     );
+    let unset = python_runs_only_unit_tests(&job(&format!("{client}{build}{}", tests(""))));
+    assert!(unset.unwrap_err().contains("without STEP_E2E_STEP_ROBOT"));
+    let early = python_runs_only_unit_tests(&job(&format!("{client}{}{build}", tests(with_env))));
+    assert!(early
+        .unwrap_err()
+        .contains("before their job builds step-robot"));
+    let other = format!("{client}      - name: Other\n        run: python3 scripts/other.py\n");
+    assert!(python_runs_only_unit_tests(&job(&other)).is_err());
 }
