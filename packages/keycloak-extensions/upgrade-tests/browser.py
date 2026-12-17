@@ -5,12 +5,13 @@
 """Playwright helpers for the browser checks (needs the virtualenv from README.md)."""
 
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Callable
 
 from playwright.sync_api import Browser, BrowserContext, Error, Page
 
-from common import OUT
+from common import OUT, VOTING_PORTAL_URL
 
 
 def new_context(browser: Browser, **options) -> BrowserContext:
@@ -43,6 +44,13 @@ def body_text(page: Page) -> str:
         return " ".join(page.locator("body").inner_text(timeout=2000).split())
     except Error:
         return ""
+
+
+def voter_logged_in(page: Page) -> bool:
+    """The voting portal leaves its login page for the election chooser only once it has a token."""
+    return page.url.startswith(VOTING_PORTAL_URL) and urllib.parse.urlparse(
+        page.url
+    ).path.endswith("/election-chooser")
 
 
 def wait_for_outcome(

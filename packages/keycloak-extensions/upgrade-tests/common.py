@@ -344,9 +344,17 @@ def graphql_admin(query: str, variables: Optional[dict] = None) -> dict:
 
 
 def user_id(realm: str, username: str) -> Optional[str]:
-    users = keycloak(
+    """The user's id, or None when the user or the realm doesn't exist."""
+    response = keycloak(
         "GET", f"/{realm}/users?username={urllib.parse.quote(username)}&exact=true"
-    ).json()
+    )
+    if response.status == 404:
+        return None
+    if response.status != 200:
+        raise RuntimeError(
+            f"could not look up {username} in {realm}: HTTP {response.status}"
+        )
+    users = response.json()
     return users[0]["id"] if users else None
 
 
@@ -441,6 +449,12 @@ def election_event_exists(event_id: str) -> bool:
             f"could not look up election event {event_id}: {errors(result)}"
         )
     return data(result, "sequent_backend_election_event_by_pk") is not None
+
+
+def delete_leftover_realm(checks: Checks, event_id: str) -> bool:
+    """For an event that is already gone: its realm stays when the delete task failed half way."""
+    status = keycloak("DELETE", f"/{event_realm(event_id)}").status
+    return checks.check("event realm removed", status in (204, 404), f"HTTP {status}")
 
 
 def delete_election_event(checks: Checks, event_id: str) -> bool:
