@@ -534,6 +534,10 @@ pub async fn get_object_into_temp_file(
 
 /// Uploads a file path to S3 and switches to multipart uploads only when the
 /// payload is large enough to need chunking.
+///
+/// Uses the process-wide client of the endpoint, so that many uploads reuse
+/// its connections and credentials. Call it from a runtime that lives as
+/// long as the process (as windmill's and harvest's do).
 #[instrument(err, skip_all)]
 pub async fn upload_file_to_s3(
     key: String,
@@ -550,12 +554,15 @@ pub async fn upload_file_to_s3(
         .map_err(|e| anyhow!("Error getting file metadata: {e:?}"))?
         .len();
     info!("Uploading file of size {file_size} bytes to S3");
+    let client = get_shared_s3_client(upload_endpoint(is_public))
+        .await
+        .with_context(|| "Error getting s3 client")?;
 
     if file_size > MAX_CHUNK_SIZE {
-        upload_multipart_data_to_s3(
+        upload_multipart_data_to_s3_with_client(
+            &client,
             path,
             key,
-            is_public,
             s3_bucket,
             media_type,
             cache_control,
@@ -568,10 +575,10 @@ pub async fn upload_file_to_s3(
             ByteStream::from_path(&file_path).await.with_context(|| {
                 anyhow!("Error creating bytestream from file path={file_path}")
             })?;
-        upload_data_to_s3(
+        upload_data_to_s3_with_client(
+            &client,
             data,
             key,
-            is_public,
             s3_bucket,
             media_type,
             cache_control,
@@ -582,12 +589,39 @@ pub async fn upload_file_to_s3(
 }
 
 /// Streams a large file through S3 multipart upload so oversized reports and
-/// exports do not need to be buffered at once.
+/// exports do not need to be buffered at once. Uses the shared client, like
+/// [`upload_file_to_s3`].
 #[instrument(err, skip_all)]
 pub async fn upload_multipart_data_to_s3(
     path: &Path,
     key: String,
     is_public: bool,
+    s3_bucket: String,
+    media_type: String,
+    cache_control: Option<String>,
+    download_filename: Option<String>,
+    file_size: u64,
+) -> Result<()> {
+    let client = get_shared_s3_client(upload_endpoint(is_public))
+        .await
+        .with_context(|| "Error getting s3 client")?;
+    upload_multipart_data_to_s3_with_client(
+        &client,
+        path,
+        key,
+        s3_bucket,
+        media_type,
+        cache_control,
+        download_filename,
+        file_size,
+    )
+    .await
+}
+
+async fn upload_multipart_data_to_s3_with_client(
+    client: &s3::Client,
+    path: &Path,
+    key: String,
     s3_bucket: String,
     media_type: String,
     cache_control: Option<String>,
@@ -600,13 +634,6 @@ pub async fn upload_multipart_data_to_s3(
         size_of_last_chunk = MAX_CHUNK_SIZE;
         chunk_count -= 1;
     }
-
-    let config = get_s3_aws_config(!is_public)
-        .await
-        .with_context(|| "Error getting s3 aws config")?;
-    let client = get_s3_client(config.clone())
-        .await
-        .with_context(|| "Error getting s3 client")?;
 
     let mut multipart_builder = client
         .create_multipart_upload()
@@ -690,6 +717,10 @@ pub async fn upload_multipart_data_to_s3(
 
 /// Uploads a single in-memory body to S3 for smaller files where multipart
 /// upload would add unnecessary overhead.
+///
+/// It builds a client of its own: some callers run it on a runtime they
+/// create for the call and then drop, and connections pooled by a shared
+/// client would outlive that runtime.
 #[instrument(err, skip_all)]
 pub async fn upload_data_to_s3(
     data: ByteStream,
@@ -706,7 +737,37 @@ pub async fn upload_data_to_s3(
     let client = get_s3_client(config.clone())
         .await
         .with_context(|| "Error getting s3 client")?;
+    upload_data_to_s3_with_client(
+        &client,
+        data,
+        key,
+        s3_bucket,
+        media_type,
+        cache_control,
+        download_filename,
+    )
+    .await
+}
 
+/// The endpoint `upload_file_to_s3` writes to: the public bucket goes
+/// through the client endpoint, everything else through the server one.
+fn upload_endpoint(is_public: bool) -> S3Endpoint {
+    if is_public {
+        S3Endpoint::Client
+    } else {
+        S3Endpoint::Server
+    }
+}
+
+async fn upload_data_to_s3_with_client(
+    client: &s3::Client,
+    data: ByteStream,
+    key: String,
+    s3_bucket: String,
+    media_type: String,
+    cache_control: Option<String>,
+    download_filename: Option<String>,
+) -> Result<()> {
     let mut request = client
         .put_object()
         .bucket(s3_bucket)

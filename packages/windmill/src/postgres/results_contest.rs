@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use super::results_area_contest::RESULTS_DOCUMENTS_BATCH_ROWS;
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Local};
 use deadpool_postgres::Transaction;
@@ -12,6 +13,7 @@ use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::results::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use tokio_postgres::row::Row;
 use tracing::{info, instrument};
 use uuid::Uuid;
@@ -103,6 +105,101 @@ impl TryFrom<Row> for ResultsContestWrapper {
                 .map(|val| val as i64),
         }))
     }
+}
+
+/// Identifies a results_contest row within a results event: tenant,
+/// election event, election and contest ids.
+pub type ContestKey = (Uuid, Uuid, Uuid, Uuid);
+
+/// The ids of a results event's results_contest rows, by key, read once
+/// instead of filtering the table by these columns for every row.
+#[instrument(err, skip(hasura_transaction))]
+pub async fn get_results_contest_ids(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    results_event_id: &str,
+) -> Result<HashMap<ContestKey, Vec<Uuid>>> {
+    let rows = hasura_transaction
+        .query(
+            r#"
+                SELECT id, tenant_id, election_event_id, election_id, contest_id
+                FROM sequent_backend.results_contest
+                WHERE
+                    tenant_id = $1 AND
+                    election_event_id = $2 AND
+                    results_event_id = $3;
+            "#,
+            &[
+                &parse_uuid_v4(tenant_id)?,
+                &parse_uuid_v4(election_event_id)?,
+                &parse_uuid_v4(results_event_id)?,
+            ],
+        )
+        .await
+        .map_err(|err| anyhow!("Error reading results_contest ids: {}", err))?;
+    let mut ids: HashMap<ContestKey, Vec<Uuid>> = HashMap::new();
+    for row in rows {
+        let key = (
+            row.try_get("tenant_id")?,
+            row.try_get("election_event_id")?,
+            row.try_get("election_id")?,
+            row.try_get("contest_id")?,
+        );
+        ids.entry(key).or_default().push(row.try_get("id")?);
+    }
+    Ok(ids)
+}
+
+/// Sets the documents of results_contest rows of one results event, given
+/// by primary key, in batches.
+#[instrument(err, skip(hasura_transaction, updates), fields(count = updates.len()))]
+pub async fn update_results_contest_documents_by_id(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    results_event_id: &str,
+    updates: &[(Uuid, &ResultDocuments)],
+) -> Result<()> {
+    let tenant_uuid = parse_uuid_v4(tenant_id)?;
+    let election_event_uuid = parse_uuid_v4(election_event_id)?;
+    let results_event_uuid = parse_uuid_v4(results_event_id)?;
+    for chunk in updates.chunks(RESULTS_DOCUMENTS_BATCH_ROWS) {
+        let ids: Vec<Uuid> = chunk.iter().map(|(id, _)| *id).collect();
+        let documents = chunk
+            .iter()
+            .map(|(_, documents)| serde_json::to_value(documents))
+            .collect::<std::result::Result<Vec<Value>, _>>()?;
+        let updated = hasura_transaction
+            .execute(
+                r#"
+                    UPDATE sequent_backend.results_contest AS results
+                    SET documents = updates.documents
+                    FROM UNNEST($1::uuid[], $2::jsonb[]) AS updates(id, documents)
+                    WHERE
+                        results.id = updates.id AND
+                        results.tenant_id = $3 AND
+                        results.election_event_id = $4 AND
+                        results.results_event_id = $5;
+                "#,
+                &[
+                    &ids,
+                    &documents,
+                    &tenant_uuid,
+                    &election_event_uuid,
+                    &results_event_uuid,
+                ],
+            )
+            .await
+            .map_err(|err| anyhow!("Error updating results_contest documents: {}", err))?;
+        if updated != chunk.len() as u64 {
+            return Err(anyhow!(
+                "Updated {updated} rows in table results_contest instead of {}",
+                chunk.len()
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[instrument(skip(hasura_transaction), err)]
