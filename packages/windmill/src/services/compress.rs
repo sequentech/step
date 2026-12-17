@@ -8,8 +8,9 @@ use flate2::write::GzEncoder;
 use flate2::Compression;
 use sequent_core::util::temp_path::generate_temp_file;
 use std::fs::File;
+use std::path::Component;
 use std::path::Path;
-use tempfile::{tempdir, TempDir, TempPath};
+use tempfile::{tempdir_in, TempDir, TempPath};
 use tracing::{event, instrument, Level};
 
 /// Generates a .tar or .tar.gz file from a folder, returning its path, string representation, and file size.
@@ -84,8 +85,19 @@ pub fn create_archive_from_folder(
 ///                    otherwise, assumes it's a .tar file and extracts it directly.
 #[instrument(err)]
 pub fn extract_archive_to_temp_dir(file_path: &Path, is_compressed: bool) -> Result<TempDir> {
-    let temp_dir =
-        tempdir().with_context(|| "Error generating temporary directory for extraction")?;
+    extract_archive_to_temp_dir_in(file_path, is_compressed, &std::env::temp_dir())
+}
+
+/// Like [`extract_archive_to_temp_dir`], creating the directory inside
+/// `parent`. The directory is removed when the returned [`TempDir`] is
+/// dropped, and also when extraction fails part-way.
+pub fn extract_archive_to_temp_dir_in(
+    file_path: &Path,
+    is_compressed: bool,
+    parent: &Path,
+) -> Result<TempDir> {
+    let temp_dir = tempdir_in(parent)
+        .with_context(|| "Error generating temporary directory for extraction")?;
     let temp_dir_path_buf = temp_dir.path().to_path_buf();
 
     let file_to_read = File::open(file_path)
@@ -115,4 +127,146 @@ pub fn extract_archive_to_temp_dir(file_path: &Path, is_compressed: bool) -> Res
     }
 
     Ok(temp_dir)
+}
+
+/// Extracts only the entries of an uncompressed `.tar` file whose path is
+/// `entry_path` (ignoring `./` components) into a new temporary directory, at
+/// the same relative path a full extraction would give them. A tally archive
+/// is several gigabytes; this reads it once without writing the rest to disk.
+/// If the archive holds the entry more than once, the last one wins, as with
+/// a full extraction. It is an error if the entry is missing.
+#[instrument(err)]
+pub fn extract_tar_entry_to_temp_dir(file_path: &Path, entry_path: &Path) -> Result<TempDir> {
+    extract_tar_entry_to_temp_dir_in(file_path, entry_path, &std::env::temp_dir())
+}
+
+pub fn extract_tar_entry_to_temp_dir_in(
+    file_path: &Path,
+    entry_path: &Path,
+    parent: &Path,
+) -> Result<TempDir> {
+    fn normalized(path: &Path) -> std::path::PathBuf {
+        path.components()
+            .filter(|component| !matches!(component, Component::CurDir))
+            .collect()
+    }
+
+    let wanted = normalized(entry_path);
+    let temp_dir = tempdir_in(parent)
+        .with_context(|| "Error generating temporary directory for extraction")?;
+    let file_to_read = File::open(file_path)
+        .with_context(|| format!("Couldn't open archive file: {}", file_path.display()))?;
+    let mut archive = tar::Archive::new(file_to_read);
+
+    let mut found = false;
+    for entry in archive
+        .entries()
+        .with_context(|| "Error reading the .tar archive")?
+    {
+        let mut entry = entry.with_context(|| "Error reading the .tar archive")?;
+        let path = entry
+            .path()
+            .with_context(|| "Error reading a .tar entry path")?
+            .into_owned();
+        if normalized(&path) == wanted {
+            entry
+                .unpack_in(temp_dir.path())
+                .with_context(|| format!("Error unpacking {}", path.display()))?;
+            found = true;
+        }
+    }
+
+    if !found {
+        return Err(format!(
+            "Entry {} not found in archive {}",
+            entry_path.display(),
+            file_path.display()
+        )
+        .into());
+    }
+    event!(
+        Level::INFO,
+        "Extracted {} from .tar into directory: {}",
+        entry_path.display(),
+        temp_dir.path().display()
+    );
+
+    Ok(temp_dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn sample_folder() -> TempDir {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("velvet-config.json"), b"{\"a\": 1}").unwrap();
+        fs::create_dir_all(folder.path().join("output/election__1")).unwrap();
+        fs::write(
+            folder.path().join("output/election__1/report.html"),
+            b"<p>1</p>",
+        )
+        .unwrap();
+        folder
+    }
+
+    fn entries(dir: &Path) -> Vec<String> {
+        let mut found: Vec<String> = walkdir::WalkDir::new(dir)
+            .min_depth(1)
+            .into_iter()
+            .map(|e| e.unwrap())
+            .filter(|e| e.file_type().is_file())
+            .map(|e| e.path().strip_prefix(dir).unwrap().display().to_string())
+            .collect();
+        found.sort();
+        found
+    }
+
+    #[test]
+    fn extracting_one_entry_writes_only_that_entry_with_the_same_content() {
+        let folder = sample_folder();
+        let (tar_path, _, _) = create_archive_from_folder(folder.path(), false).unwrap();
+        let parent = tempfile::tempdir().unwrap();
+
+        let full = extract_archive_to_temp_dir_in(&tar_path, false, parent.path()).unwrap();
+        let one = extract_tar_entry_to_temp_dir_in(
+            &tar_path,
+            Path::new("velvet-config.json"),
+            parent.path(),
+        )
+        .unwrap();
+
+        assert_eq!(entries(one.path()), vec!["velvet-config.json".to_string()]);
+        assert_eq!(
+            fs::read(one.path().join("velvet-config.json")).unwrap(),
+            fs::read(full.path().join("velvet-config.json")).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_missing_entry_is_an_error_and_leaves_no_temp_dir() {
+        let folder = sample_folder();
+        let (tar_path, _, _) = create_archive_from_folder(folder.path(), false).unwrap();
+        let parent = tempfile::tempdir().unwrap();
+
+        let result =
+            extract_tar_entry_to_temp_dir_in(&tar_path, Path::new("missing.json"), parent.path());
+
+        assert!(result.is_err());
+        assert_eq!(fs::read_dir(parent.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_failed_extraction_leaves_no_temp_dir() {
+        let parent = tempfile::tempdir().unwrap();
+        let corrupt = parent.path().join("corrupt.tar");
+        fs::write(&corrupt, vec![0x42u8; 4096]).unwrap();
+        let work = tempfile::tempdir().unwrap();
+
+        assert!(extract_archive_to_temp_dir_in(&corrupt, false, work.path()).is_err());
+        assert!(extract_archive_to_temp_dir_in(&corrupt, true, work.path()).is_err());
+        assert!(extract_tar_entry_to_temp_dir_in(&corrupt, Path::new("a"), work.path()).is_err());
+        assert_eq!(fs::read_dir(work.path()).unwrap().count(), 0);
+    }
 }
