@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4996/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4996/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.1dcc0b7c.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.45307953.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4996/assets/js/main.ce7f8661.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -166,7 +166,9 @@ every paper count of the election entered through harvest (approved, disapproved
 pending), and the tally. It compares the stored contest results, every area&#x27;s results (parent
 areas included) and the instant-runoff rounds with the reference. It runs one election on pull
 requests and three nightly (<code>STEP_ROBOT_RANDOM_STACK_SEEDS</code>), and a second case runs the
-<code>stack</code> elections of <code>tally/random-seeds.json</code> on every run.</li>
+<code>stack</code> elections of <code>tally/random-seeds.json</code> on every run. A third case, the tie-break case,
+pauses on a tie, resolves it as an administrator would and checks the rerun (see &quot;Ties and lots&quot;
+below).</li>
 </ul>
 <p>An election can have one area, or a parent region with weighted children and sometimes an area
 beside it; contests counted by different algorithms; a plurality contest with a write-in line; and
@@ -209,9 +211,26 @@ hexadecimal digits, the do-tally pipe&#x27;s <code>lot_seed</code>), so an elect
 run, and checks that each recorded lot names that seed. In both lanes the harness redoes every
 recorded draw from its seed with its own implementation of velvet&#x27;s procedure
 (<code>libraries/random_election/lot.rs</code>) and checks that each tie settled by lot is one of them.</li>
-<li class="">The stack lane lets velvet draw its seed. Windmill pauses a tally whose contest has a tie left to
-an external procedure until an administrator resolves it, so the stack runs such an election
-with its ties settled by lot; a tie in an area&#x27;s breakdown does not pause it and stays pending.</li>
+<li class="">Each recorded draw must be a draw of the tie the reference finds, not only name one of its
+candidates: the contest&#x27;s scope, the round (none for a tie for the last seats), the tied
+candidates&#x27; votes, the sorted tied candidates (those the earlier draws of the same tie left), the
+seats and the seat it fills. A tie the contest leaves to an external procedure has no draw. A
+tie of no votes, as in a contest nobody voted in, is a tie like any other.</li>
+<li class="">The stack lane lets velvet draw its seed, and checks that every lot of a tally run names the one
+seed its results event records (<code>annotations.lot</code>). Windmill pauses a tally whose contest has a
+tie left to an external procedure until an administrator resolves it, so the stack runs a drawn
+election with its ties settled by lot; a tie in an area&#x27;s breakdown does not pause it and stays
+pending.</li>
+<li class="">The tie-break case runs <code>tally/random-elections/stack-external-and-lot-ties.json</code> as its contests
+leave their ties: Mayor ties Ada and Bo under an external procedure (area City ties them too,
+area Harbour ties all three) and Council ties Di and Ed under a lot. The tally pauses with one
+pending resolution, Mayor&#x27;s tie. The case resolves it for Bo with
+<code>step-cli step submit-tally-resolution</code> (the <code>submit_tally_resolution</code> action the admin portal
+calls) and waits for the rerun. The rerun must store new results that elect Bo by the resolution
+in Mayor and in City, whose tie is the same, keep Harbour&#x27;s other tie pending, keep the candidates
+the first run&#x27;s lots drew for Council, with each draw carried from the first run&#x27;s seed and
+results event, and draw from a fresh seed of its own. Every rerun of a tally session keeps the draws of the ties it finds
+unchanged this way (see &quot;Draws carried from an earlier run&quot; in the velvet pipes documentation).</li>
 </ul>
 <p>The regression elections <code>seed-527653222699-tie-by-lot.json</code> and
 <code>seed-161-pending-external-tie.json</code> hold a full tie by lot and a full tie left to an external
