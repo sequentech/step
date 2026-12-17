@@ -1276,7 +1276,12 @@ pub(crate) mod tests {
             message: vec![],
             version: "".to_string(),
         };
-        let messages = vec![board_message.clone(), board_message];
+        // The board allows one message per sender, kind, batch and mix number.
+        let second_message = B3MessageRow {
+            batch: 1,
+            ..board_message.clone()
+        };
+        let messages = vec![board_message, second_message];
         client.insert_messages(TEST_BOARD, &messages).await.unwrap();
 
         let ret = client.get_messages(TEST_BOARD, -1).await.unwrap();
