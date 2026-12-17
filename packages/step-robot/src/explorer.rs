@@ -396,6 +396,12 @@ pub enum RunField {
     Lane,
     /// The battery paths the lane ran (`--paths`), comma-separated.
     Paths,
+    /// `full` when the run is one shard of a full CI run (`STEP_E2E_SCOPE`): the plan's
+    /// shards partition the battery, so a shard whose paths are suite files is one part of
+    /// their directory, which the run's other shards hold (the Explorer's diff then reads a
+    /// test only one run has, in a suite the other run's shards never listed, as new or
+    /// removed rather than not run).
+    Scope,
     /// The commit under test.
     Commit,
     /// The GitHub Actions run.
@@ -407,10 +413,11 @@ pub enum RunField {
 
 impl RunField {
     /// Every field, in the order the metadata lists them.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Product,
         Self::Lane,
         Self::Paths,
+        Self::Scope,
         Self::Commit,
         Self::RunId,
         Self::Electorate,
@@ -422,6 +429,7 @@ impl RunField {
             Self::Product => "Product",
             Self::Lane => "Lane",
             Self::Paths => "Paths",
+            Self::Scope => "Scope",
             Self::Commit => "Commit",
             Self::RunId => "Run id",
             Self::Electorate => "Electorate",
@@ -434,6 +442,7 @@ impl RunField {
             Self::Product => &[crate::libraries::product::VARIABLE],
             Self::Lane => &["STEP_E2E_LANE"],
             Self::Paths => &["STEP_E2E_PATHS"],
+            Self::Scope => &["STEP_E2E_SCOPE"],
             Self::Commit => &["STEP_E2E_COMMIT", "GITHUB_SHA"],
             Self::RunId => &["STEP_E2E_RUN_ID", "GITHUB_RUN_ID"],
             Self::Electorate => &["STEP_ROBOT_ELECTORATE"],
@@ -453,6 +462,7 @@ impl RunField {
                         .all(|b| b.is_ascii_alphanumeric() || b"_./,-".contains(&b))
                     && !value.split([',', '/']).any(|part| part == "..")
             }
+            Self::Scope => value == "full",
             Self::Commit => {
                 (7..=40).contains(&value.len())
                     && value
@@ -687,6 +697,7 @@ mod tests {
                 ("STEP_E2E_PRODUCT", "release-10.1"),
                 ("STEP_E2E_LANE", "stack"),
                 ("STEP_E2E_PATHS", "tally,portal/cast-dialogs.robot"),
+                ("STEP_E2E_SCOPE", "full"),
                 ("GITHUB_SHA", "0123456789abcdef0123456789abcdef01234567"),
                 ("GITHUB_RUN_ID", "49816977074"),
             ]),
@@ -699,13 +710,15 @@ mod tests {
                 "Product",
                 "Lane",
                 "Paths",
+                "Scope",
                 "Commit",
                 "Run id"
             ]
         );
         assert_eq!(metadata[1].1, "release-10.1");
         assert_eq!(metadata[3].1, "tally,portal/cast-dialogs.robot");
-        assert_eq!(metadata[5].1, "49816977074");
+        assert_eq!(metadata[4].1, "full");
+        assert_eq!(metadata[6].1, "49816977074");
     }
 
     #[test]
@@ -734,6 +747,8 @@ mod tests {
             (RunField::Paths, "tally/../.."),
             (RunField::Paths, "tally;ls"),
             (RunField::Paths, ""),
+            (RunField::Scope, "partial"),
+            (RunField::Scope, ""),
             (RunField::Commit, "ABCDEF1"),
             (RunField::Commit, "abc12"),
             (RunField::RunId, "12345678901234567890"),

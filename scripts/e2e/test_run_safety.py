@@ -834,7 +834,8 @@ esac
 exec "$FAKE_REAL_PYTHON" "$@"
 """
 # The host's step-robot (STEP_E2E_STEP_ROBOT): a dry run writes Robot's output statistics with
-# FAKE_SELECTED cases (default 1) passed; the checks and reports only log their arguments; the
+# FAKE_SELECTED cases (default 1) passed, FAKE_EMPTY_LANE's none (its --name); the checks and
+# reports only log their arguments; the
 # selection, product, seed, image plan, retry and tree tag are the real step-robot's.
 FAKE_STEP_ROBOT = r"""#!/bin/sh
 echo "$*" >> "$FAKE_PYTHON_LOG"
@@ -842,14 +843,16 @@ case "$1" in
     --dryrun)
         output=
         previous=
+        selected=${FAKE_SELECTED:-1}
         for arg in "$@"; do
             if [ "$previous" = --output ]; then output=$arg; fi
+            if [ "$previous" = --name ] && [ "$arg" = "${FAKE_EMPTY_LANE:-}" ]; then selected=0; fi
             previous=$arg
         done
         if [ -n "$output" ] && [ "$output" != NONE ]; then
             mkdir -p "$(dirname "$output")"
             printf '<robot><statistics><total><stat pass="%s" fail="0" skip="0">All Tests</stat></total></statistics></robot>' \
-                "${FAKE_SELECTED:-1}" > "$output"
+                "$selected" > "$output"
         fi
         exit 0 ;;
     check-harness|coverage|scan-artifacts|--version) exit 0 ;;
@@ -1235,6 +1238,23 @@ class BatteryRunSafety(unittest.TestCase):
                                   FAKE_SELECTED="0")  # fmt: skip
         self.assertEqual(result.returncode, 1)
         self.assertIn("--lanes stack --paths ballot", result.stderr)
+
+    def test_each_lane_named_must_select_a_case(self):
+        # Review round 4: a lane that selected nothing passed when another lane selected a case.
+        result = self.run_battery("--dry-run-only", "--lanes", "core,stack", "--paths", "ballot",
+                                  FAKE_EMPTY_LANE="Stack lane")  # fmt: skip
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("selected no case in the stack lane", result.stderr)
+        # Without --lanes, a filter may select its cases in any of the lanes.
+        result = self.run_battery("--dry-run-only", "--paths", "ballot", FAKE_EMPTY_LANE="Stack lane")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_lane_list_of_only_commas_runs_nothing_and_fails(self):
+        for lanes in (",", ",,", " , "):
+            result = self.run_battery("--dry-run-only", "--lanes", lanes)
+            self.assertEqual(result.returncode, 2, lanes)
+            self.assertIn("names no lane", result.stderr)
+        self.assertEqual(self.calls(), [])
 
     def test_a_shard_that_selects_nothing_fails_even_unfiltered(self):
         # Caught by the lanes' dry runs, before any build or Docker call.

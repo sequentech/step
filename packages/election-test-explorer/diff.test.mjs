@@ -107,3 +107,28 @@ test("a test outside the lanes, paths or browser set the other run ran is not ru
     assert.deepEqual(fromOlder.notRunAfter.map(entry => entry.id),
         ["Browser.all", "Browser.pr", "Core.ballot", "Core.gone", "Stack.case"])
 })
+
+// Review round 4: a CI shard whose paths are suite files (the portal shards) read a suite the
+// plan added later as not run before, and a suite it deleted as not run after.
+test("a full run's shard of suite files stands for their directory, so a new or deleted suite is added or removed", () => {
+    const shard = (paths, Scope) => ({name: "Browser lane", metadata: {Lane: "browser", Paths: paths, ...(Scope ? {Scope} : {})}})
+    const story = (source, name) => ({...item("scripts/e2e/robot/battery/" + source + "::" + name, "passed", 10), name, run: 0,
+        tags: ["pr"], source: "scripts/e2e/robot/battery/" + source})
+    const before = {runs: [shard("portal/cast-dialogs.robot", "full")], tests: [story("portal/cast-dialogs.robot", "A")]}
+    const after = {runs: [shard("portal/cast-dialogs.robot,portal/new.robot", "full")],
+        tests: [story("portal/cast-dialogs.robot", "A"), story("portal/new.robot", "Brand new")]}
+    const diff = diffReports(before, after)
+    assert.deepEqual(diff.added.map(entry => entry.name), ["Brand new"])
+    assert.deepEqual(diff.notRunBefore, [])
+    const back = diffReports(after, before)
+    assert.deepEqual(back.removed.map(entry => entry.name), ["Brand new"])
+    assert.deepEqual(back.notRunAfter, [])
+    // A shard outside a full run (a --paths run) names only the suites it ran.
+    const narrow = report => ({...report, runs: report.runs.map(run => ({...run, metadata: {Lane: "browser", Paths: run.metadata.Paths}}))})
+    const local = diffReports(narrow(before), narrow(after))
+    assert.deepEqual(local.added, [])
+    assert.deepEqual(local.notRunBefore.map(entry => entry.name), ["Brand new"])
+    // Nor does a full run's shard hold another directory.
+    const other = {runs: [shard("admin", "full")], tests: [story("admin/a.robot", "Admin")]}
+    assert.deepEqual(diffReports(other, after).notRunBefore.map(entry => entry.name), ["A", "Brand new"])
+})
