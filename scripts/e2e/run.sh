@@ -21,6 +21,8 @@
 #                           (.devcontainer/docker-compose-robot-portal.yml) is used
 #   STEP_E2E_COMMIT         the commit the Explorer records (default: git rev-parse HEAD; CI
 #                           names a pull request's head, not its merge commit)
+#   STEP_E2E_MEMORY_SAMPLE_SECONDS  how often the plurality lane samples the services' memory
+#                           (default 1; scripts/e2e/sample-memory.sh)
 #
 # Every selected lane runs: none is skipped. A run whose lanes select no case fails, filtered
 # or not (step-robot select --require), in the dry run as after the lanes.
@@ -220,7 +222,7 @@ if selected browser && [[ -z ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then
 fi
 files=(-f .devcontainer/docker-compose.yml -f .devcontainer/docker-compose-robot.yml)
 if [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then files+=(-f "$STEP_E2E_COMPOSE_OVERLAY"); fi
-# The plurality lane's tally benchmark: fixed limits on the tally's services.
+# The plurality lane's benchmarks: fixed limits on the tally's services.
 if selected plurality; then files+=(-f .devcontainer/docker-compose-robot-benchmark.yml); fi
 compose() {
     docker compose -p "$STEP_E2E_PROJECT" --env-file .devcontainer/.env.development \
@@ -470,9 +472,34 @@ service_health() {
     done
 }
 
+# The plurality lane's benchmarks judge each service's peak memory: the host samples the
+# services' cgroups into the lane's results, where the driver reads its cases' windows
+# (scripts/e2e/sample-memory.sh).
+memory_services=(windmill trustee1 trustee2 harvest postgres postgres-b3 immudb keycloak)
+memory_sampler=''
+start_memory_sampler() {
+    local service id pairs=()
+    for service in "${memory_services[@]}"; do
+        id=$(compose ps --quiet "$service" 2> /dev/null | head -n 1)
+        if [[ -n $id ]]; then pairs+=("$service=$id"); fi
+    done
+    ((${#pairs[@]})) || return 0
+    scripts/e2e/sample-memory.sh "$STEP_E2E_OUTPUT_DIR/benchmarks/memory.tsv" \
+        "${STEP_E2E_MEMORY_SAMPLE_SECONDS:-1}" "${pairs[@]}" &
+    memory_sampler=$!
+}
+stop_memory_sampler() {
+    if [[ -n $memory_sampler ]]; then
+        kill "$memory_sampler" 2> /dev/null || true
+        wait "$memory_sampler" 2> /dev/null || true
+        memory_sampler=''
+    fi
+}
+
 finish() {
     status=$?
     trap - EXIT
+    stop_memory_sampler
     if $stack_lanes; then
         compose ps --all --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}' \
             > "$STEP_E2E_OUTPUT_DIR/services.txt" || true
@@ -529,7 +556,9 @@ if selected plurality; then
     stack_ready plurality || exit 1
     args=()
     while IFS= read -r arg; do args+=("$arg"); done < <(lane_selection plurality)
+    start_memory_sampler
     robot_in driver plurality "${args[@]}"
+    stop_memory_sampler
 fi
 if selected stack; then
     stack_ready stack || exit 1

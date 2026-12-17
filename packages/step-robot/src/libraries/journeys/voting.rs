@@ -96,15 +96,7 @@ impl Portal {
     /// # Errors
     /// When the login fails or Hasura never accepts the token.
     pub fn login(&self, ctx: &mut Ctx<'_>, username: &str) -> Result<String, Failure> {
-        let tokens = Keycloak::browser_login(
-            &event_realm(&self.election_event_id)?,
-            "voting-portal",
-            &self.redirect_uri,
-            username,
-            username,
-            None,
-        )?;
-        let token = py::str(py::at(&tokens, "access_token")?);
+        let token = self.sign_in(username)?;
         let hasura = Hasura::with_token(&token, None);
         client::wait_until(
             ctx,
@@ -136,6 +128,22 @@ impl Portal {
             2.0,
         )?;
         Ok(token)
+    }
+
+    /// Signs a voter in (username and password are the same): their access token.
+    ///
+    /// # Errors
+    /// When the login fails.
+    pub fn sign_in(&self, username: &str) -> Result<String, Failure> {
+        let tokens = Keycloak::browser_login(
+            &event_realm(&self.election_event_id)?,
+            "voting-portal",
+            &self.redirect_uri,
+            username,
+            username,
+            None,
+        )?;
+        Ok(py::str(py::at(&tokens, "access_token")?))
     }
 
     /// GetVoterStatus: the voter's ballot files and their own cast votes.
@@ -218,6 +226,27 @@ impl Portal {
         style: &Json,
         selections: &[(String, Vec<String>)],
     ) -> Result<Json, Failure> {
+        let choices = Self::choices(style, selections)?;
+        let finished = run_encrypt(ctx, cli, style, &choices, None)?;
+        if finished.code != 0 {
+            return Err(client::named(
+                "CalledProcessError",
+                process::called_process_error(
+                    &process::command_line(&cli.binary, &encrypt_args(cli)),
+                    finished.code,
+                ),
+            ));
+        }
+        let line = py::single(py::splitlines(finished.stdout.trim()))?;
+        py::json_loads(line)
+    }
+
+    /// The portal's selections of a ballot: per contest of `style`, the
+    /// candidate names `selections` marks.
+    ///
+    /// # Errors
+    /// Invalid selections.
+    pub fn choices(style: &Json, selections: &[(String, Vec<String>)]) -> Result<Json, Failure> {
         let mut choices = Vec::new();
         for contest in py::at(style, "contests")?.as_array().into_iter().flatten() {
             let id = py::str(py::at(contest, "id")?);
@@ -264,18 +293,7 @@ impl Portal {
                 "choices": choice_rows,
             }));
         }
-        let finished = run_encrypt(ctx, cli, style, &Json::Array(choices), None)?;
-        if finished.code != 0 {
-            return Err(client::named(
-                "CalledProcessError",
-                process::called_process_error(
-                    &process::command_line(&cli.binary, &encrypt_args(cli)),
-                    finished.code,
-                ),
-            ));
-        }
-        let line = py::single(py::splitlines(finished.stdout.trim()))?;
-        py::json_loads(line)
+        Ok(Json::Array(choices))
     }
 
     /// The single JSON line `step-cli load encrypt` printed.

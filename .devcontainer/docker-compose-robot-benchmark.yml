@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 # SPDX-License-Identifier: AGPL-3.0-only
 
-# The plurality lane's tally benchmark (scripts/e2e/robot/plurality.robot).
+# The plurality lane's benchmarks (scripts/e2e/robot/plurality.robot).
 # Applied after docker-compose-robot.yml by scripts/e2e/run.sh whenever the
 # plurality lane runs.
 #
@@ -9,8 +9,9 @@
 # Windmill and one per trustee, a 4-CPU runner's (GitHub's ubuntu-24.04). They
 # are caps, so a bigger host does not make the tally faster. The
 # driver reaches the databases, because step-cli's duplicate-votes fills the
-# ballot box (sequent_backend.cast_vote) directly, and reads the recorded runs
-# named by STEP_ROBOT_TALLY_BASELINE (a path in the checkout).
+# ballot box (sequent_backend.cast_vote) directly and the benchmarks size the
+# stores, and reads the recorded runs named by STEP_ROBOT_BENCHMARK_HISTORY (a
+# path in the checkout).
 
 services:
   windmill:
@@ -31,6 +32,33 @@ services:
   trustee2:
     cpus: 1.0
     mem_limit: 4g
+
+  # Every service whose peak memory the benchmarks judge has a fixed limit, so
+  # the peak does not depend on the host's memory (a service without one is
+  # only reported). Each limit leaves its measured peaks well under the 80%
+  # the judgement allows.
+  harvest:
+    mem_limit: 1g
+
+  keycloak:
+    mem_limit: 4g
+    environment:
+      # kc.sh sizes the heap at 70% of the container's memory (of the host's
+      # without a limit) unless this is set: a fixed heap keeps the JVM's
+      # footprint the same on every host.
+      JAVA_OPTS_KC_HEAP: -Xms1g -Xmx2g
+
+  postgres:
+    # Judged against this limit only: its working set is mostly page cache.
+    mem_limit: 4g
+
+  postgres-b3:
+    # Judged against this limit only: its working set is mostly page cache.
+    mem_limit: 1g
+
+  immudb:
+    # Judged against this limit only: its working set is mostly its index and page cache.
+    mem_limit: 3g
 
   driver:
     environment:
@@ -60,5 +88,11 @@ services:
       LOW_SQL_LIMIT: ${LOW_SQL_LIMIT}
       DEFAULT_SQL_LIMIT: ${DEFAULT_SQL_LIMIT}
       DEFAULT_SQL_BATCH_SIZE: ${DEFAULT_SQL_BATCH_SIZE}
-      STEP_ROBOT_TALLY_BASELINE: ${STEP_ROBOT_TALLY_BASELINE:-}
+      STEP_ROBOT_BENCHMARK_HISTORY: ${STEP_ROBOT_BENCHMARK_HISTORY:-}
+      # The stores the benchmarks size (step-robot's benchmark_storage): the ballot box is
+      # sequent_backend.cast_vote and the bulletin board is b3's database. The electoral log
+      # is in immudb, which has no tables to size.
+      STEP_ROBOT_BALLOT_BOX_PG_URL: postgres://${HASURA_PG_USER}:${HASURA_PG_PASSWORD}@${HASURA_PG_HOST}:${HASURA_PG_PORT}/${HASURA_PG_DBNAME}
+      STEP_ROBOT_BALLOT_BOX_TABLES: sequent_backend.cast_vote
+      STEP_ROBOT_BULLETIN_BOARD_PG_URL: postgres://${B3_PG_USER}:${B3_PG_PASSWORD}@${B3_PG_HOST}:${B3_PG_PORT}/${B3_PG_DATABASE}
       GITHUB_SHA: ${GITHUB_SHA:-}

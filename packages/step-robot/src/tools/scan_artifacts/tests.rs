@@ -98,7 +98,8 @@ fn the_signer_policy_and_its_source_links_are_public_references() {
     let name = "ELECTORAL_LOG_PG_PASSWORD";
     scan.secrets.insert(stem.into(), name.into());
     let refs = format!(
-        "event.presentation.{field} services/{stem}_signers.rs:15 services/{stem}_board.rs routes/voter_{stem}.rs:1"
+        "event.presentation.{field} services/{stem}_signers.rs:15 services/{stem}_board.rs routes/voter_{stem}.rs:1 \
+         ovcs/6000x2-8voters-60s/{stem}_bytes_per_ballot \"metric\": \"{stem}_bytes_per_ballot\""
     );
     assert!(scan.found("coverage.md", &refs).is_empty());
     for extra in [
@@ -109,6 +110,7 @@ fn the_signer_policy_and_its_source_links_are_public_references() {
         format!("unrelated_{field}"),
         format!("{stem}_board.rs"),
         format!("{stem}_signers"),
+        format!("{stem}_bytes_per_ballots"),
         // A reply clipped inside the field (BatteryElection's import refusal used to be).
         format!("x {}", &field[..field.len() - 3]),
     ] {

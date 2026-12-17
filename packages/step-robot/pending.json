@@ -1988,7 +1988,22 @@
     "doc": ""
    },
    {
-    "name": "the tally should take no longer than its recorded runs allow",
+    "name": "this case is the ${profile} benchmark",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "every benchmark of this case should be within its recorded runs",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the results documents should be generated",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "${voters} voters at a time cast ballots for ${seconds} seconds after a ${warmup}-second warm-up",
     "args": [],
     "doc": ""
    }
