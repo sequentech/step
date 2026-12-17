@@ -21,6 +21,7 @@ use strand::serialization::StrandSerialize;
 use strand::util::StrandError;
 
 use anyhow::{anyhow, Context, Result};
+use std::collections::HashSet;
 use std::env;
 use std::marker::PhantomData;
 use tracing::{event, info, instrument, Level};
@@ -342,7 +343,7 @@ pub async fn get_b3<C: Ctx>(
 
 #[instrument(
     skip(
-        messages,
+        posted_ballots_batches,
         configuration,
         public_key_hash,
         selected_trustees,
@@ -355,19 +356,14 @@ pub async fn add_ballots_to_board<C: Ctx>(
     pm: &ProtocolManager<C>,
     b3_client: &mut PgsqlB3Client,
     board_name: &str,
-    messages: &Vec<Message>,
+    posted_ballots_batches: &HashSet<BatchNumber>,
     configuration: &Configuration<C>,
     public_key_hash: PublicKeyHash,
     selected_trustees: TrusteeSet,
     ballots: Vec<Ciphertext<C>>,
     batch: BatchNumber,
 ) -> Result<()> {
-    let existing_message = messages.iter().find(|message| {
-        let batch_number = message.statement.get_batch_number();
-        let kind = message.statement.get_kind();
-        batch_number == batch && StatementType::Ballots == kind
-    });
-    if let Some(_message) = existing_message {
+    if posted_ballots_batches.contains(&batch) {
         event!(
             Level::INFO,
             "Not adding Ballot to board {} as it already exists for batch {}",

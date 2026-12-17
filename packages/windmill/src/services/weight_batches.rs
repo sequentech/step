@@ -22,6 +22,7 @@ use sequent_core::types::hasura::core::{
 use sequent_core::types::keycloak::{
     weight_bit_multiplier, weight_has_bit, LEGACY_VOTE_WEIGHT_BATCHES, VOTE_WEIGHT_BATCHES,
 };
+use std::collections::HashMap;
 use strand::elgamal::Ciphertext;
 use strand::{backend::ristretto::RistrettoCtx, context::Ctx, serialization::StrandDeserialize};
 use tracing::{event, Level};
@@ -188,15 +189,30 @@ pub fn reconcile_batch(
 /// publish a result that looks complete.
 pub fn collect_plaintext_batches(
     tally_session_contest: &TallySessionContest,
-    relevant_plaintexts: &[&Message],
+    relevant_plaintexts: &PlaintextsByBatch<'_>,
     batches: u32,
 ) -> Result<Option<Vec<PlaintextBatch>>> {
     gather_plaintext_batches(tally_session_contest, batches, |batch| {
         relevant_plaintexts
-            .iter()
-            .find(|message| batch == message.statement.get_batch_number() as i64)
+            .get(&batch)
             .and_then(|message| message.artifact.clone())
     })
+}
+
+/// The `Plaintexts` messages by batch number, built once so that each contest
+/// area finds its batches without scanning every message.
+pub type PlaintextsByBatch<'a> = HashMap<i64, &'a Message>;
+
+/// Indexes the messages by batch number. A batch named twice keeps its first
+/// message, the one a search through the list in order finds.
+pub fn plaintexts_by_batch<'a>(relevant_plaintexts: &[&'a Message]) -> PlaintextsByBatch<'a> {
+    let mut by_batch: PlaintextsByBatch<'a> = HashMap::with_capacity(relevant_plaintexts.len());
+    for message in relevant_plaintexts {
+        by_batch
+            .entry(message.statement.get_batch_number() as i64)
+            .or_insert(*message);
+    }
+    by_batch
 }
 
 /// `collect_plaintext_batches` over any source of `Plaintexts` artifacts,
@@ -742,5 +758,178 @@ mod tests {
         assert_eq!(VOTE_WEIGHT_BATCHES, 32);
         assert_eq!(MAX_VOTE_WEIGHT, u32::MAX as u64);
         assert!(VOTE_WEIGHT_BATCHES >= LEGACY_VOTE_WEIGHT_BATCHES);
+    }
+
+    /// The linear search `plaintexts_by_batch` replaced.
+    fn first_by_scanning<'a>(messages: &[&'a Message], batch: i64) -> Option<&'a Message> {
+        messages
+            .iter()
+            .find(|message| batch == message.statement.get_batch_number() as i64)
+            .copied()
+    }
+
+    #[test]
+    fn the_plaintext_index_finds_what_the_linear_search_found() {
+        use super::test_messages::board_message;
+        use b3::messages::statement::StatementType;
+        // batch 3 twice, the first one without an artifact; batch 9 missing
+        let owned = vec![
+            board_message(StatementType::Plaintexts, 1, 10, Some(vec![1])),
+            board_message(StatementType::Plaintexts, 3, 10, None),
+            board_message(StatementType::Plaintexts, 2, 10, Some(vec![2])),
+            board_message(StatementType::Plaintexts, 3, 11, Some(vec![3])),
+            board_message(StatementType::Plaintexts, 0, 10, Some(vec![0])),
+        ];
+        let messages: Vec<&Message> = owned.iter().collect();
+        let index = plaintexts_by_batch(&messages);
+        for batch in 0..10 {
+            let expected = first_by_scanning(&messages, batch);
+            let actual = index.get(&batch).copied();
+            assert_eq!(
+                actual.map(|message| message as *const Message),
+                expected.map(|message| message as *const Message),
+                "batch {batch}"
+            );
+            assert_eq!(
+                actual.and_then(|message| message.artifact.clone()),
+                expected.and_then(|message| message.artifact.clone())
+            );
+        }
+    }
+
+    /// Every contest area used to search the whole list of plaintexts for
+    /// each of its batches: quadratic in the number of areas.
+    #[test]
+    fn collecting_plaintexts_scales_linearly_in_the_areas() {
+        use super::test_messages::board_message;
+        use b3::messages::statement::StatementType;
+        let areas = 100_000usize;
+        let artifact = plaintexts_artifact(&[plaintext(1)]);
+        let owned: Vec<Message> = (0..areas)
+            .map(|area| {
+                board_message(
+                    StatementType::Plaintexts,
+                    100 + area,
+                    10,
+                    Some(artifact.clone()),
+                )
+            })
+            .collect();
+        let messages: Vec<&Message> = owned.iter().collect();
+
+        let start = std::time::Instant::now();
+        let index = plaintexts_by_batch(&messages);
+        let mut collected = 0usize;
+        for area in 0..areas {
+            let mut contest = contest_with(None);
+            contest.session_id = (100 + area) as i32;
+            let batches = collect_plaintext_batches(&contest, &index, VOTE_WEIGHT_BATCHES)
+                .unwrap()
+                .unwrap();
+            collected += batches[0].plaintexts.len();
+        }
+        let elapsed = start.elapsed();
+        eprintln!("plaintexts of {areas} contest areas collected in {elapsed:?}");
+        assert_eq!(collected, areas);
+        assert!(
+            elapsed < std::time::Duration::from_secs(20),
+            "took {elapsed:?}"
+        );
+    }
+}
+
+/// Board messages for tests that only read their statement and artifact. The
+/// signature is a real one, over another statement: nothing here verifies it.
+#[cfg(test)]
+pub(crate) mod test_messages {
+    use crate::services::protocol_manager::gen_protocol_manager;
+    use b3::messages::artifact::Configuration;
+    use b3::messages::artifact::Plaintexts;
+    use b3::messages::message::Message;
+    use b3::messages::newtypes::*;
+    use b3::messages::statement::{Statement, StatementType};
+    use std::marker::PhantomData;
+    use std::sync::OnceLock;
+    use strand::backend::ristretto::RistrettoCtx;
+    use strand::context::Ctx;
+    use strand::serialization::{StrandSerialize, StrandVector};
+    use strand::signature::StrandSignaturePk;
+
+    fn template() -> &'static Message {
+        static TEMPLATE: OnceLock<Message> = OnceLock::new();
+        TEMPLATE.get_or_init(|| {
+            let manager = gen_protocol_manager::<RistrettoCtx>().unwrap();
+            let manager_pk = StrandSignaturePk::from_sk(&manager.signing_key).unwrap();
+            let trustees = (0..2)
+                .map(|_| {
+                    let trustee = gen_protocol_manager::<RistrettoCtx>().unwrap();
+                    StrandSignaturePk::from_sk(&trustee.signing_key).unwrap()
+                })
+                .collect();
+            let configuration =
+                Configuration::<RistrettoCtx>::new(0, manager_pk, trustees, 2, PhantomData);
+            Message::bootstrap_msg(&configuration, &manager).unwrap()
+        })
+    }
+
+    /// A Plaintexts artifact holding `plaintexts`.
+    pub(crate) fn plaintexts_artifact(plaintexts: &[<RistrettoCtx as Ctx>::P]) -> Vec<u8> {
+        Plaintexts::<RistrettoCtx>(StrandVector(plaintexts.to_vec()))
+            .strand_serialize()
+            .unwrap()
+    }
+
+    pub(crate) fn board_message(
+        kind: StatementType,
+        batch: BatchNumber,
+        timestamp: u64,
+        artifact: Option<Vec<u8>>,
+    ) -> Message {
+        let hash = [0u8; 64];
+        let hashes = [hash; MAX_TRUSTEES];
+        let cfg = ConfigurationHash(hash);
+        let statement = match kind {
+            StatementType::Ballots => Statement::Ballots(
+                timestamp,
+                cfg,
+                batch,
+                CiphertextsHash(hash),
+                PublicKeyHash(hash),
+                [NULL_TRUSTEE; MAX_TRUSTEES],
+            ),
+            StatementType::Mix => Statement::Mix(
+                timestamp,
+                cfg,
+                batch,
+                CiphertextsHash(hash),
+                CiphertextsHash(hash),
+                0,
+            ),
+            StatementType::DecryptionFactors => Statement::DecryptionFactors(
+                timestamp,
+                cfg,
+                batch,
+                DecryptionFactorsHash(hash),
+                CiphertextsHash(hash),
+                SharesHashes(hashes),
+            ),
+            StatementType::Plaintexts => Statement::Plaintexts(
+                timestamp,
+                cfg,
+                batch,
+                PlaintextsHash(hash),
+                DecryptionFactorsHashes(hashes),
+                CiphertextsHash(hash),
+                PublicKeyHash(hash),
+            ),
+            other => panic!("no test statement for {other:?}"),
+        };
+        let template = template();
+        Message {
+            sender: template.sender.clone(),
+            signature: template.signature.clone(),
+            statement,
+            artifact,
+        }
     }
 }

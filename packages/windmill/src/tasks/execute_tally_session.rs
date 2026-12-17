@@ -73,10 +73,12 @@ use crate::services::temp_path::{
 use crate::services::users::list_users;
 use crate::services::users::ListUsersFilter;
 use crate::services::weight_batches::{
-    collect_plaintext_batches, contest_weight_batches, session_weight_batches, PlaintextBatch,
+    collect_plaintext_batches, contest_weight_batches, plaintexts_by_batch, session_weight_batches,
+    PlaintextBatch, PlaintextsByBatch,
 };
 use crate::types::error::{Error, Result};
 use anyhow::{anyhow, Context, Result as AnyhowResult};
+use b3::messages::artifact::Configuration;
 use b3::messages::{message::Message, statement::StatementType};
 use celery::prelude::TaskError;
 use chrono::{DateTime, Duration, Utc};
@@ -125,6 +127,8 @@ use serde_json;
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::str::FromStr;
+use std::sync::Arc;
+use strand::backend::ristretto::RistrettoCtx;
 use strand::serialization::StrandDeserialize;
 use tempfile::tempdir;
 use tracing::{event, info, instrument, warn, Level};
@@ -150,11 +154,9 @@ fn get_ballot_styles(ballot_styles: &Vec<BallotStyleHasura>) -> Result<Vec<Ballo
 }
 
 fn generate_acclaimed_area_contests(
-    ballot_styles: &[BallotStyle],
-    areas: &[Area],
+    ballot_styles: &[Arc<BallotStyle>],
+    areas_map: &HashMap<&str, Arc<Area>>,
 ) -> Vec<AreaContestDataType> {
-    let areas_map: HashMap<&str, &Area> =
-        areas.iter().map(|area| (area.id.as_str(), area)).collect();
     let mut found = HashSet::new();
     let mut result = Vec::new();
 
@@ -174,9 +176,9 @@ fn generate_acclaimed_area_contests(
             result.push(AreaContestDataType {
                 plaintext_batches: Vec::new(),
                 contest: contest.clone(),
-                ballot_style: ballot_style.clone(),
+                ballot_style: Arc::clone(ballot_style),
                 eligible_voters: 0,
-                area: (*area).clone(),
+                area: Arc::clone(area),
                 auditable_votes: 0,
                 votes_by_channel: None,
             });
@@ -186,28 +188,53 @@ fn generate_acclaimed_area_contests(
     result
 }
 
+/// Each area, shared by all of its area-contests. The last area with a given
+/// id wins, as it did when this was a map of clones.
+fn shared_areas_by_id(areas: &[Area]) -> HashMap<&str, Arc<Area>> {
+    areas
+        .iter()
+        .map(|area| (area.id.as_str(), Arc::new(area.clone())))
+        .collect()
+}
+
+/// The positions of the ballot styles of each (area id, election id), in
+/// list order, so that a lookup finds the same style the linear search over
+/// the whole list found first.
+fn ballot_styles_by_area_election(
+    ballot_styles: &[Arc<BallotStyle>],
+) -> HashMap<(&str, &str), Vec<usize>> {
+    let mut map: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
+    for (index, ballot_style) in ballot_styles.iter().enumerate() {
+        map.entry((
+            ballot_style.area_id.as_str(),
+            ballot_style.election_id.as_str(),
+        ))
+        .or_default()
+        .push(index);
+    }
+    map
+}
+
 #[instrument(skip_all, err)]
 fn generate_area_contests_mc(
-    _hasura_transaction: &Transaction<'_>,
-    relevant_plaintexts: &Vec<&Message>,
-    ballot_styles: &Vec<BallotStyle>,
-    tally_session_contest: &Vec<TallySessionContest>,
-    areas: &Vec<Area>,
-    _tenant_id: &str,
-    _election_event_id: &str,
+    relevant_plaintexts: &PlaintextsByBatch<'_>,
+    ballot_styles: &[Arc<BallotStyle>],
+    tally_session_contest: &[TallySessionContest],
+    areas_map: &HashMap<&str, Arc<Area>>,
     weight_batches: u32,
 ) -> AnyhowResult<Vec<AreaContestDataType>> {
-    let areas_map: HashMap<String, Area> = areas
-        .clone()
-        .into_iter()
-        .map(|area: Area| (area.id.clone(), area.clone()))
-        .collect();
+    let styles_index = ballot_styles_by_area_election(ballot_styles);
     let mut almost_vec: Vec<AreaContestDataType> = vec![];
-    for session_election in tally_session_contest.clone() {
-        let Some(ballot_style) = ballot_styles.iter().find(|ballot_style| {
-            ballot_style.area_id == session_election.area_id
-                && ballot_style.election_id == session_election.election_id
-        }) else {
+    for session_election in tally_session_contest {
+        // the first style of this area and election
+        let Some(ballot_style) = styles_index
+            .get(&(
+                session_election.area_id.as_str(),
+                session_election.election_id.as_str(),
+            ))
+            .and_then(|indexes| indexes.first())
+            .map(|index| &ballot_styles[*index])
+        else {
             event!(
                 Level::WARN,
                 "IGNORING: no ballot style for tally session contest {} (area {}, election {})",
@@ -217,7 +244,7 @@ fn generate_area_contests_mc(
             );
             continue;
         };
-        let Some(area) = areas_map.get(&session_election.area_id) else {
+        let Some(area) = areas_map.get(session_election.area_id.as_str()) else {
             event!(Level::INFO, "Area not found {}", session_election.area_id);
             continue;
         };
@@ -235,7 +262,7 @@ fn generate_area_contests_mc(
         // owns. Without weighting that is the single batch it always was.
         // We wrap this in an Option. We will 'take' it for the first valid contest we find.
         let mut pending_plaintexts: Option<Vec<PlaintextBatch>> =
-            collect_plaintext_batches(&session_election, relevant_plaintexts, weight_batches)?;
+            collect_plaintext_batches(session_election, relevant_plaintexts, weight_batches)?;
 
         if pending_plaintexts.is_none() {
             // Skips the whole batch if there are no plaintexts.
@@ -256,8 +283,8 @@ fn generate_area_contests_mc(
             };
 
         for contest in contests {
-            let area_id = session_election.area_id.clone();
-            let election_id = session_election.election_id.clone();
+            let area_id = &session_election.area_id;
+            let election_id = &session_election.election_id;
 
             // Assign plaintexts to the first VALID contest
             // .take() returns the value inside the Option and replaces it with None.
@@ -281,11 +308,11 @@ fn generate_area_contests_mc(
             almost_vec.push(AreaContestDataType {
                 plaintext_batches,
                 contest: contest.clone(),
-                ballot_style: ballot_style.clone(),
+                ballot_style: Arc::clone(ballot_style),
                 eligible_voters,
                 auditable_votes,
                 votes_by_channel: votes_by_channel.clone(),
-                area: area.clone(),
+                area: Arc::clone(area),
             })
         }
     }
@@ -295,23 +322,18 @@ fn generate_area_contests_mc(
 
 #[instrument(skip_all, err)]
 fn generate_area_contests(
-    relevant_plaintexts: &Vec<&Message>,
-    ballot_styles: &Vec<BallotStyle>,
-    tally_session_contest: &Vec<TallySessionContest>,
-    areas: &Vec<Area>,
+    relevant_plaintexts: &PlaintextsByBatch<'_>,
+    ballot_styles: &[Arc<BallotStyle>],
+    tally_session_contest: &[TallySessionContest],
+    areas_map: &HashMap<&str, Arc<Area>>,
     weight_batches: u32,
 ) -> AnyhowResult<Vec<AreaContestDataType>> {
-    let areas_map: HashMap<String, Area> = areas
-        .clone()
-        .into_iter()
-        .map(|area: Area| (area.id.clone(), area.clone()))
-        .collect();
-
     event!(
         Level::WARN,
         "Num sequent_backend_tally_session_contest = {}",
         &tally_session_contest.len()
     );
+    let styles_index = ballot_styles_by_area_election(ballot_styles);
 
     // A loop rather than `filter_map`, because gathering the plaintexts can
     // fail and a closure has nowhere to report it. Hoisting that call above the
@@ -320,30 +342,39 @@ fn generate_area_contests(
     // session.
     let mut almost_vec: Vec<AreaContestDataType> = vec![];
     for session_contest in tally_session_contest.iter() {
-        let Some(ballot_style) = ballot_styles.iter().find(|ballot_style| {
-            ballot_style.area_id == session_contest.area_id
-                && ballot_style.election_id == session_contest.election_id
-                && ballot_style.contests.iter().any(|contest| {
-                    contest.id == session_contest.contest_id.clone().unwrap_or_default()
-                })
-        }) else {
-            event!(Level::WARN, "IGNORING: Ballot Style not found for area id = {}, election id = {}, contest id = {}", session_contest.area_id, session_contest.election_id, session_contest.contest_id.clone().unwrap_or_default());
+        let session_contest_id = session_contest.contest_id.clone().unwrap_or_default();
+        // the first style of this area and election that has the contest
+        let Some(ballot_style) = styles_index
+            .get(&(
+                session_contest.area_id.as_str(),
+                session_contest.election_id.as_str(),
+            ))
+            .into_iter()
+            .flatten()
+            .map(|index| &ballot_styles[*index])
+            .find(|ballot_style| {
+                ballot_style
+                    .contests
+                    .iter()
+                    .any(|contest| contest.id == session_contest_id)
+            })
+        else {
+            event!(Level::WARN, "IGNORING: Ballot Style not found for area id = {}, election id = {}, contest id = {}", session_contest.area_id, session_contest.election_id, session_contest_id);
             continue;
         };
 
         let Some(contest) = ballot_style.contests.iter().find(|contest| {
-            contest.election_id == session_contest.election_id
-                && contest.id == session_contest.contest_id.clone().unwrap_or_default()
+            contest.election_id == session_contest.election_id && contest.id == session_contest_id
         }) else {
             event!(
                 Level::WARN,
                 "IGNORING: Contest not found for contest id = {}",
-                session_contest.contest_id.clone().unwrap_or_default()
+                session_contest_id
             );
             continue;
         };
 
-        let Some(area) = areas_map.get(&ballot_style.area_id) else {
+        let Some(area) = areas_map.get(ballot_style.area_id.as_str()) else {
             event!(Level::INFO, "Area not found {}", ballot_style.area_id);
             continue;
         };
@@ -376,26 +407,45 @@ fn generate_area_contests(
         almost_vec.push(AreaContestDataType {
             plaintext_batches,
             contest: contest.clone(),
-            ballot_style: ballot_style.clone(),
+            ballot_style: Arc::clone(ballot_style),
             eligible_voters,
             auditable_votes,
             votes_by_channel,
-            area: area.clone(),
+            area: Arc::clone(area),
         });
     }
 
     Ok(almost_vec)
 }
 
+/// Fails, naming the first such area, when an area-contest's area is not in
+/// the area tree. Building the tree already refuses areas outside it (a
+/// missing parent or a cycle), so this checks set membership instead of
+/// searching the tree from its root once per area-contest.
+fn ensure_areas_in_tree(
+    area_contests: &[AreaContestDataType],
+    areas_tree: &TreeNode<()>,
+) -> Result<()> {
+    let tree_area_ids: HashSet<&str> = areas_tree
+        .iter()
+        .filter_map(|node| node.area.as_ref())
+        .map(|area| area.id.as_str())
+        .collect();
+    if let Some(area_contest) = area_contests
+        .iter()
+        .find(|area_contest| !tree_area_ids.contains(area_contest.area.id.as_str()))
+    {
+        return Err(anyhow!("Area {} not found in the area tree", area_contest.area.id).into());
+    }
+    Ok(())
+}
+
 #[instrument(skip_all, err)]
 async fn process_plaintexts(
-    hasura_transaction: &Transaction<'_>,
     relevant_plaintexts: Vec<&Message>,
-    ballot_styles: Vec<BallotStyle>,
-    tally_session_contest: Vec<TallySessionContest>,
+    ballot_styles: &[Arc<BallotStyle>],
+    tally_session_contest: &[TallySessionContest],
     areas: &Vec<Area>,
-    tenant_id: &str,
-    election_event_id: &str,
     contest_encryption_policy: ContestEncryptionPolicy,
     weight_batches: u32,
 ) -> Result<Vec<AreaContestDataType>> {
@@ -407,35 +457,34 @@ async fn process_plaintexts(
     // Matching every area contest to its ballot style and plaintexts, and
     // locating every area in the tree, grows with the size of the election.
     let almost_vec = run_in_place_cpu_bound(|| -> Result<Vec<AreaContestDataType>> {
+        let relevant_plaintexts = plaintexts_by_batch(&relevant_plaintexts);
+        let areas_map = shared_areas_by_id(areas);
         let mut almost_vec = match contest_encryption_policy {
             ContestEncryptionPolicy::MULTIPLE_CONTESTS => generate_area_contests_mc(
-                hasura_transaction,
                 &relevant_plaintexts,
-                &ballot_styles,
-                &tally_session_contest,
-                areas,
-                tenant_id,
-                election_event_id,
+                ballot_styles,
+                tally_session_contest,
+                &areas_map,
                 weight_batches,
             )?,
             ContestEncryptionPolicy::SINGLE_CONTEST => generate_area_contests(
                 &relevant_plaintexts,
-                &ballot_styles,
-                &tally_session_contest,
-                areas,
+                ballot_styles,
+                tally_session_contest,
+                &areas_map,
                 weight_batches,
             )?,
         };
-        almost_vec.extend(generate_acclaimed_area_contests(&ballot_styles, areas));
+        almost_vec.extend(generate_acclaimed_area_contests(ballot_styles, &areas_map));
         event!(Level::WARN, "Num almost_vec = {}", almost_vec.len());
         let treenode_areas: Vec<TreeNodeArea> = areas.iter().map(|area| area.into()).collect();
 
         let areas_tree = TreeNode::<()>::from_areas(treenode_areas)?;
 
         // set<area_id, contest_id>
-        let found_area_contests: HashSet<(String, String)> = almost_vec
+        let found_area_contests: HashSet<(&str, &str)> = almost_vec
             .iter()
-            .map(|val| (val.area.id.clone(), val.contest.id.clone()))
+            .map(|val| (val.area.id.as_str(), val.contest.id.as_str()))
             .collect();
         event!(
             Level::WARN,
@@ -443,13 +492,7 @@ async fn process_plaintexts(
             found_area_contests.len()
         );
 
-        if let Some(area_contest) = almost_vec.iter().find(|area_contest| {
-            areas_tree
-                .find_path_to_area(&area_contest.area.id)
-                .is_none()
-        }) {
-            return Err(anyhow!("Area {} not found in the area tree", area_contest.area.id).into());
-        }
+        ensure_areas_in_tree(&almost_vec, &areas_tree)?;
         Ok(almost_vec)
     })?;
 
@@ -560,7 +603,8 @@ pub async fn upsert_ballots_messages(
     election_event_id: &str,
     board_name: &str,
     trustee_names: Vec<String>,
-    messages: &Vec<Message>,
+    messages: &Arc<Vec<Message>>,
+    trusted_config: &Configuration<RistrettoCtx>,
     tally_session_contests: &Vec<TallySessionContest>,
     tally_session_hasura: &TallySession,
 ) -> Result<Vec<TallySessionContest>> {
@@ -642,6 +686,8 @@ pub async fn upsert_ballots_messages(
         election_event_id,
         board_name,
         trustee_names,
+        Arc::clone(messages),
+        trusted_config,
         missing_ballots_batches,
         contest_encryption_policy,
         delegated_voting_policy,
@@ -663,12 +709,12 @@ fn get_tally_session_created_at_timestamp_secs(tally_session: &TallySession) -> 
 #[instrument(skip_all, err)]
 pub fn clean_tally_sheets(
     tally_sheet_rows: &Vec<TallySheet>,
-    ballot_styles: &Vec<BallotStyle>,
+    ballot_styles: &[Arc<BallotStyle>],
 ) -> Result<Vec<TallySheet>> {
-    let contests_map: HashMap<String, Contest> = ballot_styles
+    let contests_map: HashMap<&str, &Contest> = ballot_styles
         .iter()
         .flat_map(|ballot_style| ballot_style.contests.iter())
-        .map(|contest| (contest.id.clone(), contest.clone()))
+        .map(|contest| (contest.id.as_str(), contest))
         .collect();
     tally_sheet_rows
         .iter()
@@ -691,7 +737,7 @@ pub fn clean_tally_sheets(
                 )
                 .into());
             }
-            let Some(contest) = contests_map.get(&tally_sheet.contest_id) else {
+            let Some(contest) = contests_map.get(tally_sheet.contest_id.as_str()) else {
                 return Err(
                     anyhow!("Invalid tally sheet {:?}, can't find contest", tally_sheet).into(),
                 );
@@ -947,6 +993,9 @@ async fn map_plaintext_data(
         Ok((board_messages, messages, trusted_config))
     })
     .await??;
+    // Shared with the ballot dump below, which used to read and verify the
+    // whole board a second time.
+    let messages = Arc::new(messages);
 
     // `create_tally_ceremony` refuses this combination when a session is
     // created, but a recount re-executes an existing session without going
@@ -1060,6 +1109,7 @@ async fn map_plaintext_data(
         &bulletin_board,
         trustee_names,
         &messages,
+        &trusted_config,
         &tally_session_contest,
         &tally_session,
     )
@@ -1157,9 +1207,7 @@ async fn map_plaintext_data(
         .into_iter()
         .flatten()
         .map(|(batch, _)| batch)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
+        .collect::<HashSet<i64>>();
 
     event!(Level::INFO, "Num batch_ids {}", batch_ids.len());
 
@@ -1180,8 +1228,8 @@ async fn map_plaintext_data(
             }
 
             let new_tally_progress = generate_tally_progress(
-                tally_session.clone(),
-                tally_session_contest.clone(),
+                &tally_session,
+                &tally_session_contest,
                 &messages,
                 &agreed_plaintexts,
             )?;
@@ -1222,8 +1270,12 @@ async fn map_plaintext_data(
     }
 
     // get ballot styles, from where we'll get the Contest(s)
-    let ballot_styles: Vec<BallotStyle> =
-        run_in_place_cpu_bound(|| get_ballot_styles(&ballot_styles))?;
+    // Shared by every area-contest of the style rather than copied into each.
+    let ballot_styles: Vec<Arc<BallotStyle>> =
+        run_in_place_cpu_bound(|| get_ballot_styles(&ballot_styles))?
+            .into_iter()
+            .map(Arc::new)
+            .collect();
     event!(Level::INFO, "Num ballot_styles {}", ballot_styles.len());
 
     // find all plaintexs (even with lower ids/timestamps) for this tally session/batch ids
@@ -1259,13 +1311,10 @@ async fn map_plaintext_data(
         .unwrap_or_default()
         .get_contest_encryption_policy();
     let plaintexts_data: Vec<AreaContestDataType> = process_plaintexts(
-        hasura_transaction,
         relevant_plaintexts,
-        ballot_styles.clone(),
-        tally_session_contest.clone(),
+        &ballot_styles,
+        &tally_session_contest,
         &areas,
-        &tenant_id,
-        &election_event_id,
         contest_encryption_policy,
         weight_batches,
     )
@@ -2121,7 +2170,11 @@ mod tests {
             presentation: None,
         };
 
-        let result = generate_acclaimed_area_contests(&[ballot_style], &[area]);
+        let areas = [area];
+        let result = generate_acclaimed_area_contests(
+            &[std::sync::Arc::new(ballot_style)],
+            &super::shared_areas_by_id(&areas),
+        );
 
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].contest.id, "acclaimed-contest");
@@ -2351,5 +2404,361 @@ mod tests {
             }]
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod area_contest_lookup_tests {
+    use super::*;
+    use crate::services::weight_batches::test_messages::{board_message, plaintexts_artifact};
+    use std::time::{Duration, Instant};
+
+    fn area(id: &str, parent_id: Option<&str>) -> Area {
+        Area {
+            id: id.to_string(),
+            tenant_id: "tenant".to_string(),
+            election_event_id: "event".to_string(),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            name: None,
+            description: None,
+            r#type: None,
+            parent_id: parent_id.map(str::to_string),
+            presentation: None,
+        }
+    }
+
+    fn style(id: &str, area_id: &str, election_id: &str, contest_ids: &[&str]) -> BallotStyle {
+        BallotStyle {
+            id: id.to_string(),
+            tenant_id: "tenant".to_string(),
+            election_event_id: "event".to_string(),
+            election_id: election_id.to_string(),
+            num_allowed_revotes: None,
+            description: None,
+            public_key: None,
+            area_id: area_id.to_string(),
+            area_presentation: None,
+            contests: contest_ids
+                .iter()
+                .map(|contest_id| Contest {
+                    id: contest_id.to_string(),
+                    election_id: election_id.to_string(),
+                    ..Default::default()
+                })
+                .collect(),
+            election_event_presentation: None,
+            election_presentation: None,
+            election_dates: None,
+            election_event_annotations: None,
+            election_annotations: None,
+            area_annotations: None,
+            multi_contest_encoding_mode: None,
+        }
+    }
+
+    fn session_contest(
+        area_id: &str,
+        election_id: &str,
+        contest_id: Option<&str>,
+        session_id: i32,
+    ) -> TallySessionContest {
+        TallySessionContest {
+            id: format!("{area_id}-{election_id}-{session_id}"),
+            tenant_id: "tenant".to_string(),
+            election_event_id: "event".to_string(),
+            area_id: area_id.to_string(),
+            contest_id: contest_id.map(str::to_string),
+            session_id,
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            tally_session_id: "session".to_string(),
+            election_id: election_id.to_string(),
+        }
+    }
+
+    /// Two styles for (a1, e1) with different contests, one per other pair.
+    fn styles() -> Vec<Arc<BallotStyle>> {
+        [
+            style("s1", "a1", "e1", &["c1"]),
+            style("s2", "a1", "e1", &["c1", "c2"]),
+            style("s3", "a2", "e1", &["c3"]),
+            style("s4", "a1", "e2", &["c4"]),
+            style("s5", "a2", "e1", &["c2"]),
+        ]
+        .into_iter()
+        .map(Arc::new)
+        .collect()
+    }
+
+    fn mc_linear<'a>(
+        styles: &'a [Arc<BallotStyle>],
+        row: &TallySessionContest,
+    ) -> Option<&'a Arc<BallotStyle>> {
+        styles.iter().find(|ballot_style| {
+            ballot_style.area_id == row.area_id && ballot_style.election_id == row.election_id
+        })
+    }
+
+    fn single_linear<'a>(
+        styles: &'a [Arc<BallotStyle>],
+        row: &TallySessionContest,
+    ) -> Option<&'a Arc<BallotStyle>> {
+        styles.iter().find(|ballot_style| {
+            ballot_style.area_id == row.area_id
+                && ballot_style.election_id == row.election_id
+                && ballot_style
+                    .contests
+                    .iter()
+                    .any(|contest| contest.id == row.contest_id.clone().unwrap_or_default())
+        })
+    }
+
+    /// One session contest per (area, election, contest), each with an empty
+    /// but posted plaintexts batch, plus rows that match no style.
+    fn rows_and_plaintexts() -> (Vec<TallySessionContest>, Vec<Message>) {
+        let mut rows = Vec::new();
+        let mut session_id = 0;
+        for area_id in ["a1", "a2", "a3"] {
+            for election_id in ["e1", "e2", "e3"] {
+                for contest_id in [None, Some("c1"), Some("c2"), Some("c3"), Some("c4")] {
+                    rows.push(session_contest(
+                        area_id,
+                        election_id,
+                        contest_id,
+                        session_id,
+                    ));
+                    session_id += 1;
+                }
+            }
+        }
+        let messages = (0..session_id as usize)
+            .map(|batch| {
+                board_message(
+                    StatementType::Plaintexts,
+                    batch,
+                    1,
+                    Some(plaintexts_artifact(&[])),
+                )
+            })
+            .collect();
+        (rows, messages)
+    }
+
+    fn areas() -> Vec<Area> {
+        vec![
+            area("a1", None),
+            area("a2", Some("a1")),
+            area("a3", Some("a1")),
+        ]
+    }
+
+    #[test]
+    fn multi_contest_rows_get_the_style_the_linear_search_found() {
+        let styles = styles();
+        let areas = areas();
+        let areas_map = shared_areas_by_id(&areas);
+        let (rows, messages) = rows_and_plaintexts();
+        let message_refs: Vec<&Message> = messages.iter().collect();
+        let plaintexts = plaintexts_by_batch(&message_refs);
+
+        let actual = generate_area_contests_mc(
+            &plaintexts,
+            &styles,
+            &rows,
+            &areas_map,
+            sequent_core::types::keycloak::VOTE_WEIGHT_BATCHES,
+        )
+        .unwrap();
+
+        let mut expected = Vec::new();
+        for row in &rows {
+            if let Some(ballot_style) = mc_linear(&styles, row) {
+                for contest in votable_contests(&ballot_style.contests) {
+                    expected.push((
+                        ballot_style.id.clone(),
+                        row.area_id.clone(),
+                        contest.id.clone(),
+                    ));
+                }
+            }
+        }
+        let actual_ids: Vec<_> = actual
+            .iter()
+            .map(|area_contest| {
+                (
+                    area_contest.ballot_style.id.clone(),
+                    area_contest.area.id.clone(),
+                    area_contest.contest.id.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(actual_ids, expected);
+        assert!(actual_ids.iter().any(|(style_id, ..)| style_id == "s1"));
+        assert!(!actual_ids.iter().any(|(style_id, ..)| style_id == "s2"));
+        // the style and area are shared, not copied
+        assert!(actual.iter().all(|area_contest| styles
+            .iter()
+            .any(|s| Arc::ptr_eq(s, &area_contest.ballot_style))));
+        assert!(actual.iter().all(|area_contest| Arc::ptr_eq(
+            &areas_map[area_contest.area.id.as_str()],
+            &area_contest.area
+        )));
+    }
+
+    #[test]
+    fn single_contest_rows_get_the_style_the_linear_search_found() {
+        let styles = styles();
+        let areas = areas();
+        let areas_map = shared_areas_by_id(&areas);
+        let (rows, messages) = rows_and_plaintexts();
+        let message_refs: Vec<&Message> = messages.iter().collect();
+        let plaintexts = plaintexts_by_batch(&message_refs);
+
+        let actual = generate_area_contests(
+            &plaintexts,
+            &styles,
+            &rows,
+            &areas_map,
+            sequent_core::types::keycloak::VOTE_WEIGHT_BATCHES,
+        )
+        .unwrap();
+
+        let expected: Vec<_> = rows
+            .iter()
+            .filter_map(|row| {
+                single_linear(&styles, row).map(|ballot_style| {
+                    (
+                        ballot_style.id.clone(),
+                        row.area_id.clone(),
+                        row.contest_id.clone().unwrap(),
+                    )
+                })
+            })
+            .collect();
+        let actual_ids: Vec<_> = actual
+            .iter()
+            .map(|area_contest| {
+                (
+                    area_contest.ballot_style.id.clone(),
+                    area_contest.area.id.clone(),
+                    area_contest.contest.id.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(actual_ids, expected);
+        // c2 in (a1, e1) is only in the second style of the pair
+        assert!(actual_ids.contains(&("s2".to_string(), "a1".to_string(), "c2".to_string())));
+        assert!(actual_ids.contains(&("s1".to_string(), "a1".to_string(), "c1".to_string())));
+    }
+
+    fn area_contest(area: Area) -> AreaContestDataType {
+        AreaContestDataType {
+            plaintext_batches: vec![],
+            contest: Contest::default(),
+            ballot_style: Arc::new(style("s", &area.id, "e", &[])),
+            eligible_voters: 0,
+            auditable_votes: 0,
+            votes_by_channel: None,
+            area: Arc::new(area),
+        }
+    }
+
+    /// The check `ensure_areas_in_tree` replaced.
+    fn first_outside_by_search(
+        area_contests: &[AreaContestDataType],
+        tree: &TreeNode<()>,
+    ) -> Option<String> {
+        area_contests
+            .iter()
+            .find(|area_contest| tree.find_path_to_area(&area_contest.area.id).is_none())
+            .map(|area_contest| area_contest.area.id.clone())
+    }
+
+    #[test]
+    fn the_area_tree_check_matches_the_tree_search() {
+        let tree_areas = vec![
+            area("root", None),
+            area("child", Some("root")),
+            area("grandchild", Some("child")),
+            area("other-root", None),
+        ];
+        let tree = TreeNode::<()>::from_areas(tree_areas.iter().map(|area| area.into()).collect())
+            .unwrap();
+        let cases: Vec<Vec<&str>> = vec![
+            vec![],
+            vec!["root", "grandchild", "other-root", "grandchild"],
+            vec!["child", "missing", "root", "also-missing"],
+            vec!["also-missing"],
+        ];
+        for case in cases {
+            let area_contests: Vec<_> =
+                case.iter().map(|id| area_contest(area(id, None))).collect();
+            let expected = first_outside_by_search(&area_contests, &tree);
+            let actual = ensure_areas_in_tree(&area_contests, &tree);
+            match expected {
+                None => assert!(actual.is_ok(), "{case:?}"),
+                Some(id) => {
+                    let message = actual.unwrap_err().to_string();
+                    assert!(
+                        message.contains(&format!("Area {id} not found in the area tree")),
+                        "{case:?}: {message}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Every row used to search the whole list of styles, and every area
+    /// contest the whole area tree: both quadratic in the number of areas.
+    #[test]
+    fn matching_area_contests_scales_linearly_in_the_areas() {
+        let count = 30_000usize;
+        let mut areas = vec![area("root", None)];
+        areas.extend((0..count).map(|index| area(&format!("area-{index}"), Some("root"))));
+        let styles: Vec<Arc<BallotStyle>> = (0..count)
+            .map(|index| {
+                Arc::new(style(
+                    &format!("style-{index}"),
+                    &format!("area-{index}"),
+                    "e1",
+                    &["c1", "c2", "c3"],
+                ))
+            })
+            .collect();
+        let rows: Vec<TallySessionContest> = (0..count)
+            .map(|index| session_contest(&format!("area-{index}"), "e1", None, index as i32))
+            .collect();
+        let artifact = plaintexts_artifact(&[]);
+        let messages: Vec<Message> = (0..count)
+            .map(|batch| board_message(StatementType::Plaintexts, batch, 1, Some(artifact.clone())))
+            .collect();
+        let message_refs: Vec<&Message> = messages.iter().collect();
+
+        let start = Instant::now();
+        let plaintexts = plaintexts_by_batch(&message_refs);
+        let areas_map = shared_areas_by_id(&areas);
+        let area_contests = generate_area_contests_mc(
+            &plaintexts,
+            &styles,
+            &rows,
+            &areas_map,
+            sequent_core::types::keycloak::VOTE_WEIGHT_BATCHES,
+        )
+        .unwrap();
+        let tree =
+            TreeNode::<()>::from_areas(areas.iter().map(|area| area.into()).collect()).unwrap();
+        ensure_areas_in_tree(&area_contests, &tree).unwrap();
+        let elapsed = start.elapsed();
+        eprintln!(
+            "{} area contests of {count} areas matched in {elapsed:?}",
+            area_contests.len()
+        );
+        assert_eq!(area_contests.len(), 3 * count);
+        assert!(elapsed < Duration::from_secs(20), "took {elapsed:?}");
     }
 }
