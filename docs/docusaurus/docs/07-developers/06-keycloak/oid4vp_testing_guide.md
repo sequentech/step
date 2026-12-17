@@ -54,10 +54,14 @@ Leave this running in its own terminal tab.
 ### Start the wallet
 
 ```bash
-eudi wallet serve --pid --port 8085 --listen 0.0.0.0 --base-url http://devcontainer:8085
+eudi wallet serve --pid --auto-accept --port 8085 --listen 0.0.0.0 \
+  --base-url http://devcontainer:8085
 ```
 
 - `--pid` generates the sample PID credentials on startup.
+- `--auto-accept` presents the credential without asking. Keep it: after a manual approval, v3.14.0
+  opens the one-time login link twice, and about half of the logins end with "This login link is not
+  valid".
 - `--listen` and `--base-url` let the Keycloak container reach the wallet.
 - The wallet also serves HTTPS on the next port (8086), so don't use port 8089: it would clash with
   the bridge on 8090.
@@ -68,9 +72,13 @@ your browser at **http://localhost:8085**.
 ### Trust the wallet's certificate in Keycloak
 
 Keycloak checks whether the presented credential was revoked. The wallet publishes that status over
-HTTPS with its own certificate, so add it to Keycloak's truststore and restart Keycloak:
+HTTPS with its own certificate, so add it to Keycloak's truststore. The dev container's default,
+`KC_SPI_TRUSTSTORE_PROVIDER=url`, can ignore that truststore in election event realms, so switch to
+`file` first:
 
 ```bash
+cd /workspaces/step/.devcontainer
+KC_SPI_TRUSTSTORE_PROVIDER=file docker compose up -d --no-deps keycloak
 eudi wallet tls-cert --base-url http://devcontainer:8085 --out /tmp/wallet-tls.pem
 docker cp /tmp/wallet-tls.pem keycloak:/opt/keycloak/conf/truststores/
 docker restart keycloak
@@ -79,11 +87,18 @@ docker restart keycloak
 Repeat this when the Keycloak container is recreated. Without it, every wallet login ends with
 "The credential could not be checked right now."
 
+Voter certificate logins need the `url` setting. To go back to it after testing the wallet:
+
+```bash
+cd /workspaces/step/.devcontainer
+docker compose up -d --no-deps keycloak
+```
+
 ---
 
 ## Step 2 — Configure the Keycloak Realm
 
-Go to **http://127.0.0.1:8090** → Admin Console (admin/admin) → pick your target realm.
+Go to **http://localhost:8090** → Admin Console (admin/admin) → pick your target realm.
 
 ### Trust list provider
 
@@ -93,9 +108,11 @@ Add provider → ETSI Trust List**:
 | Field | Value |
 |---|---|
 | **Alias** | `wallet-trust-list` |
+| **Client ID** and **Client Secret** | `unused` (the form requires a value, the provider ignores it) |
 | **Trust List URL** | `http://devcontainer:8085/api/trustlists/pid` |
 | **Trust List Signing Certificate (PEM)** | *(leave empty — acceptable for local testing only)* |
-| **Hide on login page** | On |
+
+After saving, check that **Hide on login page** is on, which is the default.
 
 > Keycloak cannot use `localhost` to reach the wallet (that resolves to Keycloak's own loopback).
 > `/api/trustlists` (without `/pid`) returns an index, not the trust list itself — the `/pid` suffix
@@ -103,7 +120,7 @@ Add provider → ETSI Trust List**:
 
 ### OID4VP provider
 
-Navigate to **Identity Providers → Add provider → OID4VP**:
+Navigate to **Identity Providers → Add provider → OID4VP (Wallet Login)**:
 
 | Field | Value |
 |---|---|
@@ -128,6 +145,7 @@ Go to the **Mappers** tab on the OID4VP provider page and click **Add mapper**:
 
 | Field | Value |
 |---|---|
+| **Name** | `personal_administrative_number` |
 | **Mapper type** | `SD-JWT Attribute Importer` |
 | **Claim** | `personal_administrative_number` |
 | **Credential Type** | `urn:eudi:pid:1` |
@@ -182,8 +200,8 @@ named `oid4vp-first-login-flow`. Add two steps in order:
 
 | Step | Authenticator | Requirement |
 |---|---|---|
-| 1 | `Detect Existing Broker User` (`idp-detect-existing-broker-user`) | REQUIRED |
-| 2 | `Automatically Set Existing User` | REQUIRED |
+| 1 | `Detect existing broker user` (`idp-detect-existing-broker-user`) | REQUIRED |
+| 2 | `Automatically set existing user` (`idp-auto-link`) | REQUIRED |
 
 Step 1 looks up the Keycloak user whose username is the value from the wallet credential. Step 2
 links that user's account to the wallet identity so future logins are recognised automatically. A
@@ -210,7 +228,9 @@ attribute), add a filter for the OID4VP button keyed on a new realm attribute
 
 ## Step 4 — Test the Flow
 
-1. Open the voting portal at **http://127.0.0.1:3000** and trigger a login.
+1. Open the election event's login page in the voting portal:
+   `http://localhost:3000/tenant/<tenant id>/event/<election event id>/login`. Use `localhost`:
+   Keycloak refuses `127.0.0.1` with "Invalid parameter: redirect_uri".
 
 2. You should see an OID4VP button on the login page alongside the existing
    identity providers.
@@ -221,7 +241,7 @@ attribute), add a filter for the OID4VP button keyed on a new realm attribute
 4. **Right-click the "Open Wallet App" button → Copy link address** to get the
    full `openid4vp://?client_id=...&request_uri=...` URL.
 
-5. Open the wallet UI at **http://localhost:8085**, paste the URL into the field for wallet links,
-   submit it and approve the request.
+5. Open the wallet UI at **http://localhost:8085** in the same browser, paste the URL into the field
+   at the top and click **Process**. The voting portal opens with the voter logged in.
 
-6. When the time runs out, the page offers a new link and QR code.
+6. When the time runs out, the login page offers a new link and QR code.
