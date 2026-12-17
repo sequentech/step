@@ -199,7 +199,10 @@ rules. See "Random elections" in the battery run guide
   the tie to an external procedure. Ties of no votes (a contest nobody voted in) are ties like any
   other. The stack lane settles a contest's tie by lot where an external procedure would pause the
   tally, and checks that every lot of a tally run is drawn from the one seed its results event
-  records (`annotations.lot`).
+  records (`annotations.lot`). A draw recorded as carried from an earlier run must name a seed
+  and results event the case saw that run draw from: none in the core lane and in a tally
+  session's first run, the first run's in the tie-break case's rerun. The record under test names
+  its own origin, so a draw that seed makes would otherwise pass as carried however it came about.
 - The stack's tie-break case runs the pinned `random-elections/stack-external-and-lot-ties.json`
   as its contests leave their ties: Mayor ties Ada and Bo under an external procedure (City ties
   them too, Harbour ties all three), Council ties Di and Ed under a lot (Harbour ties all three).

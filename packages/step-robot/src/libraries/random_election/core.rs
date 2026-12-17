@@ -655,9 +655,11 @@ fn read_contest(
     let (seed, found) = lots;
     let contest_id = document.contests.get(index).cloned().unwrap_or_default();
     let scope = lot::scope_of(&document.election, &contest_id);
+    // The core lane counts once: no draw is carried.
     let expected = lot::Expected {
         seed: Some(seed),
         scope: Some(&scope),
+        carried_from: &[],
     };
     let names: HashMap<String, String> = election
         .contests

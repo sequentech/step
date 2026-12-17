@@ -5,11 +5,12 @@
 //! The lots of the runs of one tally session, through windmill's own
 //! plumbing around velvet's do-tally: the lots a results event records
 //! (`read_tally_lot`, stored under [`RESULTS_EVENT_LOT`]), the ties the next
-//! run carries from them (`lot_ties_of`), the do-tally config it runs with
+//! run carries from them (`lot_ties_of`, and from every earlier run of the
+//! session `session_lot_ties`), the do-tally config it runs with
 //! (`do_tally_pipe_config`), and the pause on a tie left to an external
 //! procedure (`contest_result_annotations`, `pending_tie_of`).
 
-use super::{lot_ties_of, pending_tie_of};
+use super::{lot_ties_of, pending_tie_of, session_lot_ties, SessionResultsLots};
 use crate::postgres::results_event::RESULTS_EVENT_LOT;
 use crate::services::ceremonies::results::contest_result_annotations;
 use crate::services::ceremonies::velvet_tally::{do_tally_pipe_config, read_tally_lot};
@@ -307,4 +308,142 @@ fn a_contest_without_votes_pauses_on_its_tie_or_draws_it() {
         random.winners(&base),
         vec![record.draws[0].chosen_candidate_id.clone()]
     );
+}
+
+/// The results event `results` of the run in `base`, as the session's
+/// results events give their lots to the next run.
+fn session_event(base: &Path, results: &str) -> SessionResultsLots {
+    let lot = read_tally_lot(base)
+        .unwrap()
+        .expect("do-tally records its lots");
+    SessionResultsLots {
+        results_event_id: results.to_string(),
+        annotations: Some(json!({ RESULTS_EVENT_LOT: lot })),
+    }
+}
+
+/// A tie the first run of a session drew, that the second run does not
+/// meet (a tally sheet broke it) and that the third run meets again (the
+/// sheet was withdrawn) keeps the first run's draw: the third run carries
+/// the ties of every earlier run of the session, not only of the newest.
+#[test]
+fn a_tie_that_disappears_and_comes_back_keeps_its_first_draw() {
+    let election = Election::new(TieBreakingPolicy::RANDOM);
+    let tied = ["1", "0", "2"];
+    let mut session = Vec::new();
+    let first = election.run(
+        "first",
+        &tied,
+        &do_tally_pipe_config(session_lot_ties("s", &session).unwrap()),
+    );
+    let winners = election.winners(&first);
+    let first_seed = read_tally_lot(&first).unwrap().unwrap()["seed"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    session.push(session_event(&first, "results-1"));
+
+    // Candidate 2 leads: no tie, no lot.
+    let second = election.run(
+        "second",
+        &["1", "0", "2", "2"],
+        &do_tally_pipe_config(session_lot_ties("s", &session).unwrap()),
+    );
+    assert_eq!(election.winners(&second), vec!["2".to_string()]);
+    let second_lot = read_tally_lot(&second).unwrap().unwrap();
+    assert_eq!(second_lot["ties"], json!([]), "the second run met no tie");
+    session.push(session_event(&second, "results-2"));
+    // The newest results alone carry nothing.
+    assert!(session_lot_ties("s", &session[1..]).unwrap().is_empty());
+
+    // The tie is back, and keeps the first run's draw.
+    let carried = session_lot_ties("s", &session).unwrap();
+    assert!(!carried.is_empty());
+    assert!(carried
+        .iter()
+        .all(|tie| tie.origin.results.as_deref() == Some("results-1")));
+    let third = election.run("third", &tied, &do_tally_pipe_config(carried));
+    assert_eq!(election.winners(&third), winners);
+    let record = election.contest_lot(&third);
+    assert!(!record.draws.is_empty());
+    for draw in &record.draws {
+        let origin = draw.carried_from.as_ref().expect("carried, not redrawn");
+        assert_eq!(origin.seed, first_seed);
+        assert_eq!(origin.results.as_deref(), Some("results-1"));
+    }
+    assert!(replays(&record).unwrap());
+}
+
+/// A carried tie names the results event and the seed that drew it: the
+/// results event must be one of the session's, and its lots must record
+/// that seed. Of two draws of the same tie, the newest results event's is
+/// carried.
+#[test]
+fn a_carried_tie_names_a_results_event_of_the_session_and_its_seed() {
+    let election = Election::new(TieBreakingPolicy::RANDOM);
+    let tied = ["1", "0", "2"];
+    let first = election.run("first", &tied, &do_tally_pipe_config(vec![]));
+    let one = session_event(&first, "results-1");
+    let rerun = election.run(
+        "rerun",
+        &tied,
+        &do_tally_pipe_config(session_lot_ties("s", std::slice::from_ref(&one)).unwrap()),
+    );
+    let two = session_event(&rerun, "results-2");
+    let carried = session_lot_ties("s", &[one.clone(), two.clone()]).unwrap();
+    assert_eq!(
+        carried,
+        session_lot_ties("s", std::slice::from_ref(&one)).unwrap()
+    );
+
+    // The rerun's ties name results-1, which is not a results event of a
+    // session made of the rerun alone.
+    let refused = session_lot_ties("s", std::slice::from_ref(&two))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains("which is not a results event of tally session s"),
+        "{refused}"
+    );
+    // A results event recorded without its lots.
+    let bare = SessionResultsLots {
+        results_event_id: "results-1".to_string(),
+        annotations: None,
+    };
+    let refused = session_lot_ties("s", &[bare, two.clone()])
+        .unwrap_err()
+        .to_string();
+    assert!(refused.contains("which recorded no lots"), "{refused}");
+    // A tie whose origin names another seed than its results event drew from.
+    let other_seed = "ab".repeat(32);
+    let mut edited = two.clone();
+    edited.annotations.as_mut().unwrap()[RESULTS_EVENT_LOT]["ties"][0]["origin"]["seed"] =
+        json!(other_seed);
+    let refused = session_lot_ties("s", &[one.clone(), edited])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains(&format!("as drawn from seed {other_seed}")),
+        "{refused}"
+    );
+    // A results event whose recorded seed is not the one its ties name.
+    let mut reseeded = one.clone();
+    reseeded.annotations.as_mut().unwrap()[RESULTS_EVENT_LOT]["seed"] = json!(other_seed);
+    let refused = session_lot_ties("s", &[reseeded, two.clone()])
+        .unwrap_err()
+        .to_string();
+    assert!(
+        refused.contains(&format!("drew from seed {other_seed}")),
+        "{refused}"
+    );
+
+    // Two runs that each drew the same tie (sessions from before ties were
+    // carried): the newest draw is carried.
+    let again = election.run("again", &tied, &do_tally_pipe_config(vec![]));
+    let three = session_event(&again, "results-3");
+    let carried = session_lot_ties("s", &[one, three]).unwrap();
+    assert!(!carried.is_empty());
+    assert!(carried
+        .iter()
+        .all(|tie| tie.origin.results.as_deref() == Some("results-3")));
 }

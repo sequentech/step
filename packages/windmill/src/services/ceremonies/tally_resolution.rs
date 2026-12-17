@@ -165,16 +165,100 @@ pub fn lot_ties_of(annotations: Option<&Value>, results_event_id: &str) -> Resul
     Ok(ties)
 }
 
-/// The results a run of the tally session follows: the newest results event
-/// one of its executions names (newest first). A recount's own execution
-/// names none until it produces its results, so it follows the results it
-/// recounts.
-pub async fn previous_results_event_id(
+/// A results event of a tally session with its annotations, which hold the
+/// lots of the run that produced it ([`RESULTS_EVENT_LOT`]).
+#[derive(Debug, Clone)]
+pub struct SessionResultsLots {
+    pub results_event_id: String,
+    pub annotations: Option<Value>,
+}
+
+/// The procedure and seed the run that produced a results event drew from,
+/// as its lots record them; None for results recorded without their lots.
+fn recorded_seed(annotations: Option<&Value>) -> Option<(&str, &str)> {
+    let lot = annotations?.get(RESULTS_EVENT_LOT)?;
+    Some((lot.get("algorithm")?.as_str()?, lot.get("seed")?.as_str()?))
+}
+
+/// The ties a run of tally session `tally_session_id` carries (velvet's
+/// `carried_ties`, `lot.rs`): every tie the session's results events
+/// `results` (oldest first) settled by lot ([`lot_ties_of`]), not only the
+/// newest one's. A tie that an earlier run drew, that a later run did not
+/// meet (a tally sheet changed it, say) and that comes back keeps the
+/// candidates drawn then, so nobody gets a fresh draw by making a tie
+/// disappear and come back. Of the draws of one tie (the same result, round,
+/// votes, seats and tied candidates) the newest results event's is carried.
+///
+/// Each tie names where it was drawn (`origin`): the results event and the
+/// seed. That results event must be one of `results`, and its lots must
+/// record the same procedure and seed; anything else is refused, so a tie
+/// edited into a results event's annotations cannot be carried as a draw
+/// of the session.
+pub fn session_lot_ties(
+    tally_session_id: &str,
+    results: &[SessionResultsLots],
+) -> Result<Vec<LotTie>> {
+    let seeds: HashMap<&str, Option<(&str, &str)>> = results
+        .iter()
+        .map(|event| {
+            (
+                event.results_event_id.as_str(),
+                recorded_seed(event.annotations.as_ref()),
+            )
+        })
+        .collect();
+    let mut carried: Vec<LotTie> = Vec::new();
+    for event in results {
+        for tie in lot_ties_of(event.annotations.as_ref(), &event.results_event_id)? {
+            let drawn_by = tie.origin.results.as_deref().unwrap_or_default();
+            let tie_of = || {
+                format!(
+                    "The lot tie of contest {} among {:?} in {}, carried by results event {}, \
+                     names results event {drawn_by:?}",
+                    tie.contest_id, tie.tied_candidate_ids, tie.result, event.results_event_id
+                )
+            };
+            match seeds.get(drawn_by) {
+                None => {
+                    return Err(anyhow!(
+                        "{}, which is not a results event of tally session {tally_session_id}",
+                        tie_of()
+                    ))
+                }
+                Some(None) => {
+                    return Err(anyhow!("{}, which recorded no lots", tie_of()));
+                }
+                Some(Some((algorithm, seed)))
+                    if *algorithm != tie.origin.algorithm || *seed != tie.origin.seed =>
+                {
+                    return Err(anyhow!(
+                        "{} as drawn from seed {} by {}, but that results event drew from \
+                         seed {seed} by {algorithm}",
+                        tie_of(),
+                        tie.origin.seed,
+                        tie.origin.algorithm
+                    ));
+                }
+                Some(Some(_)) => {}
+            }
+            match carried.iter_mut().find(|known| known.same_tie(&tie)) {
+                Some(known) => *known = tie,
+                None => carried.push(tie),
+            }
+        }
+    }
+    Ok(carried)
+}
+
+/// The results events of the tally session, oldest first: those its
+/// executions name.
+pub async fn session_results_event_ids(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
     tally_session_id: &str,
-) -> Result<Option<String>> {
+) -> Result<Vec<String>> {
+    // Newest first.
     let executions = get_tally_session_executions(
         hasura_transaction,
         tenant_id,
@@ -182,29 +266,51 @@ pub async fn previous_results_event_id(
         tally_session_id,
     )
     .await?;
-    Ok(executions
+    let mut ids: Vec<String> = Vec::new();
+    for id in executions
         .into_iter()
-        .find_map(|execution| execution.results_event_id))
+        .rev()
+        .filter_map(|execution| execution.results_event_id)
+    {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
 }
 
-/// The ties the tally of `results_event_id` settled by lot
-/// ([`lot_ties_of`]). A rerun of the tally session keeps their draws where
-/// the same tie appears again, and draws any other tie from a fresh seed:
-/// never from the seed of results already published.
-pub async fn previous_lot_ties(
+/// The ties a run of the tally session carries ([`session_lot_ties`]) from
+/// the session's results events ([`session_results_event_ids`]). Every
+/// other tie the run meets is drawn from a fresh seed: never from the seed
+/// of results already published. The first run of a session carries none.
+pub async fn session_carried_lot_ties(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
-    results_event_id: &str,
+    tally_session_id: &str,
 ) -> Result<Vec<LotTie>> {
-    let results_event = get_results_event_by_id(
+    let mut results = Vec::new();
+    for results_event_id in session_results_event_ids(
         hasura_transaction,
         tenant_id,
         election_event_id,
-        results_event_id,
+        tally_session_id,
     )
-    .await?;
-    lot_ties_of(results_event.annotations.as_ref(), results_event_id)
+    .await?
+    {
+        let results_event = get_results_event_by_id(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            &results_event_id,
+        )
+        .await?;
+        results.push(SessionResultsLots {
+            results_event_id,
+            annotations: results_event.annotations,
+        });
+    }
+    session_lot_ties(tally_session_id, &results)
 }
 
 /// Checks for pending tie-breaks (instant-runoff and count ties) in the
