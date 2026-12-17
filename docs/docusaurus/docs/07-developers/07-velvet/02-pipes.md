@@ -81,6 +81,15 @@ the earlier ones left. The same seed draws the same candidates in every
 run, and the same tie draws the same candidate in a contest and its area
 breakdowns.
 
+Every record names the procedure that drew it, and velvet redoes a draw
+(a carried tie, or a record an auditor checks) by the procedure its record
+names (`LotAlgorithm` in `do_tally/lot.rs`). A later procedure is added
+under a new name and becomes the one new draws use; velvet keeps every
+procedure it ever recorded, drawing exactly as before, so a rerun of a
+tally session that holds ties drawn by an earlier procedure still replays
+them. A procedure name velvet does not know is an error, never a draw by
+another procedure.
+
 The seed comes from the do-tally pipe's configuration, so a recorded tally
 can be replayed:
 
@@ -97,8 +106,12 @@ nobody can work out a draw from a seed already published.
 
 A rerun of a tally session (the next run after more ballots arrive, a
 recount, the rerun after an administrator resolves an external tie, a run
-that forces new results) keeps the draws of the ties its previous results
-already settled by lot. Windmill passes them in the do-tally configuration:
+that forces new results) keeps the draws of the ties any earlier results of
+the session already settled by lot, not only its previous results: a tie
+that a run drew, that a later run did not meet (a tally sheet changed it)
+and that comes back (the sheet was withdrawn) keeps the candidates drawn
+then. Of two draws of the same tie the newest results' is carried. Windmill
+passes them in the do-tally configuration:
 
 ```json
 {"id": "do-tally", "pipe": "DoTally", "config": {"carried_ties": [
@@ -118,7 +131,20 @@ tie is drawn from the run's own fresh seed. Before counting anything,
 do-tally redraws every carried tie from its origin's seed and refuses the
 tally if the draws differ, or if two carried ties disagree on the same tie.
 A carried tie keeps its first origin, so every draw leads back to the
-results and seed that drew it.
+results and seed that drew it. Before it passes them, windmill checks each
+carried tie's origin: the results event it names must be one of the tally
+session's, and the seed and procedure must be the ones that results event's
+lots record; otherwise the run fails with an error naming the tie.
+
+Only what was published is carried:
+
+- A run that fails after do-tally but before windmill saves its results
+  (rendering the reports, storing the results, any error that rolls the run
+  back) leaves no results event, so its draws were never published and are
+  not kept: the retry draws those ties again, from its own fresh seed.
+- A new tally session draws fresh: only the reruns of one session carry its
+  draws, so a second tally session of the same election draws every tie from
+  its own seed.
 
 The record is part of the output:
 
@@ -127,8 +153,8 @@ The record is part of the output:
   run settled by lot, drawn or carried (`ties`, in the form above). Replay a
   run with its `seed` as `lot_seed` and its `carried_ties`. Windmill stores
   the file in the `annotations` of the results event the run produced
-  (`lot`), and the next run carries its `ties`, naming that results event as
-  the origin of the ties it drew.
+  (`lot`), and every later run of the session carries its `ties`, naming
+  that results event as the origin of the ties it drew.
 - `process_results.lot` of an instant-runoff contest result, and
   `tie_break.lot` of a result with a tie for its last seats: the procedure,
   the seed, the scope, the result (`result`, its folder in the output) and
