@@ -116,7 +116,8 @@ docker logs keycloak --since 2m 2>&1 | grep -A3 "Sending dummy sms"
 ```
 
 The test code also works in the screens where a voter without a mobile number or an
-email address registers one, as long as test mode is on in the flow they log in with.
+email address registers one. Test mode has to be on in a Message OTP step of the flow
+they log in with, and that step has to send through the same channel.
 
 ## Step 4: verify the credential was created
 
