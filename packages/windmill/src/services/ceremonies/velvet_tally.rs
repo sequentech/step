@@ -305,88 +305,82 @@ pub fn create_election_configs_blocking(
         .map(|annotations| deserialize_value(annotations).unwrap_or(Default::default()))
         .unwrap_or(Default::default());
     for area_contest in area_contests {
-        let election_id = area_contest.contest.election_id.clone();
-        let election_event_id = area_contest.contest.election_event_id.clone();
-        let tenant_id = area_contest.contest.tenant_id.clone();
+        let election_id = &area_contest.contest.election_id;
 
-        let election_opt = elections_single_map.get(&election_id);
+        // The election config is built once, from the first area-contest of
+        // each election; every other one only adds its ballot style.
+        if !elections_map.contains_key(election_id) {
+            let election_opt = elections_single_map.get(election_id);
 
-        // TODO: Refactor to just extract some Election Config with no subitems
-        let election_name_opt = election_opt.map(|election| election.get_name(&default_lang));
-        let election_alias_otp = election_opt.and_then(|e| e.get_alias(&default_lang));
+            // TODO: Refactor to just extract some Election Config with no subitems
+            let election_name_opt = election_opt.map(|election| election.get_name(&default_lang));
+            let election_alias_otp = election_opt.and_then(|e| e.get_alias(&default_lang));
 
-        let election_description = election_opt
-            .map(|election| election.description.clone().unwrap_or("".to_string()))
-            .unwrap_or("".to_string());
+            let election_description = election_opt
+                .map(|election| election.description.clone().unwrap_or("".to_string()))
+                .unwrap_or("".to_string());
 
-        let election_annotations: HashMap<String, String> = election_opt
-            .map(|election| {
-                election
-                    .annotations
-                    .clone()
-                    .map(|annotations| deserialize_value(annotations).unwrap_or(Default::default()))
-                    .unwrap_or(Default::default())
-            })
-            .unwrap_or(Default::default());
+            let election_annotations: HashMap<String, String> = election_opt
+                .map(|election| {
+                    election
+                        .annotations
+                        .clone()
+                        .map(|annotations| {
+                            deserialize_value(annotations).unwrap_or(Default::default())
+                        })
+                        .unwrap_or(Default::default())
+                })
+                .unwrap_or(Default::default());
 
-        let election_presentation =
-            election_opt.map(|election| election.get_presentation().unwrap_or_default());
+            let election_presentation =
+                election_opt.map(|election| election.get_presentation().unwrap_or_default());
 
-        let election_cast_votes_count = cast_votes_count
-            .iter()
-            .find(|data| data.election_id == election_id);
+            let election_cast_votes_count = cast_votes_count
+                .iter()
+                .find(|data| &data.election_id == election_id);
 
-        let election_dates = if let Some(election) = election_opt {
-            Some(
-                get_election_dates(&election, &scheduled_events)
-                    .map_err(|e| anyhow::anyhow!("Error getting election dates {e}"))?,
-            )
-        } else {
-            None
-        };
+            let election_dates = if let Some(election) = election_opt {
+                Some(
+                    get_election_dates(&election, &scheduled_events)
+                        .map_err(|e| anyhow::anyhow!("Error getting election dates {e}"))?,
+                )
+            } else {
+                None
+            };
 
-        let mut velvet_election: ElectionConfig = match elections_map.get(&election_id) {
-            Some(election) => election.clone(),
-            None => ElectionConfig {
-                id: parse_uuid_v4(&election_id)?,
-                name: election_name_opt.unwrap_or("".to_string()),
-                alias: election_alias_otp.unwrap_or("".to_string()),
-                description: election_description,
-                annotations: election_annotations.clone(),
-                election_event_annotations: election_event_annotations.clone(),
-                dates: election_dates,
-                tenant_id: parse_uuid_v4(&area_contest.contest.tenant_id)?,
-                election_event_id: parse_uuid_v4(&area_contest.contest.election_event_id)?,
-                census: election_cast_votes_count
-                    .map(|data| data.census as u64)
-                    .unwrap_or(0),
-                total_votes: election_cast_votes_count
-                    .map(|data| data.cast_votes as u64)
-                    .unwrap_or(0),
-                ballot_styles: vec![],
-                areas: areas.clone(),
-                presentation: election_presentation.clone(),
-            },
-        };
+            elections_map.insert(
+                election_id.clone(),
+                ElectionConfig {
+                    id: parse_uuid_v4(election_id)?,
+                    name: election_name_opt.unwrap_or("".to_string()),
+                    alias: election_alias_otp.unwrap_or("".to_string()),
+                    description: election_description,
+                    annotations: election_annotations,
+                    election_event_annotations: election_event_annotations.clone(),
+                    dates: election_dates,
+                    tenant_id: parse_uuid_v4(&area_contest.contest.tenant_id)?,
+                    election_event_id: parse_uuid_v4(&area_contest.contest.election_event_id)?,
+                    census: election_cast_votes_count
+                        .map(|data| data.census as u64)
+                        .unwrap_or(0),
+                    total_votes: election_cast_votes_count
+                        .map(|data| data.cast_votes as u64)
+                        .unwrap_or(0),
+                    ballot_styles: vec![],
+                    areas: areas.clone(),
+                    presentation: election_presentation,
+                },
+            );
+        }
 
-        velvet_election
-            .ballot_styles
-            .push(area_contest.ballot_style.clone());
-
-        elections_map.insert(election_id.clone(), velvet_election);
+        if let Some(velvet_election) = elections_map.get_mut(election_id) {
+            velvet_election
+                .ballot_styles
+                .push(area_contest.ballot_style.clone());
+        }
     }
 
-    // deduplicate the ballot styles
     event!(Level::INFO, "elections_map len {}", elections_map.len());
-    for (key, value) in &elections_map {
-        let mut velvet_election: ElectionConfig = value.clone();
-        velvet_election
-            .ballot_styles
-            .sort_by_key(|ballot_style| ballot_style.id.clone());
-        velvet_election
-            .ballot_styles
-            .dedup_by_key(|ballot_style| ballot_style.id.clone());
-    }
 
     // write the election configs
     event!(
@@ -1534,6 +1528,314 @@ mod tests {
         assert_eq!(
             lines,
             vec!["5".to_string(), MALFORMED_PLAINTEXT_LINE.to_string()]
+        );
+    }
+    /// The implementation `create_election_configs_blocking` replaced: each
+    /// area-contest deep-cloned the election's config, pushed its ballot style
+    /// and inserted it back. Kept as the reference for the expected output.
+    fn election_configs_by_cloning(
+        area_contests: &Vec<AreaContestDataType>,
+        cast_votes_count: &Vec<ElectionCastVotes>,
+        scheduled_events: &Vec<ScheduledEvent>,
+        elections_single_map: &HashMap<String, Election>,
+        areas: &Vec<TreeNodeArea>,
+        default_lang: &str,
+        election_event: &ElectionEvent,
+    ) -> HashMap<String, ElectionConfig> {
+        let mut elections_map: HashMap<String, ElectionConfig> = HashMap::new();
+        let election_event_annotations: HashMap<String, String> = election_event
+            .annotations
+            .clone()
+            .map(|annotations| deserialize_value(annotations).unwrap_or(Default::default()))
+            .unwrap_or(Default::default());
+        for area_contest in area_contests {
+            let election_id = area_contest.contest.election_id.clone();
+            let election_opt = elections_single_map.get(&election_id);
+            let election_annotations: HashMap<String, String> = election_opt
+                .map(|election| {
+                    election
+                        .annotations
+                        .clone()
+                        .map(|a| deserialize_value(a).unwrap_or(Default::default()))
+                        .unwrap_or(Default::default())
+                })
+                .unwrap_or(Default::default());
+            let cast = cast_votes_count
+                .iter()
+                .find(|data| data.election_id == election_id);
+            let dates = election_opt
+                .map(|election| get_election_dates(election, scheduled_events).unwrap());
+            let mut velvet_election = match elections_map.get(&election_id) {
+                Some(election) => election.clone(),
+                None => ElectionConfig {
+                    id: parse_uuid_v4(&election_id).unwrap(),
+                    name: election_opt
+                        .map(|e| e.get_name(&default_lang.to_string()))
+                        .unwrap_or_default(),
+                    alias: election_opt
+                        .and_then(|e| e.get_alias(&default_lang.to_string()))
+                        .unwrap_or_default(),
+                    description: election_opt
+                        .map(|e| e.description.clone().unwrap_or_default())
+                        .unwrap_or_default(),
+                    annotations: election_annotations,
+                    election_event_annotations: election_event_annotations.clone(),
+                    dates,
+                    tenant_id: parse_uuid_v4(&area_contest.contest.tenant_id).unwrap(),
+                    election_event_id: parse_uuid_v4(&area_contest.contest.election_event_id)
+                        .unwrap(),
+                    census: cast.map(|d| d.census as u64).unwrap_or(0),
+                    total_votes: cast.map(|d| d.cast_votes as u64).unwrap_or(0),
+                    ballot_styles: vec![],
+                    areas: areas.clone(),
+                    presentation: election_opt.map(|e| e.get_presentation().unwrap_or_default()),
+                },
+            };
+            velvet_election
+                .ballot_styles
+                .push(area_contest.ballot_style.clone());
+            elections_map.insert(election_id, velvet_election);
+        }
+        elections_map
+    }
+
+    fn synthetic_election(
+        fixture: &Fixture,
+        election_id: &Uuid,
+        name: &str,
+        annotations: Option<serde_json::Value>,
+    ) -> Election {
+        Election {
+            id: election_id.to_string(),
+            tenant_id: fixture.area.tenant_id.clone(),
+            election_event_id: fixture.area.election_event_id.clone(),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations,
+            description: Some(format!("{name} description")),
+            presentation: None,
+            status: None,
+            eml: None,
+            external_id: None,
+            num_allowed_revotes: None,
+            is_consolidated_ballot_encoding: None,
+            spoil_ballot_option: None,
+            is_kiosk: None,
+            voting_channels: None,
+            image_document_id: None,
+            statistics: None,
+            receipts: None,
+            permission_label: None,
+            initialization_report_generated: None,
+            keys_ceremony_id: None,
+        }
+    }
+
+    /// `per_election` area-contests for each election, distinct ballot style
+    /// ids, and the same ballot style repeated for the area-contests that
+    /// share an area (several contests per area).
+    fn synthetic_area_contests(
+        fixture: &Fixture,
+        election_ids: &[Uuid],
+        per_election: usize,
+        keep_contests: bool,
+    ) -> Vec<AreaContestDataType> {
+        let tenant_id = Uuid::parse_str(&fixture.area.tenant_id).unwrap();
+        let event_id = Uuid::parse_str(&fixture.area.election_event_id).unwrap();
+        let mut area_contests = vec![];
+        // interleave the elections, as the real input does not group them
+        for index in 0..per_election {
+            for election_id in election_ids {
+                let area_id = Uuid::new_v4();
+                let mut ballot_style =
+                    get_ballot_style_1(&tenant_id, &event_id, election_id, &area_id);
+                if !keep_contests {
+                    ballot_style.contests = vec![];
+                }
+                let mut contest = fixture.contest.clone();
+                contest.id = Uuid::new_v4().to_string();
+                contest.election_id = election_id.to_string();
+                contest.tenant_id = tenant_id.to_string();
+                contest.election_event_id = event_id.to_string();
+                let mut area = fixture.area.clone();
+                area.id = area_id.to_string();
+                let count = area_contests.len();
+                // every third area-contest repeats the previous ballot style
+                if index % 3 == 2 {
+                    if let Some(previous) =
+                        area_contests.get(count.saturating_sub(election_ids.len()))
+                    {
+                        let previous: &AreaContestDataType = previous;
+                        ballot_style = previous.ballot_style.clone();
+                    }
+                }
+                area_contests.push(AreaContestDataType {
+                    plaintext_batches: vec![],
+                    contest,
+                    ballot_style,
+                    eligible_voters: 1,
+                    area,
+                    auditable_votes: 0,
+                    votes_by_channel: None,
+                });
+            }
+        }
+        area_contests
+    }
+
+    fn write_election_configs(
+        base: &Path,
+        election_ids: &[Uuid],
+        area_contests: &Vec<AreaContestDataType>,
+        cast_votes_count: &Vec<ElectionCastVotes>,
+        elections: HashMap<String, Election>,
+        areas: Vec<TreeNodeArea>,
+        election_event: &ElectionEvent,
+    ) -> HashMap<String, serde_json::Value> {
+        for election_id in election_ids {
+            fs::create_dir_all(base.join(format!("input/default/configs/election__{election_id}")))
+                .unwrap();
+        }
+        create_election_configs_blocking(
+            base.to_path_buf(),
+            area_contests,
+            cast_votes_count,
+            &vec![],
+            elections,
+            areas,
+            "en".to_string(),
+            election_event.clone(),
+        )
+        .unwrap();
+        election_ids
+            .iter()
+            .map(|election_id| {
+                let path = base.join(format!(
+                    "input/default/configs/election__{election_id}/election-config.json"
+                ));
+                (
+                    election_id.to_string(),
+                    serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn election_configs_match_the_cloning_implementation() {
+        let fixture = fixture(ContestEncryptionPolicy::SINGLE_CONTEST);
+        let election_ids: Vec<Uuid> = (0..4).map(|_| Uuid::new_v4()).collect();
+        // the last election is not in the elections map: empty name and dates
+        let elections: HashMap<String, Election> = election_ids[..3]
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                let annotations = (index == 1).then(|| serde_json::json!({"key": "value"}));
+                (
+                    id.to_string(),
+                    synthetic_election(&fixture, id, &format!("Election {index}"), annotations),
+                )
+            })
+            .collect();
+        let cast_votes_count = vec![
+            ElectionCastVotes {
+                election_id: election_ids[0].to_string(),
+                census: 120,
+                cast_votes: 45,
+            },
+            ElectionCastVotes {
+                election_id: election_ids[2].to_string(),
+                census: 7,
+                cast_votes: 3,
+            },
+        ];
+        let area_contests = synthetic_area_contests(&fixture, &election_ids, 30, true);
+        let areas: Vec<TreeNodeArea> = (0..5)
+            .map(|index| {
+                let mut area = fixture.area.clone();
+                area.id = Uuid::new_v4().to_string();
+                area.name = Some(format!("Area {index}"));
+                (&area).into()
+            })
+            .collect();
+
+        let expected_configs = election_configs_by_cloning(
+            &area_contests,
+            &cast_votes_count,
+            &vec![],
+            &elections,
+            &areas,
+            "en",
+            &fixture.election_event,
+        );
+        let expected: HashMap<String, serde_json::Value> = expected_configs
+            .iter()
+            .map(|(id, config)| (id.clone(), serde_json::to_value(config).unwrap()))
+            .collect();
+        assert_eq!(expected.len(), 4);
+
+        let dir = tempfile::tempdir().unwrap();
+        let actual = write_election_configs(
+            dir.path(),
+            &election_ids,
+            &area_contests,
+            &cast_votes_count,
+            elections,
+            areas,
+            &fixture.election_event,
+        );
+
+        assert_eq!(actual, expected);
+        // more than one ballot style per election, in input order
+        let styles = actual[&election_ids[0].to_string()]["ballot_styles"]
+            .as_array()
+            .unwrap();
+        assert_eq!(styles.len(), 30);
+        assert_eq!(styles[0]["id"], area_contests[0].ballot_style.id);
+        assert_eq!(styles[1]["id"], area_contests[4].ballot_style.id);
+    }
+
+    /// The config used to be deep-cloned for every area-contest, so a large
+    /// election took time quadratic in its area-contests.
+    #[test]
+    fn election_configs_scale_linearly_in_the_area_contests() {
+        let fixture = fixture(ContestEncryptionPolicy::SINGLE_CONTEST);
+        let election_ids = vec![Uuid::new_v4()];
+        let area_contests = synthetic_area_contests(&fixture, &election_ids, 20_000, false);
+        let areas: Vec<TreeNodeArea> = (0..100)
+            .map(|index| {
+                let mut area = fixture.area.clone();
+                area.id = Uuid::new_v4().to_string();
+                area.name = Some(format!("Area {index}"));
+                (&area).into()
+            })
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+
+        let start = std::time::Instant::now();
+        let actual = write_election_configs(
+            dir.path(),
+            &election_ids,
+            &area_contests,
+            &vec![],
+            HashMap::new(),
+            areas,
+            &fixture.election_event,
+        );
+        let elapsed = start.elapsed();
+        eprintln!("20,000 area-contests in one election: {elapsed:?}");
+
+        assert_eq!(
+            actual[&election_ids[0].to_string()]["ballot_styles"]
+                .as_array()
+                .unwrap()
+                .len(),
+            20_000
+        );
+        assert!(
+            elapsed < std::time::Duration::from_secs(20),
+            "took {elapsed:?}"
         );
     }
 }
