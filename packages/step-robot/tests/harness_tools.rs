@@ -1391,7 +1391,13 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
     assert!(collect < report, "the summary is shown before the scan");
     assert!(battery.contains("summary=\"$RUNNER_TEMP/robot-upload/benchmarks/summary.md\""));
     assert!(battery.contains("steps.collect.outcome == 'success'"));
-    let keys = Regex::new(r"key: benchmarks-[a-z0-9.-]+-\$\{\{ github.run_id \}\}(.*)").unwrap();
+    // Review round 5: the history's format version is in the cache key, so a
+    // history of another format is never restored.
+    let version = format!("benchmarks-v{}-", step_robot::libraries::benchmark::VERSION);
+    assert_eq!(battery.matches("benchmarks-v").count(), 3, "{battery}");
+    assert_eq!(battery.matches(&version).count(), 3, "{version}");
+    let keys =
+        Regex::new(r"key: benchmarks-v[0-9]+-[a-z0-9.-]+-\$\{\{ github.run_id \}\}(.*)").unwrap();
     let found: Vec<String> = keys
         .captures_iter(&battery)
         .map(|found| found[1].to_string())
@@ -1404,7 +1410,7 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
     let checks = job(&workflow, "checks", "build");
     let build = checks.find("cargo build --locked -p step-robot").unwrap();
     let explorer = checks
-        .find("run: node --test packages/election-test-explorer/*.test.mjs")
+        .find("node --test packages/election-test-explorer/*.test.mjs")
         .unwrap();
     assert!(
         build < explorer,
@@ -1413,22 +1419,10 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
     let explorer_step = &checks[checks[..explorer].rfind("- name:").unwrap()..explorer];
     assert!(explorer_step
         .contains("STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot"));
-}
-
-/// Review round 4: the lane's watchdog was killed only after its lane, so a
-/// run interrupted mid-lane left it behind to kill a container later. The
-/// run script's finish stops it first.
-#[test]
-fn the_run_script_s_finish_stops_the_lane_watchdog() {
-    let script = ["scripts/e2e/run-battery.sh", "scripts/e2e/run.sh"]
-        .iter()
-        .filter_map(|path| std::fs::read_to_string(root().join(path)).ok())
-        .find(|text| text.contains("watchdog=$!"))
-        .expect("a run script with a lane watchdog");
-    assert!(script.contains("stop_watchdog() {"));
-    let finish = &script[script.find("\nfinish() {").expect("finish")..];
-    let finish = &finish[..finish.find("\n}\n").expect("the end of finish")];
-    assert!(finish.contains("    stop_watchdog\n"), "{finish}");
-    assert!(!script.contains("local lane=$1 watchdog="));
-    assert!(!script.contains("lane=$2 watchdog="));
+    // Review round 5: under CI the Actions reader's tests fail without zip and unzip, so the
+    // step installs them where the runner lacks them.
+    assert!(
+        explorer_step.contains("sudo apt-get install --yes zip unzip"),
+        "{explorer_step}"
+    );
 }

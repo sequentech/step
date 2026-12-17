@@ -186,6 +186,35 @@ function runner(data) {
     return out
 }
 
+/** A wait for the idle stack before a calibration: `{waited_seconds, idle, cores}`. */
+function idleWait(data, what) {
+    check(isObject(data), what + " is not an object")
+    const out = {waited_seconds: number(data.waited_seconds, what + " wait")}
+    check(out.waited_seconds >= 0, what + " wait is negative")
+    check(data.idle === null || data.idle === undefined || typeof data.idle === "boolean", what + " idle is not true, false or null")
+    out.idle = typeof data.idle === "boolean" ? data.idle : null
+    if (data.cores !== undefined && data.cores !== null) out.cores = number(data.cores, what + " cores")
+    return out
+}
+
+/** A case's calibrations: its waits for the idle stack, the drift of each rate and whether it calibrated again. */
+function benchmarkCase(data, index) {
+    const what = "case " + (index + 1)
+    check(isObject(data), what + " is not an object")
+    const out = {case: label(data.case, what + " name", 1000), remeasured: data.remeasured === true, drift: {}}
+    const drift = data.drift ?? {}
+    check(isObject(drift), what + " drift is not an object")
+    for (const key of ["single", "multi"]) {
+        if (drift[key] !== undefined && drift[key] !== null) out.drift[key] = number(drift[key], what + " " + key + " drift")
+    }
+    const idle = data.idle ?? {}
+    check(isObject(idle), what + " idle is not an object")
+    for (const key of ["before", "after"]) {
+        if (idle[key] !== undefined && idle[key] !== null) out[key] = idleWait(idle[key], what + " " + key)
+    }
+    return out
+}
+
 /** benchmarks/run.json: every metric of this run against the recorded runs, in the file's shape. */
 export function readBenchmarks(data) {
     check(isObject(data) && data.version === 1, "benchmarks/run.json is not version 1")
@@ -194,6 +223,7 @@ export function readBenchmarks(data) {
     Object.assign(out, optional("product", data.product, "the product", 40), optional("commit", data.commit, "the commit", 80),
         optional("recorded_at", data.recorded_at, "the time", 60))
     if (data.runner !== undefined) out.runner = runner(data.runner)
+    if (data.cases !== undefined) out.cases = list(data.cases, "cases", 100).map(benchmarkCase)
     out.metrics = list(data.metrics, "metrics", 500).map((metric, index) => {
         const what = "metric " + (index + 1)
         check(isObject(metric), what + " is not an object")
