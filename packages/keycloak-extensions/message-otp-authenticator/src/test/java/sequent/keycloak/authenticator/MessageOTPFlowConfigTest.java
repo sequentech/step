@@ -185,8 +185,7 @@ class MessageOTPFlowConfigTest {
     otpStep("browser", Requirement.REQUIRED, autoCreate(false));
     when(realm.getBrowserFlow()).thenReturn(browser);
     AuthenticationFlowModel registration = flow("registration");
-    otpStep(
-        "registration", Requirement.REQUIRED, Map.of(Utils.DEFERRED_USER_ATTRIBUTE, "true"));
+    otpStep("registration", Requirement.REQUIRED, Map.of(Utils.DEFERRED_USER_ATTRIBUTE, "true"));
     when(realm.getRegistrationFlow()).thenReturn(registration);
     when(authSession.getAuthNote(AuthenticationProcessor.CURRENT_FLOW_PATH))
         .thenReturn(LoginActionsService.REGISTRATION_PATH);
