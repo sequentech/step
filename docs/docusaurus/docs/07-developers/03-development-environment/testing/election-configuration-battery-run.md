@@ -53,10 +53,12 @@ directory of its own, so it does not touch a developer stack.
    subcommands: `run.sh` uses `STEP_E2E_STEP_ROBOT`, else (with `--skip-build`) the step-robot in
    `STEP_E2E_BIN_DIR` when it runs on the host, else it builds `packages/target/debug/step-robot`
    with cargo.
-3. For the browser lane, set `STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml`.
-   The overlay builds the release voting and admin portals and pulls a pinned Playwright image.
-   Without it the browser lane is skipped with a message, and strict coverage then counts the
-   browser cases as outside the run. The browser lane opens the admin portal as
+3. The browser lane runs on the portal overlay, `.devcontainer/docker-compose-robot-portal.yml`,
+   which builds the release voting and admin portals and pulls a pinned Playwright image. When the
+   browser lane is selected and `STEP_E2E_COMPOSE_OVERLAY` names no overlay, `run.sh` adds the
+   portal overlay itself: a selected lane is never skipped. Every run whose lanes select no case
+   fails, filtered or not, in the dry run as after the lanes, and so does a lane that writes no
+   output. The browser lane opens the admin portal as
    `http://localhost:3002`, the origin the tenant's `admin-portal` client registers for every route;
    set `STEP_E2E_ADMIN_PORTAL_URL` to use another. Only that lane's driver gets this address: the
    services keep the `ADMIN_PORTAL_URL` of the environment file, which windmill uses to build event
@@ -99,8 +101,10 @@ download or portal view tab the failed step is about.
 Every test in the Explorer shows the command that runs it again locally, with a copy button:
 `scripts/e2e/run.sh --suite robot --lanes L --paths P --test 'NAME' --seed N`, with the lane, the
 paths and the background seed of the run it came from (step-robot records the product, lane,
-paths, commit and Actions run id in each lane's Explorer data). A failed test's command is also in
-the failure panel and in the CI job summary.
+paths, commit and Actions run id in each lane's Explorer data). The name is a `--test` pattern that
+matches only that test (`*` and `?` written `[*]` and `[?]`, `[` as `?`). A replayed browser case
+runs with the portal overlay `run.sh` adds. A failed test's command is also in the failure panel and
+in the CI job summary.
 
 Served from the whole results directory, the Explorer adds views beside **Tests**:
 
@@ -118,12 +122,17 @@ Served from the whole results directory, the Explorer adds views beside **Tests*
 - **Slowest**: per lane, the slowest tests and story steps; the test list can also be ordered by
   duration.
 - **History**: with `--history FILE`, each test's pass rate and duration trend over recorded runs,
-  and the tests that both passed and failed on one commit (flaky).
+  and the tests that both passed and failed on one commit (flaky), a re-run's attempt included: each
+  attempt of a run is recorded beside the first.
 
-A generated election a test failed on (`random-election/<seed>.json`) is shown on that test with its
-replay command. Compare two runs (results directories or Actions run ids) with
+A generated election a test failed on (`random-election/<seed>.json`) is shown on that test with the
+command that replays it, rebuilt from its seed, its lane and the run's product. Compare two runs
+(results directories or Actions run ids) with
 `node packages/election-test-explorer/index.mjs diff A B --out NEW_DIR`: status changes, new and
-removed tests, and durations that changed by more than 20% (when either is at least one second).
+removed tests, and durations that changed by more than 20% (when either is at least one second; a
+test that took 0 ms or was untimed before is slower once it takes a second). A test the other run
+did not reach (another lane or shard, other paths, the `pr` browser set) is listed as not run there,
+not as new or removed.
 
 Before each stack lane, `run.sh` also stops with the names of any service that is unhealthy,
 restarting or exited with an error, rather than letting the cases fail one by one.
@@ -146,16 +155,14 @@ removes it. Set `STEP_E2E_TMP_REPORT=suite` to print that size after every suite
 ## Run it
 
 ```bash
-# Everything, with the browser lane (all browser cases)
-STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml \
-  scripts/e2e/run.sh --suite robot --nightly
+# Everything, with the browser lane (all browser cases) on the portal overlay run.sh adds
+scripts/e2e/run.sh --suite robot --nightly
 
 # Core lane only: builds just step-robot and the cargo examples
 scripts/e2e/run.sh --suite robot --lanes core
 
 # Browser lane, every combination
-STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml \
-  scripts/e2e/run.sh --suite robot --lanes browser --nightly
+scripts/e2e/run.sh --suite robot --lanes browser --nightly
 
 # Check every lane's suites without Docker: step-robot's dry run (every keyword must be
 # ported), the harness checks and a coverage report
@@ -426,7 +433,17 @@ The `checks` job runs step-robot's tests (`cargo test --locked -p step-robot`): 
 harness tools, the planning model and what `run.sh`, the Compose overlays and this workflow promise
 (`packages/step-robot/tests/`). No Python or Robot Framework is installed, and
 `step-robot check-harness` fails when a Python file or a pip requirements file appears under
-`scripts/e2e/robot`.
+`scripts/e2e/robot`. `scripts/e2e/test_run_robot.py` checks with a fake Docker that every selected
+lane of `run.sh` runs and that a selection of no case fails (`STEP_E2E_STEP_ROBOT=<a built
+step-robot> python3 -m unittest scripts.e2e.test_run_robot`).
+
+The coverage job adds every run with every browser combination to the Explorer's history of full
+runs, one entry per attempt, so a test that fails and then passes on a re-run shows as flaky. Pull
+requests only read the history; a dispatch (or, once the workflow is on `main`, the schedule) on
+`release/10.1` saves it, under a cache key of its run and attempt. A history that cannot be read is
+never replaced: the job warns, says in its summary that the run was not added, and does not save.
+Each lane records the commit under test, a pull request's head rather than its merge commit
+(`STEP_E2E_COMMIT`), as the history does.
 
 Each shard gives its lane a budget (`STEP_E2E_LANE_MINUTES`). When the budget runs out, `run.sh` sends
 SIGINT to the lane's step-robot inside its container. It stops

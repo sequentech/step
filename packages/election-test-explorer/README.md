@@ -101,8 +101,14 @@ same catalog. To add an entry, add a real message to `interpret.test.mjs` first.
 Under the error, **Evidence for this failure** links the failed step to the portal view
 tab or download it is about (a tally step to the tally, a ballot step to the ballot, a log
 step to the electoral log). A test that ran a generated election shows its
-`random-election/<seed>.json` (the election, expected and actual results, and its own
-replay command).
+`random-election/<seed>.json` (the election, expected and actual results) and the
+command that replays it, rebuilt from the record's seed and lane and the run's product
+like every other command the page offers (the record's own `replay` text is not shown).
+
+A replay command names the test as a `--test` pattern that matches only that name: `*`
+and `?` are written `[*]` and `[?]`, and `[`, which step-robot's patterns cannot hold
+literally, becomes `?`. On release/10.1 a replayed browser case runs with the portal
+overlay `run.sh` adds itself.
 
 ## Evidence, downloads and portal views
 
@@ -155,8 +161,11 @@ Actions read access to sequentech/step and `unzip` installed. The command verifi
 downloaded archive digests, reads only the embedded data and known files, deletes its
 temporary files and renders the data with **local** code; the evidence files of the
 artifact are served from memory, and portal embeds only come from a local
-`--embeds DIR`, never from the artifact. `actions RUN_ID --out NEW_REPORT_DIR` saves
-the same report, with its downloads, instead of serving it. Alternatively download the
+`--embeds DIR`, never from the artifact. The notes the report was saved with stay
+above the views, each named by its artifact. Only the run's own families are shown: an
+artifact saved without them shows none, never this checkout's in their place. `actions
+RUN_ID --out NEW_REPORT_DIR` saves the same report, with its downloads, instead of
+serving it. Alternatively download the
 artifact, extract it and open `index.html`: it needs no server or internet connection.
 In a saved report, **Incomplete** means a lane had not finished when it was exported.
 
@@ -182,28 +191,36 @@ it never stops the report.
 | Families | `scripts/e2e/robot/battery/*/family.json` | Each family's rows as a grid of its factors, the matched controls (the cell where a row differs from its partner) and the four corners, with each row's case and status |
 | Benchmarks | `benchmarks/run.json` (or an older run's `tally-benchmark/run.json`) | Each metric's value, allowance and verdict, and a sparkline of the recorded runs with this one |
 | Slowest | the lanes | Per lane, the slowest tests and story steps |
-| History | `--history FILE` | Each test's pass rate and durations over the recorded full runs, and the tests that passed and failed on one commit (flaky) |
+| History | `--history FILE` | Each test's pass rate and durations over the recorded full runs, and the tests that passed and failed on one commit, in two runs or two attempts of one run (flaky) |
 | On a test | `random-election/<seed>.json` | The generated election the test ran |
 
 The families come from this checkout's battery, or from the `families/` folder of a
-saved report. With several shards, `--coverage DIR` names the combined coverage report
+saved report (an Actions run's report shows only its own). With several shards, `--coverage DIR` names the combined coverage report
 (`DIR/row-states.json`); without it the Explorer uses the only one it finds. Each view
 has its own URL (`#view=coverage`).
 
 ### History of full runs
 
 ```sh
-node packages/election-test-explorer/index.mjs history OUTPUT_DIR HISTORY_FILE [--run-id ID --commit SHA --date ISO --keep 30]
+node packages/election-test-explorer/index.mjs history OUTPUT_DIR HISTORY_FILE [--run-id ID --attempt N --commit SHA --date ISO --keep 30]
 node packages/election-test-explorer/index.mjs export OUTPUT_DIR NEW_REPORT_DIR --history HISTORY_FILE
 ```
 
 `history` adds the run's results to `HISTORY_FILE` (version 1: the test ids once, then
-per run its id, commit, date and `[test, p|f|s|n, ms]` for each test), replacing a run
-with the same id, and keeps the newest `--keep` runs. The run id and commit default to
-the lanes' `Run id` and `Commit` metadata. An unreadable file is replaced rather than
-stopping the job. In CI the coverage job restores the file from the Actions cache on
-every run, adds each full run to it, and saves it after a scheduled run of the base
-branch (on release/10.1, whose schedule GitHub never fires, after a full dispatch run).
+per run its id, attempt, commit, date and `[test, p|f|s|n, ms]` for each test) and keeps
+the newest `--keep` runs, ordered by when they ran. Each attempt of a run (`--attempt`,
+default 1; a run recorded without one is attempt 1) is kept beside the others, so a test
+that failed and then passed on a re-run shows as flaky; only the same attempt recorded
+again replaces its entry. The run id and commit default to the lanes' `Run id` and
+`Commit` metadata. A file that cannot be read (damaged, or written by a newer Explorer)
+is left as it is: the command fails and adds nothing, rather than replace every
+recorded run with this one. In CI the coverage job restores the newest file from the
+Actions cache on every run and adds each full run's attempt to it (`--attempt` from
+`github.run_attempt`, the commit a pull request's head). A full scheduled or dispatched
+run of the base branch saves it under a key of its run and attempt (GitHub fires
+schedules only on the default branch, so on these branches a dispatch with every browser
+case); pull requests never save it. When the run cannot be added, the job says so in its
+summary and does not save.
 
 ### Comparing two runs
 
@@ -213,7 +230,13 @@ node packages/election-test-explorer/index.mjs diff A B --out NEW_DIFF_DIR
 
 `A` and `B` are results directories or Actions run ids. It prints, and writes as a
 static page, the status changes, the new and removed tests, and the tests whose duration
-changed by more than 20% (when either time is at least one second).
+changed by more than 20% (when either time is at least one second; a test that ran in
+0 ms or untimed before is slower when it now takes a second or more). A test only one
+run has is new or removed only when the other run ran its part of the battery: its lane,
+over paths that hold its suite, and for a browser case outside the `pr` set, such cases.
+Otherwise it is listed as **not run** in that run (a CI shard, a `--paths` run, the `pr`
+browser set), not as removed. For an older run, which records neither its lane nor its
+paths, the suite files its tests came from stand for its paths.
 
 ## Actual Voting Portal capture
 
@@ -226,8 +249,7 @@ disposable Linux stack, run PC-08 with the branch's battery runner, then import 
 
 ```sh
 scripts/e2e/run-battery.sh --lanes browser --paths portal/cast-dialogs.robot --test 'PC-08*'   # ovcs
-STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml \
-  scripts/e2e/run.sh --lanes browser --paths portal/cast-dialogs.robot --test 'PC-08*'   # release/10.1
+scripts/e2e/run.sh --suite robot --lanes browser --paths portal/cast-dialogs.robot --test 'PC-08*'   # release/10.1
 cargo run --locked --manifest-path packages/Cargo.toml -p e2e --example step-record-pc08 -- \
   "$STEP_E2E_OUTPUT_DIR/robot/browser" "$STEP_E2E_OUTPUT_DIR/pc08" "$(git rev-parse HEAD)"
 node packages/election-test-explorer/index.mjs serve "$STEP_E2E_OUTPUT_DIR/pc08"
@@ -252,7 +274,8 @@ repository, and reads at most four directory levels below the folder it is given
 
 A saved report embeds, beside `runs` and `tests`, `coverage` (`rowStates`,
 `enumVariants`), `benchmarks` (each with its `shard`), `families` (each with its `key`),
-`history` (`runs` and, per test id, `[run index, status, ms]`), `problems`, and per test
+`history` (`runs`, each `{runId, attempt, commit, date}`, and per test id
+`[run index, status, ms]`), `problems`, and per test
 `randomElections`; each is in the shape its reader in [readers.mjs](readers.mjs) and
 [history.mjs](history.mjs) returns, so `actions RUN_ID` reads it back with the same
 readers.
