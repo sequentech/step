@@ -10,10 +10,12 @@
 // set, the browser cases outside it. Otherwise it was not run there (a CI shard, a --paths
 // run or the pr browser set), which says nothing about the test. A run that records its lane
 // records its paths too (none: the whole battery); for an older run, which records neither,
-// the suite files its tests came from stand for its paths. A shard of a full CI run (Scope
-// full) is one part of the plan's partition of the battery: a suite file among its paths
-// stands for the suite's directory, which the run's other shards hold, so a suite the other
-// run never listed is one its commit did not have.
+// the suite files its tests came from stand for its paths. A lane split into CI shards is
+// whole only when the report holds every shard the run's plan gave it: the shards of a full
+// run (Scope full) record the plan (Plan, "shard=lanes ...") and their own name (Shard), so a
+// suite or directory the other run never listed is one its commit did not have. Without every
+// planned shard (a shard's report is missing, or an older run that records no plan) the lane
+// is the paths its shards list, and a suite file stands only for itself.
 
 import {runLane} from "./replay.mjs"
 
@@ -40,21 +42,33 @@ function scopes(report) {
         if (!lanes.has(lane)) lanes.set(lane, {paths: [], whole: false, allBrowser: false})
         const scope = lanes.get(lane)
         const paths = run.metadata?.Paths
-        const full = run.metadata?.Scope === "full"
-        if (typeof paths === "string" && paths) {
-            scope.paths.push(...paths.split(",").map(path => full && path.endsWith(".robot") ? directory(path) : path))
-        }
+        if (typeof paths === "string" && paths) scope.paths.push(...paths.split(","))
         else if (run.metadata?.Lane || typeof test.source !== "string" || !test.source.startsWith(BATTERY)) scope.whole = true
         else scope.paths.push(test.source.slice(BATTERY.length))
         if (!(test.tags || []).includes("pr")) scope.allBrowser = true
     }
+    for (const [lane, scope] of lanes) if (everyPlannedShard(report.runs, lane)) scope.whole = true
     return lanes
 }
 
-// The directory a suite file is in ("" for one at the battery's top: the whole battery).
-function directory(path) {
-    const slash = path.lastIndexOf("/")
-    return slash < 0 ? "" : path.slice(0, slash)
+// The shards of `lane` in a plan ("shard=lanes shard=lanes ..."), or null when it names none.
+export function plannedShards(plan, lane) {
+    if (typeof plan !== "string" || !plan) return null
+    const shards = plan.split(" ").map(entry => entry.split("=")).filter(([shard, lanes]) =>
+        shard && typeof lanes === "string" && lanes.split(",").includes(lane)).map(([shard]) => shard)
+    return shards.length ? shards : null
+}
+
+// Whether `runs` hold every shard their full run's plan gave `lane`: its runs must all be
+// shards of one full run with one plan.
+function everyPlannedShard(runs, lane) {
+    const ofLane = runs.filter(run => run?.metadata?.Lane === lane)
+    if (!ofLane.length || !ofLane.every(run => run.metadata.Scope === "full" && run.metadata.Plan && run.metadata.Shard)) return false
+    const plans = new Set(ofLane.map(run => run.metadata.Plan))
+    if (plans.size !== 1) return false
+    const planned = plannedShards([...plans][0], lane)
+    const present = new Set(ofLane.map(run => run.metadata.Shard))
+    return !!planned && planned.every(shard => present.has(shard))
 }
 
 // Whether the run whose scopes are `other` ran the part of the battery `test` (of `report`) is in.

@@ -397,11 +397,17 @@ pub enum RunField {
     /// The battery paths the lane ran (`--paths`), comma-separated.
     Paths,
     /// `full` when the run is one shard of a full CI run (`STEP_E2E_SCOPE`): the plan's
-    /// shards partition the battery, so a shard whose paths are suite files is one part of
-    /// their directory, which the run's other shards hold (the Explorer's diff then reads a
-    /// test only one run has, in a suite the other run's shards never listed, as new or
-    /// removed rather than not run).
+    /// shards partition the battery, so a report that holds every shard the plan gave a
+    /// lane holds the whole lane (the Explorer's diff then reads a test only one run has, in
+    /// a suite or directory the other run's shards never listed, as new or removed rather
+    /// than not run).
     Scope,
+    /// The CI shard the run is (`STEP_E2E_SHARD`), e.g. `stack-tally`.
+    Shard,
+    /// A full CI run's plan (`STEP_E2E_PLAN`): every shard it ran, as the plan job's
+    /// `shards` output names them (`shard=lanes shard=lanes ...`). The Explorer's diff reads
+    /// a lane as whole only when the report holds every shard the plan gave it.
+    Plan,
     /// The commit under test.
     Commit,
     /// The GitHub Actions run.
@@ -413,11 +419,13 @@ pub enum RunField {
 
 impl RunField {
     /// Every field, in the order the metadata lists them.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Product,
         Self::Lane,
         Self::Paths,
         Self::Scope,
+        Self::Shard,
+        Self::Plan,
         Self::Commit,
         Self::RunId,
         Self::Electorate,
@@ -430,6 +438,8 @@ impl RunField {
             Self::Lane => "Lane",
             Self::Paths => "Paths",
             Self::Scope => "Scope",
+            Self::Shard => "Shard",
+            Self::Plan => "Plan",
             Self::Commit => "Commit",
             Self::RunId => "Run id",
             Self::Electorate => "Electorate",
@@ -443,6 +453,8 @@ impl RunField {
             Self::Lane => &["STEP_E2E_LANE"],
             Self::Paths => &["STEP_E2E_PATHS"],
             Self::Scope => &["STEP_E2E_SCOPE"],
+            Self::Shard => &["STEP_E2E_SHARD"],
+            Self::Plan => &["STEP_E2E_PLAN"],
             Self::Commit => &["STEP_E2E_COMMIT", "GITHUB_SHA"],
             Self::RunId => &["STEP_E2E_RUN_ID", "GITHUB_RUN_ID"],
             Self::Electorate => &["STEP_ROBOT_ELECTORATE"],
@@ -463,6 +475,17 @@ impl RunField {
                     && !value.split([',', '/']).any(|part| part == "..")
             }
             Self::Scope => value == "full",
+            Self::Shard => shard_name(value),
+            // `shard=lanes` entries, one space apart, each lane a known one.
+            Self::Plan => {
+                value.len() <= 2000
+                    && !value.is_empty()
+                    && value.split(' ').all(|entry| {
+                        entry.split_once('=').is_some_and(|(shard, lanes)| {
+                            shard_name(shard) && lanes.split(',').all(|lane| LANES.contains(&lane))
+                        })
+                    })
+            }
             Self::Commit => {
                 (7..=40).contains(&value.len())
                     && value
@@ -482,6 +505,14 @@ impl RunField {
             }
         }
     }
+}
+
+/// A CI shard's name, as the shard plan writes it: lowercase letters, digits and dashes.
+fn shard_name(value: &str) -> bool {
+    (1..=64).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 /// The run's metadata for the Explorer: `given` (the `--metadata` options), then each
@@ -698,6 +729,11 @@ mod tests {
                 ("STEP_E2E_LANE", "stack"),
                 ("STEP_E2E_PATHS", "tally,portal/cast-dialogs.robot"),
                 ("STEP_E2E_SCOPE", "full"),
+                ("STEP_E2E_SHARD", "stack-tally"),
+                (
+                    "STEP_E2E_PLAN",
+                    "core=core stack-tally=stack browser-admin=browser",
+                ),
                 ("GITHUB_SHA", "0123456789abcdef0123456789abcdef01234567"),
                 ("GITHUB_RUN_ID", "49816977074"),
             ]),
@@ -711,6 +747,8 @@ mod tests {
                 "Lane",
                 "Paths",
                 "Scope",
+                "Shard",
+                "Plan",
                 "Commit",
                 "Run id"
             ]
@@ -718,7 +756,12 @@ mod tests {
         assert_eq!(metadata[1].1, "release-10.1");
         assert_eq!(metadata[3].1, "tally,portal/cast-dialogs.robot");
         assert_eq!(metadata[4].1, "full");
-        assert_eq!(metadata[6].1, "49816977074");
+        assert_eq!(metadata[5].1, "stack-tally");
+        assert_eq!(
+            metadata[6].1,
+            "core=core stack-tally=stack browser-admin=browser"
+        );
+        assert_eq!(metadata[8].1, "49816977074");
     }
 
     #[test]
@@ -749,6 +792,12 @@ mod tests {
             (RunField::Paths, ""),
             (RunField::Scope, "partial"),
             (RunField::Scope, ""),
+            (RunField::Shard, "Stack"),
+            (RunField::Shard, "a b"),
+            (RunField::Plan, "core=core  stack=stack"),
+            (RunField::Plan, "core=nightly"),
+            (RunField::Plan, "core"),
+            (RunField::Plan, "core=core;id"),
             (RunField::Commit, "ABCDEF1"),
             (RunField::Commit, "abc12"),
             (RunField::RunId, "12345678901234567890"),

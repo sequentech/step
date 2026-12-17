@@ -8,6 +8,7 @@ import {copyFile, mkdir, mkdtemp, readFile, rm, symlink, truncate, writeFile} fr
 import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {test} from "node:test"
+import {hasTools, needs, requireTool} from "./test-support.mjs"
 import {fileURLToPath} from "node:url"
 import {Script, createContext, runInContext} from "node:vm"
 import {readManifest, robotIds, safeName} from "./evidence.mjs"
@@ -251,16 +252,10 @@ test("the shared modules run in the page as classic scripts", async () => {
     assert.throws(() => classicModule("X", 'import {a} from "./a.mjs"\nexport const b = 1'))
 })
 
-const hasZip = (() => {
-    try {
-        for (const tool of ["zip", "unzip"]) execFileSync(tool, ["-v"], {stdio: "ignore"})
-        return true
-    } catch {
-        return false
-    }
-})()
+const hasZip = hasTools("zip", "unzip")
 
-test("an Actions artifact brings its evidence back, checked again", {skip: !hasZip && "needs zip and unzip"}, async t => {
+test("an Actions artifact brings its evidence back, checked again", {skip: needs(hasZip, "zip and unzip")}, async t => {
+    requireTool(hasZip, "zip and unzip")
     const {unpack} = await import("./actions.mjs")
     const {dir} = await fixture(t)
     const original = testNamed(await snapshot(dir), "Two ballots")

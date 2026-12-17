@@ -9,6 +9,7 @@ import {mkdir, mkdtemp, readFile, rm, writeFile} from "node:fs/promises"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {test} from "node:test"
+import {hasTools, needs, requireTool} from "./test-support.mjs"
 import {fileURLToPath} from "node:url"
 import {Script} from "node:vm"
 import {build, readFamilies, snapshot} from "./index.mjs"
@@ -159,16 +160,10 @@ test("the exported page carries the outputs and its script still compiles", asyn
     assert.doesNotMatch(html, /<(?:link|script) [^>]*(?:src|href)=/)
 })
 
-const hasZip = (() => {
-    try {
-        for (const tool of ["zip", "unzip"]) execFileSync(tool, ["-v"], {stdio: "ignore"})
-        return true
-    } catch {
-        return false
-    }
-})()
+const hasZip = hasTools("zip", "unzip")
 
-test("a saved report's outputs read back through the Actions reader as they were", {skip: !hasZip && "needs zip and unzip"}, async t => {
+test("a saved report's outputs read back through the Actions reader as they were", {skip: needs(hasZip, "zip and unzip")}, async t => {
+    requireTool(hasZip, "zip and unzip")
     const {unpack} = await import("./actions.mjs")
     const dir = await results(t)
     // Outside the results directory, whose reading would find the restored lanes again.
