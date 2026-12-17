@@ -1,0 +1,131 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! What an administrator saves and reads, against the database of
+//! [`super::test_fixture`].
+
+use super::admin::{counts, save_settings, stored_settings, Counts, SaveError};
+use super::marker::{Marker, Status};
+use super::settings::SETTINGS_KEY;
+use super::test_fixture::{one_key, Fixture, DAY};
+use serde_json::{json, Value};
+use uuid::Uuid;
+
+async fn save(fixture: &Fixture, tenant: &Uuid, settings: &Value) -> Result<Value, SaveError> {
+    let mut client = fixture.pool.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    let saved = save_settings(&transaction, tenant, settings).await?;
+    transaction.commit().await.unwrap();
+    Ok(saved.settings)
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn settings_are_saved_only_when_a_notification_could_be_sent_with_them() {
+    let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    let stored = fixture.tenant_settings().await[SETTINGS_KEY].clone();
+
+    // The policy changes and the tenant's other settings are kept.
+    fixture
+        .set_tenant_settings(json!({ SETTINGS_KEY: stored, "other": "x" }))
+        .await;
+    let mut changed = stored.clone();
+    changed["policy"] = json!("disabled");
+    assert_eq!(
+        save(&fixture, &fixture.tenant, &changed).await.unwrap(),
+        changed
+    );
+    let tenant_settings = fixture.tenant_settings().await;
+    assert_eq!(tenant_settings[SETTINGS_KEY], changed);
+    assert_eq!(tenant_settings["other"], "x");
+    assert!(!fixture.is_enabled(&fixture.tenant).await);
+
+    // Refused: an unknown field, no webhook, a key the secrets do not have.
+    let mut unknown = changed.clone();
+    unknown["extra"] = json!(1);
+    let mut no_webhook = changed.clone();
+    no_webhook.as_object_mut().unwrap().remove("webhook");
+    let mut missing_key = changed.clone();
+    missing_key["keys"][0]["kid"] = json!("key-missing");
+    for refused in [unknown, no_webhook, missing_key, json!("not json")] {
+        assert!(
+            matches!(
+                save(&fixture, &fixture.tenant, &refused).await,
+                Err(SaveError::Invalid(_))
+            ),
+            "{refused}"
+        );
+    }
+    assert_eq!(fixture.tenant_settings().await[SETTINGS_KEY], changed);
+    assert!(matches!(
+        save(
+            &fixture,
+            &Uuid::new_v4(),
+            &json!({"webhook": changed["webhook"]})
+        )
+        .await,
+        Err(SaveError::NoTenant)
+    ));
+
+    // They are read back with the public keys of their keys.
+    let mut client = fixture.pool.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    let read = stored_settings(&transaction, &fixture.tenant)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.settings, changed);
+    assert_eq!(read.keys, fixture.public_keys);
+    assert!(stored_settings(&transaction, &Uuid::new_v4())
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_notifications_of_an_election_event_are_counted_by_status() {
+    let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    let other = fixture.another_event().await;
+    let pending = Marker::pending(None);
+    let first = fixture.vote("voter-1", fixture.election).await;
+    fixture.vote("voter-2", fixture.election).await;
+    for (voter, status) in [
+        ("voter-3", Status::Delivered),
+        ("voter-4", Status::Failed),
+        ("voter-5", Status::Expired),
+        ("voter-6", Status::NotDue),
+        ("voter-7", Status::NotDue),
+    ] {
+        let vote = fixture.vote(voter, fixture.election).await;
+        fixture
+            .set_marker(vote, Some(&pending.settled(status, None)))
+            .await;
+    }
+    // A vote without a marker and the votes of another election event are
+    // not counted.
+    let unmarked = fixture.vote("voter-8", fixture.election).await;
+    fixture.set_marker(unmarked, None).await;
+    other.vote("voter-1", other.election).await;
+    fixture.age(first, 600.0).await;
+
+    let mut client = fixture.pool.get().await.unwrap();
+    let transaction = client.transaction().await.unwrap();
+    let read = counts(&transaction, &fixture.tenant, &fixture.event)
+        .await
+        .unwrap();
+    let oldest = read.oldest_pending.unwrap();
+    assert!((chrono::Utc::now() - oldest).num_seconds() >= 600);
+    assert_eq!(
+        read,
+        Counts {
+            pending: 2,
+            delivered: 1,
+            failed: 1,
+            expired: 1,
+            not_due: 2,
+            oldest_pending: Some(oldest),
+        }
+    );
+}

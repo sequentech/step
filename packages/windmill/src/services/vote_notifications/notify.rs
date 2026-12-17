@@ -9,10 +9,12 @@ use crate::postgres::cast_vote::{
     compare_and_set_cast_vote_notification_marker, get_cast_vote_for_notification,
 };
 use crate::services::vote_notifications::backoff::{retry_delay, MAX_DELAY};
-use crate::services::vote_notifications::event::{finishing_vote, required_elections, Finishing};
+use crate::services::vote_notifications::event::{notification_due, Due, Vote};
 use crate::services::vote_notifications::keys::KeyRing;
 use crate::services::vote_notifications::marker::{Marker, Status};
-use crate::services::vote_notifications::settings::{self, DEFAULT_RETRY_WINDOW_SECS};
+use crate::services::vote_notifications::settings::{
+    self, EventPolicies, DEFAULT_RETRY_WINDOW_SECS,
+};
 use crate::services::vote_notifications::webhook::{
     classify, notification_claims, Notification, Outcome, Response, WebhookConfig,
     JWS_CONTENT_TYPE, JWT_TYPE, NAME, REQUEST_TIMEOUT,
@@ -21,11 +23,16 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Pool;
 use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
+use sequent_core::types::vote_notification::VoteNotificationPolicy;
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::time::Duration;
 use tracing::{error, info, instrument, warn};
 use uuid::Uuid;
+
+/// Why a vote cast while notifications were on gives none once the tenant
+/// or the election event has turned them off.
+pub(crate) const DISABLED: &str = "disabled";
 
 /// The part of a response body that is read.
 const RESPONSE_BODY_LIMIT: usize = 64 * 1024;
@@ -62,19 +69,50 @@ pub(super) fn endpoint_client<'a>(
     Ok(Cow::Owned(client))
 }
 
-/// The ID of a voter's notification in an election event. It is made of
-/// them, so every attempt, a vote sent twice and the reconciliation all give
-/// the same notification the same ID.
-pub(super) fn notification_id(election_event_id: &Uuid, voter_id: &str) -> Uuid {
+/// The ID of a voter's notification in an election event: of the election
+/// too, when each election is notified of on its own, and of the vote, when
+/// the voter had been notified of already. It is made of them, so every
+/// attempt, a vote sent twice and the reconciliation all give the same
+/// notification the same ID.
+pub(super) fn notification_id(
+    election_event_id: &Uuid,
+    voter_id: &str,
+    election_id: Option<&Uuid>,
+    cast_vote_id: Option<&Uuid>,
+) -> Uuid {
     let mut hash = Sha256::new();
     hash.update(b"vote-notification\0");
     hash.update(election_event_id.as_bytes());
     hash.update(NAME.as_bytes());
     hash.update(b"\0");
     hash.update(voter_id.as_bytes());
+    if let Some(election_id) = election_id {
+        hash.update(b"\0election\0");
+        hash.update(election_id.as_bytes());
+    }
+    if let Some(cast_vote_id) = cast_vote_id {
+        hash.update(b"\0vote\0");
+        hash.update(cast_vote_id.as_bytes());
+    }
     let mut bytes = [0u8; 16];
     bytes.copy_from_slice(&hash.finalize()[..16]);
     uuid::Builder::from_custom_bytes(bytes).into_uuid()
+}
+
+/// The election a notification of `vote` names: its own, when each election
+/// is notified of on its own.
+pub(super) fn notified_election(vote: &Vote, policies: &EventPolicies) -> Option<Uuid> {
+    (policies.notify == VoteNotificationPolicy::EachElection).then_some(vote.election_id)
+}
+
+/// The ID of the notification `vote` gives.
+pub(super) fn notification_id_of(vote: &Vote, policies: &EventPolicies, due: Due) -> Uuid {
+    notification_id(
+        &vote.election_event_id,
+        &vote.voter_id,
+        notified_election(vote, policies).as_ref(),
+        (due == Due::Again).then_some(&vote.id),
+    )
 }
 
 /// The vote a notification may be due for, as the task carries it.
@@ -117,14 +155,18 @@ struct Detail {
     /// until the settings are read too.
     window_ends: Option<DateTime<Utc>>,
     notification_id: Option<Uuid>,
+    /// What the election event notifies of, once its policies are read.
+    policy: Option<VoteNotificationPolicy>,
+    /// The election the notification names, when it names one.
+    election_id: Option<Uuid>,
     http_status: Option<u16>,
     code: Option<String>,
     error: Option<String>,
 }
 
-/// Notifies of the vote if it is the one that finishes its voter: reads from
-/// the committed votes whether the voter has cast all their ballots, and
-/// sends the request once. The outcome is written in the vote's marker. A
+/// Notifies of the vote if the policies of its election event say so: reads
+/// from the committed votes whether it is the one that finishes its voter,
+/// or their first in its election, and sends the request once. The outcome is written in the vote's marker. A
 /// vote that is not valid yet, settings or keys that cannot be read and an
 /// answer that asks for it give [`Notified::Retry`] until the retry window,
 /// counted from the vote, ends.
@@ -166,12 +208,16 @@ pub(crate) async fn notify_vote(pool: &Pool, http: &reqwest::Client, cast: &Vote
         _ => None,
     };
     let notification = detail.notification_id.map(|id| id.to_string());
+    let policy = detail.policy.map(|policy| policy.to_string());
+    let election = detail.election_id.map(|id| id.to_string());
     macro_rules! log {
         ($level:ident) => {
             $level!(
                 cast_vote_id = %cast.cast_vote_id,
                 election_event_id = %cast.election_event_id,
                 notification_id = notification,
+                policy,
+                election_id = election,
                 attempt,
                 http_status = detail.http_status,
                 code = detail.code,
@@ -266,6 +312,15 @@ async fn attempt_once(
         };
         let window_ends = vote.created_at + settings.retry_window();
         detail.window_ends = Some(window_ends);
+        // Turned off since the vote was cast: its notification is not sent,
+        // and turning them on again does not send it.
+        let policies =
+            settings::event_policies(&transaction, &cast.tenant_id, &cast.election_event_id)
+                .await?;
+        detail.policy = Some(policies.notify);
+        if !settings.is_enabled() || !policies.is_enabled() {
+            return Ok(Notified::Nothing(DISABLED));
+        }
         if vote.is_in_progress() {
             // Its confirmation is still to come.
             return Ok(retry_until(window_ends, backoff(attempt, None)));
@@ -274,9 +329,8 @@ async fn attempt_once(
             return Ok(Notified::Nothing("vote_not_valid"));
         }
         let authorized = marker.authorized_election_ids.as_deref();
-        let required = required_elections(&transaction, &vote, authorized).await?;
-        let finishing = finishing_vote(&transaction, &vote, &required).await?;
-        if finishing == Finishing::None {
+        let due = notification_due(&transaction, &vote, &policies, authorized).await?;
+        if due == Due::Nothing {
             return Ok(Notified::Nothing("no_notification"));
         }
         // The receiver knows the voter by their username, so a voter
@@ -285,12 +339,14 @@ async fn attempt_once(
             detail.error = Some("The voter has no username".to_string());
             return Ok(Notified::Nothing("refused"));
         };
-        let id = notification_id(&cast.election_event_id, &vote.voter_id);
+        let id = notification_id_of(&vote, &policies, due);
         detail.notification_id = Some(id);
-        // Another vote of the voter is the one that finished them, and it
-        // sends the notification: a voter who votes again is not notified of
-        // again, and neither is one whose earlier votes are sent late.
-        if !finishing.notifies() {
+        detail.election_id = notified_election(&vote, &policies);
+        // Another vote of the voter is the one notified of, and it sends
+        // the notification: a voter who votes again is not notified of
+        // again unless the election event says so, and neither is one whose
+        // earlier votes are sent late.
+        if !due.notifies() {
             return Ok(Notified::Nothing("duplicate"));
         }
         if Utc::now() >= window_ends {
@@ -300,6 +356,7 @@ async fn attempt_once(
         let notification = Notification {
             id,
             username,
+            election_id: notified_election(&vote, &policies),
             voted_at: vote.created_at,
         };
         (settings, keys, notification, window_ends)

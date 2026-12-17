@@ -7,6 +7,7 @@ use crate::services::vote_notifications::marker::{
     Marker, Overdue, Status as MarkerStatus, MARKER_ANNOTATION,
 };
 use anyhow::{anyhow, Context, Result};
+use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
 use sequent_core::ballot::VotingStatusChannel;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
@@ -918,6 +919,50 @@ pub async fn get_valid_cast_votes_for_notification(
         .context("Error reading the election event's votes")?
         .into_iter()
         .map(Vote::try_from)
+        .collect()
+}
+
+/// How many votes of an election event have a vote notification marker in
+/// each status, and when the oldest of them was cast.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn count_cast_vote_notification_markers(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+) -> Result<Vec<(String, i64, Option<DateTime<Utc>>)>> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                SELECT
+                    annotations->$3::text->>'status' AS status,
+                    count(*) AS votes,
+                    min(created_at) AS oldest
+                FROM sequent_backend.cast_vote
+                WHERE
+                    tenant_id = $1 AND
+                    election_event_id = $2 AND
+                    annotations->$3::text->>'status' IS NOT NULL
+                GROUP BY 1
+            "#,
+        )
+        .await
+        .context("Error counting the election event's vote notifications")?;
+
+    hasura_transaction
+        .query(
+            &statement,
+            &[tenant_id, election_event_id, &MARKER_ANNOTATION],
+        )
+        .await
+        .context("Error counting the election event's vote notifications")?
+        .into_iter()
+        .map(|row| {
+            Ok((
+                row.try_get("status")?,
+                row.try_get("votes")?,
+                row.try_get("oldest")?,
+            ))
+        })
         .collect()
 }
 

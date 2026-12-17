@@ -334,6 +334,106 @@ const spanishTranslation: TranslationType = {
                 invalidGapiKey:
                     "Formato de Clave de Cuenta de Servicio de Google Calendar inválido",
             },
+            voteNotifications: {
+                title: "Notificaciones de votos",
+                subtitle:
+                    "Envía una notificación firmada a un receptor externo cuando los votantes emiten sus papeletas, según la política de notificaciones de votos de cada evento electoral.",
+                loadError:
+                    "No se pudo cargar la configuración de notificaciones de votos: {{error}}",
+                noAnswer: "El servidor no dio respuesta",
+                save: "Guardar configuración de notificaciones de votos",
+                saved: "Configuración de notificaciones de votos guardada",
+                saveError:
+                    "No se pudo guardar la configuración de notificaciones de votos: {{error}}",
+                errors: {
+                    missingReceiver: "El endpoint, el emisor y la audiencia son obligatorios.",
+                    invalidRetryWindow:
+                        "La ventana de reintentos debe ser un número entero de segundos.",
+                },
+                policy: {
+                    label: "Política del inquilino",
+                    helperText:
+                        "Mientras esté desactivada, ningún evento electoral del inquilino envía notificaciones y la configuración se conserva. Mientras esté activada, cada evento electoral notifica según su propia política de notificaciones de votos.",
+                    options: {
+                        disabled: "Desactivadas",
+                        enabled: "Activadas",
+                    },
+                },
+                receiver: {
+                    title: "Receptor",
+                    endpoint: "Endpoint",
+                    endpointHelp: "Dirección HTTPS a la que se envían las notificaciones.",
+                    issuer: "Emisor",
+                    issuerHelp: "La claim iss de cada notificación, acordada con el receptor.",
+                    audience: "Audiencia",
+                    audienceHelp: "La claim aud de cada notificación, acordada con el receptor.",
+                    retryWindow: "Ventana de reintentos (segundos)",
+                    retryWindowHelp:
+                        "Durante cuánto tiempo se reintenta una notificación, contado desde su voto. Vacío significa {{seconds}} segundos (un día).",
+                    retryableCodes: "Códigos 401 a reintentar",
+                    retryableCodesHelp:
+                        "Códigos de las respuestas 401 que se reintentan, separados por comas o saltos de línea. Vacío significa que se reintenta cualquier 401.",
+                    trustedCertificates: "Certificados de confianza (PEM)",
+                    trustedCertificatesHelp:
+                        "Certificados con los que se confía en el endpoint además de las autoridades de certificación públicas, para un endpoint cuyo certificado es autofirmado o emitido por una autoridad privada. Si no, déjelo vacío.",
+                },
+                keys: {
+                    title: "Claves de firma",
+                    helperText:
+                        "Las notificaciones se firman con la clave más reciente que ya está activa. Entregue al receptor la clave pública de cada clave. Las claves privadas nunca se muestran.",
+                    empty: "Todavía no hay claves de firma.",
+                    kid: "ID de clave",
+                    alg: "Algoritmo",
+                    activeFrom: "Activa desde",
+                    fingerprint: "Huella SHA-256",
+                    actions: "Acciones",
+                    copy: "Copiar clave pública",
+                    download: "Descargar clave pública",
+                    copied: "Clave pública copiada",
+                    copyError: "No se pudo copiar la clave pública",
+                    importButton: "Importar clave",
+                },
+                importDialog: {
+                    title: "Importar clave de firma",
+                    generateHelp: "Genere la clave en su propio equipo, por ejemplo con:",
+                    secretNotice:
+                        "La clave privada se envía una sola vez y se guarda en los secretos de la plataforma. No se puede volver a leer ni reemplazar.",
+                    kidHelp:
+                        "De 1 a 64 letras, dígitos, '-', '_' o '.'. Un ID de clave no se puede reutilizar.",
+                    activeFromHelp:
+                        "Cuándo empieza la clave a firmar notificaciones, en su hora local.",
+                    privateKey: "Clave privada (PEM)",
+                    chooseFile: "Cargar desde archivo",
+                    fileReadError: "No se pudo leer el archivo",
+                    invalidKid:
+                        "El ID de clave debe tener de 1 a 64 letras, dígitos, '-', '_' o '.'.",
+                    invalidActiveFrom: "Elija cuándo se activa la clave.",
+                    missingPrivateKey: "Pegue o cargue la clave privada.",
+                    submit: "Importar",
+                    error: "No se pudo importar la clave: {{error}}",
+                    success:
+                        "Clave {{kid}} importada. Se aplica cuando se guarde la configuración de notificaciones de votos.",
+                },
+                status: {
+                    title: "Estado de entrega",
+                    electionEvent: "Evento electoral",
+                    pending: "Pendientes",
+                    delivered: "Entregadas",
+                    failed: "Fallidas",
+                    expired: "Caducadas",
+                    notDue: "No corresponde",
+                    oldestPending: "Voto pendiente más antiguo",
+                    none: "Ninguno",
+                    refresh: "Actualizar",
+                    loadError: "No se pudo cargar el estado: {{error}}",
+                },
+                reconciliation: {
+                    download: "Descargar conciliación",
+                    helperText:
+                        "La conciliación es un documento firmado con la clave activa que lista las notificaciones que corresponden a los votos del evento electoral, para compararlas con lo que recibió el receptor.",
+                    error: "No se pudo descargar la conciliación: {{error}}",
+                },
+            },
         },
         lookAndFeelScreen: {
             common: {
@@ -606,6 +706,25 @@ const spanishTranslation: TranslationType = {
                     options: {
                         disabled: "Desactivada",
                         enabled: "Activada",
+                    },
+                },
+                voteNotificationPolicy: {
+                    policyLabel: "Notificaciones de votos",
+                    helperText:
+                        "Si los votos de este evento electoral se notifican al receptor del inquilino con una notificación firmada. Todas las papeletas emitidas: una notificación por votante, cuando ha emitido todas las papeletas disponibles para él en el evento. Cada elección: una notificación por votante y elección, cuando emite una papeleta en ella. Los votos solo se notifican si las notificaciones de votos del inquilino también están activadas (Configuración → Integraciones).",
+                    options: {
+                        "disabled": "Desactivadas",
+                        "all-ballots-cast": "Todas las papeletas emitidas",
+                        "each-election": "Cada elección",
+                    },
+                },
+                voteNotificationRevotePolicy: {
+                    policyLabel: "Notificaciones de votos al volver a votar",
+                    helperText:
+                        "Primer voto: un votante que vuelve a votar no se notifica de nuevo. Cada voto: cada voto válido posterior también envía su propia notificación. Solo se aplica cuando las notificaciones de votos están activadas.",
+                    options: {
+                        "first-vote": "Primer voto",
+                        "every-vote": "Cada voto",
                     },
                 },
                 showCastVoteLogs: {
@@ -1373,6 +1492,7 @@ const spanishTranslation: TranslationType = {
                 "tenant-create": "Crear Inquilino",
                 "tenant-read": "Leer Inquilino",
                 "tenant-write": "Editar Inquilino",
+                "vote-notification-write": "Configurar Notificaciones de Votos",
                 "tenant-delete": "Eliminar Inquilino",
                 "election-event-create": "Crear Evento Electoral",
                 "election-event-read": "Leer Evento Electoral",

@@ -26,3 +26,71 @@ To generate such a key you can visit the [Google API documentation](https://deve
 Email address used for authentication that should be in the same workspace as the 
 Service Account key.
 **Note:** This email will appear as the organizer of the meeting.
+
+## Vote notifications
+
+The platform can tell a system outside it that a voter has voted: it sends
+that system a signed notification when the voter has cast every ballot
+available to them in an election event or, if the election event says so,
+when they cast a ballot in each election. This section is shown to users
+with the `vote-notification-write` permission.
+
+### Turning notifications on
+
+Notifications are off until two policies turn them on:
+
+1. **Vote notifications** in this section. It is the tenant's main switch:
+   while it is disabled no election event of the tenant notifies, and the
+   receiver's settings and the signing keys are kept.
+2. **Vote notifications** in the **Data** tab of each election event that
+   must notify. It also chooses what is notified of: **All ballots cast**
+   or **Each election**. See
+   [the election event's data](../../02-election-event/03-election_management_election-event_data.md).
+
+A vote is notified of only when both are on when it is cast. A vote cast
+while either is disabled is never notified of, and turning a policy off
+stops the notifications that were still being retried.
+
+### Receiver
+
+| Field | Meaning |
+|---|---|
+| Endpoint | The HTTPS address notifications are sent to. |
+| Issuer | The name of the platform the receiver expects in the notification. |
+| Audience | The name of the receiver it expects in the notification. |
+| Retry window | For how many seconds a notification that could not be delivered is sent again, counted from the vote. |
+| `401` codes to retry | The error codes of the receiver's `401` answers that are worth sending again. Leave it empty to send every `401` again. |
+| Trusted certificates | The receiver's certificate in PEM, when it is self-signed or issued by a private authority. |
+
+The settings are checked when they are saved, and settings a notification
+could not be sent with are refused with the reason.
+
+### Signing keys
+
+Every notification is signed with a key of the tenant, and the receiver
+verifies it with the key's public part. To add a key:
+
+1. Create the key pair on your own computer:
+
+   ```bash
+   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out key.pem
+   ```
+
+2. Select **Import key**, give the key an ID and the time it starts
+   signing, and choose the private key file.
+3. Save the settings. The key signs from its start time.
+4. Copy or download the public key and send it to the receiver, with its
+   SHA-256 fingerprint so they can check it arrived unchanged.
+5. Delete the private key file from your computer.
+
+The private key is stored in the platform's secrets. It cannot be read
+back, and a key ID cannot be imported twice. To replace a key, import a new
+one with a later start time and, once it signs, remove the old one.
+
+### Status and reconciliation
+
+Choose an election event to see how many of its notifications are pending,
+delivered, failed and expired, and when the oldest pending vote was cast.
+**Download reconciliation** downloads a signed document listing every voter
+of the election event who has cast all their ballots, for the receiver to
+compare with the notifications it received.

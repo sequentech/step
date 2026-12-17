@@ -12,6 +12,9 @@ use super::test_fixture::{
 };
 use crate::services::cast_votes::CastVoteStatus;
 use chrono::{DateTime, Utc};
+use sequent_core::types::vote_notification::{
+    VoteNotificationPolicy, VoteNotificationRevotePolicy,
+};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -185,4 +188,76 @@ async fn the_reconciliation_counts_the_elections_a_voter_was_authorized_for() {
     };
     assert_eq!(listed[0].voted_at, voted_at(finished).await);
     assert_eq!(listed[1].voted_at, voted_at(early).await);
+}
+
+#[tokio::test]
+#[ignore = "requires the disposable devenv database fixture"]
+async fn the_reconciliation_follows_the_policies_of_the_election_event() {
+    let fixture = Fixture::new("http://receiver.invalid/", one_key(), DAY).await;
+    let second = fixture.add_election().await;
+    // One voter casts both ballots and votes again; another casts one.
+    fixture.vote("both", fixture.election).await;
+    fixture.vote("both", second).await;
+    let revote = fixture.vote("both", fixture.election).await;
+    fixture.vote("one", second).await;
+    let usernames: HashMap<String, String> = ["both", "one"]
+        .iter()
+        .map(|voter| (voter.to_string(), username_of(voter)))
+        .collect();
+    let listed = |policy, revote_policy| {
+        let (fixture, usernames) = (&fixture, &usernames);
+        async move {
+            fixture.set_event_policies(policy, revote_policy).await;
+            fixture
+                .notifications(fixture.valid_votes().await, usernames)
+                .await
+                .into_iter()
+                .map(|notification| (notification.id.to_string(), notification.election_id))
+                .collect::<Vec<_>>()
+        }
+    };
+    let id = |voter: &str, election: Option<Uuid>, again: Option<Uuid>| {
+        fixture.election_notification_id(voter, election, again)
+    };
+    use VoteNotificationPolicy::{AllBallotsCast, Disabled, EachElection};
+    use VoteNotificationRevotePolicy::{EveryVote, FirstVote};
+
+    assert_eq!(
+        listed(AllBallotsCast, FirstVote).await,
+        [(id("both", None, None), None)]
+    );
+    assert_eq!(
+        listed(AllBallotsCast, EveryVote).await,
+        [
+            (id("both", None, None), None),
+            (id("both", None, Some(revote)), None),
+        ]
+    );
+    assert_eq!(
+        listed(EachElection, FirstVote).await,
+        [
+            (
+                id("both", Some(fixture.election), None),
+                Some(fixture.election)
+            ),
+            (id("both", Some(second), None), Some(second)),
+            (id("one", Some(second), None), Some(second)),
+        ]
+    );
+    assert_eq!(
+        listed(EachElection, EveryVote).await,
+        [
+            (
+                id("both", Some(fixture.election), None),
+                Some(fixture.election)
+            ),
+            (id("both", Some(second), None), Some(second)),
+            (
+                id("both", Some(fixture.election), Some(revote)),
+                Some(fixture.election)
+            ),
+            (id("one", Some(second), None), Some(second)),
+        ]
+    );
+    assert!(listed(Disabled, EveryVote).await.is_empty());
 }

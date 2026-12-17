@@ -1960,6 +1960,36 @@ type VoteNotificationReconciliationOutput {
     document: String!
 }
 
+type Query {
+    vote_notification_settings: VoteNotificationSettingsOutput
+}
+
+type Mutation {
+    save_vote_notification_settings(
+        settings: jsonb!
+    ): VoteNotificationSettingsOutput
+}
+
+type Query {
+    vote_notification_status(
+        election_event_id: uuid!
+    ): VoteNotificationStatusOutput
+}
+
+type VoteNotificationSettingsOutput {
+    settings: jsonb
+    keys: [VoteNotificationPublicKey!]!
+}
+
+type VoteNotificationStatusOutput {
+    pending: Int!
+    delivered: Int!
+    failed: Int!
+    expired: Int!
+    not_due: Int!
+    oldest_pending: String
+}
+
 type Mutation {
     import_certificate_authority(
         election_event_id: uuid!
