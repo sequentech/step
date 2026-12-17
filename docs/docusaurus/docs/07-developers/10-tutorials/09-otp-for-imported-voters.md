@@ -80,6 +80,13 @@ set:
 Save the dialog. No voter re-import or edit is required, and no credential
 enrolment required action needs to be assigned.
 
+A realm can have several **OTP - Message via Email/SMS** steps, for example in the
+browser, kiosk and registration flows. Only the enabled steps of the flow the voter
+is using count, so change the options in that flow. If a client has its own browser
+flow (**Clients → Advanced → Authentication flow overrides**, as the kiosk client
+does), change them there too. When one flow has several of these steps, it is enough
+to turn **Auto-create OTP credential** on in one of them.
+
 ## Step 3: the voter signs in
 
 The voter signs in with their username and password as usual:
@@ -103,6 +110,9 @@ For a local run with a dummy courier, enable **Test Mode** and choose a **Test M
 Code** on this Message OTP execution in an isolated development realm. Use the
 configured number of digits. Restore the previous settings after the run; do not
 enable test mode in a production realm.
+
+The test code also works in the screens where a voter without a mobile number or an
+email address registers one, as long as test mode is on in the flow they log in with.
 
 ## Step 4: verify the credential was created
 
