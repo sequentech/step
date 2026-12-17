@@ -1579,6 +1579,7 @@ type SubmitTallyResolutionOutput {
 
 input TallyResolutionInput {
   contest_id: uuid!
+  resolution_id: uuid
   selected_candidate_id: uuid!
 }
 
