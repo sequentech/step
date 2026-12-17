@@ -146,7 +146,7 @@ public class HarvestMessageSenderProvider implements MessageSenderProvider {
   private HttpResponse<String> post(String path, Object body, String token) throws IOException {
     HttpRequest request =
         HttpRequest.newBuilder()
-            .uri(harvest.resolve(path))
+            .uri(URI.create(harvest + path))
             .timeout(timeout)
             .header("Content-Type", "application/json")
             .header("Authorization", "Bearer " + token)

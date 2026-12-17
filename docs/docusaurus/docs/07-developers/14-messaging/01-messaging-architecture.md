@@ -719,7 +719,7 @@ marked as such.
 | `MESSAGING_SIMULATED_CHANNELS` | harvest, windmill, beat | Channels simulated whatever their accounts' choice, comma separated (`WHATSAPP,VIBER,MESSENGER`): `FAKE_ONLY` for them. Empty by default. Requires `MESSAGING_FAKE_PROVIDER_URL` |
 | `MESSAGE_SENDER_POLICY` or `--spi-message-sender-auto-policy` | Keycloak | `HARVEST_WHEN_CONFIGURED` (default) routes messaging-app channels through harvest when its address is known; `KEYCLOAK_ONLY` keeps email and SMS only. Read at run time by the `auto` sender. An unreadable value means `KEYCLOAK_ONLY` |
 | `sequent.message-sender-policy` | Realm attribute | The same two values for one realm; it can't undo the deployment's `KEYCLOAK_ONLY` |
-| `--spi-message-sender-harvest-url` | Keycloak | Harvest's internal base URL, `http://$HARVEST_DOMAIN` by default |
+| `--spi-message-sender-harvest-url` | Keycloak | Harvest's internal base URL. By default `HARVEST_INTERNAL_URL`, or `http://$HARVEST_DOMAIN` without it. `HARVEST_TLS_POLICY` applies to it |
 | `--spi-message-sender-harvest-channels` | Keycloak | Channels sent through harvest, `WHATSAPP,VIBER,MESSENGER` by default |
 | `--spi-message-sender-harvest-timeout-seconds` | Keycloak | How long Keycloak waits for harvest, 10 s by default. Harvest answers within 8 s; keep it above that |
 | `reconcile_messages_interval` | beat | Seconds between reconciliation passes, 60 by default |

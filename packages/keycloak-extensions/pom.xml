@@ -17,6 +17,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 	<packaging>pom</packaging>
 
     <modules>
+        <module>harvest-endpoint</module>
         <module>aws-ses-email-sender-provider</module>
         <module>conditional-authenticators</module>
         <module>ivr-config-provider</module>
@@ -173,6 +174,7 @@ SPDX-License-Identifier: AGPL-3.0-only
                 <include>action-token-login-bridge/pom.xml</include>
                 <include>message-otp-authenticator/pom.xml</include>
                 <include>scanovate-authenticator/pom.xml</include>
+                <include>harvest-endpoint/pom.xml</include>
               </includes>
               <goals>
                 <goal>com.diffplug.spotless:spotless-maven-plugin:check</goal>
@@ -192,6 +194,7 @@ SPDX-License-Identifier: AGPL-3.0-only
                 <include>action-token-login-bridge/pom.xml</include>
                 <include>message-otp-authenticator/pom.xml</include>
                 <include>scanovate-authenticator/pom.xml</include>
+                <include>harvest-endpoint/pom.xml</include>
               </includes>
               <goals>
                 <goal>com.diffplug.spotless:spotless-maven-plugin:apply</goal>

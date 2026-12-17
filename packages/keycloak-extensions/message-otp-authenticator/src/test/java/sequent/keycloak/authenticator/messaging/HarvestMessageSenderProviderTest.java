@@ -114,6 +114,15 @@ class HarvestMessageSenderProviderTest {
   }
 
   @Test
+  void harvestsAddressKeepsItsPath() {
+    respond("/harvest/messages/send", 200, "{\"message_id\":\"m-1\",\"state\":\"ACCEPTED\"}");
+
+    SendMessageResponse response = sender(URI.create(base + "/harvest")).send(otp());
+
+    assertEquals(MessageAttemptState.ACCEPTED, response.attemptState());
+  }
+
+  @Test
   void sendPostsTheContractWithAServiceAccountTokenAndLogsNoSecrets() throws Exception {
     respond("/messages/send", 200, "{\"message_id\":\"m-1\",\"state\":\"ACCEPTED\"}");
 
@@ -283,26 +292,30 @@ class HarvestMessageSenderProviderTest {
   }
 
   @Test
-  void harvestDomainsWithoutSchemeUseHttp() {
-    assertEquals(
-        java.util.Optional.of(URI.create("http://harvest:8400")),
-        HarvestMessageSenderProviderFactory.harvestUri("harvest:8400"));
-    assertEquals(
-        java.util.Optional.of(URI.create("https://harvest.example")),
-        HarvestMessageSenderProviderFactory.harvestUri("https://harvest.example/"));
+  void withoutAHarvestUrlTheFactoryOffersNoChannelsInsteadOfFailingToStart() {
+    HarvestMessageSenderProviderFactory factory = new HarvestMessageSenderProviderFactory();
+    factory.init(
+        org.mockito.Mockito.mock(org.keycloak.Config.Scope.class), Map.<String, String>of()::get);
+    MessageSenderProvider sender = factory.create(null);
+    assertTrue(sender.getChannels().isEmpty());
+    assertEquals(MessageAttemptState.FAILED, sender.send(otp()).attemptState());
   }
 
   @Test
-  void withoutAHarvestUrlTheFactoryOffersNoChannelsInsteadOfFailingToStart() {
-    assertEquals(java.util.Optional.empty(), HarvestMessageSenderProviderFactory.harvestUri(null));
-    assertEquals(java.util.Optional.empty(), HarvestMessageSenderProviderFactory.harvestUri(" "));
+  void theTlsPolicyAppliesToTheEnvironmentAndToTheProvidersOwnUrl() {
+    org.keycloak.Config.Scope ownUrl = org.mockito.Mockito.mock(org.keycloak.Config.Scope.class);
+    org.mockito.Mockito.when(ownUrl.get("url")).thenReturn("http://harvest:8400");
+    org.keycloak.Config.Scope noUrl = org.mockito.Mockito.mock(org.keycloak.Config.Scope.class);
+    Map<String, String> https =
+        Map.of("HARVEST_INTERNAL_URL", "https://harvest:8400", "HARVEST_TLS_POLICY", "REQUIRE_TLS");
+    Map<String, String> http =
+        Map.of("HARVEST_DOMAIN", "harvest:8400", "HARVEST_TLS_POLICY", "REQUIRE_TLS");
+
     HarvestMessageSenderProviderFactory factory = new HarvestMessageSenderProviderFactory();
-    factory.init(org.mockito.Mockito.mock(org.keycloak.Config.Scope.class));
-    MessageSenderProvider sender = factory.create(null);
-    if (System.getenv("HARVEST_DOMAIN") == null) {
-      assertTrue(sender.getChannels().isEmpty());
-      assertEquals(MessageAttemptState.FAILED, sender.send(otp()).attemptState());
-    }
+    factory.init(noUrl, https::get);
+    assertFalse(factory.create(null).getChannels().isEmpty());
+    assertThrows(IllegalStateException.class, () -> factory.init(noUrl, http::get));
+    assertThrows(IllegalStateException.class, () -> factory.init(ownUrl, https::get));
   }
 
   @Test
