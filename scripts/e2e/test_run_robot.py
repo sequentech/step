@@ -55,21 +55,24 @@ elif "run" in args and "--outputdir" in args:
                           '</stat></total></statistics></robot>' % os.environ.get("FAKE_LANE_SELECTED", "1"))
 """
 
-# The host's step-robot: a dry run writes Robot's statistics with FAKE_SELECTED cases (default 1)
-# where it is asked to; the checks and reports only log; every other tool is the real one.
+# The host's step-robot: a dry run writes Robot's statistics with FAKE_SELECTED cases (default 1),
+# FAKE_EMPTY_LANE's none (its --name), where it is asked to; the checks and reports only log;
+# every other tool is the real one.
 FAKE_STEP_ROBOT = r"""#!/bin/sh
 echo "$*" >> "$FAKE_STEP_ROBOT_LOG"
 case "$1" in
     --dryrun)
         output=
         previous=
+        selected=${FAKE_SELECTED:-1}
         for arg in "$@"; do
             if [ "$previous" = --output ]; then output=$arg; fi
+            if [ "$previous" = --name ] && [ "$arg" = "${FAKE_EMPTY_LANE:-}" ]; then selected=0; fi
             previous=$arg
         done
         if [ -n "$output" ] && [ "$output" != NONE ]; then
             printf '<robot><statistics><total><stat pass="%s" fail="0" skip="0">All Tests</stat></total></statistics></robot>' \
-                "${FAKE_SELECTED:-1}" > "$output"
+                "$selected" > "$output"
         fi
         exit 0 ;;
     check-harness|coverage|scan-artifacts|--version) exit 0 ;;
@@ -208,6 +211,24 @@ class RobotRun(unittest.TestCase):
         result = self.run_sh("--dry-run-only", "--lanes", "browser", "--test", "A case",
                              STEP_E2E_OUTPUT_DIR=str(self.root / "dry"))  # fmt: skip
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_each_lane_named_must_select_a_case(self):
+        # Review round 4: a lane that selected nothing passed when another lane selected a case.
+        result = self.run_sh("--dry-run-only", "--lanes", "core,stack", "--paths", "ballot",
+                             FAKE_EMPTY_LANE="Stack lane", STEP_E2E_OUTPUT_DIR=str(self.root / "dry"))  # fmt: skip
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("selected no case in the stack lane", result.stderr)
+        # Without --lanes, a filter may select its cases in any of the lanes.
+        result = self.run_sh("--dry-run-only", "--paths", "ballot", FAKE_EMPTY_LANE="Stack lane",
+                             STEP_E2E_OUTPUT_DIR=str(self.root / "dry"))  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_a_lane_list_of_only_commas_runs_nothing_and_fails(self):
+        for lanes in (",", ",,", " , "):
+            result = self.run_sh("--dry-run-only", "--lanes", lanes, STEP_E2E_OUTPUT_DIR=str(self.root / "dry"))
+            self.assertEqual(result.returncode, 2, lanes)
+            self.assertIn("names no lane", result.stderr)
+        self.assertEqual(self.calls(), [])
 
     def test_the_plurality_lane_gets_its_electorate_for_the_explorer(self):
         result = self.run_sh("--lanes", "plurality", "--skip-build", "--skip-images", STEP_ROBOT_ELECTORATE="1000")

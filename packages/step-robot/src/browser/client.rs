@@ -32,10 +32,17 @@ fn guid_of(value: Option<&Value>) -> Option<String> {
     value?.get("guid")?.as_str().map(String::from)
 }
 
-/// The deadline of a wait of `timeout` ms; none for Playwright's 0, which
-/// [`Connection::wait_until`] bounds by the unanswered-call limit.
-fn deadline_of(timeout: f64) -> Option<Instant> {
-    (timeout > 0.0).then(|| Instant::now() + Duration::from_secs_f64(timeout / 1000.0))
+/// The deadline of a wait of `timeout` ms; for Playwright's 0, the
+/// unanswered-call `limit` from now. Fixed once per wait: a wait of several
+/// steps (navigations, then a load state) shares it, rather than each step
+/// starting the limit again.
+fn deadline_of(timeout: f64, limit: Duration) -> Instant {
+    let now = Instant::now();
+    if timeout > 0.0 {
+        now + Duration::from_secs_f64(timeout / 1000.0)
+    } else {
+        now + limit
+    }
 }
 
 /// What a wait of `timeout` ms exceeded: its timeout, or for Playwright's 0
@@ -984,7 +991,7 @@ impl Page {
         action: impl FnOnce() -> std::result::Result<(), E>,
     ) -> std::result::Result<PageEvent, E> {
         let timeout = self.timeout(timeout);
-        let deadline = deadline_of(timeout);
+        let deadline = Some(deadline_of(timeout, self.inner.conn.unanswered_limit()));
         let found: Rc<RefCell<Option<PageEvent>>> = Rc::new(RefCell::new(None));
         let closed = Rc::new(Cell::new(false));
         let sink = found.clone();
@@ -1193,7 +1200,7 @@ impl<'a> Waiter<'a> {
         Ok(Self {
             page,
             timeout,
-            deadline: deadline_of(timeout),
+            deadline: Some(deadline_of(timeout, conn.unanswered_limit())),
             logs: Vec::new(),
             navigations,
             states,
@@ -1953,6 +1960,18 @@ mod tests {
             "{}",
             exceeded(0.0, limit)
         );
-        assert!(deadline_of(0.0).is_none());
+    }
+
+    /// Review round 4: a timeout-0 wait had no deadline of its own, so each of
+    /// its steps started the unanswered-call limit again and a wait of many
+    /// navigations was never bounded. Its deadline is now the limit from its start.
+    #[test]
+    fn a_wait_without_a_timeout_has_one_deadline_the_limit_from_its_start() {
+        let limit = Duration::from_secs(600);
+        let start = Instant::now();
+        let deadline = deadline_of(0.0, limit);
+        assert!(deadline >= start + limit && deadline <= Instant::now() + limit);
+        let deadline = deadline_of(30_000.0, limit);
+        assert!(deadline <= Instant::now() + Duration::from_secs(30));
     }
 }

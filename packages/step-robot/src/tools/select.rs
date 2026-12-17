@@ -75,6 +75,10 @@ struct Args {
     /// check even an unfiltered run
     #[arg(long)]
     require: bool,
+    /// every output (one per lane) must select a case, not only all of them together:
+    /// the run named its lanes
+    #[arg(long = "each-lane")]
+    each_lane: bool,
     #[arg(long, default_value = "")]
     lanes: String,
     #[arg(long, default_value = "")]
@@ -141,6 +145,36 @@ pub fn selected(outputs: &[PathBuf]) -> Result<u64> {
         }
     }
     Ok(total)
+}
+
+/// The lane an output is of: its file's name (`core.xml`, a dry run's), or for an
+/// `output.xml` its directory's (`robot/core/output.xml`, a run's).
+fn lane_of(output: &Path) -> String {
+    let stem = output
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if stem != "output" {
+        return stem;
+    }
+    output
+        .parent()
+        .and_then(Path::file_name)
+        .map_or(stem, |name| name.to_string_lossy().into_owned())
+}
+
+/// The lanes whose output selected no case.
+///
+/// # Errors
+/// When an output cannot be read.
+pub fn empty_lanes(outputs: &[PathBuf]) -> Result<Vec<String>> {
+    let mut empty = Vec::new();
+    for output in outputs {
+        if selected(std::slice::from_ref(output))? == 0 {
+            empty.push(lane_of(output));
+        }
+    }
+    Ok(empty)
 }
 
 /// The Electorate metadata each output's top suite records.
@@ -694,7 +728,40 @@ pub fn run(arguments: &[String]) -> Result<u8> {
             return Ok(1);
         }
     }
+    // A lane list of only commas (`--lanes ,`) names no lane: nothing would run.
+    if args.require
+        && !args.lanes.is_empty()
+        && args.lanes.split(',').all(|lane| lane.trim().is_empty())
+    {
+        eprintln!("--lanes {} names no lane", repr_str(&args.lanes));
+        return Ok(1);
+    }
     let filtered = args.require || !args.test.is_empty() || !args.include.is_empty();
+    if filtered && args.each_lane && !args.outputs.is_empty() {
+        let empty = empty_lanes(&args.outputs)?;
+        let total = selected(&args.outputs)?;
+        if !empty.is_empty() && total > 0 {
+            eprintln!(
+                "{}",
+                message(
+                    &args.test,
+                    &args.include,
+                    &args.target,
+                    &args.lanes,
+                    &args.paths
+                )
+                .replacen(
+                    " in any lane.",
+                    &format!(" in the {} lane.", empty.join(", ")),
+                    1
+                )
+            );
+            eprintln!(
+                "Each lane --lanes names must select a case: leave out the lanes that have none."
+            );
+            return Ok(1);
+        }
+    }
     if !filtered || selected(&args.outputs)? > 0 {
         return Ok(0);
     }
@@ -714,6 +781,65 @@ pub fn run(arguments: &[String]) -> Result<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review round 4: an output of a lane that selected nothing passed when
+    /// another lane's selected a case, and `--lanes ,` ran nothing and passed.
+    #[test]
+    fn with_each_lane_every_lane_must_select_a_case() {
+        let directory = tempfile::tempdir().unwrap();
+        let output = |path: &str, count: u32| {
+            let path = directory.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(
+                &path,
+                format!(
+                    "<robot><statistics><total><stat pass=\"{count}\" fail=\"0\" skip=\"0\">All Tests</stat></total></statistics></robot>"
+                ),
+            )
+            .unwrap();
+            path.display().to_string()
+        };
+        let core = output("robot/core/output.xml", 2);
+        let stack = output("robot/stack/output.xml", 0);
+        let dry = output("browser.xml", 0);
+        let check = |extra: &[&str]| {
+            let mut arguments: Vec<String> = ["--require", "--lanes", "core,stack"]
+                .iter()
+                .chain(extra)
+                .map(|text| (*text).to_string())
+                .collect();
+            arguments.push(core.clone());
+            run(&arguments).unwrap()
+        };
+        assert_eq!(
+            check(&[]),
+            0,
+            "without --each-lane the lanes count together"
+        );
+        assert_eq!(check(&[&stack]), 0);
+        assert_eq!(check(&["--each-lane", &stack]), 1);
+        assert_eq!(check(&["--each-lane", &dry]), 1);
+        assert_eq!(check(&["--each-lane"]), 0);
+        assert_eq!(
+            empty_lanes(&[
+                core.clone().into(),
+                stack.clone().into(),
+                dry.clone().into()
+            ])
+            .unwrap(),
+            ["stack", "browser"]
+        );
+        assert_eq!(
+            run(&[
+                "--require".into(),
+                "--lanes".into(),
+                ",".into(),
+                core.clone()
+            ])
+            .unwrap(),
+            1
+        );
+    }
 
     #[test]
     fn each_known_issuer_leaves_out_the_cases_of_the_other() {

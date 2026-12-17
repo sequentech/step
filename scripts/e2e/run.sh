@@ -21,6 +21,8 @@
 #                           (.devcontainer/docker-compose-robot-portal.yml) is used
 #   STEP_E2E_COMMIT         the commit the Explorer records (default: git rev-parse HEAD; CI
 #                           names a pull request's head, not its merge commit)
+#   STEP_E2E_SCOPE             full when the run is one shard of a full CI run (the Explorer's
+#                              diff then reads a shard's suite files as their directory)
 #   STEP_E2E_MEMORY_SAMPLE_SECONDS  how often the plurality lane samples the services' memory
 #                           (default 1; scripts/e2e/sample-memory.sh)
 #
@@ -33,6 +35,7 @@ original=("$@")
 keep=false down=false images=true build=true dry_only=false nightly=false build_only=false
 save_images='' load_images=''
 lanes=core,plurality,stack,browser
+each_lane=()
 filters=() includes=() paths='' seed='' chosen=()
 usage='run.sh [--suite robot] [--lanes core,plurality,stack,browser] [--paths DIR|SUITE.robot,...]
        [--include TAG] [--exclude TAG] [--test NAME] [--seed N] [--nightly] [--keep] [--skip-images]
@@ -45,7 +48,7 @@ while (($#)); do
                 *) echo 'Use --suite robot' >&2; exit 2 ;;
             esac
             shift ;;
-        --lanes) lanes=${2:?--lanes needs a list}; shift ;;
+        --lanes) lanes=${2:?--lanes needs a list}; each_lane=(--each-lane); shift ;;
         --paths) paths=${2:?--paths needs battery directories}; shift ;;
         --include) includes+=("${2:?--include needs a tag}"); chosen+=(--include "$2"); shift ;;
         --exclude) filters+=(--exclude "${2:?--exclude needs a tag}"); shift ;;
@@ -69,6 +72,8 @@ selected() { [[ ",$lanes," == *",$1,"* ]]; }
 for lane in ${lanes//,/ }; do
     case "$lane" in core|plurality|stack|browser) ;; *) echo "Unknown lane: $lane" >&2; exit 2 ;; esac
 done
+# --lanes , names no lane: nothing would run, and a run that runs nothing must not pass.
+[[ -n ${lanes//[, ]/} ]] || { echo "--lanes $lanes names no lane" >&2; exit 2; }
 battery=scripts/e2e/robot/battery
 # The host's step-robot runs the harness tools: STEP_E2E_STEP_ROBOT; with --skip-build, the one
 # in STEP_E2E_BIN_DIR (or the image tag's binaries) when it runs on this host; else this
@@ -157,9 +162,10 @@ step_robot_dry_run() {
         "$@" --dryrun --require-ported --console dotted "${output[@]}" --runemptysuite "${args[@]}" || return 1
     done
 }
-# A selection that chooses no case in any lane that ran fails the run, filtered or not.
+# A selection that chooses no case in any lane that ran fails the run, filtered or not; with
+# --lanes, each lane it names must select a case.
 check_selection() {
-    "$STEP_ROBOT" select --require --lanes "$lanes" ${paths:+--paths "$paths"} ${chosen[@]+"${chosen[@]}"} \
+    "$STEP_ROBOT" select --require ${each_lane[@]+"${each_lane[@]}"} --lanes "$lanes" ${paths:+--paths "$paths"} ${chosen[@]+"${chosen[@]}"} \
         "${targets[@]/#/--target=}" --target=scripts/e2e/robot/plurality.robot "$@"
 }
 
@@ -374,8 +380,15 @@ stack_ready() {
         return 1
     fi
 }
+# The running lane's watchdog (its budget, STEP_E2E_LANE_MINUTES): stopped after the lane, and
+# by finish when the run is interrupted mid-lane, so it never outlives the run.
+watchdog=''
+stop_watchdog() {
+    if [[ -n $watchdog ]]; then kill "$watchdog" 2> /dev/null || true; fi
+    watchdog=''
+}
 robot_in() {
-    local service=$1 lane=$2 watchdog='' lane_env=()
+    local service=$1 lane=$2 lane_env=()
     shift 2
     # The browser opens the admin portal on the origin its realm client registers for every route
     # (http://localhost:3002/*); real runs refused deep routes on 127.0.0.1:3002. Only this lane's
@@ -418,7 +431,8 @@ robot_in() {
         --env "STEP_E2E_SUITE_MIN_FREE_MB=${STEP_E2E_SUITE_MIN_FREE_MB:-1024}" \
         --env "STEP_E2E_TMP_REPORT=${STEP_E2E_TMP_REPORT:-}" \
         --env "STEP_E2E_EVIDENCE_DIR=${STEP_E2E_EVIDENCE-/out/robot/$lane/evidence}" \
-        --env "STEP_E2E_LANE=$lane" --env "STEP_E2E_PATHS=$paths" --env "STEP_E2E_COMMIT=$commit" \
+        --env "STEP_E2E_LANE=$lane" --env "STEP_E2E_PATHS=$paths" --env "STEP_E2E_SCOPE=${STEP_E2E_SCOPE:-}" \
+        --env "STEP_E2E_COMMIT=$commit" \
         --env "STEP_E2E_RUN_ID=${GITHUB_RUN_ID:-}" \
         --env "STEP_E2E_PRODUCT=$product" "${runner[@]}" \
         --listener LaneGuard \
@@ -427,7 +441,7 @@ robot_in() {
         --variable "RANDOM_EXTRA_SEEDS:${STEP_ROBOT_RANDOM_EXTRA_SEEDS:-0}" \
         --variable "RANDOM_STACK_SEEDS:${STEP_ROBOT_RANDOM_STACK_SEEDS:-1}" \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
-    if [[ -n $watchdog ]]; then kill "$watchdog" 2>/dev/null || true; fi
+    stop_watchdog
     # A lane that wrote no output ran nothing anyone can read: it fails.
     if [[ ! -f $results/$lane/output.xml && " ${failed[*]-} " != *" $lane "* ]]; then failed+=("$lane"); fi
 }
@@ -499,6 +513,7 @@ stop_memory_sampler() {
 finish() {
     status=$?
     trap - EXIT
+    stop_watchdog
     stop_memory_sampler
     if $stack_lanes; then
         compose ps --all --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}' \

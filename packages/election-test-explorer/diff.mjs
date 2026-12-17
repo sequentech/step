@@ -10,7 +10,10 @@
 // set, the browser cases outside it. Otherwise it was not run there (a CI shard, a --paths
 // run or the pr browser set), which says nothing about the test. A run that records its lane
 // records its paths too (none: the whole battery); for an older run, which records neither,
-// the suite files its tests came from stand for its paths.
+// the suite files its tests came from stand for its paths. A shard of a full CI run (Scope
+// full) is one part of the plan's partition of the battery: a suite file among its paths
+// stands for the suite's directory, which the run's other shards hold, so a suite the other
+// run never listed is one its commit did not have.
 
 import {runLane} from "./replay.mjs"
 
@@ -37,12 +40,21 @@ function scopes(report) {
         if (!lanes.has(lane)) lanes.set(lane, {paths: [], whole: false, allBrowser: false})
         const scope = lanes.get(lane)
         const paths = run.metadata?.Paths
-        if (typeof paths === "string" && paths) scope.paths.push(...paths.split(","))
+        const full = run.metadata?.Scope === "full"
+        if (typeof paths === "string" && paths) {
+            scope.paths.push(...paths.split(",").map(path => full && path.endsWith(".robot") ? directory(path) : path))
+        }
         else if (run.metadata?.Lane || typeof test.source !== "string" || !test.source.startsWith(BATTERY)) scope.whole = true
         else scope.paths.push(test.source.slice(BATTERY.length))
         if (!(test.tags || []).includes("pr")) scope.allBrowser = true
     }
     return lanes
+}
+
+// The directory a suite file is in ("" for one at the battery's top: the whole battery).
+function directory(path) {
+    const slash = path.lastIndexOf("/")
+    return slash < 0 ? "" : path.slice(0, slash)
 }
 
 // Whether the run whose scopes are `other` ran the part of the battery `test` (of `report`) is in.
@@ -55,7 +67,7 @@ function inScope(other, report, test) {
     if (lane === "browser" && !(test.tags || []).includes("pr") && !scope.allBrowser) return false
     if (scope.whole || lane === "plurality" || typeof test.source !== "string" || !test.source.startsWith(BATTERY)) return true
     const suite = test.source.slice(BATTERY.length)
-    return scope.paths.some(path => suite === path || suite.startsWith(path.replace(/\/$/, "") + "/"))
+    return scope.paths.some(path => path === "" || suite === path || suite.startsWith(path.replace(/\/$/, "") + "/"))
 }
 
 /**

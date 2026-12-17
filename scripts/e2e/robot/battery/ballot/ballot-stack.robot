@@ -96,7 +96,9 @@ A style-bound tracker policy rejects the old format but accepts a current ballot
     When the administrator imports the election event
     And the administrator prepares the election and opens online voting
     And voter 1 submits a ballot for Alice with a legacy tracker
-    Then the ballot outcome should be refused
+    # Harvest answers the tracker policy's refusal (windmill insert_cast_vote.rs
+    # check_ballot_style_binding, BallotStyleMismatch) with this code alone.
+    Then the ballot should be refused with "PokValidationFailed"
     And voter 1 should have 0 stored ballots
     When voter 1 casts a ballot for Alice
     Then voter 1 should have 1 stored ballot
