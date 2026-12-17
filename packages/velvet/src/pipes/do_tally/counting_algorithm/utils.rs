@@ -4,9 +4,10 @@
 
 use super::Result;
 use crate::pipes::do_tally::{add_multiplied, CountOverflow, ExtendedMetricsContest};
+use crate::pipes::shared_ballot_styles::{BallotStyleRef, SharedBallotStyles};
 use sequent_core::plaintext::DecodedVoteContest;
 use sequent_core::{
-    ballot::{BallotStyle, Candidate, Contest, Weight},
+    ballot::{Candidate, Contest, Weight},
     types::ceremonies::{CountingAlgType, TallyOperation},
 };
 use std::collections::{HashMap, HashSet};
@@ -223,21 +224,21 @@ pub fn get_contest_tally_operation(contest: &Contest) -> TallyOperation {
 /// An election can list several ballot styles for the same area. The first
 /// one listed is the area's, as a search from the start of the list finds.
 pub struct AreaBallotStyles<'a> {
-    by_area: HashMap<&'a str, &'a BallotStyle>,
+    by_area: HashMap<&'a str, BallotStyleRef<'a>>,
 }
 
 impl<'a> AreaBallotStyles<'a> {
-    pub fn new(ballot_styles: &'a [BallotStyle]) -> Self {
-        let mut by_area: HashMap<&'a str, &'a BallotStyle> = HashMap::new();
-        for ballot_style in ballot_styles {
+    pub fn new(ballot_styles: &'a SharedBallotStyles) -> Self {
+        let mut by_area: HashMap<&'a str, BallotStyleRef<'a>> = HashMap::new();
+        for ballot_style in ballot_styles.iter() {
             by_area
-                .entry(ballot_style.area_id.as_str())
+                .entry(ballot_style.area_id())
                 .or_insert(ballot_style);
         }
         Self { by_area }
     }
 
-    pub fn get(&self, area_id: &Uuid) -> Option<&'a BallotStyle> {
+    pub fn get(&self, area_id: &Uuid) -> Option<BallotStyleRef<'a>> {
         let mut buffer = Uuid::encode_buffer();
         let area_id: &str = area_id.hyphenated().encode_lower(&mut buffer);
         self.by_area.get(area_id).copied()
@@ -246,7 +247,7 @@ impl<'a> AreaBallotStyles<'a> {
     pub fn tally_operation(&self, counting_alg: CountingAlgType, area_id: &Uuid) -> TallyOperation {
         match self
             .get(area_id)
-            .and_then(|bs| bs.area_annotations.as_ref())
+            .and_then(|bs| bs.area_annotations())
             .and_then(|area_annotations| area_annotations.tally_operation)
         {
             Some(tally_op) => tally_op,
@@ -256,7 +257,7 @@ impl<'a> AreaBallotStyles<'a> {
 
     pub fn weight(&self, area_id: &Uuid) -> Weight {
         self.get(area_id)
-            .and_then(|bs| bs.area_annotations.as_ref())
+            .and_then(|bs| bs.area_annotations())
             .map(|area_annotations| area_annotations.get_weight())
             .unwrap_or_default()
     }
@@ -265,6 +266,7 @@ impl<'a> AreaBallotStyles<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sequent_core::ballot::BallotStyle;
 
     use sequent_core::ballot::CandidatePresentation;
     use sequent_core::plaintext::{
@@ -305,7 +307,7 @@ mod tests {
     #[test]
     fn area_weight_is_applied_whenever_the_ballot_style_carries_one() {
         let area_id = Uuid::new_v4();
-        let ballot_styles = vec![ballot_style_with(&area_id, Some(5))];
+        let ballot_styles = SharedBallotStyles::from(vec![ballot_style_with(&area_id, Some(5))]);
         assert_eq!(
             *AreaBallotStyles::new(&ballot_styles).weight(&area_id),
             Some(5)
@@ -317,9 +319,12 @@ mod tests {
     #[test]
     fn area_weight_falls_back_to_the_neutral_weight() {
         let area_id = Uuid::new_v4();
-        assert_eq!(*AreaBallotStyles::new(&[]).weight(&area_id), Some(1));
+        assert_eq!(
+            *AreaBallotStyles::new(&SharedBallotStyles::new()).weight(&area_id),
+            Some(1)
+        );
 
-        let ballot_styles = vec![ballot_style_with(&area_id, None)];
+        let ballot_styles = SharedBallotStyles::from(vec![ballot_style_with(&area_id, None)]);
         assert_eq!(
             *AreaBallotStyles::new(&ballot_styles).weight(&area_id),
             Some(1)
@@ -340,11 +345,11 @@ mod tests {
             }))
             .expect("area annotations parse"),
         );
-        let ballot_styles = vec![
+        let ballot_styles = SharedBallotStyles::from(vec![
             ballot_style_with(&other_area_id, Some(7)),
             first,
             ballot_style_with(&area_id, Some(9)),
-        ];
+        ]);
         let styles = AreaBallotStyles::new(&ballot_styles);
 
         assert_eq!(*styles.weight(&area_id), Some(3));

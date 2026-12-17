@@ -75,6 +75,7 @@ use velvet::pipes::pipe_inputs::{
     DEFAULT_DIR_BALLOTS, DEFAULT_DIR_CONFIGS, DEFAULT_DIR_DATABASE, DEFAULT_DIR_TALLY_SHEETS,
 };
 use velvet::pipes::pipe_name::PipeName;
+use velvet::pipes::shared_ballot_styles::SharedBallotStyles;
 
 #[derive(Debug, Clone)]
 pub struct AreaContestDataType {
@@ -398,10 +399,11 @@ pub fn collect_election_ballot_styles(
 }
 
 /// Serializes exactly as velvet's `ElectionConfig` (same fields, same
-/// order), but borrows the ballot styles and areas instead of holding a deep
-/// copy of each. With tens of thousands of areas the ballot styles are
-/// gigabytes. A test compares the bytes with an owned `ElectionConfig`, so a
-/// field added there and not here fails it.
+/// order), but borrows the areas instead of holding a deep copy. The ballot
+/// styles are written in velvet's shared form, each distinct shared part
+/// once: with tens of thousands of areas a copy per area is gigabytes. A test
+/// compares the bytes with an owned `ElectionConfig`, so a field added there
+/// and not here fails it.
 #[derive(Serialize)]
 struct ElectionConfigRef<'a> {
     id: Uuid,
@@ -414,19 +416,10 @@ struct ElectionConfigRef<'a> {
     election_event_id: Uuid,
     census: u64,
     total_votes: u64,
-    #[serde(serialize_with = "serialize_shared_ballot_styles")]
-    ballot_styles: &'a [Arc<BallotStyle>],
+    ballot_styles: SharedBallotStyles,
     areas: &'a [TreeNodeArea],
     dates: Option<StringifiedPeriodDates>,
     presentation: Option<ElectionPresentation>,
-}
-
-/// A list of ballot styles, as a `Vec<BallotStyle>` serializes.
-fn serialize_shared_ballot_styles<S: serde::Serializer>(
-    ballot_styles: &&[Arc<BallotStyle>],
-    serializer: S,
-) -> std::result::Result<S::Ok, S::Error> {
-    serializer.collect_seq(ballot_styles.iter().map(|ballot_style| &**ballot_style))
 }
 
 #[instrument(skip_all, err)]
@@ -508,7 +501,11 @@ pub fn create_election_configs_blocking(
             total_votes: election_cast_votes_count
                 .map(|data| data.cast_votes as u64)
                 .unwrap_or(0),
-            ballot_styles: &election_styles.ballot_styles,
+            ballot_styles: election_styles
+                .ballot_styles
+                .iter()
+                .map(|ballot_style| &**ballot_style)
+                .collect(),
             areas,
             presentation: election_presentation,
         };
@@ -1714,7 +1711,7 @@ mod tests {
                         .unwrap(),
                     census: cast.map(|d| d.census as u64).unwrap_or(0),
                     total_votes: cast.map(|d| d.cast_votes as u64).unwrap_or(0),
-                    ballot_styles: vec![],
+                    ballot_styles: Default::default(),
                     areas: areas.clone(),
                     presentation: election_opt.map(|e| e.get_presentation().unwrap_or_default()),
                 },
@@ -1929,7 +1926,7 @@ mod tests {
             "the cloning implementation lists a style per area-contest"
         );
         for config in expected_configs.values_mut() {
-            config.ballot_styles = dedup_by_id(&config.ballot_styles);
+            config.ballot_styles = dedup_by_id(&config.ballot_styles.to_ballot_styles()).into();
         }
         let expected: HashMap<String, serde_json::Value> = expected_configs
             .iter()
@@ -1952,7 +1949,7 @@ mod tests {
         // one style per area: every third area-contest is a second contest of
         // the area before it, so 30 area-contests have 20 styles, in input
         // order
-        let styles = actual[&election_ids[0].to_string()]["ballot_styles"]
+        let styles = actual[&election_ids[0].to_string()]["ballot_styles"]["styles"]
             .as_array()
             .unwrap();
         assert_eq!(styles.len(), 20);
@@ -2021,7 +2018,8 @@ mod tests {
                 .ballot_styles
                 .iter()
                 .map(|ballot_style| BallotStyle::clone(ballot_style))
-                .collect(),
+                .collect::<Vec<_>>()
+                .into(),
             areas: areas.to_vec(),
             presentation: election_opt
                 .map(|election| election.get_presentation().unwrap_or_default()),
@@ -2149,7 +2147,7 @@ mod tests {
         // one style per area, not per area-contest
         assert_eq!(distinct_styles, 13_334);
         assert_eq!(
-            actual[&election_ids[0].to_string()]["ballot_styles"]
+            actual[&election_ids[0].to_string()]["ballot_styles"]["styles"]
                 .as_array()
                 .unwrap()
                 .len(),
@@ -2253,8 +2251,10 @@ mod tests {
         assert_eq!(deduplicated.len(), 4);
         assert_eq!(deduplicated, dedup_by_id(&duplicated));
 
-        let deduplicated_by_area = AreaBallotStyles::new(&deduplicated);
-        let duplicated_by_area = AreaBallotStyles::new(&duplicated);
+        let deduplicated_shared = SharedBallotStyles::from(deduplicated.clone());
+        let duplicated_shared = SharedBallotStyles::from(duplicated.clone());
+        let deduplicated_by_area = AreaBallotStyles::new(&deduplicated_shared);
+        let duplicated_by_area = AreaBallotStyles::new(&duplicated_shared);
         // areas with one style, two styles, and none at all
         for area_id in &area_ids {
             let area_uuid = Uuid::parse_str(area_id).unwrap();
@@ -2287,7 +2287,8 @@ mod tests {
 
     /// The size of `election-config.json` for an election with 5,000 areas of
     /// three contests each, before (a ballot style per area-contest) and after
-    /// (one per ballot style).
+    /// (the shared form: election fields and contests once, a few fields per
+    /// area).
     #[test]
     fn election_config_size_for_5000_areas_of_3_contests() {
         let fixture = fixture(ContestEncryptionPolicy::MULTIPLE_CONTESTS);
@@ -2346,7 +2347,22 @@ mod tests {
         // same length whatever the order of an object's keys.
         let mut config: serde_json::Value =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(config["ballot_styles"].as_array().unwrap().len(), 5_000);
+        assert_eq!(
+            config["ballot_styles"]["styles"].as_array().unwrap().len(),
+            5_000
+        );
+        // velvet reads back exactly the ballot styles, each once
+        let read: ElectionConfig =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let mut seen = HashSet::new();
+        let expected_styles: Vec<BallotStyle> = area_contests
+            .iter()
+            .filter(|area_contest| seen.insert(area_contest.ballot_style.id.clone()))
+            .map(|area_contest| BallotStyle::clone(&area_contest.ballot_style))
+            .collect();
+        assert_eq!(read.ballot_styles.to_ballot_styles(), expected_styles);
+        assert_eq!(read.ballot_styles.contest_count(), 3);
+        assert_eq!(read.ballot_styles.shared_count(), 1);
         config["ballot_styles"] = serde_json::Value::Array(
             area_contests
                 .iter()
@@ -2360,6 +2376,14 @@ mod tests {
              {after} bytes after"
         );
         assert!(after * 2 < before, "{after} is not well below {before}");
+        // the area tree, the same size before and after, aside, every area
+        // costs a few hundred bytes rather than a ballot style
+        let areas_bytes = serde_json::to_string(&config["areas"]).unwrap().len();
+        assert!(
+            after - areas_bytes < 5_000 * 400,
+            "{} bytes besides the areas",
+            after - areas_bytes
+        );
     }
 
     /// The contest configs used to be rewritten for every area-contest of the

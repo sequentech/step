@@ -288,7 +288,7 @@ pub(super) fn synthetic_tally(shape: Shape, config_overrides: serde_json::Value)
         dates: None,
         annotations: HashMap::new(),
         election_event_annotations: HashMap::new(),
-        ballot_styles: vec![],
+        ballot_styles: Default::default(),
         contest_list,
         path: PathBuf::new(),
         census: 5000,

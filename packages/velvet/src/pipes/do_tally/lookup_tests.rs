@@ -378,7 +378,7 @@ fn write_input(input_dir: &Path, elections: &[SyntheticElection]) -> Result<()> 
             election_event_id,
             census: 0,
             total_votes: 0,
-            ballot_styles,
+            ballot_styles: ballot_styles.into(),
             areas: order
                 .iter()
                 .map(|index| {

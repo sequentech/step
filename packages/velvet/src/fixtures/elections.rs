@@ -12,7 +12,7 @@ pub fn get_election_config_1(election_event_id: &Uuid, areas: Vec<Uuid>) -> Elec
     let tenant_id = Uuid::new_v4();
     let election_id = Uuid::new_v4();
 
-    let area_ballot_styles = areas
+    let area_ballot_styles: Vec<_> = areas
         .iter()
         .map(|area_id| {
             ballot_styles::get_ballot_style_1(&tenant_id, election_event_id, &election_id, area_id)
@@ -31,7 +31,7 @@ pub fn get_election_config_1(election_event_id: &Uuid, areas: Vec<Uuid>) -> Elec
         election_event_id: *election_event_id,
         census: 0,
         total_votes: 0,
-        ballot_styles: area_ballot_styles,
+        ballot_styles: area_ballot_styles.into(),
         areas: areas
             .iter()
             .map(|area| TreeNodeArea {
@@ -72,7 +72,7 @@ pub fn get_election_config_2() -> ElectionConfig {
         election_event_id,
         census: 0,
         total_votes: 0,
-        ballot_styles: vec![ballot_style1, ballot_style2],
+        ballot_styles: vec![ballot_style1, ballot_style2].into(),
         areas: vec![TreeNodeArea {
             id: area_id.to_string(),
             tenant_id: tenant_id.to_string(),
@@ -112,7 +112,7 @@ pub fn get_election_config_3(
         election_event_id: *election_event_id,
         census: 0,
         total_votes: 0,
-        ballot_styles: vec![ballot_style],
+        ballot_styles: vec![ballot_style].into(),
         areas: areas
             .iter()
             .map(|(area_id, parent_area_id)| TreeNodeArea {

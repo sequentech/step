@@ -190,7 +190,7 @@ impl Pipe for DecodeMCBallots {
                 // have been produced by the legacy layout. `create_ballot_style` always
                 // writes `Some(..)`, so a new style never lands here.
                 let multi_contest_encoding_mode = area_ballot_style
-                    .multi_contest_encoding_mode
+                    .multi_contest_encoding_mode()
                     .unwrap_or_default();
 
                 let output_dir = PipeInputs::mcballots_path(

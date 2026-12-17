@@ -3,12 +3,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use super::error::{Error, Result};
+use super::shared_ballot_styles::SharedBallotStyles;
 use crate::{
     cli::{state::Stage, CliRun},
     utils::parse_file,
 };
 use sequent_core::{
-    ballot::{BallotStyle, Contest, ElectionPresentation, ReportDates, StringifiedPeriodDates},
+    ballot::{Contest, ElectionPresentation, ReportDates, StringifiedPeriodDates},
     services::area_tree::TreeNodeArea,
     types::participation::VotesByChannel,
     util::path::get_folder_name,
@@ -444,7 +445,7 @@ pub struct InputElectionConfig {
     pub dates: Option<StringifiedPeriodDates>,
     pub annotations: HashMap<String, String>,
     pub election_event_annotations: HashMap<String, String>,
-    pub ballot_styles: Vec<BallotStyle>,
+    pub ballot_styles: SharedBallotStyles,
     pub contest_list: Vec<InputContestConfig>,
     pub path: PathBuf,
     pub census: u64,
@@ -522,7 +523,7 @@ pub struct ElectionConfig {
     pub election_event_id: Uuid,
     pub census: u64,
     pub total_votes: u64,
-    pub ballot_styles: Vec<BallotStyle>,
+    pub ballot_styles: SharedBallotStyles,
     pub areas: Vec<TreeNodeArea>,
     pub dates: Option<StringifiedPeriodDates>,
     pub presentation: Option<ElectionPresentation>,
@@ -555,8 +556,9 @@ impl Into<TreeNodeArea> for &AreaConfig {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use sequent_core::ballot::BallotStyle;
     use tempfile::tempdir;
 
     fn area_input(
@@ -635,7 +637,7 @@ mod tests {
             dates: None,
             annotations: HashMap::new(),
             election_event_annotations: HashMap::new(),
-            ballot_styles: vec![],
+            ballot_styles: Default::default(),
             contest_list,
             path: PathBuf::new(),
             census: 0,
@@ -805,5 +807,144 @@ mod tests {
             list_batch_files(&dir.path().join("missing"), BALLOTS_FILE).unwrap(),
             vec![]
         );
+    }
+
+    /// Ballot styles for `areas` areas of one election, each voting on
+    /// `contests_per_area` of `contests` contests, with presentation and
+    /// candidate data of a realistic size. Everything but the area and the
+    /// choice of contests is the same in every style, as publication writes it.
+    pub(crate) fn realistic_ballot_styles(
+        areas: usize,
+        contests: usize,
+        contests_per_area: usize,
+    ) -> Vec<BallotStyle> {
+        use sequent_core::ballot::{AreaAnnotations, Candidate, PublicKeyConfig};
+        let (tenant_id, event_id, election_id) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let text = |label: &str, len: usize| format!("{label} {}", "x".repeat(len));
+        let all_contests: Vec<Contest> = (0..contests)
+            .map(|index| {
+                let contest_id = Uuid::new_v4().to_string();
+                Contest {
+                    id: contest_id.clone(),
+                    tenant_id: tenant_id.to_string(),
+                    election_event_id: event_id.to_string(),
+                    election_id: election_id.to_string(),
+                    name: Some(format!("Contest {index}")),
+                    description: Some(text("description", 400)),
+                    max_votes: 1,
+                    min_votes: 0,
+                    winning_candidates_num: 1,
+                    annotations: Some(HashMap::from([
+                        ("a".to_string(), text("annotation a", 100)),
+                        ("b".to_string(), text("annotation b", 100)),
+                    ])),
+                    candidates: (0..20)
+                        .map(|candidate| Candidate {
+                            id: Uuid::new_v4().to_string(),
+                            tenant_id: tenant_id.to_string(),
+                            election_event_id: event_id.to_string(),
+                            election_id: election_id.to_string(),
+                            contest_id: contest_id.clone(),
+                            name: Some(format!("Candidate {candidate}")),
+                            description: Some(text("candidate", 150)),
+                            ..Default::default()
+                        })
+                        .collect(),
+                    ..Default::default()
+                }
+            })
+            .collect();
+        let event_annotations = HashMap::from([
+            ("event a".to_string(), text("event", 6_000)),
+            ("event b".to_string(), text("event", 2_000)),
+        ]);
+        let election_annotations = HashMap::from([
+            ("election a".to_string(), text("election", 1_500)),
+            ("election b".to_string(), text("election", 500)),
+        ]);
+        (0..areas)
+            .map(|area| BallotStyle {
+                id: Uuid::new_v4().to_string(),
+                tenant_id: tenant_id.to_string(),
+                election_event_id: event_id.to_string(),
+                election_id: election_id.to_string(),
+                num_allowed_revotes: Some(1),
+                description: Some(text("election description", 300)),
+                public_key: Some(PublicKeyConfig {
+                    public_key: "ajR/I9RqyOwbpsVRucSNOgXVLCvLpfQxCgPoXGQ2RF4".into(),
+                    is_demo: false,
+                }),
+                area_id: Uuid::new_v4().to_string(),
+                area_presentation: None,
+                // a copy per area, equal to every other copy
+                contests: (0..contests_per_area)
+                    .map(|offset| all_contests[(area + offset * 7) % contests].clone())
+                    .collect(),
+                election_event_presentation: None,
+                election_presentation: Some(ElectionPresentation::default()),
+                election_dates: None,
+                election_event_annotations: Some(event_annotations.clone()),
+                election_annotations: Some(election_annotations.clone()),
+                area_annotations: (area % 3 == 0).then(|| {
+                    serde_json::from_value::<AreaAnnotations>(serde_json::json!({ "weight": 2 }))
+                        .unwrap()
+                }),
+                multi_contest_encoding_mode: None,
+            })
+            .collect()
+    }
+
+    fn election_config_with(ballot_styles: Vec<BallotStyle>) -> ElectionConfig {
+        ElectionConfig {
+            id: Uuid::new_v4(),
+            name: "Election".to_string(),
+            alias: String::new(),
+            description: String::new(),
+            annotations: HashMap::new(),
+            election_event_annotations: HashMap::new(),
+            tenant_id: Uuid::new_v4(),
+            election_event_id: Uuid::new_v4(),
+            census: 0,
+            total_votes: 0,
+            ballot_styles: ballot_styles.into(),
+            areas: vec![],
+            dates: None,
+            presentation: None,
+        }
+    }
+
+    /// The election config holds what every ballot style shares once, each
+    /// distinct contest once, and per area only what is the area's own: its
+    /// size grows with the areas by a small amount each, not by a whole
+    /// ballot style.
+    #[test]
+    fn the_election_config_stores_shared_ballot_style_data_once() {
+        let (areas, contests, per_area) = (1_000, 50, 5);
+        let styles = realistic_ballot_styles(areas, contests, per_area);
+        let one_style = serde_json::to_vec(&styles[0]).unwrap().len();
+        let mut distinct = HashMap::new();
+        for style in &styles {
+            for contest in &style.contests {
+                distinct.insert(
+                    contest.id.clone(),
+                    serde_json::to_vec(contest).unwrap().len(),
+                );
+            }
+        }
+        assert_eq!(distinct.len(), contests);
+        let contest_bytes: usize = distinct.values().sum();
+        let legacy = serde_json::to_vec(&styles).unwrap().len();
+
+        let bytes = serde_json::to_vec(&election_config_with(styles))
+            .unwrap()
+            .len();
+
+        eprintln!(
+            "election-config.json for {areas} areas x {per_area} of {contests} contests: \
+             {legacy} bytes as one ballot style per area, {bytes} bytes now"
+        );
+        // one ballot style, every contest once, and well under 1 kB per area
+        let bound = one_style + contest_bytes + areas * 1_000;
+        assert!(bytes < bound, "{bytes} bytes, expected under {bound}");
     }
 }
