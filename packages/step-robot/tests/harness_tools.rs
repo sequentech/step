@@ -1155,7 +1155,7 @@ fn the_benchmark_overlay_s_memory_limits_fit_the_runner() {
     );
     let script = ["scripts/e2e/run-battery.sh", "scripts/e2e/run.sh"]
         .iter()
-        .map(|path| read(path))
+        .filter_map(|path| std::fs::read_to_string(root().join(path)).ok())
         .find(|text| text.contains("memory_services=("))
         .expect("a run script samples the services' memory");
     let sampled = Regex::new(r"memory_services=\(([^)]*)\)").unwrap();
@@ -1221,4 +1221,22 @@ fn the_workflow_keeps_diagnostics_scans_first_and_runs_the_explorer_after_the_bu
     let explorer_step = &checks[checks[..explorer].rfind("- name:").unwrap()..explorer];
     assert!(explorer_step
         .contains("STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot"));
+}
+
+/// Review round 4: the lane's watchdog was killed only after its lane, so a
+/// run interrupted mid-lane left it behind to kill a container later. The
+/// run script's finish stops it first.
+#[test]
+fn the_run_script_s_finish_stops_the_lane_watchdog() {
+    let script = ["scripts/e2e/run-battery.sh", "scripts/e2e/run.sh"]
+        .iter()
+        .filter_map(|path| std::fs::read_to_string(root().join(path)).ok())
+        .find(|text| text.contains("watchdog=$!"))
+        .expect("a run script with a lane watchdog");
+    assert!(script.contains("stop_watchdog() {"));
+    let finish = &script[script.find("\nfinish() {").expect("finish")..];
+    let finish = &finish[..finish.find("\n}\n").expect("the end of finish")];
+    assert!(finish.contains("    stop_watchdog\n"), "{finish}");
+    assert!(!script.contains("local lane=$1 watchdog="));
+    assert!(!script.contains("lane=$2 watchdog="));
 }

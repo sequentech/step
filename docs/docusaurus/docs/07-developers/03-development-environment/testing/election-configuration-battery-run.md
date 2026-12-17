@@ -367,8 +367,9 @@ time, time per ballot, marginal cost, ballot box, bulletin board, results docume
 limited service sampled. A required value the case did not measure is `missing` and fails the case,
 with the reason when the case knows it. The absences by design are declared, not missing: the
 tally's phases (which fall between two executions when they are short), the results documents when
-the archive was already there at the first look, and on release 10.1 the results documents and the
-electoral log, which that line does not have. A case whose cast window completed no cast fails,
+the archive was already there at the first look, and on release 10.1 the results documents (its
+tally stores them before it reports success) and the electoral log (in immudb, which has no tables
+to size). A case whose cast window completed no cast fails,
 with no latency (none is measured, so none is recorded as 0).
 
 The tally's phases come from the executions the tally session appends
