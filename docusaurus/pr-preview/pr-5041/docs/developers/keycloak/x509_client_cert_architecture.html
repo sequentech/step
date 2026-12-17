@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">X.509 Client Certificate Authentication — Architecture | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5041/docs/developers/keycloak/x509_client_cert_architecture"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="X.509 Client Certificate Authentication — Architecture | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5041/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5041/docs/developers/keycloak/x509_client_cert_architecture"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5041/docs/developers/keycloak/x509_client_cert_architecture" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5041/docs/developers/keycloak/x509_client_cert_architecture" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"X.509 Client Certificate Authentication — Architecture","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5041/docs/developers/keycloak/x509_client_cert_architecture"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5041/assets/css/styles.fc78c976.css">
-<script src="/docusaurus/pr-preview/pr-5041/assets/js/runtime~main.c2599390.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5041/assets/js/runtime~main.4d23acde.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5041/assets/js/main.39d5defb.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -87,6 +87,16 @@ production.</p>
 <p><code>UrlTruststoreProvider</code> (<code>packages/keycloak-extensions/url-truststore-provider/</code>)
 is a custom Keycloak SPI that replaces Keycloak&#x27;s built-in <code>file</code> truststore
 provider. It fetches CA certificates per election event realm from Harvest.</p>
+<h4 class="anchor anchorTargetStickyNavbar_Vzrq" id="ca-lists">CA lists<a href="#ca-lists" class="hash-link" aria-label="Direct link to CA lists" title="Direct link to CA lists" translate="no">​</a></h4>
+<table><thead><tr><th>List</th><th>Contents</th></tr></thead><tbody><tr><td><strong>Event CAs</strong>, one list per event</td><td>The CAs imported in that event, fetched from Harvest</td></tr><tr><td><strong>Java&#x27;s CAs</strong>, one list per Keycloak node</td><td>The public CAs, plus any file in Keycloak&#x27;s <code>conf/truststores</code> folder</td></tr><tr><td><strong>Global file</strong>, optional</td><td>The PEM bundle at <code>KC_SPI_TRUSTSTORE_URL_URL</code>. Replaces Java&#x27;s CAs in the answers below</td></tr></tbody></table>
+<p>Keycloak&#x27;s truststore provider chooses between them. In an election event realm,
+<code>UrlTruststoreProvider</code> answers:</p>
+<table><thead><tr><th>Question</th><th>Answer</th></tr></thead><tbody><tr><td>Which CAs for a <strong>voter&#x27;s certificate</strong>?</td><td>Only the event CAs. Without any, the certificate is refused</td></tr><tr><td>Which CAs for an <strong>outgoing connection</strong>?</td><td>Java&#x27;s CAs, or the global file when it is set</td></tr></tbody></table>
+<p>Keycloak asks the provider for voter certificates, reCAPTCHA, external identity
+providers and the revocation check of digital wallet credentials. SMS, AWS SES
+email and the enrollment calls to Harvest don&#x27;t ask it: they always use Java&#x27;s
+CAs.</p>
+<h4 class="anchor anchorTargetStickyNavbar_Vzrq" id="how-the-event-cas-are-loaded">How the event CAs are loaded<a href="#how-the-event-cas-are-loaded" class="hash-link" aria-label="Direct link to How the event CAs are loaded" title="Direct link to How the event CAs are loaded" translate="no">​</a></h4>
 <p><strong>Per-realm URL:</strong> If the realm name contains <code>-event-</code> (format:
 <code>tenant-{UUID}-event-{UUID}</code>), the provider extracts the election event ID and
 fetches:</p>
