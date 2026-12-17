@@ -845,31 +845,109 @@ pub fn citation_errors(place: &str, rationale: &str, root: &Path) -> Vec<String>
 /// Lines on each side of a cited line that still count as what it shows.
 pub const CITATION_CONTEXT: usize = 3;
 
-/// The text of each `file:line` citation of `rationale` that names a real
-/// range, with [`CITATION_CONTEXT`] lines around it, as `(citation, text)`.
-pub fn cited_text(rationale: &str, root: &Path) -> Vec<(String, String)> {
-    let mut found = Vec::new();
-    for captures in SOURCE_LINE.captures_iter(rationale) {
+/// A quoted citation: a repository path, a space and the quoted text of one
+/// of its lines in backticks (`` packages/x/src/a.rs `pub field: Option<String>` ``).
+/// Text found more than once is narrowed by the text before it, with `>`:
+/// `` a.rs `impl Status {` > `self.early = new;` `` is the first `self.early = new;`
+/// after the one `impl Status {`.
+static QUOTED_CITATION: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"([\w./-]+\.\w+) (`[^`\n]+`(?: > `[^`\n]+`)*)"));
+static QUOTE: LazyLock<Regex> = LazyLock::new(|| regex(r"`([^`\n]+)`"));
+
+/// What the quoted citations of one rationale show.
+#[derive(Debug, Default)]
+pub struct Quoted {
+    /// Each citation found, as `(citation, the line of its last quote with
+    /// CITATION_CONTEXT lines around it)`.
+    pub cited: Vec<(String, String)>,
+    /// One line for each citation that names no file or text found there.
+    pub errors: Vec<String>,
+}
+
+/// Where a chain of quotes points in `text`: the byte offset of the last one.
+fn locate(text: &str, quotes: &[&str]) -> std::result::Result<usize, String> {
+    let Some((first, rest)) = quotes.split_first() else {
+        return Err("quotes nothing".into());
+    };
+    let found: Vec<usize> = text.match_indices(first).map(|(at, _)| at).collect();
+    let mut at = match found.as_slice() {
+        [] => return Err(format!("no longer holds the quoted text `{first}`")),
+        [only] => *only,
+        many => {
+            return Err(format!(
+                "holds the quoted text `{first}` {} times; quote more of the line, or narrow it with `before` > `{first}`",
+                many.len()
+            ))
+        }
+    };
+    let mut previous = *first;
+    for quote in rest {
+        let from = at + previous.len();
+        match text[from..].find(quote) {
+            Some(offset) => at = from + offset,
+            None => {
+                return Err(format!(
+                    "no longer holds the quoted text `{quote}` after `{previous}`"
+                ))
+            }
+        }
+        previous = quote;
+    }
+    Ok(at)
+}
+
+/// Reads the quoted citations of an `enum-map.json` rationale.
+///
+/// A citation quotes the text it points at instead of giving a line number,
+/// so an edit elsewhere in the file cannot break it, and a change of the
+/// line itself can: the quoted text must still be in the file, exactly once
+/// (or once after the text that narrows it). A `file:line` citation is an
+/// error, and so is a rationale without a quote.
+pub fn quoted_citations(place: &str, rationale: &str, root: &Path) -> Quoted {
+    let mut quoted = Quoted::default();
+    for found in SOURCE_LINE.find_iter(rationale) {
+        quoted.errors.push(format!(
+            "{place}: cites {} by line number, which moves with every edit above it; quote the line instead (path `text`)",
+            found.as_str()
+        ));
+    }
+    let mut any = false;
+    for captures in QUOTED_CITATION.captures_iter(rationale) {
+        any = true;
         let path = &captures[1];
+        let quotes: Vec<&str> = QUOTE
+            .captures_iter(&captures[2])
+            .filter_map(|quote| quote.get(1).map(|m| m.as_str()))
+            .collect();
         let Some(file) = [root.join(path), root.join("packages").join(path)]
             .into_iter()
             .find(|candidate| candidate.is_file())
         else {
+            quoted.errors.push(format!(
+                "{place}: cites {path}, which is not a file of the repository"
+            ));
             continue;
         };
         let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap_or_default()).into_owned();
-        let lines = py::splitlines(&text);
-        let number = |text: &str| text.parse::<usize>().unwrap_or(usize::MAX);
-        let first = number(&captures[2]);
-        let last = captures.get(3).map_or(first, |m| number(m.as_str()));
-        if first == 0 || first > last || last > lines.len() {
-            continue;
+        match locate(&text, &quotes) {
+            Ok(at) => {
+                let lines = py::splitlines(&text);
+                let index = text[..at].matches('\n').count();
+                let from = index.saturating_sub(CITATION_CONTEXT);
+                let to = (index + 1 + CITATION_CONTEXT).min(lines.len());
+                quoted
+                    .cited
+                    .push((captures[0].to_string(), lines[from..to].join("\n")));
+            }
+            Err(error) => quoted.errors.push(format!("{place}: {path} {error}")),
         }
-        let from = first.saturating_sub(1 + CITATION_CONTEXT);
-        let to = (last + CITATION_CONTEXT).min(lines.len());
-        found.push((captures[0].to_string(), lines[from..to].join("\n")));
     }
-    found
+    if !any {
+        quoted.errors.push(format!(
+            "{place}: the rationale needs a citation that quotes a line (path `text`)"
+        ));
+    }
+    quoted
 }
 
 /// What one entry can show about its row, whatever its verdict.

@@ -65,21 +65,30 @@ variant added in Rust is noticed even when nobody edits the index.
   longest scope prefix, then each remaining scope segment and the field, through `Option`s, map
   values and list items. Where the field is text or its struct has no schema, `coverage/enum-map.json`
   maps it: `rows` (`row`, `enum`, `reason`). A row whose levels have no Rust enum (TypeScript-only,
-  or free text in Rust) is listed under `no_enum` with a `file:line` rationale. A row of `false`
+  or free text in Rust) is listed under `no_enum` with a quoted citation (below). A row of `false`
   and `true` is a boolean and needs no entry. An entry may carry `product` to apply to one product.
 - Every mode fails (as on denominator drift) when a variant has no documented level and no
-  `unreachable` entry in `enum-map.json` (`enum`, `variant`, `rationale` with `file:line`), when a
+  `unreachable` entry in `enum-map.json` (`enum`, `variant`, `rationale` with a quoted citation), when a
   documented level names no variant, when a row of finite levels maps to no enum and has no
   `no_enum` entry, or when an entry is stale (its row is gone, the struct field already maps it, the
   variant is documented or does not exist). A row is compared with its enum however many
   backticked levels it lists. The dry run's coverage step therefore catches them.
 - The other direction too: every enum field the roots reach and every type must be named by a row
   (directly or through `rows`), or be recorded under `unindexed` in `enum-map.json` (`enum`,
-  optionally `field`, `rationale` with `file:line`), for example the election's voting statuses,
-  which only the lifecycle sets, or Keycloak realm attributes.
-- A rationale's cited lines (with three lines either side) must mention what it justifies: the
-  field, the enum or variant, in any of their spellings (`snake_case`, `kebab-case`,
-  `CamelCase`). A citation of unrelated lines fails as a problem.
+  optionally `field`, `rationale` with a quoted citation), for example the election's voting
+  statuses, which only the lifecycle sets, or Keycloak realm attributes. A map or a list of an enum
+  is an enum field too.
+- An `enum-map.json` rationale cites code by quoting it, not by line number, so an edit elsewhere in
+  the file (a base branch adding lines above) cannot break it: `` packages/sequent-core/src/ballot.rs
+  `pub collapsible_lists: Option<String>` `` names a file and text of one of its lines. The text
+  must be in the file exactly once; text found more than once is narrowed by text before it,
+  `` ballot.rs `impl ElectionStatus {` > `self.early_voting_status = new_status.clone();` `` (the
+  first after the one `impl ElectionStatus {`). Text that is gone or ambiguous fails, and so does a
+  `file:line` citation.
+- A rationale's quoted line (with three lines either side) must mention what it justifies as a
+  whole word: the field, the enum or variant, in any of their spellings (`snake_case`,
+  `kebab-case`, `CamelCase`); `voting_status` is not mentioned by `kiosk_voting_status`. A
+  citation of unrelated lines fails as a problem.
 - A variant that is declared but not implemented is documented as a level whose expected behaviour
   is a refusal, with a case that shows where the product refuses it. `contest.counting_algorithm`
   lists all ten `CountingAlgType` variants; velvet counts only `plurality-at-large` and
