@@ -128,7 +128,8 @@ pub struct ResultsElectionAreaDocuments {
     pub election_id: Uuid,
     pub area_id: Uuid,
     pub area_name: String,
-    pub documents: ResultDocuments,
+    /// None stores SQL NULL: the tally rendered no report for the area.
+    pub documents: Option<ResultDocuments>,
     pub blank_ballots: Option<i64>,
     pub blank_ballots_percent: Option<f64>,
 }
@@ -143,8 +144,8 @@ pub async fn insert_results_election_areas_documents(
     for chunk in rows.chunks(crate::postgres::results_area_contest::RESULTS_DOCUMENTS_BATCH_ROWS) {
         let documents = chunk
             .iter()
-            .map(|row| serde_json::to_value(&row.documents))
-            .collect::<std::result::Result<Vec<Value>, _>>()?;
+            .map(|row| row.documents.as_ref().map(serde_json::to_value).transpose())
+            .collect::<std::result::Result<Vec<Option<Value>>, _>>()?;
         let tenant_ids: Vec<Uuid> = chunk.iter().map(|row| row.tenant_id).collect();
         let results_event_ids: Vec<Uuid> = chunk.iter().map(|row| row.results_event_id).collect();
         let election_event_ids: Vec<Uuid> = chunk.iter().map(|row| row.election_event_id).collect();

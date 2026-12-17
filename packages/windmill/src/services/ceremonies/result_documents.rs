@@ -43,6 +43,7 @@ use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use futures::{StreamExt, TryStreamExt};
 use rusqlite::Transaction as SqliteTransaction;
+use sequent_core::ballot::TallyReportsPolicy;
 use sequent_core::services::s3;
 use sequent_core::services::translations::Name;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
@@ -795,6 +796,7 @@ pub async fn save_result_documents(
     default_language: &str,
     tally_type_enum: TallyType,
     sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
+    tally_reports_policy: TallyReportsPolicy,
 ) -> Result<()> {
     let rename_map = generate_ids_map(&results, areas, default_language)?;
     let event_document_paths = results.get_document_paths(None, base_tally_path);
@@ -854,13 +856,13 @@ pub async fn save_result_documents(
             if let Some(area) = area {
                 election_areas.insert(area.id.clone(), area);
             }
+            if !saves_report_documents(&tally_reports_policy, contest_report) {
+                continue;
+            }
             let contest_document_paths = contest_report.get_document_paths(
                 contest_report.area.clone().map(|value| value.id),
                 base_tally_path,
             );
-            if !has_documents(&contest_document_paths) {
-                continue;
-            }
             writer
                 .push(PendingResultDocuments::for_report(
                     contest_report,
@@ -883,7 +885,8 @@ pub async fn save_result_documents(
 
         // Area documents.
         for area in areas {
-            let documents = get_area_document_paths(
+            let documents = area_document_paths(
+                &tally_reports_policy,
                 area.id.clone(),
                 report_election_id.to_string(),
                 base_tally_path,
@@ -1052,10 +1055,16 @@ struct PendingResultDocuments {
     /// None for a report without a contest: its documents are saved but no
     /// results row points at them.
     row: Option<ResultsRow>,
-    paths: ResultDocumentPaths,
+    /// None when the tally reports policy rendered no report for the row:
+    /// nothing is saved and its `documents` column is left SQL NULL.
+    paths: Option<ResultDocumentPaths>,
 }
 
 impl PendingResultDocuments {
+    fn path(&self, kind: ResultDocumentKind) -> Option<&String> {
+        self.paths.as_ref().and_then(|paths| kind.path(paths))
+    }
+
     /// The documents of a contest report, recorded on its area-contest row
     /// when it has an area and on its contest row otherwise, as
     /// `ReportDataComputed::save_documents` does.
@@ -1075,7 +1084,7 @@ impl PendingResultDocuments {
             tenant_id: report.tenant_id.clone(),
             election_event_id: report.election_event_id.clone(),
             row,
-            paths,
+            paths: Some(paths),
         }
     }
 }
@@ -1212,7 +1221,7 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
         for item in pending {
             let has_documents = ResultDocumentKind::ALL
                 .iter()
-                .any(|kind| kind.path(&item.paths).is_some());
+                .any(|kind| item.path(*kind).is_some());
             let password = if has_documents {
                 self.encryption_password(&item.tenant_id, &item.election_event_id)
                     .await?
@@ -1221,7 +1230,7 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
             };
             let mut documents = ResultDocuments::default();
             for kind in ResultDocumentKind::ALL {
-                let Some(path) = kind.path(&item.paths) else {
+                let Some(path) = item.path(kind) else {
                     continue;
                 };
                 let path = match &password {
@@ -1320,7 +1329,7 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
                         election_id: parse_uuid_v4(election_id)?,
                         area_id: parse_uuid_v4(&area.id)?,
                         area_name: area.name.clone(),
-                        documents: documents.clone(),
+                        documents: item.paths.is_some().then(|| documents.clone()),
                         blank_ballots: *blank_ballots,
                         blank_ballots_percent: *blank_ballots_percent,
                     });
@@ -1466,7 +1475,7 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
                     election_id,
                     area_id: &area.id,
                     area_name: &area.name,
-                    documents,
+                    documents: item.paths.is_some().then_some(*documents),
                     blank_ballots: *blank_ballots,
                     blank_ballots_percent: blank_ballots_percent
                         .map(ordered_float::NotNan::new)
@@ -1509,11 +1518,30 @@ async fn upload_documents(uploads: Vec<DocumentUpload>, concurrency: usize) -> R
     Ok(())
 }
 
-/// Whether the tally rendered any document for a report. The tally
-/// reports policy can leave out the reports of each area, and then their
-/// results rows keep a null `documents`.
-fn has_documents(document_paths: &ResultDocumentPaths) -> bool {
-    *document_paths != ResultDocumentPaths::default()
+/// Whether the tally reports policy rendered a report's documents. The
+/// policy can leave out the reports of each area; their area-contest rows
+/// then keep the null `documents` that save_results wrote.
+fn saves_report_documents(policy: &TallyReportsPolicy, report: &ReportDataComputed) -> bool {
+    match policy {
+        TallyReportsPolicy::ALL => true,
+        TallyReportsPolicy::NO_AREA_REPORTS => report.area.is_none(),
+    }
+}
+
+/// The documents an area's results row records, or None when the tally
+/// reports policy rendered no area report: the row is still inserted, with
+/// a null `documents`. With every report rendered an area always gets a
+/// documents object, even with no file, as before the policy existed.
+fn area_document_paths(
+    policy: &TallyReportsPolicy,
+    area_id: String,
+    election_id: String,
+    base_path: &PathBuf,
+) -> Option<ResultDocumentPaths> {
+    match policy {
+        TallyReportsPolicy::ALL => Some(get_area_document_paths(area_id, election_id, base_path)),
+        TallyReportsPolicy::NO_AREA_REPORTS => None,
+    }
 }
 
 fn get_area_document_paths(
@@ -2023,7 +2051,7 @@ mod tests {
                     election_id: election,
                     area_id: *area,
                     area_name: format!("Area {index}"),
-                    documents,
+                    documents: Some(documents),
                     blank_ballots,
                     blank_ballots_percent,
                 });
@@ -2049,6 +2077,39 @@ mod tests {
                 assert!(!per_row.is_empty());
                 assert_eq!(per_row, batched, "{query}");
             }
+
+            // An area the tally rendered no report for keeps a SQL NULL
+            // documents column, not a JSON object of nulls.
+            let unrendered_results = Uuid::new_v4();
+            let unrendered_area = Uuid::new_v4();
+            insert_results_election_areas_documents(
+                &transaction,
+                &[ResultsElectionAreaDocuments {
+                    tenant_id: tenant,
+                    results_event_id: unrendered_results,
+                    election_event_id: event,
+                    election_id: election,
+                    area_id: unrendered_area,
+                    area_name: "Unrendered area".to_string(),
+                    documents: None,
+                    blank_ballots: Some(3),
+                    blank_ballots_percent: None,
+                }],
+            )
+            .await
+            .unwrap();
+            let unrendered = transaction
+                .query_one(
+                    "SELECT documents IS NULL, name, blank_ballots
+                     FROM sequent_backend.results_election_area
+                     WHERE results_event_id = $1 AND area_id = $2",
+                    &[&unrendered_results, &unrendered_area],
+                )
+                .await
+                .unwrap();
+            assert!(unrendered.get::<_, bool>(0));
+            assert_eq!(unrendered.get::<_, String>(1), "Unrendered area");
+            assert_eq!(unrendered.get::<_, Option<i64>>(2), Some(3));
 
             // Document rows.
             let per_row_tenant = Uuid::new_v4();
@@ -2481,46 +2542,82 @@ mod rendered_documents_tests {
         }
     }
 
-    #[test]
-    fn a_report_with_any_rendered_document_has_documents() {
-        for document_paths in [
-            ResultDocumentPaths {
-                json: Some("report.json".to_string()),
-                ..Default::default()
-            },
-            ResultDocumentPaths {
-                html: Some("report.html".to_string()),
-                ..Default::default()
-            },
-            ResultDocumentPaths {
-                all_areas_html: Some("all_areas_results.html".to_string()),
-                ..Default::default()
-            },
-        ] {
-            assert!(has_documents(&document_paths), "{document_paths:?}");
-        }
+    fn area_report(area_id: &str) -> ReportDataComputed {
+        let mut report = area_contest_report("election", "contest");
+        report.area = Some(BasicArea {
+            id: area_id.to_string(),
+            name: area_id.to_string(),
+        });
+        report
     }
 
     #[test]
-    fn a_report_with_no_rendered_document_has_none() {
-        assert!(!has_documents(&ResultDocumentPaths::default()));
+    fn every_report_is_saved_when_every_report_is_rendered() {
+        let policy = TallyReportsPolicy::ALL;
+        assert!(saves_report_documents(
+            &policy,
+            &area_contest_report("election", "contest")
+        ));
+        assert!(saves_report_documents(&policy, &area_report("area")));
     }
 
     #[test]
-    fn an_area_contest_report_is_saved_only_when_it_was_rendered() {
+    fn only_reports_without_an_area_are_saved_without_area_reports() {
+        let policy = TallyReportsPolicy::NO_AREA_REPORTS;
+        assert!(saves_report_documents(
+            &policy,
+            &area_contest_report("election", "contest")
+        ));
+        assert!(!saves_report_documents(&policy, &area_report("area")));
+    }
+
+    /// With every report rendered an area row records a documents object
+    /// even when the area has no file, as before the policy existed.
+    #[test]
+    fn an_area_without_files_keeps_its_documents_object_when_every_report_is_rendered() {
         let base = tempfile::tempdir().unwrap();
-        let report = area_contest_report("election", "contest");
+        let paths = area_document_paths(
+            &TallyReportsPolicy::ALL,
+            "area".to_string(),
+            "election".to_string(),
+            &base.path().into(),
+        );
+        assert_eq!(paths, Some(ResultDocumentPaths::default()));
+        let pending = PendingResultDocuments {
+            tenant_id: String::new(),
+            election_event_id: String::new(),
+            row: None,
+            paths,
+        };
+        assert!(ResultDocumentKind::ALL
+            .iter()
+            .all(|kind| pending.path(*kind).is_none()));
+    }
+
+    /// Without area reports the area row gets no documents (SQL NULL),
+    /// whatever files the folder holds.
+    #[test]
+    fn an_area_has_no_documents_without_area_reports() {
+        let base = tempfile::tempdir().unwrap();
         let folder = base
             .path()
-            .join("output/velvet-generate-reports/election__election/contest__contest/area__area");
-
-        let skipped = report.get_document_paths(Some("area".to_string()), &base.path().into());
-        assert!(!has_documents(&skipped));
-
+            .join("output/velvet-generate-reports/election__election/area__area");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join(OUTPUT_JSON), "{}").unwrap();
-        std::fs::write(folder.join(OUTPUT_HTML), "<html></html>").unwrap();
-        let rendered = report.get_document_paths(Some("area".to_string()), &base.path().into());
-        assert!(has_documents(&rendered));
+
+        let rendered = area_document_paths(
+            &TallyReportsPolicy::ALL,
+            "area".to_string(),
+            "election".to_string(),
+            &base.path().into(),
+        );
+        assert!(rendered.unwrap().json.is_some());
+        let left_out = area_document_paths(
+            &TallyReportsPolicy::NO_AREA_REPORTS,
+            "area".to_string(),
+            "election".to_string(),
+            &base.path().into(),
+        );
+        assert_eq!(left_out, None);
     }
 }

@@ -1696,6 +1696,11 @@ pub async fn execute_tally_session_wrapped(
                     is_execution_completed,
                     tally_session_execution.results_event_id.as_deref(),
                 ),
+            tally_session
+                .configuration
+                .as_ref()
+                .map(|configuration| configuration.get_tally_reports_policy())
+                .unwrap_or_default(),
         )
         .await?
     };
