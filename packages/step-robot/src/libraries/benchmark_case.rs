@@ -73,7 +73,8 @@ pub const TICK_SECONDS: f64 = 15.0;
 /// (929 to 1,050 MiB in three 10.1 runs), Keycloak's JVM heap, which it
 /// collects when it likes, and Windmill, whose workers' allocations moved its
 /// peak from 807 to 998 MiB over three OVCS runs of the same work (24%, more
-/// than the spread a process's peak may move by without failing).
+/// than the spread a process's peak may move by without failing), and harvest,
+/// whose peak moved from 115 to 201 MiB over runs of the same work on one host.
 const ELASTIC: &[&str] = &[
     "postgres",
     "postgres-b4v6",
@@ -81,6 +82,7 @@ const ELASTIC: &[&str] = &[
     "immudb",
     "keycloak",
     "windmill",
+    "harvest",
 ];
 
 /// Metric names.

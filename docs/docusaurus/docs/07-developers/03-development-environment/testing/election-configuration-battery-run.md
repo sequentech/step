@@ -551,8 +551,8 @@ Only a service with a memory limit is judged: without one its peak depends on th
 release 10.1 run on a 58 GB host saw Keycloak's JVM reach 10.5 GB), so it is reported, recorded and
 marked `report-only` in the table, whose note says why. The databases (`postgres`, `postgres-b4v6`,
 `postgres-b3`, `immudb`), Keycloak, whose JVM heap grows to its maximum, and Windmill, whose peak
-moved from 807 to 998 MiB over three OVCS runs of the same work, are judged against their limit
-only, their median shown but never failing:
+moved from 807 to 998 MiB over three OVCS runs of the same work, and harvest, whose peak moved
+from 115 to 201 MiB over runs of the same work, are judged against their limit only, their median shown but never failing:
 with the default 128 MB of shared buffers PostgreSQL's working set is mostly the page cache it keeps
 active, which moved by 700 MiB between two OVCS runs of the same work, and immudb's is mostly its
 in-memory index and page cache (929 to 1,050 MiB in three release 10.1 runs). Each limit leaves the
