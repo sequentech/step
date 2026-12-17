@@ -47,6 +47,9 @@ use crate::services::ceremonies::tally_resolution::{
 use crate::services::ceremonies::tally_session_error::handle_tally_session_error;
 use crate::services::ceremonies::velvet_tally::run_velvet_tally;
 use crate::services::ceremonies::velvet_tally::AreaContestDataType;
+use crate::services::cpu_bound::{
+    board_verification_pool, run_in_place_cpu_bound, spawn_cpu_bound,
+};
 use crate::services::database::{get_hasura_pool, get_keycloak_pool};
 use crate::services::election::get_election_event_elections;
 use crate::services::election_event_board::get_election_event_board;
@@ -182,7 +185,7 @@ fn generate_acclaimed_area_contests(
 }
 
 #[instrument(skip_all, err)]
-async fn generate_area_contests_mc(
+fn generate_area_contests_mc(
     _hasura_transaction: &Transaction<'_>,
     relevant_plaintexts: &Vec<&Message>,
     ballot_styles: &Vec<BallotStyle>,
@@ -399,9 +402,11 @@ async fn process_plaintexts(
         "Num sequent_backend_tally_session_contest = {}",
         &tally_session_contest.len()
     );
-    let mut almost_vec = match contest_encryption_policy {
-        ContestEncryptionPolicy::MULTIPLE_CONTESTS => {
-            generate_area_contests_mc(
+    // Matching every area contest to its ballot style and plaintexts, and
+    // locating every area in the tree, grows with the size of the election.
+    let almost_vec = run_in_place_cpu_bound(|| -> Result<Vec<AreaContestDataType>> {
+        let mut almost_vec = match contest_encryption_policy {
+            ContestEncryptionPolicy::MULTIPLE_CONTESTS => generate_area_contests_mc(
                 hasura_transaction,
                 &relevant_plaintexts,
                 &ballot_styles,
@@ -410,41 +415,41 @@ async fn process_plaintexts(
                 tenant_id,
                 election_event_id,
                 weight_batches,
-            )
-            .await?
+            )?,
+            ContestEncryptionPolicy::SINGLE_CONTEST => generate_area_contests(
+                &relevant_plaintexts,
+                &ballot_styles,
+                &tally_session_contest,
+                areas,
+                weight_batches,
+            )?,
+        };
+        almost_vec.extend(generate_acclaimed_area_contests(&ballot_styles, areas));
+        event!(Level::WARN, "Num almost_vec = {}", almost_vec.len());
+        let treenode_areas: Vec<TreeNodeArea> = areas.iter().map(|area| area.into()).collect();
+
+        let areas_tree = TreeNode::<()>::from_areas(treenode_areas)?;
+
+        // set<area_id, contest_id>
+        let found_area_contests: HashSet<(String, String)> = almost_vec
+            .iter()
+            .map(|val| (val.area.id.clone(), val.contest.id.clone()))
+            .collect();
+        event!(
+            Level::WARN,
+            "Num found_area_contests = {}",
+            found_area_contests.len()
+        );
+
+        if let Some(area_contest) = almost_vec.iter().find(|area_contest| {
+            areas_tree
+                .find_path_to_area(&area_contest.area.id)
+                .is_none()
+        }) {
+            return Err(anyhow!("Area {} not found in the area tree", area_contest.area.id).into());
         }
-        ContestEncryptionPolicy::SINGLE_CONTEST => generate_area_contests(
-            &relevant_plaintexts,
-            &ballot_styles,
-            &tally_session_contest,
-            areas,
-            weight_batches,
-        )?,
-    };
-    almost_vec.extend(generate_acclaimed_area_contests(&ballot_styles, areas));
-    event!(Level::WARN, "Num almost_vec = {}", almost_vec.len());
-    let treenode_areas: Vec<TreeNodeArea> = areas.iter().map(|area| area.into()).collect();
-
-    let areas_tree = TreeNode::<()>::from_areas(treenode_areas)?;
-
-    // set<area_id, contest_id>
-    let found_area_contests: HashSet<(String, String)> = almost_vec
-        .iter()
-        .map(|val| (val.area.id.clone(), val.contest.id.clone()))
-        .collect();
-    event!(
-        Level::WARN,
-        "Num found_area_contests = {}",
-        found_area_contests.len()
-    );
-
-    if let Some(area_contest) = almost_vec.iter().find(|area_contest| {
-        areas_tree
-            .find_path_to_area(&area_contest.area.id)
-            .is_none()
-    }) {
-        return Err(anyhow!("Area {} not found in the area tree", area_contest.area.id).into());
-    }
+        Ok(almost_vec)
+    })?;
 
     Ok(almost_vec)
 }
@@ -856,13 +861,69 @@ async fn map_plaintext_data(
 
     let last_message_id: i64 = tally_session_execution.current_message_id as i64;
 
-    // get board messages
+    // Determine whether this is a tie-break re-run by checking if any resolved
+    // resolutions exist for this session.
+    let (tie_break_rerun, resolved_resolution_ids) = {
+        let all_resolutions = get_resolution_by_tally_session(
+            hasura_transaction,
+            &tenant_id,
+            &election_event_id,
+            &tally_session_id,
+        )
+        .await
+        .unwrap_or_default();
+        let is_rerun = !build_tie_resolutions_map(&all_resolutions).is_empty();
+        let ids = all_resolutions
+            .iter()
+            .filter(|r| r.status == TallySessionResolutionStatus::Resolved)
+            .map(|r| r.id.clone())
+            .collect::<Vec<_>>();
+        (is_rerun, ids)
+    };
+
+    // The reason recorded on the execution row is authoritative; the celery
+    // argument only reflects what the enqueuing process knew. That message can
+    // be lost without the recount ever running -- expired while no worker was
+    // consuming, or dropped because a concurrent process_board run held the
+    // lock and this task returned early -- and the reason would go with it.
+    // Reading it from the row instead means whichever task next wins the lock
+    // carries the recount out, so a lost message costs a delay rather than the
+    // recount itself. The argument is still honoured so that a message queued
+    // by an older producer keeps working.
+    let force_recount =
+        force_recount || tally_session_execution.run_reason() == TallyRunReason::RECOUNT;
+
+    let recorded_electorates = recorded_election_electorates(&tally_session)?;
+    let was_counted = counted_before(&tally_session_execution);
+
     let board_client = protocol_manager::get_b3_pgsql_client().await?;
+    let newest_board_message_id = board_client.get_max_message_id(&bulletin_board).await?;
+    let decision = board_read_decision(
+        last_message_id,
+        newest_board_message_id,
+        tie_break_rerun || force_recount,
+        tally_session_contest
+            .iter()
+            .any(|contest| contest.annotations.is_none())
+            || records_electorates(
+                recorded_electorates.is_some(),
+                &tally_session_contest,
+                false,
+                was_counted,
+            ),
+    );
+    if decision == BoardReadDecision::NothingNew {
+        event!(
+            Level::INFO,
+            "No board messages after {last_message_id} — skipping without reading the board"
+        );
+        return Ok(None);
+    }
+
+    // get board messages
     let board_messages = board_client.get_messages(&bulletin_board, -1).await?;
     event!(Level::INFO, "Num board_messages {}", board_messages.len());
 
-    // convert board messages into messages
-    let messages: Vec<Message> = protocol_manager::convert_board_messages(&board_messages)?;
     let manager =
         protocol_manager::get_protocol_manager::<strand::backend::ristretto::RistrettoCtx>(
             hasura_transaction,
@@ -872,10 +933,18 @@ async fn map_plaintext_data(
         )
         .await?;
     let manager_pk = strand::signature::StrandSignaturePk::from_sk(&manager.signing_key)?;
-    let trusted_config = b3::messages::trusted_board::verify_board::<
-        strand::backend::ristretto::RistrettoCtx,
-    >(&messages, &manager_pk)?;
-    print_messages(&messages, &bulletin_board)?;
+    // Converting and verifying every row takes time in proportion to the
+    // board, minutes on a large one, so it runs on blocking threads.
+    let board_name = bulletin_board.clone();
+    let (board_messages, messages, trusted_config) = spawn_cpu_bound(move || -> AnyhowResult<_> {
+        let messages: Vec<Message> = protocol_manager::convert_board_messages(&board_messages)?;
+        let trusted_config = b3::messages::trusted_board::verify_board_in_pool::<
+            strand::backend::ristretto::RistrettoCtx,
+        >(&messages, &manager_pk, board_verification_pool())?;
+        print_messages(&messages, &board_name)?;
+        Ok((board_messages, messages, trusted_config))
+    })
+    .await??;
 
     // `create_tally_ceremony` refuses this combination when a session is
     // created, but a recount re-executes an existing session without going
@@ -994,8 +1063,6 @@ async fn map_plaintext_data(
     )
     .await?;
 
-    let recorded_electorates = recorded_election_electorates(&tally_session)?;
-    let was_counted = counted_before(&tally_session_execution);
     if !new_ballots_messages.is_empty() {
         update_tally_session_contests_annotations(hasura_transaction, &new_ballots_messages)
             .await?;
@@ -1043,42 +1110,10 @@ async fn map_plaintext_data(
         recorded_electorates
     };
 
-    // Determine whether this is a tie-break re-run by checking if any resolved
-    // resolutions exist for this session.
-    let (tie_break_rerun, resolved_resolution_ids) = {
-        let all_resolutions = get_resolution_by_tally_session(
-            hasura_transaction,
-            &tenant_id,
-            &election_event_id,
-            &tally_session_id,
-        )
-        .await
-        .unwrap_or_default();
-        let is_rerun = !build_tie_resolutions_map(&all_resolutions).is_empty();
-        let ids = all_resolutions
-            .iter()
-            .filter(|r| r.status == TallySessionResolutionStatus::Resolved)
-            .map(|r| r.id.clone())
-            .collect::<Vec<_>>();
-        (is_rerun, ids)
-    };
-
     let newest_message_id = board_messages
         .last()
         .map(|board_message| board_message.id)
         .unwrap_or(-1);
-
-    // The reason recorded on the execution row is authoritative; the celery
-    // argument only reflects what the enqueuing process knew. That message can
-    // be lost without the recount ever running -- expired while no worker was
-    // consuming, or dropped because a concurrent process_board run held the
-    // lock and this task returned early -- and the reason would go with it.
-    // Reading it from the row instead means whichever task next wins the lock
-    // carries the recount out, so a lost message costs a delay rather than the
-    // recount itself. The argument is still honoured so that a message queued
-    // by an older producer keeps working.
-    let force_recount =
-        force_recount || tally_session_execution.run_reason() == TallyRunReason::RECOUNT;
 
     // Recounts and tie-break re-runs replay the last processed message; normally
     // we require a new (unprocessed) message to proceed.
@@ -1126,31 +1161,35 @@ async fn map_plaintext_data(
 
     event!(Level::INFO, "Num batch_ids {}", batch_ids.len());
 
-    let agreed_plaintexts =
-        b3::messages::trusted_board::agreed_plaintexts(&messages, &trusted_config);
+    // Each step of this section walks the whole board.
+    let (agreed_plaintexts, new_tally_progress, mut new_logs) =
+        run_in_place_cpu_bound(|| -> AnyhowResult<_> {
+            let agreed_plaintexts =
+                b3::messages::trusted_board::agreed_plaintexts(&messages, &trusted_config);
 
-    // find if there are new plaintexs (= with equal/higher timestamp) that have the batch ids we need
-    let has_next_plaintext = agreed_plaintexts.iter().any(|message| {
-        message.statement.get_timestamp() >= next_timestamp
-            && batch_ids.contains(&(message.statement.get_batch_number() as i64))
-    });
+            // find if there are new plaintexs (= with equal/higher timestamp) that have the batch ids we need
+            let has_next_plaintext = agreed_plaintexts.iter().any(|message| {
+                message.statement.get_timestamp() >= next_timestamp
+                    && batch_ids.contains(&(message.statement.get_batch_number() as i64))
+            });
 
-    if !has_next_plaintext {
-        event!(Level::INFO, "Board has no new relevant plaintexs");
-    }
+            if !has_next_plaintext {
+                event!(Level::INFO, "Board has no new relevant plaintexs");
+            }
+
+            let new_tally_progress = generate_tally_progress(
+                tally_session.clone(),
+                tally_session_contest.clone(),
+                &messages,
+                &agreed_plaintexts,
+            )?;
+            let new_logs = generate_logs(&messages, next_timestamp, &batch_ids)?;
+            Ok((agreed_plaintexts, new_tally_progress, new_logs))
+        })?;
 
     let initial_status = tally_session_execution.status.clone();
 
     let mut new_status = get_tally_ceremony_status(initial_status)?;
-
-    let new_tally_progress = generate_tally_progress(
-        tally_session.clone(),
-        tally_session_contest.clone(),
-        &messages,
-        &agreed_plaintexts,
-    )
-    .await?;
-    let mut new_logs = generate_logs(&messages, next_timestamp, &batch_ids)?;
 
     new_status.elections_status = new_tally_progress;
 
@@ -1181,15 +1220,18 @@ async fn map_plaintext_data(
     }
 
     // get ballot styles, from where we'll get the Contest(s)
-    let ballot_styles: Vec<BallotStyle> = get_ballot_styles(&ballot_styles)?;
+    let ballot_styles: Vec<BallotStyle> =
+        run_in_place_cpu_bound(|| get_ballot_styles(&ballot_styles))?;
     event!(Level::INFO, "Num ballot_styles {}", ballot_styles.len());
 
     // find all plaintexs (even with lower ids/timestamps) for this tally session/batch ids
-    let relevant_plaintexts: Vec<&Message> = agreed_plaintexts
-        .iter()
-        .copied()
-        .filter(|message| batch_ids.contains(&(message.statement.get_batch_number() as i64)))
-        .collect();
+    let relevant_plaintexts: Vec<&Message> = run_in_place_cpu_bound(|| {
+        agreed_plaintexts
+            .iter()
+            .copied()
+            .filter(|message| batch_ids.contains(&(message.statement.get_batch_number() as i64)))
+            .collect()
+    });
     event!(
         Level::INFO,
         "Num relevant_plaintexts {}",
@@ -1339,6 +1381,36 @@ async fn build_reports_template_data(
         _ => get_public_asset_template(PUBLIC_ASSETS_ELECTORAL_RESULTS_TEMPLATE_SYSTEM).await?,
     };
     Ok((report_content_template, report_system_template, pdf_options))
+}
+
+/// Whether a dispatch has to read the bulletin board.
+#[derive(Debug, PartialEq, Eq)]
+enum BoardReadDecision {
+    Read,
+    /// Nothing was posted since the last processed message and nothing else
+    /// is pending, so reading the board would end in the same skip.
+    NothingNew,
+}
+
+/// Decides, before the board is downloaded and verified, whether this run can
+/// make progress. A run only goes past the board read when some message is
+/// newer than the last processed one, unless it replays the last message (a
+/// recount or a tie-break re-run) or still has bookkeeping to do before it
+/// looks for new messages (ballots to post, electorates to record). An empty
+/// board is read, so that the missing configuration is reported as before.
+fn board_read_decision(
+    last_processed_message_id: i64,
+    newest_board_message_id: Option<i64>,
+    replay_requested: bool,
+    bookkeeping_pending: bool,
+) -> BoardReadDecision {
+    if replay_requested || bookkeeping_pending {
+        return BoardReadDecision::Read;
+    }
+    match newest_board_message_id {
+        Some(newest) if newest <= last_processed_message_id => BoardReadDecision::NothingNew,
+        _ => BoardReadDecision::Read,
+    }
 }
 
 fn should_force_initial_results(
@@ -1819,13 +1891,68 @@ mod tests {
     use crate::services::cast_votes::ElectionCastVotes;
     use crate::services::ceremonies::election_electorates::ElectionElectorates;
     use crate::tasks::execute_tally_session::{
-        count_cast_votes_election_with_census, generate_acclaimed_area_contests,
-        get_execution_status, should_force_initial_results,
+        board_read_decision, count_cast_votes_election_with_census,
+        generate_acclaimed_area_contests, get_execution_status, should_force_initial_results,
+        BoardReadDecision,
     };
     use anyhow::anyhow;
     use anyhow::Result;
     use sequent_core::ballot::{BallotStyle, Contest};
     use sequent_core::types::hasura::core::{Area, TallySessionContest};
+
+    #[test]
+    fn board_is_read_when_it_has_newer_messages() {
+        assert_eq!(
+            board_read_decision(41, Some(42), false, false),
+            BoardReadDecision::Read
+        );
+        // The first run after the session was created.
+        assert_eq!(
+            board_read_decision(-1, Some(3), false, false),
+            BoardReadDecision::Read
+        );
+    }
+
+    #[test]
+    fn board_is_not_read_when_nothing_was_posted_since_the_last_run() {
+        assert_eq!(
+            board_read_decision(42, Some(42), false, false),
+            BoardReadDecision::NothingNew
+        );
+        // A board can't shrink, but a lower id must not trigger a read either.
+        assert_eq!(
+            board_read_decision(42, Some(40), false, false),
+            BoardReadDecision::NothingNew
+        );
+    }
+
+    #[test]
+    fn recounts_and_tie_break_reruns_read_an_unchanged_board() {
+        assert_eq!(
+            board_read_decision(42, Some(42), true, false),
+            BoardReadDecision::Read
+        );
+    }
+
+    #[test]
+    fn pending_bookkeeping_reads_an_unchanged_board() {
+        assert_eq!(
+            board_read_decision(42, Some(42), false, true),
+            BoardReadDecision::Read
+        );
+    }
+
+    #[test]
+    fn an_empty_board_is_read_so_its_missing_configuration_is_reported() {
+        assert_eq!(
+            board_read_decision(-1, None, false, false),
+            BoardReadDecision::Read
+        );
+        assert_eq!(
+            board_read_decision(42, None, false, false),
+            BoardReadDecision::Read
+        );
+    }
 
     #[test]
     fn completed_numeric_run_ignores_late_recount_nudges_before_processing() {

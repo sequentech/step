@@ -43,7 +43,8 @@ enum CeleryOpt {
         task_max_retries: u32,
         #[arg(short, long, default_value = "5")]
         broker_connection_max_retries: u32,
-        #[arg(short = 'H', long, default_value = "10")]
+        /// AMQP heartbeat in seconds (the broker may negotiate it down).
+        #[arg(short = 'H', long, default_value_t = celery_cfg::DEFAULT_HEARTBEAT_SECS)]
         heartbeat: u16,
         #[arg(short, long)]
         worker_threads: Option<usize>,

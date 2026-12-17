@@ -30,7 +30,7 @@ fn get_session_ids_by_type(messages: &Vec<Message>, kind: StatementType) -> Vec<
 }
 
 #[instrument(skip_all, ret)]
-pub async fn generate_tally_progress(
+pub fn generate_tally_progress(
     tally_session: TallySession,
     tally_session_contest: Vec<TallySessionContest>,
     messages: &Vec<Message>,

@@ -408,6 +408,14 @@ impl PgsqlB3Client {
         get_message_count(&self.client, board_name).await
     }
 
+    /// The id of the newest message on the board, `None` while it is empty.
+    /// Reads the primary key index only, so it costs the same on any board
+    /// size: a poller can tell whether anything was posted since the id it
+    /// last processed without downloading the board.
+    pub async fn get_max_message_id(&self, board_name: &str) -> Result<Option<i64>> {
+        get_max_message_id(&self.client, board_name).await
+    }
+
     pub async fn insert_configuration<C: Ctx>(
         &mut self,
         board_name: &str,
@@ -571,6 +579,22 @@ async fn get_message_count(client: &Client, board: &str) -> Result<i64> {
     let count: i64 = sql_query_response[0].get(0);
 
     Ok(count)
+}
+
+#[instrument(err, skip(client))]
+async fn get_max_message_id(client: &Client, board: &str) -> Result<Option<i64>> {
+    let sql = format!(
+        r#"
+    SELECT max(id)
+    FROM {}
+    "#,
+        board
+    );
+
+    let row = client.query_one(&sql, &[]).await?;
+    let max_id: Option<i64> = row.get(0);
+
+    Ok(max_id)
 }
 
 /// Get one messages matching id.
@@ -1232,5 +1256,34 @@ pub(crate) mod tests {
         assert_eq!(msg.statement_kind, board_message.statement_kind);
         assert_eq!(msg.message, board_message.message);
         assert_eq!(msg.version, board_message.version);
+    }
+
+    #[tokio::test]
+    #[ignore]
+    #[serial]
+    pub async fn test_max_message_id() {
+        let mut client = set_up().await;
+        client.create_board_ine(TEST_BOARD).await.unwrap();
+        assert_eq!(client.get_max_message_id(TEST_BOARD).await.unwrap(), None);
+        let board_message = B3MessageRow {
+            id: 1,
+            created: crate::timestamp(),
+            sender_pk: "".to_string(),
+            statement_timestamp: crate::timestamp(),
+            statement_kind: "".to_string(),
+            batch: 0,
+            mix_number: 0,
+            message: vec![],
+            version: "".to_string(),
+        };
+        let messages = vec![board_message.clone(), board_message];
+        client.insert_messages(TEST_BOARD, &messages).await.unwrap();
+
+        let ret = client.get_messages(TEST_BOARD, -1).await.unwrap();
+        let newest = ret.last().unwrap().id;
+        assert_eq!(
+            client.get_max_message_id(TEST_BOARD).await.unwrap(),
+            Some(newest)
+        );
     }
 }
