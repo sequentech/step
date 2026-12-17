@@ -999,6 +999,10 @@ mod tests {
     use velvet::pipes::pipe_name::PipeNameOutputDir;
     use walkdir::WalkDir;
 
+    /// The do-tally lot seed of the fixture's tallies (64 hexadecimal digits).
+    const FIXTURE_LOT_SEED: &str =
+        "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0";
+
     #[derive(Clone, Copy)]
     enum Choice {
         Candidate(usize),
@@ -1221,10 +1225,15 @@ mod tests {
                                     pipe: decode,
                                     config: Some(serde_json::Value::Null),
                                 },
+                                // One lot seed for every tally of the fixture:
+                                // velvet records its seed (lot.json), and the
+                                // tests compare whole outputs of two runs.
                                 PipeConfig {
                                     id: "do-tally".to_string(),
                                     pipe: PipeName::DoTally,
-                                    config: Some(serde_json::Value::Null),
+                                    config: Some(
+                                        serde_json::json!({ "lot_seed": FIXTURE_LOT_SEED }),
+                                    ),
                                 },
                             ],
                         },
