@@ -220,6 +220,7 @@ impl Case {
             .history
             .clone()
             .unwrap_or_else(benchmark::empty_history);
+        let drifted = self.before.drifted(&after);
         let single_drift = benchmark::drift(self.before.single, after.single);
         let multi_drift = benchmark::drift(self.before.multi, after.multi);
         ctx.info(format!(
@@ -239,15 +240,7 @@ impl Case {
                 Kind::Normalised(which) => Some((self.before.of(which) + after.of(which)) / 2.0),
                 Kind::Absolute => None,
             };
-            let discarded = match metric.kind {
-                Kind::Normalised(benchmark::Calibration::SingleCore) => {
-                    single_drift > benchmark::MAX_CALIBRATION_DRIFT
-                }
-                Kind::Normalised(benchmark::Calibration::MultiCore) => {
-                    multi_drift > benchmark::MAX_CALIBRATION_DRIFT
-                }
-                Kind::Absolute => false,
-            };
+            let discarded = drifted && matches!(metric.kind, Kind::Normalised(_));
             discarded_any |= discarded;
             let recorded: Vec<Recorded> = benchmark::recorded(&history, &key);
             let judgement = benchmark::judge(metric, *value, calibration, &recorded, discarded);
