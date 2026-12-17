@@ -371,11 +371,11 @@ STEP_ROBOT_BENCHMARK_HISTORY=.cache/benchmarks/history.json scripts/e2e/run.sh -
 
 #### Measured
 
-One run of the plurality lane on a 16-CPU development host shared with other work (Intel Xeon
+Two runs of the plurality lane, the second judged against the first, on a 16-CPU development host shared with other work (Intel Xeon
 Platinum 8581C, about 10,000 signatures per second on one core and 80,000 to 97,000 on all), with
 debug binaries. The rate on all cores moved by more than 5% during the load case and during the
-100,000-ballot case, so their values normalised by it were discarded; the values below are the
-measurements.
+100,000-ballot case of both runs, so their values normalised by it were discarded; the values below
+are the first run's measurements.
 
 | Metric | Value |
 | --- | ---: |
@@ -404,10 +404,20 @@ measurements.
 | `100000x10/peak_memory_keycloak` | 6,391 |
 
 Release 10.1's last execution both reports the election decrypted and names the results, so the
-results phase is not seen apart from the decryption. The results documents' time is measured from
-this revision on (the run above timed them to their `created_at`, which precedes the tally's
-success there). The lane took 14 minutes of Robot time after the stack start (smoke case 119 s,
+results phase is not seen apart from the decryption. The lane took 14 minutes of Robot time after the stack start (smoke case 119 s,
 load 141 s, 10,000-ballot tally 161 s, 100,000-ballot tally 406 s).
+
+The second run was within its recorded run for the bytes per ballot (2,020 and 1,756), the key
+ceremony (26.4 s), the 100,000-ballot tally (309 s, 3.09 ms per ballot), its mixing (0.479 ms) and
+decryption (2.04 ms) per ballot, and the memory of Windmill, the trustees, harvest, immudb and
+`postgres-b3`. It failed three values. Keycloak's peak was 10,568 MiB (allowed 7,030; it has no
+memory limit and its JVM sizes its heap from the host's memory) and `postgres`'s 488 MiB (allowed
+477, 64 MiB over the recorded 413). The 10,000-ballot tally took 106.6 s (allowed 106.5) while the
+rate on all cores fell 12% and the rate on one core held: other work took the host's cores. From
+this revision on, either rate moving discards every normalised value, so that case would be
+discarded. In both tallies the results documents were already stored when first checked, right
+after the tally's success: release 10.1's tally stores them before it reports success, so their
+time is part of the tally's and is not recorded.
 
 ## Deterministic configuration tables
 
