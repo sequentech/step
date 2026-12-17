@@ -16,6 +16,14 @@
 #                           seed (default 0)
 #   STEP_ROBOT_RANDOM_STACK_SEEDS  random elections the stack case runs, the seed's first
 #                           (default 1)
+#   STEP_E2E_COMPOSE_OVERLAY  a Compose overlay added to the stack. The browser lane needs the
+#                           portals: when it is selected and this is unset, the portal overlay
+#                           (.devcontainer/docker-compose-robot-portal.yml) is used
+#   STEP_E2E_COMMIT         the commit the Explorer records (default: git rev-parse HEAD; CI
+#                           names a pull request's head, not its merge commit)
+#
+# Every selected lane runs: none is skipped. A run whose lanes select no case fails, filtered
+# or not (step-robot select --require), in the dry run as after the lanes.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd "$root"
@@ -133,21 +141,38 @@ lane_selection() {
     esac
 }
 # step-robot checks every lane: every keyword the lanes reach must be ported to Rust. The
-# arguments are the step-robot command, on the host or in the driver.
+# arguments are the step-robot command, on the host or in the driver. With dry_outputs set,
+# each lane writes its dry run's output there, for the selection check.
+dry_outputs=''
 step_robot_dry_run() {
-    local lane args
+    local lane args output
     for lane in core plurality stack browser; do
         selected "$lane" || continue
         args=()
         while IFS= read -r arg; do args+=("$arg"); done < <(lane_selection "$lane")
-        "$@" --dryrun --require-ported --console dotted --output NONE --runemptysuite "${args[@]}" || return 1
+        output=(--output NONE)
+        if [[ -n $dry_outputs ]]; then output=(--output "$dry_outputs/$lane.xml" --log NONE --report NONE); fi
+        "$@" --dryrun --require-ported --console dotted "${output[@]}" --runemptysuite "${args[@]}" || return 1
     done
+}
+# A selection that chooses no case in any lane that ran fails the run, filtered or not.
+check_selection() {
+    "$STEP_ROBOT" select --require --lanes "$lanes" ${paths:+--paths "$paths"} ${chosen[@]+"${chosen[@]}"} \
+        "${targets[@]/#/--target=}" --target=scripts/e2e/robot/plurality.robot "$@"
 }
 
 if $dry_only; then
-    # The host has no driver: the host's step-robot checks the lanes and the harness.
+    # The host has no driver: the host's step-robot checks the lanes, the harness and that the
+    # lanes select at least one case.
     status=0
-    step_robot_dry_run "$STEP_ROBOT" || status=1
+    dry_outputs=$(mktemp -d)
+    if step_robot_dry_run "$STEP_ROBOT"; then
+        check_selection "$dry_outputs"/*.xml || status=1
+    else
+        status=1
+    fi
+    rm -rf -- "$dry_outputs"
+    dry_outputs=''
     "$STEP_ROBOT" check-harness || status=1
     dry_report="${STEP_E2E_OUTPUT_DIR:-$root/.cache/robot-election/dry-run}/coverage"
     "$STEP_ROBOT" coverage --report-only --report-dir "$dry_report" || status=1
@@ -179,7 +204,7 @@ STEP_E2E_OUTPUT_DIR=$(cd -- "$STEP_E2E_OUTPUT_DIR" && pwd)
 export STEP_E2E_UID=$(id -u) STEP_E2E_GID=$(id -g)
 # The Explorer's run metadata: with the lane, paths and seed, a test's replay command; with the
 # commit and the Actions run, its history (packages/step-robot/src/explorer.rs).
-commit=$(git rev-parse HEAD 2> /dev/null || true)
+commit=${STEP_E2E_COMMIT:-$(git rev-parse HEAD 2> /dev/null || true)}
 # The seeded background suites read BACKGROUND_SEED; the seed and its replay commands are recorded.
 if ! $down; then
     read -r background_seed seed_source < <("$STEP_ROBOT" background-seed ${seed:+--seed "$seed"} \
@@ -188,6 +213,11 @@ if ! $down; then
     echo "Background seed $background_seed ($seed_source); replay commands in $STEP_E2E_OUTPUT_DIR/background-seed.json"
 fi
 marker="$STEP_E2E_OUTPUT_DIR/.robot-project"
+# The browser lane runs against the portals: with no overlay named, it brings the portal
+# overlay itself, so a selected browser lane always runs.
+if selected browser && [[ -z ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then
+    export STEP_E2E_COMPOSE_OVERLAY=.devcontainer/docker-compose-robot-portal.yml
+fi
 files=(-f .devcontainer/docker-compose.yml -f .devcontainer/docker-compose-robot.yml)
 if [[ -n ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then files+=(-f "$STEP_E2E_COMPOSE_OVERLAY"); fi
 # The plurality lane's tally benchmark: fixed limits on the tally's services.
@@ -351,6 +381,11 @@ robot_in() {
     if [[ $lane == browser ]]; then
         lane_env=(--env "ADMIN_PORTAL_URL=${STEP_E2E_ADMIN_PORTAL_URL:-http://localhost:3002}")
     fi
+    # The plurality lane's eligible voters, which step-robot records as the Electorate run
+    # metadata for the Explorer's replay command.
+    if [[ $lane == plurality ]]; then
+        lane_env=(--env "STEP_ROBOT_ELECTORATE=${STEP_ROBOT_ELECTORATE:-5}")
+    fi
     mkdir -p "$results/$lane"
     echo "Lane $lane: background seed $background_seed"
     local container="$STEP_E2E_PROJECT-robot-$lane"
@@ -391,6 +426,8 @@ robot_in() {
         --variable "RANDOM_STACK_SEEDS:${STEP_ROBOT_RANDOM_STACK_SEEDS:-1}" \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
     if [[ -n $watchdog ]]; then kill "$watchdog" 2>/dev/null || true; fi
+    # A lane that wrote no output ran nothing anyone can read: it fails.
+    if [[ ! -f $results/$lane/output.xml && " ${failed[*]-} " != *" $lane "* ]]; then failed+=("$lane"); fi
 }
 report() {
     local outputs=()
@@ -400,27 +437,15 @@ report() {
     local mode=--report-only ran=() set=pr
     [[ ${STEP_E2E_COVERAGE:-report} == strict ]] && mode=--strict
     $nightly && set=all
-    for lane in core stack browser; do
-        selected "$lane" || continue
-        [[ $lane == browser && -z ${STEP_E2E_COMPOSE_OVERLAY:-} ]] && continue
-        ran+=("$lane")
-    done
+    for lane in core stack browser; do selected "$lane" && ran+=("$lane"); done
     "$STEP_ROBOT" coverage "$mode" \
         --require-lanes "$(IFS=,; echo "${ran[*]}")" --browser-set "$set" \
         --report-dir "$STEP_E2E_OUTPUT_DIR/coverage" ${outputs[@]+"${outputs[@]/#/--robot-output=}"} \
         || failed+=(coverage)
     "$STEP_ROBOT" scan-artifacts "$STEP_E2E_OUTPUT_DIR" || failed+=(secret-scan)
-    # A run the caller filtered must select at least one case in some lane that ran.
-    if ((${#chosen[@]})); then
-        local lane_outputs=()
-        for lane in core plurality stack browser; do
-            [[ -f "$results/$lane/output.xml" ]] && lane_outputs+=("$results/$lane/output.xml")
-        done
-        if ((${#lane_outputs[@]})); then
-            "$STEP_ROBOT" select "${chosen[@]}" \
-                "${targets[@]/#/--target=}" --target=scripts/e2e/robot/plurality.robot \
-                "${lane_outputs[@]}" || failed+=(empty-selection)
-        fi
+    # Lanes that ran must have selected at least one case between them, filtered or not.
+    if ((${#outputs[@]})); then
+        check_selection "${outputs[@]}" || failed+=(empty-selection)
     fi
 }
 # Only machine state from the disposable project's known services. The health
@@ -513,12 +538,8 @@ if selected stack; then
     robot_in driver stack "${args[@]}"
 fi
 if selected browser; then
-    if [[ -z ${STEP_E2E_COMPOSE_OVERLAY:-} ]]; then
-        echo 'Browser lane skipped: set STEP_E2E_COMPOSE_OVERLAY to the portal overlay.'
-    else
-        stack_ready browser || exit 1
-        args=()
-        while IFS= read -r arg; do args+=("$arg"); done < <(lane_selection browser)
-        robot_in "${STEP_E2E_BROWSER_DRIVER:-driver}" browser "${args[@]}"
-    fi
+    stack_ready browser || exit 1
+    args=()
+    while IFS= read -r arg; do args+=("$arg"); done < <(lane_selection browser)
+    robot_in "${STEP_E2E_BROWSER_DRIVER:-driver}" browser "${args[@]}"
 fi

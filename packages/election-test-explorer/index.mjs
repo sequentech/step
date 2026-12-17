@@ -379,7 +379,7 @@ function counts(tests) {
     return out
 }
 
-async function collectReport(root, options = {}) {
+export async function collectReport(root, options = {}) {
     const runs = []
     const tests = []
     const attachments = new Map()
@@ -457,9 +457,13 @@ async function collectReport(root, options = {}) {
                 "export with --coverage DIR to show the run's combined report")
         }
     }
-    // A saved report brings its families; a local run reads this checkout's.
+    // A saved report brings its families; a local run reads this checkout's. An Actions run's
+    // report (savedFamiliesOnly) shows only its own: this checkout's may differ from the run's.
     const saved = join(root, "families")
-    const families = await readFamilies((await exists(saved)) ? saved : fileURLToPath(BATTERY), problems)
+    let families = []
+    if (await exists(saved)) families = await readFamilies(saved, problems)
+    else if (options.savedFamiliesOnly) problems.push("The saved report has no battery family designs, so none are shown")
+    else families = await readFamilies(fileURLToPath(BATTERY), problems)
     if (families.length) report.families = families
     if (options.history) {
         const history = await readKnown(options.history, readHistory, problems, "--history " + options.history)
@@ -692,8 +696,8 @@ const USAGE = "Usage: node index.mjs serve RUN_DIR [--embeds DIR] [--coverage DI
     "  export RUN_DIR NEW_REPORT_DIR [--embeds DIR] [--coverage DIR] [--history FILE] |\n" +
     "  actions RUN_ID [--embeds DIR] [--out NEW_REPORT_DIR] |\n" +
     "  diff RUN_DIR|RUN_ID RUN_DIR|RUN_ID [--out NEW_DIR] |\n" +
-    "  history RUN_DIR HISTORY_FILE [--run-id ID] [--commit SHA] [--date ISO_TIME] [--keep N]"
-const OPTIONS = ["--embeds", "--out", "--coverage", "--history", "--run-id", "--commit", "--date", "--keep"]
+    "  history RUN_DIR HISTORY_FILE [--run-id ID] [--attempt N] [--commit SHA] [--date ISO_TIME] [--keep N]"
+const OPTIONS = ["--embeds", "--out", "--coverage", "--history", "--run-id", "--attempt", "--commit", "--date", "--keep"]
 
 /** The command line: positional arguments and the options above. */
 export function parseArgs(argv) {
@@ -714,22 +718,28 @@ export function parseArgs(argv) {
 // ---- History and comparison ---------------------------------------------------------------
 
 /**
- * Adds the run in `root` to the history file at `file` (created when absent; an unreadable
- * one starts again), keeping the newest `keep` runs. The run id and commit default to the
- * runs' metadata, the date to now. Returns the history written.
+ * Adds attempt `options.attempt` (default 1) of the run in `root` to the history file at
+ * `file`, keeping the newest `keep` runs. An absent file starts a new history; one that cannot
+ * be read (damaged, or written by a newer Explorer) is left as it is and nothing is written:
+ * the run is not recorded rather than every recorded run lost. The run id and commit default
+ * to the runs' metadata, the date to now. Returns the history written.
  */
 export async function recordHistory(root, file, options = {}) {
     const report = await snapshot(root)
     const named = key => report.runs.map(run => run.metadata?.[key]).find(Boolean)
     const runId = options.runId || named(META.runId)
     if (!runId) throw new Error("No run id: give --run-id or run the lanes with step-robot's Run id metadata")
+    if (options.attempt !== undefined && !/^[1-9]\d{0,3}$/.test(options.attempt)) throw new Error("--attempt is not a run attempt: " + options.attempt)
     let history = emptyHistory()
     try {
         history = readHistory(await readJson(file))
     } catch (error) {
-        if (error.code !== "ENOENT") console.warn("Starting a new Explorer history: " + error.message)
+        if (error.code !== "ENOENT") {
+            throw new Error("The Explorer history " + file + " cannot be read, so it is left as it is and this run is not added: " +
+                error.message)
+        }
     }
-    const merged = mergeRun(history, report, {runId, commit: options.commit ?? named(META.commit) ?? "",
+    const merged = mergeRun(history, report, {runId, attempt: Number(options.attempt ?? 1), commit: options.commit ?? named(META.commit) ?? "",
         date: options.date || new Date().toISOString(), keep: options.keep ? Number(options.keep) : DEFAULT_KEEP})
     await mkdir(dirname(file), {recursive: true})
     await writeFile(file + ".partial", JSON.stringify(merged))

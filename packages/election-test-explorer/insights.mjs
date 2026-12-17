@@ -42,9 +42,10 @@ export function sparkline(values, width, height, pad = 2) {
 
 /**
  * A test's record across the recorded runs, oldest first: `history.tests[id]` is
- * `[[run index, status, durationMs]]` and `history.runs[i]` is `{runId, commit, date}`.
+ * `[[run index, status, durationMs]]` and `history.runs[i]` is `{runId, attempt, commit, date}`.
  * Returns `{entries, passed, failed, passRate, durations, flakyCommits}`; the pass rate
- * counts passed and failed runs only. A commit with both a pass and a failure is flaky.
+ * counts passed and failed runs only. A commit with both a pass and a failure, in two runs
+ * or two attempts of one run, is flaky.
  */
 export function testHistory(history, id) {
     const rows = history?.tests?.[id] || []

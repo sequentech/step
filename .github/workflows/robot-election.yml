@@ -164,6 +164,12 @@ jobs:
           "$robot" --dryrun --require-ported --console dotted --output NONE --exclude "$exclusion" \
             --variable ELECTORATE:5 scripts/e2e/robot/plurality.robot
 
+      # run.sh with a fake Docker: every selected lane runs, and a selection of no case fails.
+      - name: Check that run.sh runs every selected lane and fails a selection of no case
+        env:
+          STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot
+        run: python3 -m unittest scripts.e2e.test_run_robot -v
+
       - name: Dry-run every lane, check the harness and the shard partition, and report coverage
         env:
           STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot
@@ -314,6 +320,9 @@ jobs:
         env:
           LANES: ${{ matrix.lanes }}
           PATHS: ${{ matrix.paths }}
+          # The Explorer records the commit under test: a pull request's head, as the history
+          # does, not the merge commit the checkout holds.
+          STEP_E2E_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           args=(--suite robot --lanes "$LANES" --skip-build --skip-images)
           if [[ -n $PATHS ]]; then args+=(--paths "$PATHS"); fi
@@ -562,12 +571,14 @@ jobs:
       # The Explorer's history of full runs, for each test's pass rate, duration trend and
       # flakiness: every run reads the newest; a full schedule or dispatch run of the base branch
       # saves it (GitHub schedules only the default branch's copy, so on this branch a dispatch).
+      # Each attempt of a run is recorded and saved under its own key, so a re-run that passes
+      # where the first attempt failed shows the test flaky.
       - name: Restore the Explorer's history of full runs
         if: always()
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/explorer-history/history.json
-          key: explorer-history-10.1-${{ github.run_id }}
+          key: explorer-history-10.1-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: explorer-history-10.1-
 
       - name: Build the Election Test Explorer for every shard
@@ -592,11 +603,13 @@ jobs:
           if [[ -f $RUNNER_TEMP/coverage/coverage/row-states.json ]]; then extra+=(--coverage "$RUNNER_TEMP/coverage/coverage"); fi
           history=.cache/explorer-history/history.json
           if [[ $BROWSER_SET == all ]]; then
+            # A restored history that cannot be read is left as it is and not saved over.
             if node packages/election-test-explorer/index.mjs history "$RUNNER_TEMP/shards" "$history" \
-              --run-id "$GITHUB_RUN_ID" --commit "$COMMIT"; then
+              --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --commit "$COMMIT"; then
               echo "history=true" >> "$GITHUB_OUTPUT"
             else
               echo "::warning::This run could not be added to the Explorer's history"
+              printf '### Election Test Explorer history\n\nThis run was not added to the recorded runs, and the history is not saved: see the warning above.\n\n' >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
           if [[ -f $history ]]; then extra+=(--history "$history"); fi
@@ -617,7 +630,7 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/explorer-history/history.json
-          key: explorer-history-10.1-${{ github.run_id }}
+          key: explorer-history-10.1-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload the Election Test Explorer
         id: explorer-upload

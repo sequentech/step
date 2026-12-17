@@ -130,10 +130,18 @@ test("the history command records full runs and the export shows them for the re
     assert.deepEqual(data.runs.map(run => run.runId), ["42", "43"])
     const report = await snapshot(dir, {history})
     assert.deepEqual(report.history.tests["Stack lane.Tally.Alice wins"], [[0, "failed", 1200], [1, "passed", 1200]])
-    // A corrupt cache starts again rather than failing the job.
-    await writeFile(history, "{not json")
-    execFileSync(process.execPath, [cli, "history", dir, history, "--run-id", "44", "--date", "2026-12-17T02:17:00Z"], {stdio: "pipe"})
-    assert.deepEqual(JSON.parse(await readFile(history, "utf8")).runs.map(run => run.runId), ["44"])
+    // A re-run's attempt joins the run's first attempt instead of replacing it.
+    execFileSync(process.execPath, [cli, "history", dir, history, "--run-id", "42", "--attempt", "2", "--date", "2026-12-16T03:00:00Z"])
+    data = JSON.parse(await readFile(history, "utf8"))
+    assert.deepEqual(data.runs.map(run => [run.runId, run.attempt]), [["42", 1], ["43", 1], ["42", 2]])
+    assert.throws(() => execFileSync(process.execPath, [cli, "history", dir, history, "--attempt", "0"], {stdio: "pipe"}), /attempt/)
+    // A history that cannot be read (damaged, or a newer format) is never replaced by this run alone.
+    for (const unreadable of ["{not json", JSON.stringify({...data, version: 2})]) {
+        await writeFile(history, unreadable)
+        assert.throws(() => execFileSync(process.execPath, [cli, "history", dir, history, "--run-id", "44", "--date", "2026-12-17T02:17:00Z"],
+            {stdio: "pipe"}), /cannot be read, so it is left as it is/)
+        assert.equal(await readFile(history, "utf8"), unreadable)
+    }
     assert.throws(() => execFileSync(process.execPath, [cli, "history", dir], {stdio: "pipe"}), /Usage/)
 })
 
@@ -174,7 +182,8 @@ test("a saved report's outputs read back through the Actions reader as they were
     execFileSync("zip", ["-qr", archive, "index.html"], {cwd: out})
     const work = join(elsewhere, "work")
     await mkdir(work)
-    const restored = await unpack(archive, work, "artifact-0", {product: "release-10.1", commit: "f".repeat(40), runId: "9"})
+    const {history: restored, problems} = await unpack(archive, work, "artifact-0", {product: "release-10.1", commit: "f".repeat(40), runId: "9"})
+    assert.deepEqual(problems, (await snapshot(dir, {history})).problems ?? [])
     const [before, after] = [await snapshot(dir, {history}), await snapshot(work, {history: restored})]
     for (const key of ["coverage", "benchmarks", "families", "history"]) assert.deepEqual(after[key], before[key], key)
     assert.deepEqual(after.tests.map(item => item.randomElections), before.tests.map(item => item.randomElections))
