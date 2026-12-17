@@ -11,7 +11,11 @@ use sequent_core::{
         ContestEncryptionPolicy, ContestsOrder, DeclineToVotePolicy, StringifiedPeriodDates,
     },
     serialization::deserialize_with_path::{deserialize_str, deserialize_value},
-    services::{area_tree::TreeNodeArea, pdf, reports},
+    services::{
+        area_tree::TreeNodeArea,
+        pdf,
+        reports::{self, CompiledTemplates},
+    },
     sqlite::results_election_area,
     types::{
         ceremonies::{CountingAlgType, TallyType},
@@ -45,7 +49,9 @@ use crate::{
             OUTPUT_CONTEST_RESULT_AREA_CHILDREN_AGGREGATE_FOLDER, OUTPUT_CONTEST_RESULT_FILE,
         },
         mark_winners::{WinnerResult, OUTPUT_WINNERS},
-        pipe_inputs::{AreaConfig, InputAreaConfig, InputContestConfig, PipeInputs},
+        pipe_inputs::{
+            AreaConfig, InputAreaConfig, InputContestConfig, InputElectionConfig, PipeInputs,
+        },
         pipe_name::PipeNameOutputDir,
         Pipe,
     },
@@ -60,7 +66,6 @@ pub const OUTPUT_HTML: &str = "report.html";
 pub const OUTPUT_JSON: &str = "report.json";
 pub const OUTPUT_ALL_AREAS_JSON: &str = "all_areas_results.json";
 pub const OUTPUT_ALL_AREAS_HTML: &str = "all_areas_results.html";
-pub const PARALLEL_CHUNK_SIZE: usize = 8;
 
 #[derive(Debug)]
 pub struct GenerateReports {
@@ -121,26 +126,27 @@ impl GenerateReports {
         areas_map: &HashMap<String, TreeNodeArea>,
         is_consolidated: bool,
     ) -> Result<Vec<ReportDataComputed>> {
-        let election_input = reports.first().and_then(|report| {
-            self.pipe_inputs
-                .election_list
-                .iter()
-                .find(|election| election.id.to_string() == report.election_id)
-        });
-        let contests_order = election_input
-            .and_then(|election| election.presentation.as_ref())
-            .and_then(|presentation| presentation.contests_order.clone())
-            .unwrap_or_default();
-        let random_contest_order = election_input
-            .map(|election| {
-                election
-                    .contest_list
+        let contest_order = reports
+            .first()
+            .and_then(|report| {
+                self.pipe_inputs
+                    .election_list
                     .iter()
-                    .enumerate()
-                    .map(|(position, contest)| (contest.id.to_string(), position))
-                    .collect::<HashMap<_, _>>()
+                    .find(|election| election.id.to_string() == report.election_id)
             })
+            .map(ContestOrder::of_election)
             .unwrap_or_default();
+        self.compute_reports_in_order(&reports, areas_map, is_consolidated, &contest_order)
+    }
+
+    #[instrument(err, skip_all)]
+    fn compute_reports_in_order(
+        &self,
+        reports: &[ReportData],
+        areas_map: &HashMap<String, TreeNodeArea>,
+        is_consolidated: bool,
+        contest_order: &ContestOrder,
+    ) -> Result<Vec<ReportDataComputed>> {
         let default_area_annotations: HashMap<String, String> =
             HashMap::from([("registered_voters".to_string(), "0".to_string())]);
         let mut reports = reports
@@ -148,15 +154,9 @@ impl GenerateReports {
             .map(|report| {
                 let area_annotations: HashMap<String, String> = report
                     .area
-                    .clone()
-                    .map(|area| {
-                        areas_map
-                            .get(&area.id)
-                            .cloned()
-                            .map(|area| area.annotations)
-                    })
-                    .flatten()
-                    .flatten()
+                    .as_ref()
+                    .and_then(|area| areas_map.get(&area.id))
+                    .and_then(|area| area.annotations.clone())
                     .map(|annotations| deserialize_value::<HashMap<String, String>>(annotations))
                     .transpose()
                     .unwrap_or(Some(default_area_annotations.clone()))
@@ -265,11 +265,18 @@ impl GenerateReports {
 
         sort_report_sections(
             &mut reports,
-            &contests_order,
-            &random_contest_order,
+            &contest_order.contests_order,
+            &contest_order.positions,
             is_consolidated,
         );
         Ok(reports)
+    }
+
+    /// The pipe config, its templates compiled and every election's contest
+    /// order, for rendering many reports.
+    #[instrument(err, skip_all)]
+    fn report_renderer(&self) -> Result<ReportRenderer> {
+        ReportRenderer::new(self.get_config()?, &self.pipe_inputs.election_list)
     }
 
     #[instrument(err, skip_all)]
@@ -281,17 +288,41 @@ impl GenerateReports {
         areas_map: &HashMap<String, TreeNodeArea>,
         is_consolidated: bool,
     ) -> Result<(GeneratedReportsBytes, String)> {
-        let config = self.get_config()?;
-        let mut execution_annotations = config.execution_annotations;
+        self.render_report(
+            &self.report_renderer()?,
+            &reports,
+            enable_pdfs,
+            election_hash,
+            areas_map,
+            is_consolidated,
+        )
+    }
 
-        let computed_reports =
-            self.compute_reports(reports.clone(), areas_map, is_consolidated.clone())?;
+    #[instrument(err, skip_all)]
+    fn render_report(
+        &self,
+        renderer: &ReportRenderer,
+        reports: &[ReportData],
+        enable_pdfs: bool,
+        election_hash: Option<String>,
+        areas_map: &HashMap<String, TreeNodeArea>,
+        is_consolidated: bool,
+    ) -> Result<(GeneratedReportsBytes, String)> {
+        let config = &renderer.config;
+        let mut execution_annotations = config.execution_annotations.clone();
+
+        let computed_reports = self.compute_reports_in_order(
+            reports,
+            areas_map,
+            is_consolidated,
+            renderer.contest_order(reports),
+        )?;
         let template_data = TemplateData {
             execution_annotations: execution_annotations.clone(),
-            reports: computed_reports.clone(),
+            reports: computed_reports,
         };
 
-        let json_data = serde_json::to_value(template_data)?;
+        let json_data = serde_json::to_value(&template_data)?;
         let bytes_json = json_data.to_string().as_bytes().to_vec();
 
         // Hash the json results
@@ -307,11 +338,10 @@ impl GenerateReports {
         execution_annotations.insert("results_hash".to_string(), results_hash.clone());
         let template_data = TemplateData {
             execution_annotations,
-            reports: computed_reports,
+            reports: template_data.reports,
         };
 
         let mut template_vars = template_data
-            .clone()
             .to_map()
             // TODO: Fix neededing to do a Map Err
             .map_err(|err| Error::UnexpectedError(format!("serialization error: {err:?}")))?;
@@ -319,82 +349,59 @@ impl GenerateReports {
             template_vars.insert(NUMBER_FORMAT_POLICY_VARIABLE.to_string(), json!(policy));
         }
 
-        let mut template_map = HashMap::new();
-        let report_base_html = include_str!("../../resources/report_base_html.hbs");
-        template_map.insert("report_base_html".to_string(), report_base_html.to_string());
-        let report_base_pdf = include_str!("../../resources/report_base_pdf.hbs");
-        template_map.insert("report_base_pdf".to_string(), report_base_pdf.to_string());
-        let report_content = config
-            .report_content_template
-            .unwrap_or(include_str!("../../resources/report_content.hbs").to_string());
-        template_map.insert("report_content".to_string(), report_content);
-
-        let render_html_user = reports::render_template(
-            "report_base_html",
-            template_map.clone(),
-            template_vars.clone(),
-        )
-        .map_err(|e| {
+        let render_error = |e| {
             Error::UnexpectedError(format!(
                 "Error during render_template_text from report.hbs template file: {}",
                 e
             ))
-        })?;
+        };
+        let render_system = |rendered_user_template: &str| -> Result<String> {
+            let mut variables = Map::new();
+            variables.insert(
+                "rendered_user_template".to_string(),
+                serde_json::to_value(rendered_user_template)?,
+            );
+            renderer
+                .system_template
+                .render(
+                    SYSTEM_TEMPLATE,
+                    &ReportRenderer::system_variables(config, variables),
+                )
+                .map_err(render_error)
+        };
 
-        let mut template_system_vars = Map::new();
-        template_system_vars.insert(
-            "rendered_user_template".to_string(),
-            serde_json::to_value(&render_html_user)?,
-        );
-
-        if let serde_json::Value::Object(obj) = &config.extra_data {
-            for (key, value) in obj {
-                template_system_vars.insert(key.clone(), value.clone());
-            }
-        }
-        if let Some(policy) = config.number_format_policy {
-            template_system_vars.insert(NUMBER_FORMAT_POLICY_VARIABLE.to_string(), json!(policy));
-        }
-
-        let render_html =
-            reports::render_template_text(&config.system_template, template_system_vars.clone())
-                .map_err(|e| {
-                    Error::UnexpectedError(format!(
-                        "Error during render_template_text from report.hbs template file: {}",
-                        e
-                    ))
-                })?;
+        let render_html_user = renderer
+            .user_templates
+            .render(REPORT_BASE_HTML, &template_vars)
+            .map_err(render_error)?;
+        let render_html = render_system(&render_html_user)?;
 
         let bytes_pdf = if enable_pdfs {
-            let render_pdf_user: String =
-                reports::render_template("report_base_pdf", template_map, template_vars.clone())
-                    .map_err(|e| {
-                        Error::UnexpectedError(format!(
-                            "Error during render_template_text from report.hbs template file: {}",
-                            e
-                        ))
-                    })?;
-
-            template_system_vars.insert(
+            let render_pdf_user = renderer
+                .user_templates
+                .render(REPORT_BASE_PDF, &template_vars)
+                .map_err(render_error)?;
+            let mut variables = Map::new();
+            variables.insert(
+                "rendered_user_template".to_string(),
+                serde_json::to_value(&render_html_user)?,
+            );
+            let mut variables = ReportRenderer::system_variables(config, variables);
+            variables.insert(
                 "rendered_user_template".to_string(),
                 serde_json::to_value(&render_pdf_user)?,
             );
-
-            let render_pdf =
-                reports::render_template_text(&config.system_template, template_system_vars)
-                    .map_err(|e| {
-                        Error::UnexpectedError(format!(
-                            "Error during render_template_text from report.hbs template file: {}",
-                            e
-                        ))
-                    })?;
+            let render_pdf = renderer
+                .system_template
+                .render(SYSTEM_TEMPLATE, &variables)
+                .map_err(render_error)?;
 
             let pdf_options = config
                 .pdf_options
+                .clone()
                 .map(|val| Some(val.to_print_to_pdf_options()))
                 .unwrap_or_default();
 
-            let rt = tokio::runtime::Runtime::new().unwrap();
             let bytes_pdf =
                 pdf::sync::PdfRenderer::render_pdf(render_pdf, pdf_options).map_err(|e| {
                     Error::UnexpectedError(format!("Error during html_to_pdf conversion: {}", e))
@@ -407,7 +414,7 @@ impl GenerateReports {
 
         let generated_report_bytes = GeneratedReportsBytes {
             bytes_pdf: bytes_pdf,
-            bytes_html: render_html.as_bytes().to_vec(),
+            bytes_html: render_html.into_bytes(),
             bytes_json: bytes_json,
         };
 
@@ -745,38 +752,24 @@ impl GenerateReports {
         Ok(reports)
     }
 
-    #[instrument(
-        skip(
-            self,
-            contest,
-            election_annotations,
-            election_event_annotations,
-            areas_map
-        ),
-        err
-    )]
+    /// Writes the report of one contest, or one of its areas, with its
+    /// breakdowns, and returns the report's data without the breakdowns.
     #[instrument(err, skip_all)]
     fn make_report(
         &self,
-        election_id: &Uuid,
-        election_name: &str,
-        election_alias: &str,
-        election_description: &str,
-        election_dates: &Option<StringifiedPeriodDates>,
-        election_annotations: &HashMap<String, String>,
-        election_event_annotations: &HashMap<String, String>,
-        contest_id: Option<&Uuid>,
+        renderer: &ReportRenderer,
+        election_input: &InputElectionConfig,
+        contest_input: &InputContestConfig,
         area: Option<BasicArea>,
-        contest: Contest,
         is_aggregate: bool,
         tally_sheet_id: Option<String>,
-        enable_pdfs: bool,
-        is_write: bool,
-        election_hash: Option<String>,
         areas_map: &HashMap<String, TreeNodeArea>,
     ) -> Result<ReportData> {
+        let election_id = &election_input.id;
+        let contest_id = Some(&contest_input.id);
+        let contest = &contest_input.contest;
         let area_id = area
-            .clone()
+            .as_ref()
             .map(|value| Uuid::parse_str(&value.id))
             .transpose()
             .map_err(|err| Error::UnexpectedError(format!("{}", err)))?;
@@ -798,14 +791,14 @@ impl GenerateReports {
 
         let breakdowns = self.read_breakdowns(
             election_id,
-            election_name,
-            election_alias,
-            election_description,
-            election_dates,
-            &election_annotations,
-            &election_event_annotations,
+            &election_input.name,
+            &election_input.alias,
+            &election_input.description,
+            &election_input.dates,
+            &election_input.annotations,
+            &election_input.election_event_annotations,
             contest_id,
-            &contest,
+            contest,
             area_id.as_ref(),
             &area,
             is_aggregate,
@@ -813,53 +806,151 @@ impl GenerateReports {
         )?;
 
         let report = ReportData {
-            election_name: election_name.to_string(),
-            election_alias: election_alias.to_string(),
+            election_name: election_input.name.clone(),
+            election_alias: election_input.alias.clone(),
             election_id: election_id.to_string(),
             election_event_id: contest.election_event_id.clone(),
             tenant_id: contest.tenant_id.clone(),
-            election_description: election_description.to_string(),
-            election_dates: election_dates.clone(),
-            election_annotations: election_annotations.clone(),
-            election_event_annotations: election_event_annotations.clone(),
-            contest: Some(contest),
+            election_description: election_input.description.clone(),
+            election_dates: election_input.dates.clone(),
+            election_annotations: election_input.annotations.clone(),
+            election_event_annotations: election_input.election_event_annotations.clone(),
+            contest: Some(contest.clone()),
             contest_result: Some(contest_result),
-            area: area.clone(),
+            area,
             winners,
             channel_type: None,
             election_results: None,
         };
 
-        let mut combined: Vec<ReportData> = Vec::new();
-        combined.push(report.clone());
+        let mut combined: Vec<ReportData> = vec![report];
         combined.extend(breakdowns);
 
-        if is_write {
-            self.write_report(
-                election_id,
-                contest_id,
-                area_id.as_ref(),
-                combined,
-                is_aggregate,
-                tally_sheet_id.clone(),
-                enable_pdfs,
-                false,
-                election_hash,
-                areas_map,
-                false,
-            )?;
-        }
+        self.write_report(
+            renderer,
+            election_id,
+            contest_id,
+            area_id.as_ref(),
+            &combined,
+            is_aggregate,
+            tally_sheet_id,
+            renderer.config.enable_pdfs,
+            false,
+            None,
+            areas_map,
+            false,
+        )?;
 
-        Ok(report)
+        combined.truncate(1);
+        combined
+            .pop()
+            .ok_or_else(|| Error::UnexpectedError("Missing contest report".to_string()))
     }
 
-    #[instrument(err, skip(self, reports, areas_map), err)]
+    /// Writes the reports of every contest of one area: the area-contest
+    /// reports (with their tally sheets and aggregate), then the area report
+    /// with all of them. Returns the area report's data when
+    /// `keep_reports` is set, for the consolidated report.
+    #[instrument(err, skip_all)]
+    fn make_area_reports(
+        &self,
+        renderer: &ReportRenderer,
+        election_input: &InputElectionConfig,
+        area_contests: &InputConfigAreaContest,
+        result_hash: &str,
+        areas_map: &HashMap<String, TreeNodeArea>,
+        keep_reports: bool,
+    ) -> Result<Vec<ReportData>> {
+        let mark_winners_dir = self
+            .pipe_inputs
+            .cli
+            .output_dir
+            .as_path()
+            .join(PipeNameOutputDir::MarkWinners.as_ref());
+        let area_config: &InputAreaConfig = area_contests.area;
+        let area_reports = area_contests
+            .contests
+            .par_iter()
+            .map(|(contest_input, area_input)| -> Result<ReportData> {
+                let base_tally_sheet_path = PipeInputs::build_path(
+                    &mark_winners_dir,
+                    &area_input.election_id,
+                    Some(&area_input.contest_id),
+                    Some(&area_input.id),
+                );
+                let tally_sheet_ids = list_tally_sheet_subfolders(&base_tally_sheet_path)
+                    .iter()
+                    .map(|tally_sheet_path| -> Result<String> {
+                        PipeInputs::get_tally_sheet_id_from_path(&tally_sheet_path).ok_or(
+                            Error::UnexpectedError("Can't read tally sheet id from path".into()),
+                        )
+                    })
+                    .collect::<Result<Vec<String>>>()?;
+                for tally_sheet_id in tally_sheet_ids {
+                    self.make_report(
+                        renderer,
+                        election_input,
+                        contest_input,
+                        Some(area_input.area.clone().into()),
+                        false,
+                        Some(tally_sheet_id),
+                        areas_map,
+                    )?;
+                }
+
+                if self.has_aggregate(&election_input.id, Some(&contest_input.id), &area_input.id) {
+                    self.make_report(
+                        renderer,
+                        election_input,
+                        contest_input,
+                        Some(area_input.area.clone().into()),
+                        true,
+                        None,
+                        areas_map,
+                    )?;
+                }
+
+                let mut report = self.make_report(
+                    renderer,
+                    election_input,
+                    contest_input,
+                    Some(area_input.area.clone().into()),
+                    false,
+                    None,
+                    areas_map,
+                )?;
+                // The area report names the area as its group does.
+                report.area = Some(area_config.area.clone().into());
+                Ok(report)
+            })
+            .collect::<Result<Vec<ReportData>>>()?;
+
+        self.write_report(
+            renderer,
+            &election_input.id,
+            None,
+            Some(&area_config.id),
+            &area_reports,
+            false,
+            None,
+            renderer.config.enable_pdfs,
+            true,
+            Some(result_hash.to_string()),
+            areas_map,
+            false,
+        )?;
+
+        Ok(if keep_reports { area_reports } else { vec![] })
+    }
+
+    #[instrument(err, skip(self, renderer, reports, areas_map), err)]
     fn write_report(
         &self,
+        renderer: &ReportRenderer,
         election_id: &Uuid,
         contest_id: Option<&Uuid>,
         area_id: Option<&Uuid>,
-        reports: Vec<ReportData>,
+        reports: &[ReportData],
         is_aggregate: bool,
         tally_sheet_id: Option<String>,
         enable_pdfs: bool,
@@ -868,7 +959,8 @@ impl GenerateReports {
         areas_map: &HashMap<String, TreeNodeArea>,
         is_consolidated: bool,
     ) -> Result<String> {
-        let (reports, result_hash) = self.generate_report(
+        let (reports, result_hash) = self.render_report(
+            renderer,
             reports,
             enable_pdfs,
             election_hash,
@@ -931,10 +1023,145 @@ impl GenerateReports {
     }
 }
 
+/// The contest order of an election's reports.
+#[derive(Debug, Default)]
+struct ContestOrder {
+    contests_order: ContestsOrder,
+    /// Each contest's position in the election's contest list.
+    positions: HashMap<String, usize>,
+}
+
+impl ContestOrder {
+    fn of_election(election: &InputElectionConfig) -> Self {
+        ContestOrder {
+            contests_order: election
+                .presentation
+                .as_ref()
+                .and_then(|presentation| presentation.contests_order.clone())
+                .unwrap_or_default(),
+            positions: election
+                .contest_list
+                .iter()
+                .enumerate()
+                .map(|(position, contest)| (contest.id.to_string(), position))
+                .collect(),
+        }
+    }
+}
+
+/// What every report of one pipe run shares: the pipe config, its templates
+/// compiled once and each election's contest order.
+struct ReportRenderer {
+    config: PipeConfigGenerateReports,
+    user_templates: CompiledTemplates,
+    system_template: CompiledTemplates,
+    contest_orders: HashMap<String, ContestOrder>,
+    no_contest_order: ContestOrder,
+}
+
+const REPORT_BASE_HTML: &str = "report_base_html";
+const REPORT_BASE_PDF: &str = "report_base_pdf";
+const REPORT_CONTENT: &str = "report_content";
+const SYSTEM_TEMPLATE: &str = "system_template";
+
+impl ReportRenderer {
+    fn new(config: PipeConfigGenerateReports, elections: &[InputElectionConfig]) -> Result<Self> {
+        let compile_error = |e| {
+            Error::UnexpectedError(format!(
+                "Error during render_template_text from report.hbs template file: {}",
+                e
+            ))
+        };
+        let report_content = config
+            .report_content_template
+            .as_deref()
+            .unwrap_or(include_str!("../../resources/report_content.hbs"));
+        let user_templates = CompiledTemplates::new(
+            [
+                (
+                    REPORT_BASE_HTML,
+                    include_str!("../../resources/report_base_html.hbs"),
+                ),
+                (
+                    REPORT_BASE_PDF,
+                    include_str!("../../resources/report_base_pdf.hbs"),
+                ),
+                (REPORT_CONTENT, report_content),
+            ],
+            config.number_format_policy.unwrap_or_default(),
+        )
+        .map_err(compile_error)?;
+        let system_template = CompiledTemplates::new(
+            [(SYSTEM_TEMPLATE, config.system_template.as_str())],
+            reports::number_format_policy(&Self::system_variables(&config, Map::new())),
+        )
+        .map_err(compile_error)?;
+        let contest_orders = elections
+            .iter()
+            .map(|election| (election.id.to_string(), ContestOrder::of_election(election)))
+            .collect();
+
+        Ok(ReportRenderer {
+            config,
+            user_templates,
+            system_template,
+            contest_orders,
+            no_contest_order: ContestOrder::default(),
+        })
+    }
+
+    /// The variables of the system template: `variables`, then the pipe's
+    /// extra data and number format.
+    fn system_variables(
+        config: &PipeConfigGenerateReports,
+        mut variables: Map<String, serde_json::Value>,
+    ) -> Map<String, serde_json::Value> {
+        if let serde_json::Value::Object(obj) = &config.extra_data {
+            for (key, value) in obj {
+                variables.insert(key.clone(), value.clone());
+            }
+        }
+        if let Some(policy) = config.number_format_policy {
+            variables.insert(NUMBER_FORMAT_POLICY_VARIABLE.to_string(), json!(policy));
+        }
+        variables
+    }
+
+    fn contest_order(&self, reports: &[ReportData]) -> &ContestOrder {
+        reports
+            .first()
+            .and_then(|report| self.contest_orders.get(&report.election_id))
+            .unwrap_or(&self.no_contest_order)
+    }
+}
+
+/// The contests of one area, each with its own entry for the area.
 #[derive(Debug, Clone)]
 struct InputConfigAreaContest<'a> {
     area: &'a InputAreaConfig,
-    contests: Vec<&'a InputContestConfig>,
+    contests: Vec<(&'a InputContestConfig, &'a InputAreaConfig)>,
+}
+
+/// The areas of an election with their contests, in the order each area
+/// first appears in the contest list.
+fn group_contests_by_area(election_input: &InputElectionConfig) -> Vec<InputConfigAreaContest<'_>> {
+    let mut positions: HashMap<Uuid, usize> = HashMap::new();
+    let mut groups: Vec<InputConfigAreaContest> = vec![];
+    for contest in &election_input.contest_list {
+        for area in &contest.area_list {
+            match positions.get(&area.id) {
+                Some(&position) => groups[position].contests.push((contest, area)),
+                None => {
+                    positions.insert(area.id, groups.len());
+                    groups.push(InputConfigAreaContest {
+                        area,
+                        contests: vec![(contest, area)],
+                    });
+                }
+            }
+        }
+    }
+    groups
 }
 
 /// Helper function to calculate percentage of a number
@@ -998,15 +1225,11 @@ pub struct ElectionResultReport {
 impl Pipe for GenerateReports {
     #[instrument(err, skip_all, name = "GenerateReports::exec")]
     fn exec(&self) -> Result<()> {
-        let mark_winners_dir = self
-            .pipe_inputs
-            .cli
-            .output_dir
-            .as_path()
-            .join(PipeNameOutputDir::MarkWinners.as_ref());
-
-        let config = self.get_config()?; // Assuming config is shareable (Sync+Clone) or created/cloned per thread if needed
-        let tally_type = config.tally_type; // Assuming config is shareable (Sync+Clone) or created/cloned per thread if needed
+        // The config is parsed and its templates compiled once for every
+        // report of this run.
+        let renderer = self.report_renderer()?;
+        let config = &renderer.config;
+        let tally_type = config.tally_type.clone();
 
         let multi_contest_encrypt = config
             .tally_session_configuration
@@ -1018,10 +1241,9 @@ impl Pipe for GenerateReports {
             })
             .unwrap_or(false);
 
-        // 1. Parallelize processing of each election_input
         self.pipe_inputs
             .election_list
-            .par_iter() // <- PARALLELIZED
+            .par_iter()
             .try_for_each(|election_input| -> Result<()> {
                 let consolidated_report_policy = election_input
                     .presentation
@@ -1031,140 +1253,28 @@ impl Pipe for GenerateReports {
                 let is_consolidated_report = tally_type == TallyType::ELECTORAL_RESULTS
                     && consolidated_report_policy == ConsolidatedReportPolicy::GENERATE;
 
-                // Added Result<()> for try_for_each
                 let areas_map: HashMap<String, TreeNodeArea> = election_input
                     .areas
                     .iter()
                     .map(|area| (area.id.clone(), area.clone()))
                     .collect();
 
-                // 2. Parallelize processing of contest_list for generating initial contest_reports
-                let mut contest_reports: Vec<ReportData> = election_input // Ensure ReportData is Send
+                // One report per contest, over all its areas.
+                let mut contest_reports: Vec<ReportData> = election_input
                     .contest_list
-                    .par_iter() // <- PARALLELIZED
+                    .par_iter()
                     .map(|contest_input| {
-                        // OPTIMIZATION/CLARIFICATION for inner area processing:
-                        // The original code collected ReportData from area_list_chunk.par_iter().map()
-                        // but then discarded the Vec<ReportData>. If the goal is side-effects
-                        // (calling self.make_report) and error propagation, try_for_each is clearer.
-                        // If ReportData from these calls IS needed, this part needs to be reworked
-                        // to properly collect all generated ReportData items.
-
-                        // Assuming make_report is primarily for side-effects (e.g., writing files)
-                        // and its Result is for error checking.
-                        contest_input.area_list.par_iter().try_for_each(
-                            |area_input| -> Result<()> {
-                                let base_tally_sheet_path = PipeInputs::build_path(
-                                    &mark_winners_dir,
-                                    &area_input.election_id,
-                                    Some(&area_input.contest_id),
-                                    Some(&area_input.id),
-                                );
-                                let tally_sheet_paths =
-                                    list_tally_sheet_subfolders(&base_tally_sheet_path);
-                                let tally_sheet_ids = tally_sheet_paths
-                                    .iter()
-                                    .map(|tally_sheet_path| -> Result<String> {
-                                        PipeInputs::get_tally_sheet_id_from_path(&tally_sheet_path)
-                                            .ok_or(Error::UnexpectedError(
-                                                "Can't read tally sheet id from path".into(),
-                                            ))
-                                    })
-                                    .collect::<Result<Vec<String>>>()?;
-
-                                if !tally_sheet_ids.is_empty() {
-                                    // Changed from tally_sheet_ids.len() > 0
-                                    for tally_sheet_id in tally_sheet_ids {
-                                        self.make_report(
-                                            &election_input.id,
-                                            &election_input.name,
-                                            &election_input.alias,
-                                            &election_input.description,
-                                            &election_input.dates,
-                                            &election_input.annotations,
-                                            &election_input.election_event_annotations,
-                                            Some(&contest_input.id),
-                                            Some(area_input.area.clone().into()),
-                                            contest_input.contest.clone(),
-                                            false,
-                                            Some(tally_sheet_id), // Note: This was &tally_sheet_id, ensure make_report expects String or &str
-                                            config.enable_pdfs,
-                                            true,
-                                            None,
-                                            &areas_map,
-                                        )?; // Propagate error
-                                    }
-                                }
-
-                                let has_aggregate = self.has_aggregate(
-                                    &election_input.id,
-                                    Some(&contest_input.id),
-                                    &area_input.id,
-                                );
-                                if has_aggregate {
-                                    self.make_report(
-                                        &election_input.id,
-                                        &election_input.name,
-                                        &election_input.alias,
-                                        &election_input.description,
-                                        &election_input.dates,
-                                        &election_input.annotations,
-                                        &election_input.election_event_annotations,
-                                        Some(&contest_input.id),
-                                        Some(area_input.area.clone().into()),
-                                        contest_input.contest.clone(),
-                                        true,
-                                        None,
-                                        config.enable_pdfs,
-                                        true,
-                                        None,
-                                        &areas_map,
-                                    )?; // Propagate error
-                                }
-                                self.make_report(
-                                    &election_input.id,
-                                    &election_input.name,
-                                    &election_input.alias,
-                                    &election_input.description,
-                                    &election_input.dates,
-                                    &election_input.annotations,
-                                    &election_input.election_event_annotations,
-                                    Some(&contest_input.id),
-                                    Some(area_input.area.clone().into()),
-                                    contest_input.contest.clone(),
-                                    false,
-                                    None,
-                                    config.enable_pdfs,
-                                    true,
-                                    None,
-                                    &areas_map,
-                                )?; // Propagate error (Original code implicitly returned this)
-                                Ok(())
-                            },
-                        )?; // End of par_iter().try_for_each over area_list for a contest_input
-
-                        // This report is for the contest itself, after its areas are processed
-                        let contest_report = self.make_report(
-                            &election_input.id,
-                            &election_input.name,
-                            &election_input.alias,
-                            &election_input.description,
-                            &election_input.dates,
-                            &election_input.annotations,
-                            &election_input.election_event_annotations,
-                            Some(&contest_input.id),
+                        self.make_report(
+                            &renderer,
+                            election_input,
+                            contest_input,
                             None,
-                            contest_input.contest.clone(),
                             false,
                             None,
-                            config.enable_pdfs,
-                            true,
-                            None,
                             &areas_map,
-                        )?;
-                        Ok(contest_report)
+                        )
                     })
-                    .collect::<Result<Vec<ReportData>>>()?; // Collect contest-level reports
+                    .collect::<Result<Vec<ReportData>>>()?;
 
                 // add summary election report
                 let election_census = election_input.clone().census;
@@ -1256,12 +1366,13 @@ impl Pipe for GenerateReports {
                     contest_reports.push(summary_election_report.unwrap());
                 }
 
-                // write report for the current election (remains sequential for this election_input task)
+                // write report for the current election
                 let result_hash = self.write_report(
+                    &renderer,
                     &election_input.id,
                     None,
                     None,
-                    contest_reports.clone(), // Now correctly using the collected contest_reports
+                    &contest_reports,
                     false,
                     None,
                     config.enable_pdfs,
@@ -1271,95 +1382,36 @@ impl Pipe for GenerateReports {
                     false,
                 )?;
 
-                // make area reports with all contests related to each area
-                // Construction of area_contests_map remains sequential for simplicity here.
-                // If election_input.contest_list is very large, this part could also be a candidate
-                // for more complex parallel collection if it becomes a bottleneck.
-                let mut area_contests_map: HashMap<String, InputConfigAreaContest> = HashMap::new();
-                election_input.contest_list.iter().for_each(|contest| {
-                    contest.area_list.iter().for_each(|area| {
-                        area_contests_map
-                            .entry(area.id.to_string())
-                            .and_modify(|entry| entry.contests.push(contest)) // Ensure contest is cloneable or references are fine
-                            .or_insert_with(|| InputConfigAreaContest {
-                                area: area, // Ensure lifetime of area is suitable or it's cloned
-                                contests: vec![contest],
-                            });
-                    });
-                });
+                // Per area: one report per area-contest, then the area report
+                // with all of them. Each area's reports are dropped once
+                // written, unless the consolidated report needs them.
+                let mut area_contests_reports: Vec<ReportData> =
+                    group_contests_by_area(election_input)
+                        .par_iter()
+                        .map(|area_contests| {
+                            self.make_area_reports(
+                                &renderer,
+                                election_input,
+                                area_contests,
+                                &result_hash,
+                                &areas_map,
+                                is_consolidated_report,
+                            )
+                        })
+                        .collect::<Result<Vec<Vec<ReportData>>>>()?
+                        .into_iter()
+                        .flatten()
+                        .collect();
 
-                // 3. Parallelize processing of each area in area_contests_map
-                let mut area_contests_reports: Vec<ReportData> = area_contests_map
-                    .par_iter()
-                    .map(|(_area_id, area_contests)| -> Result<Vec<ReportData>> {
-                        let matching_area_contests = area_contests.contests.clone();
-                        let area_config: &InputAreaConfig = area_contests.area;
-
-                        let contests_report: Vec<ReportData> = matching_area_contests
-                            .chunks(PARALLEL_CHUNK_SIZE)
-                            .map(|contest_list_chunk| {
-                                contest_list_chunk
-                                    .par_iter()
-                                    .map(|contest_input| {
-                                        self.make_report(
-                                            &election_input.id,
-                                            &election_input.name,
-                                            &election_input.alias,
-                                            &election_input.description,
-                                            &election_input.dates,
-                                            &election_input.annotations,
-                                            &election_input.election_event_annotations,
-                                            Some(&contest_input.id),
-                                            Some(area_config.area.clone().into()),
-                                            contest_input.contest.clone(),
-                                            false,
-                                            None,
-                                            config.enable_pdfs,
-                                            false,
-                                            Some(result_hash.clone()),
-                                            &areas_map,
-                                        )
-                                    })
-                                    .collect::<Result<Vec<ReportData>>>()
-                            })
-                            .collect::<Result<Vec<Vec<ReportData>>>>()?
-                            .into_iter()
-                            .flatten()
-                            .collect();
-
-                        self.write_report(
-                            &election_input.id,
-                            None,
-                            Some(&area_config.id),
-                            contests_report.clone(),
-                            false,
-                            None,
-                            config.enable_pdfs,
-                            true,
-                            Some(result_hash.clone()),
-                            &areas_map,
-                            false,
-                        )?;
-
-                        if is_consolidated_report {
-                            Ok(contests_report)
-                        } else {
-                            Ok(vec![])
-                        }
-                    })
-                    .collect::<Result<Vec<Vec<ReportData>>>>()?
-                    .into_iter()
-                    .flatten()
-                    .collect(); // End of par_iter().try_for_each over area_contests_map
-
-                if (is_consolidated_report && area_contests_reports.len() > 0) {
+                if is_consolidated_report && !area_contests_reports.is_empty() {
                     area_contests_reports.extend(contest_reports);
 
-                    let result_hash = self.write_report(
+                    self.write_report(
+                        &renderer,
                         &election_input.id,
                         None,
                         None,
-                        area_contests_reports,
+                        &area_contests_reports,
                         false,
                         None,
                         config.enable_pdfs,
@@ -1371,7 +1423,7 @@ impl Pipe for GenerateReports {
                 }
 
                 Ok(())
-            }) // End of par_iter().try_for_each over election_list
+            })
     }
 }
 
@@ -2454,3 +2506,7 @@ mod number_format_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod synthetic_tally_tests;
