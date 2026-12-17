@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4999/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4999/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.58d0b171.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.74c7268e.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4999/assets/js/main.405d730c.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -415,8 +415,8 @@ Only a service with a memory limit is judged: without one its peak depends on th
 release 10.1 run on a 58 GB host saw Keycloak&#x27;s JVM reach 10.5 GB), so it is reported, recorded and
 marked <code>report-only</code> in the table, whose note says why. The databases (<code>postgres</code>, <code>postgres-b4v6</code>,
 <code>postgres-b3</code>, <code>immudb</code>), Keycloak, whose JVM heap grows to its maximum, and Windmill, whose peak
-moved from 807 to 998 MiB over three OVCS runs of the same work, are judged against their limit
-only, their median shown but never failing:
+moved from 807 to 998 MiB over three OVCS runs of the same work, and harvest, whose peak moved
+from 115 to 201 MiB over runs of the same work, are judged against their limit only, their median shown but never failing:
 with the default 128 MB of shared buffers PostgreSQL&#x27;s working set is mostly the page cache it keeps
 active, which moved by 700 MiB between two OVCS runs of the same work, and immudb&#x27;s is mostly its
 in-memory index and page cache (929 to 1,050 MiB in three release 10.1 runs). Each limit leaves the
