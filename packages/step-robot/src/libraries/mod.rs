@@ -38,6 +38,7 @@ pub mod process;
 pub mod product;
 pub mod py;
 pub mod python_random;
+pub mod random_election;
 pub mod review_rules;
 pub mod scratch;
 pub mod settings;
@@ -74,5 +75,7 @@ pub fn all() -> Vec<LibraryDef> {
         plurality_election::library(),
         velvet_count::library(),
         voter_options::library(),
+        random_election::library(),
+        random_election::stack::library(),
     ]
 }
