@@ -530,31 +530,21 @@ async fn get_messages(
 ) -> Result<Vec<B3MessageRow>> {
     let now = Instant::now();
 
-    let mut offset: usize = 0;
-    let mut start = get(
-        client,
-        board_name,
-        last_id,
-        Some(PG_DEFAULT_LIMIT),
-        Some(offset),
-    )
-    .await?;
-    // let mut messages = last_batch.clone();
-    let mut last_batch_len = start.len();
-    // while PG_DEFAULT_LIMIT == last_batch.len() {
-    while PG_DEFAULT_LIMIT == last_batch_len {
-        offset += last_batch_len;
-        let next = get(
-            client,
-            board_name,
-            last_id,
-            Some(PG_DEFAULT_LIMIT),
-            Some(offset),
-        )
-        .await?;
-        last_batch_len = next.len();
-        // messages.extend(last_batch.clone());
+    // Keyset paging: each page starts after the last id of the one before.
+    // Paging by OFFSET made the database read and skip every earlier row
+    // for each page, quadratic in the size of the board.
+    let mut start: Vec<B3MessageRow> = Vec::new();
+    let mut cursor = last_id;
+    loop {
+        let next = get(client, board_name, cursor, Some(PG_DEFAULT_LIMIT), Some(0)).await?;
+        let page_len = next.len();
+        if let Some(last) = next.last() {
+            cursor = last.id;
+        }
         start.extend(next);
+        if page_len < PG_DEFAULT_LIMIT {
+            break;
+        }
     }
 
     tracing::trace!(
@@ -1256,6 +1246,45 @@ pub(crate) mod tests {
         assert_eq!(msg.statement_kind, board_message.statement_kind);
         assert_eq!(msg.message, board_message.message);
         assert_eq!(msg.version, board_message.version);
+    }
+
+    /// More messages than fit in a page, read back whole and in order, also
+    /// from a starting id that is not a page boundary.
+    #[tokio::test]
+    #[ignore]
+    #[serial]
+    pub async fn test_get_messages_pages_by_id() {
+        let mut client = set_up().await;
+        client.create_board_ine(TEST_BOARD).await.unwrap();
+        let count = 2 * PG_DEFAULT_LIMIT + 7;
+        // (sender_pk, statement_kind, batch, mix_number) is unique, so each
+        // row has its own batch
+        let messages: Vec<B3MessageRow> = (0..count)
+            .map(|batch| B3MessageRow {
+                id: 1,
+                created: crate::timestamp(),
+                sender_pk: "".to_string(),
+                statement_timestamp: crate::timestamp(),
+                statement_kind: "".to_string(),
+                batch: batch as i32,
+                mix_number: 0,
+                message: vec![],
+                version: "".to_string(),
+            })
+            .collect();
+        client.insert_messages(TEST_BOARD, &messages).await.unwrap();
+
+        let all = client.get_messages(TEST_BOARD, -1).await.unwrap();
+        assert_eq!(all.len(), count);
+        assert!(all.windows(2).all(|pair| pair[0].id < pair[1].id));
+        let batches: Vec<i32> = all.iter().map(|row| row.batch).collect();
+        assert_eq!(batches, (0..count as i32).collect::<Vec<_>>());
+
+        let from = all[PG_DEFAULT_LIMIT - 3].id;
+        let rest = client.get_messages(TEST_BOARD, from).await.unwrap();
+        assert_eq!(rest.len(), count - (PG_DEFAULT_LIMIT - 2));
+        assert_eq!(rest.first().unwrap().id, all[PG_DEFAULT_LIMIT - 2].id);
+        assert_eq!(rest.last().unwrap().id, all.last().unwrap().id);
     }
 
     #[tokio::test]
