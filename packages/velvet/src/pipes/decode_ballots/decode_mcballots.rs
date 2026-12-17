@@ -154,7 +154,12 @@ impl Pipe for DecodeMCBallots {
                 HashMap::new();
 
             for (area_id, unsorted_contests) in area_contest_map {
-                let mut contests = unsorted_contests.contests.clone();
+                // One area's contests at a time: the codec takes owned ones.
+                let mut contests: Vec<Contest> = unsorted_contests
+                    .contests
+                    .iter()
+                    .map(|contest| Contest::clone(contest))
+                    .collect();
                 contests.sort_by_key(|c| c.id.clone());
                 let area_ballots_dir = PipeInputs::mcballots_path(
                     self.pipe_inputs.root_path_ballots.as_path(),

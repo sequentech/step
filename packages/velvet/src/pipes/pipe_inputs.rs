@@ -453,21 +453,24 @@ pub struct InputElectionConfig {
     pub presentation: Option<ElectionPresentation>,
 }
 
+/// The contests of one area. They are borrowed from the election's contest
+/// list, which holds each contest once, rather than copied for every area
+/// they run in.
 #[derive(Debug, Clone)]
-pub struct AreaContest {
+pub struct AreaContest<'a> {
     pub area_name: String,
-    pub contests: Vec<Contest>,
+    pub contests: Vec<&'a Contest>,
 }
 
 impl InputElectionConfig {
     #[instrument(skip_all)]
-    pub(crate) fn get_area_contest_map(&self) -> HashMap<Uuid, AreaContest> {
-        let mut ret: HashMap<Uuid, AreaContest> = HashMap::new();
+    pub(crate) fn get_area_contest_map(&self) -> HashMap<Uuid, AreaContest<'_>> {
+        let mut ret: HashMap<Uuid, AreaContest<'_>> = HashMap::new();
 
         for contest_input in &self.contest_list {
             for area_input in &contest_input.area_list {
                 let key = area_input.id;
-                let value = contest_input.contest.clone();
+                let value = &contest_input.contest;
                 let area_name = area_input.area.name.clone();
                 if let Some(area_contests) = ret.get_mut(&key) {
                     area_contests.contests.push(value);
@@ -555,6 +558,105 @@ impl Into<TreeNodeArea> for &AreaConfig {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    fn area_input(
+        area_id: Uuid,
+        election_id: Uuid,
+        contest_id: Uuid,
+        name: &str,
+    ) -> InputAreaConfig {
+        InputAreaConfig {
+            id: area_id,
+            election_id,
+            contest_id,
+            census: 0,
+            auditable_votes: 0,
+            path: PathBuf::new(),
+            area: AreaConfig {
+                id: area_id,
+                name: name.to_string(),
+                tenant_id: Uuid::nil(),
+                election_event_id: Uuid::nil(),
+                election_id,
+                census: 0,
+                parent_id: None,
+                auditable_votes: 0,
+                votes_by_channel: None,
+            },
+        }
+    }
+
+    /// Each area lists the contests that run in it, in contest list order,
+    /// as the election's own contests rather than copies of them.
+    #[test]
+    fn the_area_contest_map_borrows_the_election_contests() {
+        let election_id = Uuid::new_v4();
+        let areas: Vec<Uuid> = (0..3).map(|_| Uuid::new_v4()).collect();
+        let contest_list: Vec<InputContestConfig> = (0..3)
+            .map(|index| {
+                let contest_id = Uuid::new_v4();
+                InputContestConfig {
+                    id: contest_id,
+                    election_id,
+                    contest: Contest {
+                        id: contest_id.to_string(),
+                        election_id: election_id.to_string(),
+                        name: Some(format!("Contest {index}")),
+                        ..Default::default()
+                    },
+                    // contest 0 in every area, contest 1 in the first two,
+                    // contest 2 in the last
+                    area_list: areas
+                        .iter()
+                        .enumerate()
+                        .filter(|(area_index, _)| match index {
+                            0 => true,
+                            1 => *area_index < 2,
+                            _ => *area_index == 2,
+                        })
+                        .map(|(area_index, area_id)| {
+                            area_input(
+                                *area_id,
+                                election_id,
+                                contest_id,
+                                &format!("Area {area_index}"),
+                            )
+                        })
+                        .collect(),
+                    path: PathBuf::new(),
+                }
+            })
+            .collect();
+        let election = InputElectionConfig {
+            id: election_id,
+            name: String::new(),
+            alias: String::new(),
+            description: String::new(),
+            dates: None,
+            annotations: HashMap::new(),
+            election_event_annotations: HashMap::new(),
+            ballot_styles: vec![],
+            contest_list,
+            path: PathBuf::new(),
+            census: 0,
+            total_votes: 0,
+            areas: vec![],
+            presentation: None,
+        };
+
+        let map = election.get_area_contest_map();
+
+        assert_eq!(map.len(), 3);
+        let contests = &election.contest_list;
+        for (area_index, expected) in [vec![0, 1], vec![0, 1], vec![0, 2]].iter().enumerate() {
+            let area_contests = &map[&areas[area_index]];
+            assert_eq!(area_contests.area_name, format!("Area {area_index}"));
+            assert_eq!(area_contests.contests.len(), expected.len());
+            for (contest, index) in area_contests.contests.iter().zip(expected) {
+                assert!(std::ptr::eq(*contest, &contests[*index].contest));
+            }
+        }
+    }
 
     #[test]
     fn a_batch_counted_once_keeps_the_plain_file_name() {
