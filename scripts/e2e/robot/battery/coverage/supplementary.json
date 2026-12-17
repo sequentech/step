@@ -233,5 +233,30 @@
     "suite": "scripts/e2e/robot/battery/portal/review-rules.robot",
     "case": "R32 At most 2, confirm unfilled, confirmation on, audit in help, custom order: Alice alone is flagged as under-voted",
     "reason": "One of the 32 cells of the review family's full grid decided by the release core code; the family file names the rows that carry its pairs, matched controls and four corners."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/tally/random_elections.robot",
+    "case": "Velvet counts the random elections of the fixed seeds and the pinned elections as the reference does",
+    "reason": "Draws whole elections from seeds over the planning model's feasible rows and compares velvet with an independent reference count; it observes no one configuration level, so no row names it."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/tally/random_elections.robot",
+    "case": "Velvet counts the random election of RANDOM_SEED as the reference does",
+    "reason": "Replays one seeded random election against the reference count; the seed, not a configuration row, chooses its levels."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/tally/random_election_stack.robot",
+    "case": "The stack stores the results of the random election of RANDOM_SEED as the reference counts them",
+    "reason": "Runs one seeded random election end to end and compares the stored results with the reference count; the seed, not a configuration row, chooses its levels."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/tally/random_election_stack.robot",
+    "case": "The stack stores the results of the pinned stack elections as the reference counts them",
+    "reason": "Runs the pinned elections of tally/random-seeds.json end to end and compares the stored results with the reference count; the pinned election, not a configuration row, chooses its levels."
+  },
+  {
+    "suite": "scripts/e2e/robot/battery/election/enum_schema.robot",
+    "case": "The committed Rust enum schema is the one sequent-core's types give",
+    "reason": "Keeps the coverage gate's input, the committed Rust enum schema, equal to what sequent-core's types give; it observes no configuration level, so no row names it."
   }
 ]

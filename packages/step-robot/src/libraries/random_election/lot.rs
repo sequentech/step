@@ -1,0 +1,354 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Redoes a lot velvet drew, from the procedure its record names
+//! (`velvet-lot-v1:sha256-chacha20-rejection`,
+//! `packages/velvet/src/pipes/do_tally/lot.rs`), without velvet's code: the
+//! draw's key is SHA-256 over the seed, the scope and the tie; the stream is
+//! ChaCha20 under that key with nonce and counter starting at zero, read as
+//! little-endian 64-bit words; a word above `u64::MAX - (2^64 mod n)` is
+//! skipped and the next one taken modulo `n` picks the index among the tied
+//! candidates sorted by id.
+
+use serde_json::Value as Json;
+use sha2::{Digest, Sha256};
+
+/// The procedure this module redoes.
+pub const ALGORITHM: &str = "velvet-lot-v1:sha256-chacha20-rejection";
+
+/// The seed every lot of a core-lane count of the election of `seed` is drawn
+/// from: the seed in 64 hexadecimal digits. Velvet gets it as the do-tally
+/// pipe's `lot_seed`, so the same election draws the same lots every run.
+pub fn seed_for(election_seed: u64) -> String {
+    format!("{election_seed:064x}")
+}
+
+fn quarter(state: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize) {
+    state[a] = state[a].wrapping_add(state[b]);
+    state[d] = (state[d] ^ state[a]).rotate_left(16);
+    state[c] = state[c].wrapping_add(state[d]);
+    state[b] = (state[b] ^ state[c]).rotate_left(12);
+    state[a] = state[a].wrapping_add(state[b]);
+    state[d] = (state[d] ^ state[a]).rotate_left(8);
+    state[c] = state[c].wrapping_add(state[d]);
+    state[b] = (state[b] ^ state[c]).rotate_left(7);
+}
+
+/// The ChaCha20 block of `key` at `counter` (words 12 and 13) and `nonce`
+/// (words 14 and 15).
+fn block(key: &[u8; 32], counter: u64, nonce: [u32; 2]) -> [u32; 16] {
+    let mut input = [0u32; 16];
+    input[..4].copy_from_slice(&[0x6170_7865, 0x3320_646e, 0x7962_2d32, 0x6b20_6574]);
+    for (word, bytes) in input[4..12].iter_mut().zip(key.chunks_exact(4)) {
+        *word = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    }
+    input[12] = counter as u32;
+    input[13] = (counter >> 32) as u32;
+    input[14] = nonce[0];
+    input[15] = nonce[1];
+    let mut state = input;
+    for _ in 0..10 {
+        quarter(&mut state, 0, 4, 8, 12);
+        quarter(&mut state, 1, 5, 9, 13);
+        quarter(&mut state, 2, 6, 10, 14);
+        quarter(&mut state, 3, 7, 11, 15);
+        quarter(&mut state, 0, 5, 10, 15);
+        quarter(&mut state, 1, 6, 11, 12);
+        quarter(&mut state, 2, 7, 8, 13);
+        quarter(&mut state, 3, 4, 9, 14);
+    }
+    for (out, original) in state.iter_mut().zip(input) {
+        *out = out.wrapping_add(original);
+    }
+    state
+}
+
+/// The 64-bit words of the ChaCha20 stream of `key`.
+fn words(key: [u8; 32]) -> impl Iterator<Item = u64> {
+    (0u64..).flat_map(move |counter| {
+        let block = block(&key, counter, [0, 0]);
+        (0..8).map(move |pair| u64::from(block[2 * pair]) | (u64::from(block[2 * pair + 1]) << 32))
+    })
+}
+
+/// The index the lot of `seed` (64 hexadecimal digits) draws in `scope` for
+/// a tie in `round` of `tied` (sorted by id) with `votes` each.
+///
+/// # Errors
+/// When the seed is not 32 bytes in hexadecimal, or nobody is tied.
+pub fn index(
+    seed: &str,
+    scope: &str,
+    round: Option<u64>,
+    votes: u64,
+    tied: &[String],
+) -> Result<usize, String> {
+    let seed = hex::decode(seed).map_err(|error| format!("lot seed {seed:?}: {error}"))?;
+    if seed.len() != 32 {
+        return Err(format!("lot seed of {} bytes, not 32", seed.len()));
+    }
+    if tied.is_empty() {
+        return Err("a lot among nobody".to_string());
+    }
+    let mut hasher = Sha256::new();
+    hasher.update(ALGORITHM.as_bytes());
+    hasher.update([0u8]);
+    hasher.update(&seed);
+    hasher.update(scope.as_bytes());
+    hasher.update([0u8]);
+    if let Some(round) = round {
+        hasher.update(round.to_string().as_bytes());
+    }
+    hasher.update([0u8]);
+    hasher.update(votes.to_string().as_bytes());
+    hasher.update([0u8]);
+    for id in tied {
+        hasher.update(id.as_bytes());
+        hasher.update([0u8]);
+    }
+    let key: [u8; 32] = hasher.finalize().into();
+    let n = tied.len() as u64;
+    let limit = u64::MAX - (u64::MAX % n + 1) % n;
+    words(key)
+        .find(|word| *word <= limit)
+        .map(|word| (word % n) as usize)
+        .ok_or_else(|| "the stream ended".to_string())
+}
+
+fn text(value: &Json) -> String {
+    value.as_str().unwrap_or_default().to_string()
+}
+
+fn ids(value: &Json) -> Vec<String> {
+    value.as_array().into_iter().flatten().map(text).collect()
+}
+
+/// What is wrong with the lot record `record` (`LotRecord`): drawn by
+/// another procedure or from another seed than `seed` (when the caller gave
+/// velvet one), or a draw this module does not redo from the record's seed
+/// and scope.
+pub fn check_record(record: &Json, at: &str, seed: Option<&str>) -> Vec<String> {
+    let mut found = Vec::new();
+    if record["algorithm"] != ALGORITHM {
+        found.push(format!(
+            "{at}: lot drawn by {}, not {ALGORITHM}",
+            record["algorithm"]
+        ));
+        return found;
+    }
+    let recorded = text(&record["seed"]);
+    if let Some(seed) = seed {
+        if recorded != seed {
+            found.push(format!(
+                "{at}: lot seed {recorded}, but velvet was given {seed}"
+            ));
+        }
+    }
+    let scope = text(&record["scope"]);
+    for (number, draw) in record["draws"].as_array().into_iter().flatten().enumerate() {
+        let tied = ids(&draw["tied_candidate_ids"]);
+        let mut sorted = tied.clone();
+        sorted.sort();
+        sorted.dedup();
+        if draw["draw_index"].as_u64() != Some(number as u64) || sorted != tied {
+            found.push(format!(
+                "{at}: lot draw {number} is out of order or its tie unsorted: {draw}"
+            ));
+            continue;
+        }
+        let round = draw["round"].as_u64();
+        let votes = draw["vote_count"].as_u64().unwrap_or(0);
+        match index(&recorded, &scope, round, votes, &tied) {
+            Ok(expected) => {
+                let chosen = text(&draw["chosen_candidate_id"]);
+                if draw["chosen_index"].as_u64() != Some(expected as u64)
+                    || tied.get(expected) != Some(&chosen)
+                {
+                    found.push(format!(
+                        "{at}: lot draw {number} chose {chosen:?}, the seed draws {:?} among {tied:?}",
+                        tied.get(expected)
+                    ));
+                }
+            }
+            Err(error) => found.push(format!("{at}: lot draw {number}: {error}")),
+        }
+    }
+    found
+}
+
+/// What is wrong with the lots of a contest result (`ContestResult`, or the
+/// annotations windmill stores with it): each record as [`check_record`]
+/// says, and each decision taken by lot must be a recorded draw: an
+/// instant-runoff round's `Random` resolution (`process_results`) and a tie
+/// for the last seats (`tie_break`), whose drawn candidates are the ones it
+/// elects.
+pub fn check_result(result: &Json, at: &str, seed: Option<&str>) -> Vec<String> {
+    let mut found = Vec::new();
+    let runoff = &result["process_results"];
+    if !runoff["lot"].is_null() {
+        found.extend(check_record(&runoff["lot"], at, seed));
+    }
+    let draws = runoff["lot"]["draws"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    for resolution in runoff["tie_resolutions"].as_array().into_iter().flatten() {
+        if resolution["method_used"] != "Random" {
+            continue;
+        }
+        let recorded = draws.iter().any(|draw| {
+            draw["round"] == resolution["round_number"]
+                && draw["chosen_candidate_id"] == resolution["resolved_by_candidate_id"]
+                && draw["tied_candidate_ids"] == resolution["tied_candidate_ids"]
+        });
+        if !recorded {
+            found.push(format!(
+                "{at}: the tie settled by lot {resolution} is not a recorded draw"
+            ));
+        }
+    }
+    let seats = &result["tie_break"];
+    if seats.is_null() {
+        return found;
+    }
+    let lot = &seats["lot"];
+    if seats["tie_breaking_policy"] == "random" {
+        if lot.is_null() {
+            found.push(format!(
+                "{at}: a tie for the last seats settled by lot without a record"
+            ));
+            return found;
+        }
+        found.extend(check_record(lot, at, seed));
+        let drawn: Vec<String> = lot["draws"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|draw| text(&draw["chosen_candidate_id"]))
+            .collect();
+        if drawn != ids(&seats["elected_candidate_ids"]) {
+            found.push(format!(
+                "{at}: the lot drew {drawn:?} for the last seats, {} are elected",
+                seats["elected_candidate_ids"]
+            ));
+        }
+    } else if !lot.is_null() {
+        found.push(format!(
+            "{at}: a lot drawn for a tie left to an external procedure"
+        ));
+    }
+    found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// RFC 8439, 2.3.2: the block function's test vector. Its 96-bit nonce
+    /// and 32-bit counter are words 12 to 15 as here.
+    #[test]
+    fn the_block_function_matches_rfc_8439() {
+        let key: Vec<u8> = (0u8..32).collect();
+        let key: [u8; 32] = key.try_into().unwrap();
+        // Counter 1 in word 12, nonce 00000009 0000004a 00000000 in words 13-15.
+        let counter = 1u64 | (0x0900_0000u64 << 32);
+        let out = block(&key, counter, [0x4a00_0000, 0]);
+        let expected: [u32; 16] = [
+            0xe4e7_f110,
+            0x1559_3bd1,
+            0x1fdd_0f50,
+            0xc471_20a3,
+            0xc7f4_d1c7,
+            0x0368_c033,
+            0x9aaa_2204,
+            0x4e6c_d4c3,
+            0x4664_82d2,
+            0x09aa_9f07,
+            0x05d7_c214,
+            0xa202_8bd9,
+            0xd19c_12b5,
+            0xb94e_16de,
+            0xe883_d0cb,
+            0x4e3c_50a2,
+        ];
+        assert_eq!(out, expected);
+    }
+
+    /// The draws velvet's own implementation pins
+    /// (`the_procedure_draws_the_pinned_candidates`,
+    /// `packages/velvet/src/pipes/do_tally/lot.rs`).
+    #[test]
+    fn the_draws_are_the_ones_velvet_pins() {
+        let seed = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+        let tied: Vec<String> = (0..1000).map(|i| format!("{i:04}")).collect();
+        let scope = "election__e/contest__c";
+        let drawn = [
+            index(seed, scope, Some(1), 2, &tied).unwrap(),
+            index(seed, scope, None, 0, &tied).unwrap(),
+            index(seed, scope, Some(3), 5, &tied[..3]).unwrap(),
+        ];
+        assert_eq!(drawn, [841, 517, 0]);
+    }
+
+    #[test]
+    fn a_draw_is_a_function_of_the_seed_the_scope_and_the_tie() {
+        let tied: Vec<String> = (0..1000).map(|i| format!("{i:04}")).collect();
+        let seed = seed_for(161);
+        let base = index(&seed, "s", Some(1), 2, &tied).unwrap();
+        assert_eq!(base, index(&seed, "s", Some(1), 2, &tied).unwrap());
+        assert_ne!(base, index(&seed, "t", Some(1), 2, &tied).unwrap());
+        assert_ne!(base, index(&seed, "s", None, 2, &tied).unwrap());
+        assert_ne!(base, index(&seed_for(162), "s", Some(1), 2, &tied).unwrap());
+        assert!(index("00", "s", None, 0, &tied).is_err());
+        assert!(index(&seed, "s", None, 0, &[]).is_err());
+    }
+
+    #[test]
+    fn the_election_seed_gives_a_32_byte_lot_seed() {
+        assert_eq!(seed_for(1).len(), 64);
+        assert!(seed_for(u64::MAX).ends_with("ffffffffffffffff"));
+    }
+
+    fn seat_result(seed: &str, chosen: &str) -> Json {
+        let tied = vec!["a".to_string(), "b".to_string(), "c".to_string()];
+        let index = index(seed, "s", None, 4, &tied).unwrap();
+        serde_json::json!({"tie_break": {
+            "tie_breaking_policy": "random",
+            "elected_candidate_ids": [chosen],
+            "lot": {"algorithm": ALGORITHM, "seed": seed, "scope": "s", "draws": [{
+                "draw_index": 0, "round": null, "vote_count": 4, "tied_candidate_ids": tied,
+                "chosen_index": index, "chosen_candidate_id": chosen,
+            }]},
+        }})
+    }
+
+    #[test]
+    fn a_recorded_lot_must_be_the_seed_s_draw() {
+        let seed = seed_for(7);
+        let tied = ["a", "b", "c"];
+        let chosen = tied[index(&seed, "s", None, 4, &tied.map(String::from)).unwrap()];
+        assert!(check_result(&seat_result(&seed, chosen), "x", Some(&seed)).is_empty());
+        // Given another seed than the one recorded.
+        assert_eq!(
+            check_result(&seat_result(&seed, chosen), "x", Some(&seed_for(8))).len(),
+            1
+        );
+        // Another candidate than the seed draws.
+        let other = tied.iter().find(|id| **id != chosen).unwrap();
+        assert!(!check_result(&seat_result(&seed, other), "x", None).is_empty());
+        // A tied candidate elected without a draw.
+        let mut result = seat_result(&seed, chosen);
+        result["tie_break"]["elected_candidate_ids"] = serde_json::json!([chosen, "d"]);
+        assert_eq!(check_result(&result, "x", None).len(), 1);
+        let mut result = seat_result(&seed, chosen);
+        result["tie_break"]["lot"] = Json::Null;
+        assert_eq!(check_result(&result, "x", None).len(), 1);
+        // A full runoff tie settled by lot must be a recorded draw.
+        let runoff = serde_json::json!({"process_results": {
+            "tie_resolutions": [{"round_number": 2, "method_used": "Random",
+                "tied_candidate_ids": ["a", "b"], "resolved_by_candidate_id": "a"}],
+            "lot": {"algorithm": ALGORITHM, "seed": seed, "scope": "s", "draws": []},
+        }});
+        assert_eq!(check_result(&runoff, "x", None).len(), 1);
+    }
+}

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Search, Interpret and Views are search.mjs, interpret.mjs and views.mjs, inlined before this script.
+// Search, Interpret, Views, Replay and Insights are search.mjs, interpret.mjs, views.mjs, replay.mjs and
+// insights.mjs, and panels.js the run-wide views, all inlined before this script.
 "use strict"
 const initial = JSON.parse(document.getElementById("data").textContent)
 const live = initial === null
@@ -116,7 +117,10 @@ function runSummary() {
         button.append(make("strong", run.label || run.name), badge(run.complete ? run.status : "running"),
             make("span", counts.passed + " passed · " + counts.failed + " failed · " + counts.skipped + " skipped" +
                 (counts["not-run"] ? " · " + counts["not-run"] + " not run" : ""), "counts"))
-        if (run.metadata?.["Background seed"]) button.append(make("span", "seed " + run.metadata["Background seed"], "counts"))
+        const facts = [run.metadata?.[Replay.META.seed] && "seed " + run.metadata[Replay.META.seed],
+            run.metadata?.[Replay.META.commit] && shortCommit(run.metadata[Replay.META.commit]),
+            run.metadata?.[Replay.META.runId] && "run " + run.metadata[Replay.META.runId]].filter(Boolean)
+        if (facts.length) button.append(make("span", facts.join(" · "), "counts"))
         button.onclick = () => {
             lane = lane === String(index) ? "all" : String(index)
             render()
@@ -327,6 +331,9 @@ function failure(test) {
         const found = Interpret.interpret(text) || (deepest && Interpret.interpret(messageText(deepest)))
         if (found) section.append(interpretation(found))
     }
+    const links = evidenceLinks(test, path)
+    if (links) section.append(links)
+    section.append(replayBox(test))
     return section
 }
 
@@ -369,7 +376,10 @@ window.addEventListener("message", event => frameHandler?.(event))
 
 async function viewData(view) {
     if (view.data !== undefined) return view.data
-    if (!live) throw new Error("This view's data is too large to keep inside the saved report; download it instead.")
+    // Only a file:// page cannot fetch its downloads; a served saved report can.
+    if (!live && location.protocol === "file:") {
+        throw new Error("This view's data is too large to keep inside the saved report; download it instead.")
+    }
     const response = await fetch(view.href, {cache: "no-store"})
     if (!response.ok) throw new Error("The view's data could not be read (HTTP " + response.status + ").")
     return JSON.parse(await response.text())
@@ -642,11 +652,15 @@ function inspect(test) {
         }
         panel.append(tags)
     }
+    const recorded = historyBox(test)
+    if (recorded) panel.append(recorded)
     if (test.status === "failed") {
         panel.append(failure(test))
-    } else if (test.message) {
-        panel.append(make("h3", "Message"), make("pre", messageText(test.message), "message"))
+    } else {
+        if (test.message) panel.append(make("h3", "Message"), make("pre", messageText(test.message), "message"))
+        panel.append(replayBox(test))
     }
+    if (test.randomElections?.length) panel.append(randomElections(test))
     if (test.preview) panel.append(ballotPreview(test.preview))
     if (test.evidence) panel.append(evidence(test))
     if (test.views?.length) {
@@ -657,6 +671,8 @@ function inspect(test) {
 }
 
 function render() {
+    prepare()
+    viewButtons()
     runSummary()
     tagIndex()
     const query = Search.parseQuery(search.value)
@@ -675,11 +691,16 @@ function render() {
         button.setAttribute("aria-pressed", key === filter)
         button.hidden = key !== "all" && key !== filter && !count
     }
-    // Group by suite, keeping the order the lanes ran them in.
+    // Group by suite, keeping the order the lanes ran them in; or one list, slowest first.
     const groups = new Map()
-    for (const test of matches) {
-        if (!groups.has(test.suite)) groups.set(test.suite, [])
-        groups.get(test.suite).push(test)
+    const byDuration = byId("order").value === "duration"
+    if (byDuration) {
+        groups.set("Slowest first", [...matches].sort((a, b) => (b.durationMs ?? -1) - (a.durationMs ?? -1)))
+    } else {
+        for (const test of matches) {
+            if (!groups.has(test.suite)) groups.set(test.suite, [])
+            groups.get(test.suite).push(test)
+        }
     }
     const nav = byId("cases")
     const focus = document.activeElement
@@ -693,13 +714,14 @@ function render() {
         section.open = groups.size <= 12 || failed > 0 || tests.includes(selected) || opened.has("suite:" + suite)
         section.ontoggle = () => section.open ? opened.add("suite:" + suite) : opened.delete("suite:" + suite)
         const summary = make("summary")
-        summary.append(make("span", Search.suiteLabel(suite).split(".").join(" › ")),
+        summary.append(make("span", byDuration ? suite : Search.suiteLabel(suite).split(".").join(" › ")),
             make("span", failed ? failed + " failed" : String(tests.length), failed ? "count failed" : "count"))
         section.append(summary)
         for (const test of tests.slice(0, limit - shown)) {
             const button = make("button", null, "case " + test.status)
             button.value = test.id
             button.append(make("span", null, "dot"), make("span", test.name, "name"))
+            if (byDuration) button.append(timing(test.durationMs))
             if (test.evidence && (test.files?.length || test.views?.length)) {
                 const mark = make("span", "files", "has-evidence")
                 mark.title = "Has downloads or portal views"
@@ -720,6 +742,13 @@ function render() {
     if (shown < matches.length) sections.push(make("p", "Showing " + shown + " of " + matches.length + ". Narrow the search.", "note"))
     nav.replaceChildren(...sections)
     if (focus && !focus.isConnected) nav.querySelector('[aria-current="true"]')?.focus({preventScroll: true})
+    if (view !== "tests") {
+        // Back on Tests, the selected test is drawn again.
+        inspected = undefined
+        showView()
+        return
+    }
+    drawnView = null
     // Polling unrelated tests must not reset the reader's open steps or keyboard focus.
     const state = JSON.stringify([selected, report.runs[selected?.run]?.generator, Boolean(report.tests.length), report.embeds])
     if (state !== inspected) {
@@ -735,6 +764,7 @@ for (const key of STATUSES) {
     byId("filters").append(button)
 }
 window.addEventListener("hashchange", render)
+byId("order").addEventListener("change", () => render())
 byId("mode").textContent = live ? "Live · read only" : "Saved run · read only"
 
 async function refresh() {

@@ -15,9 +15,14 @@ pub mod ballot_layout;
 pub mod ballot_service;
 pub mod ballot_stack;
 pub mod battery_election;
+pub mod benchmark;
+pub mod benchmark_case;
+pub mod benchmark_storage;
 pub mod browser;
+pub mod cast_load;
 pub mod election_rules;
 pub mod election_stack;
+pub mod enum_schema;
 pub mod event_branding;
 pub mod event_contracts;
 pub mod evidence;
@@ -30,6 +35,7 @@ pub mod lane_guard;
 #[cfg(test)]
 mod live_pages;
 pub mod observations;
+pub mod pg_wire;
 pub mod plurality_election;
 #[cfg(test)]
 mod portal_offline_tests;
@@ -38,11 +44,11 @@ pub mod process;
 pub mod product;
 pub mod py;
 pub mod python_random;
+pub mod random_election;
 pub mod review_rules;
 pub mod scratch;
 pub mod settings;
 pub mod shared_events;
-pub mod tally_benchmark;
 pub mod tally_stack;
 pub mod telephone_voting;
 pub mod velvet_count;
@@ -74,5 +80,8 @@ pub fn all() -> Vec<LibraryDef> {
         plurality_election::library(),
         velvet_count::library(),
         voter_options::library(),
+        random_election::library(),
+        random_election::stack::library(),
+        enum_schema::library(),
     ]
 }

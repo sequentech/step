@@ -15,8 +15,9 @@
 //! whose `product` is the other product, are left out: that product's run
 //! checks them. Each evidence entry names a Robot case; its verdict comes from
 //! the executed output.xml files: PASS, FAIL, SKIP, NOT RUN (the case exists
-//! but no output holds it, or no library keyword below it ran, as in a
-//! --dryrun output) or MISSING (no such case).
+//! but no output holds it, or it passed without any library keyword below it
+//! running, as in a --dryrun output) or MISSING (no such case). A FAIL or SKIP
+//! stands even when no keyword below the case ran (a failed parent setup).
 //!
 //! A row is verified only by a PASS of an observed or read-back case.
 //! Unreachable rows are their own class, never verified. Cases outside the
@@ -40,8 +41,12 @@ mod family;
 mod index;
 mod markdown;
 mod outputs;
+mod split;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod variant_tests;
+mod variants;
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
@@ -57,7 +62,9 @@ use serde_json::{json, Map, Value as Json};
 pub use family::check_family;
 pub use index::{branch_levels, index_rows, Row};
 pub use outputs::{read_outputs, Executed};
+pub use variants::SCHEMA_DIR as ENUM_SCHEMA_DIR;
 
+use crate::libraries::product::PRODUCTS;
 use crate::libraries::py;
 
 /// The index, relative to the checkout.
@@ -185,9 +192,9 @@ pub fn branch_of(product: &str) -> &'static str {
 /// Rows, scopes, finite domains and levels of each product's denominator.
 pub fn expected_for(product: &str) -> [usize; 4] {
     if product == "ovcs" {
-        [246, 38, 113, 260]
+        [246, 38, 113, 268]
     } else {
-        [224, 34, 96, 225]
+        [224, 34, 96, 233]
     }
 }
 
@@ -355,6 +362,8 @@ pub struct Gate {
     pub product: String,
     /// Its branch label in the index.
     pub branch: &'static str,
+    /// Compare the index's levels with the committed Rust enum schema.
+    pub check_variants: bool,
     suites: RefCell<HashMap<String, Option<SuiteCases>>>,
 }
 
@@ -368,6 +377,7 @@ impl Gate {
             expected: expected_for(product),
             product: product.to_string(),
             branch: branch_of(product),
+            check_variants: true,
             suites: RefCell::new(HashMap::new()),
         }
     }
@@ -390,6 +400,23 @@ impl Gate {
             None => true,
             Some(product) => product.as_str() == Some(self.product.as_str()),
         }
+    }
+
+    /// The problem of an item whose `product` names no product: neither
+    /// product's run would check or count it.
+    fn unknown_product(item: &Json, place: &str) -> Option<String> {
+        let product = get(item, "product")?;
+        if product
+            .as_str()
+            .is_some_and(|name| PRODUCTS.contains(&name))
+        {
+            return None;
+        }
+        Some(format!(
+            "{place}: product {} is not one of {}",
+            repr(product),
+            PRODUCTS.join(", ")
+        ))
     }
 
     fn an(&self) -> String {
@@ -813,6 +840,36 @@ pub fn citation_errors(place: &str, rationale: &str, root: &Path) -> Vec<String>
         }
     }
     errors
+}
+
+/// Lines on each side of a cited line that still count as what it shows.
+pub const CITATION_CONTEXT: usize = 3;
+
+/// The text of each `file:line` citation of `rationale` that names a real
+/// range, with [`CITATION_CONTEXT`] lines around it, as `(citation, text)`.
+pub fn cited_text(rationale: &str, root: &Path) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for captures in SOURCE_LINE.captures_iter(rationale) {
+        let path = &captures[1];
+        let Some(file) = [root.join(path), root.join("packages").join(path)]
+            .into_iter()
+            .find(|candidate| candidate.is_file())
+        else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap_or_default()).into_owned();
+        let lines = py::splitlines(&text);
+        let number = |text: &str| text.parse::<usize>().unwrap_or(usize::MAX);
+        let first = number(&captures[2]);
+        let last = captures.get(3).map_or(first, |m| number(m.as_str()));
+        if first == 0 || first > last || last > lines.len() {
+            continue;
+        }
+        let from = first.saturating_sub(1 + CITATION_CONTEXT);
+        let to = (last + CITATION_CONTEXT).min(lines.len());
+        found.push((captures[0].to_string(), lines[from..to].join("\n")));
+    }
+    found
 }
 
 /// What one entry can show about its row, whatever its verdict.
@@ -1431,6 +1488,34 @@ impl Gate {
     }
 }
 
+/// Cases the gate itself depends on, by lane: the coverage gate reads the
+/// committed Rust enum schema, so a run of the core lane must have run its
+/// freshness case and seen it pass; the case is in supplementary.json, which
+/// only fails a case that failed or was skipped.
+pub const REQUIRED_CASES: [(&str, &str, &str); 1] = [(
+    "core",
+    "scripts/e2e/robot/battery/election/enum_schema.robot",
+    "The committed Rust enum schema is the one sequent-core's types give",
+)];
+
+/// A required case of a lane in scope that did not run, or did not pass.
+fn required_case_problems(verdicts: &Verdicts, scope: &RunScope) -> Vec<String> {
+    REQUIRED_CASES
+        .iter()
+        .filter(|(lane, _, _)| scope.lanes.iter().any(|name| name == lane))
+        .filter_map(|(lane, suite, case)| {
+            match verdicts.get(&((*suite).to_string(), (*case).to_string())) {
+                Some(verdict) if verdict == "PASS" => None,
+                Some(_) => None, // A FAIL or SKIP is already a failure.
+                None => Some(format!(
+                    "{suite}: {} did not run, but the {lane} lane ran and the gate relies on it",
+                    py::repr_str(case)
+                )),
+            }
+        })
+        .collect()
+}
+
 fn output_lane(path: &str) -> Option<String> {
     let name = Path::new(path)
         .parent()
@@ -1529,6 +1614,7 @@ impl Gate {
                 failures.push(format!("{suite}: {} is {verdict}", py::repr_str(case)));
             }
         }
+        failures.extend(required_case_problems(&verdicts, scope));
         for ((suite, case), places) in &runs {
             if places.len() > 1 {
                 failures.push(format!(
@@ -1544,9 +1630,9 @@ impl Gate {
         problems.extend(self.case_reference_problems(&every_entry, base)?);
         let mut entries: Vec<Entry> = Vec::new();
         for entry in every_entry {
-            if self.for_this_product(&Json::Object(entry.data.clone()))
-                && self.case_runs_here(&entry)
-            {
+            let data = Json::Object(entry.data.clone());
+            problems.extend(Self::unknown_product(&data, &entry.origin()));
+            if self.for_this_product(&data) && self.case_runs_here(&entry) {
                 entries.push(entry);
             }
         }
@@ -1596,6 +1682,8 @@ impl Gate {
         let mut report_rows: Vec<Json> = Vec::new();
         let mut row_states: Vec<Json> = Vec::new();
         let mut accounts: Vec<(String, Json, IndexMap<String, Json>)> = Vec::new();
+        let mut level_splits: std::collections::BTreeMap<String, Vec<(String, split::Split)>> =
+            std::collections::BTreeMap::new();
         let empty = Vec::new();
         for row in &mut rows {
             let mine = by_row
@@ -1604,6 +1692,16 @@ impl Gate {
             let name = row.name();
             let state = row_state(row, mine, options.require_integration);
             let mut record = state_record(row, mine, &state);
+            let levels: Vec<(String, split::Split)> = row
+                .discrete
+                .iter()
+                .map(|level| (level.clone(), split::level_split(mine, level)))
+                .collect();
+            let whole = split::split_of(mine);
+            record.insert("credits".into(), json!(whole.credit_list()));
+            record.insert("credit_state".into(), json!(whole.state()));
+            record.insert("level_credits".into(), split::levels_json(&levels));
+            level_splits.insert(name.clone(), levels);
             problems.extend(self.reader_conflicts(row, mine));
             let assumed: Vec<Entry> = mine
                 .iter()
@@ -1799,6 +1897,12 @@ impl Gate {
         for record in &row_states {
             states.add(record["state"].as_str().unwrap_or_default());
         }
+        object.insert("credit_split".into(), credit_split(&rows, &level_splits));
+        if self.check_variants {
+            let checked = variants::check(&self.root, base, &self.product, &rows, &level_splits)?;
+            object.insert("enum_variants".into(), checked.document);
+            object.insert("enum_variant_problems".into(), json!(checked.problems));
+        }
         object.insert("row_states".into(), Json::Array(row_states.clone()));
         object.insert("states".into(), states.json());
         let covered = states.get("covered");
@@ -1860,6 +1964,39 @@ impl Gate {
         object.insert("outputs".into(), Json::Object(outputs_json));
         Ok(report)
     }
+}
+
+/// Levels per split state, and the levels observed only through the admin
+/// form or only by a storage read-back, with their cases.
+fn credit_split(
+    rows: &[Row],
+    splits: &std::collections::BTreeMap<String, Vec<(String, split::Split)>>,
+) -> Json {
+    let mut counts: IndexMap<&str, usize> = split::SPLIT_STATES.iter().map(|s| (*s, 0)).collect();
+    let mut only: IndexMap<&str, Vec<Json>> = IndexMap::new();
+    for state in [split::STATE_ADMIN_ONLY, split::STATE_STORAGE_ONLY] {
+        only.insert(state, Vec::new());
+    }
+    for row in rows {
+        let name = row.name();
+        for (level, split) in splits.get(&name).into_iter().flatten() {
+            let state = split.state();
+            *counts.entry(state).or_insert(0) += 1;
+            if let Some(list) = only.get_mut(state) {
+                let cases: Vec<Json> = split
+                    .cases
+                    .iter()
+                    .map(|(suite, case)| json!({"suite": suite, "case": case}))
+                    .collect();
+                list.push(json!({"row": name, "level": level, "cases": cases}));
+            }
+        }
+    }
+    json!({
+        "levels": object(counts.into_iter().map(|(k, v)| (k.to_string(), json!(v)))),
+        "admin_only": only[split::STATE_ADMIN_ONLY],
+        "storage_only": only[split::STATE_STORAGE_ONLY],
+    })
 }
 
 fn integration_account(rows: &[(String, Json, IndexMap<String, Json>)]) -> Json {
@@ -2430,12 +2567,19 @@ fn run_with(gate: &Gate, options: &Options) -> Result<u8> {
         "denominator": report["denominator"],
         "credit_totals": report["credit_totals"],
         "states": report["states"],
+        "credit_split": report["credit_split"]["levels"],
         "rows": report["row_states"],
     });
     std::fs::write(
         Path::new(&report_dir).join("row-states.json"),
         indented.write(&states),
     )?;
+    if !report["enum_variants"].is_null() {
+        std::fs::write(
+            Path::new(&report_dir).join(variants::OUTPUT),
+            indented.write(&report["enum_variants"]),
+        )?;
+    }
     let counted: Vec<String> = ROW_STATES
         .iter()
         .filter_map(|name| {
@@ -2474,6 +2618,19 @@ fn run_with(gate: &Gate, options: &Options) -> Result<u8> {
     .collect();
     if actual != gate.expected.map(|n| n as u64) {
         eprintln!("The reviewed index drifted: {}", repr(index));
+        return Ok(1);
+    }
+    if let Some(problems) = report["enum_variant_problems"]
+        .as_array()
+        .filter(|problems| !problems.is_empty())
+    {
+        eprintln!(
+            "The field index's levels and the Rust enums disagree ({} problems):",
+            problems.len()
+        );
+        for line in problems {
+            eprintln!("{}", py_str(line));
+        }
         return Ok(1);
     }
     if options.strict && (length("problems") > 0 || length("failures") > 0) {

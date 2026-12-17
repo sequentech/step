@@ -37,6 +37,15 @@ whose only public contract is storage and from objects checked through their chi
 The four instant-runoff examples with approved sheets record current behaviour while the
 expected rule is unsettled. They cannot establish that a particular policy is correct.
 
+The coverage gate also checks the field index's levels against the Rust enums: the committed JSON
+Schema of sequent-core's configuration types (`scripts/e2e/robot/battery/coverage/rust-enums/`,
+written by the `battery_enum_schema` example and kept current by a core-lane case) gives each
+enum's serialized variants. A variant without a documented level or an `unreachable` record, or a
+level that names no variant, fails every mode, the dry run included. `enum-variants.json` gives the
+state of each variant (runtime, refused, unreachable, admin-only, storage-only or missing), and
+`coverage.md` lists the levels covered only through the admin form or only by a storage read-back.
+The coverage README (`scripts/e2e/robot/battery/coverage/README.md`) describes both.
+
 ## Lanes
 
 Every case carries exactly one lane tag and one `layer:` tag. Every lane runs with **step-robot**
@@ -50,7 +59,7 @@ starts.
 | Lane | Tag | Needs | What runs |
 | --- | --- | --- | --- |
 | core | `lane-core` | step-robot and the native tools listed in `scripts/e2e/robot/battery/common/core-tools.txt` | OVCS crates (`sequent-core`, `velvet`) without services |
-| plurality | none (`scripts/e2e/robot/plurality.robot`) | The backend E2E stack | The five-ballot plurality election and the 100,000-ballot tally benchmark |
+| plurality | none (`scripts/e2e/robot/plurality.robot`) | The backend E2E stack | The five-ballot plurality election and the benchmarks: votes per second, and 10,000- and 100,000-ballot tallies |
 | stack | `lane-stack` | The backend E2E stack | Import, key ceremony, publication, casts and tally through `step-cli`, Hasura and harvest |
 | browser | `lane-browser` | The stack and `.devcontainer/docker-compose-robot-portal.yml` | The OVCS voting and admin portals in headless Chromium |
 
@@ -74,7 +83,7 @@ or another run's project.
 4. Read `coverage/coverage.md` under the output directory the runner prints at the start
    (`.cache/backend-e2e/<project>` by default), and open every lane's stories, steps and failures
    in the [Election Test Explorer](https://github.com/sequentech/step/blob/ovcs/packages/election-test-explorer/README.md):
-   `node packages/election-test-explorer/index.mjs serve <output dir>/robot`. Each lane's
+   `node packages/election-test-explorer/index.mjs serve <output dir>`. Each lane's
    `robot/<lane>/output.xml` is Robot's schema 5 for any other result tool.
 
 ### Evidence, downloads and portal views
@@ -90,12 +99,50 @@ them to the Explorer:
 
 ```bash
 scripts/e2e/build-explorer-embeds.sh .cache/explorer-embeds
-node packages/election-test-explorer/index.mjs serve <output dir>/robot --embeds .cache/explorer-embeds
+node packages/election-test-explorer/index.mjs serve <output dir> --embeds .cache/explorer-embeds
 ```
 
 The Explorer also lists every tag with its count, suggests tags, suites and files as you search
 (`tag:`, `suite:` and `file:` terms combine), and explains a failure: the step that failed, the
-error, expected against actual, and what such an error usually means.
+error, expected against actual, what such an error usually means, and a link that opens the
+download or portal view tab the failed step is about.
+
+### Replaying a test, coverage, families, benchmarks and history
+
+Every test in the Explorer shows the command that runs it again locally, with a copy button:
+`scripts/e2e/run-battery.sh --lanes L --paths P --test 'NAME' --seed N`, with the lane, the paths
+and the background seed of the run it came from (step-robot records the product, lane, paths,
+commit and Actions run id in each lane's Explorer data). The name is a `--test` pattern that matches
+only that test (`*`, `?` and `[` written `[*]`, `[?]` and `[[]`). A failed test's command is also in
+the failure panel and in the CI job summary.
+
+Served from the whole output directory, the Explorer adds views beside **Tests**:
+
+- **Coverage**: every reviewed configuration row of `coverage/row-states.json` with its state, and
+  each level with its credits and the cases that cover it; a case opens its test. In the test list,
+  `field:scope.field` and `value:level` find the tests that cover a field or level.
+- **Enum variants**: from `coverage/enum-variants.json` when the run has one, which variants of each
+  enum are covered at runtime, only through the admin portal, only in storage, refused,
+  unreachable or missing.
+- **Families**: each battery family's rows (`scripts/e2e/robot/battery/*/family.json`) as a grid of
+  its five factors, with the matched controls and the four corners marked and each row's case and
+  status.
+- **Benchmarks**: each metric of `benchmarks/run.json` (or an older run's `tally-benchmark/run.json`)
+  with its value, allowance, verdict and a sparkline of the recorded runs.
+- **Slowest**: per lane, the slowest tests and story steps; the test list can also be ordered by
+  duration.
+- **History**: with `--history FILE`, each test's pass rate and duration trend over recorded runs,
+  and the tests that both passed and failed on one commit (flaky), a re-run's attempt included: each
+  attempt of a run is recorded beside the first.
+
+A generated election a test failed on (`random-election/<seed>.json`) is shown on that test with the
+command that replays it, rebuilt from its seed, its lane and the run's product. Compare two runs
+(results directories or Actions run ids) with
+`node packages/election-test-explorer/index.mjs diff A B --out NEW_DIR`: status changes, new and
+removed tests, and durations that changed by more than 20% (when either is at least one second; a
+test that took 0 ms or was untimed before is slower once it takes a second). A test the other run
+did not reach (another lane or shard, other paths, the `pr` browser set) is listed as not run there,
+not as new or removed.
 
 A stack run needs free space for Docker's data and the results: below `STEP_E2E_MIN_FREE_GB`
 (20 GB by default) the run stops before the stack starts and before each lane.
@@ -118,7 +165,7 @@ scripts/e2e/run-battery.sh --lanes stack --paths tally
 # The plurality election with 1,000 registered voters, as CI runs it; five of them cast
 STEP_ROBOT_ELECTORATE=1000 scripts/e2e/run-battery.sh --lanes plurality --test 'Five ballots*'
 
-# The plurality lane as CI runs it: that election and the tally benchmark
+# The plurality lane as CI runs it: that election and the benchmarks
 STEP_ROBOT_ELECTORATE=1000 scripts/e2e/run-battery.sh --lanes plurality
 ```
 
@@ -148,53 +195,297 @@ enable a test credential issuer using mutual TLS. The stack generates test keys 
 An optional, separate Robot case in `scripts/e2e/robot/telephone/` also needs the pinned Beyond
 `ivr-cli` and a dedicated Valkey store. Its simulated calls stay outside public CI and the coverage totals.
 
-### Tally benchmark
+### Random elections
 
-`plurality.robot` also holds the tally benchmark, "A hundred thousand ballots in ten areas are
-tallied no slower than the recorded runs" (tag `benchmark`). It imports 100,000 voters in ten areas
-of one two-seat contest. In every area four voters cast through the voting portal, and `step-cli
-step duplicate-votes --ballot-id ID --username-prefix PREFIX --offset N --num-votes M` copies each
-of their ballots to the next voters of the area, in username order, through the ballot box's own
-code. The tally must give Alice 70,000, Bob 60,000 and Carol 40,000.
+Two suites draw whole elections from seeds and check them against an independent reference
+count, which step-robot computes from the product's rules without velvet's or sequent-core's
+counting code. Each seed picks one feasible level per factor of the `system`, `marks`, `ranks`,
+`sheets` and `weights` batteries of the planning model, with its exclusions and product tags. It
+then draws two to four areas (nested or side by side, sometimes weighted), one to three contests of
+three to six candidates by plurality at large or instant runoff, and 20 to 200 ballots spread over
+the areas. Ballots can be blank, explicitly or implicitly invalid, over-voted or under-voted.
+Plurality contests can also have approved and unapproved paper counts. The same seed always draws
+the same election, on any machine.
+
+- `tally/random_elections.robot` (core lane) counts each election as the product does.
+  `battery_rules decode` encodes every ballot and gives the voting screen's verdict. Velvet gets
+  each accepted ballot's plaintext as windmill writes it after decryption (`ballots.csv`), so its
+  own decode stage runs, then counts. Besides the figures, the suite checks the winning positions
+  and the percentages velvet publishes. One case runs the 200 fixed seeds with the `pinned` and
+  `regression` elections of `tally/random-seeds.json`; another runs the run's seed (`RANDOM_SEED`,
+  the same as the background seed: `--seed N`, else `STEP_ROBOT_BACKGROUND_SEED`, else 1). The nightly run adds 100 seeds
+  derived from the run id (`STEP_ROBOT_RANDOM_EXTRA_SEEDS`).
+  It takes one to two minutes.
+- `tally/random_election_stack.robot` (the `stack-tally` shard) runs the seed's election end to end
+  on its first 30 ballots: import, one voter per ballot, key ceremony, publication, encrypted votes,
+  every paper count of the election entered through harvest (approved, disapproved or left
+  pending), and the tally. It compares the stored contest results, every area's results (parent
+  areas included) and the instant-runoff rounds with the reference. It runs one election on pull
+  requests and three nightly (`STEP_ROBOT_RANDOM_STACK_SEEDS`), and a second case runs the
+  `stack` elections of `tally/random-seeds.json` on every run.
+
+An election can have one area, or a parent region with weighted children and sometimes an area
+beside it; contests counted by different algorithms; a plurality contest with a write-in line; and
+ranked ballots that rank more candidates than the contest allows.
+
+The `pinned`, `regression` and `stack` lists of `tally/random-seeds.json` (version 2) name election
+files in `tally/random-elections/`, each with its seed and a note. A file is the election the
+generator drew, so a later change to the generator does not change what it checks. Draw one with
+`step-robot random-elections draw --seed N [--product P] [--stack]` and add its `.license` file.
+`tally/random-fingerprints.json` records, per product, a digest of each fixed seed's election: the
+fixed-seed case fails, naming the seeds, when the generator draws another election for one. After a
+deliberate change to the generator, rewrite it with `step-robot random-elections fingerprints
+--write`.
+
+Velvet's results must match the reference, and they must also hold without it: valid, blank and
+invalid votes add up to the votes cast, the areas add up to the contest, no refused ballot is
+counted, and as many candidates are elected as there are seats, but for seats a tie leaves to an
+external procedure. Ties are checked exactly (see "Ties and lots" below). A failing election is
+shrunk:
+fewer ballots (halves first, then one at a time), then fewer candidates, contests and areas, then
+factor defaults, for as long as it still fails the same way. The result is written to
+`random-election/<seed>.json` in the results directory. The record holds the election, both counts,
+the problems found, its size before shrinking and the replay command, which the failure message
+also prints:
+
+```bash
+scripts/e2e/run-battery.sh --lanes core --paths tally/random_elections.robot --seed 33 \
+    --test "Velvet counts the random election of RANDOM_SEED as the reference does"
+```
+
+When a nightly seed fails, draw its election file
+(`step-robot random-elections draw --seed N`) and add it to the `regression` list of
+`tally/random-seeds.json` with a note, so that every run checks it from then on. Do not adjust the
+reference count to a product result. Each rule in it cites the product code it restates.
+
+**Ties and lots.** Velvet settles every tie by the contest's tie-breaking policy and records how
+(see "Ties and lots" in the velvet pipes documentation,
+`docs/docusaurus/docs/07-developers/07-velvet/02-pipes.md`). The checks follow it exactly:
+
+- A contest whose last instant-runoff round is a full tie settled by lot must publish the round's
+  winner, the candidate the recorded lot drew among the tied ones; one left to an external
+  procedure must publish no winner and record the tie as pending.
+- When more candidates tie for the last seats of a count (a plurality contest, an area or a
+  parent's aggregate) than there are seats left, the reference elects the candidates above the tie.
+  By lot, the product must also elect one distinct tied candidate per seat left, the ones its
+  recorded draw names; under an external procedure those seats stay empty and the tie is pending.
+- The core lane gives velvet a lot seed derived from the election's seed (the seed in 64
+  hexadecimal digits, the do-tally pipe's `lot_seed`), so an election draws the same lots on every
+  run, and checks that each recorded lot names that seed. In both lanes the harness redoes every
+  recorded draw from its seed with its own implementation of velvet's procedure
+  (`libraries/random_election/lot.rs`) and checks that each tie settled by lot is one of them.
+- The stack lane lets velvet draw its seed. Windmill pauses a tally whose contest has a tie left to
+  an external procedure until an administrator resolves it, so the stack runs such an election
+  with its ties settled by lot; a tie in an area's breakdown does not pause it and stays pending.
+
+The regression elections `seed-527653222699-tie-by-lot.json` and
+`seed-161-pending-external-tie.json` hold a full tie by lot and a full tie left to an external
+procedure. Before velvet recorded its lots, mark-winners elected the first name among tied counts,
+and these elections failed, as did the fixed seeds 30, 102, 161 and 197 on OVCS whenever the lot
+drew another candidate.
+
+### Benchmarks
+
+`plurality.robot` holds three benchmark cases (tag `benchmark`), after the five-ballot election.
+Each starts with "this case is the ... benchmark", which measures the runner, and ends with "every
+benchmark of this case should be within its recorded runs", which measures it again and judges
+every value the case measured. Their keywords are in `PluralityElection`; the judging is
+`packages/step-robot/src/libraries/benchmark.rs`, whose documentation also describes `run.json`.
+
+| Case | What it does |
+| --- | --- |
+| "Eight voters at a time cast ballots no slower than the recorded runs" | 6,000 voters in two areas. Eight virtual voters at a time each sign a voter in on the event's realm (authorization code, as the portal) and cast a ballot encrypted beforehand with `step-cli load encrypt` through `InsertCastVote`, one voter after another. Casts completed in the first 15 seconds warm the stack up; those completed in the next 60 count. Any refused cast fails the case |
+| "Ten thousand ballots in ten areas are tallied no slower than the recorded runs" | 10,000 voters in ten areas, filled as below and tallied: the reference of the tally's scaling |
+| "A hundred thousand ballots in ten areas are tallied no slower than the recorded runs" | 100,000 voters in ten areas of one two-seat contest. In every area four voters cast through the voting portal, and `step-cli step duplicate-votes --ballot-id ID --username-prefix PREFIX --offset N --num-votes M` copies each of their ballots to the next voters of the area, in username order, through the ballot box's own code. The tally must give Alice 70,000, Bob 60,000 and Carol 40,000 |
+
+`step-cli load` was not used for the votes per second: its k6 and Chromium engines need k6 or
+Node with Playwright, which the driver image does not have, and it runs a fixed number of
+journeys rather than a timed window after a warm-up. The case drives the same cast path the
+plurality library uses, from the driver, inside the Compose network.
 
 Every plurality run applies `.devcontainer/docker-compose-robot-benchmark.yml`. It limits Windmill
-to two CPUs and each trustee to one, sets Windmill's database pools to eight connections (their
-default is two per CPU, too few for the import), and gives the driver the database settings
-`duplicate-votes` needs.
+to two CPUs and 6 GiB and each trustee to one CPU and 4 GiB, gives every other service whose memory
+is judged a fixed limit (`harvest` 1 GiB, `keycloak` 4 GiB, `postgres` 6 GiB, `postgres-b4v6` 1 GiB)
+and Keycloak a fixed heap (`JAVA_OPTS_KC_HEAP=-Xms1g -Xmx2g`; `kc.sh` otherwise sizes it at 70% of
+the container's memory, or of the host's without a limit), sets Windmill's database pools to
+eight connections (their default is two per CPU, too few for the import), gives the driver the
+database settings `duplicate-votes` needs, and names the stores the storage benchmarks size.
 
-The case times the tally from `start-tally` to its success, then measures the runner: Ed25519
-signatures per second on one core. A run's work is its time multiplied by that rate, about the same
-on any runner for the same code. `STEP_ROBOT_TALLY_BASELINE` names a history of recorded runs, a
-path in the checkout. The case fails when its work exceeds their median by more than 10%, or by
-their own spread when that is wider. Only runs of the same benchmark count: same product,
-electorate, areas and ballots. With no such run it passes and reports its time. Each run writes
-`tally-benchmark/run.json` and `tally-benchmark/history.json` (the history with this run, five runs
-per benchmark) to the results directory.
+#### Metrics
 
-In CI, a push to the base branch runs only the plurality shard. When it passes, it saves its
-history as the Actions cache `tally-benchmark-<product>-<run id>`, and pull requests restore the
-newest one. The job summary shows each run's time. A cache nobody reads for seven days expires;
-the next push records a new history.
+A benchmark is keyed by product, shape and metric, for example
+`ovcs/100000x10/tally_seconds`; values of other keys are never compared. The shape is the
+electorate and the areas, and for the load its voters at a time and measured seconds
+(`6000x2-8voters-60s`).
 
-Measured on a 16-CPU development host on 16 December 2026, both products' debug builds, under the
-limits above:
+| Metric | Case | Unit | Better | Kind | Tolerance |
+| --- | --- | --- | --- | --- | --- |
+| `casts_per_second`: accepted casts completed in the window, per second | load | ballots/s | higher | normalised, all cores | 15%, up to 30% |
+| `cast_p50_ms`, `cast_p99_ms`: `InsertCastVote`'s latency | load | ms | lower | normalised, all cores | 15%, up to 30% |
+| `login_p50_ms`: the voter's sign-in | load | ms | lower | normalised, all cores | report only |
+| `voter_import_seconds`: `import-voters` | 100,000 | s | lower | normalised, all cores | 10%, up to 20% |
+| `ballot_box_fill_seconds`: the portal casts and the copies | 100,000 | s | lower | normalised, all cores | 10%, up to 20% |
+| `key_ceremony_seconds`: start to success | 100,000 | s | lower | normalised, one core | 10%, up to 20%, and at least one tick |
+| `tally_seconds`: `start-tally` to success | 10,000 and 100,000 | s | lower | normalised, one core | 10%, up to 20%, and at least one tick |
+| `tally_ms_per_ballot` | 10,000 and 100,000 | ms | lower | normalised, one core | report only at 10,000; at 100,000 at most 1.3 times the 10,000 tally's of the same run |
+| `mixing_ms_per_ballot`, `decryption_ms_per_ballot`, `results_ms_per_ballot` | 100,000 | ms | lower | normalised, one core | 10%, up to 20%, and at least one tick |
+| `results_documents_seconds`: from the tally's success to the results PDFs' archive | 100,000 | s | lower | normalised, one core | 10%, up to 20%, and at least one tick |
+| `ballot_box_bytes_per_ballot` | load and 100,000 | B | lower | absolute | 2%, up to 5% |
+| `electoral_log_bytes_per_ballot` | load | B | lower | absolute | 2%, up to 5% |
+| `bulletin_board_bytes_per_ballot`: the tally's growth | 100,000 | B | lower | absolute | 2%, up to 5% |
+| `peak_memory_<service>` | 100,000 | MiB | lower | absolute | the memory rule below |
 
-| Step | OVCS | 10.1 |
-| --- | --- | --- |
-| Import of 100,000 voters in ten areas | 55 s | 48 s |
-| 100,000 ballots into the ballot box | 109 s | 24 s |
-| Tally | 231 s | 334 s |
-| Whole case | about 7 minutes | about 7.5 minutes |
+A value fails when it is worse than the median of its key's recorded values by more than the
+tolerance. The recorded values' own spread widens the tolerance, up to the second figure, so a
+noisy history cannot fail a run as good as the runs it holds and one bad recorded run cannot hide a
+large change. Each key keeps its last five values. A first value has no baseline and passes. The key ceremony, the tally, its phases and the
+results documents advance when Windmill's beat reviews the boards, every 15 seconds by default on
+both lines (`review_boards_interval`), so their time moves by up to one tick with no change in the
+work: they may exceed the median by one tick (15 seconds, or its share per ballot) even when that is
+more than the tolerance.
+
+The tally's phases come from the executions the tally session appends
+(`sequent_backend.tally_session_execution`, each with its `created_at`). OVCS's executions carry each tally board's phase (`status.boards[].phase`: `BALLOTS_POSTED`,
+`MIXING`, `DECRYPTING`, `DECRYPTED`). Mixing runs from the first execution in which a board mixes to
+the first in which every board decrypts or has decrypted; decryption from there to the first in
+which every board has decrypted; results from there to the execution that names the results event. The precision is
+the interval between executions, a few seconds. A phase that begins and ends in the same execution
+fell between two executions: it is not seen, and nothing is recorded for it. The results documents are the PDFs' archive
+(`results_event.documents.tar_gz_pdfs`), which the post-tally task stores after the tally's success.
+The time runs from the driver seeing the tally succeed to it first seeing the archive, checked every
+half second right after the tally; the archive's `created_at` is not used, since the task stores it
+in a transaction opened before it renders the PDFs. When the archive is already there at the first
+check, the time is reported and not recorded. The 10,000-ballot case waits for its documents too,
+so their generation does not overlap the next case.
+
+The stores are sized with `pg_total_relation_size` (indexes and TOAST included) before and after the
+ballots arrive, divided by the ballots: the fill for the ballot box, the tally for the bulletin
+board, the load's casts for the ballot box and the electoral log.
+
+| Store | What counts |
+| --- | --- |
+| Ballot box | `ballot_box_%` tables of the event's electoral-log database (partitions included), which the base database's `electoral_log_events` names |
+| Electoral log | `electoral_log_%` and `trellis_%` tables of the event's electoral-log database |
+| Bulletin board | Every table of `postgres-b4v6`'s `b4` database plus the objects of the `wbraid-messages` bucket, which holds every message body |
+
+#### Calibration
+
+Runners differ in speed, so a time is scaled by the runner's rate of Ed25519 signatures per second
+before it is compared: a time scales inversely with it, a rate proportionally. Work inside the
+CPU-capped services (the key ceremony, the tally and its phases, the results documents) is scaled by
+the rate on one core; work spread over uncapped services (Keycloak, Hasura, harvest, PostgreSQL:
+the import, the fill, casting under load) by the rate on every core the driver sees. Sizes and
+memory are absolute and never scaled.
+
+Each rate is the fastest of five one-second rounds, since other work on the runner only slows a
+round. Each case measures both rates before and after its work, and uses their mean. When either moved by
+more than 5%, the runner's speed changed under the case: every normalised value of the case is
+reported as `discarded`, neither judged nor recorded, and the run's `discarded` is true. Either rate
+counts for every value, since other work that takes the runner's cores slows the CPU-capped services
+too while one core's rate does not show it. The absolute values are still judged and recorded.
+
+#### Memory
+
+While the plurality lane runs, the run script samples every second the working set of
+`windmill`, `trustee1`, `trustee2`, `harvest`, `postgres` (Hasura, the electoral log and the ballot box), `postgres-b4v6` (the bulletin board) and `keycloak`: the cgroup's `memory.current` less its inactive file cache, as `docker stats` shows it
+(`scripts/e2e/sample-memory.sh`, into `benchmarks/memory.tsv` in the results). The driver has no
+Docker access; the 100,000-ballot case reads the samples of its own window when it ends.
+`memory.peak` is not used: it counts the file cache the kernel reclaims before any OOM kill, and
+before Linux 6.12 it cannot be reset, so it cannot cover one case. A sample's interval can miss a
+peak shorter than a second.
+
+A service's peak fails when it exceeds 80% of the container's memory limit, with or without a
+history, or when it exceeds its recorded median by more than 10% or 64 MiB, whichever is more.
+Only a service with a memory limit is judged: without one its peak depends on the host's memory (a
+release 10.1 run on a 58 GB host saw Keycloak's JVM reach 10.5 GB), so it is reported, recorded and
+marked `report-only` in the table, whose note says why. The databases (`postgres`, `postgres-b4v6`,
+`postgres-b3`, `immudb`) are judged against their limit only, their median shown but never failing:
+with the default 128 MB of shared buffers PostgreSQL's working set is mostly the page cache it keeps
+active, which moved by 700 MiB between two OVCS runs of the same work, and immudb's is mostly its
+in-memory index and page cache (929 to 1,050 MiB in three release 10.1 runs). Each limit leaves the
+peaks measured on both lines well under 80% of it. Any OOM
+kill during the case fails it: `memory.events`' `oom_kill`, or a main process OOM-killed and the
+container restarted (`docker inspect`'s `OOMKilled`).
+
+#### Results
+
+Each case rewrites `benchmarks/run.json` (the run's metrics, verdicts, allowances and the values
+they were judged against, scaled to this runner), `benchmarks/history.json` (the history read plus
+this run's values) and `benchmarks/summary.md` (a table of metric, value, allowance and verdict) in
+the results directory. `STEP_ROBOT_BENCHMARK_HISTORY` names the history a run is judged against, a
+path in the checkout.
+
+In CI, a push to the base branch runs only the plurality shard, without the coverage and Explorer
+jobs. When it reached a benchmark, it saves its history as the Actions cache
+`benchmarks-<product>-<run id>`, and pull requests restore the newest one. A push that was worse is
+recorded too, so a change that was merged becomes the baseline within three pushes; to accept an
+intended change at once, delete the product's `benchmarks-` caches
+(`gh cache delete --all --key benchmarks-<product>-`, or one by one from `gh cache list`). A newer
+push waits for the running one instead of cancelling it. The job summary shows each shard's
+benchmark table, and the shard's report carries `benchmarks/`. A cache nobody reads for seven days
+expires; the next push records a new history.
 
 The census arrives with each voter's password already hashed, with one PBKDF2 round
 (`fixtures::write_prehashed_rows`): the import's own 27,500 rounds per voter take hours in a debug
-build. Only the forty voters who cast through the portal ever sign in.
+build. Only the voters who cast through the portal ever sign in.
 
 ```bash
+# One benchmark case
 scripts/e2e/run-battery.sh --lanes plurality --test 'A hundred thousand*'
-# Compare with a recorded history
-STEP_ROBOT_TALLY_BASELINE=.cache/tally-benchmark/history.json scripts/e2e/run-battery.sh --lanes plurality --test 'A hundred thousand*'
+# Judged against a recorded history, e.g. an earlier run's
+STEP_ROBOT_BENCHMARK_HISTORY=.cache/benchmarks/history.json scripts/e2e/run-battery.sh --lanes plurality --test '*recorded runs'
 ```
+
+#### Measured
+
+Two runs of the plurality lane, one after the other on a 16-CPU development host shared with
+other work (Intel Xeon Platinum 8581C, about 9,400 to 9,950 signatures per second on one core and
+88,000 to 97,000 on all), with debug binaries; the second was judged against the first. Before
+the second run's judgement the key ceremony and the results documents had no tick of slack and the
+documents' time ran to their `created_at`: with the rules above, the key ceremony is within, and the
+documents' time is measured anew. The load's normalised values of the second run were discarded:
+the rate on all cores fell 6.5% during that case.
+
+| Metric | Run 1 | Run 2 | Run 2's verdict |
+| --- | ---: | ---: | --- |
+| `6000x2-8voters-60s/casts_per_second` | 39.5 | 41.6 | discarded |
+| `6000x2-8voters-60s/cast_p50_ms`, `cast_p99_ms` | 75, 122 | 79, 230 | discarded |
+| `6000x2-8voters-60s/login_p50_ms` | 96 | 105 | discarded |
+| `6000x2-8voters-60s/ballot_box_bytes_per_ballot` | 2,540 | 2,502 | within |
+| `6000x2-8voters-60s/electoral_log_bytes_per_ballot` | 6,302 | 6,132 | within |
+| `10000x10/tally_seconds` | 56.4 | 53.3 | within |
+| `10000x10/tally_ms_per_ballot` | 5.64 | 5.33 | within |
+| `100000x10/voter_import_seconds` | 19.0 | 15.9 | within |
+| `100000x10/key_ceremony_seconds` | 25.4 | 30.3 | slower (allowed 26.5; within one tick now) |
+| `100000x10/ballot_box_fill_seconds` | 109 | 144 | slower (allowed 112) |
+| `100000x10/ballot_box_bytes_per_ballot` | 2,159 | 2,152 | within |
+| `100000x10/tally_seconds` | 245 | 249 | within |
+| `100000x10/tally_ms_per_ballot` | 2.45 | 2.49 | within (at most 1.3 times the 10,000 tally's) |
+| `100000x10/bulletin_board_bytes_per_ballot` | 769 | 769 | within |
+| `100000x10/mixing_ms_per_ballot` | 1.39 | 1.35 | within |
+| `100000x10/decryption_ms_per_ballot` | not seen | not seen | |
+| `100000x10/results_ms_per_ballot` | 0.238 | 0.230 | within |
+| `100000x10/peak_memory_windmill` | 897 | 998 | slower (allowed 987) |
+| `100000x10/peak_memory_trustee1`, `trustee2` | 264, 228 | 233, 208 | within |
+| `100000x10/peak_memory_harvest` | 115 | 156 | within |
+| `100000x10/peak_memory_postgres` | 1,637 | 922 | within |
+| `100000x10/peak_memory_postgres_b4v6` | 51 | 54 | within |
+| `100000x10/peak_memory_keycloak` | 1,468 | 1,504 | within |
+
+OVCS's tally appends an execution when a board starts mixing and when every board has decrypted,
+so its decryption is not seen apart from its mixing. The ballot box's fill was 32% slower in the
+second run with the runner's rates unchanged before and after the case: the fill runs on the
+uncapped services, which other work on a shared host slows, and a CI runner is the better judge.
+The lane took 16 minutes of Robot time after a 74-second stack start (smoke case 108 s, load 170 s,
+10,000-ballot tally 157 s, 100,000-ballot tally 519 s).
+
+A third run, judged against the first two with the rules above, passed every value: the 100,000
+tally 233 s (allowed 271), its import 19.0 s, the key ceremony 23.3 s (allowed 42.8 with the tick),
+the fill 137 s (allowed 153, widened by the two runs' spread), mixing 1.26 and results 0.234 ms per
+ballot, the same bytes per ballot, and every peak memory within (Windmill 807 MiB). The results
+documents were seen 22.6 seconds after the tally's success (21.1 at 10,000 ballots), about one
+tick of the beat that starts the post-tally task; that first value has no baseline. The load case
+and the 10,000-ballot case were discarded: the runner's rates moved by 24% and 5.4% during them.
 
 ### Harness tools
 
@@ -219,10 +510,24 @@ The runner, the workflow and the checks call the harness tools as step-robot sub
 ## Continuous integration
 
 `.github/workflows/robot-election.yml` runs on pull requests that touch the stack, the packages or
-the harness, and on manual dispatch. **The pull request run is the complete run**: every core,
+the harness. Its nightly schedule (02:17 UTC, with the run id as the background seed and the random
+elections' seed; see "Random elections" above) and its manual
+dispatch work only on the repository's default branch, `main`: GitHub fires a schedule only on the
+default branch and offers a dispatch only for a workflow the default branch has. On `ovcs` the
+schedule never fires. Both triggers stay in the workflow for when it reaches `main`; until then, run
+the whole battery with a new seed locally with `--seed`. **The pull request run is the complete run**: every core,
 plurality and stack case and every browser combination, with strict coverage. A push to `ovcs` that
-touches the same paths runs only the plurality shard, to record the tally benchmark's time (see
-"Tally benchmark" above); it takes effect once the workflow is on `ovcs`.
+touches the same paths runs only the plurality shard, to record the benchmarks' values (see
+"Benchmarks" above); it takes effect once the workflow is on `ovcs`. Pushes have a
+concurrency group of their own, so no other run on `ovcs` cancels one.
+
+The coverage job adds every full run (no lane, path or tag filter, every browser combination) to the
+Explorer's history of full runs, one entry per attempt, so a test that fails and then passes on a
+re-run shows as flaky. Pull requests only read the history; a full dispatch (or, once the workflow is
+on `main`, the schedule) on `ovcs` saves it, under a cache key of its run and attempt. A history that
+cannot be read is never replaced: the job warns, says in its summary that the run was not added,
+and does not save. Each lane records the commit under test, a pull request's head rather than its
+merge commit (`STEP_E2E_COMMIT`), as the history does.
 
 | Job | What it does |
 | --- | --- |
@@ -232,7 +537,7 @@ touches the same paths runs only the plurality shard, to record the tally benchm
 | `build` | Builds step-robot, the native tools, the binaries and the images once and uploads them |
 | `battery` | One job per shard, each with its own stack from the build job's images and binaries |
 | `embeds` | Builds the voting-portal and admin-portal embeds the Explorer frames for a test's ballot, event and tally |
-| `coverage` | Checks the expected reports and strict coverage across the shards, including when a dependency fails, and publishes one Election Test Explorer for every shard, with its evidence and the embeds |
+| `coverage` | Checks the expected reports and strict coverage across the shards, including when a dependency fails, and publishes one Election Test Explorer for every shard, with its evidence, the embeds, the run's coverage and the history of full runs |
 
 The shard plan is the only list of shards: the matrix, the coverage job's expected shards and
 `step-robot check-harness` all read it. `step-robot check-harness` fails unless every lane-tagged
@@ -241,7 +546,7 @@ case runs in exactly one shard and every shard selects a case.
 | Shard | Lane | Paths |
 | --- | --- | --- |
 | `core` | core | whole battery |
-| `plurality` | plurality | `plurality.robot`: 1,000 registered voters, and the 100,000-ballot tally benchmark |
+| `plurality` | plurality | `plurality.robot`: 1,000 registered voters, and the benchmarks |
 | `stack-access`, `stack-ballot`, `stack-election`, `stack-event`, `stack-tally` | stack | the family directory |
 | `browser-admin`, `browser-event` | browser | the family directory |
 | `browser-portal-layout` | browser | `portal/ballot-layout.robot` |

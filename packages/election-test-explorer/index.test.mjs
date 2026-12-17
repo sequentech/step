@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {strict as assert} from "node:assert"
-import {execFileSync} from "node:child_process"
+import {execFile, execFileSync} from "node:child_process"
 import {once} from "node:events"
 import {get} from "node:http"
 import {mkdir, mkdtemp, readFile, rm, symlink, writeFile} from "node:fs/promises"
@@ -289,4 +289,81 @@ test("the Actions reader trusts only validated data and known files, never remot
     const trusted = join(dir, "local")
     await build(work, trusted)
     assert.doesNotMatch(await readFile(join(trusted, "index.html"), "utf8"), /injected/)
+})
+
+test("the Actions reader pages through the artifacts, keeps the saved notes and never shows this checkout's families as the run's",
+    {skip: !hasZip && "needs zip and unzip"}, async t => {
+        const {loadRun} = await import("./actions.mjs")
+        const dir = await fixture(t)
+        const out = join(dir, "saved")
+        await build(dir, out)
+        // An older artifact: notes saved with it, and no families.
+        const html = join(out, "index.html")
+        const page = await readFile(html, "utf8")
+        const data = /<script type="application\/json" id="data">([^<]+)<\/script>/.exec(page)[1]
+        const saved = JSON.parse(data)
+        saved.problems = ["coverage/row-states.json: the run's own note", 5]
+        delete saved.families
+        await writeFile(html, page.replace(data, () => JSON.stringify(saved).replaceAll("<", "\\u003c")))
+        const archive = join(dir, "artifact.zip")
+        execFileSync("zip", ["-qr", archive, "index.html"], {cwd: out})
+        const zip = await readFile(archive)
+        const digest = "sha256:" + (await import("node:crypto")).createHash("sha256").update(zip).digest("hex")
+        // gh answers from files: the artifact list's two pages, the run and the archive.
+        const gh = join(dir, "gh-answers")
+        await mkdir(gh)
+        const others = Array.from({length: 100}, (_, index) => ({id: index + 1, name: "robot-election-shard-" + index, expired: false}))
+        await writeFile(join(gh, "page-1"), JSON.stringify({total_count: 101, artifacts: others}))
+        await writeFile(join(gh, "page-2"), JSON.stringify({total_count: 101, artifacts: [{id: 500, name: "election-test-explorer-battery-ovcs",
+            expired: false, size_in_bytes: zip.length, digest}]}))
+        await writeFile(join(gh, "run"), JSON.stringify({head_sha: "a".repeat(40)}))
+        await writeFile(join(gh, "zip"), zip)
+        const bin = join(dir, "fake-bin")
+        await mkdir(bin)
+        await writeFile(join(bin, "gh"), `#!${process.execPath}
+const {readFileSync} = require("node:fs")
+const path = process.argv.at(-1)
+const answer = /artifacts\\?per_page=100&page=(\\d+)$/.exec(path)?.[1]
+const file = answer ? "page-" + answer : path.endsWith("/zip") ? "zip" : "run"
+process.stdout.write(readFileSync(${JSON.stringify(gh)} + "/" + file))
+`, {mode: 0o755})
+        const path = process.env.PATH
+        process.env.PATH = bin + ":" + path
+        t.after(() => { process.env.PATH = path })
+        const {collectReport} = await import("./index.mjs")
+        const {report} = await loadRun("77", collectReport)
+        assert.equal(report.tests[0].id, story.id)
+        assert.ok(report.problems.includes("election-test-explorer-battery-ovcs: coverage/row-states.json: the run's own note"),
+            report.problems.join("\n"))
+        assert.ok(!report.problems.some(problem => problem.endsWith(": 5")))
+        assert.equal(report.families, undefined)
+        assert.ok(report.problems.includes("The saved report has no battery family designs, so none are shown"))
+        // A local run still reads this checkout's families.
+        assert.ok((await snapshot(dir)).families?.length)
+    })
+
+test("the actions command reaches the Actions reader instead of deadlocking on an import cycle", async () => {
+    // index.mjs loads actions.mjs during its own top-level await; a cycle exits 13 with no output.
+    for (const args of [["actions", "not-a-run"], ["actions", "not-a-run", "--out", join(tmpdir(), "never-written")]]) {
+        const {code, stderr} = await new Promise(resolve => {
+            execFile(process.execPath, [cli, ...args], {timeout: 30000}, (error, _stdout, stderr) =>
+                resolve({code: error ? error.code : 0, stderr}))
+        })
+        assert.notEqual(code, 13, args.join(" "))
+        assert.equal(code, 1, args.join(" "))
+        assert.match(stderr, /Use a numeric Actions run ID/)
+    }
+})
+
+test("a lane that names itself the Voting Portal capture is still validated", async t => {
+    const named = {...lane0, name: "Voting Portal capture", tests: [{...story,
+        files: [{href: "javascript:alert(1)", label: "x"}], views: [{href: "https://elsewhere/x", kind: "admin-event"}],
+        evidence: {id: "s1-t1"}, preview: {path: "javascript:alert(1)"}, unknown: "dropped"}]}
+    const report = await snapshot(await fixture(t, named))
+    const [test] = report.tests
+    assert.equal(test.name, story.name)
+    for (const field of ["files", "views", "evidence", "preview", "unknown"]) assert.equal(test[field], undefined, field)
+    assert.doesNotMatch(JSON.stringify(report), /javascript:|elsewhere/)
+    // Invalid tests are refused as any lane's are, never passed through raw.
+    await assert.rejects(snapshot(await fixture(t, {...named, tests: [{...story, steps: "none"}]})), /Invalid or unsupported/)
 })

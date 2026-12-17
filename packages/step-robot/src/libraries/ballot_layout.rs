@@ -24,7 +24,7 @@ use super::portal_voter::{self, PortalVoter};
 use super::py::{self, assertion, repr, repr_str};
 use super::settings::{english_name, is_falsy};
 use super::shared_events::with_target;
-use super::{fixtures, product};
+use super::{fixtures, product, voter_options};
 use crate::browser::session::{self, the_one, Elements, Surface, ACTION_MS, TRANSITION_MS};
 use crate::browser::{Filter, Locator, TextMatch, Viewport, Wait, WaitFor, WaitState};
 use crate::exec::Ctx;
@@ -53,6 +53,9 @@ pub const INVALID_TOP: &str = ".voting-screen .candidates-top-blank-invalid .can
 pub const INVALID_BOTTOM: &str = ".voting-screen .candidates-bottom-blank-invalid .candidate-title";
 pub const LIST_TOGGLE: &str = ".voting-screen .candidates-list-toggle";
 pub const LIST_CHECKBOX: &str = ".voting-screen .candidates-list-checkbox";
+/// The voting screen's rendered contest: what a check of what the voting screen
+/// lacks waits for first.
+pub const VOTING_CONTEST: &str = ".voting-screen .contest";
 pub const LIST_TITLE: &str = ".voting-screen .candidates-list-title";
 pub const SUBTYPE_TITLE: &str = ".voting-screen .candidates-subtype-title";
 pub const SINGLES: &str = ".voting-screen .candidates-singles-container";
@@ -665,7 +668,35 @@ fn on_page(
     on(ctx, |me, ctx| f(me, &page, ctx))
 }
 
-/// Runs a page keyword that keeps no state.
+/// How many elements match `selector` once the view `anchor` shows and its
+/// render settled ([`voter_options::settle`]): the browser layer reads a
+/// selector once, so what a view lacks is read only from the rendered view,
+/// never from the screen before it.
+///
+/// # Errors
+/// When the view does not show, or the driver's error.
+pub(crate) fn count_settled<S: Surface>(
+    page: &S,
+    anchor: &str,
+    selector: &str,
+) -> Result<usize, Failure> {
+    voter_options::settle(page, anchor)?;
+    Ok(page.locator(selector).count()?)
+}
+
+/// The texts of `selector` once the view `anchor` shows and its render settled.
+///
+/// # Errors
+/// See [`count_settled`].
+pub(crate) fn texts_settled<S: Surface>(
+    page: &S,
+    anchor: &str,
+    selector: &str,
+) -> Result<Vec<String>, Failure> {
+    voter_options::settle(page, anchor)?;
+    texts(page, selector)
+}
+
 fn with_page(
     ctx: &mut Ctx<'_>,
     f: impl FnOnce(&Page, &mut Ctx<'_>) -> Result<(), Failure>,
@@ -865,7 +896,7 @@ fn kw_declaration_required(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
 
 fn kw_no_declaration(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
     with_page(ctx, |page, _| {
-        if page.locator(DECLARATION).count()? > 0 {
+        if count_settled(page, START_BUTTON, DECLARATION)? > 0 {
             return Err(assertion("The start screen shows a declaration checkbox"));
         }
         if !page.locator(START_BUTTON).is_enabled()? {
@@ -899,7 +930,7 @@ fn kw_contest_description(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
 
 fn kw_no_contest_description(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
     with_page(ctx, |page, _| {
-        let actual = texts(page, CONTEST_DESCRIPTION)?;
+        let actual = texts_settled(page, VOTING_CONTEST, CONTEST_DESCRIPTION)?;
         if !actual.is_empty() {
             return Err(assertion(format!(
                 "The contest description reads {}, expected none",
@@ -1323,7 +1354,8 @@ fn kw_go_back(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
 fn kw_invalid_place(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let place = args.string("place")?;
     with_page(ctx, |page, _| {
-        let (top, bottom) = (texts(page, INVALID_TOP)?, texts(page, INVALID_BOTTOM)?);
+        let top = texts_settled(page, VOTING_CONTEST, INVALID_TOP)?;
+        let bottom = texts(page, INVALID_BOTTOM)?;
         let actual = match (top.is_empty(), bottom.is_empty()) {
             (false, true) => "top".to_string(),
             (true, false) => "bottom".to_string(),
@@ -1342,7 +1374,7 @@ fn kw_toggle(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let state = args.string("state")?;
     with_page(ctx, |page, _| {
         let toggles = page.locator(LIST_TOGGLE);
-        let actual = if toggles.count()? == 0 {
+        let actual = if count_settled(page, VOTING_CONTEST, LIST_TOGGLE)? == 0 {
             "absent"
         } else {
             match toggles.first().get_attribute("aria-expanded")?.as_deref() {
@@ -1475,7 +1507,7 @@ fn kw_expand(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
 fn kw_list_checkbox(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let verb = args.string("verb")?;
     with_page(ctx, |page, _| {
-        let present = page.locator(LIST_CHECKBOX).count()? > 0;
+        let present = count_settled(page, VOTING_CONTEST, LIST_CHECKBOX)? > 0;
         if present != (verb == "have") {
             return Err(assertion(format!(
                 "The list checkbox is {}",
@@ -2032,6 +2064,35 @@ mod pages {
     }
 
     const COUNCIL: Step = (&["Council seats"], false);
+
+    /// What a view lacks is read once the view shows and its render settled: on a
+    /// page still showing the screen before it, the read fails instead of finding nothing.
+    #[test]
+    fn an_absence_is_read_only_once_its_view_shows_and_settled() {
+        let page = FakePage::default();
+        page.state.borrow_mut().on_wait_visible.insert(
+            VOTING_CONTEST.into(),
+            Rc::new(|state: &mut State| {
+                state.show(VOTING_CONTEST, "");
+                state.show(LIST_CHECKBOX, "");
+            }),
+        );
+        assert_eq!(
+            count_settled(&page, VOTING_CONTEST, LIST_CHECKBOX).unwrap(),
+            1
+        );
+        assert_eq!(
+            page.calls(),
+            [
+                format!("wait {VOTING_CONTEST}"),
+                format!("evaluate {}", voter_options::SETTLE),
+                format!("count {LIST_CHECKBOX}"),
+            ]
+        );
+        let before = FakePage::default();
+        assert!(count_settled(&before, VOTING_CONTEST, LIST_CHECKBOX).is_err());
+        assert!(texts_settled(&before, VOTING_CONTEST, CONTEST_DESCRIPTION).is_err());
+    }
 
     /// From `AfterNext.test_the_review_after_a_slow_encryption_is_not_read_as_the_same_page`.
     #[test]

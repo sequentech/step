@@ -15,7 +15,7 @@ const FAMILIES = [
     ["product", "product:", "Products"],
     ["value", "value:", "Values"],
 ]
-const KEYS = ["tag", "suite", "file"]
+const KEYS = ["tag", "suite", "file", "field", "value"]
 
 /** The group a tag belongs to: `{key, prefix, title}`. */
 export function tagGroup(tag) {
@@ -73,18 +73,41 @@ function tokens(text) {
     return out
 }
 
-/** The query's filters: `{tags, suites, files, words}`, all lower case; empty values are ignored. */
+/** The query's filters: `{tags, suites, files, fields, values, words}`, all lower case; empty values are ignored. */
 export function parseQuery(text) {
-    const query = {tags: [], suites: [], files: [], words: []}
+    const query = {tags: [], suites: [], files: [], fields: [], values: [], words: []}
     for (const {key, value} of tokens(text)) {
         const lower = value.toLowerCase()
         if (!lower) continue
         if (key === "tag") query.tags.push(lower)
         else if (key === "suite") query.suites.push(lower)
         else if (key === "file") query.files.push(lower)
+        else if (key === "field") query.fields.push(lower)
+        else if (key === "value") query.values.push(lower)
         else query.words.push(lower)
     }
     return query
+}
+
+/**
+ * The configuration fields (`scope.field`) and values a test exercises: its coverage
+ * entries (from the run's row states, `test.coverage`) and its `scope:`, `field:` and
+ * `value:` tags. All lower case.
+ */
+export function fieldsAndValues(test) {
+    const fields = new Set(), values = new Set()
+    for (const entry of test.coverage || []) {
+        fields.add(entry.field.toLowerCase())
+        if (entry.value) values.add(entry.value.toLowerCase())
+    }
+    const tagged = prefix => test.tags.filter(tag => tag.startsWith(prefix)).map(tag => tag.slice(prefix.length).toLowerCase())
+    const scopes = tagged("scope:")
+    for (const field of tagged("field:")) {
+        fields.add(field)
+        for (const scope of scopes) fields.add(scope + "." + field)
+    }
+    for (const value of tagged("value:")) values.add(value)
+    return {fields, values}
 }
 
 /** Whether a test meets every filter of a parsed query (AND). A tag token is an exact tag. */
@@ -93,6 +116,13 @@ export function matches(test, query) {
     const suite = test.suite.toLowerCase()
     const file = (test.source || "").toLowerCase()
     if (!query.tags.every(tag => tags.includes(tag))) return false
+    if (query.fields.length || query.values.length) {
+        const {fields, values} = fieldsAndValues(test)
+        // A field matches as `scope.field` or as the bare field name.
+        const hasField = term => [...fields].some(field => field === term || field.endsWith("." + term))
+        if (!query.fields.every(hasField)) return false
+        if (!query.values.every(value => values.has(value))) return false
+    }
     if (!query.suites.every(part => suite.includes(part))) return false
     if (!query.files.every(part => file.includes(part))) return false
     const haystack = (test.name + " " + test.suite + " " + test.tags.join(" ") + " " + (test.source || "")).toLowerCase()
@@ -161,6 +191,17 @@ export function suggest(text, caret, tests, limit = 12) {
             counts.set(label, (counts.get(label) || 0) + 1)
         }
         offer("suite", [...counts].map(([label, count]) => [label, label, count]))
+    }
+    if (token.key === "field" || token.key === "value") {
+        const fields = new Map(), values = new Map()
+        for (const test of tests) {
+            const found = fieldsAndValues(test)
+            for (const field of found.fields) if (field.includes(".")) fields.set(field, (fields.get(field) || 0) + 1)
+            for (const value of found.values) values.set(value, (values.get(value) || 0) + 1)
+        }
+        // Only for a field: or value: token; without a key, tags already name the same ones.
+        if (token.key === "field") offer("field", [...fields].map(([field, count]) => [field, field, count]))
+        if (token.key === "value") offer("value", [...values].map(([value, count]) => [value, value, count]))
     }
     if (want("file")) {
         const counts = new Map()

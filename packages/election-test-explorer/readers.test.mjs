@@ -1,0 +1,148 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+import {strict as assert} from "node:assert"
+import {readFile} from "node:fs/promises"
+import {test} from "node:test"
+import {ReaderError, readBenchmarks, readEnumVariants, readFamily, readLegacyBenchmark, readRandomElection,
+    readRowStates} from "./readers.mjs"
+
+const same = (reader, data) => assert.deepEqual(reader(JSON.parse(JSON.stringify(reader(data)))), reader(data))
+const refused = (reader, data, pattern) => assert.throws(() => reader(data), error => error instanceof ReaderError &&
+    (!pattern || pattern.test(error.message)), JSON.stringify(data).slice(0, 120))
+
+const row = {
+    scope: "contest.presentation", field: "blank_vote_policy", state: "covered", storage: "contract", behaviour: "covered",
+    values: {allowed: "covered", warn: "covered"},
+    value_credits: {allowed: {storage: "contract", behaviour: "covered", kinds: ["runtime", "admin"]}},
+    readers: ["packages/sequent-core/src/x.rs"], bindings: [], binding_changed: false,
+    reason: "r".repeat(30000),
+    cases: [{case: "Row 01: Ada votes", suite: "scripts/e2e/robot/battery/ballot/ballot-meaning.robot", lane: "core",
+        value: "allowed", observation: "observed", credit: "behaviour", verdict: "PASS", href: "javascript:alert(1)"}],
+    if_every_named_case_passed: {state: "covered"},
+}
+
+test("row states keep the rows, their levels' states and credits and their cases, and nothing else", () => {
+    const read = readRowStates({denominator: 1, states: {covered: 1}, credit_totals: {"behaviour covered": 1}, rows: [row], secret: "x"})
+    assert.deepEqual(Object.keys(read), ["rows", "denominator", "states", "credit_totals"])
+    const [kept] = read.rows
+    assert.deepEqual(Object.keys(kept).sort(), ["behaviour", "cases", "field", "reason", "scope", "state", "storage", "value_credits", "values"])
+    assert.deepEqual(kept.value_credits, {allowed: {storage: "contract", behaviour: "covered", kinds: ["runtime", "admin"]}})
+    assert.equal(kept.cases[0].href, undefined)
+    assert.ok(kept.reason.length < 4100)
+    same(readRowStates, {rows: [row]})
+    // A report without the credit split still reads.
+    assert.deepEqual(readRowStates({rows: [{...row, value_credits: undefined}]}).rows[0].value_credits, {})
+})
+
+test("row states of the wrong shape are refused", () => {
+    for (const data of [null, [], {rows: "all"}, {rows: [{...row, scope: 7}]}, {rows: [{...row, values: ["allowed"]}]},
+        {rows: [{...row, values: {allowed: {state: "x"}}}]}, {rows: [{...row, cases: [{case: {name: "x"}}]}]},
+        {rows: [{...row, cases: [{...row.cases[0], verdict: "x".repeat(5000)}]}]}, {rows: [row], denominator: -1},
+        {rows: [row], states: {covered: "1".repeat(500)}}, {rows: Array.from({length: 5001}, () => row)},
+        {rows: [{...row, value_credits: {allowed: "all"}}]}]) {
+        refused(readRowStates, data)
+    }
+})
+
+const variants = {
+    version: 1, product: "ovcs",
+    enums: [{enum: "BlankVotePolicy", source: "packages/sequent-core/src/ballot.rs", rows: ["contest.presentation.blank_vote_policy"],
+        variants: [
+            {variant: "allowed", documented: true, state: "runtime", credits: ["behaviour", 2], cases: [{source: "a.robot", name: "A", url: "javascript:x"}]},
+            {variant: "legacy", documented: "yes", state: "missing", rationale: "No case yet.", extra: {}},
+        ]}],
+}
+
+test("enum variants keep each variant's state, credits, cases and rationale", () => {
+    const read = readEnumVariants(variants)
+    assert.deepEqual(read.enums[0].variants[0], {variant: "allowed", documented: true, state: "runtime", credits: ["behaviour", "2"],
+        cases: [{name: "A", source: "a.robot"}]})
+    assert.deepEqual(read.enums[0].variants[1], {variant: "legacy", documented: false, state: "missing", credits: [], cases: [],
+        rationale: "No case yet."})
+    same(readEnumVariants, variants)
+    for (const data of [{...variants, version: 2}, {...variants, enums: {}},
+        {...variants, enums: [{...variants.enums[0], variants: [{...variants.enums[0].variants[0], state: "covered"}]}]},
+        {...variants, enums: [{...variants.enums[0], variants: [{...variants.enums[0].variants[0], cases: ["A"]}]}]},
+        {...variants, enums: [{...variants.enums[0], enum: ""}]}]) {
+        refused(readEnumVariants, data)
+    }
+})
+
+const benchmark = {
+    version: 1, product: "ovcs", commit: "0123456", recorded_at: "2026-12-16T18:22:03Z", runner: {cpu: "CPU", cpus: 16, token: "x"},
+    calibration: {score: 9698}, discarded: false,
+    metrics: [{key: "tally/wall", case: "100,000 ballots", metric: "tally time", unit: "s", direction: "lower", kind: "wall",
+        value: 231.4, verdict: "within", allowed: 250, tolerance: 0.1, recorded: Array.from({length: 300}, (_, i) => 200 + i)}],
+}
+
+test("benchmarks keep each metric's value, allowance, verdict and the last 200 recorded runs", () => {
+    const read = readBenchmarks(benchmark)
+    assert.deepEqual(read.runner, {cpu: "CPU", cpus: 16})
+    assert.equal(read.calibration, undefined)
+    assert.equal(read.metrics[0].recorded.length, 200)
+    assert.equal(read.metrics[0].recorded[0], 300)
+    same(readBenchmarks, benchmark)
+    const metric = benchmark.metrics[0]
+    for (const data of [{...benchmark, version: 0}, {...benchmark, metrics: [{...metric, value: "fast"}]},
+        {...benchmark, metrics: [{...metric, value: 1e300}]}, {...benchmark, metrics: [{...metric, value: Infinity}]},
+        {...benchmark, metrics: [{...metric, verdict: "great"}]}, {...benchmark, metrics: [{...metric, direction: "sideways"}]},
+        {...benchmark, metrics: [{...metric, recorded: [1, "2"]}]}, {...benchmark, runner: {cpus: -1}},
+        {...benchmark, metrics: [{...metric, unit: "s".repeat(41)}]}]) {
+        refused(readBenchmarks, data)
+    }
+})
+
+test("an older run's tally benchmark reads as one report-only metric with its recorded runs", async () => {
+    const run = {benchmark: {product: "ovcs", electorate: 100000, areas: 10, ballots: 100000}, seconds: 231.42, calibration: 9698.07,
+        runner: {cpu: "CPU", cpus: 16}, commit: "", recorded_at: "2026-12-16T18:22:03Z"}
+    const read = readLegacyBenchmark(run, {runs: [{seconds: 220}, {seconds: 225}]})
+    assert.deepEqual(read.metrics, [{key: "tally-seconds", case: "100000 ballots in 10 areas", metric: "tally time", unit: "s",
+        direction: "lower", kind: "wall", value: 231.42, verdict: "report-only", recorded: [220, 225]}])
+    assert.equal(read.commit, undefined)
+    same(readBenchmarks, read)
+    assert.deepEqual(readLegacyBenchmark(run).metrics[0].recorded, [])
+    refused(data => readLegacyBenchmark(data), {seconds: 1})
+    refused(data => readLegacyBenchmark(run, data), {runs: [{seconds: "slow"}]})
+})
+
+test("a random-election record keeps its seed, replay and data as plain JSON, bounded", () => {
+    const record = {version: 1, seed: 7, lane: "stack", test: "A random election is tallied", replay: "scripts/e2e/run-battery.sh --seed 7",
+        election: {contests: [{name: "<img src=x>", candidates: ["A", "B"]}]}, expected: {A: 4}, actual: {A: 3}, shrunk_from: 31, token: "x"}
+    const read = readRandomElection(record)
+    assert.deepEqual(read, {version: 1, seed: "7", test: record.test, lane: "stack", replay: record.replay, election: record.election,
+        expected: {A: 4}, actual: {A: 3}, shrunk_from: 31})
+    same(readRandomElection, record)
+    let deep = {}
+    for (let i = 0; i < 40; i++) deep = {deep}
+    for (const data of [{...record, version: 2}, {...record, seed: "7; rm"}, {...record, seed: -1}, {...record, test: 5},
+        {...record, election: deep}, {...record, election: "x".repeat(300 * 1024)}, {...record, actual: {a: Infinity}},
+        {...record, replay: ["x"]}]) {
+        refused(readRandomElection, data)
+    }
+})
+
+test("every battery family of this checkout reads, keeps its grid and reads back the same", async () => {
+    for (const name of ["access", "ballot", "portal", "tally"]) {
+        const data = JSON.parse(await readFile(new URL("../../scripts/e2e/robot/battery/" + name + "/family.json", import.meta.url), "utf8"))
+        const family = readFamily(data)
+        assert.ok(family.factors.length >= 2 && family.rows.length >= family.factors.length, name)
+        for (const row of family.rows) assert.ok(Object.keys(row.settings).every(factor => family.factors.some(item => item.name === factor)), name)
+        same(readFamily, data)
+    }
+})
+
+test("a family of the wrong shape is refused and unknown fields are dropped", () => {
+    const family = {name: "F", factors: [{name: "x", levels: [1, true, "a"], reader: "secret"}],
+        rows: [{id: "R1", case: "R1 case", settings: {x: 1}, expected: "e", href: "javascript:alert(1)"}],
+        matched_controls: [{row: "R1", partner: "R0", factor: "x", must_differ: ["a"]}],
+        four_corners: [{factors: ["x", "y"], rows: ["R1"], demonstrated: "d"}], provenance: "dropped"}
+    const read = readFamily(family)
+    assert.deepEqual(read, {name: "F", factors: [{name: "x", levels: ["1", "true", "a"]}],
+        rows: [{id: "R1", case: "R1 case", settings: {x: "1"}, expected: "e"}],
+        matched_controls: [{row: "R1", partner: "R0", factor: "x"}], four_corners: [{factors: ["x", "y"], rows: ["R1"], interaction: "d"}]})
+    for (const data of [{...family, factors: "x"}, {...family, rows: [{id: {}}]}, {...family, rows: [{id: "R", settings: ["x"]}]},
+        {...family, matched_controls: [{row: "R"}]}, {...family, four_corners: [{factors: [1], rows: []}]}, {...family, name: 1}]) {
+        refused(readFamily, data)
+    }
+})

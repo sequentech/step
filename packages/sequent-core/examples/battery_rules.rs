@@ -14,6 +14,10 @@
 //! `DecodedVoteContest` list, re-encodes each contest as the voting portal
 //! does, evaluates the voting screen rules and encrypts the ballot.
 //! `apply-slate STYLE SLATE SELECTION` chooses a slate on a selection.
+//! `decode STYLES BALLOTS` takes the published ballot styles and many voters'
+//! ballots, each `{"area_id", "selection"}`, and returns for each ballot what
+//! `interpret` returns for the voting screen and the decoded contests, without
+//! encrypting: the generated elections of the battery count many ballots.
 
 use anyhow::{anyhow, bail, Context, Result};
 use cryptography::context::RistrettoCtx;
@@ -305,6 +309,72 @@ fn choose_slate(
     })
 }
 
+#[derive(serde::Deserialize)]
+struct AreaBallot {
+    area_id: String,
+    selection: Vec<DecodedVoteContest>,
+}
+
+fn decode(styles: &[BallotStyle], ballots: &[AreaBallot]) -> Result<Value> {
+    let by_area: HashMap<&str, &BallotStyle> = styles
+        .iter()
+        .map(|style| (style.area_id.as_str(), style))
+        .collect();
+    let mut results = vec![];
+    for ballot in ballots {
+        let style = by_area.get(ballot.area_id.as_str()).ok_or_else(|| {
+            anyhow!("no ballot style for area {}", ballot.area_id)
+        })?;
+        let mut contests = vec![];
+        let mut decoded_by_contest = HashMap::new();
+        for plaintext in &ballot.selection {
+            let contest = style
+                .contests
+                .iter()
+                .find(|contest| contest.id == plaintext.contest_id)
+                .ok_or_else(|| {
+                    anyhow!(
+                        "contest {} is not on the ballot style",
+                        plaintext.contest_id
+                    )
+                })?;
+            // The plaintext integer is what windmill writes to velvet's
+            // ballots.csv after decryption; the core lane hands it to
+            // velvet's own decode stage.
+            let decoded = contest
+                .encode_plaintext_contest_bigint(plaintext)
+                .and_then(|bigint| {
+                    contest
+                        .decode_plaintext_contest_bigint(&bigint)
+                        .map(|decoded| (bigint, decoded))
+                });
+            match decoded {
+                Ok((bigint, decoded)) => {
+                    contests.push(json!({
+                        "contest_id": contest.id,
+                        "encoded": true,
+                        "plaintext": bigint.to_str_radix(10),
+                        "decoded": decoded,
+                    }));
+                    decoded_by_contest.insert(contest.id.clone(), decoded);
+                }
+                Err(error) => contests.push(json!({
+                    "contest_id": contest.id,
+                    "encoded": false,
+                    "encoding_error": error,
+                })),
+            }
+        }
+        let complete = decoded_by_contest.len() == style.contests.len();
+        results.push(json!({
+            "contests": contests,
+            "blocks_next": !complete
+                || check_voting_not_allowed_next_util(style.contests.clone(), decoded_by_contest),
+        }));
+    }
+    Ok(json!({ "ballots": results }))
+}
+
 fn run(args: &[String]) -> Result<Value> {
     let style = |path: &str| -> Result<BallotStyle> {
         serde_json::from_value(read(path)?).context("reading the ballot style")
@@ -320,8 +390,17 @@ fn run(args: &[String]) -> Result<Value> {
         [command, style_path, slate, selection_path] if command == "apply-slate" => {
             choose_slate(&style(style_path)?, slate, &selection(selection_path)?)
         }
+        [command, styles_path, ballots_path] if command == "decode" => {
+            let styles: Vec<BallotStyle> =
+                serde_json::from_value(read(styles_path)?)
+                    .context("reading the ballot styles")?;
+            let ballots: Vec<AreaBallot> =
+                serde_json::from_value(read(ballots_path)?)
+                    .context("reading the ballots")?;
+            decode(&styles, &ballots)
+        }
         _ => bail!(
-            "usage: battery_rules --out FILE publish DOCUMENT | interpret STYLE SELECTION | apply-slate STYLE SLATE SELECTION"
+            "usage: battery_rules --out FILE publish DOCUMENT | interpret STYLE SELECTION | apply-slate STYLE SLATE SELECTION | decode STYLES BALLOTS"
         ),
     }
 }

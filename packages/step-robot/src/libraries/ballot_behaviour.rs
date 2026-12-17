@@ -1343,9 +1343,11 @@ fn kw_check_marked(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
 
 fn kw_no_candidate_boxes(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
     with_page(ctx, |page, _| {
-        let boxes = page
-            .locator(&format!("{VOTING_ITEM} {ITEM_INPUT}"))
-            .count()?;
+        let boxes = ballot_layout::count_settled(
+            page,
+            ballot_layout::VOTING_CONTEST,
+            &format!("{VOTING_ITEM} {ITEM_INPUT}"),
+        )?;
         if boxes > 0 {
             return Err(assertion(format!("{boxes} candidate checkboxes are shown")));
         }
@@ -1741,12 +1743,60 @@ fn kw_read_receipt(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     })
 }
 
+/// How long an accepted ballot can take from Next to the review: the portal
+/// encrypts it in the browser first. A refused ballot must still be on the
+/// voting screen after it.
+const ENCRYPTION_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+/// The review screen, whatever it shows.
+const REVIEW_SCREEN: &str = ".review-screen";
+/// The voting portal's route of the voting screen and those after it
+/// (`packages/voting-portal/src/routes/electionRoutes.tsx`).
+const VOTE_ROUTE: &str = "/vote";
+const LATER_ROUTES: [&str; 2] = ["/review", "/confirmation"];
+
+/// Why the page is not the voting screen: `None` when its route is the
+/// voting screen's, Next shows and no review marker does.
+fn not_voting(path: &str, next: usize, review: usize, cast: usize) -> Option<String> {
+    let path = path.trim_end_matches('/');
+    if let Some(later) = LATER_ROUTES.iter().find(|route| path.ends_with(*route)) {
+        return Some(format!("the page moved on to {later} ({path})"));
+    }
+    if !path.ends_with(VOTE_ROUTE) {
+        return Some(format!(
+            "the page is not the voting screen's route ({path})"
+        ));
+    }
+    if review > 0 || cast > 0 {
+        return Some(format!(
+            "the review shows ({review} review screen(s), {cast} cast button(s))"
+        ));
+    }
+    (next == 0).then(|| "Next is gone".to_string())
+}
+
 fn kw_still_voting(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
-    with_page(ctx, |page, _| {
+    with_page(ctx, |page, ctx| {
         first_visible(page, &[("voting", NEXT)])?;
-        if page.locator(REVIEW_CAST).count()? > 0 {
-            return Err(assertion("A cast button is on the page after the refusal"));
+        // An accepted ballot would reach the review within this window.
+        std::thread::sleep(ENCRYPTION_WINDOW);
+        let path = py::str(&page.evaluate("() => window.location.pathname")?);
+        let found = not_voting(
+            &path,
+            page.locator(NEXT).count()?,
+            page.locator(REVIEW_SCREEN).count()?,
+            page.locator(REVIEW_CAST).count()?,
+        );
+        if let Some(problem) = found {
+            return Err(assertion(format!(
+                "{} after the refusal, {}s later: {problem}",
+                "The voter did not stay on the voting screen",
+                ENCRYPTION_WINDOW.as_secs()
+            )));
         }
+        ctx.info(format!(
+            "Still on the voting screen ({path}) {}s after the refusal, with no review.",
+            ENCRYPTION_WINDOW.as_secs()
+        ));
         Ok(())
     })
 }
@@ -1909,6 +1959,44 @@ pub fn library() -> LibraryDef {
 mod tests {
     use super::*;
     use crate::libraries::fake_page::{FakePage, State};
+
+    /// Review 10.1 #2: only a missing cast button was checked, at once, so a
+    /// page still encrypting on its way to the review passed.
+    #[test]
+    fn still_voting_needs_the_voting_route_next_and_no_review() {
+        let vote = "/tenant/t/event/e/election/x/vote";
+        assert_eq!(not_voting(vote, 1, 0, 0), None);
+        assert_eq!(not_voting(&format!("{vote}/"), 1, 0, 0), None);
+        for (path, next, review, cast, finding) in [
+            (
+                "/tenant/t/event/e/election/x/review",
+                1,
+                0,
+                0,
+                "moved on to /review",
+            ),
+            (
+                "/tenant/t/event/e/election/x/confirmation",
+                0,
+                0,
+                0,
+                "/confirmation",
+            ),
+            (
+                "/tenant/t/event/e/election-chooser",
+                1,
+                0,
+                0,
+                "not the voting screen",
+            ),
+            (vote, 1, 1, 0, "the review shows"),
+            (vote, 1, 0, 1, "the review shows"),
+            (vote, 0, 0, 0, "Next is gone"),
+        ] {
+            let found = not_voting(path, next, review, cast).expect(finding);
+            assert!(found.contains(finding), "{found}");
+        }
+    }
 
     // GoldSignInTests: the step-up login before the receipt.
 

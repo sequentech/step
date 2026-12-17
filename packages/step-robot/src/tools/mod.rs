@@ -21,6 +21,7 @@ pub mod difflib;
 pub mod image_plan;
 pub mod plan_configurations;
 pub mod product;
+pub mod random_elections;
 pub mod retry;
 pub mod robot_data;
 pub mod scan_artifacts;
@@ -41,6 +42,7 @@ const TOOLS: &[(&str, Tool)] = &[
     ("image-plan", image_plan::run),
     ("plan-configurations", plan_configurations::run),
     ("product", product::run),
+    ("random-elections", random_elections::run),
     ("retry", retry::run),
     ("scan-artifacts", scan_artifacts::run),
     ("select", select::run),

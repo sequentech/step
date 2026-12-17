@@ -90,6 +90,8 @@ fn every_bash_4_construct_is_named() {
 #[test]
 fn the_harness_check_refuses_unknown_options() {
     assert_eq!(run(&["--require-layer-tag".to_string()]).unwrap(), 2);
+    // Layer-tag problems always fail; the flag that claimed to require them is gone.
+    assert_eq!(run(&["--require-layer-tags".to_string()]).unwrap(), 2);
     assert_eq!(run(&["--temp-sites".to_string()]).unwrap(), 2);
 }
 
@@ -675,4 +677,50 @@ fn every_runner_script_is_checked() {
     for name in ["run.sh", "build.sh", "free_space.sh"] {
         assert!(names.contains(name), "{name}");
     }
+}
+
+#[test]
+fn a_case_left_out_by_its_shards_credential_issuer_runs_nowhere() {
+    let shards = Shards::new();
+    let suite = shards.base.join("fam/fam.robot");
+    std::fs::write(
+        &suite,
+        format!("{SUITE}\nIssuer case\n    [Tags]    lane-core    needs-credential-issuer\n    No Operation\n"),
+    )
+    .unwrap();
+    // core-fam has no issuer (none): run-battery.sh leaves the case out there.
+    let found = shards.problems(None, None);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].contains("'Issuer case' (lane-core) runs in 0 shards"),
+        "{found:?}"
+    );
+    let mut with_issuer = shards.shards.clone();
+    with_issuer[0]["credential_issuer"] = serde_json::json!("test");
+    assert_eq!(
+        shards.problems(Some(&with_issuer), None),
+        Vec::<String>::new()
+    );
+    // Under the test issuer, a case that needs no issuer is left out instead.
+    std::fs::write(
+        &suite,
+        SUITE.replace("lane-core", "lane-core    needs-no-credential-issuer"),
+    )
+    .unwrap();
+    let found = shards.problems(Some(&with_issuer), None);
+    assert!(
+        found
+            .iter()
+            .any(|p| p.contains("'Core case' (lane-core) runs in 0 shards")),
+        "{found:?}"
+    );
+    with_issuer[0]["credential_issuer"] = serde_json::json!("vault");
+    let found = shards.problems(Some(&with_issuer), None);
+    assert_eq!(
+        found,
+        [format!(
+            "{}: shard core-fam has an unknown credential issuer: 'vault' (none or test)",
+            shards.plan_name()
+        )]
+    );
 }

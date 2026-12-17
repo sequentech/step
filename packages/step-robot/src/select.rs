@@ -15,7 +15,10 @@ pub struct Glob(Regex);
 
 impl Glob {
     /// Compiles a Robot glob: `*`, `?` and `[chars]`.
-    pub fn new(pattern: &str) -> Self {
+    ///
+    /// # Errors
+    /// When the pattern is malformed, such as a character class with a reversed range.
+    pub fn new(pattern: &str) -> Result<Self, String> {
         let mut regex = String::from("^");
         let normalized = normalize(pattern);
         let mut chars = normalized.chars().peekable();
@@ -24,38 +27,68 @@ impl Glob {
                 '*' => regex.push_str(".*"),
                 '?' => regex.push('.'),
                 '[' => {
-                    let mut class = String::new();
-                    let mut closed = false;
-                    for next in chars.by_ref() {
-                        if next == ']' {
-                            closed = true;
-                            break;
+                    // As fnmatch reads a class: a leading `!` negates it, and a
+                    // `]` right after the `[` (or the `!`) is a member, so
+                    // `[[]` and `[]]` match a literal bracket.
+                    let rest: String = chars.clone().collect();
+                    match fnmatch_class(&rest) {
+                        Some((class, used)) => {
+                            regex.push_str(&class);
+                            for _ in 0..used {
+                                chars.next();
+                            }
                         }
-                        class.push(next);
-                    }
-                    if closed && !class.is_empty() {
-                        let class = class
-                            .strip_prefix('!')
-                            .map(|rest| format!("^{rest}"))
-                            .unwrap_or(class);
-                        regex.push('[');
-                        regex.push_str(&class.replace('\\', "\\\\"));
-                        regex.push(']');
-                    } else {
-                        regex.push_str(&regex::escape(&format!("[{class}")));
+                        None => regex.push_str(&regex::escape("[")),
                     }
                 }
                 other => regex.push_str(&regex::escape(&other.to_string())),
             }
         }
         regex.push('$');
-        Self(Regex::new(&regex).unwrap_or_else(|_| Regex::new("^$").expect("valid fallback")))
+        Regex::new(&regex)
+            .map(Self)
+            .map_err(|_| format!("Invalid pattern '{pattern}'."))
     }
 
     /// Whether `text` matches.
     pub fn matches(&self, text: &str) -> bool {
         self.0.is_match(&normalize(text))
     }
+}
+
+/// The regex class of the fnmatch class that `rest` (what follows a `[`)
+/// starts, and how many characters of `rest` it used, its `]` included;
+/// `None` when no `]` closes it, so the `[` is a literal.
+fn fnmatch_class(rest: &str) -> Option<(String, usize)> {
+    let chars: Vec<char> = rest.chars().collect();
+    let mut index = 0;
+    let negated = chars.first() == Some(&'!');
+    if negated {
+        index += 1;
+    }
+    let first = index;
+    while index < chars.len() && (chars[index] != ']' || index == first) {
+        index += 1;
+    }
+    if index >= chars.len() {
+        return None;
+    }
+    let mut class = String::from(if negated { "[^" } else { "[" });
+    for &member in &chars[first..index] {
+        // `-` keeps making ranges; anything else a regex class reads
+        // (`[`, `]`, `\`, `^`, `&&`, `~~`) is a member.
+        if member != '-' && regex_syntax_meta(member) {
+            class.push('\\');
+        }
+        class.push(member);
+    }
+    class.push(']');
+    Some((class, index + 1))
+}
+
+/// Whether `character` means something in a regex class.
+fn regex_syntax_meta(character: char) -> bool {
+    matches!(character, '[' | ']' | '\\' | '^' | '&' | '~')
 }
 
 /// A tag pattern with Robot's `AND`, `OR` and `NOT` operators.
@@ -78,34 +111,39 @@ pub enum TagPattern {
 
 impl TagPattern {
     /// Parses a pattern the way Robot does: `NOT` binds loosest, then `OR`, then `AND`.
-    pub fn new(pattern: &str) -> Self {
+    ///
+    /// # Errors
+    /// When one of its globs is malformed.
+    pub fn new(pattern: &str) -> Result<Self, String> {
         let pattern = pattern.replace('&', "AND");
         if pattern.contains("NOT") {
             let mut parts = pattern.split("NOT");
             let must = parts.next().unwrap_or_default().trim().to_string();
-            let must_not = parts.map(|part| TagPattern::new(part.trim())).collect();
-            return TagPattern::Not {
-                must: (!must.is_empty()).then(|| Box::new(TagPattern::new(&must))),
-                must_not,
+            let must_not = parts
+                .map(|part| TagPattern::new(part.trim()))
+                .collect::<Result<_, _>>()?;
+            let must = if must.is_empty() {
+                None
+            } else {
+                Some(Box::new(TagPattern::new(&must)?))
             };
+            return Ok(TagPattern::Not { must, must_not });
         }
         if pattern.contains("OR") {
-            return TagPattern::Or(
-                pattern
-                    .split("OR")
-                    .map(|part| TagPattern::new(part.trim()))
-                    .collect(),
-            );
+            return pattern
+                .split("OR")
+                .map(|part| TagPattern::new(part.trim()))
+                .collect::<Result<_, _>>()
+                .map(TagPattern::Or);
         }
         if pattern.contains("AND") {
-            return TagPattern::And(
-                pattern
-                    .split("AND")
-                    .map(|part| TagPattern::new(part.trim()))
-                    .collect(),
-            );
+            return pattern
+                .split("AND")
+                .map(|part| TagPattern::new(part.trim()))
+                .collect::<Result<_, _>>()
+                .map(TagPattern::And);
         }
-        TagPattern::Single(Glob::new(pattern.trim()))
+        Glob::new(pattern.trim()).map(TagPattern::Single)
     }
 
     /// Whether the tags match.
@@ -211,17 +249,53 @@ mod tests {
         list.iter().map(|tag| (*tag).to_string()).collect()
     }
 
+    fn pattern(text: &str) -> TagPattern {
+        TagPattern::new(text).expect("a valid pattern")
+    }
+
+    /// The coordinator's replay selects a case whose name has brackets with
+    /// Robot's literal-bracket glob `[[]`, which step-robot refused.
+    #[test]
+    fn a_bracket_class_matches_a_literal_bracket_as_fnmatch_does() {
+        let name = "Velvet counts [seed 30] as the reference does";
+        let glob = |text: &str| Glob::new(text).expect(text);
+        assert!(glob("Velvet counts [[]seed 30] as the reference does").matches(name));
+        assert!(glob("*[[]seed 30[]]*").matches(name));
+        assert!(glob("*[]]*").matches(name));
+        assert!(!glob("*[[]seed 31]*").matches(name));
+        assert!(glob("seed [!a-z]").matches("seed 3"));
+        assert!(!glob("seed [!0-9]").matches("seed 3"));
+        assert!(glob("a[^]b").matches("a^b"));
+        assert!(glob("a[&~]b").matches("a~b"));
+        // An unclosed class is a literal bracket.
+        assert!(glob("a[b").matches("a[b"));
+        assert!(glob("a[]").matches("a[]"));
+        // A reversed range is still malformed.
+        assert!(Glob::new("lane-[z-a]").is_err());
+    }
+
     #[test]
     fn tag_patterns_follow_robot_precedence() {
         let lane = tags(&["lane-browser", "pr", "family:access"]);
-        assert!(TagPattern::new("lane-browserANDpr").matches(&lane));
-        assert!(!TagPattern::new("lane-coreANDpr").matches(&lane));
-        assert!(TagPattern::new("lane-coreORlane-browser").matches(&lane));
-        assert!(!TagPattern::new("lane-browserNOTpr").matches(&lane));
-        assert!(TagPattern::new("family:*").matches(&lane));
-        assert!(TagPattern::new("LANE-BROW SER").matches(&lane));
-        assert!(!TagPattern::new("lane_browser").matches(&lane));
-        assert!(TagPattern::new("NOTneeds-credential-issuer").matches(&lane));
+        assert!(pattern("lane-browserANDpr").matches(&lane));
+        assert!(!pattern("lane-coreANDpr").matches(&lane));
+        assert!(pattern("lane-coreORlane-browser").matches(&lane));
+        assert!(!pattern("lane-browserNOTpr").matches(&lane));
+        assert!(pattern("family:*").matches(&lane));
+        assert!(pattern("LANE-BROW SER").matches(&lane));
+        assert!(!pattern("lane_browser").matches(&lane));
+        assert!(pattern("NOTneeds-credential-issuer").matches(&lane));
+        assert!(pattern("lane-[a-c]rowser").matches(&lane));
+    }
+
+    #[test]
+    fn a_malformed_pattern_is_an_error_not_a_pattern_that_matches_nothing() {
+        assert_eq!(
+            TagPattern::new("lane-[z-a]").expect_err("a reversed range"),
+            "Invalid pattern 'lane-[z-a]'."
+        );
+        assert!(TagPattern::new("lane-coreNOT[z-a]").is_err());
+        assert!(Glob::new("Case [z-a]").is_err());
     }
 
     #[test]

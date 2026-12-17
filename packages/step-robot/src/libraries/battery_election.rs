@@ -85,6 +85,56 @@ pub(crate) const DO_NOT_SEAL: &str = "do-not-seal";
 
 pub(crate) static ERROR_LINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^Error!").expect("valid pattern"));
+/// What step-cli prints when a request never got the product's answer or was not
+/// let in: its own line for an HTTP failure of the API (401, 403 or a 5xx), the
+/// HTTP client's transport errors, Hasura's token errors, and a panic.
+static NOT_A_REFUSAL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)HTTP Status: (?:401|403|5\d\d)\b|error sending request|connection refused|connection reset|operation timed out|dns error|invalid-jwt|JWTExpired|Could not verify JWT|panicked at",
+    )
+    .expect("valid pattern")
+});
+/// What Hasura and the product's services answer when a request failed on its
+/// way rather than being decided: Hasura could not reach the action's webhook,
+/// or harvest could not get or keep its database or
+/// Keycloak connection, or record the task (the `Status::InternalServerError`
+/// answers of `packages/harvest/src/routes`). Release 10.1's harvest answers
+/// these in plain text, which Hasura keeps letters and digits only, so each is
+/// also matched in that form ([`plain_text_service_failure`]). Hasura's
+/// database errors are left out: a trigger's refusal is one.
+const SERVICE_FAILURES: [&str; 12] = [
+    "http exception when calling webhook",
+    "Error getting hasura db pool",
+    "Error getting hasura client",
+    "Error starting hasura transaction",
+    "Error committing hasura transaction",
+    "Error getting keycloak client",
+    "Error starting keycloak transaction",
+    "Failed to get client from the db pool",
+    "Failed to get database client",
+    "Failed to start transaction",
+    "Failed to commit the transaction",
+    "Failed to insert task execution record",
+];
+
+/// The service failure a plain-text answer starts with, as Hasura keeps it.
+fn plain_text_service_failure(output: &str) -> Option<&'static str> {
+    let kept = squeezed(&PLAIN_TEXT_BODY.captures(output)?[1]).to_lowercase();
+    SERVICE_FAILURES
+        .iter()
+        .find(|failure| kept.starts_with(&squeezed(failure).to_lowercase()))
+        .copied()
+}
+
+/// The exit code of a Rust program that panicked.
+const PANIC_EXIT: i32 = 101;
+/// Hasura's message for an action whose webhook answered in plain text.
+pub(crate) const PLAIN_TEXT_REFUSAL: &str = "not a valid json response from webhook";
+/// The start of a plain-text answer, as Hasura's internal error keeps it.
+static PLAIN_TEXT_BODY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"not a valid json value at '([^']*)").expect("valid pattern"));
+/// The code a refused status change records.
+const STATUS_CHANGE_REFUSED: &str = "status-change-refused";
 static COLUMN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[a-z_][a-z0-9_]*$").expect("valid pattern"));
 
@@ -197,6 +247,9 @@ pub struct BatteryElection {
     pub tokens: BTreeMap<i64, String>,
     /// The last voter or administrator request.
     pub last_outcome: Option<Outcome>,
+    /// The failed event import task the last refused import left (`id`,
+    /// `annotations`, ...), when it left exactly one.
+    pub(crate) refused_import_task: Option<Json>,
     /// The tally's persisted results.
     pub results: Option<Json>,
     /// The step-cli session.
@@ -565,31 +618,60 @@ impl BatteryElection {
             "query ($where: sequent_backend_tasks_execution_bool_exp!, $limit: Int!) {
               rows: sequent_backend_tasks_execution(
                 where: $where, order_by: {created_at: desc}, limit: $limit
-              ) { created_at execution_status logs }
+              ) { id created_at execution_status annotations logs }
             }",
             json!({"where": filter, "limit": limit}),
         )?)
     }
 
+    /// Imports the event and records its refusal. An import release 10.1 failed at
+    /// the b3 board step, whose cause it drops, is retried once, with a warning.
     pub(crate) fn import_refused(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
-        let tenant = json!({"tenant_id": {"_eq": client::tenant_id()?}});
-        let before = self.tasks(tenant.clone(), 1)?;
+        self.import_refused_once(ctx)?;
+        let message = self
+            .last_outcome
+            .as_ref()
+            .map(|outcome| outcome.message.as_str());
+        if retries_b3_failure(message.unwrap_or_default(), is_ovcs()?) {
+            ctx.warn(format!(
+                "The import failed at the b3 board step ('{B3_UPSERT_FAILURE}'). Retrying once; \
+                 if this repeats, the import may have accepted the authored value."
+            ));
+            self.import_refused_once(ctx)?;
+        }
+        Ok(())
+    }
+
+    fn import_refused_once(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+        let tenant = client::tenant_id()?;
+        let before = self.tasks(import_tasks(&tenant, ImportTasks::Any, None)?, 1)?;
+        self.refused_import_task = None;
         let (status, output) = self.import(ctx)?;
         if status == 0 && !ERROR_LINE.is_match(&output) {
             return Err(assertion("The import was accepted"));
         }
-        let mut filter = tenant;
-        filter["execution_status"] = json!({"_eq": "FAILED"});
-        if let Some(first) = before.first() {
-            filter["created_at"] = json!({"_gt": py::at(first, "created_at")?});
+        refused_by_the_product("The import", status, &output)?;
+        let filter = import_tasks(&tenant, ImportTasks::Any, before.first())?;
+        let began = self.tasks(filter, 5)?;
+        let task = this_import(&began);
+        if began.len() > 1 {
+            ctx.warn(format!(
+                "{} import tasks began during this import: another client imported at the same \
+                 time, so no task's log is read as this refusal's.",
+                began.len()
+            ));
         }
-        let failed = self.tasks(filter, 5)?;
+        let failed: Vec<Json> = task.into_iter().collect();
         let message = refusal_message(&output, &failed);
         self.last_outcome = Some(Outcome::new("Import", false, "import-refused", &message));
-        ctx.info(format!(
-            "The import was refused. Found {} failed task(s) since it began.",
-            failed.len()
-        ));
+        ctx.info(match failed.first() {
+            Some(row) => format!(
+                "The import was refused; its import task {} failed.",
+                row.get("id").map(py::str).unwrap_or_default()
+            ),
+            None => "The import was refused; no failed import task is its own.".to_string(),
+        });
+        self.refused_import_task = failed.into_iter().next();
         Ok(())
     }
 
@@ -1003,10 +1085,17 @@ impl BatteryElection {
         } else {
             "early"
         };
+        if refused {
+            refused_by_the_product(
+                &format!("Setting {channel_name} voting of the election to {status}"),
+                code,
+                &output,
+            )?;
+        }
         let outcome = Outcome::new(
             format!("Setting {channel_name} voting of the election to {status}"),
             !refused,
-            if refused { "status-change-refused" } else { "" },
+            if refused { STATUS_CHANGE_REFUSED } else { "" },
             &message,
         );
         ctx.info(outcome.describe());
@@ -1147,6 +1236,20 @@ impl BatteryElection {
         Ok(())
     }
 
+    /// The last outcome, which must be a refused status change.
+    fn status_refusal(&self) -> Result<&Outcome, Failure> {
+        match &self.last_outcome {
+            Some(outcome) if !outcome.accepted && outcome.code == STATUS_CHANGE_REFUSED => {
+                Ok(outcome)
+            }
+            Some(outcome) => Err(assertion(format!(
+                "Expected a refused status change; {}",
+                outcome.describe()
+            ))),
+            None => Err(assertion("No status change")),
+        }
+    }
+
     fn outcome_is(&self, accepted: bool, nothing: &str) -> Result<(), Failure> {
         match &self.last_outcome {
             Some(outcome) if outcome.accepted == accepted => Ok(()),
@@ -1241,7 +1344,7 @@ impl BatteryElection {
             .cloned()
             .unwrap_or_default();
         if contests.len() != 1 {
-            return Err(value_error(unpack_message(contests.len(), 1)));
+            return Err(value_error(py::unpack_message(1, contests.len())));
         }
         let names: Vec<String> = choices
             .split(',')
@@ -1488,8 +1591,13 @@ impl BatteryElection {
     /// Waits for every votable box to be sealed on the board. Release 10.1 has no
     /// ballot box seals: the tally starts at once.
     ///
+    /// Each box's state is its latest seal row. An event without a published ballot
+    /// style fails at once: every step that publishes waits until a style is readable,
+    /// and OVCS opens voting only with a published ballot, so such an event lost its
+    /// publication, and waiting would only pass without checking any seal.
+    ///
     /// # Errors
-    /// A failed seal or the timeout.
+    /// No published style, a failed seal or the timeout.
     pub fn wait_for_ballot_box_seals(
         &self,
         ctx: &mut Ctx<'_>,
@@ -1498,8 +1606,14 @@ impl BatteryElection {
         if !is_ovcs()? || self.seal_policy()? == DO_NOT_SEAL {
             return Ok(());
         }
+        let styles = self.published_styles()?;
+        if styles.is_empty() {
+            return Err(assertion(
+                "No ballot style is published, so no ballot box can be sealed for the tally",
+            ));
+        }
         let mut boxes: Vec<(Json, Json)> = Vec::new();
-        for style in self.published_styles()? {
+        for style in styles {
             let votable = style
                 .get("contests")
                 .and_then(Json::as_array)
@@ -1522,13 +1636,15 @@ impl BatteryElection {
             |ctx| {
                 let rows = admin.rows(
                     "query ($event: uuid!) {
-                      rows: sequent_backend_ballot_box_seal(where: {election_event_id: {_eq: $event}}) {
+                      rows: sequent_backend_ballot_box_seal(where: {election_event_id: {_eq: $event}},
+                        order_by: {created_at: asc}) {
                         election_id area_id status failure_reason
                       }
                     }",
                     json!({"event": self.event}),
                 )?;
-                if let Some(failed) = rows
+                let latest = latest_seals(&rows);
+                if let Some(failed) = latest
                     .iter()
                     .find(|row| row.get("status") == Some(&json!("failed")))
                 {
@@ -1543,8 +1659,8 @@ impl BatteryElection {
                 let mut states: Vec<String> = boxes
                     .iter()
                     .map(|(election, area)| {
-                        rows.iter()
-                            .rev()
+                        latest
+                            .iter()
                             .find(|row| {
                                 row.get("election_id") == Some(election)
                                     && row.get("area_id") == Some(area)
@@ -1557,7 +1673,7 @@ impl BatteryElection {
                 states.sort();
                 if last.as_ref() != Some(&states) {
                     let shown = if states.is_empty() {
-                        "no published box".to_string()
+                        "no votable box".to_string()
                     } else {
                         states.join(", ")
                     };
@@ -1688,6 +1804,133 @@ impl BatteryElection {
     }
 }
 
+/// Why a request step-cli failed is not the product's refusal: a transport,
+/// authentication or server failure, a crash or a kill. `None` for a refusal.
+pub(crate) fn not_a_refusal(code: i32, output: &str) -> Option<String> {
+    if let Some(found) = NOT_A_REFUSAL.find(output) {
+        return Some(format!(
+            "the request failed before the product answered it ({})",
+            found.as_str()
+        ));
+    }
+    let lower = output.to_lowercase();
+    if let Some(failure) = SERVICE_FAILURES
+        .iter()
+        .find(|failure| lower.contains(&failure.to_lowercase()))
+        .or(plain_text_service_failure(output).as_ref())
+    {
+        return Some(format!(
+            "a service failed before the product decided the request ({failure})"
+        ));
+    }
+    (code < 0 || code == PANIC_EXIT)
+        .then(|| format!("step-cli did not finish cleanly (exit {code})"))
+}
+
+/// Fails `action` when its failure is no product refusal ([`not_a_refusal`]).
+///
+/// # Errors
+/// That failure, naming the action.
+pub(crate) fn refused_by_the_product(action: &str, code: i32, output: &str) -> Result<(), Failure> {
+    match not_a_refusal(code, output) {
+        Some(reason) => Err(assertion(format!(
+            "{action} got no answer from the product: {reason}"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// A tally session's `execution_status` once it failed for good (OVCS; release
+/// 10.1 has no such status). A failed session is never resumed.
+pub(crate) const TALLY_FAILED: &str = "FAILED";
+
+/// Why a failed tally session failed, from an execution's `status`: the
+/// recorded failure's reason and detail, else the last log line.
+pub(crate) fn tally_failure(status: Option<&Json>) -> String {
+    let status = status.filter(|status| !is_falsy(status));
+    if let Some(failure) = status
+        .and_then(|status| status.get("failure"))
+        .filter(|failure| !is_falsy(failure))
+    {
+        return format!(
+            "{}: {}",
+            failure.get("reason").map(py::str).unwrap_or_default(),
+            failure.get("detail").map(py::str).unwrap_or_default()
+        );
+    }
+    status
+        .and_then(|status| status.get("logs"))
+        .and_then(Json::as_array)
+        .and_then(|logs| logs.last())
+        .and_then(|log| log.get("log_text"))
+        .map_or_else(|| "no failure recorded".to_string(), py::str)
+}
+
+/// The latest seal row of each box (election and area), from rows oldest first.
+fn latest_seals(rows: &[Json]) -> Vec<&Json> {
+    let mut latest: Vec<&Json> = Vec::new();
+    for row in rows {
+        let same_box = |kept: &&Json| {
+            kept.get("election_id") == row.get("election_id")
+                && kept.get("area_id") == row.get("area_id")
+        };
+        match latest.iter().position(same_box) {
+            Some(index) => latest[index] = row,
+            None => latest.push(row),
+        }
+    }
+    latest
+}
+
+/// The task type harvest records for an election event import, on both lines
+/// (harvest routes/insert_election_event.rs).
+pub(crate) const IMPORT_TASK_TYPE: &str = "IMPORT_ELECTION_EVENT";
+/// A task's `execution_status` once it failed.
+pub(crate) const TASK_FAILED: &str = "FAILED";
+
+/// Which of the tenant's event import tasks to read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ImportTasks {
+    Any,
+    Failed,
+}
+
+/// The `where` of the tenant's event import tasks, created after `after`'s when given.
+fn import_tasks(tenant: &str, tasks: ImportTasks, after: Option<&Json>) -> Result<Json, Failure> {
+    let mut filter = json!({
+        "tenant_id": {"_eq": tenant},
+        "type": {"_eq": IMPORT_TASK_TYPE},
+    });
+    if tasks == ImportTasks::Failed {
+        filter["execution_status"] = json!({"_eq": TASK_FAILED});
+    }
+    if let Some(row) = after {
+        filter["created_at"] = json!({"_gt": py::at(row, "created_at")?});
+    }
+    Ok(filter)
+}
+
+/// The import task of the one import made since the snapshot `began` was
+/// read after (newest first), when it failed. step-cli prints no task ID for
+/// a refused import and the task records no event before the import makes
+/// one, so the task is this import's only when it is the only import task
+/// that began meanwhile; with another, no task is taken as this import's.
+fn this_import(began: &[Json]) -> Option<Json> {
+    match began {
+        [only] if only.get("execution_status") == Some(&json!(TASK_FAILED)) => Some(only.clone()),
+        _ => None,
+    }
+}
+
+/// The failure release 10.1 sometimes reports for the b3 board step of an import.
+const B3_UPSERT_FAILURE: &str = "Error upserting b3 board";
+
+/// Whether a refused import failed at release 10.1's intermittent b3 board step
+/// and is worth one more import.
+fn retries_b3_failure(message: &str, ovcs: bool) -> bool {
+    !ovcs && message.contains(B3_UPSERT_FAILURE)
+}
+
 /// A refused import's reasons: step-cli's error lines, then the "Error" entries
 /// of the failed import tasks' logs, every one redacted.
 fn refusal_message(output: &str, failed: &[Json]) -> String {
@@ -1718,14 +1961,6 @@ fn refusal_message(output: &str, failed: &[Json]) -> String {
         .chain(reasons)
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-fn unpack_message(got: usize, expected: usize) -> String {
-    if got < expected {
-        format!("not enough values to unpack (expected {expected}, got {got})")
-    } else {
-        format!("too many values to unpack (expected {expected})")
-    }
 }
 
 /// `textwrap.shorten(text, width)`: whitespace collapsed, then one line of
@@ -2137,7 +2372,74 @@ fn kw_status_accepted<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
 }
 
 fn kw_status_refused<T: Battery>(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
-    on::<T>(ctx, |me, _| me.outcome_is(false, "No status change"))
+    on::<T>(ctx, |me, _| me.status_refusal().map(|_| ()))
+}
+
+fn kw_status_refused_because<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let reason = text(args, "reason")?;
+    on::<T>(ctx, |me, ctx| {
+        let message = me.status_refusal()?.message.clone();
+        let read = status_refusal_reason(&message, &me.election()?, &reason, is_ovcs()?)
+            .map_err(assertion)?;
+        ctx.info(read);
+        Ok(())
+    })
+}
+
+/// Letters and digits only: what Hasura keeps of a plain-text answer.
+fn squeezed(text: &str) -> String {
+    text.chars().filter(char::is_ascii_alphanumeric).collect()
+}
+
+/// Whether the refused status change of `election` gives `reason`. OVCS answers
+/// it as a GraphQL error whose message is the reason. Release 10.1's harvest
+/// answers it in plain text, which Hasura reports as [`PLAIN_TEXT_REFUSAL`]
+/// with the start of the body, letters and digits only, in its internal error:
+/// that start must spell `election "<id>" <reason>` past the election ID.
+fn status_refusal_reason(
+    message: &str,
+    election: &str,
+    reason: &str,
+    ovcs: bool,
+) -> Result<String, String> {
+    if ovcs {
+        return if message.contains(reason) {
+            Ok(format!("The refusal gives the reason {}", repr_str(reason)))
+        } else {
+            Err(format!(
+                "The status change was refused without the reason {}: {}",
+                repr_str(reason),
+                py::head(message, 600)
+            ))
+        };
+    }
+    let kept = (message.contains(PLAIN_TEXT_REFUSAL))
+        .then(|| PLAIN_TEXT_BODY.captures(message))
+        .flatten()
+        .map(|found| squeezed(&found[1]));
+    let Some(kept) = kept else {
+        return Err(format!(
+            "The status change was not refused in plain text: {}",
+            py::head(message, 600)
+        ));
+    };
+    let subject = squeezed(&format!("election {election}"));
+    let expected = squeezed(&format!("election {election} {reason}"));
+    let covered = kept.len().min(expected.len());
+    if covered <= subject.len() || kept[..covered] != expected[..covered] {
+        return Err(format!(
+            "The plain-text refusal starts {}, not with election {} and the reason {}",
+            repr_str(&kept),
+            repr_str(election),
+            repr_str(reason)
+        ));
+    }
+    Ok(format!(
+        "The plain-text refusal spells the reason {} for {} of its {} letters and digits",
+        repr_str(reason),
+        covered - subject.len(),
+        expected.len() - subject.len()
+    ))
 }
 
 fn kw_sign_in<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
@@ -2276,7 +2578,7 @@ fn kw_turnout<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
             .cloned()
             .unwrap_or_default();
         if contests.len() != 1 {
-            return Err(value_error(unpack_message(contests.len(), 1)));
+            return Err(value_error(py::unpack_message(1, contests.len())));
         }
         let expected = json!({
             "eligible": me.electorate,
@@ -2400,6 +2702,11 @@ pub fn keywords<T: Battery>() -> Vec<KeywordDef> {
             ),
             KeywordDef::native("the status change should be accepted", &[], kw_status_accepted::<T>),
             KeywordDef::native("the status change should be refused", &[], kw_status_refused::<T>),
+            KeywordDef::native(
+                "the status change should be refused because \"${reason}\"",
+                &[],
+                kw_status_refused_because::<T>,
+            ),
             KeywordDef::native("voter ${number:\\d+} signs in", &[], kw_sign_in::<T>),
             KeywordDef::native("voter ${number:\\d+} casts a ballot for ${choices}", &[], kw_cast::<T>),
             KeywordDef::native("voter ${number:\\d+} tries to cast a ballot for ${choices}", &[], kw_try_cast::<T>),
@@ -2431,7 +2738,135 @@ pub fn keywords<T: Battery>() -> Vec<KeywordDef> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_release_10_1_s_b3_board_failure_is_imported_again() {
+        let b3 = "Error processing election event file: Error upserting b3 board for tenant ID t";
+        assert!(super::retries_b3_failure(b3, false));
+        assert!(!super::retries_b3_failure(b3, true));
+        assert!(!super::retries_b3_failure(
+            "Error processing election event file: Error inserting candidates",
+            false
+        ));
+    }
+
     use super::*;
+
+    #[test]
+    fn a_status_refusal_gives_its_reason_as_each_product_answers_it() {
+        let reason = "has the voting period end disallowed";
+        let ovcs = r#"Response body: Response { data: None, errors: Some([Error { message: "election \"e1\" has the voting period end disallowed", extensions: Some({"code": String("VotingStatusValidation")}) }]) }"#;
+        assert!(status_refusal_reason(ovcs, "e1", reason, true).is_ok());
+        let other = "initialization report must be generated before opening the election";
+        assert!(status_refusal_reason(ovcs, "e1", other, true).is_err());
+        let plain = |kept: &str| {
+            format!(
+                r#"Response body: Response {{ data: None, errors: Some([Error {{ message: "{PLAIN_TEXT_REFUSAL}", extensions: Some({{"internal": Object {{"error": String("invalid json: Error in $: Failed reading: not a valid json value at '{kept}'")}}}}) }}]) }}"#
+            )
+        };
+        let read = status_refusal_reason(
+            &plain("electione1-a hasthevotingperiodenddisallowed"),
+            "e1-a",
+            reason,
+            false,
+        )
+        .expect("the whole reason");
+        assert!(
+            read.ends_with("for 31 of its 31 letters and digits"),
+            "{read}"
+        );
+        assert!(
+            status_refusal_reason(&plain("electione1-ahasthevot"), "e1-a", reason, false).is_ok()
+        );
+        for refused in [
+            plain("electione1-ainitializationreport"),
+            plain("electione1-a"),
+            plain("electione2hasthevotingperiodenddisallowed"),
+            ovcs.to_string(),
+        ] {
+            assert!(
+                status_refusal_reason(&refused, "e1-a", reason, false).is_err(),
+                "{refused}"
+            );
+        }
+    }
+
+    /// Review N2: any failed import task of the tenant since the import began
+    /// was read as this import's.
+    #[test]
+    fn only_the_one_import_task_that_began_is_this_imports() {
+        let failed = json!({"id": "t1", "execution_status": TASK_FAILED});
+        let other = json!({"id": "t2", "execution_status": TASK_FAILED});
+        let success = json!({"id": "t3", "execution_status": "SUCCESS"});
+        assert_eq!(
+            this_import(std::slice::from_ref(&failed)),
+            Some(failed.clone())
+        );
+        assert_eq!(this_import(&[other, failed.clone()]), None);
+        assert_eq!(this_import(&[success.clone(), failed]), None);
+        assert_eq!(this_import(&[success]), None);
+        assert_eq!(this_import(&[]), None);
+    }
+
+    #[test]
+    fn transport_authentication_and_server_failures_are_no_refusal() {
+        for (code, output) in [
+            (1, "Error! Failed to publish: HTTP Status: 401 Unauthorized\nError Message: x"),
+            (1, "Error! Failed to update: HTTP Status: 503 Service Unavailable"),
+            (1, "Error! Failed to publish: error sending request for url (http://h/v1/graphql)"),
+            (1, "Error! Failed to publish: tcp connect error: Connection refused (os error 111)"),
+            (1, "Error! x: operation timed out"),
+            (0, "Response body: Response { errors: Some([Error { extensions: {\"code\": \"invalid-jwt\"} }]) }"),
+            (101, "thread 'main' panicked at src/main.rs:1:1"),
+            (101, ""),
+            (-9, ""),
+            // Review F3: what Hasura and harvest answer when a service failed.
+            (1, r#"Error! Failed to update: Response body: Response { errors: Some([Error { message: "http exception when calling webhook", extensions: Some({"code": String("unexpected")}) }]) }"#),
+            (1, "Error! Failed to publish: Error getting hasura db pool: timed out waiting for connection"),
+            (1, "Error! Failed to import: Failed to insert task execution record: pool closed"),
+        ] {
+            assert!(not_a_refusal(code, output).is_some(), "{code} {output}");
+        }
+        // Release 10.1 answers in plain text, which Hasura keeps squeezed.
+        let plain = format!(
+            r#"Response body: Response {{ errors: Some([Error {{ message: "{PLAIN_TEXT_REFUSAL}", extensions: Some({{"internal": Object {{"error": String("invalid json: Error in $: Failed reading: not a valid json value at 'Errorstartinghasuratransactionpool'")}}}}) }}]) }}"#
+        );
+        assert!(not_a_refusal(1, &plain).is_some(), "{plain}");
+        for (code, output) in [
+            (1, "Error! Failed to publish: Election event is locked down"),
+            (
+                0,
+                "Error! Failed to update: election \"e\" has the voting period end disallowed",
+            ),
+            (
+                1,
+                "Error! Failed to publish: Timeout while waiting for publication to be available",
+            ),
+            (1, "Error! Failed to update: HTTP Status: 400 Bad Request"),
+            (
+                0,
+                "Error! Failed to start Keys Ceremony: not a valid json response from webhook",
+            ),
+        ] {
+            assert_eq!(not_a_refusal(code, output), None, "{code} {output}");
+        }
+    }
+
+    #[test]
+    fn a_failed_tally_names_its_recorded_failure_or_its_last_log() {
+        let failure = json!({"failure": {"reason": "TRUSTEE_HALTED", "detail": "trustee-1 halted"},
+                             "logs": [{"log_text": "earlier"}]});
+        assert_eq!(
+            tally_failure(Some(&failure)),
+            "TRUSTEE_HALTED: trustee-1 halted"
+        );
+        let logs = json!({"failure": null, "logs": [{"log_text": "first"}, {"log_text": "last"}]});
+        assert_eq!(tally_failure(Some(&logs)), "last");
+        assert_eq!(tally_failure(None), "no failure recorded");
+        assert_eq!(
+            tally_failure(Some(&json!({"logs": []}))),
+            "no failure recorded"
+        );
+    }
 
     #[test]
     fn cast_vote_channels_and_dict_keys_read_as_python_does() {
@@ -3082,6 +3517,46 @@ mod logic {
         rows.lock().unwrap().styles[0]["contests"] =
             json!([{"is_acclaimed": true}, {"is_acclaimed": false}]);
         fails_with(wait(0), "Last observed seals were ['absent'].");
+    }
+
+    /// A box's state is its latest seal row, read oldest first: a seal that failed and
+    /// was then published again leaves the box published.
+    #[test]
+    fn each_box_is_read_at_its_latest_seal() {
+        if !as_product("each_box_is_read_at_its_latest_seal", OVCS) {
+            return;
+        }
+        let (rows, http) = seal_stack(
+            "seal-at-close",
+            json!([{}]),
+            json!([{"election_id": "e1", "area_id": "a1", "status": "failed", "failure_reason": "first try"},
+                   {"election_id": "e1", "area_id": "a1", "status": "published"}]),
+        );
+        wait(1).unwrap();
+        assert!(http
+            .queries()
+            .iter()
+            .any(|query| query.contains("sequent_backend_ballot_box_seal")
+                && query.contains("order_by: {created_at: asc}")));
+        rows.lock().unwrap().seals = json!([{"election_id": "e1", "area_id": "a1", "status": "published"},
+                   {"election_id": "e1", "area_id": "a1", "status": "failed", "failure_reason": "later"}]);
+        fails_with(wait(1), "seal failed: later");
+    }
+
+    /// An event that seals its boxes but has no published ballot style fails at once,
+    /// instead of passing with no seal checked.
+    #[test]
+    fn no_published_style_fails_the_seal_wait() {
+        if !as_product("no_published_style_fails_the_seal_wait", OVCS) {
+            return;
+        }
+        let (rows, http) = seal_stack("seal-at-close", json!([{}]), json!([]));
+        rows.lock().unwrap().styles.clear();
+        fails_with(wait(600), "No ballot style is published");
+        assert!(!http
+            .queries()
+            .iter()
+            .any(|query| query.contains("sequent_backend_ballot_box_seal")));
     }
 
     /// From `SealWaitTests.test_release_has_no_seals_to_wait_for`.

@@ -28,8 +28,9 @@ PACKAGES=$ROOT/packages
 mkdir -p -- "$1"
 OUTPUT=$(cd -- "$1" && pwd)
 
-node_major=$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)
-if [ "$node_major" -lt 20 ]; then
+# Vite needs Node 20.19 or later: compare the major and minor versions.
+node_version=$(node -p 'const [a, b] = process.versions.node.split("."); a * 1000 + Number(b)' 2>/dev/null || echo 0)
+if [ "$node_version" -lt 20019 ]; then
     echo "build-explorer-embeds: Vite needs Node 20.19 or later (CI uses 22); found $(node --version 2>/dev/null || echo none)" >&2
     exit 1
 fi

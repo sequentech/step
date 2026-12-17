@@ -20,7 +20,7 @@ use regex::Regex;
 use serde_json::{json, Map, Value as Json};
 use sha2::Digest;
 
-use super::battery_election::{equal, BatteryElection, Outcome};
+use super::battery_election::{equal, refused_by_the_product, BatteryElection, Outcome};
 use super::election_stack::tally_results_database_rows;
 use super::fixtures;
 use super::journeys::client::{self, event_realm, wait_until, Error, Hasura, Keycloak, StepCli};
@@ -32,6 +32,10 @@ use crate::exec::Ctx;
 use crate::library::{Args, Failure, KeywordDef, KwResult, Library, LibraryDef, Scope};
 use crate::value::Value;
 
+/// The action a tried publication records.
+const PUBLISHING: &str = "Publishing the ballot";
+/// The action a census import records.
+const IMPORTING_CENSUS: &str = "Importing the census";
 const FIXTURE_EVENT_ID: &str = "bdb79900-a46f-4539-8eb6-09c428b5e9c9";
 const IMPORT_TASK_FAILED: &str = "Import election event task failed";
 const TENANT_LOGS_EXPORT_ROLE: &str = "tenant-logs-export";
@@ -427,12 +431,13 @@ fn ask_cast_vote_log(
                 .and_then(|e| e.get("code"))
                 .map(py::str)
                 .unwrap_or_default();
-            outcome(
+            let message = error.get("message").map(py::str).unwrap_or_default();
+            refused_by_the_product(
                 "The cast vote log request",
-                false,
-                &code,
-                &error.get("message").map(py::str).unwrap_or_default(),
-            )
+                0,
+                &format!("{code}: {message}"),
+            )?;
+            outcome("The cast vote log request", false, &code, &message)
         }
     };
     set_outcome(ctx, election, outcome.clone());
@@ -739,28 +744,34 @@ fn kw_try_publish(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
         let (status, output) =
             election.step(ctx, &["publish", "--election-event-id", &event], false)?;
         let refused = status != 0 || ERROR_LINE.is_match(&output);
+        if refused {
+            refused_by_the_product(PUBLISHING, status, &output)?;
+        }
         let code = if refused { "publication-refused" } else { "" };
         set_outcome(
             ctx,
             election,
-            outcome(
-                "Publishing the ballot",
-                !refused,
-                code,
-                &outcome_lines(&output),
-            ),
+            outcome(PUBLISHING, !refused, code, &outcome_lines(&output)),
         );
         Ok(())
     })
 }
 
-fn kw_publication_refused(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
-    with(ctx, |_, election, _| match &election.last_outcome {
-        Some(outcome) if !outcome.accepted => Ok(()),
-        other => Err(assertion(describe_or(
-            other.as_ref(),
-            "Nothing was published",
+/// The last outcome, which must be the publication the case tried.
+fn publication(election: &BatteryElection) -> Result<&Outcome, Failure> {
+    match &election.last_outcome {
+        Some(outcome) if outcome.action == PUBLISHING => Ok(outcome),
+        other => Err(assertion(format!(
+            "The case tried no publication last; {}",
+            describe_or(other.as_ref(), "nothing was tried")
         ))),
+    }
+}
+
+fn kw_publication_refused(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    with(ctx, |_, election, _| match publication(election)? {
+        outcome if !outcome.accepted => Ok(()),
+        outcome => Err(assertion(outcome.describe())),
     })
 }
 
@@ -824,15 +835,14 @@ fn kw_ask_voting_status(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
             false,
         )?;
         let refused = status != 0 || ERROR_LINE.is_match(&output);
+        let action = format!("Setting online voting to {wanted}");
+        if refused {
+            refused_by_the_product(&action, status, &output)?;
+        }
         set_outcome(
             ctx,
             election,
-            outcome(
-                &format!("Setting online voting to {wanted}"),
-                !refused,
-                "",
-                &outcome_lines(&output),
-            ),
+            outcome(&action, !refused, "", &outcome_lines(&output)),
         );
         Ok(())
     })
@@ -1084,6 +1094,9 @@ fn kw_try_configure_website(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     with(ctx, |_, election, ctx| {
         let (code, output) = configure_website(ctx, election, args, false)?;
         let refused = code != 0 || ERROR_LINE.is_match(&output);
+        if refused {
+            refused_by_the_product("Configuring the results website", code, &output)?;
+        }
         let reason = if refused { "configuration-refused" } else { "" };
         set_outcome(
             ctx,
@@ -1354,11 +1367,8 @@ fn kw_seals_published(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
 fn kw_publication_failed(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let reason = args.string("reason")?;
     with(ctx, |_, election, ctx| {
-        if election
-            .last_outcome
-            .as_ref()
-            .is_some_and(|o| o.message.contains(&reason))
-        {
+        let tried = publication(election)?;
+        if !tried.accepted && tried.message.contains(&reason) {
             return Ok(());
         }
         let mut texts: Vec<String> = Vec::new();
@@ -1450,16 +1460,14 @@ fn kw_import_census(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
         }
         let (status, output) = election.step(ctx, &arguments, false)?;
         let refused = status != 0 || ERROR_LINE.is_match(&output);
+        if refused {
+            refused_by_the_product(IMPORTING_CENSUS, status, &output)?;
+        }
         let code = if refused { "census-refused" } else { "" };
         set_outcome(
             ctx,
             election,
-            outcome(
-                "Importing the census",
-                !refused,
-                code,
-                &outcome_lines(&output),
-            ),
+            outcome(IMPORTING_CENSUS, !refused, code, &outcome_lines(&output)),
         );
         Ok(())
     })
@@ -1468,7 +1476,11 @@ fn kw_import_census(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
 fn kw_census_outcome(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let state = args.string("state")?;
     with(ctx, |_, election, _| match &election.last_outcome {
-        Some(outcome) if outcome.accepted == (state == "accepted") => Ok(()),
+        Some(outcome)
+            if outcome.action == IMPORTING_CENSUS && outcome.accepted == (state == "accepted") =>
+        {
+            Ok(())
+        }
         other => Err(assertion(describe_or(
             other.as_ref(),
             "No census was imported",
@@ -1669,6 +1681,55 @@ pub fn library() -> LibraryDef {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::output::Status;
+    use crate::test_support::{run_suite, Probe};
+
+    /// Runs each of `lines` after the last outcome was `last`.
+    fn after(last: Outcome, lines: &[&str]) -> Vec<(Status, String)> {
+        let set_up: Probe = Box::new(move |ctx| {
+            ctx.with_library::<BatteryElection, _>("BatteryElection", |election, _| {
+                election.last_outcome = Some(last.clone());
+            })
+        });
+        let cases: String = lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| format!("Case {index}\n    Probe set up\n    {line}\n"))
+            .collect();
+        run_suite(
+            &format!(
+                "*** Settings ***\nLibrary    BatteryElection\nLibrary    EventContracts\n\
+                 Library    Probes\n\n*** Test Cases ***\n{cases}"
+            ),
+            vec![("set up", set_up)],
+        )
+        .into_iter()
+        .map(|outcome| (outcome.status, outcome.message))
+        .collect()
+    }
+
+    const LOCKED: &str = "Error! Failed to publish: Election event is locked down";
+    const PUBLICATION_CHECKS: [&str; 3] = [
+        "The publication should be refused",
+        "The publication should fail because \"locked down\"",
+        "The census import should be refused",
+    ];
+
+    /// A refusal of another request is no refused publication or census import.
+    #[test]
+    fn a_publication_or_census_check_reads_only_its_own_request() {
+        let stale = Outcome::new("Setting online voting to OPEN", false, "", LOCKED);
+        for (status, message) in after(stale, &PUBLICATION_CHECKS) {
+            assert_eq!(status, Status::Fail, "{message}");
+        }
+        let refused = Outcome::new(PUBLISHING, false, "publication-refused", LOCKED);
+        let read = after(refused, &PUBLICATION_CHECKS);
+        assert_eq!(read[0].0, Status::Pass, "{}", read[0].1);
+        assert_eq!(read[1].0, Status::Pass, "{}", read[1].1);
+        assert_eq!(read[2].0, Status::Fail, "{}", read[2].1);
+        let census = Outcome::new(IMPORTING_CENSUS, false, "census-refused", "Error! x");
+        assert_eq!(after(census, &PUBLICATION_CHECKS[2..])[0].0, Status::Pass);
+    }
 
     #[test]
     fn owners_write_the_shared_settings_then_the_product_block() {

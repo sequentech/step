@@ -118,6 +118,11 @@ an approved paper count, is held only by the open rules F17 to F20.
 - `batch_anonymity_stack.robot`: under warn an area of four voters is counted; under refuse it holds
   the tally without results, and areas of five voters are counted.
 - `area_operations_stack.robot`: an area's tally operation overriding its algorithm's default.
+- `counting_algorithms_stack.robot`: one complete election per counting algorithm that sequent-core's
+  `CountingAlgType` declares and velvet does not count (the borda variants, pairwise-beta, the desborda
+  variants, cumulative). Import, publication and voting accept each, so the case asserts what happens:
+  the tally is held, its log names `TallyTypeNotImplemented` and the algorithm, and no results are
+  stored. Each is a `refused-level` of `contest.counting_algorithm`.
 - `sheet_import_stack.robot`: the canonical CSV import preview resolves areas by name and bounds a
   cumulative contest's marks by `cumulative_number_of_checkboxes`.
 - `ceremony_stack.robot`: native trustees; the automated policy completes and allows publication,
@@ -168,3 +173,45 @@ run with the stack environment that `scripts/e2e/run.sh` exports, or
 `tally.configuration` and `published_style` to cases; `family.json` describes
 the five-setting family (area structure, North area weight, counting algorithm,
 paper count status, paper count channel).
+
+## Random elections
+
+`random_elections.robot` (lane-core) and `random_election_stack.robot` (lane-stack)
+draw whole elections from seeds (step-robot's `libraries/random_election/`) and
+compare the product's count with a reference count written from the product's
+rules. See "Random elections" in the battery run guide
+(`docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-battery-run.md`).
+
+- `random-seeds.json` (version 2) holds the number of fixed seeds and three lists
+  of pinned elections, each `{"seed", "election", "note"}` where `election` names
+  a file of `random-elections/`: `pinned` and `regression` run in the core lane
+  with the fixed seeds, `stack` in the stack lane beside the run's seed. A pinned
+  election is the JSON the generator drew, so a later change to the generator
+  does not change what it checks. Draw one with
+  `step-robot random-elections draw --seed N [--product P] [--stack]` and add its
+  `.license` file.
+- `random-fingerprints.json` records, per product, a digest of each fixed seed's
+  election. The core case fails, naming the seeds, when the generator draws
+  another election for one; after a deliberate change to the generator run
+  `step-robot random-elections fingerprints --write`.
+- An election can have one area, or a parent region with two or three weighted
+  children and sometimes an area beside it; contests counted by different
+  algorithms; a plurality contest with a write-in line; ranked ballots that rank
+  more candidates than the contest allows.
+- The core lane hands velvet each ballot's plaintext integer (`ballots.csv`, as
+  windmill writes it after decryption), so velvet's own decode stage runs. It
+  also checks the winning positions and the percentages velvet publishes against
+  the result's figures. Each area's census is velvet's input: only the sums
+  velvet makes of it (the contest and a parent's aggregate) are its own.
+- The stack lane enters every paper count of the election through harvest,
+  approved or not, and checks every area's stored result, parents included
+  (windmill stores each area's own ballots, not its children's aggregate), and
+  the instant-runoff rounds windmill stores with the contest.
+- Ties are checked exactly. A contest whose last round is a full tie must publish the round's
+  winner, the candidate the recorded lot drew, or, left to an external procedure, no winner and a
+  pending tie. A tie for the last seats of a count (plurality, an area, an aggregate) must elect
+  the candidates above it plus one distinct drawn tied candidate per seat left, or leave those
+  seats empty and pending. The core lane gives velvet a lot seed derived from the election's seed
+  (do-tally's `lot_seed`); both lanes redo every recorded draw from its seed with the harness's own
+  implementation of velvet's lot procedure (`libraries/random_election/lot.rs`). The stack lane
+  settles a contest's tie by lot where an external procedure would pause the tally.

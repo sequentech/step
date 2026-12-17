@@ -98,7 +98,8 @@ fn the_signer_policy_and_its_source_links_are_public_references() {
     let name = "ELECTORAL_LOG_PG_PASSWORD";
     scan.secrets.insert(stem.into(), name.into());
     let refs = format!(
-        "event.presentation.{field} services/{stem}_signers.rs:15 services/{stem}_board.rs routes/voter_{stem}.rs:1"
+        "event.presentation.{field} services/{stem}_signers.rs:15 services/{stem}_board.rs routes/voter_{stem}.rs:1 \
+         ovcs/6000x2-8voters-60s/{stem}_bytes_per_ballot \"metric\": \"{stem}_bytes_per_ballot\""
     );
     assert!(scan.found("coverage.md", &refs).is_empty());
     for extra in [
@@ -109,6 +110,7 @@ fn the_signer_policy_and_its_source_links_are_public_references() {
         format!("unrelated_{field}"),
         format!("{stem}_board.rs"),
         format!("{stem}_signers"),
+        format!("{stem}_bytes_per_ballots"),
         // A reply clipped inside the field (BatteryElection's import refusal used to be).
         format!("x {}", &field[..field.len() - 3]),
     ] {
@@ -497,5 +499,574 @@ fn a_second_curl_user_after_a_first_credential_is_found() {
             "value of FIRST_PASSWORD where a credential goes",
             "value of SECOND_PASSWORD where a credential goes"
         ]
+    );
+}
+
+// Failing closed: whatever the scanner cannot inspect is refused, never passed as clean.
+
+const TOKEN: &str = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ2b3RlciJ9.c2lnbmF0dXJl";
+
+fn zip_of(members: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    {
+        let mut archive = zip::ZipWriter::new(&mut buffer);
+        for (member, content) in members {
+            archive
+                .start_file(
+                    *member,
+                    zip::write::SimpleFileOptions::default()
+                        .compression_method(zip::CompressionMethod::Stored),
+                )
+                .unwrap();
+            archive.write_all(content).unwrap();
+        }
+        archive.finish().unwrap();
+    }
+    buffer.into_inner()
+}
+
+fn gzip_of(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+impl Scan {
+    /// The findings after writing these bytes under `name`.
+    fn bytes(&self, name: &str, data: &[u8]) -> Vec<Finding> {
+        let path = self.results.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, data).unwrap();
+        findings(&self.results, &self.secrets, &BTreeSet::new())
+    }
+}
+
+fn descriptions(found: &[Finding]) -> Vec<&str> {
+    found.iter().map(|(_, what)| what.as_str()).collect()
+}
+
+fn unreadable_parts(found: &[Finding]) -> Vec<&Finding> {
+    found
+        .iter()
+        .filter(|(_, what)| what.starts_with(UNREADABLE))
+        .collect()
+}
+
+#[test]
+fn a_file_the_scanner_cannot_read_is_refused() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scan = Scan::new();
+    let path = scan.results.join("output.xml");
+    std::fs::write(&path, format!("<msg>{TOKEN}</msg>")).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = std::fs::read(&path).is_ok(); // root reads it anyway
+    let found = findings(&scan.results, &scan.secrets, &BTreeSet::new());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    if !readable {
+        assert_eq!(unreadable_parts(&found).len(), 1, "{found:?}");
+        assert!(found[0].0.ends_with("output.xml"));
+    }
+}
+
+#[test]
+fn a_directory_the_scanner_cannot_list_is_refused() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let scan = Scan::new();
+    let hidden = scan.results.join("robot");
+    std::fs::create_dir(&hidden).unwrap();
+    std::fs::write(hidden.join("output.xml"), TOKEN).unwrap();
+    std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let listable = std::fs::read_dir(&hidden).is_ok();
+    let found = findings(&scan.results, &scan.secrets, &BTreeSet::new());
+    std::fs::set_permissions(&hidden, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !listable {
+        assert_eq!(unreadable_parts(&found).len(), 1, "{found:?}");
+        assert!(found[0].0.ends_with("robot"));
+    }
+}
+
+#[test]
+fn a_dangling_link_is_refused() {
+    let scan = Scan::new();
+    std::os::unix::fs::symlink(scan.results.join("absent"), scan.results.join("link.txt")).unwrap();
+    let found = findings(&scan.results, &scan.secrets, &BTreeSet::new());
+    assert_eq!(unreadable_parts(&found).len(), 1, "{found:?}");
+}
+
+#[test]
+fn a_missing_directory_fails_the_scan() {
+    let scan = Scan::new();
+    let missing = scan.results.join("absent").display().to_string();
+    assert!(run(&[missing]).is_err());
+    assert!(!findings(
+        &scan.results.join("absent"),
+        &scan.secrets,
+        &BTreeSet::new()
+    )
+    .is_empty());
+}
+
+#[test]
+fn options_are_read_in_any_order_and_unknown_ones_fail() {
+    let strings = |args: &[&str]| args.iter().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(
+        arguments_of(&strings(&["out", "--redact-diagnostics"])),
+        Ok((true, vec!["out"]))
+    );
+    assert_eq!(
+        arguments_of(&strings(&["--redact-diagnostics", "a", "b"])),
+        Ok((true, vec!["a", "b"]))
+    );
+    assert_eq!(arguments_of(&strings(&["a"])), Ok((false, vec!["a"])));
+    assert_eq!(
+        arguments_of(&strings(&["--", "--redact-diagnostics"])),
+        Ok((false, vec!["--redact-diagnostics"]))
+    );
+    assert!(arguments_of(&strings(&["out", "--redact"])).is_err());
+    assert!(arguments_of(&strings(&["--redact-diagnostics"])).is_err());
+    assert_eq!(run(&strings(&["out", "--bogus"])).unwrap(), 2);
+}
+
+#[test]
+fn every_file_is_read_whatever_its_name() {
+    let scan = Scan::new();
+    assert_eq!(
+        descriptions(&scan.bytes("keys/board.pem", b"-----BEGIN PRIVATE KEY-----\nAAAA\n")),
+        ["private key"]
+    );
+    std::fs::remove_dir_all(scan.results.join("keys")).unwrap();
+    assert_eq!(
+        descriptions(&scan.bytes("token", TOKEN.as_bytes())),
+        ["JSON web token"]
+    );
+    std::fs::remove_file(scan.results.join("token")).unwrap();
+    assert_eq!(
+        descriptions(&scan.bytes(
+            "results.sqlite3",
+            b"SQLite format 3\x00\x01\x02synthetic-admin-value-0003\x00"
+        )),
+        ["value of KEYCLOAK_ADMIN_PASSWORD"]
+    );
+    std::fs::remove_file(scan.results.join("results.sqlite3")).unwrap();
+    let mut png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+    png.extend_from_slice(b"tEXtComment\x00Bearer abcdefghijklmnopqrstuvwxyz0123");
+    assert_eq!(
+        descriptions(&scan.bytes("shot.png", &png)),
+        ["bearer authorization"]
+    );
+}
+
+#[test]
+fn binary_files_without_secrets_pass() {
+    let scan = Scan::new();
+    // Deterministic noise, as compressed screenshots and databases look.
+    let mut state: u64 = 0x2545_f491_4f6c_dd1d;
+    let noise: Vec<u8> = (0..200_000)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state.to_le_bytes()[0]
+        })
+        .collect();
+    for name in ["shot.png", "results.sqlite3", "blob", "report.pdf"] {
+        assert!(scan.bytes(name, &noise).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_secret_in_a_compressed_pdf_stream_is_refused() {
+    let scan = Scan::new();
+    let mut compressed =
+        flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    compressed
+        .write_all(b"BT /F1 12 Tf (password: synthetic-admin-value-0003) Tj ET")
+        .unwrap();
+    let stream = compressed.finish().unwrap();
+    let mut pdf = b"%PDF-1.7\n1 0 obj\n<< /Length 0 /Filter /FlateDecode >>\nstream\r\n".to_vec();
+    pdf.extend_from_slice(&stream);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n%%EOF\n");
+    assert_eq!(
+        descriptions(&scan.bytes("results-report.pdf", &pdf)),
+        ["value of KEYCLOAK_ADMIN_PASSWORD"]
+    );
+}
+
+#[test]
+fn a_spreadsheet_is_read_as_the_archive_it_is() {
+    let scan = Scan::new();
+    let xlsx = zip_of(&[("xl/sharedStrings.xml", format!("<t>{TOKEN}</t>").as_bytes())]);
+    let found = scan.bytes("tally-results.xlsx", &xlsx);
+    assert_eq!(descriptions(&found), ["JSON web token"]);
+    assert!(found[0]
+        .0
+        .ends_with("tally-results.xlsx!xl/sharedStrings.xml"));
+}
+
+#[test]
+fn a_plain_gzip_file_is_read() {
+    let scan = Scan::new();
+    let found = scan.bytes("step-cli.log.gz", &gzip_of(TOKEN.as_bytes()));
+    assert_eq!(descriptions(&found), ["JSON web token"]);
+    assert!(
+        found[0].0.ends_with("step-cli.log.gz!step-cli.log"),
+        "{found:?}"
+    );
+    std::fs::remove_file(scan.results.join("step-cli.log.gz")).unwrap();
+    assert!(scan
+        .bytes("clean.log.gz", &gzip_of(b"all good\n"))
+        .is_empty());
+}
+
+#[test]
+fn an_archive_the_scanner_cannot_parse_is_refused() {
+    let scan = Scan::new();
+    for (name, data) in [
+        ("export.zip", &b"not a zip at all"[..]),
+        ("results.tar", &[b'x'; 1024][..]),
+        ("results.tar.gz", &b"\x1f\x8b\x08\x00broken"[..]),
+        ("logs.gz", &b"not gzip"[..]),
+    ] {
+        let found = scan.bytes(name, data);
+        assert_eq!(unreadable_parts(&found).len(), 1, "{name}: {found:?}");
+        assert!(found[0].0.ends_with(name), "{found:?}");
+        std::fs::remove_file(scan.results.join(name)).unwrap();
+    }
+    // A zip whose member fails its checksum when read.
+    let mut damaged = zip_of(&[("event.json", b"{\"name\": \"Council\"}")]);
+    let at = damaged
+        .windows(7)
+        .position(|window| window == b"Council")
+        .unwrap();
+    damaged[at] = b'K';
+    let found = scan.bytes("export.zip", &damaged);
+    assert_eq!(unreadable_parts(&found).len(), 1, "{found:?}");
+    assert!(found[0].0.ends_with("export.zip!event.json"), "{found:?}");
+}
+
+#[test]
+fn an_archive_nested_beyond_the_limit_is_refused() {
+    let scan = Scan::new();
+    let mut nested = zip_of(&[("deepest.json", TOKEN.as_bytes())]);
+    for level in 0..ARCHIVE_DEPTH {
+        nested = zip_of(&[(&format!("level{level}.zip"), &nested)]);
+    }
+    let found = scan.bytes("bundle.zip", &nested);
+    assert_eq!(unreadable_parts(&found).len(), 1, "{found:?}");
+    assert!(found[0].1.contains("nested more than 3 deep"), "{found:?}");
+    // One level less is read through to the token.
+    std::fs::remove_file(scan.results.join("bundle.zip")).unwrap();
+    let mut nested = zip_of(&[("deepest.json", TOKEN.as_bytes())]);
+    for level in 0..ARCHIVE_DEPTH - 1 {
+        nested = zip_of(&[(&format!("level{level}.zip"), &nested)]);
+    }
+    assert_eq!(
+        descriptions(&scan.bytes("bundle.zip", &nested)),
+        ["JSON web token"]
+    );
+}
+
+#[test]
+fn a_member_over_the_size_limit_is_refused() {
+    let scan = Scan::new();
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    {
+        let mut archive = zip::ZipWriter::new(&mut buffer);
+        archive
+            .start_file(
+                "huge.bin",
+                zip::write::SimpleFileOptions::default().large_file(true),
+            )
+            .unwrap();
+        let chunk = vec![0u8; 1024 * 1024];
+        for _ in 0..=MEMBER_LIMIT / (1024 * 1024) {
+            archive.write_all(&chunk).unwrap();
+        }
+        archive.finish().unwrap();
+    }
+    let found = scan.bytes("export.zip", &buffer.into_inner());
+    assert_eq!(unreadable_parts(&found).len(), 1, "{found:?}");
+    assert!(found[0].0.ends_with("export.zip!huge.bin"));
+    assert!(found[0].1.contains("larger than 64 MiB"), "{found:?}");
+}
+
+// Compressed data, other encodings and the bytes around an archive's members.
+
+const SECRET_LINE: &str = "client_secret=synthetic-admin-value-0003";
+const SECRET_FOUND: &str = "value of KEYCLOAK_ADMIN_PASSWORD";
+
+fn zlib_of(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+fn tar_of(name: &str, data: &[u8]) -> Vec<u8> {
+    let mut archive = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(data.len() as u64);
+    header.set_mode(0o644);
+    header.set_cksum();
+    archive.append_data(&mut header, name, data).unwrap();
+    archive.into_inner().unwrap()
+}
+
+#[test]
+fn a_raw_zlib_stream_is_read() {
+    let scan = Scan::new();
+    // Long enough to compress: a short stream is stored, its bytes as they are.
+    let log = format!("{}{SECRET_LINE}\n", "request sent\n".repeat(50));
+    let compressed = zlib_of(log.as_bytes());
+    assert!(!String::from_utf8_lossy(&compressed).contains(SECRET_LINE));
+    let found = scan.bytes("trace.bin", &compressed);
+    assert_eq!(descriptions(&found), [SECRET_FOUND], "{found:?}");
+    std::fs::remove_file(scan.results.join("trace.bin")).unwrap();
+    assert!(scan.bytes("clean.zz", &zlib_of(b"all good\n")).is_empty());
+    std::fs::remove_file(scan.results.join("clean.zz")).unwrap();
+    // A zlib header over data that does not inflate is binary data, read as bytes.
+    let mut noise = b"\x78\x9c".to_vec();
+    noise.extend_from_slice(&[0xff; 64]);
+    assert!(scan.bytes("shot.bin", &noise).is_empty());
+}
+
+#[test]
+fn a_compressed_stream_the_scanner_cannot_open_is_refused() {
+    let scan = Scan::new();
+    for (name, data) in [
+        ("log.xz", &b"\xfd7zXZ\x00\x00\x04\xe6\xd6\xb4\x46"[..]),
+        ("log.bin", &b"\xfd7zXZ\x00\x00\x04\xe6\xd6\xb4\x46"[..]),
+        ("log.bz2", &b"BZh91AY&SY\x00\x01"[..]),
+        ("bzip", &b"BZh91AY&SY\x00\x01"[..]),
+        ("log.zst", &b"\x28\xb5\x2f\xfd\x04\x00"[..]),
+        ("zstd", &b"\x28\xb5\x2f\xfd\x04\x00"[..]),
+        ("log.lzma", &b"\x5d\x00\x00\x80\x00\xff\xff"[..]),
+        ("lzma", &b"\x5d\x00\x00\x80\x00\xff\xff"[..]),
+        ("bundle.7z", &b"7z\xbc\xaf\x27\x1c\x00\x04"[..]),
+        ("log.xz", &b"plain text named like xz"[..]),
+    ] {
+        let found = scan.bytes(name, data);
+        assert_eq!(unreadable_parts(&found).len(), 1, "{name}: {found:?}");
+        assert!(found[0].0.ends_with(name), "{found:?}");
+        std::fs::remove_file(scan.results.join(name)).unwrap();
+    }
+    // Text that only starts with the letters of a bzip2 header is text.
+    assert!(scan.bytes("notes.txt", b"BZh is a prefix").is_empty());
+}
+
+fn utf16(text: &str, little_endian: bool, bom: bool) -> Vec<u8> {
+    let mut units: Vec<u16> = text.encode_utf16().collect();
+    if bom {
+        units.insert(0, 0xfeff);
+    }
+    units
+        .into_iter()
+        .flat_map(|unit| {
+            if little_endian {
+                unit.to_le_bytes()
+            } else {
+                unit.to_be_bytes()
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_secret_saved_as_utf16_is_refused() {
+    let scan = Scan::new();
+    for little_endian in [true, false] {
+        for bom in [true, false] {
+            let label = format!("little endian {little_endian}, mark {bom}");
+            let found = scan.bytes("settings.txt", &utf16(SECRET_LINE, little_endian, bom));
+            assert_eq!(descriptions(&found), [SECRET_FOUND], "{label}");
+            let mut embedded = b"\x89PNG\r\n\x1a\n\x00\x00".to_vec();
+            embedded.extend(utf16(&format!("token {TOKEN}"), little_endian, false));
+            embedded.extend_from_slice(b"\x00\x01\x02");
+            let found = scan.bytes("settings.txt", &embedded);
+            assert_eq!(descriptions(&found), ["JSON web token"], "{label}");
+        }
+    }
+    assert!(scan
+        .bytes("settings.txt", &utf16("all good", true, true))
+        .is_empty());
+}
+
+#[test]
+fn the_bytes_around_an_archives_members_are_read() {
+    let scan = Scan::new();
+    // A zip comment.
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    {
+        let mut archive = zip::ZipWriter::new(&mut buffer);
+        archive
+            .start_file("event.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(b"{\"name\": \"Council\"}").unwrap();
+        archive.set_comment(format!("uploaded with {TOKEN}"));
+        archive.finish().unwrap();
+    }
+    let found = scan.bytes("export.zip", &buffer.into_inner());
+    assert_eq!(descriptions(&found), ["JSON web token"], "{found:?}");
+    assert!(found[0].0.ends_with("export.zip"), "{found:?}");
+    std::fs::remove_file(scan.results.join("export.zip")).unwrap();
+    // Data after a tar's end blocks.
+    let mut tar = tar_of("report.txt", b"all good\n");
+    tar.extend_from_slice(SECRET_LINE.as_bytes());
+    let found = scan.bytes("results.tar", &tar);
+    assert_eq!(descriptions(&found), [SECRET_FOUND], "{found:?}");
+    assert!(found[0].0.ends_with("results.tar"), "{found:?}");
+    std::fs::remove_file(scan.results.join("results.tar")).unwrap();
+    // A tar that starts with zero blocks, which end the archive for a reader.
+    let mut hidden = vec![0u8; 1024];
+    hidden.extend(tar_of("report.txt", SECRET_LINE.as_bytes()));
+    let found = scan.bytes("results.tar", &hidden);
+    assert_eq!(descriptions(&found), [SECRET_FOUND], "{found:?}");
+    std::fs::remove_file(scan.results.join("results.tar")).unwrap();
+    // A member's finding is not repeated for the archive that stores it uncompressed.
+    let found = scan.bytes(
+        "stored.zip",
+        &zip_of(&[("logs.txt", SECRET_LINE.as_bytes())]),
+    );
+    assert_eq!(descriptions(&found), [SECRET_FOUND], "{found:?}");
+    assert!(found[0].0.ends_with("stored.zip!logs.txt"), "{found:?}");
+}
+
+#[test]
+fn base64_encoded_credentials_are_refused() {
+    let scan = Scan::new();
+    let engine = base64::engine::general_purpose::STANDARD;
+    for (label, text) in [
+        ("line", engine.encode(SECRET_LINE)),
+        ("value", engine.encode("synthetic-admin-value-0003")),
+        (
+            "value in JSON",
+            format!(
+                "{{\"blob\": \"{}\"}}",
+                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .encode("{\"password\": \"synthetic-admin-value-0003\"}")
+            ),
+        ),
+    ] {
+        let found = scan.bytes("output.xml", text.as_bytes());
+        assert_eq!(descriptions(&found), [SECRET_FOUND], "{label}: {text}");
+    }
+    let found = scan.bytes("output.xml", engine.encode(TOKEN).as_bytes());
+    assert_eq!(descriptions(&found), ["JSON web token"]);
+    assert!(scan
+        .bytes(
+            "output.xml",
+            engine.encode("all good, nothing to see").as_bytes()
+        )
+        .is_empty());
+}
+
+#[test]
+fn ballot_and_token_keys_are_found_in_escaped_json_and_python_reprs() {
+    let scan = Scan::new();
+    for (text, expected) in [
+        (
+            r#"body: "{\"randomness\": \"12\"}""#,
+            "ballot encryption randomness",
+        ),
+        ("{'randomness': '12'}", "ballot encryption randomness"),
+        (r#"body: "{\"access_token\": \"x\"}""#, "token response"),
+        ("{'refresh_token': 'x'}", "token response"),
+        (
+            r#"{\"issue_date\":\"x\",\"config\":{},\"ballot_hash\":\"ab\"}"#,
+            "auditable ballot",
+        ),
+        (
+            "{'issue_date': 'x', 'config': {}, 'ballot_hash': 'ab'}",
+            "auditable ballot",
+        ),
+    ] {
+        assert_eq!(
+            descriptions(&scan.bytes("output.xml", text.as_bytes())),
+            [expected],
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_pgp_private_key_block_is_refused() {
+    let scan = Scan::new();
+    assert_eq!(
+        scan.found(
+            "coverage.md",
+            "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOYBF\n"
+        ),
+        ["private key"]
+    );
+    assert!(scan
+        .found("coverage.md", "-----BEGIN PGP PUBLIC KEY BLOCK-----\n")
+        .is_empty());
+}
+
+fn secrets_of(env: &str) -> Secrets {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("env");
+    std::fs::write(&path, env).unwrap();
+    configured_secrets(&path).unwrap()
+}
+
+#[test]
+fn pass_variables_are_configured_secrets() {
+    let secrets = secrets_of(concat!(
+        "RABBITMQ_DEFAULT_PASS=synthetic-rabbit-0004\n",
+        "PASS=synthetic-pass-0005\n",
+        "MONITORING_VOTER_FULL_PASS_SECONDS=1200\n",
+        "SMTP_PASSWD=synthetic-passwd-0006\n",
+    ));
+    assert_eq!(
+        secrets.get("synthetic-rabbit-0004").map(String::as_str),
+        Some("RABBITMQ_DEFAULT_PASS")
+    );
+    assert!(secrets.contains_key("synthetic-pass-0005"));
+    assert!(secrets.contains_key("synthetic-passwd-0006"));
+    assert!(!secrets.contains_key("1200"));
+}
+
+#[test]
+fn references_and_settings_named_like_secrets_are_not_configured_secrets() {
+    let secrets = secrets_of(concat!(
+        "KC_DB_PASSWORD=synthetic-db-value-0007\n",
+        "KEYCLOAK_DB__PASSWORD=${KC_DB_PASSWORD}\n",
+        "HASURA_PG_DATABASE_URL=\"postgres://${USER}:${KC_DB_PASSWORD}@db:5432/x\"\n",
+        "OTHER_PASSWORD=$KC_DB_PASSWORD\n",
+        "SECRETS_BACKEND=EnvVarMasterSecret\n",
+        "TOKEN_TYPE=OpaqueReference\n",
+        "LITERAL_PASSWORD='synthetic$dollar-0008'\n",
+        "ESCAPED_PASSWORD=synthetic$$dollar-0009\n",
+    ));
+    let values: Vec<&str> = secrets.keys().map(String::as_str).collect();
+    assert_eq!(
+        values,
+        [
+            "synthetic-db-value-0007",
+            "synthetic$dollar-0008",
+            "synthetic$$dollar-0009"
+        ]
+    );
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("compose.log"),
+        "password: ${KC_DB_PASSWORD} backend EnvVarMasterSecret",
+    )
+    .unwrap();
+    assert!(findings(directory.path(), &secrets, &BTreeSet::new()).is_empty());
+}
+
+#[test]
+fn diagnostics_behind_a_symbolic_link_are_not_rewritten() {
+    let directory = tempfile::tempdir().unwrap();
+    let results = directory.path().join("results");
+    std::fs::create_dir(&results).unwrap();
+    let outside = directory.path().join("outside.txt");
+    std::fs::write(&outside, "kept as it is\n").unwrap();
+    std::os::unix::fs::symlink(&outside, results.join("services.txt")).unwrap();
+    assert!(redact_diagnostics(&results).is_err());
+    assert_eq!(
+        std::fs::read_to_string(&outside).unwrap(),
+        "kept as it is\n"
     );
 }

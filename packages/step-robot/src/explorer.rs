@@ -20,6 +20,7 @@ use anyhow::{bail, Context, Result};
 use roxmltree::{Document, Node};
 use serde_json::{json, Map, Value as Json};
 
+use crate::libraries::product::PRODUCTS;
 use crate::output::{self, TestResult};
 
 /// The data format the Explorer reads.
@@ -226,12 +227,23 @@ fn relative_source(source: &str) -> String {
         .map_or_else(String::new, |name| name.to_string_lossy().to_string())
 }
 
+/// A test's stable ID: its suite file relative to the repository and its
+/// name, which neither the lane's name (`--name`) nor how the run combined
+/// its suites changes; the suite's long name only for a test with no file.
+pub fn test_id(suite: &str, source: &str, name: &str) -> String {
+    if source.is_empty() {
+        format!("{suite}.{name}")
+    } else {
+        format!("{source}::{name}")
+    }
+}
+
 fn test(node: Node<'_, '_>, suite: &str, source: &str) -> Json {
     let state = state(node);
     let name = node.attribute("name").unwrap_or_default();
     let mut budget = Budget(MAX_STEPS);
     let mut out = Map::new();
-    out.insert("id".into(), json!(format!("{suite}.{name}")));
+    out.insert("id".into(), json!(test_id(suite, source, name)));
     out.insert("suite".into(), json!(suite));
     out.insert("name".into(), json!(name));
     // Robot's own id (`s1-s2-t3`), which names the test's evidence folder.
@@ -371,6 +383,121 @@ pub fn from_output_xml(xml: &str) -> Result<Json> {
     }))
 }
 
+/// The lanes a battery run has, as `Lane` names them.
+const LANES: [&str; 4] = ["core", "plurality", "stack", "browser"];
+
+/// Run metadata the Explorer reads to replay a test and to keep its history: the run
+/// script passes them to the lane's container as environment variables.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunField {
+    /// The product line, `ovcs` or `release-10.1`: which battery runner replays a test.
+    Product,
+    /// The lane: `core`, `plurality`, `stack` or `browser`.
+    Lane,
+    /// The battery paths the lane ran (`--paths`), comma-separated.
+    Paths,
+    /// The commit under test.
+    Commit,
+    /// The GitHub Actions run.
+    RunId,
+    /// The plurality lane's eligible voters (`STEP_ROBOT_ELECTORATE`), which
+    /// the Explorer's replay command passes back.
+    Electorate,
+}
+
+impl RunField {
+    /// Every field, in the order the metadata lists them.
+    pub const ALL: [Self; 6] = [
+        Self::Product,
+        Self::Lane,
+        Self::Paths,
+        Self::Commit,
+        Self::RunId,
+        Self::Electorate,
+    ];
+
+    /// The metadata name, as the Explorer reads it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Product => "Product",
+            Self::Lane => "Lane",
+            Self::Paths => "Paths",
+            Self::Commit => "Commit",
+            Self::RunId => "Run id",
+            Self::Electorate => "Electorate",
+        }
+    }
+
+    /// The environment variables that give the value, first one first.
+    pub fn variables(self) -> &'static [&'static str] {
+        match self {
+            Self::Product => &[crate::libraries::product::VARIABLE],
+            Self::Lane => &["STEP_E2E_LANE"],
+            Self::Paths => &["STEP_E2E_PATHS"],
+            Self::Commit => &["STEP_E2E_COMMIT", "GITHUB_SHA"],
+            Self::RunId => &["STEP_E2E_RUN_ID", "GITHUB_RUN_ID"],
+            Self::Electorate => &["STEP_ROBOT_ELECTORATE"],
+        }
+    }
+
+    /// Whether `value` is one the Explorer can use: anything else is left out.
+    pub fn accepts(self, value: &str) -> bool {
+        match self {
+            Self::Product => PRODUCTS.contains(&value),
+            Self::Lane => LANES.contains(&value),
+            Self::Paths => {
+                !value.is_empty()
+                    && value.len() <= 2000
+                    && value
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"_./,-".contains(&b))
+                    && !value.split([',', '/']).any(|part| part == "..")
+            }
+            Self::Commit => {
+                (7..=40).contains(&value.len())
+                    && value
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            }
+            Self::RunId => {
+                (1..=19).contains(&value.len())
+                    && !value.starts_with('0')
+                    && value.bytes().all(|b| b.is_ascii_digit())
+            }
+            // A count of voters, as the Explorer's replay reads it.
+            Self::Electorate => {
+                (1..=9).contains(&value.len())
+                    && !value.starts_with('0')
+                    && value.bytes().all(|b| b.is_ascii_digit())
+            }
+        }
+    }
+}
+
+/// The run's metadata for the Explorer: `given` (the `--metadata` options), then each
+/// [`RunField`] it lacks from the first of its environment variables with a usable value.
+pub fn run_metadata(
+    given: &[(String, String)],
+    environment: impl Fn(&str) -> Option<String>,
+) -> Vec<(String, String)> {
+    let mut metadata = given.to_vec();
+    for field in RunField::ALL {
+        if metadata.iter().any(|(name, _)| name == field.name()) {
+            continue;
+        }
+        let value = field
+            .variables()
+            .iter()
+            .filter_map(|variable| environment(variable))
+            .map(|value| value.trim().to_string())
+            .find(|value| field.accepts(value));
+        if let Some(value) = value {
+            metadata.push((field.name().to_string(), value));
+        }
+    }
+    metadata
+}
+
 fn write_json(path: &Path, value: &Json) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).with_context(|| format!("creating {}", parent.display()))?;
@@ -387,7 +514,24 @@ fn write_json(path: &Path, value: &Json) -> Result<()> {
 /// # Errors
 /// When the XML is not Robot output or the file cannot be written.
 pub fn write_from_xml(xml: &str, dir: &Path) -> Result<()> {
-    write_json(&dir.join("explorer.json"), &from_output_xml(xml)?)?;
+    write_run(xml, dir, &[])
+}
+
+/// [`write_from_xml`] for a run of this process, with the run metadata of
+/// [`run_metadata`] that the `output.xml` lacks.
+///
+/// # Errors
+/// When the XML is not Robot output or the file cannot be written.
+pub fn write_run(xml: &str, dir: &Path, metadata: &[(String, String)]) -> Result<()> {
+    let mut data = from_output_xml(xml)?;
+    if let Some(known) = data["metadata"].as_object_mut() {
+        for (name, value) in metadata {
+            if !known.contains_key(name) {
+                known.insert(name.clone(), json!(clip(value)));
+            }
+        }
+    }
+    write_json(&dir.join("explorer.json"), &data)?;
     match fs::remove_file(dir.join("explorer.jsonl")) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
             Err(error).context("removing explorer.jsonl")
@@ -500,7 +644,10 @@ mod tests {
         assert_eq!(data["counts"]["failed"], 1);
         assert_eq!(data["metadata"]["Background seed"], "1");
         let test = &data["tests"][0];
-        assert_eq!(test["id"], "Core lane.Ballot.Bo marks Mayor invalid");
+        assert_eq!(
+            test["id"],
+            "scripts/e2e/robot/battery/ballot/ballot-meaning.robot::Bo marks Mayor invalid"
+        );
         assert_eq!(test["robotId"], "s1-s1-t1");
         assert_eq!(
             test["source"],
@@ -516,6 +663,147 @@ mod tests {
         assert_eq!(test["steps"][1]["steps"][0]["title"], "${x} = 1");
         assert_eq!(test["steps"][2]["message"], "Expected a change");
         assert!(!data.to_string().contains("secret-looking"));
+    }
+
+    fn environment(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let pairs: Vec<(String, String)> = pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+            .collect();
+        move |name| {
+            pairs
+                .iter()
+                .find(|(k, _)| k == name)
+                .map(|(_, v)| v.clone())
+        }
+    }
+
+    #[test]
+    fn run_metadata_adds_the_replay_and_history_fields_from_the_environment() {
+        let given = vec![("Background seed".to_string(), "7".to_string())];
+        let metadata = run_metadata(
+            &given,
+            environment(&[
+                ("STEP_E2E_PRODUCT", "release-10.1"),
+                ("STEP_E2E_LANE", "stack"),
+                ("STEP_E2E_PATHS", "tally,portal/cast-dialogs.robot"),
+                ("GITHUB_SHA", "0123456789abcdef0123456789abcdef01234567"),
+                ("GITHUB_RUN_ID", "49816977074"),
+            ]),
+        );
+        let names: Vec<&str> = metadata.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Background seed",
+                "Product",
+                "Lane",
+                "Paths",
+                "Commit",
+                "Run id"
+            ]
+        );
+        assert_eq!(metadata[1].1, "release-10.1");
+        assert_eq!(metadata[3].1, "tally,portal/cast-dialogs.robot");
+        assert_eq!(metadata[5].1, "49816977074");
+    }
+
+    #[test]
+    fn run_metadata_prefers_the_given_and_the_first_variable_and_drops_unusable_values() {
+        let given = vec![("Lane".to_string(), "browser".to_string())];
+        let metadata = run_metadata(
+            &given,
+            environment(&[
+                ("STEP_E2E_PRODUCT", "ovcs-next"),
+                ("STEP_E2E_LANE", "stack"),
+                ("STEP_E2E_PATHS", "../secrets"),
+                ("STEP_E2E_COMMIT", "abc1234"),
+                ("GITHUB_SHA", "0123456789abcdef0123456789abcdef01234567"),
+                ("STEP_E2E_RUN_ID", "0123"),
+                ("GITHUB_RUN_ID", "12; rm -rf /"),
+            ]),
+        );
+        assert_eq!(
+            metadata,
+            vec![
+                ("Lane".to_string(), "browser".to_string()),
+                ("Commit".to_string(), "abc1234".to_string()),
+            ]
+        );
+        for (field, bad) in [
+            (RunField::Paths, "tally/../.."),
+            (RunField::Paths, "tally;ls"),
+            (RunField::Paths, ""),
+            (RunField::Commit, "ABCDEF1"),
+            (RunField::Commit, "abc12"),
+            (RunField::RunId, "12345678901234567890"),
+            (RunField::Lane, "Stack"),
+            (RunField::Electorate, "0"),
+            (RunField::Electorate, "$(id)"),
+            (RunField::Electorate, "1234567890"),
+        ] {
+            assert!(!field.accepts(bad), "{field:?} {bad}");
+        }
+    }
+
+    /// Review 10.1 #3: the Explorer replays a plurality run with its
+    /// electorate, which no run metadata carried.
+    #[test]
+    fn the_electorate_is_run_metadata() {
+        let environment = |name: &str| match name {
+            "STEP_ROBOT_ELECTORATE" => Some(" 1000 ".to_string()),
+            "STEP_E2E_LANE" => Some("plurality".to_string()),
+            _ => None,
+        };
+        let metadata = run_metadata(&[], environment);
+        assert!(
+            metadata.contains(&("Electorate".to_string(), "1000".to_string())),
+            "{metadata:?}"
+        );
+        let given = vec![("Electorate".to_string(), "7".to_string())];
+        let metadata = run_metadata(&given, environment);
+        assert_eq!(
+            metadata
+                .iter()
+                .filter(|(name, _)| name == "Electorate")
+                .count(),
+            1,
+            "{metadata:?}"
+        );
+        assert!(RunField::Electorate.accepts("5"));
+    }
+
+    #[test]
+    fn a_run_writes_its_metadata_beside_the_output_xml_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        let metadata = vec![
+            ("Background seed".to_string(), "9".to_string()),
+            ("Lane".to_string(), "core".to_string()),
+        ];
+        write_run(XML, dir.path(), &metadata).unwrap();
+        let data: Json =
+            serde_json::from_str(&fs::read_to_string(dir.path().join("explorer.json")).unwrap())
+                .unwrap();
+        // output.xml's own value wins; what it lacks is added.
+        assert_eq!(data["metadata"]["Background seed"], "1");
+        assert_eq!(data["metadata"]["Lane"], "core");
+    }
+
+    /// Review 10.1 #6: the ID held the lane's suite name, so renaming the lane
+    /// or running the suite with others changed every ID and broke history.
+    #[test]
+    fn a_test_id_is_its_file_and_name_whatever_the_run_calls_the_suite() {
+        let file = "/work/scripts/e2e/robot/battery/ballot/ballot-meaning.robot";
+        let id = |suite: &str| test_id(suite, &relative_source(file), "Bo marks Mayor invalid");
+        assert_eq!(
+            id("Core lane.Ballot"),
+            id("Core lane & Stack lane.Battery.Ballot")
+        );
+        assert_eq!(
+            id("Ballot"),
+            "scripts/e2e/robot/battery/ballot/ballot-meaning.robot::Bo marks Mayor invalid"
+        );
+        assert_eq!(test_id("Lane.Suite", "", "T"), "Lane.Suite.T");
     }
 
     #[test]
@@ -543,7 +831,7 @@ mod tests {
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
         assert_eq!(lines[0]["kind"], "run");
-        assert_eq!(lines[1]["id"], "Core lane.A story");
+        assert_eq!(lines[1]["id"], "scripts/e2e/robot/a.robot::A story");
         assert_eq!(lines[1]["source"], "scripts/e2e/robot/a.robot");
         assert_eq!(lines[1]["status"], "passed");
         write_from_xml(XML, dir.path()).unwrap();

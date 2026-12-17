@@ -13,7 +13,8 @@
 #   --lanes         lanes to run (default all four); core needs only the native tools
 #   --paths         battery directories or suite files under scripts/e2e/robot/battery
 #   --include, --exclude, --test  Robot filters, applied inside each lane's own tag
-#   --seed          seed of the seeded background suites (default STEP_ROBOT_BACKGROUND_SEED, else 1)
+#   --seed          seed of the seeded background suites and random elections
+#                   (default STEP_ROBOT_BACKGROUND_SEED, else 1)
 #   --nightly       every browser combination, not only those tagged pr
 #   --keep          leave the stack running; remove it with STEP_E2E_PROJECT=... --down
 #   --skip-images   reuse the service and portal images already built or loaded
@@ -42,7 +43,13 @@
 #   STEP_E2E_IMAGE_TAG         tag of the portal images: local (default), a name, or tree
 #                              (HEAD plus a digest of uncommitted changes)
 #   STEP_E2E_LANE_MINUTES      per-lane budget; past it the lane's runner is interrupted
+#   STEP_E2E_MEMORY_SAMPLE_SECONDS  how often the plurality lane samples the services' memory
+#                              (default 1; scripts/e2e/sample-memory.sh)
 #   STEP_E2E_MIN_FREE_GB, STEP_E2E_WARN_FREE_GB  free-space gate (scripts/e2e/free_space.sh)
+#   STEP_ROBOT_RANDOM_EXTRA_SEEDS  random elections the core lane adds, derived from the seed (default 0)
+#   STEP_ROBOT_RANDOM_STACK_SEEDS  random elections the stack case runs, the seed's first (default 1)
+#   STEP_E2E_COMMIT            the commit the Explorer records (default: git rev-parse HEAD; CI
+#                              names a pull request's head, not its merge commit)
 set -euo pipefail
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -259,7 +266,7 @@ fi
 if $stack_lanes && [[ $credential_issuer == test ]]; then
     overlays+=("$ROOT/.devcontainer/docker-compose-robot-credential-issuer.yml")
 fi
-# The plurality lane's tally benchmark: fixed limits on the tally's services.
+# The plurality lane's benchmarks: fixed limits on the tally's services.
 if selected plurality; then
     overlays+=("$ROOT/.devcontainer/docker-compose-robot-benchmark.yml")
 fi
@@ -290,6 +297,9 @@ STEP_E2E_UID=$(id -u) STEP_E2E_GID=$(id -g)
 RUN_TOKEN=$$-$RANDOM-$RANDOM
 OWNERSHIP_FILE=$OUTPUT/.owned-$RUN_TOKEN
 
+# The Explorer's run metadata: with the lane, paths and seed, a test's replay command; with the
+# commit and the Actions run, its history (packages/step-robot/src/explorer.rs).
+commit=${STEP_E2E_COMMIT:-$(git rev-parse HEAD 2> /dev/null || true)}
 # The seeded background suites read BACKGROUND_SEED; the seed and its replay commands are recorded.
 seed_line=$("$STEP_ROBOT" background-seed ${seed:+--seed "$seed"} \
     --record "$OUTPUT/background-seed.json") || exit 2
@@ -490,11 +500,41 @@ robot_in() {
         --env "STEP_E2E_TMP_REPORT=${STEP_E2E_TMP_REPORT:-}" \
         --env "STEP_E2E_CREDENTIAL_ISSUER=$credential_issuer" --env "STEP_E2E_PRODUCT=$product" \
         --env "STEP_E2E_EVIDENCE_DIR=${STEP_E2E_EVIDENCE-/out/robot/$lane/evidence}" \
+        --env "STEP_E2E_LANE=$lane" --env "STEP_E2E_PATHS=$paths" --env "STEP_E2E_COMMIT=$commit" \
+        --env "STEP_E2E_RUN_ID=${GITHUB_RUN_ID:-}" \
         "${runner[@]}" \
         --listener LaneGuard \
         --variable "BACKGROUND_SEED:$background_seed" --metadata "Background seed:$background_seed" \
+        --variable "RANDOM_SEED:$background_seed" \
+        --variable "RANDOM_EXTRA_SEEDS:${STEP_ROBOT_RANDOM_EXTRA_SEEDS:-0}" \
+        --variable "RANDOM_STACK_SEEDS:${STEP_ROBOT_RANDOM_STACK_SEEDS:-1}" \
         --outputdir "/out/robot/$lane" --runemptysuite "$@" || failed+=("$lane")
     if [[ -n $watchdog ]]; then kill "$watchdog" 2>/dev/null || true; fi
+    # A lane that wrote no output ran nothing anyone can read: it fails.
+    if [[ ! -f $results/$lane/output.xml && " ${failed[*]-} " != *" $lane "* ]]; then failed+=("$lane"); fi
+}
+# The plurality lane's benchmarks judge each service's peak memory: the host samples the
+# services' cgroups into the lane's results, where the driver reads its cases' windows
+# (scripts/e2e/sample-memory.sh).
+memory_services=(windmill trustee1 trustee2 harvest postgres postgres-b4v6 keycloak)
+memory_sampler=''
+start_memory_sampler() {
+    local service id pairs=()
+    for service in "${memory_services[@]}"; do
+        id=$(compose ps --quiet "$service" 2> /dev/null | head -n 1)
+        if [[ -n $id ]]; then pairs+=("$service=$id"); fi
+    done
+    ((${#pairs[@]})) || return 0
+    DOCKER=$DOCKER scripts/e2e/sample-memory.sh "$OUTPUT/benchmarks/memory.tsv" \
+        "${STEP_E2E_MEMORY_SAMPLE_SECONDS:-1}" "${pairs[@]}" &
+    memory_sampler=$!
+}
+stop_memory_sampler() {
+    if [[ -n $memory_sampler ]]; then
+        kill "$memory_sampler" 2> /dev/null || true
+        wait "$memory_sampler" 2> /dev/null || true
+        memory_sampler=''
+    fi
 }
 report() {
     local outputs=() lane mode=--report-only ran=() set=pr
@@ -517,6 +557,7 @@ report() {
 finish() {
     local status=$?
     trap - EXIT
+    stop_memory_sampler
     if owned; then
         compose ps --all --format '{{.Service}} {{.State}} {{.Health}} {{.ExitCode}}' \
             > "$OUTPUT/services.txt" 2> /dev/null || true
@@ -562,5 +603,7 @@ for lane in core plurality stack browser; do
     if [[ $lane != core ]]; then stack_ready "$lane" || exit 1; fi
     args=()
     while IFS= read -r arg; do args+=("$arg"); done <<< "$(lane_args "$lane")"
+    if [[ $lane == plurality ]]; then start_memory_sampler; fi
     robot_in "$lane" "${args[@]}"
+    if [[ $lane == plurality ]]; then stop_memory_sampler; fi
 done

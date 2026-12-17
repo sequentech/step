@@ -131,6 +131,7 @@ impl Fixture {
         gate.index = self.index.clone();
         gate.battery = self.battery.clone();
         gate.expected = [4, 1, 3, 7];
+        gate.check_variants = false;
         gate
     }
 
@@ -417,8 +418,8 @@ fn the_real_index_holds_the_ovcs_denominator() {
         return;
     }
     let rows = index_rows(&root.join(INDEX), None, "OVCS").unwrap();
-    assert_eq!(real_counts(&rows), [246, 38, 113, 260]);
-    assert_eq!(expected_for("ovcs"), [246, 38, 113, 260]);
+    assert_eq!(real_counts(&rows), [246, 38, 113, 268]);
+    assert_eq!(expected_for("ovcs"), [246, 38, 113, 268]);
     let signing = rows
         .iter()
         .find(|row| row.field == "voter_signing_policy")
@@ -906,6 +907,23 @@ fn evidence_of_the_other_product_is_left_out() {
 }
 
 #[test]
+fn evidence_naming_no_known_product_is_a_problem() {
+    let fx = Fixture::new();
+    passing_suite(&fx, &[], &[]);
+    fx.evidence(&full_evidence(vec![(
+        ("policy", "on"),
+        Some(json!({"case": "On", "product": "ovsc"})),
+    )]));
+    let report = browser_report(&fx);
+    assert!(
+        any(&report["problems"], |p| p
+            .contains("product 'ovsc' is not one of ovcs, release-10.1")),
+        "{}",
+        report["problems"]
+    );
+}
+
+#[test]
 fn a_duplicate_evidence_entry_is_a_problem() {
     let fx = Fixture::new();
     passing_suite(&fx, &[], &[]);
@@ -1137,7 +1155,7 @@ fn the_reviewed_index_pins_rows_scopes_domains_and_levels() {
         assert_eq!((rows.len(), scopes.len(), domains.len()), (224, 34, 96));
         assert_eq!(
             domains.iter().map(|row| row.discrete.len()).sum::<usize>(),
-            225
+            233
         );
         assert_eq!(excluded.values().sum::<usize>(), 31);
         return;
@@ -1210,7 +1228,18 @@ fn mixed_prose_and_branch_labelled_cells_keep_their_branch_levels() {
     );
     assert_eq!(
         ovcs[&key("contest", "counting_algorithm")],
-        ["plurality-at-large", "instant-runoff"]
+        [
+            "plurality-at-large",
+            "instant-runoff",
+            "borda-nauru",
+            "borda",
+            "borda-mas-madrid",
+            "pairwise-beta",
+            "desborda3",
+            "desborda2",
+            "desborda",
+            "cumulative"
+        ]
     );
     assert!(ovcs[&key("election", "num_allowed_revotes")].is_empty());
     assert_eq!(branch_levels("`object`", "10.1"), (vec![], String::new()));
@@ -2029,6 +2058,48 @@ fn open_rules_cover_a_pair_without_counting_as_coverage() {
 }
 
 #[test]
+fn a_family_item_naming_no_known_product_or_a_repeated_row_id_is_an_error() {
+    let mut rows: Vec<Json> = FLIPS
+        .iter()
+        .enumerate()
+        .map(|(n, flip)| {
+            json!({"id": format!("R{n}"), "case": "none", "settings": probe_settings(flip),
+                   "expected": "x", "state": "observed", "layer": "core"})
+        })
+        .collect();
+    let family = |rows: &[Json]| {
+        json!({"name": "probe", "suite": "nowhere.robot", "fixed_intention": "x",
+               "factors": probe_factors(), "rows": rows})
+    };
+    let clean = strings(&check(&family(&rows))["errors"]);
+    assert!(
+        !clean
+            .iter()
+            .any(|e| e.contains("product") || e.contains("two rows")),
+        "{clean:?}"
+    );
+    rows.push(
+        json!({"id": "R1", "case": "none", "settings": probe_settings("QS"),
+                     "expected": "y", "state": "observed", "layer": "core"}),
+    );
+    rows.push(json!({"id": "R11", "case": "none", "settings": probe_settings(""),
+                     "expected": "x", "state": "observed", "layer": "core", "product": "release-101"}));
+    let errors = strings(&check(&family(&rows))["errors"]);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.ends_with(": two rows have the id R1")),
+        "{errors:?}"
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.ends_with(": rows: product 'release-101' is not one of ovcs, release-10.1")),
+        "{errors:?}"
+    );
+}
+
+#[test]
 fn a_family_row_layer_must_match_its_case_lane() {
     let directory = tempfile::tempdir().unwrap();
     let suite = directory.path().join("lanes.robot");
@@ -2167,4 +2238,220 @@ fn a_cut_off_output_reads_as_expat_reports_it() {
         read_error("<foo/>"),
         "Reading XML source 'P' failed: Incompatible root element 'foo'."
     );
+}
+
+#[test]
+fn a_fail_or_skip_without_an_executed_keyword_is_not_downgraded_to_not_run() {
+    // A failed parent setup leaves its cases FAIL with no keyword of their own; an unknown
+    // first keyword fails before any library keyword runs; a skip of the same shape stays
+    // SKIP. Only a PASS with nothing executed below it (a --dryrun output) is NOT RUN.
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("output.xml");
+    write(
+        &output,
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<robot generator="Robot 7.4.2 (Python 3.11.2 on linux)" rpa="false" schemaversion="5">
+<suite id="s1" name="Fam" source="/w/scripts/e2e/robot/battery/fam/fam.robot">
+<kw name="Start The Stack" owner="Stack" type="SETUP">
+<status status="FAIL" start="2026-12-16T02:20:11.0" elapsed="0.1">boom</status>
+</kw>
+<test id="s1-t1" name="Setup failed">
+<status status="FAIL" start="2026-12-16T02:20:11.1" elapsed="0.0">Parent suite setup failed:
+boom</status>
+</test>
+<test id="s1-t2" name="Unknown keyword">
+<kw name="No Such Keyword">
+<status status="FAIL" start="2026-12-16T02:20:11.1" elapsed="0.0">No keyword with name 'No Such Keyword' found.</status>
+</kw>
+<status status="FAIL" start="2026-12-16T02:20:11.1" elapsed="0.0">No keyword with name 'No Such Keyword' found.</status>
+</test>
+<test id="s1-t3" name="Skipped before running">
+<status status="SKIP" start="2026-12-16T02:20:11.1" elapsed="0.0">Skipped in setup</status>
+</test>
+<test id="s1-t4" name="Passed in a dry run">
+<kw name="Log" owner="BuiltIn">
+<status status="PASS" start="2026-12-16T02:20:11.1" elapsed="0.0"/>
+</kw>
+<status status="PASS" start="2026-12-16T02:20:11.1" elapsed="0.0"/>
+</test>
+<status status="FAIL" start="2026-12-16T02:20:11.0" elapsed="0.2"/>
+</suite>
+</robot>
+"#,
+    );
+    let (verdicts, executed, _) = read_outputs(&[output.display().to_string()]);
+    let verdict = |case: &str| {
+        verdicts[&(
+            "scripts/e2e/robot/battery/fam/fam.robot".to_string(),
+            case.to_string(),
+        )]
+            .clone()
+    };
+    assert_eq!(verdict("Setup failed"), "FAIL");
+    assert_eq!(verdict("Unknown keyword"), "FAIL");
+    assert_eq!(verdict("Skipped before running"), "SKIP");
+    assert_eq!(verdict("Passed in a dry run"), "NOT RUN");
+    assert!(matches!(executed.values().next(), Some(Executed::Count(3))));
+}
+
+// The variant check and the credit split through the command
+
+fn fixture_schema(policy: &[&str]) -> Json {
+    json!({"version": 1, "roots": {"fam": {"type": "object", "properties": {
+        "policy": {"anyOf": [{"$ref": "#/definitions/Policy"}, {"type": "null"}]},
+        "label": {"type": ["string", "null"]},
+        "signing": {"$ref": "#/definitions/Signing"},
+        "order": {"$ref": "#/definitions/Order"}},
+        "definitions": {
+            "Policy": {"type": "string", "enum": policy},
+            "Signing": {"type": "string", "enum": ["none", "signed", "credential"]},
+            "Order": {"type": "string", "enum": ["asc", "desc"]}}}}, "types": {}})
+}
+
+#[test]
+fn a_variant_the_index_does_not_document_fails_every_mode() {
+    let fx = Fixture::new();
+    passing_suite(&fx, &[], &[]);
+    fx.evidence(&full_evidence(vec![]));
+    let output = fx.run_lane("browser");
+    let report_dir = fx.root.join("r");
+    let shown = report_dir.display().to_string();
+    let args = [
+        "--report-only",
+        "--report-dir",
+        shown.as_str(),
+        "--require-lanes",
+        "browser",
+        "--robot-output",
+        output.as_str(),
+    ];
+    let mut gate = fx.gate();
+    gate.check_variants = true;
+    let schema = variants::schema_path(&fx.battery, "ovcs");
+    write(&schema, &py::dumps(&fixture_schema(&["on", "off", "auto"])));
+    assert_eq!(main_of(&gate, &args), 1);
+    let written: Json = serde_json::from_str(
+        &std::fs::read_to_string(report_dir.join("enum-variants.json")).unwrap(),
+    )
+    .unwrap();
+    let policy = &written["enums"][0];
+    assert_eq!(policy["enum"], "Policy");
+    assert_eq!(policy["rows"], json!(["fam.policy"]));
+    assert_eq!(policy["variants"][2]["variant"], "auto");
+    assert_eq!(policy["variants"][2]["documented"], false);
+    assert_eq!(policy["variants"][2]["state"], "missing");
+    assert_eq!(policy["variants"][0]["state"], "runtime");
+    assert_eq!(
+        policy["variants"][0]["cases"],
+        json!([{"source": SUITE, "name": "On"}])
+    );
+    let report: Json =
+        serde_json::from_str(&std::fs::read_to_string(report_dir.join("coverage.json")).unwrap())
+            .unwrap();
+    assert!(any(&report["enum_variant_problems"], |p| p
+        .contains("Policy has the variant auto")));
+    let markdown = std::fs::read_to_string(report_dir.join("coverage.md")).unwrap();
+    assert!(markdown.contains("## Rust enum variants"));
+    assert!(markdown.contains("- fam.policy: Policy has the variant auto"));
+
+    write(&schema, &py::dumps(&fixture_schema(&["on", "off"])));
+    assert_eq!(main_of(&gate, &args), 0);
+    write(&schema, &py::dumps(&fixture_schema(&["on"])));
+    assert_eq!(main_of(&gate, &args), 1);
+    let report: Json =
+        serde_json::from_str(&std::fs::read_to_string(report_dir.join("coverage.json")).unwrap())
+            .unwrap();
+    assert!(any(&report["enum_variant_problems"], |p| p.contains(
+        "the documented level off is not a variant of Policy"
+    )));
+}
+
+#[test]
+fn row_states_split_each_levels_credits_and_coverage_md_lists_admin_only_levels() {
+    let fx = Fixture::new();
+    passing_suite(&fx, &[], &[]);
+    fx.evidence(&full_evidence(vec![
+        (
+            ("policy", "on"),
+            Some(json!({"case": "On", "layer": "admin-authoring"})),
+        ),
+        (
+            ("policy", "off"),
+            Some(json!({"case": "Off", "state": "read-back",
+                        "layer": "import-persistence-publication-contract"})),
+        ),
+    ]));
+    let output = fx.run_lane("browser");
+    let report_dir = fx.root.join("r");
+    let shown = report_dir.display().to_string();
+    let gate = fx.gate();
+    main_of(
+        &gate,
+        &[
+            "--report-only",
+            "--report-dir",
+            shown.as_str(),
+            "--require-lanes",
+            "browser",
+            "--robot-output",
+            output.as_str(),
+        ],
+    );
+    let states: Json =
+        serde_json::from_str(&std::fs::read_to_string(report_dir.join("row-states.json")).unwrap())
+            .unwrap();
+    let policy = states["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["field"] == "policy")
+        .unwrap();
+    // The keys readers already use are kept; the split is added beside them.
+    assert!(policy["values"].is_object() && policy["value_credits"].is_object());
+    assert_eq!(
+        policy["level_credits"],
+        json!({"on": {"credits": ["admin"], "state": "admin-only"},
+               "off": {"credits": ["storage"], "state": "storage-only"}})
+    );
+    assert_eq!(policy["credits"], json!(["admin", "storage"]));
+    assert_eq!(states["credit_split"]["admin-only"], 1);
+    assert_eq!(states["credit_split"]["storage-only"], 1);
+    assert_eq!(states["credit_split"]["runtime"], 5);
+    assert!(!report_dir.join("enum-variants.json").exists());
+    let markdown = std::fs::read_to_string(report_dir.join("coverage.md")).unwrap();
+    let admin = markdown
+        .split("## Covered only through the admin form")
+        .nth(1)
+        .unwrap();
+    let (admin, storage) = admin
+        .split_once("## Covered only by storage read-back")
+        .unwrap();
+    assert!(
+        admin.contains("| `fam.policy` | `on` | On (scripts/e2e/robot/battery/fam/fam.robot) |")
+    );
+    assert!(storage.contains("| `fam.policy` | `off` | Off"));
+}
+
+/// Review F8: the enum-schema freshness case is only in supplementary.json,
+/// so a core run that never ran it passed strict coverage.
+#[test]
+fn a_core_run_must_have_run_the_enum_schema_case() {
+    let (_, suite, case) = REQUIRED_CASES[0];
+    let key = (suite.to_string(), case.to_string());
+    let core = RunScope::new(&["core"], "pr");
+    let mut verdicts = Verdicts::new();
+    let found = required_case_problems(&verdicts, &core);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("did not run"), "{found:?}");
+    verdicts.insert(key.clone(), "PASS".to_string());
+    assert!(required_case_problems(&verdicts, &core).is_empty());
+    // A failure is reported where every failed case is; a run without the
+    // core lane needs nothing.
+    verdicts.insert(key, "FAIL".to_string());
+    assert!(required_case_problems(&verdicts, &core).is_empty());
+    let stack = RunScope::new(&["stack"], "pr");
+    assert!(required_case_problems(&Verdicts::new(), &stack).is_empty());
+    let text = std::fs::read_to_string(crate::libraries::fixtures::repository_root().join(suite))
+        .expect("the enum schema suite");
+    assert!(text.contains(case));
 }

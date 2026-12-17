@@ -10,18 +10,22 @@
 // Voting Portal capture (step-record-pc08) keeps its own run.json.
 import {createServer} from "node:http"
 import {constants} from "node:fs"
-import {lstat, mkdir, open, readFile, readdir, realpath, writeFile} from "node:fs/promises"
+import {lstat, mkdir, open, readFile, readdir, realpath, rename, writeFile} from "node:fs/promises"
 import {dirname, join, relative} from "node:path"
-import {pathToFileURL} from "node:url"
+import {fileURLToPath, pathToFileURL} from "node:url"
+import {BALLOT_CAPTURE, BALLOT_CASE, CAPTURE_RUN} from "./capture.mjs"
 import {MAX_FILE_BYTES, attachEvidence, readFileSafely} from "./evidence.mjs"
+import {diffPage, diffReports, diffText} from "./diff.mjs"
+import {DEFAULT_KEEP, emptyHistory, mergeRun, pageHistory, readHistory} from "./history.mjs"
+import {readBenchmarks, readEnumVariants, readFamily, readLegacyBenchmark, readRandomElection, readRowStates} from "./readers.mjs"
+import {META, PRODUCTS, runLane} from "./replay.mjs"
 
 const STATUSES = ["passed", "failed", "skipped", "not-run"]
 const MAX_RUN_BYTES = 128 * 1024 * 1024
 const MAX_TESTS = 20000
 const MAX_DEPTH = 12
 
-export const BALLOT_CASE = "pc08-voting-portal-ballot"
-export const BALLOT_CAPTURE = "ballot-screen.png"
+export {BALLOT_CAPTURE, BALLOT_CASE}
 
 function requireValid(ok) {
     if (!ok) throw new Error("Invalid or unsupported election test report")
@@ -230,7 +234,7 @@ async function readCapture(dir, attachments) {
     const data = parseJson((await readBytes(join(dir, "run.json"), 1024 * 1024)).toString("utf8"))
     requireValid(data.schemaVersion === 1 && data.caseId === BALLOT_CASE && Array.isArray(data.steps)
         && Array.isArray(data.artifacts) && Object.hasOwn(legacyStatus, data.status))
-    const run = {name: "Voting Portal capture", complete: data.status !== "running", metadata: {}}
+    const run = {name: CAPTURE_RUN, complete: data.status !== "running", metadata: {}}
     run.status = run.complete ? legacyStatus[data.status] : "running"
     const test = {
         id: BALLOT_CASE,
@@ -241,8 +245,8 @@ async function readCapture(dir, attachments) {
         durationMs: duration(data.durationMs),
         steps: data.steps.map(item => {
             requireValid(Object.hasOwn(legacyStatus, item.status))
-            const message = [item.detail, item.expected && "Expected: " + item.expected,
-                item.actual && "Observed: " + item.actual].filter(Boolean).join("\n")
+            const [detail, expected, actual] = [item.detail, item.expected, item.actual].map(text => optionalText(text))
+            const message = [detail, expected && "Expected: " + expected, actual && "Observed: " + actual].filter(Boolean).join("\n")
             return {title: label(item.title), status: legacyStatus[item.status], message: message || undefined,
                 durationMs: duration(item.durationMs)}
         }),
@@ -254,7 +258,119 @@ async function readCapture(dir, attachments) {
         attachments.set(BALLOT_CAPTURE, bytes)
         test.preview = {label: "Actual browser capture", path: "./downloads/" + BALLOT_CAPTURE}
     }
-    return {run, tests: [test]}
+    // Built field by field from validated values above: the capture's own validation.
+    return {run, tests: [test], capture: true}
+}
+
+// ---- The run's other outputs: coverage, benchmarks, random elections, families, history ----
+
+const MAX_EXTRA_BYTES = 32 * 1024 * 1024
+const OUTPUT_FOLDERS = ["evidence", "coverage", "benchmarks", "tally-benchmark", "random-election", "families"]
+const MAX_RANDOM_ELECTIONS = 200
+const RANDOM_ELECTION = /^\d{1,20}\.json$/
+const FAMILY = /^[a-z0-9_-]{1,60}$/
+// The battery's families in this checkout, and the product line it tests.
+const BATTERY = new URL("../../scripts/e2e/robot/battery/", import.meta.url)
+const PRODUCT_FILE = new URL("../../scripts/e2e/product", import.meta.url)
+// A CI shard's artifact: robot-election-shard-<shard> on OVCS, robot-election-10-1-shard-<shard> on 10.1.
+const SHARD = /(?:^|[\\/])robot-election-(?:([a-z0-9.-]+?)-)?shard-([a-z0-9._-]+)(?:[\\/]|$)/i
+const SHARD_PRODUCTS = {"10-1": "release-10.1", "": "ovcs"}
+
+async function readJson(path, max = MAX_EXTRA_BYTES) {
+    return parseJson(new TextDecoder("utf-8", {fatal: true}).decode(await readBytes(path, max)))
+}
+
+// A known file's data through its reader: undefined when the file is absent, and a problem
+// (never an exception) when it is invalid.
+async function readKnown(path, reader, problems, shown) {
+    try {
+        return reader(await readJson(path))
+    } catch (error) {
+        if (error.code === "ENOENT") return undefined
+        problems.push(shown + ": " + (error.code ? "not a regular file" : error.message))
+        return undefined
+    }
+}
+
+/** The outputs a results directory keeps beside its lanes: `{dir, shard, coverage, benchmark, randomElections}`. */
+async function readResults(dir, entries, root, problems) {
+    const folders = new Set(entries.filter(entry => entry.isDirectory()).map(entry => entry.name))
+    const shown = name => (relative(root, dir) || ".") + "/" + name
+    const found = {dir, shard: SHARD.exec(relative(root, dir))?.[2] || "", randomElections: []}
+    if (folders.has("coverage")) {
+        const rowStates = await readKnown(join(dir, "coverage", "row-states.json"), readRowStates, problems,
+            shown("coverage/row-states.json"))
+        if (rowStates) {
+            found.coverage = {rowStates}
+            const variants = await readKnown(join(dir, "coverage", "enum-variants.json"), readEnumVariants, problems,
+                shown("coverage/enum-variants.json"))
+            if (variants) found.coverage.enumVariants = variants
+        }
+    }
+    if (folders.has("benchmarks")) {
+        found.benchmark = await readKnown(join(dir, "benchmarks", "run.json"), readBenchmarks, problems, shown("benchmarks/run.json"))
+    }
+    // An older run's tally benchmark, only where the benchmarks folder is not.
+    if (!folders.has("benchmarks") && folders.has("tally-benchmark")) {
+        const history = await readKnown(join(dir, "tally-benchmark", "history.json"), data => data, problems,
+            shown("tally-benchmark/history.json"))
+        found.benchmark = await readKnown(join(dir, "tally-benchmark", "run.json"), data => readLegacyBenchmark(data, history),
+            problems, shown("tally-benchmark/run.json"))
+    }
+    if (folders.has("random-election")) {
+        const names = (await readdir(join(dir, "random-election"), {withFileTypes: true}))
+            .filter(entry => entry.isFile() && RANDOM_ELECTION.test(entry.name)).map(entry => entry.name).sort()
+        if (names.length > MAX_RANDOM_ELECTIONS) problems.push(shown("random-election") + ": only the first " + MAX_RANDOM_ELECTIONS + " are shown")
+        for (const name of names.slice(0, MAX_RANDOM_ELECTIONS)) {
+            const record = await readKnown(join(dir, "random-election", name), readRandomElection, problems, shown("random-election/" + name))
+            if (record) found.randomElections.push(record)
+        }
+    }
+    return found.coverage || found.benchmark || found.randomElections.length ? found : null
+}
+
+/** The battery's family designs: `<dir>/<family>/family.json`, keyed by the family's directory. */
+export async function readFamilies(dir, problems) {
+    let entries
+    try {
+        entries = await readdir(dir, {withFileTypes: true})
+    } catch (error) {
+        if (error.code === "ENOENT") return []
+        throw error
+    }
+    const families = []
+    for (const entry of entries.filter(entry => entry.isDirectory() && FAMILY.test(entry.name)).sort((a, b) => a.name.localeCompare(b.name))) {
+        const family = await readKnown(join(dir, entry.name, "family.json"), readFamily, problems, entry.name + "/family.json")
+        if (family) families.push({key: entry.name, ...family})
+    }
+    return families
+}
+
+let checkoutProduct
+async function productOfCheckout() {
+    if (checkoutProduct === undefined) {
+        checkoutProduct = null
+        try {
+            const named = (await readFile(PRODUCT_FILE, "utf8")).trim()
+            if (PRODUCTS.includes(named)) checkoutProduct = named
+        } catch {
+            // Not in a checkout: runs without Product metadata get no replay command.
+        }
+    }
+    return checkoutProduct
+}
+
+// A random election goes to the test it names in the same results directory, else anywhere.
+function attachRandomElections(results, tests, runDirs, runs) {
+    for (const found of results) {
+        for (const record of found.randomElections) {
+            const candidates = tests.filter(test => test.name === record.test &&
+                (!record.lane || runLane(runs[test.run], test) === record.lane))
+            const near = candidates.find(test => !relative(found.dir, runDirs[test.run]).startsWith(".."))
+            const test = near || candidates[0]
+            if (test) (test.randomElections ||= []).push(record)
+        }
+    }
 }
 
 function counts(tests) {
@@ -263,13 +379,18 @@ function counts(tests) {
     return out
 }
 
-async function collectReport(root) {
+export async function collectReport(root, options = {}) {
     const runs = []
     const tests = []
     const attachments = new Map()
     const downloads = new Map()
+    const results = []
+    const runDirs = []
+    const problems = []
     async function collect(dir, depth) {
         const entries = await readdir(dir, {withFileTypes: true})
+        const outputs = await readResults(dir, entries, root, problems)
+        if (outputs) results.push(outputs)
         // A linked result file is refused when read, never skipped: a lane must not vanish.
         const names = new Set(entries.filter(entry => entry.isFile() || entry.isSymbolicLink()).map(entry => entry.name))
         let found
@@ -279,38 +400,96 @@ async function collectReport(root) {
         if (found) {
             // CI shards run lanes of the same name: label each run by its shard. A branch may
             // name its shard artifacts robot-election-<branch>-shard-<shard>.
-            const shard = /(?:^|[\\/])robot-election-(?:[a-z0-9.-]+?-)?shard-([a-z0-9._-]+)(?:[\\/]|$)/i.exec(relative(root, dir))?.[1]
-            found.run.label = shard ? shard + " · " + found.run.name : found.run.name
+            const shard = SHARD.exec(relative(root, dir))
+            found.run.label = shard ? shard[2] + " · " + found.run.name : found.run.name
+            // The product line, for the replay command: the run's own metadata, else its shard
+            // artifact's name, else this checkout's.
+            if (!found.capture) {
+                const product = found.run.metadata[META.product]
+                found.run.product = PRODUCTS.includes(product) ? product :
+                    (shard && SHARD_PRODUCTS[shard[1] || ""]) || await productOfCheckout() || undefined
+            }
             const index = runs.length
-            const caseTests = found.run.name === "Voting Portal capture" ? found.tests :
-                found.tests.map(data => testCase(data, index))
+            // Only run.json is the capture, whatever a lane names itself: every other run's
+            // tests go through testCase, so no unvalidated field (files, hrefs) reaches the page.
+            const caseTests = found.capture ? found.tests : found.tests.map(data => testCase(data, index))
             for (const test of caseTests) test.run = index
-            if (found.run.name !== "Voting Portal capture") {
+            if (!found.capture) {
                 for (const [href, item] of await attachEvidence(dir, caseTests, index)) downloads.set(href, item)
             }
             found.run.counts = counts(caseTests)
             runs.push(found.run)
+            runDirs.push(dir)
             tests.push(...caseTests)
             requireValid(tests.length <= MAX_TESTS)
             return
         }
         for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-            // A lane's evidence is read with its lane, never as results of its own.
-            if (entry.isDirectory() && depth < 4 && entry.name !== "evidence") await collect(join(dir, entry.name), depth + 1)
+            // A lane's evidence and a results directory's other outputs are read with them, never
+            // as results of their own (tally-benchmark/run.json is no PC-08 capture).
+            if (entry.isDirectory() && depth < 4 && !OUTPUT_FOLDERS.includes(entry.name)) await collect(join(dir, entry.name), depth + 1)
         }
     }
     await collect(root, 0)
     // The same story twice would make one result hide another.
     requireValid(new Set(tests.map(test => test.id)).size === tests.length)
-    return {report: {runs, tests}, attachments, downloads}
+    const report = {runs, tests}
+    attachRandomElections(results, tests, runDirs, runs)
+    const benchmarks = results.filter(found => found.benchmark).map(found => ({shard: found.shard, ...found.benchmark}))
+    if (benchmarks.length) report.benchmarks = benchmarks
+    // The coverage of the whole run: the one given, else the only one found. Each CI shard
+    // keeps a report of its own lanes; the run's combined report comes with --coverage.
+    if (options.coverage) {
+        const rowStates = await readKnown(join(options.coverage, "row-states.json"), readRowStates, problems, "--coverage row-states.json")
+        if (rowStates) {
+            report.coverage = {rowStates}
+            const variants = await readKnown(join(options.coverage, "enum-variants.json"), readEnumVariants, problems,
+                "--coverage enum-variants.json")
+            if (variants) report.coverage.enumVariants = variants
+        } else {
+            problems.push("--coverage " + options.coverage + " has no readable row-states.json")
+        }
+    } else {
+        const covered = results.filter(found => found.coverage)
+        if (covered.length === 1) report.coverage = covered[0].coverage
+        else if (covered.length > 1) {
+            problems.push(covered.length + " results directories have a coverage report of their own lanes; " +
+                "export with --coverage DIR to show the run's combined report")
+        }
+    }
+    // A saved report brings its families; a local run reads this checkout's. An Actions run's
+    // report (savedFamiliesOnly) shows only its own: this checkout's may differ from the run's.
+    const saved = join(root, "families")
+    let families = []
+    if (await exists(saved)) families = await readFamilies(saved, problems)
+    else if (options.savedFamiliesOnly) problems.push("The saved report has no battery family designs, so none are shown")
+    else families = await readFamilies(fileURLToPath(BATTERY), problems)
+    if (families.length) report.families = families
+    if (options.history) {
+        const history = await readKnown(options.history, readHistory, problems, "--history " + options.history)
+        if (history?.runs.length) report.history = pageHistory(history, tests.map(test => test.id))
+    }
+    if (problems.length) report.problems = problems.slice(0, 200)
+    return {report, attachments, downloads}
 }
 
-export async function snapshot(root) {
-    return (await collectReport(root)).report
+async function exists(path) {
+    try {
+        return (await lstat(path)).isDirectory()
+    } catch (error) {
+        if (error.code === "ENOENT") return false
+        throw error
+    }
 }
 
-// Modules the page shares with Node, inlined as classic scripts: `Search`, `Interpret`, `Views`.
-const MODULES = [["Search", "search.mjs"], ["Interpret", "interpret.mjs"], ["Views", "views.mjs"]]
+export async function snapshot(root, options = {}) {
+    return (await collectReport(root, options)).report
+}
+
+// Modules the page shares with Node, inlined as classic scripts: `Search`, `Interpret`, `Views`,
+// `Replay` and `Insights`.
+const MODULES = [["Search", "search.mjs"], ["Interpret", "interpret.mjs"], ["Views", "views.mjs"], ["Replay", "replay.mjs"],
+    ["Insights", "insights.mjs"]]
 
 export function classicModule(global, source) {
     requireValid(!/^import /m.test(source))
@@ -320,9 +499,9 @@ export function classicModule(global, source) {
 
 async function page(report) {
     const read = path => readFile(new URL(path, import.meta.url), "utf8")
-    const [html, script, css, ...modules] = await Promise.all(["index.html", "viewer.js", "viewer.css",
+    const [html, script, panels, css, ...modules] = await Promise.all(["index.html", "viewer.js", "panels.js", "viewer.css",
         ...MODULES.map(([, path]) => path)].map(read))
-    const shared = modules.map((source, index) => classicModule(MODULES[index][0], source)).join("\n")
+    const shared = modules.map((source, index) => classicModule(MODULES[index][0], source)).join("\n") + "\n" + panels
     // Avoid closing a script element even when a test name contains HTML.
     const data = JSON.stringify(report).replaceAll("<", "\\u003c")
     return html.replace("/* styles */", () => css)
@@ -360,8 +539,23 @@ function embedFlags(embeds) {
 const MAX_INLINE_VIEWS = 32 * 1024 * 1024
 
 export async function build(root, out, options = {}) {
-    const {report, attachments, downloads} = await collectReport(root)
+    const {report, attachments, downloads} = await collectReport(root, options)
     return write(report, attachments, downloads, out, options)
+}
+
+// A file:// page cannot fetch its own files, and a fixed (saved) report never polls:
+// the views travel inside the page.
+function inlineViews(report, downloads) {
+    let inline = 0
+    for (const test of report.tests) {
+        for (const view of test.views || []) {
+            const item = downloads.get(view.href)
+            if (item?.data !== undefined && inline + item.bytes <= MAX_INLINE_VIEWS) {
+                view.data = item.data
+                inline += item.bytes
+            }
+        }
+    }
 }
 
 async function write(report, attachments, downloads, out, options) {
@@ -373,17 +567,7 @@ async function write(report, attachments, downloads, out, options) {
     for (const test of report.tests) {
         if (test.preview) test.preview.dataUrl = "data:image/png;base64," + attachments.get(BALLOT_CAPTURE).toString("base64")
     }
-    // A file:// page cannot fetch its own files: the views travel inside the page.
-    let inline = 0
-    for (const test of report.tests) {
-        for (const view of test.views || []) {
-            const item = downloads.get(view.href)
-            if (item?.data !== undefined && inline + item.bytes <= MAX_INLINE_VIEWS) {
-                view.data = item.data
-                inline += item.bytes
-            }
-        }
-    }
+    inlineViews(report, downloads)
     const html = await page(report)
     // Never mix a failed run with a stale report from another job.
     await mkdir(out)
@@ -409,20 +593,29 @@ async function write(report, attachments, downloads, out, options) {
 
 export async function serve(root, port = 4178, options = {}) {
     const embeds = options.embeds ? await embedPaths(options.embeds) : new Map()
-    return serveReport(() => collectReport(root), port, null, embeds)
+    return serveReport(() => collectReport(root, options), port, null, embeds)
+}
+
+// The Actions reader, loaded only when a command needs gh and unzip. `options.loadRun`
+// stands in for it in tests.
+async function actionsLoader(options) {
+    return options.loadRun ?? (await import("./actions.mjs")).loadRun
 }
 
 export async function serveActions(id, port = 4178, options = {}) {
-    const {loadRun} = await import("./actions.mjs")
+    const loadRun = await actionsLoader(options)
     const embeds = options.embeds ? await embedPaths(options.embeds) : new Map()
     const loaded = await loadRun(id, collectReport)
     loaded.report.embeds = embedFlags(embeds)
+    // The page shows this fixed report as saved, so it does not poll: give it the views
+    // too (the server still answers their downloads for any view left out).
+    inlineViews(loaded.report, loaded.downloads)
     return serveReport(() => loaded, port, loaded.report, embeds)
 }
 
 /** Saves an Actions run's Explorer as a new local report, with its evidence. */
 export async function exportActions(id, out, options = {}) {
-    const {loadRun} = await import("./actions.mjs")
+    const loadRun = await actionsLoader(options)
     const {report, attachments, downloads} = await loadRun(id, collectReport)
     return write(report, attachments, downloads, out, options)
 }
@@ -499,31 +692,95 @@ async function serveReport(readReport, port, saved = null, embeds = new Map()) {
     return server.listen(port, "127.0.0.1")
 }
 
-const USAGE = "Usage: node index.mjs serve RUN_DIR [--embeds DIR] | actions RUN_ID [--embeds DIR] [--out NEW_REPORT_DIR] |" +
-    " export RUN_DIR NEW_REPORT_DIR [--embeds DIR]"
+const USAGE = "Usage: node index.mjs serve RUN_DIR [--embeds DIR] [--coverage DIR] [--history FILE] |\n" +
+    "  export RUN_DIR NEW_REPORT_DIR [--embeds DIR] [--coverage DIR] [--history FILE] |\n" +
+    "  actions RUN_ID [--embeds DIR] [--out NEW_REPORT_DIR] |\n" +
+    "  diff RUN_DIR|RUN_ID RUN_DIR|RUN_ID [--out NEW_DIR] |\n" +
+    "  history RUN_DIR HISTORY_FILE [--run-id ID] [--attempt N] [--commit SHA] [--date ISO_TIME] [--keep N]"
+const OPTIONS = ["--embeds", "--out", "--coverage", "--history", "--run-id", "--attempt", "--commit", "--date", "--keep"]
 
-/** The command line: positional arguments and the `--embeds` and `--out` options. */
+/** The command line: positional arguments and the options above. */
 export function parseArgs(argv) {
     const args = [...argv]
     const options = {}
-    for (const flag of ["--embeds", "--out"]) {
+    for (const flag of OPTIONS) {
         const at = args.indexOf(flag)
         if (at < 0) continue
         const value = args[at + 1]
         if (!value || value.startsWith("--")) throw new Error(USAGE)
-        options[flag.slice(2)] = value
+        options[flag.slice(2).replace(/-(\w)/g, (_, letter) => letter.toUpperCase())] = value
         args.splice(at, 2)
     }
     if (args.some(arg => arg.startsWith("--"))) throw new Error(USAGE)
     return {args, options}
 }
 
+// ---- History and comparison ---------------------------------------------------------------
+
+/**
+ * Adds attempt `options.attempt` (default 1) of the run in `root` to the history file at
+ * `file`, keeping the newest `keep` runs. An absent file starts a new history; one that cannot
+ * be read (damaged, or written by a newer Explorer) is left as it is and nothing is written:
+ * the run is not recorded rather than every recorded run lost. The run id and commit default
+ * to the runs' metadata, the date to now. Returns the history written.
+ */
+export async function recordHistory(root, file, options = {}) {
+    const report = await snapshot(root)
+    const named = key => report.runs.map(run => run.metadata?.[key]).find(Boolean)
+    const runId = options.runId || named(META.runId)
+    if (!runId) throw new Error("No run id: give --run-id or run the lanes with step-robot's Run id metadata")
+    if (options.attempt !== undefined && !/^[1-9]\d{0,3}$/.test(options.attempt)) throw new Error("--attempt is not a run attempt: " + options.attempt)
+    let history = emptyHistory()
+    try {
+        history = readHistory(await readJson(file))
+    } catch (error) {
+        if (error.code !== "ENOENT") {
+            throw new Error("The Explorer history " + file + " cannot be read, so it is left as it is and this run is not added: " +
+                error.message)
+        }
+    }
+    const merged = mergeRun(history, report, {runId, attempt: Number(options.attempt ?? 1), commit: options.commit ?? named(META.commit) ?? "",
+        date: options.date || new Date().toISOString(), keep: options.keep ? Number(options.keep) : DEFAULT_KEEP})
+    await mkdir(dirname(file), {recursive: true})
+    await writeFile(file + ".partial", JSON.stringify(merged))
+    await rename(file + ".partial", file)
+    return merged
+}
+
+// A results directory, or the numeric id of an Actions run with an Explorer artifact.
+async function comparable(input, options) {
+    const directory = await lstat(input).then(info => info.isDirectory(), () => false)
+    if (!directory && /^[1-9]\d{0,18}$/.test(input)) {
+        const loadRun = await actionsLoader(options)
+        return {label: "run " + input, report: (await loadRun(input, collectReport)).report}
+    }
+    return {label: input, report: await snapshot(await realpath(input))}
+}
+
+/** Compares two runs; with `options.out`, writes the comparison page to that new directory. */
+export async function compare(first, second, options = {}) {
+    const [a, b] = [await comparable(first, options), await comparable(second, options)]
+    const diff = diffReports(a.report, b.report)
+    const labels = [a.label, b.label]
+    if (options.out) {
+        await mkdir(options.out)
+        await writeFile(join(options.out, "index.html"), diffPage(diff, labels), {flag: "wx"})
+    }
+    return diffText(diff, labels)
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(await realpath(process.argv[1])).href) {
-    const {args: [cmd, input, out], options} = parseArgs(process.argv.slice(2))
+    const {args: [cmd, input, out, ...rest], options} = parseArgs(process.argv.slice(2))
+    if (rest.length) throw new Error(USAGE)
     if (cmd === "export" && input && out) {
         await build(await realpath(input), out, options)
     } else if (cmd === "actions" && input && !out && options.out) {
         await exportActions(input, options.out, options)
+    } else if (cmd === "diff" && input && out) {
+        process.stdout.write(await compare(input, out, options))
+    } else if (cmd === "history" && input && out) {
+        const history = await recordHistory(await realpath(input), out, options)
+        console.log("Explorer history: " + history.runs.length + " runs, " + history.tests.length + " tests in " + out)
     } else if (["serve", "actions"].includes(cmd) && input && !out && !options.out) {
         const server = cmd === "actions" ? await serveActions(input, 4178, options) : await serve(await realpath(input), 4178, options)
         server.once("listening", () => console.log("Election Test Explorer: " + viewerUrl(server.address().port)))

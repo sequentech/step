@@ -68,12 +68,13 @@ impl TestCase {
     }
 }
 
-/// `Test Tags` plus a test's own tags; an own tag `-pattern` removes the tags it matches.
+/// `Test Tags` plus a test's own tags; an own tag `-pattern` removes the tags it
+/// matches. A malformed pattern removes nothing; [`build`] reports it as an error.
 pub fn inherit_tags(inherited: &[String], own: &[String]) -> Vec<String> {
-    let removals: Vec<crate::select::Glob> = own
+    let removals: Vec<Glob> = own
         .iter()
         .filter_map(|tag| tag.strip_prefix('-'))
-        .map(crate::select::Glob::new)
+        .filter_map(|pattern| Glob::new(pattern).ok())
         .collect();
     let kept = inherited
         .iter()
@@ -215,6 +216,18 @@ fn from_path(path: &Path, errors: &mut BuildErrors) -> Result<Option<SuiteNode>>
     }
     let file = parse_file(path, FileKind::Suite)?;
     errors.0.extend(file.errors.iter().cloned());
+    for def in &file.tests {
+        for tag in def.tags.iter().flatten() {
+            if let Some(Err(error)) = tag.strip_prefix('-').map(Glob::new) {
+                errors.0.push(format!(
+                    "{}:{}: test '{}' has an invalid tag removal: {error}",
+                    path.display(),
+                    def.line,
+                    def.name
+                ));
+            }
+        }
+    }
     if file.tests.is_empty() {
         errors.0.push(format!(
             "Parsing '{}' failed: File has no tests or tasks.",
@@ -268,19 +281,27 @@ impl Selection {
 }
 
 /// Applies the selection, removing suites left without tests.
-pub fn filter(root: &mut SuiteNode, selection: &Selection) {
-    let include: Vec<TagPattern> = selection
-        .include
-        .iter()
-        .map(|p| TagPattern::new(p))
-        .collect();
-    let exclude: Vec<TagPattern> = selection
-        .exclude
-        .iter()
-        .map(|p| TagPattern::new(p))
-        .collect();
-    let tests: Vec<Glob> = selection.tests.iter().map(|p| Glob::new(p)).collect();
-    let suites: Vec<Glob> = selection.suites.iter().map(|p| Glob::new(p)).collect();
+///
+/// # Errors
+/// When a pattern is malformed, and the tree is left as it was: the pattern
+/// would otherwise select nothing, or exclude nothing.
+pub fn try_filter(root: &mut SuiteNode, selection: &Selection) -> Result<()> {
+    let tag_patterns = |option: &str, patterns: &[String]| -> Result<Vec<TagPattern>> {
+        patterns
+            .iter()
+            .map(|p| TagPattern::new(p).map_err(|error| anyhow::anyhow!("--{option}: {error}")))
+            .collect()
+    };
+    let globs = |option: &str, patterns: &[String]| -> Result<Vec<Glob>> {
+        patterns
+            .iter()
+            .map(|p| Glob::new(p).map_err(|error| anyhow::anyhow!("--{option}: {error}")))
+            .collect()
+    };
+    let include = tag_patterns("include", &selection.include)?;
+    let exclude = tag_patterns("exclude", &selection.exclude)?;
+    let tests = globs("test", &selection.tests)?;
+    let suites = globs("suite", &selection.suites)?;
     filter_node(
         root,
         "",
@@ -290,6 +311,7 @@ pub fn filter(root: &mut SuiteNode, selection: &Selection) {
         &tests,
         &suites,
     );
+    Ok(())
 }
 
 fn filter_node(
@@ -379,14 +401,57 @@ mod tests {
         let mut root = build(&[directory.path().to_path_buf()], None, &mut errors).expect("builds");
         assert_eq!(root.test_count(), 2);
         assert_eq!(root.children[0].name, "First Suite");
-        filter(
+        try_filter(
             &mut root,
             &Selection {
                 include: vec!["lane-coreANDpr".into()],
                 ..Selection::default()
             },
-        );
+        )
+        .expect("valid patterns");
         assert_eq!(root.test_count(), 1);
         assert_eq!(root.children[0].tests[0].name, "One");
+        let malformed = try_filter(
+            &mut root,
+            &Selection {
+                exclude: vec!["lane-[z-a]".into()],
+                ..Selection::default()
+            },
+        )
+        .expect_err("a malformed --exclude");
+        assert_eq!(
+            malformed.to_string(),
+            "--exclude: Invalid pattern 'lane-[z-a]'."
+        );
+        assert_eq!(root.test_count(), 1);
+        let malformed = try_filter(
+            &mut root,
+            &Selection {
+                include: vec!["lane-[z-a]".into()],
+                ..Selection::default()
+            },
+        )
+        .expect_err("a malformed --include");
+        assert_eq!(
+            malformed.to_string(),
+            "--include: Invalid pattern 'lane-[z-a]'."
+        );
+        assert_eq!(root.test_count(), 1, "the tree is left as it was");
+    }
+
+    #[test]
+    fn a_malformed_tag_removal_is_a_data_error() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let suite = directory.path().join("removal.robot");
+        std::fs::write(
+            &suite,
+            "*** Settings ***\nTest Tags    lane-core\n*** Test Cases ***\nOne\n    [Tags]    -lane-[z-a]\n    No Operation\n",
+        )
+        .expect("write");
+        let mut errors = BuildErrors::default();
+        build(&[suite], None, &mut errors).expect("builds");
+        assert_eq!(errors.0.len(), 1, "{:?}", errors.0);
+        assert!(errors.0[0]
+            .ends_with("test 'One' has an invalid tag removal: Invalid pattern 'lane-[z-a]'."));
     }
 }

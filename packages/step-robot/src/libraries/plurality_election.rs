@@ -5,17 +5,19 @@
 //! Ported from `scripts/e2e/robot/PluralityElection.py`.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value as Json};
 
+use super::benchmark::{Metric, Unit};
+use super::benchmark_case::{self, metrics, Case, Profile, TICK_SECONDS};
+use super::benchmark_storage::{self, Store};
+use super::cast_load::{self, Plan};
 use super::fixtures;
 use super::journeys::client::{self, event_realm, wait_until, Hasura, Keycloak, StepCli};
 use super::journeys::voting::{self, Portal};
 use super::py::{self, assertion};
 use super::settings::is_falsy;
-use super::tally_benchmark::{self, Verdict};
 use crate::exec::Ctx;
 use crate::library::{Args, Failure, KeywordDef, KwResult, Library, LibraryDef, Scope};
 use crate::value::Value;
@@ -44,8 +46,14 @@ struct PluralityElection {
     areas: Vec<(String, Vec<String>)>,
     /// How many ballots reached the ballot box.
     ballots: i64,
-    /// How long the tally took, in seconds.
-    tally_seconds: Option<f64>,
+    /// The benchmark this case measures, if it is one.
+    bench: Option<Case>,
+    /// When the tally's success was seen, for the results documents' time.
+    tally_succeeded: Option<Instant>,
+    /// The tally's results.
+    results_event: Option<String>,
+    /// The load the case cast, for its benchmark's shape.
+    load: Option<Plan>,
 }
 
 /// The keys of the benchmark's areas, in order.
@@ -203,6 +211,85 @@ fn grouped(number: &Json) -> String {
     } else {
         out
     }
+}
+
+/// How long the results documents may take after the tally.
+const RESULTS_DOCUMENTS_TIMEOUT: u64 = 900;
+/// Seconds between two checks for the results documents.
+const RESULTS_DOCUMENTS_POLL: f64 = 0.5;
+
+fn seconds_or_unseen(seconds: Option<f64>) -> String {
+    seconds.map_or_else(
+        || "an unseen time".to_string(),
+        |seconds| format!("{seconds:.1} s"),
+    )
+}
+
+/// Encrypts `count` ballots of `choices` with `step-cli load encrypt`, split
+/// over the driver's cores.
+fn encrypt_ballots(
+    cli: &StepCli,
+    style: &Json,
+    choices: &Json,
+    count: usize,
+) -> Result<Vec<Json>, Failure> {
+    let style_path = cli.directory.join("load-style.json");
+    let choices_path = cli.directory.join("load-choices.json");
+    std::fs::write(&style_path, py::dumps(style))
+        .and_then(|()| std::fs::write(&choices_path, py::dumps(choices)))
+        .map_err(|error| client::named("OSError", error))?;
+    let workers = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .clamp(1, 8);
+    let share = count.div_ceil(workers);
+    let outputs: Vec<Result<String, Failure>> = std::thread::scope(|scope| {
+        let running: Vec<_> = (0..workers)
+            .map(|worker| share.min(count.saturating_sub(worker * share)))
+            .filter(|ballots| *ballots > 0)
+            .map(|ballots| {
+                let (binary, home) = (&cli.binary, &cli.directory);
+                let (style_path, choices_path) = (&style_path, &choices_path);
+                scope.spawn(move || {
+                    let output = std::process::Command::new(binary)
+                        .args(["load", "encrypt"])
+                        .arg(style_path)
+                        .arg(choices_path)
+                        .arg(ballots.to_string())
+                        .env("HOME", home)
+                        .output()
+                        .map_err(|error| client::named("OSError", error))?;
+                    if !output.status.success() {
+                        return Err(Failure::fail(format!(
+                            "step-cli load encrypt failed: {}",
+                            String::from_utf8_lossy(&output.stderr)
+                        )));
+                    }
+                    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+                })
+            })
+            .collect();
+        running
+            .into_iter()
+            .map(|worker| {
+                worker
+                    .join()
+                    .unwrap_or_else(|_| Err(Failure::fail("An encryption worker panicked")))
+            })
+            .collect()
+    });
+    let mut ballots = Vec::with_capacity(count);
+    for output in outputs {
+        for line in output?.lines().filter(|line| !line.trim().is_empty()) {
+            ballots.push(py::json_loads(line)?);
+        }
+    }
+    if ballots.len() != count {
+        return Err(Failure::fail(format!(
+            "step-cli load encrypt gave {} ballots, not {count}",
+            ballots.len()
+        )));
+    }
+    Ok(ballots)
 }
 
 impl PluralityElection {
@@ -425,7 +512,9 @@ impl PluralityElection {
         ]
         .map(String::from);
         // A minute beyond step-cli's own wait, so its error is the one reported.
+        let importing = Instant::now();
         cli.run_within(ctx, &args, true, Duration::from_secs(wait + 60))?;
+        let imported = importing.elapsed().as_secs_f64();
         let realm = event_realm(&event)?;
         let count = Keycloak::new().admin(
             "GET",
@@ -454,9 +543,13 @@ impl PluralityElection {
             .map(|(username, _)| username)
             .collect();
         ctx.info(format!(
-            "Imported one election, one contest, two seats and {} synthetic voters.",
+            "Imported one election, one contest, two seats and {} synthetic voters ({imported:.1} seconds).",
             grouped(&count)
         ));
+        self.measured(
+            Metric::spread_time(metrics::VOTER_IMPORT, Unit::Seconds),
+            imported,
+        );
         Ok(())
     }
 
@@ -553,6 +646,8 @@ impl PluralityElection {
         description: &str,
         timeout: u64,
     ) -> Result<(), Failure> {
+        // A benchmark sees the end of the work sooner.
+        let interval = if self.bench.is_some() { 1.0 } else { 3.0 };
         let query = format!("query ($id: uuid!) {{ rows: {table}(where: {{id: {{_eq: $id}}}}) {{ execution_status }} }}");
         let admin = Hasura::admin()?;
         let mut last: Json = Json::Null;
@@ -574,7 +669,7 @@ impl PluralityElection {
                 Ok((status == json!("SUCCESS")).then_some(()))
             },
             timeout,
-            3.0,
+            interval,
         );
         match waited {
             Err(error) => match error.message.strip_prefix("TimeoutError: ") {
@@ -590,6 +685,7 @@ impl PluralityElection {
 
     fn generate_keys(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
         let event = self.event()?;
+        let started = Instant::now();
         let output = self.step(
             ctx,
             &[
@@ -609,6 +705,10 @@ impl PluralityElection {
             "Automatic key ceremony",
             600,
         )?;
+        self.measured(
+            Metric::capped_time(metrics::KEY_CEREMONY, Unit::Seconds, TICK_SECONDS),
+            started.elapsed().as_secs_f64(),
+        );
         let row = py::single(
             Hasura::admin()?
                 .query(
@@ -825,6 +925,7 @@ impl PluralityElection {
         self.write_duplicate_config(&directory, &realm, &event)?;
         let inserted_pattern =
             regex::Regex::new(r"Inserted (\d+) duplicate votes").expect("a valid pattern");
+        let stored = self.storage(&[Store::BallotBox])?;
         let started = Instant::now();
         let mut ballots = 0;
         for (key, voters) in &self.areas {
@@ -879,12 +980,17 @@ impl PluralityElection {
             }
         }
         self.ballots = ballots;
+        let filled = started.elapsed().as_secs_f64();
         ctx.info(format!(
-            "{} ballots reached the ballot box of {} areas in {:.0} seconds.",
+            "{} ballots reached the ballot box of {} areas in {filled:.0} seconds.",
             grouped(&json!(ballots)),
             self.areas.len(),
-            started.elapsed().as_secs_f64()
         ));
+        self.measured(
+            Metric::spread_time(metrics::BALLOT_BOX_FILL, Unit::Seconds),
+            filled,
+        );
+        self.stored(&stored, &[Store::BallotBox], ballots)?;
         Ok(())
     }
 
@@ -919,74 +1025,10 @@ impl PluralityElection {
             .map_err(|error| client::named("OSError", error))
     }
 
-    /// Times the tally against the runs the baseline recorded, and records this one.
-    fn check_benchmark(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
-        let seconds = self
-            .tally_seconds
-            .ok_or_else(|| Failure::fail("No tally was timed"))?;
-        let calibration = tally_benchmark::calibrate();
-        let product = super::product::product()?;
-        let benchmark =
-            tally_benchmark::key(&product, self.electorate, self.areas.len(), self.ballots);
-        let baseline = std::env::var("STEP_ROBOT_TALLY_BASELINE")
-            .ok()
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from);
-        let history = tally_benchmark::read_history(baseline.as_deref())
-            .map_err(|error| Failure::fail(error.to_string()))?;
-        let recorded = tally_benchmark::recorded(&history, &benchmark);
-        let run = tally_benchmark::Run {
-            seconds,
-            calibration,
-        };
-        let entry = json!({
-            "benchmark": benchmark,
-            "seconds": seconds,
-            "calibration": calibration,
-            "runner": tally_benchmark::runner(),
-            "commit": std::env::var("GITHUB_SHA").unwrap_or_default(),
-            "recorded_at": chrono::Utc::now().to_rfc3339(),
-        });
-        if let Ok(output) = client::env("STEP_E2E_OUTPUT_DIR") {
-            let directory = PathBuf::from(output).join("tally-benchmark");
-            std::fs::create_dir_all(&directory)
-                .and_then(|()| std::fs::write(directory.join("run.json"), py::dumps(&entry)))
-                .and_then(|()| {
-                    std::fs::write(
-                        directory.join("history.json"),
-                        py::dumps(&tally_benchmark::with_run(&history, entry.clone())),
-                    )
-                })
-                .map_err(|error| client::named("OSError", error))?;
-        }
-        let measured = format!(
-            "The tally of {} ballots took {seconds:.1} seconds on a runner signing {calibration:.0} Ed25519 signatures per second",
-            grouped(&json!(self.ballots))
-        );
-        match tally_benchmark::judge(&run, &recorded) {
-            Verdict::NoBaseline => {
-                ctx.info(format!("{measured}. No baseline has recorded this benchmark yet."));
-                Ok(())
-            }
-            Verdict::Within { allowed, tolerance } => {
-                ctx.info(format!(
-                    "{measured}, within the {allowed:.1} seconds its {} recorded runs allow ({:.0}% tolerance).",
-                    recorded.len(),
-                    tolerance * 100.0
-                ));
-                Ok(())
-            }
-            Verdict::Slower { allowed, tolerance } => Err(assertion(format!(
-                "{measured}, more than the {allowed:.1} seconds its {} recorded runs allow ({:.0}% tolerance).",
-                recorded.len(),
-                tolerance * 100.0
-            ))),
-        }
-    }
-
     fn tally(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
         self.set_voting(ctx, "CLOSED")?;
         let event = self.event()?;
+        let stored = self.storage(&[Store::BulletinBoard])?;
         let started = Instant::now();
         let session = StepCli::last_id(&self.step(
             ctx,
@@ -1006,8 +1048,28 @@ impl PluralityElection {
             900.max(u64::try_from(self.electorate / 40).unwrap_or(0)),
         )?;
         let seconds = started.elapsed().as_secs_f64();
-        self.tally_seconds = Some(seconds);
+        self.tally_succeeded = Some(Instant::now());
         ctx.info(format!("The tally took {seconds:.1} seconds."));
+        self.measured(
+            Metric::capped_time(metrics::TALLY, Unit::Seconds, TICK_SECONDS),
+            seconds,
+        );
+        if self.ballots > 0 {
+            let per_ballot = 1000.0 / self.ballots as f64;
+            self.measured(
+                Metric::capped_time(
+                    metrics::TALLY_PER_BALLOT,
+                    Unit::Milliseconds,
+                    TICK_SECONDS * per_ballot,
+                ),
+                seconds * per_ballot,
+            );
+        }
+        let ballots = self.ballots;
+        self.stored(&stored, &[Store::BulletinBoard], ballots)?;
+        if self.bench.is_some() {
+            self.tally_phases(ctx, &session)?;
+        }
         let admin = Hasura::admin()?;
         let execution = py::single(
             admin.query(
@@ -1032,7 +1094,219 @@ impl PluralityElection {
             }",
             json!({"result": py::at(&execution, "results_event_id")?, "contest": self.contest}),
         )?);
+        self.results_event = Some(py::str(py::at(&execution, "results_event_id")?));
         Ok(())
+    }
+
+    /// Records `value` of `metric` when the case is a benchmark that measures it.
+    fn measured(&mut self, metric: Metric, value: f64) {
+        if let Some(case) = self.bench.as_mut() {
+            case.record(metric, value);
+        }
+    }
+
+    /// The sizes of `stores` the benchmark measures; nothing outside a benchmark.
+    fn storage(&self, stores: &[Store]) -> Result<BTreeMap<&'static str, u64>, Failure> {
+        let mut sizes = BTreeMap::new();
+        let Some(case) = self.bench.as_ref() else {
+            return Ok(sizes);
+        };
+        for store in stores {
+            if !case.profile.measures(store.metric()) {
+                continue;
+            }
+            let size = benchmark_storage::size(*store, &self.event()?).map_err(|error| {
+                Failure::fail(format!("Could not size the {}: {error:#}", store.metric()))
+            })?;
+            if let Some(size) = size {
+                sizes.insert(store.metric(), size);
+            }
+        }
+        Ok(sizes)
+    }
+
+    /// Records the bytes per ballot `stores` grew by since `before`.
+    fn stored(
+        &mut self,
+        before: &BTreeMap<&'static str, u64>,
+        stores: &[Store],
+        ballots: i64,
+    ) -> Result<(), Failure> {
+        if before.is_empty() {
+            return Ok(());
+        }
+        let after = self.storage(stores)?;
+        for (metric, value) in benchmark_case::storage_metrics(before, &after, ballots) {
+            self.measured(metric, value);
+        }
+        Ok(())
+    }
+
+    /// Records the tally's mixing, decryption and results per ballot, from the
+    /// executions the tally session appended.
+    fn tally_phases(&mut self, ctx: &mut Ctx<'_>, session: &str) -> Result<(), Failure> {
+        let executions = Hasura::admin()?.rows(
+            "query ($session: uuid!) {
+              rows: sequent_backend_tally_session_execution(where: {tally_session_id: {_eq: $session}},
+                order_by: {created_at: asc}) { created_at status results_event_id }
+            }",
+            json!({"session": session}),
+        )?;
+        let phases = benchmark_case::phases(&executions);
+        ctx.info(format!(
+            "The tally session appended {} executions: mixing took {}, decryption {} and the results {}.",
+            executions.len(),
+            seconds_or_unseen(phases.mixing),
+            seconds_or_unseen(phases.decryption),
+            seconds_or_unseen(phases.results)
+        ));
+        for (metric, value) in benchmark_case::phase_metrics(&phases, self.ballots) {
+            self.measured(metric, value);
+        }
+        Ok(())
+    }
+
+    /// Waits for the tally's results documents (the PDFs' archive) and records
+    /// how long after the tally's success the driver first saw them. Their
+    /// document's `created_at` is not used: the post-tally task stores it in a
+    /// transaction opened before it renders the PDFs.
+    fn results_documents(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+        let (Some(result), Some(succeeded)) = (self.results_event.clone(), self.tally_succeeded)
+        else {
+            return Err(Failure::fail("No tally has succeeded"));
+        };
+        let admin = Hasura::admin()?;
+        let stored = || -> Result<bool, Failure> {
+            let row = py::single(admin.rows(
+                "query ($id: uuid!) { rows: sequent_backend_results_event(where: {id: {_eq: $id}}) { documents } }",
+                json!({"id": result}),
+            )?)?;
+            Ok(row["documents"]["tar_gz_pdfs"].is_string())
+        };
+        if stored()? {
+            ctx.info(format!(
+                "The results documents were already stored when first checked, {:.1} seconds after \
+                 the tally's success was seen: their time is not recorded.",
+                succeeded.elapsed().as_secs_f64()
+            ));
+            return Ok(());
+        }
+        wait_until(
+            ctx,
+            "The results documents",
+            |_| Ok(stored()?.then_some(())),
+            RESULTS_DOCUMENTS_TIMEOUT,
+            RESULTS_DOCUMENTS_POLL,
+        )?;
+        let seconds = succeeded.elapsed().as_secs_f64();
+        ctx.info(format!(
+            "The results documents were stored {seconds:.1} seconds after the tally succeeded."
+        ));
+        self.measured(
+            Metric::capped_time(metrics::RESULTS_DOCUMENTS, Unit::Seconds, TICK_SECONDS),
+            seconds,
+        );
+        Ok(())
+    }
+
+    /// Casts under load (see [`cast_load`]) with every voter of the election.
+    fn cast_load(&mut self, ctx: &mut Ctx<'_>, plan: Plan) -> Result<(), Failure> {
+        let contest = self.contest.clone().unwrap_or_default();
+        let encrypting = Instant::now();
+        let mut voters = Vec::new();
+        let mut ballots = Vec::new();
+        // Each area has its own ballot style, so its voters' ballots are encrypted with it.
+        for (_, members) in &self.areas {
+            let first = members
+                .first()
+                .ok_or_else(|| Failure::fail("An area has no voters"))?;
+            let portal = self.portal()?;
+            let token = portal.login(ctx, first)?;
+            let files = py::at(
+                py::at(&portal.status(&token)?, "get_ballot_files_urls")?,
+                "files",
+            )?
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+            let file = files
+                .first()
+                .ok_or_else(|| assertion("The voter has no published ballot style"))?;
+            let (style, _) = Portal::ballot_style(file)?;
+            let choices = Portal::choices(
+                &style,
+                &[(contest.clone(), vec!["Alice".into(), "Bob".into()])],
+            )?;
+            ballots.extend(encrypt_ballots(
+                self.cli()?,
+                &style,
+                &choices,
+                members.len(),
+            )?);
+            voters.extend(members.iter().cloned());
+        }
+        if voters.is_empty() {
+            return Err(Failure::fail("The election has no voters"));
+        }
+        ctx.info(format!(
+            "Encrypted {} ballots in {:.0} seconds.",
+            ballots.len(),
+            encrypting.elapsed().as_secs_f64()
+        ));
+        let stored = self.storage(&[Store::BallotBox, Store::ElectoralLog])?;
+        let outcome = cast_load::run(self.portal()?, &voters, &ballots, &plan);
+        ctx.info(format!(
+            "{} voters at a time cast {} accepted ballots, {} of them in the {} measured seconds: \
+             {:.1} per second, cast latency p50 {:.0} ms and p99 {:.0} ms, login p50 {:.0} ms.",
+            plan.concurrency,
+            outcome.accepted,
+            outcome.counted,
+            plan.measured.as_secs(),
+            outcome.casts_per_second,
+            outcome.cast_p50_ms,
+            outcome.cast_p99_ms,
+            outcome.login_p50_ms
+        ));
+        for (metric, value) in benchmark_case::load_metrics(&outcome) {
+            self.measured(metric, value);
+        }
+        let accepted = i64::try_from(outcome.accepted).unwrap_or(0);
+        self.stored(&stored, &[Store::BallotBox, Store::ElectoralLog], accepted)?;
+        self.load = Some(plan);
+        let case = self
+            .bench
+            .as_mut()
+            .ok_or_else(|| Failure::fail("Casting under load is a benchmark: start one first"))?;
+        if !outcome.failures.is_empty() {
+            let shown: Vec<&str> = outcome
+                .failures
+                .iter()
+                .take(5)
+                .map(String::as_str)
+                .collect();
+            case.fail_with(format!(
+                "{} casts failed under load, e.g.:\n{}",
+                outcome.failures.len(),
+                shown.join("\n")
+            ));
+        }
+        if outcome.exhausted {
+            case.fail_with(format!(
+                "The {} voters ran out before the measured window closed: raise the electorate",
+                voters.len()
+            ));
+        }
+        Ok(())
+    }
+
+    /// Judges and records the case's benchmark.
+    fn finish_benchmark(&mut self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+        let case = self
+            .bench
+            .take()
+            .ok_or_else(|| Failure::fail("This case started no benchmark"))?;
+        let shape = benchmark_case::shape(self.electorate, self.areas.len(), self.load.as_ref());
+        case.finish(ctx, &shape)
     }
 }
 
@@ -1076,8 +1350,50 @@ fn kw_cast_mix(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     on(ctx, |me, ctx| me.cast_mix(ctx, &mix))
 }
 
-fn kw_benchmark(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
-    on(ctx, PluralityElection::check_benchmark)
+fn kw_start_benchmark(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let profile = Profile::parse(&args.get("profile")?.to_robot_string())?;
+    let name = ctx.test_name().unwrap_or_default();
+    on(ctx, |me, ctx| {
+        let case = Case::start(profile, &name);
+        let rates = case.before();
+        ctx.info(format!(
+            "Before the case the runner signs {:.0} Ed25519 signatures per second on one core and {:.0} on all.",
+            rates.single, rates.multi
+        ));
+        me.bench = Some(case);
+        Ok(())
+    })
+}
+
+fn kw_finish_benchmark(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on(ctx, PluralityElection::finish_benchmark)
+}
+
+fn kw_results_documents(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
+    on(ctx, PluralityElection::results_documents)
+}
+
+fn kw_cast_load(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let seconds = |name: &str| {
+        integer(args, name).and_then(|value| {
+            u64::try_from(value)
+                .ok()
+                .filter(|value| *value > 0)
+                .map(Duration::from_secs)
+                .ok_or_else(|| {
+                    Failure::fail(format!("{name} must be a positive number of seconds"))
+                })
+        })
+    };
+    let plan = Plan {
+        concurrency: usize::try_from(integer(args, "voters")?)
+            .ok()
+            .filter(|voters| *voters > 0)
+            .ok_or_else(|| Failure::fail("At least one voter must cast at a time"))?,
+        measured: seconds("seconds")?,
+        warm_up: seconds("warmup")?,
+    };
+    on(ctx, |me, ctx| me.cast_load(ctx, plan))
 }
 
 fn kw_import(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
@@ -1253,10 +1569,17 @@ pub fn library() -> LibraryDef {
             ),
             KeywordDef::native("the candidate totals should be", &["**expected"], kw_candidates),
             KeywordDef::native("the elected candidates in order should be", &["*expected"], kw_winners),
+            KeywordDef::native("this case is the ${profile} benchmark", &[], kw_start_benchmark),
             KeywordDef::native(
-                "the tally should take no longer than its recorded runs allow",
+                "every benchmark of this case should be within its recorded runs",
                 &[],
-                kw_benchmark,
+                kw_finish_benchmark,
+            ),
+            KeywordDef::native("the results documents should be generated", &[], kw_results_documents),
+            KeywordDef::native(
+                "${voters} voters at a time cast ballots for ${seconds} seconds after a ${warmup}-second warm-up",
+                &[],
+                kw_cast_load,
             ),
             KeywordDef::native("remove the local voter fixture and CLI session", &[], kw_cleanup),
         ],

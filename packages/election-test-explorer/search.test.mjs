@@ -3,7 +3,7 @@
 
 import {strict as assert} from "node:assert"
 import {test} from "node:test"
-import {applySuggestion, matches, parseQuery, suggest, tagGroup, tagIndex, toggleTag, tokenAt} from "./search.mjs"
+import {applySuggestion, fieldsAndValues, matches, parseQuery, suggest, tagGroup, tagIndex, toggleTag, tokenAt} from "./search.mjs"
 
 const tests = [
     {name: "A voter allowed two ballots", suite: "Stack lane.Access-Family", source: "scripts/e2e/robot/battery/access/access.robot",
@@ -29,7 +29,8 @@ test("tags are grouped by family in a fixed order, with their test counts", () =
 
 test("tag:, suite: and file: tokens and plain words all have to match", () => {
     assert.deepEqual(parseQuery('tag:lane-stack  Tag:family:access suite:tally file:sheets alice tag:"value:above candidates" tag:'), {
-        tags: ["lane-stack", "family:access", "value:above candidates"], suites: ["tally"], files: ["sheets"], words: ["alice"],
+        tags: ["lane-stack", "family:access", "value:above candidates"], suites: ["tally"], files: ["sheets"], fields: [], values: [],
+        words: ["alice"],
     })
     const find = text => tests.filter(item => matches(item, parseQuery(text))).map(item => item.name)
     assert.deepEqual(find("tag:lane-stack"), ["A voter allowed two ballots", "Alice wins the tally"])
@@ -75,4 +76,30 @@ test("a tag from the index or a test toggles its token in the query", () => {
     assert.equal(toggleTag("alice tag:lane-core", "family:access"), "alice tag:lane-core tag:family:access ")
     assert.equal(toggleTag("alice TAG:Lane-Core tally", "lane-core"), "alice tally ")
     assert.equal(toggleTag("tag:lane-core", "lane-core"), "")
+})
+
+test("field: and value: find the tests a configuration field or level is covered by, from coverage and from tags", () => {
+    const covered = [
+        {...tests[0], coverage: [{field: "election.presentation.num_allowed_revotes", value: "2"}]},
+        {...tests[1], coverage: [{field: "contest.presentation.invalid_vote_policy", value: "warn"},
+            {field: "contest.presentation.blank_vote_policy", value: "Not-Allowed"}]},
+        tests[2],
+    ]
+    const find = text => covered.filter(item => matches(item, parseQuery(text))).map(item => item.name)
+    assert.deepEqual(parseQuery('field:contest.x value:"a b" value:'), {tags: [], suites: [], files: [], fields: ["contest.x"],
+        values: ["a b"], words: []})
+    assert.deepEqual(find("field:contest.presentation.invalid_vote_policy"), ["Bo marks Mayor invalid"])
+    assert.deepEqual(find("field:invalid_vote_policy"), ["Bo marks Mayor invalid"], "the bare field name")
+    assert.deepEqual(find("field:contest.invalid_vote_policy"), ["Bo marks Mayor invalid"], "scope: and field: tags combined")
+    assert.deepEqual(find("field:policy"), [], "a field is matched whole, not by a part of its name")
+    assert.deepEqual(find("value:not-allowed"), ["Bo marks Mayor invalid"])
+    assert.deepEqual(find('value:"above candidates"'), ["Alice wins the tally"], "a value: tag")
+    assert.deepEqual(find("field:blank_vote_policy value:warn"), ["Bo marks Mayor invalid"], "terms of different rows of one test")
+    assert.deepEqual(find("field:num_allowed_revotes value:3"), [])
+    assert.deepEqual([...fieldsAndValues(tests[1]).fields], ["invalid_vote_policy", "contest.invalid_vote_policy"])
+    // Suggestions for a field: or value: token come from the same fields and values.
+    assert.deepEqual(suggest("field:blank", 11, covered).map(item => item.value), ["contest.presentation.blank_vote_policy"])
+    assert.deepEqual(suggest("value:wa", 8, covered).map(item => [item.kind, item.value]), [["value", "warn"]])
+    assert.equal(applySuggestion("field:blank", 11, {kind: "field", value: "contest.presentation.blank_vote_policy"}).text,
+        "field:contest.presentation.blank_vote_policy ")
 })

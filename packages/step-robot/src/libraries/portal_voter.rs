@@ -22,6 +22,7 @@ use serde_json::{json, Map, Value as Json};
 use super::audit_tool;
 use super::battery_election::BatteryElection;
 use super::browser::{self, Page};
+use super::event_branding::VOTER_DETAILS;
 use super::journeys::client::env;
 use super::observations::{self as seen, tuples_repr};
 use super::py::{self, assertion, repr, repr_str};
@@ -64,6 +65,8 @@ pub const AUDIT_CONFIRM: &str = ".audit-ballot-dialog .ok-button";
 pub const AUDIT_SCREEN_DOWNLOAD: &str = ".audit-screen .download-auditable-ballot-button";
 pub const RESTART: &str = ".audit-screen .restart-voting-button";
 pub const AUDIT_DATA: &str = ".audit-screen .auditable-ballot-data";
+/// The audit screen.
+const AUDIT_SCREEN: &str = ".audit-screen";
 pub const UNFILLED_DIALOG: &str = ".unfilled-contests-dialog";
 pub const UNFILLED_OK: &str = ".unfilled-contests-dialog .ok-button";
 pub const UNFILLED_ITEM: &str = ".unfilled-contests-dialog .unfilled-contest";
@@ -745,23 +748,34 @@ fn kw_close(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
     })
 }
 
+/// What a capture of the whole voter portal page paints over: the header's
+/// voter details, as the branding screenshots do, and on the audit screen the
+/// challenged ballot's revealed content. Only what the page shows is masked.
+///
+/// # Errors
+/// The driver's error.
+pub fn page_masks<S: Surface>(page: &S) -> Result<Vec<&'static str>, Failure> {
+    let mut mask = Vec::new();
+    if page.locator(VOTER_DETAILS).count()? > 0 {
+        mask.push(VOTER_DETAILS);
+    }
+    if page.locator(AUDIT_SCREEN).count()? > 0 {
+        mask.push(AUDIT_DATA);
+    }
+    Ok(mask)
+}
+
 /// Keeps the visible page as `browser/<name>.png` in the Robot output, if the
-/// case passes. On the audit screen the challenged ballot's revealed content
-/// is painted over.
+/// case passes, masked as [`page_masks`] says.
 ///
 /// # Errors
 /// When the capture is refused or the driver fails.
 pub fn screenshot(page: &Page, name: &str) -> Result<(), Failure> {
-    let mask: &[&str] = if page.locator(".audit-screen").count()? > 0 {
-        &[AUDIT_DATA]
-    } else {
-        &[]
-    };
     session::screenshot(
         page,
         &format!("browser/{name}"),
         Shot {
-            mask,
+            mask: &page_masks(page)?,
             ..Shot::default()
         },
     )
@@ -943,14 +957,25 @@ pub fn enter_ballot_list<P: Surface>(
     Ok(())
 }
 
+/// How many diagnostic screenshots this process took: each gets its own name.
+static DIAGNOSTICS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// The name of the next diagnostic screenshot of `step`, never one taken
+/// before, so a second sign-in diagnosis does not replace the first.
+fn diagnostic_name(step: &str) -> String {
+    let number = DIAGNOSTICS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    format!("browser/diagnostics/{step}-{number}")
+}
+
 /// Keycloak's visible error text, and a screenshot when the page may be captured.
 fn diagnose(page: &Page, step: &str) -> Result<String, Failure> {
     let mut detail = format!("visible login error: {}", session::login_error(page)?);
-    let name = format!("browser/diagnostics/{step}");
+    let name = diagnostic_name(step);
     match session::screenshot(
         page,
         &name,
         Shot {
+            mask: &page_masks(page)?,
             keep_on_failure: true,
             ..Shot::default()
         },
@@ -1046,15 +1071,26 @@ fn kw_check_no_text(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
 ///
 /// # Errors
 /// When the portal treats the election as a demo, or nothing appears.
-pub fn open_start_screen(page: &Page) -> Result<(), Failure> {
-    if first_visible(page, &[("chooser", CLICK_TO_VOTE), ("start", START_VOTING)])? == "chooser" {
+pub fn open_start_screen<P: Surface>(page: &P) -> Result<(), Failure> {
+    let first_visible = |choices| session::first_visible(page, choices, TRANSITION_MS);
+    if first_visible(&[("chooser", CLICK_TO_VOTE), ("start", START_VOTING)])? == "chooser" {
         page.locator(CLICK_TO_VOTE).first().click()?;
     }
-    if first_visible(page, &[("start", START_VOTING), ("demo", DEMO_DIALOG)])? == "demo" {
-        return Err(assertion("The portal treats the election as a demo"));
+    // The demo dialog opens over the start screen, whose button stays
+    // visible under it: the dialog is looked for first, and again once the
+    // button shows.
+    let reached = first_visible(&[("demo", DEMO_DIALOG), ("start", START_VOTING)])?;
+    if reached == "demo" || page.locator(DEMO_DIALOG).first().is_visible()? {
+        return Err(assertion(DEMO_MESSAGE));
     }
     Ok(())
 }
+
+/// Why the start screen shows the demo dialog (`showDemo` in
+/// `packages/voting-portal/src/store/ballotStyles/ballotStylesSlice.ts`).
+const DEMO_MESSAGE: &str = "The start screen shows the portal's demo dialog: the election's \
+     ballot style was published to a demo key (ballot_eml.public_key.is_demo), or the session \
+     is a preview (sessionStorage isDemo)";
 
 fn kw_open_start_screen(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
     on(ctx, |me, _| open_start_screen(&page(me, "locator")?))
@@ -1577,6 +1613,30 @@ mod tests {
     use super::*;
     use crate::browser::session::DIALOG_CHARS;
     use crate::libraries::fake_page::{FakePage, State};
+
+    /// Review 10.1 #14: the start button stays visible under the demo
+    /// dialog, so the start screen was taken as reached.
+    #[test]
+    fn the_demo_dialog_over_the_start_screen_is_reported() {
+        let demo = FakePage::showing(&[(START_VOTING, "Start"), (DEMO_DIALOG, "Demo")]);
+        let error = open_start_screen(&demo).expect_err("a demo");
+        assert!(error.message.contains("demo dialog"), "{}", error.message);
+        assert!(open_start_screen(&FakePage::showing(&[(START_VOTING, "Start")])).is_ok());
+    }
+
+    #[test]
+    fn diagnostic_screenshots_never_share_a_name() {
+        assert_ne!(diagnostic_name("sign-in"), diagnostic_name("sign-in"));
+    }
+
+    #[test]
+    fn a_page_capture_masks_the_header_s_voter_details_and_the_audit_data() {
+        let ballot_list = FakePage::showing(&[(VOTER_DETAILS, "e2e-a1")]);
+        assert_eq!(page_masks(&ballot_list).unwrap(), [VOTER_DETAILS]);
+        let audit = FakePage::showing(&[(VOTER_DETAILS, "e2e-a1"), (AUDIT_SCREEN, "")]);
+        assert_eq!(page_masks(&audit).unwrap(), [VOTER_DETAILS, AUDIT_DATA]);
+        assert!(page_masks(&FakePage::default()).unwrap().is_empty());
+    }
 
     #[test]
     fn the_plain_password_is_authored_on_the_event_realm() {

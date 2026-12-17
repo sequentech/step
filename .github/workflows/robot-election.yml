@@ -25,8 +25,8 @@ on:
       - rust-toolchain.toml
       # The coverage gate's denominator and the documents its evidence cites.
       - docs/docusaurus/docs/07-developers/**
-  # A push to the base branch runs only the plurality shard, to record the tally
-  # benchmark's time for the pull requests that follow.
+  # A push to the base branch runs only the plurality shard, to record the
+  # benchmarks' values for the pull requests that follow.
   push:
     branches: [ovcs]
     paths:
@@ -36,6 +36,12 @@ on:
       - packages/**
       - scripts/e2e/**
       - rust-toolchain.toml
+  # Nightly: the whole battery with a seed taken from the run id, so the seeded suites
+  # meet new backgrounds and generated elections. GitHub fires a schedule only on the
+  # default branch, main: on ovcs it never fires. The trigger stays for when this workflow
+  # reaches main.
+  schedule:
+    - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
       lanes:
@@ -72,14 +78,22 @@ permissions:
   contents: read
 
 concurrency:
-  group: robot-election-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Pushes have a group of their own: cancel-in-progress is read from the incoming run, so a
+  # dispatch on the base branch would otherwise cancel a running push and its benchmark record.
+  group: robot-election-${{ github.event_name == 'push' && 'push' || 'other' }}-${{ github.event.pull_request.number || github.ref }}
+  # A newer push queues behind a running one: each push records a benchmark run.
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   # Pull requests run every browser case; developers' local default is the pr subset.
   BROWSER_SET: ${{ inputs.browser_set || 'all' }}
-  # Pull requests replay the same backgrounds; a dispatch takes its seed or the run id.
+  # Pull requests replay the same backgrounds; a dispatch takes its seed or the run id, and
+  # the nightly schedule the run id.
   STEP_ROBOT_BACKGROUND_SEED: ${{ github.event_name == 'pull_request' && '1' || inputs.background_seed || github.run_id }}
+  # The nightly schedule adds random elections derived from that seed: 100 more counted by
+  # velvet on the core lane, and two more run end to end by the stack case.
+  STEP_ROBOT_RANDOM_EXTRA_SEEDS: ${{ github.event_name == 'schedule' && '100' || '0' }}
+  STEP_ROBOT_RANDOM_STACK_SEEDS: ${{ github.event_name == 'schedule' && '3' || '1' }}
   STEP_E2E_OUTPUT_DIR: ${{ github.workspace }}/.cache/robot-election/results
   STEP_E2E_BIN_DIR: ${{ github.workspace }}/.cache/robot-election/bin
   STEP_E2E_IMAGES_DIR: ${{ github.workspace }}/.cache/robot-election/images
@@ -327,15 +341,15 @@ jobs:
       - name: Make the binaries runnable
         run: find "$STEP_E2E_BIN_DIR" -maxdepth 1 -type f -exec chmod +x {} +
 
-      # The tally benchmark compares its time with the runs pushes to the base branch
-      # recorded (the newest cache of this product); without one it records a first run.
-      - name: Restore the tally benchmark's recorded runs
+      # The benchmarks compare their values with the runs pushes to the base branch
+      # recorded (the newest cache of this product); without one they record a first run.
+      - name: Restore the benchmarks' recorded runs
         if: contains(matrix.lanes, 'plurality')
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: .cache/tally-benchmark/history.json
-          key: tally-benchmark-ovcs-${{ github.run_id }}
-          restore-keys: tally-benchmark-ovcs-
+          path: .cache/benchmarks/history.json
+          key: benchmarks-ovcs-${{ github.run_id }}
+          restore-keys: benchmarks-ovcs-
 
       - name: Run the ${{ matrix.shard }} shard
         env:
@@ -344,6 +358,9 @@ jobs:
           INCLUDE: ${{ inputs.include }}
           EXCLUDE: ${{ inputs.exclude }}
           TEST: ${{ inputs.test }}
+          # The Explorer records the commit under test: a pull request's head, as the history
+          # does, not the merge commit the checkout holds.
+          STEP_E2E_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           args=(--lanes "$LANES" --skip-build --load-images "$STEP_E2E_IMAGES_DIR")
           if [[ -n $PATHS ]]; then args+=(--paths "$PATHS"); fi
@@ -351,38 +368,44 @@ jobs:
           if [[ -n $EXCLUDE ]]; then args+=(--exclude "$EXCLUDE"); fi
           if [[ -n $TEST ]]; then args+=(--test "$TEST"); fi
           if [[ $BROWSER_SET == all ]]; then args+=(--nightly); fi
-          if [[ -f .cache/tally-benchmark/history.json ]]; then
-            export STEP_ROBOT_TALLY_BASELINE=.cache/tally-benchmark/history.json
+          if [[ -f .cache/benchmarks/history.json ]]; then
+            export STEP_ROBOT_BENCHMARK_HISTORY=.cache/benchmarks/history.json
           fi
           scripts/e2e/run-battery.sh "${args[@]}"
 
-      - name: Report the tally benchmark
+      # The driver writes the run's benchmarks as a Markdown table beside run.json.
+      - name: Report the benchmarks
         if: always() && contains(matrix.lanes, 'plurality')
         run: |
-          run="$STEP_E2E_OUTPUT_DIR/tally-benchmark/run.json"
-          if [[ -f $run ]]; then
+          summary="$STEP_E2E_OUTPUT_DIR/benchmarks/summary.md"
+          if [[ -f $summary ]]; then
             {
-              echo "### Tally benchmark"
-              echo '```json'
-              cat "$run"
-              echo '```'
+              echo "### Benchmarks"
+              cat "$summary"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Only a passing push to the base branch adds its time to the recorded runs.
-      - name: Keep this run among the tally benchmark's recorded runs
+      # Every push to the base branch that reached a benchmark adds its values to the
+      # recorded runs, worse ones too: a merged slowdown becomes the new baseline
+      # within three pushes instead of failing every later pull request. Values measured
+      # while the runner's speed moved are discarded and never recorded.
+      - name: Keep this run among the benchmarks' recorded runs
         id: benchmark-history
-        if: success() && github.event_name == 'push' && contains(matrix.lanes, 'plurality')
+        if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.lanes, 'plurality') }}
         run: |
-          mkdir -p .cache/tally-benchmark
-          cp "$STEP_E2E_OUTPUT_DIR/tally-benchmark/history.json" .cache/tally-benchmark/history.json
+          history="$STEP_E2E_OUTPUT_DIR/benchmarks/history.json"
+          if [[ -f $history ]]; then
+            mkdir -p .cache/benchmarks
+            cp "$history" .cache/benchmarks/history.json
+            echo "kept=true" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Save the tally benchmark's recorded runs
-        if: success() && steps.benchmark-history.outcome == 'success'
+      - name: Save the benchmarks' recorded runs
+        if: ${{ !cancelled() && steps.benchmark-history.outputs.kept == 'true' }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: .cache/tally-benchmark/history.json
-          key: tally-benchmark-ovcs-${{ github.run_id }}
+          path: .cache/benchmarks/history.json
+          key: benchmarks-ovcs-${{ github.run_id }}
 
       - name: Record the background seed and its replay commands in the summary
         if: always()
@@ -406,7 +429,8 @@ jobs:
           results="$STEP_E2E_OUTPUT_DIR" upload="$RUNNER_TEMP/robot-upload"
           mkdir -p "$upload"
           # Only these files are published: Robot outputs, Explorer data, evidence and
-          # screenshots, the coverage report, the background seed and the service status.
+          # screenshots, the coverage report, the benchmarks, the background seed and the
+          # service status.
           (
             cd "$results"
             find robot coverage -type f \( -name output.xml \
@@ -414,7 +438,12 @@ jobs:
             # Evidence of failed tests and of one test per story: the Explorer's downloads and
             # portal views. The scanner below also reads inside its archives and databases.
             find robot -type f -path 'robot/*/evidence/s*/*' 2> /dev/null
-            find tally-benchmark -type f -name '*.json' 2> /dev/null
+            # The benchmarks (run.json, history.json, summary.md, the memory samples)
+            # and the generated elections tests failed on, which the Explorer shows.
+            if [[ -d benchmarks ]]; then
+              find benchmarks -type f \( -name '*.json' -o -name '*.md' -o -name '*.tsv' \)
+            fi
+            if [[ -d random-election ]]; then find random-election -maxdepth 1 -type f -name '*.json'; fi
             for file in bootstrap.json background-seed.json services.txt; do
               if [[ -f $file ]]; then echo "$file"; fi
             done
@@ -491,6 +520,8 @@ jobs:
   # The portal screens the Explorer frames to show a test's ballot, event and tally,
   # built with the portals' own code. The coverage job requires them.
   embeds:
+    # A push runs only the plurality shard, and builds no Explorer.
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -510,8 +541,9 @@ jobs:
   coverage:
     needs: [tools, plan, checks, build, battery, embeds]
     # Always runs, so that a failed plan, check or build, a cancellation or skipped shards
-    # fail this required check instead of skipping it (a skipped check passes).
-    if: ${{ always() }}
+    # fail this required check instead of skipping it (a skipped check passes). A push
+    # runs only the plurality shard and is no pull request's check, so it skips it.
+    if: ${{ always() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -597,9 +629,24 @@ jobs:
           name: election-test-explorer-embeds
           path: ${{ runner.temp }}/embeds
 
+      # The Explorer's history of full runs, for each test's pass rate, duration trend and
+      # flakiness: every run reads the newest; a full schedule or dispatch run of the base branch
+      # saves it (GitHub schedules only the default branch's copy, so on this branch a dispatch).
+      # Each attempt of a run is recorded and saved under its own key, so a re-run that passes
+      # where the first attempt failed shows the test flaky.
+      - name: Restore the Explorer's history of full runs
+        if: always()
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/explorer-history/history.json
+          key: explorer-history-ovcs-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: explorer-history-ovcs-
+
       - name: Build the Election Test Explorer for every shard
         id: explorer
         if: always()
+        env:
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           report="$RUNNER_TEMP/election-test-explorer" embeds=()
           if [[ -f $RUNNER_TEMP/embeds/admin/embed.html && -f $RUNNER_TEMP/embeds/voter/embed.html ]]; then
@@ -611,7 +658,23 @@ jobs:
             printf '### Election Test Explorer\n\nNo shard recorded Explorer data.\n' >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          node packages/election-test-explorer/index.mjs export "$RUNNER_TEMP/shards" "$report" ${embeds[@]+"${embeds[@]}"}
+          # The run's combined coverage, and this full run added to the recorded ones.
+          extra=()
+          if [[ -f $RUNNER_TEMP/coverage/coverage/row-states.json ]]; then extra+=(--coverage "$RUNNER_TEMP/coverage/coverage"); fi
+          history=.cache/explorer-history/history.json
+          if [[ $FULL == true ]]; then
+            # A restored history that cannot be read is left as it is and not saved over.
+            if node packages/election-test-explorer/index.mjs history "$RUNNER_TEMP/shards" "$history" \
+              --run-id "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --commit "$COMMIT"; then
+              echo "history=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::This run could not be added to the Explorer's history"
+              printf '### Election Test Explorer history\n\nThis run was not added to the recorded runs, and the history is not saved: see the warning above.\n\n' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          if [[ -f $history ]]; then extra+=(--history "$history"); fi
+          node packages/election-test-explorer/index.mjs export "$RUNNER_TEMP/shards" "$report" ${embeds[@]+"${embeds[@]}"} \
+            ${extra[@]+"${extra[@]}"}
           node packages/election-test-explorer/summary.mjs "$RUNNER_TEMP/shards" > "$RUNNER_TEMP/explorer-summary.md"
           # The embeds are the portals' own code, built from this commit by the embeds job, not
           # results: their bundled libraries hold strings the scanner takes for secrets (a PEM
@@ -621,6 +684,13 @@ jobs:
           if [[ -d $RUNNER_TEMP/explorer-embeds ]]; then mv "$RUNNER_TEMP/explorer-embeds" "$report/embeds"; fi
           cat "$RUNNER_TEMP/explorer-summary.md" >> "$GITHUB_STEP_SUMMARY"
           echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save the Explorer's history of full runs
+        if: ${{ always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/ovcs' && steps.explorer.outputs.history == 'true' }}
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/explorer-history/history.json
+          key: explorer-history-ovcs-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload the Election Test Explorer
         id: explorer-upload
@@ -637,8 +707,8 @@ jobs:
         env:
           ARTIFACT_URL: ${{ steps.explorer-upload.outputs.artifact-url }}
         run: |
-          printf '### [Download the Election Test Explorer](%s)\n\nExtract it and open index.html, or from this checkout with a signed-in GitHub CLI:\n\n```sh\nnode packages/election-test-explorer/index.mjs actions %s\n```\n' \
-            "$ARTIFACT_URL" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          printf '### [Download the Election Test Explorer](%s)\n\nExtract it and open index.html, or from this checkout with a signed-in GitHub CLI:\n\n```sh\nnode packages/election-test-explorer/index.mjs actions %s\n```\n\nCompare it with another run (status changes, new and removed tests, durations over 20%%):\n\n```sh\nnode packages/election-test-explorer/index.mjs diff OTHER_RUN_ID %s\n```\n' \
+            "$ARTIFACT_URL" "$GITHUB_RUN_ID" "$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check the coverage report holds no credentials
         id: coverage-scan

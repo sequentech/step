@@ -45,6 +45,15 @@ const FIRST_USERNAME: i64 = 9001;
 const FIRST_PIN: i64 = 4801;
 /// Printed by the BallotReceipt prompt only after a ballot has been cast.
 const SUCCESS_MARKER: &str = "ballot locator";
+/// The IVR's prompt key for a call while telephone voting is not open (Beyond
+/// ivr-core `PromptKey::ElectionClosed`), read from the event's `ivr:prompts`.
+const CLOSED_PROMPT_KEY: &str = "election_closed";
+/// The language the calls select, whose prompts the call log holds.
+const CALL_LANGUAGE: &str = "en";
+/// ivr-core's built-in `election_closed` prompt, played when the event sets none.
+const BUILTIN_CLOSED_PROMPT: &str = "Telephone voting is not currently open for this election";
+/// The line ivr-cli prints when a call ends normally.
+const SESSION_ENDED: &str = "[IVR session ended]";
 /// `ivr_fixture.probe`'s `timeout=30`, for each of its two requests.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 const VALKEY_CONTAINER_NAME: &str = "ivr-load-test-valkey";
@@ -790,14 +799,14 @@ impl TelephoneVoting {
         Ok(())
     }
 
-    /// Places one call; true when it reached the ballot locator.
+    /// Places one call.
     fn call(
         &mut self,
         ctx: &mut Ctx<'_>,
         election: &mut BatteryElection,
         number: i64,
         name: &str,
-    ) -> Result<bool, Failure> {
+    ) -> Result<Call, Failure> {
         if !(1..=self.voters.len() as i64).contains(&number) {
             return Err(value_error(format!(
                 "There are {} telephone voters",
@@ -986,8 +995,63 @@ impl TelephoneVoting {
             if reached { "reached" } else { "did not reach" },
             logs_dir.display()
         ));
-        Ok(reached)
+        Ok(Call { code, log, reached })
     }
+}
+
+/// What one call did: ivr-cli's exit code, its log and whether it reached the ballot locator.
+struct Call {
+    code: i32,
+    log: String,
+    reached: bool,
+}
+
+/// The prompt the IVR plays when telephone voting is not open: the event's own
+/// `ivr:prompts` text in the call's language, else ivr-core's built-in one.
+///
+/// # Errors
+/// When the event configures an empty prompt: every log contains it, so it
+/// could not show the call was turned away.
+fn closed_prompt(document: &Json) -> Result<String, Failure> {
+    let prompts = match document["election_event"]["annotations"].get(EVENT_ANNOTATIONS[1]) {
+        Some(Json::String(text)) => py::json_loads(text)?,
+        Some(other) => other.clone(),
+        None => Json::Null,
+    };
+    let prompt = prompts[CALL_LANGUAGE][CLOSED_PROMPT_KEY]
+        .as_str()
+        .unwrap_or(BUILTIN_CLOSED_PROMPT);
+    if prompt.trim().is_empty() {
+        return Err(assertion(format!(
+            "The event's {} prompt {CLOSED_PROMPT_KEY} in {CALL_LANGUAGE} is empty, so no call \
+             log could show it",
+            EVENT_ANNOTATIONS[1]
+        )));
+    }
+    Ok(prompt.to_string())
+}
+
+/// Why a call that should have been turned away was not: `None` when ivr-cli
+/// ended the session cleanly after the closed prompt, without a ballot locator.
+fn not_turned_away(call: &Call, prompt: &str) -> Option<String> {
+    if call.reached {
+        return Some("reached the ballot locator".into());
+    }
+    if call.code != 0 || !call.log.contains(SESSION_ENDED) {
+        return Some(format!(
+            "did not end cleanly (ivr-cli exit {}), so it was not turned away",
+            call.code
+        ));
+    }
+    // The prompt must be played before the session ends, not after it.
+    let ended = call.log.rfind(SESSION_ENDED).unwrap_or(0);
+    if !call.log[..ended].contains(prompt) {
+        return Some(format!(
+            "ended without the closed-voting prompt {} before the session ended",
+            py::repr_str(prompt)
+        ));
+    }
+    None
 }
 
 fn kw_require(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
@@ -1094,7 +1158,7 @@ fn kw_close(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
 fn kw_call(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let (number, name) = (py::int(args.get("number")?)?, args.string("name")?);
     on(ctx, |me, election, ctx| {
-        if !me.call(ctx, election, number, &name)? {
+        if !me.call(ctx, election, number, &name)?.reached {
             return Err(assertion(format!(
                 "Telephone voter {number}'s call did not reach the ballot locator"
             )));
@@ -1106,11 +1170,16 @@ fn kw_call(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
 fn kw_turned_away(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let (number, name) = (py::int(args.get("number")?)?, args.string("name")?);
     on(ctx, |me, election, ctx| {
-        if me.call(ctx, election, number, &name)? {
+        let prompt = closed_prompt(&election.document)?;
+        let call = me.call(ctx, election, number, &name)?;
+        if let Some(finding) = not_turned_away(&call, &prompt) {
             return Err(assertion(format!(
-                "Telephone voter {number}'s call reached the ballot locator"
+                "Telephone voter {number}'s call {finding}"
             )));
         }
+        ctx.info(format!(
+            "Telephone voter {number}'s call was told voting is not open and ended."
+        ));
         Ok(())
     })
 }
@@ -1166,6 +1235,67 @@ pub fn library() -> LibraryDef {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_is_turned_away_only_by_a_clean_end_after_the_closed_prompt() {
+        let closed = "> Voting is closed.\n[IVR session ended]\n";
+        let call = |code: i32, log: &str, reached: bool| Call {
+            code,
+            log: log.into(),
+            reached,
+        };
+        assert_eq!(
+            not_turned_away(&call(0, closed, false), "Voting is closed."),
+            None
+        );
+        for (turned, finding) in [
+            (call(0, closed, true), "reached the ballot locator"),
+            (
+                call(124, "> Voting is closed.\n", false),
+                "ivr-cli exit 124",
+            ),
+            (
+                call(101, "thread 'main' panicked", false),
+                "ivr-cli exit 101",
+            ),
+            (call(0, "> Welcome\n", false), "did not end cleanly"),
+            (
+                call(0, "> System error\n[IVR session ended]\n", false),
+                "without the closed-voting prompt",
+            ),
+            // Review N4: the prompt after the session ended is not the call's.
+            (
+                call(
+                    0,
+                    "> Welcome\n[IVR session ended]\n> Voting is closed.\n",
+                    false,
+                ),
+                "before the session ended",
+            ),
+        ] {
+            let found = not_turned_away(&turned, "Voting is closed.").expect(finding);
+            assert!(found.contains(finding), "{found}");
+        }
+    }
+
+    #[test]
+    fn the_closed_prompt_is_the_event_s_own_or_the_built_in_one() {
+        let prompts = json!({"en": {"election_closed": "The period is closed."}}).to_string();
+        let document = json!({"election_event": {"annotations": {"ivr:prompts": prompts}}});
+        assert_eq!(closed_prompt(&document).unwrap(), "The period is closed.");
+        assert_eq!(
+            closed_prompt(&json!({"election_event": {"annotations": {}}})).unwrap(),
+            BUILTIN_CLOSED_PROMPT
+        );
+        let canonical = canonical().unwrap();
+        assert!(closed_prompt(&canonical)
+            .unwrap()
+            .contains("voting period is closed"));
+        // Review N4: an empty prompt is in every log.
+        let empty = json!({"en": {"election_closed": " "}}).to_string();
+        let document = json!({"election_event": {"annotations": {"ivr:prompts": empty}}});
+        assert!(closed_prompt(&document).is_err());
+    }
 
     #[test]
     fn missing_inputs_names_what_is_unset() {
