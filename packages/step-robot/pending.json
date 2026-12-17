@@ -1028,6 +1028,16 @@
     "doc": ""
    },
    {
+    "name": "the public ballot lookup of voter ${number:\\d+}'s Ballot ID should answer ${status:found|not-found}",
+    "args": [],
+    "doc": "harvest's public \"Locate your ballot\" route, asked without credentials for the voter's last receipt's Ballot ID (release 10.1)."
+   },
+   {
+    "name": "the public ballot lookup of an unknown Ballot ID should answer ${status:found|not-found}",
+    "args": [],
+    "doc": "The same route, asked for a Ballot ID no ballot has."
+   },
+   {
     "name": "the ballot outcome should be ${outcome}",
     "args": [],
     "doc": "`accepted` or one of the refusals named in REFUSALS."
@@ -2494,6 +2504,16 @@
     "name": "the ballot box of the election should hold ${count:\\d+} ballot${plural:s?}",
     "args": [],
     "doc": ""
+   },
+   {
+    "name": "the public ballot lookup of voter ${number:\\d+}'s Ballot ID should answer ${status:found|not-found}",
+    "args": [],
+    "doc": "harvest's public \"Locate your ballot\" route, asked without credentials for the voter's last receipt's Ballot ID (release 10.1)."
+   },
+   {
+    "name": "the public ballot lookup of an unknown Ballot ID should answer ${status:found|not-found}",
+    "args": [],
+    "doc": "The same route, asked for a Ballot ID no ballot has."
    },
    {
     "name": "the ballot outcome should be ${outcome}",

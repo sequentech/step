@@ -20,7 +20,7 @@ by name.
 Cases that change product state (publish, archive, open voting, cast, configure the results website,
 write the tenant) use their own event, imported in the case.
 
-## Stack work per run (lane-stack, 242 cases)
+## Stack work per run (lane-stack, 261 cases)
 
 Counted from the dry-run of this directory; each configured event is imported once and published once.
 
@@ -28,15 +28,15 @@ Counted from the dry-run of this directory; each configured event is imported on
 |---|---|---|---|---|
 | Configured events A to H (shared by 5 read-back suites) | 8 | 0 | 8 | 0 |
 | `settings-refused-at-import.robot` | 51 refused | 0 | 0 | 0 |
-| `event-policies-in-service.robot` | 7 (1 refused) | 2 | 2 attempted + 2 in opening | 0 |
+| `event-policies-in-service.robot` | 9 (1 refused) | 4 | 2 attempted + 4 in opening | 0 |
 | `voting-channels.robot` | 2 | 2 | 2 in opening | 0 |
 | `results-website.robot` | 2 | 0 | 0 | 0 |
 | `tenant.robot` | 0 | 0 | 0 | 0 |
-| **Total** | **70** | **4** | **14** | **0** |
+| **Total** | **72** | **6** | **16** | **0** |
 
 Before the shared-event changes the shard did 76 imports (the four language and cast vote log
-cases and the two election channel read-backs each imported their own event), with the same 4
-ceremonies, 14 publications and no tally. The browser companion `event-branding-in-portal.robot`
+cases and the two election channel read-backs each imported their own event), with 4
+ceremonies, 14 publications and no tally (the two public ballot lookup cases, added since, import, open and publish their own events). The browser companion `event-branding-in-portal.robot`
 (lane-browser) adds 9 imports and 9 ceremonies in its own lane.
 
 ## Telephone and kiosk channel flags

@@ -326,13 +326,86 @@ fn a_rationale_must_cite_lines_that_mention_what_it_justifies() {
         "{:?}",
         far.problems
     );
-    // The line itself, or three lines around it.
+    // The line itself.
     assert!(compare(repo.path(), &cite("Alphabetical, // never"), &rows)
         .problems
         .is_empty());
-    assert!(compare(repo.path(), &cite("line 12"), &rows)
-        .problems
-        .is_empty());
+    // Review round 5: a line three lines away counted; only the quoted line
+    // itself does.
+    let near = compare(repo.path(), &cite("line 14"), &rows);
+    assert!(
+        near.problems
+            .iter()
+            .any(|p| p.contains("never mention alphabetical")),
+        "{:?}",
+        near.problems
+    );
+}
+
+/// Review round 5: the match ignored case, so `ALPHABETICAL_SORT` or a
+/// comment's `alphaBetical` mentioned `alphabetical`. A spelling must match
+/// with its case.
+#[test]
+fn a_mention_keeps_its_case() {
+    let repo = repository();
+    let source = repo.path().join("packages/sequent-core/src/long.rs");
+    let rows = [row("event.presentation", "order", &["random", "custom"])];
+    let cite = |quote: &str| {
+        json!({"version": 1, "unreachable": [{"enum": "Order", "variant": "alphabetical",
+            "rationale": format!("No writer (packages/sequent-core/src/long.rs `{quote}`).")}]})
+    };
+    for (line, mentioned) in [
+        ("    AlphaBetical, // x", false),
+        ("    alphaBetical, // x", false),
+        ("    Alphabetical, // x", true),
+        ("    ALPHABETICAL, // x", true),
+        ("    \"alphabetical\" => x,", true),
+    ] {
+        std::fs::write(&source, format!("a\n{line}\nb\n")).unwrap();
+        let problems = compare(repo.path(), &cite(line.trim()), &rows).problems;
+        assert_eq!(problems.is_empty(), mentioned, "{line}: {problems:?}");
+    }
+}
+
+/// Review round 5: a rationale could cite documentation, a README or the
+/// enum map itself, which say whatever their author wrote. A citation names
+/// a source file under packages/ by its repository path.
+#[test]
+fn a_citation_names_a_source_file_under_packages() {
+    let repo = repository();
+    let rows = [row("event.presentation", "order", &["random", "custom"])];
+    for (path, text) in [
+        ("docs/order.md", "alphabetical is never written"),
+        (
+            "packages/sequent-core/README.md",
+            "alphabetical is never written",
+        ),
+        (
+            "scripts/e2e/robot/battery/coverage/enum-map.json",
+            "\"variant\": \"alphabetical\"",
+        ),
+        (
+            "sequent-core/src/order.rs",
+            "// alphabetical is never written",
+        ),
+    ] {
+        let file = repo.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, format!("{text}\n")).unwrap();
+        // Also where the old lookup under packages/ found a bare path.
+        let under = repo.path().join("packages").join(path);
+        std::fs::create_dir_all(under.parent().unwrap()).unwrap();
+        std::fs::write(&under, format!("{text}\n")).unwrap();
+        let map = json!({"version": 1, "unreachable": [{"enum": "Order", "variant": "alphabetical",
+            "rationale": format!("No writer ({path} `{text}`).")}]});
+        let problems = compare(repo.path(), &map, &rows).problems;
+        assert!(
+            problems
+                .iter()
+                .any(|p| p.contains(&format!("cites {path}, which is not"))),
+            "{path}: {problems:?}"
+        );
+    }
 }
 
 /// Review round 4, OVCS F7: `alphabetical` inside a longer identifier is not
@@ -765,8 +838,11 @@ fn a_case_its_suite_lacks_gives_no_credit_and_a_whole_row_record_reaches_every_l
     assert_eq!(split.state(), "unreachable");
 }
 
+/// Review round 5: an enum mapped by two rows joined their credits, so a
+/// variant one row's cases covered showed as covered for the other row too.
+/// Each row is reported on its own.
 #[test]
-fn an_enum_of_two_rows_joins_their_credits() {
+fn each_row_of_one_enum_is_credited_on_its_own() {
     let repo = repository();
     let mut runtime = Split::default();
     runtime.credits.insert(split::RUNTIME);
@@ -804,9 +880,81 @@ fn an_enum_of_two_rows_joins_their_credits() {
     // The second row leaves alphabetical out, so it is undocumented there.
     let problems: Vec<&String> = checked.problems.iter().filter(|p| !reverse(p)).collect();
     assert_eq!(problems.len(), 1, "{problems:?}");
-    let order = &checked.document["enums"][0];
-    assert_eq!(order["rows"].as_array().unwrap().len(), 2);
-    assert_eq!(order["variants"][0]["credits"], json!(["runtime", "admin"]));
-    assert_eq!(order["variants"][0]["state"], "runtime");
-    assert_eq!(order["variants"][2]["documented"], false);
+    let entries = checked.document["enums"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    let order = &entries[0];
+    assert_eq!(order["enum"], "Order");
+    assert_eq!(order["rows"], json!(["event.presentation.order"]));
+    assert_eq!(order["variants"][0]["credits"], json!(["admin"]));
+    assert_eq!(order["variants"][0]["state"], "admin-only");
+    assert_eq!(order["variants"][2]["documented"], true);
+    let layout = &entries[1];
+    assert_eq!(layout["enum"], "Order");
+    assert_eq!(layout["rows"], json!(["event.presentation.types.layout"]));
+    assert_eq!(layout["variants"][0]["credits"], json!(["runtime"]));
+    assert_eq!(layout["variants"][0]["state"], "runtime");
+    assert_eq!(layout["variants"][2]["documented"], false);
+    assert_eq!(layout["source"], order["source"]);
+}
+
+/// Review round 5: the walk skipped the elements of a tuple, a map
+/// flattened into its struct, a struct flattened in as alternatives, and the
+/// fields of an enum's struct and newtype variants, so an enum there needed
+/// no row and no record.
+#[test]
+fn the_walk_reaches_tuples_flattened_maps_and_variant_fields() {
+    let document = json!({"version": 1,
+        "roots": {"event.presentation": {"title": "Presentation", "type": "object",
+            "properties": {
+                "pair": {"type": "array", "items": [{"type": "string"}, {"$ref": "#/definitions/Mode"}],
+                         "maxItems": 2, "minItems": 2},
+                "pairs": {"type": ["array", "null"], "items": {"type": "array",
+                          "items": [{"$ref": "#/definitions/Mode"}, {"type": "integer"}]}},
+                "rule": {"anyOf": [{"$ref": "#/definitions/Rule"}, {"type": "null"}]},
+                "tagged": {"$ref": "#/definitions/Tagged"}
+            },
+            "additionalProperties": {"$ref": "#/definitions/Level"},
+            "allOf": [{"$ref": "#/definitions/Extra"}],
+            "definitions": {
+                "Mode": {"type": "string", "enum": ["on", "off"]},
+                "Level": {"type": "string", "enum": ["low", "high"]},
+                "Extra": {"type": "object", "properties": {"extra_mode": {"$ref": "#/definitions/Mode"}}},
+                "Rule": {"oneOf": [
+                    {"type": "string", "enum": ["none"]},
+                    {"type": "object", "required": ["limited"], "additionalProperties": false,
+                     "properties": {"limited": {"type": "object", "properties": {
+                         "level": {"$ref": "#/definitions/Level"}, "count": {"type": "integer"}}}}},
+                    {"type": "object", "required": ["fixed"], "additionalProperties": false,
+                     "properties": {"fixed": {"$ref": "#/definitions/Mode"}}}
+                ]},
+                "Tagged": {"oneOf": [
+                    {"type": "object", "required": ["kind", "mode"],
+                     "properties": {"kind": {"type": "string", "enum": ["a"]}, "mode": {"$ref": "#/definitions/Mode"}}},
+                    {"type": "object", "required": ["kind"],
+                     "properties": {"kind": {"type": "string", "enum": ["b"]}}}
+                ]}
+            }}},
+        "types": {}});
+    let schema = Schema::from_json(&document).unwrap();
+    let fields = schema.enum_fields();
+    let expected: BTreeMap<String, String> = [
+        ("event.presentation.pair[1]", "Mode"),
+        ("event.presentation.pairs[0]", "Mode"),
+        ("event.presentation.*", "Level"),
+        ("event.presentation.extra_mode", "Mode"),
+        ("event.presentation.rule", "Rule"),
+        ("event.presentation.rule.limited.level", "Level"),
+        ("event.presentation.rule.fixed", "Mode"),
+        ("event.presentation.tagged.mode", "Mode"),
+    ]
+    .into_iter()
+    .map(|(field, name)| (field.to_string(), name.to_string()))
+    .collect();
+    // The internal tag `kind` is the variant's name, not a field.
+    assert_eq!(fields, expected);
+    // A row of a field flattened in maps through it.
+    assert_eq!(
+        schema.row_shape("event.presentation", "extra_mode"),
+        Some(Shape::Enum(Some("Mode".into()), strings(&["on", "off"])))
+    );
 }
