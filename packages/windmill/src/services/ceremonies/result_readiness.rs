@@ -11,6 +11,7 @@ use sequent_core::types::hasura::core::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use uuid::Uuid;
 
@@ -80,10 +81,13 @@ type AreaContest = (String, String, String);
 
 /// The run's input scope is independent of whichever rows were processed.
 /// Missing mapped data must not erase an expected area-contest.
-pub fn expected_area_contests(
+///
+/// `styles` can be owned ballot styles or the shared ones the tally's
+/// area-contests hold.
+pub fn expected_area_contests<S: Borrow<BallotStyle>>(
     session: &TallySession,
     sessions: &[TallySessionContest],
-    styles: &[BallotStyle],
+    styles: &[S],
 ) -> Result<Vec<AreaContest>> {
     let recorded: BTreeMap<String, BTreeSet<String>> = serde_json::from_str(
         session
@@ -123,7 +127,10 @@ pub fn expected_area_contests(
         } else {
             let style = styles
                 .iter()
-                .find(|style| style.election_id == row.election_id && style.area_id == row.area_id)
+                .map(Borrow::borrow)
+                .find(|style: &&BallotStyle| {
+                    style.election_id == row.election_id && style.area_id == row.area_id
+                })
                 .context("Expected multi-contest area has no published ballot style")?;
             let contests: Vec<_> = votable_contests(&style.contests).collect();
             if contests.is_empty() {
@@ -140,7 +147,8 @@ pub fn expected_area_contests(
     }
     for style in styles
         .iter()
-        .filter(|style| in_scope(&style.election_id, &style.area_id))
+        .map(Borrow::borrow)
+        .filter(|style: &&BallotStyle| in_scope(&style.election_id, &style.area_id))
     {
         for contest in style
             .contests
@@ -486,7 +494,8 @@ mod tests {
             "id":"row", "tenant_id":"tenant", "election_event_id":"event", "tally_session_id":"tally",
             "election_id":"e", "area_id":"a", "contest_id":"missing", "session_id":0
         })).unwrap();
-        let expected = expected_area_contests(&session, &[row.clone()], &[]).unwrap();
+        let expected =
+            expected_area_contests(&session, &[row.clone()], &[] as &[BallotStyle]).unwrap();
         assert_eq!(expected, vec![("e".into(), "missing".into(), "a".into())]);
         assert!(!rows_complete(
             "e",
@@ -496,7 +505,7 @@ mod tests {
             &HashSet::new()
         ));
         row.contest_id = None;
-        assert!(expected_area_contests(&session, &[row.clone()], &[]).is_err());
+        assert!(expected_area_contests(&session, &[row.clone()], &[] as &[BallotStyle]).is_err());
         let contest = |id: &str, acclaimed| sequent_core::ballot::Contest {
             id: id.into(),
             election_id: "e".into(),
@@ -512,6 +521,16 @@ mod tests {
                 .unwrap()
                 .len(),
             3
+        );
+        // the tally passes the styles it shares with its area-contests
+        assert_eq!(
+            expected_area_contests(
+                &session,
+                &[row.clone()],
+                &[std::sync::Arc::new(style.clone())]
+            )
+            .unwrap(),
+            expected_area_contests(&session, &[row.clone()], &[style.clone()]).unwrap()
         );
         assert_eq!(
             expected_area_contests(&session, &[], &[style.clone()])

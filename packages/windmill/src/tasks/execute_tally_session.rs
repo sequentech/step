@@ -129,7 +129,6 @@ use std::collections::HashSet;
 use std::str::FromStr;
 use std::sync::Arc;
 use strand::backend::ristretto::RistrettoCtx;
-use strand::serialization::StrandDeserialize;
 use tempfile::tempdir;
 use tracing::{event, info, instrument, warn, Level};
 use uuid::Uuid;
@@ -140,14 +139,9 @@ fn get_ballot_styles(ballot_styles: &Vec<BallotStyleHasura>) -> Result<Vec<Ballo
     ballot_styles
         .iter()
         .map(|ballot_style_row| {
-            let ballot_style_res: Result<BallotStyle, Error> = deserialize_str(
-                ballot_style_row
-                    .ballot_eml
-                    .clone()
-                    .unwrap_or("".into())
-                    .as_str(),
-            )
-            .map_err(|error| error.into());
+            let ballot_style_res: Result<BallotStyle, Error> =
+                deserialize_str(ballot_style_row.ballot_eml.as_deref().unwrap_or(""))
+                    .map_err(|error| error.into());
             ballot_style_res
         })
         .collect::<Result<Vec<BallotStyle>>>()
@@ -749,6 +743,13 @@ pub fn clean_tally_sheets(
         .collect::<Result<Vec<TallySheet>>>()
 }
 
+/// The position of the first board message newer than `last_message_id`.
+fn first_message_after(board_message_ids: &[i64], last_message_id: i64) -> Option<usize> {
+    board_message_ids
+        .iter()
+        .position(|id| *id > last_message_id)
+}
+
 #[instrument(skip_all, err)]
 async fn map_plaintext_data(
     hasura_transaction: &Transaction<'_>,
@@ -761,7 +762,7 @@ async fn map_plaintext_data(
     tally_session: TallySession,
     tally_session_execution: TallySessionExecution,
     tally_session_contest: Vec<TallySessionContest>,
-    ballot_styles: Vec<BallotStyleHasura>,
+    ballot_style_rows: Vec<BallotStyleHasura>,
     force_recount: bool,
 ) -> Result<
     Option<(
@@ -774,6 +775,7 @@ async fn map_plaintext_data(
         Vec<TallySheet>,
         ElectionEvent,
         TallySession,
+        Vec<Arc<BallotStyle>>,
     )>,
 > {
     let Some(execution_status) = get_execution_status(
@@ -984,15 +986,25 @@ async fn map_plaintext_data(
     // Converting and verifying every row takes time in proportion to the
     // board, minutes on a large one, so it runs on blocking threads.
     let board_name = bulletin_board.clone();
-    let (board_messages, messages, trusted_config) = spawn_cpu_bound(move || -> AnyhowResult<_> {
-        let messages: Vec<Message> = protocol_manager::convert_board_messages(&board_messages)?;
-        let trusted_config = b3::messages::trusted_board::verify_board_in_pool::<
-            strand::backend::ristretto::RistrettoCtx,
-        >(&messages, &manager_pk, board_verification_pool())?;
-        print_messages(&messages, &board_name)?;
-        Ok((board_messages, messages, trusted_config))
-    })
-    .await??;
+    // Only the ids of the board rows are kept: the messages, converted one to
+    // one and in the same order, carry everything else that is read below,
+    // and holding the rows' serialized bytes as well would double the
+    // board's footprint for the rest of the run.
+    let (board_message_ids, messages, trusted_config) =
+        spawn_cpu_bound(move || -> AnyhowResult<_> {
+            let messages: Vec<Message> = protocol_manager::convert_board_messages(&board_messages)?;
+            let board_message_ids: Vec<i64> = board_messages
+                .iter()
+                .map(|board_message| board_message.id)
+                .collect();
+            drop(board_messages);
+            let trusted_config = b3::messages::trusted_board::verify_board_in_pool::<
+                strand::backend::ristretto::RistrettoCtx,
+            >(&messages, &manager_pk, board_verification_pool())?;
+            print_messages(&messages, &board_name)?;
+            Ok((board_message_ids, messages, trusted_config))
+        })
+        .await??;
     // Shared with the ballot dump below, which used to read and verify the
     // whole board a second time.
     let messages = Arc::new(messages);
@@ -1016,7 +1028,7 @@ async fn map_plaintext_data(
     {
         // Parsed here rather than higher up so that a session not using this
         // policy does not pay for it on every board poll.
-        let published_ballot_styles: Vec<BallotStyle> = get_ballot_styles(&ballot_styles)?;
+        let published_ballot_styles: Vec<BallotStyle> = get_ballot_styles(&ballot_style_rows)?;
         let weighted: Vec<String> = published_ballot_styles
             .iter()
             .filter(|ballot_style| {
@@ -1128,7 +1140,7 @@ async fn map_plaintext_data(
                 hasura_transaction,
                 keycloak_transaction,
                 &tally_session,
-                &ballot_styles,
+                &ballot_style_rows,
                 &tally_session_contest,
             )
             .await?;
@@ -1153,7 +1165,7 @@ async fn map_plaintext_data(
                 hasura_transaction,
                 keycloak_transaction,
                 &tally_session,
-                &ballot_styles,
+                &ballot_style_rows,
                 &tally_session_contest,
             )
             .await?,
@@ -1162,18 +1174,15 @@ async fn map_plaintext_data(
         recorded_electorates
     };
 
-    let newest_message_id = board_messages
-        .last()
-        .map(|board_message| board_message.id)
-        .unwrap_or(-1);
+    let newest_message_id = board_message_ids.last().copied().unwrap_or(-1);
 
     // Recounts and tie-break re-runs replay the last processed message; normally
     // we require a new (unprocessed) message to proceed.
-    let board_message_to_process = match board_messages.iter().find(|m| m.id > last_message_id) {
-        Some(msg) => msg,
+    let board_message_to_process = match first_message_after(&board_message_ids, last_message_id) {
+        Some(index) => index,
         None if tie_break_rerun || force_recount => {
             event!(Level::INFO, "Replaying last board message for tally re-run");
-            board_messages.last().ok_or_else(|| {
+            board_message_ids.len().checked_sub(1).ok_or_else(|| {
                 anyhow::anyhow!("No board messages found for tally re-run (tie-break or recount)")
             })?
         }
@@ -1183,10 +1192,8 @@ async fn map_plaintext_data(
         }
     };
 
-    // Extract the timestamp before deserializing — once converted to Message the board message id is lost.
-    let mut next_timestamp = Message::strand_deserialize(&board_message_to_process.message)?
-        .statement
-        .get_timestamp();
+    // The message at the row's position is that row, deserialized.
+    let mut next_timestamp = messages[board_message_to_process].statement.get_timestamp();
     next_timestamp = std::cmp::max(tally_session_created_at_timestamp_secs, next_timestamp);
 
     // get the batch ids that are linked to this tally session. Under weighting
@@ -1272,10 +1279,12 @@ async fn map_plaintext_data(
     // get ballot styles, from where we'll get the Contest(s)
     // Shared by every area-contest of the style rather than copied into each.
     let ballot_styles: Vec<Arc<BallotStyle>> =
-        run_in_place_cpu_bound(|| get_ballot_styles(&ballot_styles))?
+        run_in_place_cpu_bound(|| get_ballot_styles(&ballot_style_rows))?
             .into_iter()
             .map(Arc::new)
             .collect();
+    // Every row carries its style as JSON, as large as the parsed style.
+    drop(ballot_style_rows);
     event!(Level::INFO, "Num ballot_styles {}", ballot_styles.len());
 
     // find all plaintexs (even with lower ids/timestamps) for this tally session/batch ids
@@ -1334,6 +1343,7 @@ async fn map_plaintext_data(
         tally_sheets,
         election_event,
         tally_session,
+        ballot_styles,
     )))
 }
 
@@ -1499,7 +1509,7 @@ pub async fn execute_tally_session_wrapped(
     election_ids: Option<Vec<String>>,
     force_new_results_id: bool,
 ) -> Result<()> {
-    let Some((tally_session_execution, tally_session, tally_session_contests, ballot_styles)) =
+    let Some((tally_session_execution, tally_session, tally_session_contests, ballot_style_rows)) =
         find_last_tally_session_execution_and_all_related_data(
             hasura_transaction,
             tenant_id.clone(),
@@ -1579,7 +1589,7 @@ pub async fn execute_tally_session_wrapped(
         tally_session.clone(),
         tally_session_execution.clone(),
         tally_session_contests.clone(),
-        ballot_styles.clone(),
+        ballot_style_rows,
         force_new_results_id,
     )
     .await?;
@@ -1594,6 +1604,7 @@ pub async fn execute_tally_session_wrapped(
         tally_sheets,
         election_event,
         tally_session,
+        ballot_styles,
     )) = plaintexts_data_opt
     else {
         event!(Level::INFO, "map_plaintext_data is None, skipping");
@@ -1706,11 +1717,8 @@ pub async fn execute_tally_session_wrapped(
     };
 
     let expected = if uses_readiness_policy(tally_session.annotations.as_ref()) {
-        let expected = expected_area_contests(
-            &tally_session,
-            &tally_session_contests,
-            &get_ballot_styles(&ballot_styles)?,
-        )?;
+        let expected =
+            expected_area_contests(&tally_session, &tally_session_contests, &ballot_styles)?;
         lock_active_tally(hasura_transaction, &tally_session).await?;
         expected
     } else {
@@ -2659,6 +2667,25 @@ mod area_contest_lookup_tests {
         // c2 in (a1, e1) is only in the second style of the pair
         assert!(actual_ids.contains(&("s2".to_string(), "a1".to_string(), "c2".to_string())));
         assert!(actual_ids.contains(&("s1".to_string(), "a1".to_string(), "c1".to_string())));
+    }
+
+    /// The board message whose timestamp a run starts from, found from the
+    /// message ids alone, is the one the search over the board rows found.
+    #[test]
+    fn the_message_to_process_is_the_first_after_the_last_processed() {
+        let cases: Vec<(Vec<i64>, i64)> = vec![
+            (vec![], -1),
+            (vec![1, 2, 3], -1),
+            (vec![1, 2, 3], 1),
+            (vec![1, 2, 3], 3),
+            (vec![1, 5, 9], 4),
+            (vec![3, 1, 7, 2], 2),
+        ];
+        for (ids, last_message_id) in cases {
+            let by_search = ids.iter().find(|id| **id > last_message_id).map(|id| *id);
+            let index = first_message_after(&ids, last_message_id);
+            assert_eq!(index.map(|index| ids[index]), by_search);
+        }
     }
 
     fn area_contest(area: Area) -> AreaContestDataType {
