@@ -163,12 +163,14 @@ function historyBox(test) {
     line.append(sparklineSvg(found.durations, {
         label: "Duration in the recorded runs, oldest first",
         marks: found.entries.map(entry => entry.status === "failed" ? "failed" : ""),
-        titles: found.entries.map(entry => entry.run.date.slice(0, 10) + " · " + shortCommit(entry.run.commit) + " · " +
+        titles: found.entries.map(entry => entry.run.date.slice(0, 10) + (entry.run.attempt > 1 ? " · attempt " + entry.run.attempt : "") +
+            " · " + shortCommit(entry.run.commit) + " · " +
             NAMES[entry.status] + (Number.isFinite(entry.durationMs) ? " · " + timing(entry.durationMs).textContent : "")),
     }))
     box.append(line)
     if (found.flakyCommits.length) {
-        box.append(make("p", "Flaky: passed and failed on " + found.flakyCommits.map(shortCommit).join(", "), "flaky"))
+        box.append(make("p", "Flaky: passed and failed on " + found.flakyCommits.map(shortCommit).join(", ") +
+            " (re-run attempts included)", "flaky"))
     }
     return box
 }
@@ -185,7 +187,9 @@ function randomElections(test) {
     for (const record of test.randomElections) {
         const box = make("div", null, "random-election")
         box.append(make("p", "Seed " + record.seed + (record.lane ? " · " + record.lane + " lane" : ""), "label"))
-        if (record.replay) box.append(commandBox(record.replay, "Random election replay command"))
+        // Rebuilt from the record's seed and lane and the run's product, never its own text.
+        const replay = Replay.randomElectionReplay(record, report.runs[test.run])
+        if (replay) box.append(commandBox(replay, "Random election replay command"))
         if (record.shrunk_from !== undefined) {
             box.append(make("p", "Shrunk from " + (typeof record.shrunk_from === "object" ?
                 JSON.stringify(record.shrunk_from) : String(record.shrunk_from)), "note"))

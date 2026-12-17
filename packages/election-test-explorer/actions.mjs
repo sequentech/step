@@ -20,6 +20,10 @@ const ARTIFACT_PRODUCTS = {ovcs: "ovcs", "10.1": "release-10.1"}
 const FAMILY = /^[a-z0-9_-]{1,60}$/
 const SEED = /^\d{1,20}$/
 const limit = 256 * 1024 * 1024
+const MAX_PROBLEMS = 200
+const MAX_PROBLEM_LENGTH = 2000
+// The run's artifacts are listed a page at a time; a run has far fewer than this.
+const MAX_ARTIFACT_PAGES = 20
 
 async function command(binary, args, maxBuffer) {
     try {
@@ -36,7 +40,9 @@ async function command(binary, args, maxBuffer) {
 //
 // `context` gives what an older artifact's runs may not say themselves: the product, the
 // commit and the run id. The report's coverage, benchmarks, families, history and random
-// elections go back as the files they were read from, for the same readers.
+// elections go back as the files they were read from, for the same readers. Returns
+// `{history, problems}`: the history file's path if the report has one, and the notes the
+// report was saved with.
 export async function unpack(archive, work, prefix, context = {}) {
     const member = (name, size) => command("unzip", ["-p", archive, name], size)
     const html = (await member("index.html", limit)).toString("utf8")
@@ -84,7 +90,9 @@ export async function unpack(archive, work, prefix, context = {}) {
             [JSON.stringify({schemaVersion: 2, kind: "run", name, generator, generated, metadata}),
                 ...tests.map(test => JSON.stringify({...test, kind: "test"}))].join("\n") + "\n")
     }
-    return unpackOutputs(report, work, prefix)
+    const problems = (Array.isArray(report.problems) ? report.problems : []).filter(problem => typeof problem === "string")
+        .slice(0, MAX_PROBLEMS).map(problem => problem.slice(0, MAX_PROBLEM_LENGTH))
+    return {...await unpackOutputs(report, work, prefix), problems}
 }
 
 const json = value => JSON.stringify(value, null, 1)
@@ -102,7 +110,7 @@ async function unpackRandomElections(dir, tests) {
     }
 }
 
-/** The report's coverage, benchmarks and families as files, and its history's path if it has one. */
+/** The report's coverage, benchmarks and families as files: `{history}`, its history's path if it has one. */
 async function unpackOutputs(report, work, prefix) {
     if (report.coverage?.rowStates) {
         const dir = join(work, prefix + "-coverage", "coverage")
@@ -125,10 +133,10 @@ async function unpackOutputs(report, work, prefix) {
             if (error.code !== "EEXIST") throw error
         })
     }
-    if (!report.history) return undefined
+    if (!report.history) return {history: undefined}
     const path = join(work, prefix + "-history.json")
     await writeFile(path, json(historyFromPage(report.history)))
-    return path
+    return {history: path}
 }
 
 // A saved test's evidence goes back where a lane keeps it, with a manifest rebuilt from
@@ -162,7 +170,13 @@ async function unpackEvidence(member, dir, tests) {
 export async function loadRun(id, collect) {
     if (!/^[1-9][0-9]{0,18}$/.test(id)) throw new Error("Use a numeric Actions run ID")
     const get = path => command("gh", ["api", "--hostname", "github.com", api + path], limit)
-    const {artifacts} = JSON.parse(await get("/runs/" + id + "/artifacts?per_page=100"))
+    const artifacts = []
+    for (let page = 1; page <= MAX_ARTIFACT_PAGES; page++) {
+        const listed = JSON.parse(await get("/runs/" + id + "/artifacts?per_page=100&page=" + page))
+        if (!Array.isArray(listed?.artifacts)) throw new Error("Invalid Actions artifact list")
+        artifacts.push(...listed.artifacts)
+        if (listed.artifacts.length < 100 || artifacts.length >= (listed.total_count ?? 0)) break
+    }
     // A re-run attempt uploads its own artifact of the same name: the newest one is the run's.
     const newest = new Map()
     for (const item of artifacts.filter(entry => ARTIFACTS.test(entry.name) && !entry.expired)) {
@@ -176,7 +190,7 @@ export async function loadRun(id, collect) {
     const commit = /^[0-9a-f]{40}$/.test(info?.head_sha) ? info.head_sha : undefined
     const work = await mkdtemp(join(tmpdir(), "step-actions-"))
     try {
-        const histories = []
+        const histories = [], saved = []
         for (const [index, item] of selected.entries()) {
             if (!Number.isSafeInteger(item.id) || item.id <= 0 || item.size_in_bytes > limit) {
                 throw new Error("Invalid Explorer artifact")
@@ -188,11 +202,17 @@ export async function loadRun(id, collect) {
             const archive = join(work, "artifact-" + index + ".zip")
             await writeFile(archive, data)
             const product = ARTIFACT_PRODUCTS[ARTIFACTS.exec(item.name)[2]]
-            const history = await unpack(archive, work, "artifact-" + index, {product, commit, runId: id})
-            if (history) histories.push(history)
+            const unpacked = await unpack(archive, work, "artifact-" + index, {product, commit, runId: id})
+            if (unpacked.history) histories.push(unpacked.history)
+            saved.push(...unpacked.problems.map(problem => item.name + ": " + problem))
             await rm(archive)
         }
-        const loaded = await collect(work, {history: histories[0]})
+        // Only the run's own families: never this checkout's in their place.
+        const loaded = await collect(work, {history: histories[0], savedFamiliesOnly: true})
+        // The notes the report was saved with, then those of reading it back, each once.
+        const problems = [...new Set([...saved, ...(loaded.report.problems || [])])].slice(0, MAX_PROBLEMS)
+        if (problems.length) loaded.report.problems = problems
+
         // The temporary files go now; keep the evidence the report offers in memory.
         for (const item of loaded.downloads.values()) item.content = await readFileSafely(item.path, MAX_FILE_BYTES)
         return loaded
