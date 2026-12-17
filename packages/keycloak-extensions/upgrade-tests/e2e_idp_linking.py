@@ -13,7 +13,14 @@ import urllib.parse
 
 from playwright.sync_api import Browser, sync_playwright
 
-from browser import body_text, new_context, screenshot, screenshot_dir, wait_for_outcome
+from browser import (
+    body_text,
+    new_context,
+    screenshot,
+    screenshot_dir,
+    voter_logged_in,
+    wait_for_outcome,
+)
 from common import (
     TENANT_ID,
     VOTING_PORTAL_URL,
@@ -69,8 +76,7 @@ def main() -> int:
             outcome = wait_for_outcome(
                 page,
                 {
-                    "portal": lambda p: p.url.startswith(VOTING_PORTAL_URL)
-                    and not p.url.split("?")[0].endswith("/login"),
+                    "portal": voter_logged_in,
                     "rejected": lambda p: f"/realms/{realm}/login-actions/" in p.url
                     and p.locator(
                         "#kc-content, .kc-error-alert-text, .alert-error"

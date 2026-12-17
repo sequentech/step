@@ -15,7 +15,14 @@ from typing import Optional
 
 from playwright.sync_api import Browser, BrowserContext, Page, sync_playwright
 
-from browser import body_text, new_context, screenshot, screenshot_dir, wait_for_outcome
+from browser import (
+    body_text,
+    new_context,
+    screenshot,
+    screenshot_dir,
+    voter_logged_in,
+    wait_for_outcome,
+)
 from common import (
     KEYCLOAK_MTLS_URL,
     OUT,
@@ -101,8 +108,7 @@ def main() -> int:
             outcome = wait_for_outcome(
                 page,
                 {
-                    "portal": lambda p: p.url.startswith(VOTING_PORTAL_URL)
-                    and not p.url.split("?")[0].endswith("/login"),
+                    "portal": voter_logged_in,
                     "error": lambda p: "AUTHENTICATION FAILED" in body_text(p).upper(),
                 },
             )

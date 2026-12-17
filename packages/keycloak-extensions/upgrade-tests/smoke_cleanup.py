@@ -15,6 +15,7 @@ from common import (
     Checks,
     data,
     delete_election_event,
+    delete_leftover_realm,
     delete_test_admin,
     election_event_exists,
     errors,
@@ -51,8 +52,10 @@ def delete_voter(checks: Checks, event_id: str, username: str) -> None:
 def delete_realm_event(checks: Checks, event_id: str) -> None:
     if not election_event_exists(event_id):
         checks.skip("delete smoke realm event", "already deleted")
-        forget_state("smoke_realm_event_id")
-    elif delete_election_event(checks, event_id):
+        deleted = delete_leftover_realm(checks, event_id)
+    else:
+        deleted = delete_election_event(checks, event_id)
+    if deleted:
         forget_state("smoke_realm_event_id")
 
 

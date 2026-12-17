@@ -128,6 +128,9 @@ Cleanup always runs, even after a failure or Ctrl-C. When something could not be
 stops if the retry fails too). The exit status is non-zero when any check failed, and the last
 lines list the failed scripts.
 
+Before running the suite again, restart Keycloak (`docker restart keycloak`). Otherwise the
+certificate checks fail: see "Trust anchor cache" in [Known issues](#known-issues).
+
 ### 7. Review the results
 
 1. Every line should be `PASS`, `SKIP` or `NOTE`.
