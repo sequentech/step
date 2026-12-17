@@ -42,7 +42,7 @@ use velvet::pipes::pipe_name::PipeNameOutputDir;
 #[instrument(skip_all)]
 pub async fn save_results(
     hasura_transaction: &Transaction<'_>,
-    results: Vec<ElectionReportDataComputed>,
+    results: &[ElectionReportDataComputed],
     tenant_id: &str,
     election_event_id: &str,
     results_event_id: &str,
@@ -52,7 +52,7 @@ pub async fn save_results(
     let mut results_elections: Vec<ResultsElection> = Vec::new();
     let mut results_contest_candidates: Vec<ResultsContestCandidate> = Vec::new();
     let mut results_area_contest_candidates: Vec<ResultsAreaContestCandidate> = Vec::new();
-    for election in &results {
+    for election in results {
         let total_voters_percent: f64 =
             (election.total_votes as f64) / (cmp::max(election.census, 1) as f64);
         // Percentage over total votes cast, not census: a blank ballot is a
@@ -85,11 +85,11 @@ pub async fn save_results(
         });
 
         for contest in &election.reports {
-            if contest.contest_result.is_none() || contest.contest.is_none() {
+            let (Some(contest_result), Some(current_contest)) =
+                (contest.contest_result.as_ref(), contest.contest.as_ref())
+            else {
                 continue;
-            }
-            let contest_result = contest.contest_result.clone().unwrap();
-            let current_contest = contest.contest.clone().unwrap();
+            };
 
             let total_votes_percent: f64 = contest_result.percentage_total_votes / 100.0;
             let auditable_votes_percent: f64 = contest_result.percentage_auditable_votes / 100.0;
@@ -323,7 +323,7 @@ pub async fn save_results(
         tenant_id.into(),
         election_event_id.into(),
         results_event_id.into(),
-        results_contests.clone(),
+        results_contests,
     )
     .await?;
 
@@ -332,7 +332,7 @@ pub async fn save_results(
         tenant_id.into(),
         election_event_id.into(),
         results_event_id.into(),
-        results_area_contests.clone(),
+        results_area_contests,
     )
     .await?;
 
@@ -341,7 +341,7 @@ pub async fn save_results(
         tenant_id,
         election_event_id,
         results_event_id,
-        results_elections.clone(),
+        results_elections,
     )
     .await?;
 
@@ -350,7 +350,7 @@ pub async fn save_results(
         tenant_id,
         election_event_id,
         results_event_id,
-        results_contest_candidates.clone(),
+        results_contest_candidates,
     )
     .await?;
 
@@ -359,7 +359,7 @@ pub async fn save_results(
         tenant_id,
         election_event_id,
         results_event_id,
-        results_area_contest_candidates.clone(),
+        results_area_contest_candidates,
     )
     .await?;
 
@@ -437,7 +437,7 @@ pub async fn process_results_tables(
         if let Ok(results) = state.get_results(false) {
             save_results(
                 hasura_transaction,
-                results.clone(),
+                &results,
                 tenant_id,
                 election_event_id,
                 &results_event_id,
@@ -445,7 +445,7 @@ pub async fn process_results_tables(
             .await?;
             save_result_documents(
                 hasura_transaction,
-                results.clone(),
+                results,
                 tenant_id,
                 election_event_id,
                 &results_event_id,

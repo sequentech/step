@@ -14,6 +14,7 @@ use tracing::info;
 use uuid::Uuid;
 use walkdir::WalkDir;
 
+use crate::cli::state::Stage;
 use crate::pipes::decode_ballots::OUTPUT_DECODED_BALLOTS_FILE;
 use crate::pipes::do_tally::stored_count;
 use crate::pipes::generate_reports::{ElectionReportDataComputed, GenerateReports};
@@ -63,14 +64,19 @@ pub const DATABASE_FILENAME: &str = "results.db";
 
 #[derive(Debug)]
 pub struct GenerateDatabase {
-    pub pipe_inputs: PipeInputs,
+    /// Reads the reports this pipe stores. It holds the pipe inputs, read
+    /// once: they used to be read a second time, configs of every area
+    /// included, just to read the reports.
+    pub reports: GenerateReports,
+    /// This pipe's stage, which picks its own config.
+    pub stage: Stage,
     pub input_dir: PathBuf,
     pub output_dir: PathBuf,
 }
 
 impl GenerateDatabase {
     #[instrument(skip_all, name = "GenerateDatabase::new")]
-    pub fn new(pipe_inputs: PipeInputs) -> Self {
+    pub fn new(mut pipe_inputs: PipeInputs) -> Self {
         let input_dir = pipe_inputs
             .cli
             .output_dir
@@ -82,8 +88,13 @@ impl GenerateDatabase {
             .as_path()
             .join(PipeNameOutputDir::GenerateDatabase.as_ref());
 
+        // The reports are read as the reports pipe reads them, with its config.
+        let stage = pipe_inputs.stage.clone();
+        pipe_inputs.stage.current_pipe = Some(PipeName::GenerateReports);
+
         Self {
-            pipe_inputs,
+            reports: GenerateReports::new(pipe_inputs),
+            stage,
             input_dir,
             output_dir,
         }
@@ -92,9 +103,8 @@ impl GenerateDatabase {
     #[instrument(skip_all)]
     pub fn get_config(&self) -> Result<PipeConfigGenerateDatabase> {
         let pipe_config: PipeConfigGenerateDatabase = self
-            .pipe_inputs
             .stage
-            .pipe_config(self.pipe_inputs.stage.current_pipe)
+            .pipe_config(self.stage.current_pipe)
             .and_then(|pc| pc.config)
             .map(|value| serde_json::from_value(value))
             .transpose()?
@@ -106,19 +116,12 @@ impl GenerateDatabase {
 impl Pipe for GenerateDatabase {
     #[instrument(err, skip_all, name = "GenerateDatabase::exec")]
     fn exec(&self) -> crate::pipes::error::Result<()> {
-        // TODO review this figure out a better way to get reports
-        let mut stage = self.pipe_inputs.stage.clone();
-        stage.current_pipe = Some(PipeName::GenerateReports);
-        let cli = self.pipe_inputs.cli.clone();
-        let pipe_inputs = PipeInputs::new(cli, stage.clone())?;
-
-        let gen_reports = GenerateReports::new(pipe_inputs);
-        let reports = gen_reports.read_reports()?;
+        let reports = self.reports.read_reports()?;
 
         let config = self.get_config()?;
 
         populate_results_tables(
-            &self.pipe_inputs.root_path_database,
+            &self.reports.pipe_inputs.root_path_database,
             &self.output_dir,
             reports,
             &config,
@@ -344,7 +347,7 @@ pub async fn process_results_tables(
 
     save_results(
         sqlite_transaction,
-        results.clone(),
+        &results,
         tenant_id,
         election_event_id,
         &results_event_id,
@@ -376,7 +379,7 @@ pub async fn generate_results_id_if_necessary(
 #[instrument(skip_all)]
 pub async fn save_results(
     sqlite_transaction: &SqliteTransaction<'_>,
-    results: Vec<ElectionReportDataComputed>,
+    results: &[ElectionReportDataComputed],
     tenant_id: &str,
     election_event_id: &str,
     results_event_id: &str,
@@ -386,7 +389,7 @@ pub async fn save_results(
     let mut results_elections: Vec<ResultsElection> = Vec::new();
     let mut results_contest_candidates: Vec<ResultsContestCandidate> = Vec::new();
     let mut results_area_contest_candidates: Vec<ResultsAreaContestCandidate> = Vec::new();
-    for election in &results {
+    for election in results {
         let total_voters_percent: f64 =
             (election.total_votes as f64) / (cmp::max(election.census, 1) as f64);
         // Percentage over total votes cast, not census: a blank ballot is a
@@ -419,11 +422,11 @@ pub async fn save_results(
         });
 
         for contest in &election.reports {
-            if contest.contest_result.is_none() || contest.contest.is_none() {
+            let (Some(contest_result), Some(current_contest)) =
+                (contest.contest_result.as_ref(), contest.contest.as_ref())
+            else {
                 continue;
-            }
-            let contest_result = contest.contest_result.clone().unwrap();
-            let current_contest = contest.contest.clone().unwrap();
+            };
 
             let total_votes_percent: f64 = contest_result.percentage_total_votes / 100.0;
             let auditable_votes_percent: f64 = contest_result.percentage_auditable_votes / 100.0;
