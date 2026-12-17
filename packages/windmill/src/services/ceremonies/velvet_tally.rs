@@ -66,14 +66,14 @@ use velvet::cli::state::State;
 use velvet::cli::CliRun;
 use velvet::config::ballot_images_config::PipeConfigBallotImages;
 use velvet::config::generate_reports::PipeConfigGenerateReports;
-use velvet::pipes::do_tally::lot::LotSeed;
+use velvet::pipes::do_tally::lot::{LotTie, OUTPUT_LOT_FILE};
 use velvet::pipes::do_tally::PipeConfigDoTally;
 use velvet::pipes::generate_db::{PipeConfigGenerateDatabase, DATABASE_FILENAME};
 use velvet::pipes::pipe_inputs::{batch_file_name, AreaConfig, ElectionConfig, BALLOTS_FILE};
 use velvet::pipes::pipe_inputs::{
     DEFAULT_DIR_BALLOTS, DEFAULT_DIR_CONFIGS, DEFAULT_DIR_DATABASE, DEFAULT_DIR_TALLY_SHEETS,
 };
-use velvet::pipes::pipe_name::PipeName;
+use velvet::pipes::pipe_name::{PipeName, PipeNameOutputDir};
 
 #[derive(Debug, Clone)]
 pub struct AreaContestDataType {
@@ -666,6 +666,37 @@ async fn build_reports_pipe_config(
     })
 }
 
+/// The do-tally pipe's config of a tally run. It gives no seed: velvet takes
+/// a fresh one from the operating system when the tally runs and records it
+/// with the results, so nobody can work out a lot before the tally. It
+/// carries the ties the session's previous results settled by lot
+/// (`carried_ties`): a tie that appears again unchanged keeps the
+/// candidates drawn then, any other is drawn from the fresh seed.
+pub fn do_tally_pipe_config(carried_ties: Vec<LotTie>) -> PipeConfigDoTally {
+    PipeConfigDoTally {
+        lot_seed: None,
+        carried_ties,
+    }
+}
+
+/// The lots of the tally run in `base_tally_path`: velvet's `lot.json` (its
+/// seed, the ties it carried and every tie it settled by lot), which the
+/// results event the run produces records. None when do-tally wrote none.
+pub fn read_tally_lot(base_tally_path: &Path) -> Result<Option<serde_json::Value>> {
+    let path = base_tally_path
+        .join("output")
+        .join(PipeNameOutputDir::DoTally.as_ref())
+        .join(OUTPUT_LOT_FILE);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(&path)
+        .with_context(|| format!("Error reading the tally's lots {}", path.display()))?;
+    Ok(Some(serde_json::from_str(&text).with_context(|| {
+        format!("Unreadable tally lots {}", path.display())
+    })?))
+}
+
 #[instrument(skip_all, err)]
 pub async fn create_config_file(
     base_tally_path: PathBuf,
@@ -675,7 +706,7 @@ pub async fn create_config_file(
     election_event: &ElectionEvent,
     tally_session: &TallySession,
     tally_type: TallyType,
-    lot_seed: Option<&str>,
+    carried_ties: Vec<LotTie>,
 ) -> Result<()> {
     let contest_encryption_policy = tally_session
         .configuration
@@ -712,14 +743,7 @@ pub async fn create_config_file(
 
     info!("FFF enable pdfs: {}", gen_report_pipe_config.enable_pdfs);
 
-    // Without a seed velvet draws one from the operating system when the
-    // tally runs and records it with the results.
-    let do_tally_pipe_config = PipeConfigDoTally {
-        lot_seed: lot_seed
-            .map(LotSeed::from_hex)
-            .transpose()
-            .map_err(|error| anyhow!("Invalid lot seed: {error}"))?,
-    };
+    let do_tally_pipe_config = do_tally_pipe_config(carried_ties);
 
     let stages_def = {
         let mut map = HashMap::new();
@@ -937,7 +961,7 @@ pub async fn run_velvet_tally(
     tally_session: &TallySession,
     tally_type: TallyType,
     tie_resolutions: HashMap<String, Vec<TallySessionResolutionData>>,
-    lot_seed: Option<&str>,
+    carried_ties: Vec<LotTie>,
 ) -> Result<State> {
     let basic_areas: Vec<TreeNodeArea> = areas.into_iter().map(|area| area.into()).collect();
     // map<(area_id,contest_id), tally_sheet>
@@ -975,7 +999,7 @@ pub async fn run_velvet_tally(
         election_event,
         tally_session,
         tally_type,
-        lot_seed,
+        carried_ties,
     )
     .await?;
     call_velvet(base_tally_path.clone(), "decode-ballots").await

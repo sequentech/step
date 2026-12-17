@@ -42,7 +42,8 @@ use crate::services::ceremonies::tally_ceremony::{
 };
 use crate::services::ceremonies::tally_progress::generate_tally_progress;
 use crate::services::ceremonies::tally_resolution::{
-    build_tie_resolutions_map, handle_pending_irv_resolutions, previous_lot_seed,
+    build_tie_resolutions_map, handle_pending_irv_resolutions, previous_lot_ties,
+    previous_results_event_id,
 };
 use crate::services::ceremonies::tally_session_error::handle_tally_session_error;
 use crate::services::ceremonies::velvet_tally::run_velvet_tally;
@@ -1426,20 +1427,29 @@ pub async fn execute_tally_session_wrapped(
         build_tie_resolutions_map(&all_resolutions)
     };
     let has_resolved_tie_break = !tie_resolutions.is_empty();
-    // A rerun after an external tie-break resolution draws its lots from the
-    // seed of the run it resolves, so a tie the lot settled there keeps the
-    // candidate it drew. Any other run lets velvet draw a fresh seed.
-    let lot_seed = match tally_session_execution.results_event_id.as_deref() {
-        Some(previous_results) if has_resolved_tie_break => {
-            previous_lot_seed(
+    // Every run of the session (a rerun after new ballots, a recount, a
+    // rerun after an external tie-break resolution, a forced new results
+    // event) keeps the draws of the ties its previous results settled by lot
+    // where the same tie appears again; velvet draws every other tie from a
+    // fresh seed of its own, never from the previous, published one.
+    let carried_ties = match previous_results_event_id(
+        hasura_transaction,
+        &tenant_id,
+        &election_event_id,
+        &tally_session_id,
+    )
+    .await?
+    {
+        Some(previous_results) => {
+            previous_lot_ties(
                 hasura_transaction,
                 &tenant_id,
                 &election_event_id,
-                previous_results,
+                &previous_results,
             )
             .await?
         }
-        _ => None,
+        None => Vec::new(),
     };
 
     // map plaintexts to contests
@@ -1504,7 +1514,7 @@ pub async fn execute_tally_session_wrapped(
             &tally_session,
             tally_type_enum.clone(),
             tie_resolutions,
-            lot_seed.as_deref(),
+            carried_ties,
         )
         .await
         {
