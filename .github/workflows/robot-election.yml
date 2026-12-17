@@ -175,11 +175,12 @@ jobs:
             --variable ELECTORATE:5 scripts/e2e/robot/plurality.robot
 
       # After the build: the replay and pattern tests run the step-robot just built, and the
-      # Actions reader's tests zip and unzip artifacts. Under CI (CI=true) a missing tool fails
+      # Actions reader's tests zip and unzip artifacts. With STEP_E2E_REQUIRE_TOOLS=1 a missing tool fails
       # them instead of skipping them, so the step installs zip and unzip when the runner lacks them.
       - name: Test the Election Test Explorer
         env:
           STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot
+          STEP_E2E_REQUIRE_TOOLS: "1"
         run: |
           if ! command -v zip > /dev/null || ! command -v unzip > /dev/null; then
             sudo apt-get update && sudo apt-get install --yes zip unzip
@@ -190,6 +191,7 @@ jobs:
       - name: Check that run.sh runs every selected lane and fails a selection of no case
         env:
           STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot
+          STEP_E2E_REQUIRE_TOOLS: "1"
         run: python3 -m unittest scripts.e2e.test_run_robot scripts.e2e.test_sample_memory -v
 
       - name: Dry-run every lane, check the harness and the shard partition, and report coverage

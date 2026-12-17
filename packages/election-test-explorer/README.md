@@ -177,8 +177,9 @@ STEP_E2E_STEP_ROBOT=$PWD/packages/target/debug/step-robot node --test packages/e
 ```
 
 The replay and pattern tests run a built step-robot (`STEP_E2E_STEP_ROBOT`, else this
-checkout's `packages/target/debug/step-robot`). Without one they skip locally; under CI
-(`CI=true`) they fail, so the workflow runs them after its build.
+checkout's `packages/target/debug/step-robot`). Without one they skip; with
+`STEP_E2E_REQUIRE_TOOLS=1`, which the robot-election workflow sets in the steps after its build,
+they fail, so a skip there cannot hide that they never ran.
 
 ## The run's other outputs
 

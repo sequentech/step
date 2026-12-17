@@ -26,9 +26,9 @@ function builtStepRobot() {
     return null
 }
 
-// Under CI (GitHub sets CI=true) a missing step-robot is an error, not a skip: the workflow
-// builds it before these tests, and a skip there would hide that they never ran.
-const NEEDS_STEP_ROBOT = process.env.CI === "true" ? false : !builtStepRobot() && "needs a built step-robot"
+// With STEP_E2E_REQUIRE_TOOLS=1 (the robot-election workflow, which builds it before these
+// tests) a missing step-robot is an error, not a skip: a skip there would hide that they never ran.
+const NEEDS_STEP_ROBOT = process.env.STEP_E2E_REQUIRE_TOOLS === "1" ? false : !builtStepRobot() && "needs a built step-robot"
 function requiredStepRobot() {
     const robot = builtStepRobot()
     assert.ok(robot, "no built step-robot: set STEP_E2E_STEP_ROBOT, or build packages/target/debug/step-robot")

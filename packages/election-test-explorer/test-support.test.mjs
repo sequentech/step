@@ -8,10 +8,10 @@ import {hasTools, needs, requireTool} from "./test-support.mjs"
 // Review round 5: the Actions reader's tests skipped without zip, under CI too.
 test("a test whose tool is missing skips locally and runs, and fails, under CI", () => {
     assert.equal(needs(false, "zip and unzip", {}), "needs zip and unzip")
-    assert.equal(needs(false, "zip and unzip", {CI: "false"}), "needs zip and unzip")
-    assert.equal(needs(false, "zip and unzip", {CI: "true"}), false)
+    assert.equal(needs(false, "zip and unzip", {STEP_E2E_REQUIRE_TOOLS: ""}), "needs zip and unzip")
+    assert.equal(needs(false, "zip and unzip", {STEP_E2E_REQUIRE_TOOLS: "1"}), false)
     assert.equal(needs(true, "zip and unzip", {}), false)
-    assert.throws(() => requireTool(false, "zip and unzip"), /needs zip and unzip, which CI must provide/)
+    assert.throws(() => requireTool(false, "zip and unzip"), /needs zip and unzip, which STEP_E2E_REQUIRE_TOOLS=1 requires/)
     requireTool(true, "zip and unzip")
     assert.equal(hasTools("step-e2e-no-such-tool"), false)
     assert.equal(hasTools(), true)

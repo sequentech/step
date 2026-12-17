@@ -18,12 +18,13 @@ export function hasTools(...tools) {
     }
 }
 
-/** The `skip` option of a test that needs `what`: false when it is `available` or under CI. */
+/** The `skip` option of a test that needs `what`: false when it is `available` or required
+ * (STEP_E2E_REQUIRE_TOOLS=1, set by the robot-election workflow, which provides every tool). */
 export function needs(available, what, env = process.env) {
-    return !available && env.CI !== "true" && "needs " + what
+    return !available && env.STEP_E2E_REQUIRE_TOOLS !== "1" && "needs " + what
 }
 
-/** Fails the test that runs without `what` (under CI). */
+/** Fails the test that runs without `what` (when STEP_E2E_REQUIRE_TOOLS=1). */
 export function requireTool(available, what) {
-    assert.ok(available, "needs " + what + ", which CI must provide")
+    assert.ok(available, "needs " + what + ", which STEP_E2E_REQUIRE_TOOLS=1 requires")
 }

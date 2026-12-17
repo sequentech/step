@@ -104,13 +104,14 @@ def real_step_robot():
 
 
 def lacking(case, what):
-    """Skips `case` for want of `what`, or fails it under CI (GitHub sets CI=true).
+    """Skips `case` for want of `what`, or fails it when STEP_E2E_REQUIRE_TOOLS=1.
 
-    The workflow provides every tool these tests need: a skip there would hide that they
-    never ran.
+    The robot-election workflow sets it in the steps that build every tool these tests need:
+    a skip there would hide that they never ran. Other workflows that run these tests without
+    a step-robot (journeys, the tooling suites) leave it unset and skip.
     """
-    if os.environ.get("CI") == "true":
-        case.fail(f"needs {what}, which CI must provide")
+    if os.environ.get("STEP_E2E_REQUIRE_TOOLS") == "1":
+        case.fail(f"needs {what}, which STEP_E2E_REQUIRE_TOOLS=1 requires")
     case.skipTest(f"needs {what}")
 
 
@@ -334,16 +335,16 @@ class MissingTools(unittest.TestCase):
 
         case = RobotRun("test_a_lane_list_of_only_commas_runs_nothing_and_fails")
         with patch(f"{__name__}.real_step_robot", return_value=None):
-            with patch.dict(os.environ, {"CI": "true"}):
+            with patch.dict(os.environ, {"STEP_E2E_REQUIRE_TOOLS": "1"}):
                 try:
                     case.setUp()
                 except unittest.SkipTest as skipped:
                     self.fail(f"skipped under CI: {skipped}")
                 except case.failureException as failure:
-                    self.assertIn("which CI must provide", str(failure))
+                    self.assertIn("which STEP_E2E_REQUIRE_TOOLS=1 requires", str(failure))
                 else:
                     self.fail("set up without a step-robot")
-            with patch.dict(os.environ, {"CI": "false"}):
+            with patch.dict(os.environ, {"STEP_E2E_REQUIRE_TOOLS": ""}):
                 with self.assertRaises(unittest.SkipTest):
                     case.setUp()
 
