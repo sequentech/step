@@ -69,17 +69,24 @@ def load_state() -> dict:
     return json.loads(STATE_FILE.read_text()) if STATE_FILE.exists() else {}
 
 
+def _write_state(state: dict) -> None:
+    """Replaces the file in one step: an interrupted write would lose what is left to clean up."""
+    partial = STATE_FILE.with_suffix(".partial")
+    partial.write_text(json.dumps(state, indent=2))
+    partial.replace(STATE_FILE)
+
+
 def save_state(**values: Any) -> None:
     state = load_state()
     state.update(values)
-    STATE_FILE.write_text(json.dumps(state, indent=2))
+    _write_state(state)
 
 
 def forget_state(*keys: str) -> None:
     state = load_state()
     for key in keys:
         state.pop(key, None)
-    STATE_FILE.write_text(json.dumps(state, indent=2))
+    _write_state(state)
 
 
 def require_state(*keys: str) -> dict:
