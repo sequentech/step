@@ -53,11 +53,12 @@ public abstract class BaseResetMessageOTPRequiredAction implements RequiredActio
   static final String TOO_MANY_ATTEMPTS_KEY = MessageOTPAuthenticator.TOO_MANY_ATTEMPTS_KEY;
 
   /**
-   * The code settings (lifetime, length, resend timer, attempts, allowed countries): by default the
-   * realm's first message OTP step. An action may read its own configuration instead.
+   * The code settings (lifetime, length, resend timer, attempts, allowed countries): by default
+   * those of the message OTP step in the login flow in use. An action may read its own
+   * configuration instead.
    */
   protected AuthenticatorConfigModel codeConfig(RequiredActionContext context) {
-    return Utils.getConfig(context.getRealm()).orElse(null);
+    return Utils.getConfig(context.getAuthenticationSession(), getCourier()).orElse(null);
   }
 
   /**
@@ -360,9 +361,10 @@ public abstract class BaseResetMessageOTPRequiredAction implements RequiredActio
       return;
     }
     boolean isValid =
-        enteredCode != null
-            && enteredCode.length() == codeLength
-            && Utils.constantTimeIsEqual(enteredCode.getBytes(), code.getBytes());
+        Utils.isFlowTestCode(authSession, getCourier(), enteredCode)
+            || (enteredCode != null
+                && enteredCode.length() == codeLength
+                && Utils.constantTimeIsEqual(enteredCode.getBytes(), code.getBytes()));
     if (isValid) {
       // Check if code is expired
       if (Long.parseLong(ttl) < System.currentTimeMillis()) {
