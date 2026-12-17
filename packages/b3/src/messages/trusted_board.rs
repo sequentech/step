@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use anyhow::{anyhow, Result};
+use rayon::{prelude::*, ThreadPool};
 use std::collections::HashMap;
 use strand::{context::Ctx, serialization::StrandDeserialize, signature::StrandSignaturePk};
 
@@ -64,22 +65,52 @@ pub fn verify_message<C: Ctx>(message: &Message, config: &Configuration<C>) -> R
     Ok(())
 }
 
+/// The board's configuration, provided it is the single one and is signed by
+/// the trusted manager.
+fn trusted_configuration<C: Ctx>(
+    messages: &[Message],
+    manager: &StrandSignaturePk,
+) -> Result<Configuration<C>> {
+    match configuration_state(messages, manager) {
+        BoardConfigurationState::Trusted(config) => Ok(*config),
+        BoardConfigurationState::Missing => Err(anyhow!("Board configuration is missing")),
+        BoardConfigurationState::Foreign => Err(anyhow!(
+            "Board configuration does not match the trusted manager"
+        )),
+    }
+}
+
 /// Verify every row before any row can contribute to ceremony state or results.
 pub fn verify_board<C: Ctx>(
     messages: &[Message],
     manager: &StrandSignaturePk,
 ) -> Result<Configuration<C>> {
-    let config = match configuration_state(messages, manager) {
-        BoardConfigurationState::Trusted(config) => *config,
-        BoardConfigurationState::Missing => return Err(anyhow!("Board configuration is missing")),
-        BoardConfigurationState::Foreign => {
-            return Err(anyhow!(
-                "Board configuration does not match the trusted manager"
-            ))
-        }
-    };
+    let config = trusted_configuration(messages, manager)?;
     for message in messages {
         verify_message(message, &config)?;
+    }
+    Ok(config)
+}
+
+/// `verify_board`, with the rows checked in parallel on `pool`. Same result
+/// and same error: every row is verified, and when several are invalid the
+/// error is the one of the first of them in board order, whichever thread
+/// gets to a fault first. The pool is explicit so that a large board is never
+/// checked on rayon's global pool by accident.
+pub fn verify_board_in_pool<C: Ctx>(
+    messages: &[Message],
+    manager: &StrandSignaturePk,
+    pool: &ThreadPool,
+) -> Result<Configuration<C>> {
+    let config = trusted_configuration(messages, manager)?;
+    let first_error = pool.install(|| {
+        messages
+            .par_iter()
+            .map(|message| verify_message(message, &config))
+            .find_first(|verified| verified.is_err())
+    });
+    if let Some(error) = first_error {
+        error?;
     }
     Ok(config)
 }
