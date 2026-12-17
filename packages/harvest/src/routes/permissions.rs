@@ -10,6 +10,7 @@ use rocket::http::Status;
 use rocket::serde::json::Json;
 use sequent_core::services::jwt;
 use sequent_core::services::keycloak::get_tenant_realm;
+use sequent_core::services::keycloak::validate_keycloak_scope;
 use sequent_core::services::keycloak::KeycloakAdminClient;
 use sequent_core::types::keycloak::Permission;
 use sequent_core::types::permissions::Permissions;
@@ -31,6 +32,8 @@ pub async fn get_permissions(
     body: Json<GetPermissionsBody>,
 ) -> Result<Json<DataList<Permission>>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(&input.tenant_id, None)
+        .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
@@ -68,6 +71,8 @@ pub async fn create_permission(
     body: Json<CreatePermissionsBody>,
 ) -> Result<Json<Permission>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(&input.tenant_id, None)
+        .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
@@ -102,6 +107,8 @@ pub async fn set_role_permission(
     body: Json<SetOrDeleteRolePermissionsBody>,
 ) -> Result<Json<OptionalId>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(&input.tenant_id, None)
+        .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
@@ -127,6 +134,8 @@ pub async fn delete_role_permission(
     body: Json<SetOrDeleteRolePermissionsBody>,
 ) -> Result<Json<OptionalId>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(&input.tenant_id, None)
+        .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
@@ -157,6 +166,8 @@ pub async fn delete_permission(
     body: Json<DeletePermissionBody>,
 ) -> Result<Json<OptionalId>, (Status, String)> {
     let input = body.into_inner();
+    validate_keycloak_scope(&input.tenant_id, None)
+        .map_err(|error| (Status::BadRequest, error.to_string()))?;
     authorize(
         &claims,
         true,
@@ -178,7 +189,7 @@ pub async fn delete_permission(
 mod tests {
     use super::*;
 
-    const TENANT_ID: &str = "tenant";
+    const TENANT_ID: &str = "00000000-0000-4000-8000-000000000001";
     const RESERVED_NAMES: [&str; 5] = [
         "admin",
         "service-account",

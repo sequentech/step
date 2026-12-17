@@ -3,6 +3,49 @@ id: developers_voting_portal
 title: Developing the Voting Portal
 ---
 
+## Public ballot lookup
+
+The page at
+`/tenant/<tenant>/event/<event>/election/<election>/public-ballot-locator#<ballot-id>`
+checks a Ballot ID without a login. It calls harvest's
+`POST /api/public/locate-ballot` at the `HARVEST_URL` set in the Voting Portal's
+`global-settings.json` (for example `https://harvest.example.com`). The Ballot ID
+stays in the URL fragment, so it is never sent in a request path or query.
+
+The page and the receipt links to it are used only when the event's **Public
+ballot lookup** policy is enabled and `HARVEST_URL` is set. Without
+`HARVEST_URL`, the page says the check is not available and receipts keep
+linking to the Ballot Locator that needs a login. Windmill, which renders the
+printed receipt, reads the same address from its `HARVEST_PUBLIC_URL` setting,
+so set both or neither.
+
+The page reads the policy from the event's `election_event_config.json` in the
+public bucket, which is rewritten only when a ballot publication is generated.
+Harvest reads the policy from the database on every request, so a disabled
+policy answers `not-found` at once, while enabling it reaches the page only
+after the next publication. The Confirmation screen takes the policy from the
+published ballot, so its link changes with the page. The printed receipt is
+different: windmill reads the policy from the database, so receipts link to the
+public URL as soon as the policy is enabled. Publish right after enabling the
+policy; until then a receipt's link opens a page that says the check is not
+available.
+
+### Limits on the public route
+
+The route takes no credentials, so both harvest and the deployment bound it:
+
+- **Harvest** runs at most `PUBLIC_BALLOT_LOOKUP_MAX_CONCURRENT` lookups at once
+  in each process (default `4`). Each lookup waits at most 2 seconds for a
+  database connection and its query is cancelled after 2 seconds. Further
+  requests are answered `503` with `Retry-After`, without touching the
+  database, and the page asks the visitor to try again later. Keep the number
+  well below harvest's database pool size, so lookups cannot take the
+  connections that casting a vote needs.
+- **The gateway** that publishes `/api/public/locate-ballot` must rate-limit
+  it per client address and cap its total rate. Harvest's own limit protects
+  the database, not harvest's request handling, and it does not tell clients
+  apart. Do not publish the route without these limits.
+
 ## Dedicated kiosk URLs
 
 An environment can expose kiosk voting through separate voting portal and
