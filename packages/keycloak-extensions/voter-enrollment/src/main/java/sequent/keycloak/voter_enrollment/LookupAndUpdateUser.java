@@ -473,6 +473,14 @@ public class LookupAndUpdateUser implements Authenticator, AuthenticatorFactory 
     } catch (IOException | InterruptedException e) {
       e.printStackTrace();
       context.getEvent().error("Error generating approval: " + e.getMessage());
+      context.failureChallenge(
+          AuthenticationFlowError.INTERNAL_ERROR,
+          EnrollmentDocumentPolicy.forRegistrationRoute(
+              context,
+              context
+                  .form()
+                  .setError(Utils.ERROR_GENERATING_APPROVAL, sessionId)
+                  .createErrorPage(Response.Status.INTERNAL_SERVER_ERROR)));
       return;
     }
 
