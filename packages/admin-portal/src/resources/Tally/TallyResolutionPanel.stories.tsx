@@ -29,6 +29,8 @@ interface Scenario {
     ties: boolean
     /** Whether applying the resolutions fails. */
     submitFails: boolean
+    /** Whether the ties are the two seats of one council tie instead. */
+    seats: boolean
     onResolutionSubmitted: () => void
 }
 
@@ -77,6 +79,70 @@ const resolutions = [
     },
 ]
 
+// Alice, Bob and Erin tie for two council seats left to an external procedure:
+// one record per seat. The first went to Alice; the second, Bob and Erin left, to Bob.
+const ERIN_ID = storyId(5, 5)
+const FIRST_SEAT_ID = storyId(5, 3)
+const SECOND_SEAT_ID = storyId(5, 4)
+const seatResolutions = [
+    {
+        ...scope,
+        id: SECOND_SEAT_ID,
+        tally_session_id: STORY_IDS.tallySession,
+        contest_id: STORY_IDS.contest,
+        resolution_type: "tie_break",
+        status: "resolved",
+        resolution_data: {
+            tied_candidate_ids: [STORY_IDS.secondCandidate, ERIN_ID],
+            vote_count: 20,
+            method_used: "external-procedure",
+            resolved_by_candidate_id: STORY_IDS.secondCandidate,
+        },
+        resolved_at: FIXED_TIME,
+        resolved_by_user: "admin",
+        created_at: "2025-01-01T10:00:00.000Z",
+        last_updated_at: FIXED_TIME,
+    },
+    {
+        ...scope,
+        id: FIRST_SEAT_ID,
+        tally_session_id: STORY_IDS.tallySession,
+        contest_id: STORY_IDS.contest,
+        resolution_type: "tie_break",
+        status: "resolved",
+        resolution_data: {
+            tied_candidate_ids: [STORY_IDS.candidate, STORY_IDS.secondCandidate, ERIN_ID],
+            vote_count: 20,
+            method_used: "external-procedure",
+            resolved_by_candidate_id: STORY_IDS.candidate,
+        },
+        resolved_at: FIXED_TIME,
+        resolved_by_user: "admin",
+        created_at: "2025-01-01T09:00:00.000Z",
+        last_updated_at: FIXED_TIME,
+    },
+]
+
+/** The tally data with Erin standing for the council beside Alice and Bob. */
+const seatsTallyData = () => {
+    const tally = tallyData()
+    const [alice] = tally.sequent_backend_candidate
+    return {
+        ...tally,
+        sequent_backend_candidate: [
+            ...tally.sequent_backend_candidate,
+            {
+                ...alice,
+                id: ERIN_ID,
+                presentation: JSON.stringify({
+                    i18n: {en: {name: "Erin Example", alias: "Erin"}},
+                    sort_order: 2,
+                }),
+            },
+        ],
+    }
+}
+
 // The council contest is tallied in both areas, the deputy contest only in the north.
 const sessionContests = [
     [STORY_IDS.contest, STORY_IDS.election, STORY_IDS.area],
@@ -97,7 +163,7 @@ const sessionContests = [
 const meta = {
     title: "Admin/Tally/TallyResolutionPanel",
     component: TallyResolutionPanel,
-    args: {ties: true, submitFails: false, onResolutionSubmitted: fn()},
+    args: {ties: true, submitFails: false, seats: false, onResolutionSubmitted: fn()},
     argTypes: {onResolutionSubmitted: {table: {disable: true}}},
     parameters: {
         expectedFailure: {
@@ -107,7 +173,11 @@ const meta = {
     },
     beforeEach: async ({args}) => {
         data = resourceBoundary({
-            sequent_backend_tally_session_resolution: args.ties ? resolutions : [],
+            sequent_backend_tally_session_resolution: args.ties
+                ? args.seats
+                    ? seatResolutions
+                    : resolutions
+                : [],
             sequent_backend_tally_session_contest: sessionContests,
         })
         graphql = graphqlBoundary(
@@ -131,9 +201,9 @@ const meta = {
         )
         await graphql.ready
     },
-    render: ({onResolutionSubmitted}) => (
+    render: ({onResolutionSubmitted, seats}) => (
         <AdminStoryProvider boundary={graphql} dataProvider={data.provider}>
-            <TallyStoryContext data={tallyData()}>
+            <TallyStoryContext data={seats ? seatsTallyData() : tallyData()}>
                 <TallyResolutionPanel
                     tallySession={tallySession(EStoryWorkflow.TALLY, {
                         execution_status: ITallyExecutionStatus.AWAITING_INPUT,
@@ -244,7 +314,11 @@ export const ResolveTieAndApply: Story = {
                     election_event_id: EVENT_ID,
                     tally_session_id: STORY_IDS.tallySession,
                     resolutions: [
-                        {contest_id: STORY_IDS.contest, selected_candidate_id: STORY_IDS.candidate},
+                        {
+                            contest_id: STORY_IDS.contest,
+                            selected_candidate_id: STORY_IDS.candidate,
+                            resolution_id: PENDING_ID,
+                        },
                     ],
                 },
                 headers: expect.objectContaining({"x-hasura-role": "tally-resolution-submit"}),
@@ -287,6 +361,39 @@ export const ChangeAResolvedTie: Story = {
                     {
                         contest_id: STORY_IDS.secondContest,
                         selected_candidate_id: TALLY_IDS.secondDeputyCandidate,
+                        resolution_id: RESOLVED_ID,
+                    },
+                ],
+            ])
+        )
+    },
+}
+
+const FIRST_SEAT_TITLE = /^Tie Resolved: Council \| Members \| Global \| Tied: Alice, Bob, Erin$/
+const SECOND_SEAT_TITLE = /^Tie Resolved: Council \| Members \| Global \| Tied: Bob, Erin$/
+
+export const ReviseTheFirstSeatOfATie: Story = {
+    args: {seats: true},
+    parameters: selectionDefects,
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        // Each seat's record is listed, told apart by the candidates it tied.
+        await expect(await item(canvasElement, SECOND_SEAT_TITLE)).toBeVisible()
+        await userEvent.click(await item(canvasElement, FIRST_SEAT_TITLE))
+        await expect(canvas.getByRole("combobox")).toHaveValue("Alice")
+        await userEvent.click(canvas.getByRole("button", {name: "Undo Resolution"}))
+        await chooseCandidate(canvasElement, "Erin")
+        await userEvent.click(canvas.getByRole("button", {name: "Save"}))
+        // Only the first seat waits to be applied.
+        await expect(canvas.getAllByText("Pending calculation")).toHaveLength(1)
+        await userEvent.click(applyButton(canvasElement))
+        await waitFor(() =>
+            expect(graphql.calls.map(({variables}) => variables.resolutions)).toEqual([
+                [
+                    {
+                        contest_id: STORY_IDS.contest,
+                        selected_candidate_id: ERIN_ID,
+                        resolution_id: FIRST_SEAT_ID,
                     },
                 ],
             ])
