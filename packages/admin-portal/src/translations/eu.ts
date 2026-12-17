@@ -4035,6 +4035,7 @@ const basqueTranslation: TranslationType = {
             },
             pendingResolutions: {
                 round: "Txanda {{round}}",
+                tiedAmong: "Berdinduta: {{candidates}}",
                 tieResolutionRequired: "Berdinketa ebazpena beharrezkoa",
                 tieResolved: "Berdinketa ebatzita",
                 globalArea: "Globala",

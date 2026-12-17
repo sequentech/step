@@ -4628,6 +4628,7 @@ const englishTranslation = {
             },
             pendingResolutions: {
                 round: "Round {{round}}",
+                tiedAmong: "Tied: {{candidates}}",
                 tieResolutionRequired: "Tie Resolution Required",
                 tieResolved: "Tie Resolved",
                 globalArea: "Global",

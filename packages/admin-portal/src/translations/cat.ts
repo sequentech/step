@@ -4063,6 +4063,7 @@ const catalanTranslation: TranslationType = {
             },
             pendingResolutions: {
                 round: "Ronda {{round}}",
+                tiedAmong: "Empatats: {{candidates}}",
                 tieResolutionRequired: "Cal resolució d'empat",
                 tieResolved: "Empat resolt",
                 globalArea: "Global",

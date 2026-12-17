@@ -4086,6 +4086,7 @@ const frenchTranslation: TranslationType = {
             },
             pendingResolutions: {
                 round: "Tour {{round}}",
+                tiedAmong: "À égalité : {{candidates}}",
                 tieResolutionRequired: "Résolution de partage requise",
                 tieResolved: "Partage résolu",
                 globalArea: "Global",

@@ -230,3 +230,11 @@ rules. See "Random elections" in the battery run guide
   same tie), keep Harbour's three-way tie pending, keep the candidates the first run's lot drew for
   Council (each draw carried from the first run's seed and results event) and draw from a fresh
   seed of its own.
+- The stack's two-seat case runs the pinned `random-elections/stack-external-tie-two-seats.json`:
+  Board ties Ada, Bo and Cy for two seats under an external procedure, and windmill keeps one
+  tie-break record per seat. The case gives the first seat to Ada and, once the rerun waits for
+  the seat Bo and Cy tie for, the second to Bo; the rerun elects Ada and Bo. It then revises the
+  first seat for Cy by naming its record (`step-cli step submit-tally-resolution
+  --resolution-id`): the first record must give the seat to Cy and the second still to Bo. The
+  rerun waits for the seat Ada and Bo now tie for (no record decides that tie); giving it to Ada
+  elects Cy and Ada.
