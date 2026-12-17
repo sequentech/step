@@ -42,6 +42,11 @@ function namedByResults(tally: AdminTallyDocument): Tables {
         ).map((row) => ({...scope, id: row[key], ...extra(row)}))
     const {results} = tally
     const sessionElections = (tally.tallySession.election_ids as string[] | undefined) ?? []
+    // An area's name, from the first of its rows that has one: the area-contest results
+    // name no area, and would otherwise leave it without its name.
+    const areaRows = [...results.areas, ...results.areaContests]
+    const areaName = (areaId: unknown) =>
+        areaRows.find((row) => row.area_id === areaId && row.name)?.name ?? null
     return {
         [T("election_event")]: [{...scope, id: tally.electionEventId}],
         [T("election")]: unique(
@@ -57,8 +62,8 @@ function namedByResults(tally: AdminTallyDocument): Tables {
         [T("candidate")]: unique(results.candidates, "candidate_id", (row) => ({
             contest_id: row.contest_id,
         })),
-        [T("area")]: unique([...results.areas, ...results.areaContests], "area_id", (row) => ({
-            name: row.name,
+        [T("area")]: unique(areaRows, "area_id", (row) => ({
+            name: areaName(row.area_id),
         })),
         [T("area_contest")]: Array.from(
             new Map(

@@ -282,7 +282,12 @@ reference count to a product result. Each rule in it cites the product code it r
   seats and the seat it fills. A tie the contest leaves to an external procedure has no draw. A
   tie of no votes, as in a contest nobody voted in, is a tie like any other.
 - The stack lane lets velvet draw its seed, and checks that every lot of a tally run names the one
-  seed its results event records (`annotations.lot`). Windmill pauses a tally whose contest has a
+  seed its results event records (`annotations.lot`). A draw, or a tie the run carried, recorded as
+  carried from an earlier run must name a seed and results event the harness saw an earlier run of
+  the same tally session draw from: none in the core lane or in a session's first run, so there
+  any carried draw fails; the first run's seed and results event in the tie-break case's rerun. The
+  record under test names its own origin, so redoing the draw from that seed alone would let any
+  draw pass as carried. Windmill pauses a tally whose contest has a
   tie left to an external procedure until an administrator resolves it, so the stack runs a drawn
   election with its ties settled by lot; a tie in an area's breakdown does not pause it and stays
   pending.
@@ -294,8 +299,9 @@ reference count to a product result. Each rule in it cites the product code it r
   calls) and waits for the rerun. The rerun must store new results that elect Bo by the resolution
   in Mayor and in City, whose tie is the same, keep Harbour's other tie pending, keep the candidates
   the first run's lots drew for Council, with each draw carried from the first run's seed and
-  results event, and draw from a fresh seed of its own. Every rerun of a tally session keeps the draws of the ties it finds
-  unchanged this way (see "Draws carried from an earlier run" in the velvet pipes documentation).
+  results event, and draw from a fresh seed of its own. Every rerun of a tally session keeps the draws of the ties any
+  earlier run of the session drew, where it finds them unchanged, even after runs that did not
+  meet them (see "Draws carried from an earlier run" in the velvet pipes documentation).
 - The two-seat case runs `tally/random-elections/stack-external-tie-two-seats.json`: Board ties
   Ada, Bo and Cy for two seats under an external procedure, one tie-break record per seat. The
   case gives the first seat to Ada and the second to Bo, then revises the first seat for Cy with

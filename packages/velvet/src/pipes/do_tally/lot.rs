@@ -32,8 +32,20 @@
 //! ([`LotSeedRecord`], `lot.json`): the seed and the carried ties replay the
 //! tally, and the settled ties are what a later tally carries.
 //!
-//! The algorithm, [`LOT_ALGORITHM`], is fully specified so an auditor can redo
-//! a draw without velvet:
+//! Every record names the algorithm that drew it ([`LotAlgorithm`]), and
+//! velvet redoes a draw by the algorithm its record names: a tally draws its
+//! own ties by the current one, [`LOT_ALGORITHM`], and replays a tie carried
+//! from an earlier tally, or checks an earlier record, by the one that drew
+//! it. So velvet keeps every algorithm it ever recorded: a later algorithm is
+//! a new [`LotAlgorithm`] variant, with a new name, made the current one,
+//! while the earlier ones stay and keep drawing exactly as before (their
+//! names and draws are pinned by tests), or a rerun of a tally session that
+//! holds their ties could no longer replay them. A name velvet does not know
+//! is an error, never a draw by another algorithm.
+//!
+//! The algorithm `velvet-lot-v1:sha256-chacha20-rejection`
+//! ([`LotAlgorithm::V1`]) is fully specified so an auditor can redo a draw
+//! without velvet:
 //! - the draw's key is SHA-256 of: the algorithm name, a zero byte, the 32
 //!   seed bytes, the scope, a zero byte, the round in decimal (empty for none),
 //!   a zero byte, the votes in decimal, a zero byte, and each tied candidate's
@@ -54,8 +66,59 @@ use sha2::{Digest, Sha256};
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
-/// The name and version of the draw procedure, recorded with every draw.
-pub const LOT_ALGORITHM: &str = "velvet-lot-v1:sha256-chacha20-rejection";
+/// A draw procedure velvet recorded, by the name it records. Velvet never
+/// drops one (see the module's documentation): a new procedure is a new
+/// variant, and [`LotAlgorithm::CURRENT`] names the one fresh draws use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LotAlgorithm {
+    /// SHA-256 keyed ChaCha20 with rejection sampling (the module's
+    /// documentation).
+    V1,
+}
+
+impl LotAlgorithm {
+    /// The procedure a tally draws its own ties by.
+    pub const CURRENT: LotAlgorithm = LotAlgorithm::V1;
+    /// Every procedure velvet ever recorded, each of which it replays.
+    pub const ALL: [LotAlgorithm; 1] = [LotAlgorithm::V1];
+
+    /// The name the procedure is recorded by: never changed once recorded.
+    pub const fn name(self) -> &'static str {
+        match self {
+            LotAlgorithm::V1 => "velvet-lot-v1:sha256-chacha20-rejection",
+        }
+    }
+
+    /// The procedure a record names. An unknown name is an error.
+    pub fn from_name(name: &str) -> Result<Self, String> {
+        Self::ALL
+            .into_iter()
+            .find(|algorithm| algorithm.name() == name)
+            .ok_or_else(|| format!("Unknown lot algorithm {name:?}"))
+    }
+
+    /// The index this procedure draws from `seed` in `scope` among `sorted`
+    /// (not empty), each with `vote_count` votes in `round`.
+    fn draw(
+        self,
+        seed: &LotSeed,
+        scope: &str,
+        round: Option<u64>,
+        vote_count: u64,
+        sorted: &[String],
+    ) -> u64 {
+        match self {
+            LotAlgorithm::V1 => {
+                let mut rng = tie_stream_v1(seed, scope, round, vote_count, sorted);
+                index_below(&mut rng, sorted.len() as u64)
+            }
+        }
+    }
+}
+
+/// The name of the draw procedure a tally draws its own ties by, recorded
+/// with every draw ([`LotAlgorithm::CURRENT`]).
+pub const LOT_ALGORITHM: &str = LotAlgorithm::CURRENT.name();
 /// Seed length in bytes.
 pub const LOT_SEED_BYTES: usize = 32;
 /// The file in the do-tally output that records the tally's seed and ties.
@@ -429,8 +492,10 @@ pub struct Lot {
     draws: Vec<LotDraw>,
 }
 
-/// The stream of one draw (see the module's documentation).
-fn tie_stream(
+/// The stream of one draw of [`LotAlgorithm::V1`] (see the module's
+/// documentation). Its key hashes V1's own name, whatever the current
+/// algorithm is.
+fn tie_stream_v1(
     seed: &LotSeed,
     scope: &str,
     round: Option<u64>,
@@ -438,7 +503,7 @@ fn tie_stream(
     sorted: &[String],
 ) -> ChaCha20Rng {
     let mut hasher = Sha256::new();
-    hasher.update(LOT_ALGORITHM.as_bytes());
+    hasher.update(LotAlgorithm::V1.name().as_bytes());
     hasher.update([0u8]);
     hasher.update(seed.bytes());
     hasher.update(scope.as_bytes());
@@ -470,8 +535,8 @@ fn index_below(rng: &mut ChaCha20Rng, n: u64) -> u64 {
     }
 }
 
-/// The index `seed` draws in `scope` among `sorted` (not empty), each with
-/// `vote_count` votes in `round`.
+/// The index `seed` draws by the current algorithm in `scope` among `sorted`
+/// (not empty), each with `vote_count` votes in `round`.
 fn draw_from(
     seed: &LotSeed,
     scope: &str,
@@ -479,8 +544,7 @@ fn draw_from(
     vote_count: u64,
     sorted: &[String],
 ) -> u64 {
-    let mut rng = tie_stream(seed, scope, round, vote_count, sorted);
-    index_below(&mut rng, sorted.len() as u64)
+    LotAlgorithm::CURRENT.draw(seed, scope, round, vote_count, sorted)
 }
 
 impl Lot {
@@ -584,21 +648,21 @@ impl Lot {
 }
 
 /// Redoes the draws of `record` and says whether they are the recorded
-/// ones: each draw from the record's seed in its scope, or, for a carried
-/// draw, from its origin's seed. Velvet checks every carried tie with it
-/// before a tally ([`LotTie::check`]); an auditor can check any record.
+/// ones: each draw from the record's seed in its scope by the algorithm the
+/// record names, or, for a carried draw, from its origin's seed by the
+/// algorithm its origin names. Velvet checks every carried tie with it
+/// before a tally ([`LotTie::check`]); an auditor can check any record. An
+/// algorithm velvet does not know is an error.
 pub fn replays(record: &LotRecord) -> Result<bool, String> {
-    if record.algorithm != LOT_ALGORITHM {
-        return Err(format!("Unknown lot algorithm {:?}", record.algorithm));
-    }
+    let own_algorithm = LotAlgorithm::from_name(&record.algorithm)?;
     let own = LotSeed::from_hex(&record.seed)?;
     for (number, draw) in record.draws.iter().enumerate() {
-        let seed = match &draw.carried_from {
-            Some(origin) if origin.algorithm != LOT_ALGORITHM => {
-                return Err(format!("Unknown lot algorithm {:?}", origin.algorithm));
-            }
-            Some(origin) => LotSeed::from_hex(&origin.seed)?,
-            None => own,
+        let (algorithm, seed) = match &draw.carried_from {
+            Some(origin) => (
+                LotAlgorithm::from_name(&origin.algorithm)?,
+                LotSeed::from_hex(&origin.seed)?,
+            ),
+            None => (own_algorithm, own),
         };
         let mut sorted = draw.tied_candidate_ids.clone();
         sorted.sort();
@@ -609,7 +673,7 @@ pub fn replays(record: &LotRecord) -> Result<bool, String> {
         {
             return Ok(false);
         }
-        let index = draw_from(&seed, &record.scope, draw.round, draw.vote_count, &sorted);
+        let index = algorithm.draw(&seed, &record.scope, draw.round, draw.vote_count, &sorted);
         if index != draw.chosen_index || sorted[index as usize] != draw.chosen_candidate_id {
             return Ok(false);
         }
@@ -800,6 +864,39 @@ mod tests {
         let settled = book.settled();
         assert_eq!(settled.len(), 4);
         assert!(settled.iter().all(|tie| tie.origin == own.origin()));
+    }
+
+    /// Velvet replays a draw by the algorithm its record names, and keeps
+    /// every algorithm it ever recorded under the name it recorded: a rerun
+    /// of a tally session carries the ties of its earlier runs, by whichever
+    /// algorithm drew them. A name velvet does not know is refused.
+    #[test]
+    fn a_draw_replays_by_the_algorithm_its_record_names() {
+        assert_eq!(
+            LotAlgorithm::V1.name(),
+            "velvet-lot-v1:sha256-chacha20-rejection",
+            "a recorded name never changes"
+        );
+        assert_eq!(LOT_ALGORITHM, LotAlgorithm::CURRENT.name());
+        assert!(LotAlgorithm::ALL.contains(&LotAlgorithm::CURRENT));
+        for algorithm in LotAlgorithm::ALL {
+            assert_eq!(LotAlgorithm::from_name(algorithm.name()), Ok(algorithm));
+        }
+        let seed = LotSeed::from_hex(SEED).unwrap();
+        let mut lot = seed.stream("scope");
+        lot.draw("c", None, 2, &ids(&["a", "b", "c"]));
+        let mut record = lot.record();
+        assert_eq!(record.algorithm, LotAlgorithm::V1.name());
+        assert!(replays(&record).unwrap());
+        record.algorithm = "velvet-lot-v9:unknown".to_string();
+        let unknown = replays(&record).unwrap_err();
+        assert_eq!(unknown, "Unknown lot algorithm \"velvet-lot-v9:unknown\"");
+        // A carried tie of an unknown algorithm is refused before the tally.
+        let mut carried = settled_tie(seed, 1, 3, &["a", "b", "c"]);
+        assert!(LotBook::new(seed, vec![carried.clone()]).is_ok());
+        carried.origin.algorithm = "velvet-lot-v9:unknown".to_string();
+        let refused = LotBook::new(seed, vec![carried]).unwrap_err();
+        assert!(refused.contains("Unknown lot algorithm"), "{refused}");
     }
 
     #[test]
