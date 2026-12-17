@@ -165,12 +165,6 @@ const meta = {
     component: TallyResolutionPanel,
     args: {ties: true, submitFails: false, seats: false, onResolutionSubmitted: fn()},
     argTypes: {onResolutionSubmitted: {table: {disable: true}}},
-    parameters: {
-        expectedFailure: {
-            reason: "The pending resolution chip has white text on orange below 4.5 contrast.",
-            a11y: ["color-contrast"],
-        },
-    },
     beforeEach: async ({args}) => {
         data = resourceBoundary({
             sequent_backend_tally_session_resolution: args.ties
@@ -221,15 +215,6 @@ const meta = {
 export default meta
 type Story = StoryObj<Scenario>
 
-const selectionDefects = {
-    expectedFailure: {
-        reason:
-            "The candidate picker is an Autocomplete without a label, and the pending " +
-            "resolution chip has white text on orange below 4.5 contrast.",
-        a11y: ["label", "color-contrast"],
-    },
-}
-
 const PENDING_TITLE = /^Tie Resolution Required: Council \| Members \| Global \| Round 2/
 const RESOLVED_TITLE = /^Tie Resolved: Deputy \| Deputy \| North district/
 
@@ -273,7 +258,6 @@ export const Populated: Story = {
 }
 
 export const PendingTieDetails: Story = {
-    parameters: selectionDefects,
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await userEvent.click(await item(canvasElement, PENDING_TITLE))
@@ -295,7 +279,6 @@ export const PendingTieDetails: Story = {
 }
 
 export const ResolveTieAndApply: Story = {
-    parameters: selectionDefects,
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
         await decidePendingTie(canvasElement)
@@ -330,7 +313,6 @@ export const ResolveTieAndApply: Story = {
 }
 
 export const UndoADecision: Story = {
-    parameters: selectionDefects,
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await decidePendingTie(canvasElement)
@@ -343,7 +325,6 @@ export const UndoADecision: Story = {
 }
 
 export const ChangeAResolvedTie: Story = {
-    parameters: selectionDefects,
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await userEvent.click(await item(canvasElement, RESOLVED_TITLE))
@@ -374,7 +355,6 @@ const SECOND_SEAT_TITLE = /^Tie Resolved: Council \| Members \| Global \| Tied: 
 
 export const ReviseTheFirstSeatOfATie: Story = {
     args: {seats: true},
-    parameters: selectionDefects,
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         // Each seat's record is listed, told apart by the candidates it tied.
@@ -403,7 +383,6 @@ export const ReviseTheFirstSeatOfATie: Story = {
 
 export const SubmitFailure: Story = {
     args: {submitFails: true},
-    parameters: selectionDefects,
     play: async ({canvasElement, args}) => {
         const canvas = within(canvasElement)
         await decidePendingTie(canvasElement)
@@ -422,7 +401,6 @@ export const SubmitFailure: Story = {
 
 export const FilterByStatus: Story = {
     // Only the resolved tie is left, and nothing is selected.
-    parameters: {expectedFailure: null},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
         await item(canvasElement, PENDING_TITLE)
@@ -440,7 +418,7 @@ export const FilterByStatus: Story = {
 
 export const NoTies: Story = {
     args: {ties: false},
-    parameters: {widgets: [], expectedFailure: null},
+    parameters: {widgets: []},
     play: async ({canvasElement}) => {
         await waitFor(() =>
             expect(data.calls.map(({args}) => args[0])).toContain(
