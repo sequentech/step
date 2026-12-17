@@ -715,6 +715,13 @@ const spanishTranslation: TranslationType = {
                     noDecodedBallots:
                         "La Votación Ponderada por Votantes no puede combinarse con la inclusión de papeletas descifradas en los resultados",
                 },
+                tallyPartialResultsPolicy: {
+                    policyLabel: "Política de resultados parciales del recuento",
+                    options: {
+                        "each-run": "Actualizar en cada ejecución",
+                        "when-complete": "Solo al completarse",
+                    },
+                },
                 delegatedVotingPolicy: {
                     policyLabel: "Política de Votación Delegada",
                     options: {

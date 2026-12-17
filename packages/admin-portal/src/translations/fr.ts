@@ -716,6 +716,13 @@ const frenchTranslation: TranslationType = {
                     noDecodedBallots:
                         "Le Vote Pondéré par Électeurs ne peut pas être combiné avec l'inclusion des bulletins déchiffrés dans les résultats",
                 },
+                tallyPartialResultsPolicy: {
+                    policyLabel: "Politique des résultats partiels du dépouillement",
+                    options: {
+                        "each-run": "Mettre à jour à chaque exécution",
+                        "when-complete": "Uniquement une fois terminé",
+                    },
+                },
                 delegatedVotingPolicy: {
                     policyLabel: "Politique de vote délégué",
                     options: {

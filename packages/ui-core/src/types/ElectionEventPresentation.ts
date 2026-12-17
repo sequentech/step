@@ -104,6 +104,15 @@ export enum EElectionEventDelegatedVotingPolicy {
     DISABLED = "disabled",
 }
 
+/**
+ * Whether a tally recomputes its results, results tables and reports each
+ * time trustees post more decrypted batches, or only once every batch is in.
+ */
+export enum EElectionEventTallyPartialResultsPolicy {
+    EACH_RUN = "each-run",
+    WHEN_COMPLETE = "when-complete",
+}
+
 export enum EVoterCertificatePolicy {
     ENABLED = "enabled",
     DISABLED = "disabled",
@@ -269,6 +278,7 @@ export interface IElectionEventPresentation {
     voter_certificate_policy?: EVoterCertificatePolicy
     results_website?: string
     delegated_voting_policy: EElectionEventDelegatedVotingPolicy
+    tally_partial_results_policy?: EElectionEventTallyPartialResultsPolicy
     voting_portal_datetime_format?: VotingPortalDateTimeFormat
     /**
      * An `ENumberFormatPolicy` code. Events saved before the policy existed

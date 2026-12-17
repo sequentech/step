@@ -704,6 +704,13 @@ const englishTranslation = {
                     noDecodedBallots:
                         "Weighted Voting for Voters cannot be combined with including decoded ballots in the results",
                 },
+                tallyPartialResultsPolicy: {
+                    policyLabel: "Tally Partial Results Policy",
+                    options: {
+                        "each-run": "Update on each run",
+                        "when-complete": "Only when complete",
+                    },
+                },
                 delegatedVotingPolicy: {
                     policyLabel: "Delegated Voting Policy",
                     options: {

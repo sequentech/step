@@ -712,6 +712,13 @@ const galegoTranslation: TranslationType = {
                     noDecodedBallots:
                         "A Votación Ponderada por Votantes non pode combinarse coa inclusión de papeletas descifradas nos resultados",
                 },
+                tallyPartialResultsPolicy: {
+                    policyLabel: "Política de resultados parciais do reconto",
+                    options: {
+                        "each-run": "Actualizar en cada execución",
+                        "when-complete": "Só ao completarse",
+                    },
+                },
                 delegatedVotingPolicy: {
                     policyLabel: "Política de Voto Delegado",
                     options: {

@@ -716,6 +716,13 @@ const catalanTranslation: TranslationType = {
                     noDecodedBallots:
                         "La Votació Ponderada per Votants no es pot combinar amb la inclusió de paperetes desxifrades als resultats",
                 },
+                tallyPartialResultsPolicy: {
+                    policyLabel: "Política de resultats parcials del recompte",
+                    options: {
+                        "each-run": "Actualitza a cada execució",
+                        "when-complete": "Només en completar-se",
+                    },
+                },
                 delegatedVotingPolicy: {
                     policyLabel: "Política de Votació Delegada",
                     options: {

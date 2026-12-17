@@ -713,6 +713,13 @@ const dutchTranslation: TranslationType = {
                     noDecodedBallots:
                         "Gewogen Stemmen per Kiezer kan niet worden gecombineerd met het opnemen van ontsleutelde stembiljetten in de resultaten",
                 },
+                tallyPartialResultsPolicy: {
+                    policyLabel: "Beleid voor gedeeltelijke telresultaten",
+                    options: {
+                        "each-run": "Bij elke uitvoering bijwerken",
+                        "when-complete": "Alleen wanneer voltooid",
+                    },
+                },
                 delegatedVotingPolicy: {
                     policyLabel: "Gedelegeerd stembeleid",
                     options: {
