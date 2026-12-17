@@ -16,6 +16,7 @@ use tokio::runtime::Builder;
 use tracing::{event, Level};
 use windmill::services::celery_app::{self as celery_cfg, Queue};
 use windmill::services::electoral_log_outbox::{DeliverySettings, RelaySettings};
+use windmill::services::electoral_log_queue::DispatcherSettings;
 use windmill::services::probe::{setup_probe, AppName};
 use windmill::services::tasks_semaphore::init_semaphore;
 
@@ -124,6 +125,7 @@ async fn async_main(opt: CeleryOpt) -> Result<()> {
 
             let celery_app = celery_cfg::get_celery_app().await;
             celery_app.display_pretty().await;
+            DispatcherSettings::from_env().context("Invalid electoral log dispatcher settings")?;
             let queues: Vec<String> = queues_input
                 .iter()
                 .map(|queue_name| {
