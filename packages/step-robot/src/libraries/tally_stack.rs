@@ -312,6 +312,14 @@ fn review_failure(code: i32, output: &str) -> Option<String> {
 /// whole error. Hasura gives step-cli only that message for such an answer, never
 /// harvest's status or body; any other failure (no answer, a refused token, a
 /// GraphQL error) reads otherwise.
+///
+/// Harvest's reason is not read: Hasura keeps the start of the plain-text body
+/// in the error's `extensions.internal`, but for these commands step-cli
+/// prints only the errors' messages (`tally-sheet create` and `review` in
+/// `packages/step-cli/src/commands/tally_sheet.rs`, `start-key-ceremony` in
+/// `start_key_ceremony.rs`), so the reason never reaches the harness. What
+/// stays stored after the refusal (the sheet still approved at version 1, no
+/// sheet or ceremony stored) is what the cases check instead.
 fn plain_text_refusal(message: &str, text: &str) -> bool {
     let expected = format!("{text}: {PLAIN_TEXT_REFUSAL}");
     message.lines().any(|line| {
@@ -1447,13 +1455,17 @@ impl TallyStack {
                 if matches(&logs_of(&executions)) {
                     return Ok(Some(()));
                 }
-                if session.get("execution_status") == Some(&json!(TALLY_FAILED)) {
-                    return Err(Error::Fail(assertion(format!(
+                match session.get("execution_status").and_then(Json::as_str) {
+                    Some(TALLY_FAILED) => Err(Error::Fail(assertion(format!(
                         "{failure}: the tally failed: {}",
                         tally_failure(executions.first().and_then(|row| row.get("status")))
-                    ))));
+                    )))),
+                    // An ended session logs nothing more.
+                    Some(ended) if TALLY_ENDED.contains(&ended) => Err(Error::Fail(assertion(
+                        format!("{failure}: the tally ended {ended} without that log"),
+                    ))),
+                    _ => Ok(None),
                 }
-                Ok(None)
             },
             900,
             5.0,
@@ -1982,7 +1994,13 @@ keyword!(kw_refused_plain, |me, ctx, args| {
     let wanted = text(args, "text")?;
     me.refused_mentioning(ctx, &wanted)?;
     match &me.base.last_outcome {
-        Some(outcome) if plain_text_refusal(&outcome.message, &wanted) => Ok(()),
+        Some(outcome) if plain_text_refusal(&outcome.message, &wanted) => {
+            ctx.info(
+                "Answered in plain text; step-cli prints no more of harvest's answer, so its \
+                 reason is not read (the stored state is checked next).",
+            );
+            Ok(())
+        }
         other => Err(assertion(format!(
             "Expected step-cli to report {} from a refusal answered in plain text; {}",
             py::repr_str(&format!("{wanted}: {PLAIN_TEXT_REFUSAL}")),
@@ -3763,6 +3781,32 @@ mod session_watch {
             outcome
                 .message
                 .contains("the tally failed: TRUSTEE_HALTED: t1 halted"),
+            "{}",
+            outcome.message
+        );
+    }
+
+    /// Review F13: a session that ended in SUCCESS without the log was waited
+    /// on for 900 seconds.
+    #[test]
+    fn a_tally_that_succeeded_ends_the_wait_for_its_log() {
+        if !in_child(
+            module_path!(),
+            "a_tally_that_succeeded_ends_the_wait_for_its_log",
+            &[],
+        ) {
+            return;
+        }
+        let _http = serve(
+            |_| json!("SUCCESS"),
+            |_| json!([{"status": {"logs": [{"log_text": "other"}]}}]),
+        );
+        let outcome = run("The tally is held with a log mentioning \"never logged\"");
+        assert_eq!(outcome.status, Status::Fail, "{}", outcome.message);
+        assert!(
+            outcome
+                .message
+                .contains("the tally ended SUCCESS without that log"),
             "{}",
             outcome.message
         );

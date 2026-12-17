@@ -13,8 +13,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 use super::model::{
-    Algorithm, Ballot, BlankPolicy, CandidateKind, Contest, Election, InvalidPolicy, OverPolicy,
-    RankPolicy, SheetStatus, TieBreaking, Vote,
+    Algorithm, Ballot, BlankPolicy, Contest, Election, InvalidPolicy, OverPolicy, RankPolicy,
+    SheetStatus, TieBreaking, Vote,
 };
 
 /// How the count classifies one vote (`classify_ballot`,
@@ -192,6 +192,37 @@ pub struct Tally {
     pub candidates: BTreeMap<String, u64>,
     /// The elected candidates in winning order (`MarkWinners::get_winners`).
     pub winners: Vec<String>,
+    /// What only the product publishes; the reference leaves it empty, so
+    /// [`super::check::differences`] skips it and
+    /// [`super::check::invariants`] checks it against the other figures.
+    #[serde(default, skip_serializing_if = "Published::is_empty")]
+    pub published: Published,
+}
+
+/// The winning positions and percentages a result publishes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Published {
+    /// The `winning_position` of each elected candidate, in winning order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub positions: Vec<u64>,
+    /// The percentages of the result, in millionths of a percent, by the
+    /// result's field name (`percentage_total_votes` ...) or
+    /// `candidate <name>` for a candidate's `percentage_votes`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub percentages: BTreeMap<String, u64>,
+}
+
+impl Published {
+    /// Nothing published, as in the reference's count.
+    pub fn is_empty(&self) -> bool {
+        self.positions.is_empty() && self.percentages.is_empty()
+    }
+}
+
+/// A percentage in the unit of [`Published::percentages`].
+pub fn micro_percent(percent: f64) -> u64 {
+    // The percentages are in [0, 100] (velvet clamps them).
+    (percent.clamp(0.0, 100.0) * 1_000_000.0).round() as u64
 }
 
 impl Tally {
@@ -226,10 +257,24 @@ pub struct Round {
     pub eliminated: Vec<String>,
     /// Ballots exhausted so far.
     pub exhausted: u64,
-    /// The candidates of a full tie settled by lot: the winner is any of them.
+    /// The candidates of a full tie settled by lot. In the reference the
+    /// winner is left open: it is whichever of them the product's lot drew.
+    /// In the product's count, the tied candidates its recorded resolution
+    /// names (`tie_resolutions`, method `Random`).
     pub by_lot: Vec<String>,
+    /// The product's count only: the candidate its recorded lot drew
+    /// (`resolved_by_candidate_id` of the round's `Random` resolution).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drawn: Option<String>,
     /// A full tie left to an external procedure.
     pub pending: bool,
+}
+
+impl Round {
+    /// A full tie the reference leaves to the product's lot.
+    pub fn open_lot(&self) -> bool {
+        self.winner.is_none() && !self.by_lot.is_empty()
+    }
 }
 
 /// The reference results of one contest.
@@ -375,7 +420,11 @@ fn count_contest(
         (tally, rounds)
     };
     total.add(&sheets_in(&|_| true));
-    total.winners = winners(contest, &total.candidates);
+    total.winners = if plurality {
+        winners(contest, &total.candidates)
+    } else {
+        runoff_winners(&rounds)
+    };
     ContestCount {
         name: contest.name.clone(),
         contest: total,
@@ -459,7 +508,7 @@ fn sheet_tally(contest: &Contest, sheet: &super::model::Sheet) -> Tally {
         ..Tally::default()
     };
     for (candidate, votes) in contest.candidates.iter().zip(&sheet.votes) {
-        if candidate.kind == CandidateKind::Ordinary {
+        if candidate.kind.counts() {
             tally.candidates.insert(candidate.name.clone(), *votes);
         }
     }
@@ -468,13 +517,13 @@ fn sheet_tally(contest: &Contest, sheet: &super::model::Sheet) -> Tally {
 
 /// `MarkWinners::get_winners`
 /// (`packages/velvet/src/pipes/mark_winners/mark_winners.rs`): the explicit
-/// blank option never wins; more votes first, then the name; as many as the
+/// blank option never wins, a write-in line can; more votes first, then the name; as many as the
 /// contest elects, even with no votes.
 pub fn winners(contest: &Contest, candidates: &BTreeMap<String, u64>) -> Vec<String> {
     let mut ranked: Vec<(&String, u64)> = contest
         .candidates
         .iter()
-        .filter(|candidate| candidate.kind == CandidateKind::Ordinary)
+        .filter(|candidate| candidate.kind.counts())
         .filter_map(|candidate| {
             candidates
                 .get(&candidate.name)
@@ -486,6 +535,21 @@ pub fn winners(contest: &Contest, candidates: &BTreeMap<String, u64>) -> Vec<Str
         .into_iter()
         .take(contest.seats as usize)
         .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// The elected candidate of an instant-runoff contest, from its rounds rather
+/// than from the last round's counts: the round's majority winner; nobody for
+/// a full tie, whose winner the product's lot decides
+/// ([`super::check::differences`] takes it from the product's recorded draw)
+/// or an external procedure has yet to decide (the tally pauses and
+/// "winner determination is left to manual tie-breaking procedures",
+/// `docs/docusaurus/docs/07-developers/07-velvet/05-instant-runoff.md`, Winner Tie).
+pub fn runoff_winners(rounds: &[Round]) -> Vec<String> {
+    rounds
+        .last()
+        .and_then(|round| round.winner.clone())
+        .into_iter()
         .collect()
 }
 
@@ -594,7 +658,7 @@ fn runoff(election: &Election, contest: &Contest, votes: &[(usize, &Vote)]) -> V
 
 #[cfg(test)]
 mod tests {
-    use super::super::model::{Area, Candidate, Mark, Policies, Sheet, VERSION};
+    use super::super::model::{Area, Candidate, CandidateKind, Mark, Policies, Sheet, VERSION};
     use super::*;
 
     fn candidates(names: &[&str]) -> Vec<Candidate> {
@@ -661,6 +725,7 @@ mod tests {
                     position: 0,
                 })
                 .collect(),
+            ..Vote::default()
         }
     }
 
@@ -675,6 +740,7 @@ mod tests {
                     position: position as u64,
                 })
                 .collect(),
+            ..Vote::default()
         }
     }
 
@@ -682,6 +748,7 @@ mod tests {
         Vote {
             explicit_invalid: true,
             marks: Vec::new(),
+            ..Vote::default()
         }
     }
 
@@ -869,11 +936,15 @@ mod tests {
         let round = &by_lot.contests[0].rounds[0];
         assert_eq!(round.by_lot, vec!["Ada", "Bo", "Cy"]);
         assert_eq!(round.winner, None);
-        // The stored winner is the first name among the tied counts.
-        assert_eq!(by_lot.contests[0].contest.winners, vec!["Ada"]);
+        assert!(round.open_lot());
+        // Not the first name among the tied counts: the lot decides, so the
+        // reference leaves the seat to the product's recorded draw.
+        assert!(by_lot.contests[0].contest.winners.is_empty());
         tied.policies.tie_breaking = TieBreaking::ExternalProcedure;
         let pending = count(&election(tied, vec![area("North", None)], ballots));
         assert!(pending.contests[0].rounds[0].pending);
+        // A tie waiting for an external procedure elects nobody yet.
+        assert!(pending.contests[0].contest.winners.is_empty());
     }
 
     #[test]
@@ -903,7 +974,7 @@ mod tests {
         ));
         let result = &count.contests[0];
         assert_eq!(result.rounds[0].by_lot.len(), 3);
-        assert_eq!(result.contest.winners, vec!["Ada"]);
+        assert!(result.contest.winners.is_empty());
         assert_eq!(result.contest.invalid_explicit, 1);
     }
 
@@ -922,6 +993,7 @@ mod tests {
                     position: 2,
                 },
             ],
+            ..Vote::default()
         };
         let judged = judge(&ranked, &gap);
         assert_eq!(judged.class, Class::ImplicitInvalid);

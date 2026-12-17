@@ -6,10 +6,19 @@
 //! `battery_rules publish` builds the ballot styles from the import document
 //! as windmill does on publication; `battery_rules decode` encodes and decodes
 //! every voter's ballot as the voting portal and windmill do and gives the
-//! voting screen's verdict. The ballots the screen lets through are laid out
-//! as windmill hands them to velvet
-//! (`packages/windmill/src/services/ceremonies/velvet_tally.rs`), velvet runs
-//! do-tally and mark-winners, and its result files are read back.
+//! voting screen's verdict. The plaintext integers of the ballots the screen
+//! lets through are laid out as windmill hands them to velvet after
+//! decryption (`ballots.csv` per contest and area,
+//! `packages/windmill/src/services/ceremonies/velvet_tally.rs`); velvet runs
+//! its own decode-ballots, do-tally and mark-winners, and its result files
+//! are read back. Only encryption and the mixnet are left out.
+//!
+//! Each area's census is velvet's input, as windmill gives it from the
+//! voters registered in the area: the core lane writes the area's voters,
+//! who cast a ballot or abstained, so a leaf area's census only shows the
+//! input came through. Velvet sums the census of a contest and of a parent's
+//! aggregate itself (`do_tally.rs`), and the stack lane checks the census
+//! windmill computes from the voters it registered.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -19,20 +28,33 @@ use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 
 use super::document::Document;
-use super::model::{CandidateKind, Election, SheetStatus};
-use super::reference::{ContestCount, Count, Round, Tally};
+use super::model::{Election, SheetStatus};
+use super::reference::{micro_percent, ContestCount, Count, Published, Round, Tally};
 use crate::exec::Ctx;
 use crate::libraries::process::{self, NotFinished};
 use crate::libraries::{election_rules, py, velvet_count};
 
 const TIMEOUT: Duration = Duration::from_secs(300);
-const DECODED_BALLOTS: &str = "decoded_ballots.json";
+const BALLOTS: &str = "default/ballots";
+const BALLOTS_FILE: &str = "ballots.csv";
 const RESULT: &str = "contest_result.json";
 const WINNERS: &str = "winners.json";
 const AGGREGATE: &str = "aggregate";
 const DO_TALLY: &str = "velvet-do-tally";
 const MARK_WINNERS: &str = "velvet-mark-winners";
-const DECODE: &str = "velvet-decode-ballots";
+/// The percentages of a contest result (`ContestResult`,
+/// `packages/velvet/src/pipes/do_tally/do_tally.rs`) that
+/// [`super::check::invariants`] checks.
+pub const PERCENTAGES: [&str; 8] = [
+    "percentage_total_votes",
+    "percentage_total_valid_votes",
+    "percentage_total_invalid_votes",
+    "percentage_total_blank_votes",
+    "percentage_blank_votes_explicit",
+    "percentage_blank_votes_implicit",
+    "percentage_invalid_votes_explicit",
+    "percentage_invalid_votes_implicit",
+];
 /// The electronic channel of the cast ballots.
 const ONLINE: &str = "ONLINE";
 
@@ -157,7 +179,8 @@ fn selection(election: &Election, document: &Document, index: usize) -> Json {
                         .iter()
                         .find(|mark| mark.candidate == candidate)
                         .map_or(-1, |mark| mark.position as i64);
-                    json!({"id": ids.get(candidate), "selected": selected, "write_in_text": null})
+                    json!({"id": ids.get(candidate), "selected": selected,
+                        "write_in_text": vote.write_ins.get(&candidate)})
                 })
                 .collect();
             json!({
@@ -180,7 +203,7 @@ fn sheet(election: &Election, document: &Document, index: usize) -> Option<Json>
     let area_id = document.areas.get(sheet.area)?;
     let mut results = serde_json::Map::new();
     for ((candidate, votes), id) in contest.candidates.iter().zip(&sheet.votes).zip(ids) {
-        if candidate.kind == CandidateKind::Ordinary {
+        if candidate.kind.counts() {
             results.insert(
                 id.clone(),
                 json!({"candidate_id": id, "total_votes": votes}),
@@ -249,8 +272,8 @@ pub fn count(
     let election_dir = format!("election__{}", document.election);
     let configs = inputs.join("default/configs").join(&election_dir);
     let mut refused = Vec::new();
-    // Decoded ballots per contest and area.
-    let mut by_place: HashMap<(usize, usize), Vec<Json>> = HashMap::new();
+    // Plaintext integers per contest and area.
+    let mut by_place: HashMap<(usize, usize), Vec<String>> = HashMap::new();
     for (index, (ballot, verdict)) in election.ballots.iter().zip(&verdicts).enumerate() {
         if verdict["blocks_next"] != Json::Bool(false) {
             refused.push(index);
@@ -262,10 +285,15 @@ pub fn count(
             .flatten()
             .enumerate()
         {
+            let Some(plaintext) = decoded["plaintext"].as_str() else {
+                return Err(format!(
+                    "battery_rules gave no plaintext for contest {contest} of ballot {index}: {decoded}"
+                ));
+            };
             by_place
                 .entry((contest, ballot.area))
                 .or_default()
-                .push(decoded["decoded"].clone());
+                .push(plaintext.to_string());
         }
     }
     let accepted = (election.ballots.len() - refused.len()) as u64;
@@ -337,18 +365,21 @@ pub fn count(
                     "votes_by_channel": channels,
                 }),
             )?;
-            write(
-                &output
-                    .join(DECODE)
-                    .join(&election_dir)
-                    .join(&contest_dir)
-                    .join(format!("area__{area_id}"))
-                    .join(DECODED_BALLOTS),
-                &Json::Array(ballots),
-            )?;
+            let folder = inputs
+                .join(BALLOTS)
+                .join(&election_dir)
+                .join(&contest_dir)
+                .join(format!("area__{area_id}"));
+            std::fs::create_dir_all(&folder)
+                .map_err(|error| format!("{}: {error}", folder.display()))?;
+            std::fs::write(folder.join(BALLOTS_FILE), ballots.join("\n"))
+                .map_err(|error| format!("{}: {error}", folder.display()))?;
         }
     }
-    // Windmill hands velvet the approved sheets only.
+    // Windmill hands velvet the approved sheets only (its query,
+    // `get_approved_tally_sheets_by_event` in
+    // `packages/windmill/src/postgres/tally_sheet.rs`, is the rule; velvet
+    // has none). The stack lane enters every sheet and so checks the rule.
     for index in 0..election.sheets.len() {
         let approved = election
             .sheets
@@ -369,6 +400,7 @@ pub fn count(
     write(
         &config,
         &json!({"version": "0.0.0", "stages": {"order": ["main"], "main": {"pipeline": [
+            {"id": "decode-ballots", "pipe": "DecodeBallots", "config": null},
             {"id": "do-tally", "pipe": "DoTally", "config": null},
             {"id": "mark-winners", "pipe": "MarkWinners", "config": null},
         ]}}}),
@@ -376,7 +408,7 @@ pub fn count(
     let args: Vec<String> = [
         "run",
         "main",
-        "do-tally",
+        "decode-ballots",
         "--config",
         &config.to_string_lossy(),
         "--input-dir",
@@ -419,6 +451,21 @@ fn tally_at(
     names: &HashMap<String, String>,
 ) -> Result<Tally, String> {
     let result = read(&results.join(RESULT))?;
+    let mut percentages: BTreeMap<String, u64> = PERCENTAGES
+        .iter()
+        .filter_map(|field| {
+            result[*field]
+                .as_f64()
+                .map(|value| ((*field).to_string(), micro_percent(value)))
+        })
+        .collect();
+    for entry in result["candidate_result"].as_array().into_iter().flatten() {
+        let id = py::str(&entry["candidate"]["id"]);
+        if let Some(value) = entry["percentage_votes"].as_f64() {
+            let name = names.get(&id).cloned().unwrap_or(id);
+            percentages.insert(format!("candidate {name}"), micro_percent(value));
+        }
+    }
     let candidates: BTreeMap<String, u64> = result["candidate_result"]
         .as_array()
         .into_iter()
@@ -444,6 +491,7 @@ fn tally_at(
         })
         .collect();
     elected.sort();
+    let positions = elected.iter().map(|(position, _)| *position).collect();
     Ok(Tally {
         census: number(&result, "/census"),
         ballots: number(&result, "/extended_metrics/total_ballots"),
@@ -459,11 +507,17 @@ fn tally_at(
         expected_votes: number(&result, "/extended_metrics/expected_votes"),
         candidates,
         winners: elected.into_iter().map(|(_, name)| name).collect(),
+        published: Published {
+            positions,
+            percentages,
+        },
     })
 }
 
-/// The rounds of `RunoffStatus` (`process_results`).
-fn rounds_of(result: &Json, names: &HashMap<String, String>) -> Vec<Round> {
+/// The rounds of `RunoffStatus` (`process_results` of a contest result, or
+/// of the annotations windmill stores with it), with each full tie the lot
+/// settled as its `Random` resolution records it.
+pub fn rounds_of(result: &Json, names: &HashMap<String, String>) -> Vec<Round> {
     let name = |id: &Json| {
         let id = py::str(id);
         names.get(&id).cloned().unwrap_or(id)
@@ -488,9 +542,37 @@ fn rounds_of(result: &Json, names: &HashMap<String, String>) -> Vec<Round> {
                 .collect(),
             exhausted: number(round, "/exhausted_ballots_count"),
             by_lot: Vec::new(),
+            drawn: None,
             pending: false,
         })
         .collect();
+    // determine_winner_by_lot records each draw: the round (from 1), the
+    // tied candidates and the one drawn.
+    for resolution in result["process_results"]["tie_resolutions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|resolution| resolution["method_used"] == json!("Random"))
+    {
+        let Some(round) = resolution["round_number"]
+            .as_u64()
+            .and_then(|number| usize::try_from(number).ok())
+            .and_then(|number| number.checked_sub(1))
+            .and_then(|index| rounds.get_mut(index))
+        else {
+            continue;
+        };
+        round.by_lot = resolution["tied_candidate_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(name)
+            .collect();
+        round.drawn = resolution
+            .get("resolved_by_candidate_id")
+            .filter(|id| !id.is_null())
+            .map(name);
+    }
     let pending = !result["process_results"]["pending_tie_resolution"].is_null();
     if let Some(last) = rounds.last_mut() {
         last.pending = pending;

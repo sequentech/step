@@ -195,6 +195,8 @@ fn field<'a>(node: &'a Json, name: &str, definitions: &'a Definitions) -> Option
 pub struct Schema {
     roots: IndexMap<String, Json>,
     definitions: Definitions,
+    /// The names of the `types` section.
+    types: BTreeSet<String>,
 }
 
 impl Schema {
@@ -215,6 +217,7 @@ impl Schema {
                 }
             };
         let mut roots = IndexMap::new();
+        let mut types = BTreeSet::new();
         let section = |key: &str| {
             get(document, key)
                 .and_then(Json::as_object)
@@ -248,15 +251,100 @@ impl Schema {
                 }
             }
             define(&name, &own, &mut errors);
+            types.insert(name);
         }
         if roots.is_empty() && definitions.is_empty() {
             errors.push("it holds no roots and no types".into());
         }
         if errors.is_empty() {
-            Ok(Self { roots, definitions })
+            Ok(Self {
+                roots,
+                definitions,
+                types,
+            })
         } else {
             Err(errors)
         }
+    }
+
+    /// Every enum-typed field below the roots, as `scope.field` (the name a
+    /// field-index row would have, through `Option`s, map values and list
+    /// items as [`Schema::row_shape`] walks them), with its enum's name.
+    pub fn enum_fields(&self) -> BTreeMap<String, String> {
+        let mut found = BTreeMap::new();
+        // A struct that is a root of its own is walked under its own scope,
+        // the one its rows name, and not again inside another root.
+        let titles: Vec<String> = self
+            .roots
+            .values()
+            .filter_map(|schema| schema.get("title").and_then(Json::as_str))
+            .map(str::to_string)
+            .collect();
+        for (root, schema) in &self.roots {
+            let own = schema
+                .get("title")
+                .and_then(Json::as_str)
+                .map(str::to_string);
+            let mut seen: Vec<String> = titles
+                .iter()
+                .filter(|title| Some(*title) != own.as_ref())
+                .cloned()
+                .collect();
+            self.walk(schema, root, &mut seen, &mut found);
+        }
+        found
+    }
+
+    fn walk(
+        &self,
+        node: &Json,
+        path: &str,
+        seen: &mut Vec<String>,
+        found: &mut BTreeMap<String, String>,
+    ) {
+        let (mut node, name) = resolve(node, &self.definitions);
+        if let Some(name) = &name {
+            if seen.contains(name) || seen.len() > 64 {
+                return;
+            }
+            seen.push(name.clone());
+        }
+        // Down through map values and list items, which add no segment.
+        for _ in 0..3 {
+            let inner = node
+                .get("additionalProperties")
+                .filter(|inner| inner.is_object())
+                .or_else(|| node.get("items").filter(|inner| inner.is_object()));
+            match inner {
+                Some(inner) if node.get("properties").is_none() => {
+                    node = resolve(inner, &self.definitions).0;
+                }
+                _ => break,
+            }
+        }
+        for (field, child) in node
+            .get("properties")
+            .and_then(Json::as_object)
+            .into_iter()
+            .flatten()
+        {
+            let child_path = format!("{path}.{field}");
+            match shape(child, &self.definitions) {
+                Shape::Enum(enum_name, _) => {
+                    found.insert(child_path.clone(), enum_name.unwrap_or(child_path));
+                }
+                Shape::Boolean => {}
+                Shape::Other => self.walk(child, &child_path, seen, found),
+            }
+        }
+        if name.is_some() {
+            seen.pop();
+        }
+    }
+
+    /// The enums of the `types` section and their own definitions' names.
+    pub fn type_names(&self) -> &BTreeSet<String> {
+        &self.types
     }
 
     /// The variants of a named enum, or `None` when it is not an enum.
@@ -307,6 +395,8 @@ pub struct Mapping {
     rows: Vec<MapEntry>,
     no_enum: Vec<MapEntry>,
     unreachable: Vec<MapEntry>,
+    /// Enum fields and types of the schema that no row names, each with why.
+    unindexed: Vec<MapEntry>,
 }
 
 impl Mapping {
@@ -355,6 +445,7 @@ impl Mapping {
             rows: section("rows", &["row", "enum", "reason"]),
             no_enum: section("no_enum", &["row", "rationale"]),
             unreachable: section("unreachable", &["enum", "variant", "rationale"]),
+            unindexed: section("unindexed", &["enum", "rationale"]),
         };
         (mapping, errors)
     }
@@ -365,6 +456,12 @@ impl Mapping {
 
     fn no_enum(&self, name: &str) -> Option<&MapEntry> {
         self.no_enum.iter().find(|entry| entry.text("row") == name)
+    }
+
+    fn unindexed(&self, field: Option<&str>, enum_name: &str) -> Option<&MapEntry> {
+        self.unindexed.iter().find(|entry| {
+            entry.text("enum") == enum_name && entry.text("field") == field.unwrap_or_default()
+        })
     }
 
     fn unreachable(&self, name: &str, variant: &str) -> Option<&MapEntry> {
@@ -418,6 +515,71 @@ fn rust_files(dir: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
+/// The ways source code writes a serialized name: as it is, and as the
+/// Rust or TypeScript identifier (`allowed-with-msg`: `AllowedWithMsg`,
+/// `allowedWithMsg`).
+fn spellings(name: &str) -> Vec<String> {
+    let words: Vec<&str> = name
+        .split(['-', '_', '.'])
+        .filter(|word| !word.is_empty())
+        .collect();
+    let capital = |word: &str| {
+        let mut chars = word.chars();
+        chars.next().map_or_else(String::new, |first| {
+            first.to_uppercase().collect::<String>() + chars.as_str()
+        })
+    };
+    let upper: String = words.iter().map(|word| capital(word)).collect();
+    let lower: String = words
+        .iter()
+        .enumerate()
+        .map(|(index, word)| {
+            if index == 0 {
+                (*word).to_string()
+            } else {
+                capital(word)
+            }
+        })
+        .collect();
+    let mut found = vec![name.to_string(), upper, lower, words.join("_")];
+    found.retain(|spelling| !spelling.is_empty());
+    found
+}
+
+/// An entry whose cited lines do not mention what it justifies: the
+/// variant of an unreachable entry, the field of a no_enum or unindexed
+/// entry, or the enum of an unindexed type.
+fn unmentioned(entry: &MapEntry, rationale: &str, root: &Path) -> Vec<String> {
+    let subject = ["variant", "field", "row"]
+        .iter()
+        .map(|key| entry.text(key))
+        .find(|text| !text.is_empty())
+        .unwrap_or_else(|| entry.text("enum"));
+    // A row is named scope.field: the field is its last segment.
+    let term = subject.rsplit('.').next().unwrap_or(&subject).to_string();
+    let wanted: Vec<String> = spellings(&term)
+        .into_iter()
+        .map(|spelling| spelling.to_lowercase())
+        .collect();
+    let cited = super::cited_text(rationale, root);
+    let mentions = cited.iter().any(|(_, text)| {
+        let text = text.to_lowercase();
+        wanted
+            .iter()
+            .any(|spelling| text.contains(spelling.as_str()))
+    });
+    if mentions {
+        return Vec::new();
+    }
+    let places: Vec<&str> = cited.iter().map(|(place, _)| place.as_str()).collect();
+    vec![format!(
+        "{}: the cited lines ({}, with {} lines around) never mention {term}; cite the line that shows why",
+        entry.place,
+        places.join(", "),
+        super::CITATION_CONTEXT
+    )]
+}
+
 fn is_boolean(levels: &[String]) -> bool {
     let mut sorted: Vec<&str> = levels.iter().map(String::as_str).collect();
     sorted.sort_unstable();
@@ -447,21 +609,41 @@ pub fn compare(
             ));
         }
     }
-    for entry in mapping.no_enum.iter().chain(&mapping.unreachable) {
-        problems.extend(citation_errors(
-            &entry.place,
-            &entry.text("rationale"),
-            root,
-        ));
+    for entry in mapping
+        .no_enum
+        .iter()
+        .chain(&mapping.unreachable)
+        .chain(&mapping.unindexed)
+    {
+        let rationale = entry.text("rationale");
+        let errors = citation_errors(&entry.place, &rationale, root);
+        if errors.is_empty() {
+            problems.extend(unmentioned(entry, &rationale, root));
+        }
+        problems.extend(errors);
     }
-    for row in rows.iter().filter(|row| !row.discrete.is_empty()) {
+    let branch = if product == crate::libraries::product::OVCS {
+        "OVCS"
+    } else {
+        "10.1"
+    };
+    // Every row, not only those of two finite levels or more: a field whose
+    // struct field (or mapping) is an enum must document its variants
+    // whatever its cell says, or a new variant would go unseen.
+    for row in rows {
         let name = row.name();
         let scope = row.scope.as_deref().unwrap_or_default();
-        let resolved = row_enum(schema, mapping, row, scope, &name, &mut problems);
+        let finite = !row.discrete.is_empty();
+        let levels: Vec<String> = if finite {
+            row.discrete.clone()
+        } else {
+            super::index::branch_tokens(&row.values, branch)
+        };
+        let resolved = row_enum(schema, mapping, row, scope, &name, finite, &mut problems);
         let Some((enum_name, variants)) = resolved else {
             continue;
         };
-        for level in &row.discrete {
+        for level in &levels {
             if !variants.contains(level) {
                 problems.push(format!(
                     "{name}: the documented level {level} is not a variant of {enum_name} ({})",
@@ -476,14 +658,12 @@ pub fn compare(
             splits: BTreeMap::new(),
         });
         mapped.rows.push(name.clone());
-        mapped
-            .documented
-            .retain(|variant| row.discrete.contains(variant));
+        mapped.documented.retain(|variant| levels.contains(variant));
         for (level, split) in splits.get(&name).into_iter().flatten() {
             mapped.splits.entry(level.clone()).or_default().merge(split);
         }
         for variant in &variants {
-            if row.discrete.contains(variant) {
+            if levels.contains(variant) {
                 if let Some(entry) = mapping.unreachable(&enum_name, variant) {
                     problems.push(format!(
                         "{}: {enum_name} {variant} is a documented level of {name}, so it is not unreachable",
@@ -509,6 +689,60 @@ pub fn compare(
                 entry.place
             )),
             Some(_) => {}
+        }
+    }
+    // The other direction: every enum field and every enum stored as text of
+    // the committed schema is named by a row, or recorded under unindexed.
+    let row_names: BTreeSet<String> = rows.iter().map(Row::name).collect();
+    let fields = schema.enum_fields();
+    for (field_name, enum_name) in &fields {
+        let indexed = row_names.contains(field_name);
+        match (indexed, mapping.unindexed(Some(field_name), enum_name)) {
+            (false, None) => problems.push(format!(
+                "{field_name}: the committed schema has this {enum_name} field, but no row of the field index names it; add a row, or record it under unindexed in {MAP} (field, enum) with a file:line rationale"
+            )),
+            (true, Some(entry)) => problems.push(format!(
+                "{}: {field_name} is a row of the field index; remove the unindexed entry",
+                entry.place
+            )),
+            _ => {}
+        }
+    }
+    for type_name in schema.type_names() {
+        let mapped = enums.contains_key(type_name);
+        match (mapped, mapping.unindexed(None, type_name)) {
+            (false, None) => problems.push(format!(
+                "{type_name}: an enum the committed schema stores as text, but no row maps to it; map a row to it in {MAP} (rows), or record it under unindexed (enum) with a file:line rationale"
+            )),
+            (true, Some(entry)) => problems.push(format!(
+                "{}: a row maps to {type_name}; remove the unindexed entry",
+                entry.place
+            )),
+            _ => {}
+        }
+    }
+    for entry in &mapping.unindexed {
+        let (field_name, enum_name) = (entry.text("field"), entry.text("enum"));
+        let known = if field_name.is_empty() {
+            schema.type_names().contains(&enum_name)
+        } else {
+            fields.get(&field_name) == Some(&enum_name)
+        };
+        if !known {
+            problems.push(format!(
+                "{}: {} is not an enum {} of the committed schema",
+                entry.place,
+                if field_name.is_empty() {
+                    &enum_name
+                } else {
+                    &field_name
+                },
+                if field_name.is_empty() {
+                    "type".to_string()
+                } else {
+                    format!("field of {enum_name}")
+                }
+            ));
         }
     }
     let mut files = Vec::new();
@@ -559,13 +793,16 @@ pub fn compare(
 }
 
 /// The enum a row maps to and its variants, or `None` (a boolean, a row
-/// recorded without an enum, or an error already pushed).
+/// recorded without an enum, a row of no finite levels whose field is no
+/// enum, or an error already pushed). `finite` is whether the row documents
+/// finite levels.
 fn row_enum(
     schema: &Schema,
     mapping: &Mapping,
     row: &Row,
     scope: &str,
     name: &str,
+    finite: bool,
     problems: &mut Vec<String>,
 ) -> Option<(String, Vec<String>)> {
     let walked = schema.row_shape(scope, &row.field);
@@ -601,7 +838,7 @@ fn row_enum(
             ));
             None
         }
-        (Some(Shape::Boolean), _) if is_boolean(&row.discrete) => None,
+        (Some(Shape::Boolean), _) if !finite || is_boolean(&row.discrete) => None,
         (Some(Shape::Boolean), _) => {
             problems.push(format!(
                 "{name}: the field is a boolean, so its levels are false and true, not {}",
@@ -610,7 +847,7 @@ fn row_enum(
             None
         }
         (_, Some(_)) => None,
-        (_, None) if is_boolean(&row.discrete) => None,
+        (_, None) if !finite || is_boolean(&row.discrete) => None,
         (_, None) => {
             problems.push(format!(
                 "{name}: documents finite levels but maps to no Rust enum; map it in {MAP} (rows) or record it under no_enum with a file:line rationale"

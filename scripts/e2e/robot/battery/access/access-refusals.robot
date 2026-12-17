@@ -16,7 +16,7 @@ Opening voting is refused while the required initialization report is missing
     And the election setting "presentation.initialization_report_policy" is required
     And the administrator imports the election event
     When the administrator tries to set online voting of the election to OPEN
-    Then the status change outcome should be refused
+    Then the status change should be refused because "initialization report must be generated before opening the election"
     And the stored online voting status of the election should be NOT_STARTED
 
 Opening voting is accepted when no initialization report is required
@@ -35,7 +35,7 @@ Closing is refused and voting stays open when the voting period end is disallowe
     And the administrator imports the election event
     And the administrator sets online voting of the election to OPEN
     When the administrator tries to set online voting of the election to CLOSED
-    Then the status change outcome should be refused
+    Then the status change should be refused because "has the voting period end disallowed"
     And the stored online voting status of the election should be OPEN
 
 Closing is accepted when the voting period end is allowed

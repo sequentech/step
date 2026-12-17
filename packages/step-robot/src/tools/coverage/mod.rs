@@ -842,6 +842,36 @@ pub fn citation_errors(place: &str, rationale: &str, root: &Path) -> Vec<String>
     errors
 }
 
+/// Lines on each side of a cited line that still count as what it shows.
+pub const CITATION_CONTEXT: usize = 3;
+
+/// The text of each `file:line` citation of `rationale` that names a real
+/// range, with [`CITATION_CONTEXT`] lines around it, as `(citation, text)`.
+pub fn cited_text(rationale: &str, root: &Path) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    for captures in SOURCE_LINE.captures_iter(rationale) {
+        let path = &captures[1];
+        let Some(file) = [root.join(path), root.join("packages").join(path)]
+            .into_iter()
+            .find(|candidate| candidate.is_file())
+        else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap_or_default()).into_owned();
+        let lines = py::splitlines(&text);
+        let number = |text: &str| text.parse::<usize>().unwrap_or(usize::MAX);
+        let first = number(&captures[2]);
+        let last = captures.get(3).map_or(first, |m| number(m.as_str()));
+        if first == 0 || first > last || last > lines.len() {
+            continue;
+        }
+        let from = first.saturating_sub(1 + CITATION_CONTEXT);
+        let to = (last + CITATION_CONTEXT).min(lines.len());
+        found.push((captures[0].to_string(), lines[from..to].join("\n")));
+    }
+    found
+}
+
 /// What one entry can show about its row, whatever its verdict.
 fn evidence_class(entry: &Entry) -> &'static str {
     let state = entry.text("state");
@@ -1458,6 +1488,34 @@ impl Gate {
     }
 }
 
+/// Cases the gate itself depends on, by lane: the coverage gate reads the
+/// committed Rust enum schema, so a run of the core lane must have run its
+/// freshness case and seen it pass; the case is in supplementary.json, which
+/// only fails a case that failed or was skipped.
+pub const REQUIRED_CASES: [(&str, &str, &str); 1] = [(
+    "core",
+    "scripts/e2e/robot/battery/election/enum_schema.robot",
+    "The committed Rust enum schema is the one sequent-core's types give",
+)];
+
+/// A required case of a lane in scope that did not run, or did not pass.
+fn required_case_problems(verdicts: &Verdicts, scope: &RunScope) -> Vec<String> {
+    REQUIRED_CASES
+        .iter()
+        .filter(|(lane, _, _)| scope.lanes.iter().any(|name| name == lane))
+        .filter_map(|(lane, suite, case)| {
+            match verdicts.get(&((*suite).to_string(), (*case).to_string())) {
+                Some(verdict) if verdict == "PASS" => None,
+                Some(_) => None, // A FAIL or SKIP is already a failure.
+                None => Some(format!(
+                    "{suite}: {} did not run, but the {lane} lane ran and the gate relies on it",
+                    py::repr_str(case)
+                )),
+            }
+        })
+        .collect()
+}
+
 fn output_lane(path: &str) -> Option<String> {
     let name = Path::new(path)
         .parent()
@@ -1556,6 +1614,7 @@ impl Gate {
                 failures.push(format!("{suite}: {} is {verdict}", py::repr_str(case)));
             }
         }
+        failures.extend(required_case_problems(&verdicts, scope));
         for ((suite, case), places) in &runs {
             if places.len() > 1 {
                 failures.push(format!(

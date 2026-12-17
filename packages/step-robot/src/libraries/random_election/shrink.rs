@@ -11,6 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::generate;
 use super::model::{Algorithm, Election, Policies};
 
 /// The size of an election, before and after shrinking.
@@ -54,18 +55,22 @@ pub struct Shrunk {
     pub attempts: usize,
 }
 
-/// The factor levels a shrunk election falls back to, `battery.factor` to level.
-const DEFAULT_LEVELS: [(&str, &str); 9] = [
-    ("marks.invalid", "allowed"),
-    ("marks.over", "allowed"),
-    ("marks.under", "allowed"),
-    ("marks.blank", "allowed"),
-    ("ranks.duplicates", "allowed-warn-and-dialog"),
-    ("ranks.gaps", "allowed-warn-and-dialog"),
-    ("ranks.tie_breaking", "random"),
-    ("system.weight", "unweighted"),
-    ("weights.turnout", "all"),
-];
+/// The factor levels a shrunk election falls back to, `battery.factor` to
+/// level: the model's default policies and the generator's plain levels.
+fn default_levels() -> [(&'static str, &'static str); 9] {
+    let defaults = Policies::default();
+    [
+        (generate::MARKS_INVALID, defaults.invalid.as_str()),
+        (generate::MARKS_OVER, defaults.over.as_str()),
+        (generate::MARKS_UNDER, defaults.under.as_str()),
+        (generate::MARKS_BLANK, defaults.blank.as_str()),
+        (generate::RANKS_DUPLICATES, defaults.duplicates.as_str()),
+        (generate::RANKS_GAPS, defaults.gaps.as_str()),
+        (generate::RANKS_TIE_BREAKING, defaults.tie_breaking.as_str()),
+        (generate::SYSTEM_WEIGHT, generate::UNWEIGHTED),
+        (generate::WEIGHTS_TURNOUT, generate::FULL_TURNOUT),
+    ]
+}
 
 /// Shrinks `election` while `fails` holds, trying at most `budget` elections.
 ///
@@ -130,7 +135,7 @@ pub fn shrink(
             let smaller = without_area(&search.best, area);
             progress |= search.try_one(smaller)?;
         }
-        for (factor, _) in DEFAULT_LEVELS {
+        for (factor, _) in default_levels() {
             let plain = with_default(&search.best, factor);
             progress |= search.try_one(plain)?;
         }
@@ -261,24 +266,24 @@ pub fn with_default(election: &Election, factor: &str) -> Election {
     for contest in &mut plain.contests {
         let policies = &mut contest.policies;
         match factor {
-            "marks.invalid" => policies.invalid = defaults.invalid,
-            "marks.over" => policies.over = defaults.over,
-            "marks.under" => policies.under = defaults.under,
-            "marks.blank" => policies.blank = defaults.blank,
-            "ranks.duplicates" => policies.duplicates = defaults.duplicates,
-            "ranks.gaps" => policies.gaps = defaults.gaps,
-            "ranks.tie_breaking" => policies.tie_breaking = defaults.tie_breaking,
+            generate::MARKS_INVALID => policies.invalid = defaults.invalid,
+            generate::MARKS_OVER => policies.over = defaults.over,
+            generate::MARKS_UNDER => policies.under = defaults.under,
+            generate::MARKS_BLANK => policies.blank = defaults.blank,
+            generate::RANKS_DUPLICATES => policies.duplicates = defaults.duplicates,
+            generate::RANKS_GAPS => policies.gaps = defaults.gaps,
+            generate::RANKS_TIE_BREAKING => policies.tie_breaking = defaults.tie_breaking,
             _ => {}
         }
     }
     for area in &mut plain.areas {
         match factor {
-            "system.weight" => area.weight = None,
-            "weights.turnout" => area.abstentions = 0,
+            generate::SYSTEM_WEIGHT => area.weight = None,
+            generate::WEIGHTS_TURNOUT => area.abstentions = 0,
             _ => {}
         }
     }
-    if let Some((_, level)) = DEFAULT_LEVELS.iter().find(|(name, _)| *name == factor) {
+    if let Some((_, level)) = default_levels().iter().find(|(name, _)| *name == factor) {
         if plain.factors.contains_key(factor) {
             plain
                 .factors
@@ -328,10 +333,28 @@ mod tests {
         assert_eq!(size.contests, 1);
         assert!(size.candidates <= 3, "{size:?}");
         assert!(size.areas <= 3);
-        for (factor, level) in DEFAULT_LEVELS {
+        for (factor, level) in default_levels() {
             if let Some(found) = shrunk.election.factors.get(factor) {
                 assert_eq!(found, level, "{factor}");
             }
+        }
+    }
+
+    /// Review F14: the shrinker named the factors and their default levels
+    /// in literals the generator and the planning model could leave behind.
+    #[test]
+    fn the_default_levels_are_levels_of_the_planning_model() {
+        let plan = Plan::load(&repository_root(), "ovcs").expect("plan");
+        for (factor, level) in default_levels() {
+            assert!(
+                generate::APPLIED.contains(&factor),
+                "{factor} is not a factor the generator applies"
+            );
+            let levels = plan.levels(factor);
+            assert!(
+                levels.contains(level),
+                "{factor}: {level} is not one of {levels:?}"
+            );
         }
     }
 

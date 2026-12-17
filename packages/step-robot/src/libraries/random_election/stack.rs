@@ -9,10 +9,17 @@
 //! encrypted and cast by its voter, and the tally's stored results are
 //! compared with the reference count.
 //!
+//! Every paper sheet of the election is entered through harvest
+//! (`step-cli step tally-sheet create`) and reviewed as drawn (approved,
+//! disapproved or left pending), so windmill's own rule decides which reach
+//! velvet (`get_approved_tally_sheets_by_event`,
+//! `packages/windmill/src/postgres/tally_sheet.rs`); the core lane, which has
+//! no windmill, hands velvet the approved ones.
+//!
 //! The stack runs a smaller copy of the drawn election, the same on every
-//! run: its first [`STACK_BALLOTS`] ballots, no paper sheets (the core lane
-//! counts them), and a full instant-runoff tie settled by lot where the
-//! election would wait for an external procedure, which pauses the tally.
+//! run: its first [`STACK_BALLOTS`] ballots, and a full instant-runoff tie
+//! settled by lot where the election would wait for an external procedure,
+//! which pauses the tally.
 
 use std::collections::HashMap;
 
@@ -22,7 +29,7 @@ use std::collections::BTreeMap;
 use super::check::{self, Scope as CheckScope};
 use super::document;
 use super::generate::{self, Plan};
-use super::model::{Election, TieBreaking};
+use super::model::{Election, SheetStatus, TieBreaking};
 use super::reference::{self, ContestCount, Count, Tally};
 use super::report::{self, Lane};
 use super::seed_of;
@@ -55,13 +62,6 @@ pub fn for_stack(election: &Election) -> (Election, Vec<String>) {
         ));
         smaller.ballots.truncate(STACK_BALLOTS);
     }
-    if !smaller.sheets.is_empty() {
-        changes.push(format!(
-            "{} paper sheets left to the core lane",
-            smaller.sheets.len()
-        ));
-        smaller.sheets.clear();
-    }
     let pending = reference::count(&smaller)
         .contests
         .iter()
@@ -77,6 +77,10 @@ pub fn for_stack(election: &Election) -> (Election, Vec<String>) {
 
 /// One election's stack run.
 struct Run {
+    /// The seed, or `pinned-<file>`.
+    name: String,
+    /// A pinned election, replayed by its case rather than by seed.
+    pinned: bool,
     election: Election,
     expected: Count,
     problems: Vec<String>,
@@ -85,7 +89,8 @@ struct Run {
 #[derive(Default)]
 struct RandomElectionStack {
     base: BatteryElection,
-    seeds: Vec<u64>,
+    /// Seeds to draw, or pinned elections (by file) with their election.
+    sources: Vec<(String, Option<Election>, u64)>,
     runs: Vec<Run>,
 }
 
@@ -267,12 +272,14 @@ impl RandomElectionStack {
                 .flatten()
                 .map(|candidate| {
                     let candidate_id = py::str(&candidate["id"]);
-                    let selected = names
+                    let index = names
                         .get(&candidate_id)
-                        .and_then(|name| generated.candidates.iter().position(|c| c.name == *name))
+                        .and_then(|name| generated.candidates.iter().position(|c| c.name == *name));
+                    let selected = index
                         .and_then(|index| vote.marks.iter().find(|mark| mark.candidate == index))
                         .map_or(-1, |mark| mark.position as i64);
-                    json!({"id": candidate_id, "selected": selected, "write_in_text": null})
+                    let text = index.and_then(|index| vote.write_ins.get(&index));
+                    json!({"id": candidate_id, "selected": selected, "write_in_text": text})
                 })
                 .collect();
             selections.push(json!({
@@ -306,6 +313,129 @@ impl RandomElectionStack {
         let outcome = self.base.submit_ballot(ctx, number, &encrypted)?;
         if !outcome.accepted {
             return Err(assertion(outcome.describe()));
+        }
+        Ok(())
+    }
+
+    fn stored_sheet_ids(&self) -> Result<Vec<Json>, Failure> {
+        Ok(Hasura::admin()?
+            .rows(
+                "query ($event: uuid!) {
+                  rows: sequent_backend_tally_sheet(where: {election_event_id: {_eq: $event}}) { id }
+                }",
+                json!({"event": self.base.event()?}),
+            )?
+            .into_iter()
+            .map(|row| row["id"].clone())
+            .collect())
+    }
+
+    /// Enters every paper sheet through harvest and reviews it as drawn.
+    fn enter_sheets(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        election: &Election,
+        stored: &Stored,
+    ) -> Result<(), Failure> {
+        let event = self.base.event()?;
+        for (number, sheet) in election.sheets.iter().enumerate() {
+            let (Some(contest), Some(contest_id), Some(names), Some(area_id)) = (
+                election.contests.get(sheet.contest),
+                stored.contests.get(sheet.contest),
+                stored.candidates.get(sheet.contest),
+                stored.areas.get(sheet.area),
+            ) else {
+                return Err(assertion(format!("Sheet {number} is not in the election")));
+            };
+            let mut results = serde_json::Map::new();
+            for (candidate, votes) in contest.candidates.iter().zip(&sheet.votes) {
+                let id = names
+                    .iter()
+                    .find(|(_, name)| **name == candidate.name)
+                    .map(|(id, _)| id.clone());
+                if let (true, Some(id)) = (candidate.kind.counts(), id) {
+                    results.insert(
+                        id.clone(),
+                        json!({"candidate_id": id, "total_votes": votes}),
+                    );
+                }
+            }
+            let invalid = sheet.invalid_explicit + sheet.invalid_implicit;
+            let content = json!({
+                "area_id": area_id, "contest_id": contest_id, "total_votes": sheet.total(),
+                "total_valid_votes": sheet.valid(),
+                "invalid_votes": {"total_invalid": invalid, "implicit_invalid": sheet.invalid_implicit,
+                    "explicit_invalid": sheet.invalid_explicit},
+                "total_blank_votes": sheet.blank, "census": sheet.total(), "candidate_results": results,
+            });
+            let path = self
+                .base
+                .cli()?
+                .directory
+                .join(format!("random-sheet-{number}.json"));
+            std::fs::write(&path, py::dumps(&content))
+                .map_err(|error| assertion(format!("writing {}: {error}", path.display())))?;
+            let before = self.stored_sheet_ids()?;
+            let path = path.to_string_lossy().into_owned();
+            let (_, output) = self.base.step(
+                ctx,
+                &[
+                    "tally-sheet",
+                    "create",
+                    "--election-event-id",
+                    &event,
+                    "--area-id",
+                    area_id,
+                    "--contest-id",
+                    contest_id,
+                    "--channel",
+                    sheet.channel.as_str(),
+                    "--content-file",
+                    &path,
+                ],
+                true,
+            )?;
+            if ERROR_LINE.is_match(&output) {
+                return Err(assertion(format!(
+                    "Entering paper sheet {number} was refused:\n{}",
+                    py::tail(&output, 600)
+                )));
+            }
+            let id = py::single(
+                self.stored_sheet_ids()?
+                    .into_iter()
+                    .filter(|id| !before.contains(id))
+                    .collect(),
+            )?;
+            if sheet.status != SheetStatus::Pending {
+                let (_, output) = self.base.step(
+                    ctx,
+                    &[
+                        "tally-sheet",
+                        "review",
+                        "--election-event-id",
+                        &event,
+                        "--tally-sheet-id",
+                        &py::str(&id),
+                        "--status",
+                        sheet.status.as_str(),
+                    ],
+                    true,
+                )?;
+                if ERROR_LINE.is_match(&output) {
+                    return Err(assertion(format!(
+                        "Reviewing paper sheet {number} as {} was refused:\n{}",
+                        sheet.status.as_str(),
+                        py::tail(&output, 600)
+                    )));
+                }
+            }
+        }
+        if !election.sheets.is_empty() {
+            ctx.info(format!(
+                "Entered {} paper sheets through harvest, reviewed as drawn.",
+                election.sheets.len()
+            ));
         }
         Ok(())
     }
@@ -346,7 +476,7 @@ impl RandomElectionStack {
         Ok(admin.query(
             &format!(
                 "query ($result: uuid!) {{
-                  contests: sequent_backend_results_contest(where: {{results_event_id: {{_eq: $result}}}}) {{ {fields} }}
+                  contests: sequent_backend_results_contest(where: {{results_event_id: {{_eq: $result}}}}) {{ {fields} annotations }}
                   candidates: sequent_backend_results_contest_candidate(where: {{results_event_id: {{_eq: $result}}}}) {{
                     contest_id candidate_id cast_votes winning_position }}
                   areas: sequent_backend_results_area_contest(where: {{results_event_id: {{_eq: $result}}}}) {{ area_id {fields} }}
@@ -358,7 +488,13 @@ impl RandomElectionStack {
         )?)
     }
 
-    fn run_one(&mut self, ctx: &mut Ctx<'_>, election: &Election) -> Result<Count, Failure> {
+    /// Runs `election`; returns the stored count and what is wrong with its
+    /// parent areas' stored results.
+    fn run_one(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        election: &Election,
+    ) -> Result<(Count, Vec<String>), Failure> {
         self.base = BatteryElection::default();
         self.base.new_event(0)?;
         let built = document::build_from(self.base.document.clone(), election)?;
@@ -380,8 +516,10 @@ impl RandomElectionStack {
             refused.len()
         ));
         self.base.set_event_voting(ctx, "CLOSED")?;
+        self.enter_sheets(ctx, election, &stored)?;
         let results = self.tally(ctx)?;
-        Ok(stored_count(election, &stored, &results))
+        let parents = area_row_problems(election, &stored, &results);
+        Ok((stored_count(election, &stored, &results), parents))
     }
 }
 
@@ -421,6 +559,7 @@ fn stored_tally<'a>(
         }
     }
     elected.sort();
+    tally.published.positions = elected.iter().map(|(position, _)| *position).collect();
     tally.winners = elected.into_iter().map(|(_, name)| name).collect();
     tally
 }
@@ -435,11 +574,13 @@ fn stored_count(election: &Election, stored: &Stored, results: &Json) -> Count {
             let id = stored.contests.get(index).cloned().unwrap_or_default();
             let names = stored.candidates.get(index).cloned().unwrap_or_default();
             let of_contest = |row: &&Json| py::str(&row["contest_id"]) == id;
-            let total = stored_tally(
-                rows(results, "contests").find(of_contest),
-                rows(results, "candidates").filter(of_contest),
-                &names,
-            );
+            let row = rows(results, "contests").find(of_contest);
+            let total = stored_tally(row, rows(results, "candidates").filter(of_contest), &names);
+            // windmill stores velvet's runoff with the contest result
+            // (`save_results`, annotations.process_results).
+            let rounds = row
+                .map(|row| super::core::rounds_of(&row["annotations"], &names))
+                .unwrap_or_default();
             let mut areas = BTreeMap::new();
             for (area_index, area) in election.areas.iter().enumerate() {
                 let area_id = stored.areas.get(area_index).cloned().unwrap_or_default();
@@ -458,7 +599,7 @@ fn stored_count(election: &Election, stored: &Stored, results: &Json) -> Count {
                 contest: total,
                 areas,
                 aggregates: BTreeMap::new(),
-                rounds: Vec::new(),
+                rounds,
             }
         })
         .collect();
@@ -468,20 +609,71 @@ fn stored_count(election: &Election, stored: &Stored, results: &Json) -> Count {
     }
 }
 
+/// Each area has exactly one stored result of each contest, its own
+/// ballots: windmill's `save_results` stores the reports velvet's
+/// `read_reports` gives, which leave out the children aggregates. The
+/// comparison with the reference takes one row per area, so a second row
+/// (an aggregate stored beside it, or a duplicate) is reported here.
+fn area_row_problems(election: &Election, stored: &Stored, results: &Json) -> Vec<String> {
+    let mut found = Vec::new();
+    for (index, contest) in election.contests.iter().enumerate() {
+        let id = stored.contests.get(index).cloned().unwrap_or_default();
+        for (area_index, area) in election.areas.iter().enumerate() {
+            let Some(area_id) = stored.areas.get(area_index) else {
+                continue;
+            };
+            let count = rows(results, "areas")
+                .filter(|row| {
+                    py::str(&row["contest_id"]) == id && py::str(&row["area_id"]) == *area_id
+                })
+                .count();
+            if count > 1 {
+                found.push(format!(
+                    "contest {} area {}: {count} stored results, not one (its own ballots)",
+                    contest.name, area.name
+                ));
+            }
+        }
+    }
+    found
+}
+
 fn kw_seeds(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let seed = seed_of(args.get("seed")?)?;
     let count = seed_of(args.get("count")?)?.max(1);
     on(ctx, |me, ctx| {
-        me.seeds = std::iter::once(seed)
+        let seeds: Vec<u64> = std::iter::once(seed)
             .chain(generate::derived_seeds(
                 seed,
                 usize::try_from(count - 1).unwrap_or(0),
             ))
             .collect();
-        ctx.info(format!(
-            "Random elections of seeds {:?} on the stack.",
-            me.seeds
-        ));
+        ctx.info(format!("Random elections of seeds {seeds:?} on the stack."));
+        me.sources
+            .extend(seeds.into_iter().map(|seed| (seed.to_string(), None, seed)));
+        Ok(())
+    })
+}
+
+fn kw_pinned(ctx: &mut Ctx<'_>, _args: &Args) -> KwResult {
+    on(ctx, |me, ctx| {
+        let list = super::SeedList::load().map_err(assertion)?;
+        if list.stack.is_empty() {
+            return Err(assertion(format!(
+                "{} pins no election for the stack",
+                super::SEEDS_FILE
+            )));
+        }
+        for pinned in &list.stack {
+            let election = pinned.load().map_err(assertion)?;
+            ctx.info(format!("Pinned {}: {}", pinned.election, pinned.note));
+            let name = format!(
+                "pinned-{}",
+                pinned.election.trim_end_matches(".json").replace('/', "-")
+            );
+            let seed = election.seed;
+            me.sources.push((name, Some(election), seed));
+        }
         Ok(())
     })
 }
@@ -490,20 +682,27 @@ fn kw_run(ctx: &mut Ctx<'_>, _args: &Args) -> KwResult {
     on(ctx, |me, ctx| {
         let product = crate::libraries::product::product()?;
         let plan = Plan::load(&repository_root(), &product).map_err(assertion)?;
-        for seed in me.seeds.clone() {
-            let drawn = generate::generate(&plan, seed, &product).map_err(assertion)?;
+        for (name, pinned, seed) in me.sources.clone() {
+            let pinned_election = pinned.is_some();
+            let drawn = match pinned {
+                Some(election) => election,
+                None => generate::generate(&plan, seed, &product).map_err(assertion)?,
+            };
             let (election, changes) = for_stack(&drawn);
             if !changes.is_empty() {
-                ctx.info(format!("Seed {seed} on the stack: {}.", changes.join("; ")));
+                ctx.info(format!(
+                    "Election {name} on the stack: {}.",
+                    changes.join("; ")
+                ));
             }
             let expected = reference::count(&election);
             let accepted = (election.ballots.len() - expected.refused.len()) as u64;
             let outcome = me.run_one(ctx, &election);
             let archived = me.base.archive_and_cleanup(ctx);
             let problems = match outcome {
-                Ok(actual) => {
-                    let mut problems =
-                        check::differences(&election, &expected, &actual, CheckScope::Stack);
+                Ok((actual, parents)) => {
+                    let mut problems = check::differences(&expected, &actual, CheckScope::Stack);
+                    problems.extend(parents);
                     problems.extend(check::invariants(
                         &election,
                         &actual,
@@ -513,6 +712,7 @@ fn kw_run(ctx: &mut Ctx<'_>, _args: &Args) -> KwResult {
                     if !problems.is_empty() {
                         write_record(
                             ctx,
+                            &name,
                             &election,
                             &drawn,
                             &expected,
@@ -530,6 +730,8 @@ fn kw_run(ctx: &mut Ctx<'_>, _args: &Args) -> KwResult {
             };
             archived?;
             me.runs.push(Run {
+                pinned: pinned_election,
+                name,
                 election,
                 expected,
                 problems,
@@ -539,8 +741,10 @@ fn kw_run(ctx: &mut Ctx<'_>, _args: &Args) -> KwResult {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_record(
     ctx: &mut Ctx<'_>,
+    name: &str,
     election: &Election,
     drawn: &Election,
     expected: &Count,
@@ -551,6 +755,7 @@ fn write_record(
     let test = ctx.test_name().unwrap_or_default();
     report::write(
         ctx.output_dir(),
+        name,
         &report::Record {
             lane: Lane::Stack,
             test: &test,
@@ -581,18 +786,27 @@ fn kw_all_match(ctx: &mut Ctx<'_>, _args: &Args) -> KwResult {
                 .map(|contest| format!("{} won by {:?}", contest.name, contest.contest.winners))
                 .collect();
             ctx.info(format!(
-                "Seed {}: {} ballots, {} refused; {}.",
-                run.election.seed,
+                "Election {}: {} ballots, {} refused; {}.",
+                run.name,
                 run.election.ballots.len(),
                 run.expected.refused.len(),
                 contests.join(", ")
             ));
             if !run.problems.is_empty() {
                 failures.push(format!(
-                    "Seed {}:\n    {}\n  {}",
-                    run.election.seed,
+                    "Election {}:\n    {}\n  {}",
+                    run.name,
                     run.problems.join("\n    "),
-                    report::replay_lines(Lane::Stack, run.election.seed, &product)
+                    if run.pinned {
+                        format!(
+                            "Replay: {} --lanes stack --paths {} --test \"{}\"",
+                            crate::tools::product::runner_command(&product),
+                            report::STACK_SUITE,
+                            report::PINNED_STACK_CASE
+                        )
+                    } else {
+                        report::replay_lines(Lane::Stack, run.election.seed, &product)
+                    }
                 ));
             }
         }
@@ -623,6 +837,7 @@ pub fn library() -> LibraryDef {
                 &[],
                 kw_seeds,
             ),
+            KeywordDef::native("the pinned stack elections", &[], kw_pinned),
             KeywordDef::native(
                 "each election is imported, voted and tallied on the stack",
                 &[],
@@ -643,13 +858,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_stack_runs_a_small_copy_without_sheets_or_a_pending_tie() {
+    fn the_stack_runs_a_small_copy_with_every_sheet_and_without_a_pending_tie() {
         let plan = Plan::load(&repository_root(), "ovcs").expect("plan");
         for seed in 1..=120 {
             let drawn = generate::generate(&plan, seed, "ovcs").expect("election");
             let (election, changes) = for_stack(&drawn);
             assert!(election.ballots.len() <= STACK_BALLOTS);
-            assert!(election.sheets.is_empty());
+            // Every sheet, whatever its status: windmill's rule decides.
+            assert_eq!(election.sheets, drawn.sheets);
             assert!(election.problems().is_empty());
             assert_eq!(changes.is_empty(), election == drawn);
             assert!(!reference::count(&election)
@@ -657,5 +873,59 @@ mod tests {
                 .iter()
                 .any(|contest| contest.rounds.iter().any(|round| round.pending)));
         }
+    }
+
+    /// Review F11 (live run): a parent area has one stored row, its own
+    /// ballots; the area check expected two and must now catch a second.
+    #[test]
+    fn each_area_has_one_stored_result_per_contest() {
+        let plan = Plan::load(&repository_root(), "ovcs").expect("plan");
+        let election = (1..=200)
+            .map(|seed| generate::generate(&plan, seed, "ovcs").expect("election"))
+            .find(|election| !election.parents().is_empty())
+            .expect("an election with a parent area");
+        let stored = Stored {
+            contests: (0..election.contests.len())
+                .map(|i| format!("c{i}"))
+                .collect(),
+            candidates: Vec::new(),
+            areas: (0..election.areas.len()).map(|i| format!("a{i}")).collect(),
+        };
+        let row = |contest: &str, area: &str| json!({"contest_id": contest, "area_id": area});
+        let mut areas: Vec<Json> = Vec::new();
+        for contest in &stored.contests {
+            for area in &stored.areas {
+                areas.push(row(contest, area));
+            }
+        }
+        let results = json!({"areas": areas.clone()});
+        assert!(area_row_problems(&election, &stored, &results).is_empty());
+        let parent = election.parents()[0];
+        areas.push(row("c0", &stored.areas[parent]));
+        let found = area_row_problems(&election, &stored, &json!({"areas": areas}));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("2 stored results, not one"), "{found:?}");
+    }
+
+    /// Review F11: the stack scope skipped parent areas; their stored row
+    /// is the area's own ballots and is compared like any other.
+    #[test]
+    fn the_stack_compares_parent_areas_too() {
+        let plan = Plan::load(&repository_root(), "ovcs").expect("plan");
+        let election = (1..=200)
+            .map(|seed| generate::generate(&plan, seed, "ovcs").expect("election"))
+            .find(|election| !election.parents().is_empty())
+            .expect("an election with a parent area");
+        let expected = reference::count(&election);
+        let mut actual = expected.clone();
+        let parent = election.areas[election.parents()[0]].name.clone();
+        actual.contests[0]
+            .areas
+            .get_mut(&parent)
+            .expect("the parent's own result")
+            .valid += 1;
+        let found = check::differences(&expected, &actual, CheckScope::Stack);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains(&parent), "{found:?}");
     }
 }

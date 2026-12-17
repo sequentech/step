@@ -94,6 +94,38 @@ static NOT_A_REFUSAL: LazyLock<Regex> = LazyLock::new(|| {
     )
     .expect("valid pattern")
 });
+/// What Hasura and the product's services answer when a request failed on its
+/// way rather than being decided: Hasura could not reach the action's webhook,
+/// or harvest could not get or keep its database or
+/// Keycloak connection, or record the task (the `Status::InternalServerError`
+/// answers of `packages/harvest/src/routes`). Release 10.1's harvest answers
+/// these in plain text, which Hasura keeps letters and digits only, so each is
+/// also matched in that form ([`plain_text_service_failure`]). Hasura's
+/// database errors are left out: a trigger's refusal is one.
+const SERVICE_FAILURES: [&str; 12] = [
+    "http exception when calling webhook",
+    "Error getting hasura db pool",
+    "Error getting hasura client",
+    "Error starting hasura transaction",
+    "Error committing hasura transaction",
+    "Error getting keycloak client",
+    "Error starting keycloak transaction",
+    "Failed to get client from the db pool",
+    "Failed to get database client",
+    "Failed to start transaction",
+    "Failed to commit the transaction",
+    "Failed to insert task execution record",
+];
+
+/// The service failure a plain-text answer starts with, as Hasura keeps it.
+fn plain_text_service_failure(output: &str) -> Option<&'static str> {
+    let kept = squeezed(&PLAIN_TEXT_BODY.captures(output)?[1]).to_lowercase();
+    SERVICE_FAILURES
+        .iter()
+        .find(|failure| kept.starts_with(&squeezed(failure).to_lowercase()))
+        .copied()
+}
+
 /// The exit code of a Rust program that panicked.
 const PANIC_EXIT: i32 = 101;
 /// Hasura's message for an action whose webhook answered in plain text.
@@ -619,17 +651,27 @@ impl BatteryElection {
             return Err(assertion("The import was accepted"));
         }
         refused_by_the_product("The import", status, &output)?;
-        let filter = import_tasks(&tenant, ImportTasks::Failed, before.first())?;
-        let mut failed = self.tasks(filter, 5)?;
+        let filter = import_tasks(&tenant, ImportTasks::Any, before.first())?;
+        let began = self.tasks(filter, 5)?;
+        let task = this_import(&began);
+        if began.len() > 1 {
+            ctx.warn(format!(
+                "{} import tasks began during this import: another client imported at the same \
+                 time, so no task's log is read as this refusal's.",
+                began.len()
+            ));
+        }
+        let failed: Vec<Json> = task.into_iter().collect();
         let message = refusal_message(&output, &failed);
         self.last_outcome = Some(Outcome::new("Import", false, "import-refused", &message));
-        ctx.info(format!(
-            "The import was refused. Found {} failed import task(s) since it began.",
-            failed.len()
-        ));
-        if failed.len() == 1 {
-            self.refused_import_task = failed.pop();
-        }
+        ctx.info(match failed.first() {
+            Some(row) => format!(
+                "The import was refused; its import task {} failed.",
+                row.get("id").map(py::str).unwrap_or_default()
+            ),
+            None => "The import was refused; no failed import task is its own.".to_string(),
+        });
+        self.refused_import_task = failed.into_iter().next();
         Ok(())
     }
 
@@ -1771,6 +1813,16 @@ pub(crate) fn not_a_refusal(code: i32, output: &str) -> Option<String> {
             found.as_str()
         ));
     }
+    let lower = output.to_lowercase();
+    if let Some(failure) = SERVICE_FAILURES
+        .iter()
+        .find(|failure| lower.contains(&failure.to_lowercase()))
+        .or(plain_text_service_failure(output).as_ref())
+    {
+        return Some(format!(
+            "a service failed before the product decided the request ({failure})"
+        ));
+    }
     (code < 0 || code == PANIC_EXIT)
         .then(|| format!("step-cli did not finish cleanly (exit {code})"))
 }
@@ -1856,6 +1908,18 @@ fn import_tasks(tenant: &str, tasks: ImportTasks, after: Option<&Json>) -> Resul
         filter["created_at"] = json!({"_gt": py::at(row, "created_at")?});
     }
     Ok(filter)
+}
+
+/// The import task of the one import made since the snapshot `began` was
+/// read after (newest first), when it failed. step-cli prints no task ID for
+/// a refused import and the task records no event before the import makes
+/// one, so the task is this import's only when it is the only import task
+/// that began meanwhile; with another, no task is taken as this import's.
+fn this_import(began: &[Json]) -> Option<Json> {
+    match began {
+        [only] if only.get("execution_status") == Some(&json!(TASK_FAILED)) => Some(only.clone()),
+        _ => None,
+    }
 }
 
 /// The failure release 10.1 sometimes reports for the b3 board step of an import.
@@ -2726,6 +2790,23 @@ mod tests {
         }
     }
 
+    /// Review N2: any failed import task of the tenant since the import began
+    /// was read as this import's.
+    #[test]
+    fn only_the_one_import_task_that_began_is_this_imports() {
+        let failed = json!({"id": "t1", "execution_status": TASK_FAILED});
+        let other = json!({"id": "t2", "execution_status": TASK_FAILED});
+        let success = json!({"id": "t3", "execution_status": "SUCCESS"});
+        assert_eq!(
+            this_import(std::slice::from_ref(&failed)),
+            Some(failed.clone())
+        );
+        assert_eq!(this_import(&[other, failed.clone()]), None);
+        assert_eq!(this_import(&[success.clone(), failed]), None);
+        assert_eq!(this_import(&[success]), None);
+        assert_eq!(this_import(&[]), None);
+    }
+
     #[test]
     fn transport_authentication_and_server_failures_are_no_refusal() {
         for (code, output) in [
@@ -2738,9 +2819,18 @@ mod tests {
             (101, "thread 'main' panicked at src/main.rs:1:1"),
             (101, ""),
             (-9, ""),
+            // Review F3: what Hasura and harvest answer when a service failed.
+            (1, r#"Error! Failed to update: Response body: Response { errors: Some([Error { message: "http exception when calling webhook", extensions: Some({"code": String("unexpected")}) }]) }"#),
+            (1, "Error! Failed to publish: Error getting hasura db pool: timed out waiting for connection"),
+            (1, "Error! Failed to import: Failed to insert task execution record: pool closed"),
         ] {
             assert!(not_a_refusal(code, output).is_some(), "{code} {output}");
         }
+        // Release 10.1 answers in plain text, which Hasura keeps squeezed.
+        let plain = format!(
+            r#"Response body: Response {{ errors: Some([Error {{ message: "{PLAIN_TEXT_REFUSAL}", extensions: Some({{"internal": Object {{"error": String("invalid json: Error in $: Failed reading: not a valid json value at 'Errorstartinghasuratransactionpool'")}}}}) }}]) }}"#
+        );
+        assert!(not_a_refusal(1, &plain).is_some(), "{plain}");
         for (code, output) in [
             (1, "Error! Failed to publish: Election event is locked down"),
             (

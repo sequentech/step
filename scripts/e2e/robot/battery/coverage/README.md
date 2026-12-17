@@ -81,12 +81,18 @@ variant added in Rust is noticed even when nobody edits the index.
   out, so a doc comment does not change the file. Regenerate it from `packages/`:
 
   ```bash
-  cargo run --locked -p sequent-core --features default_features \
+  # OVCS: --features default_features,areas; release 10.1: --features default_features
+  cargo run --locked -p sequent-core --features default_features,areas \
       --example battery_enum_schema -- --out ../scripts/e2e/robot/battery/coverage/rust-enums/<product>.json
   ```
 
   The core-lane case `election/enum_schema.robot` runs the example and fails, naming the paths
-  that differ, when the committed file is not its output.
+  that differ, when the committed file is not its output. The example also reads every source
+  file of sequent-core (`--sources`, its `src` by default) and fails, naming them, when a
+  `JsonSchema` enum is neither a definition reachable from a root, a type, nor listed in its
+  `NOT_CONFIGURATION` with what it is instead (a decoding error, a task state, ...): a new
+  configuration enum cannot be missed. `--strict` fails a run of the core lane that did not run
+  that case.
 - A row of finite levels maps to its enum through the struct field it names: the root of the
   longest scope prefix, then each remaining scope segment and the field, through `Option`s, map
   values and list items. Where the field is text or its struct has no schema, `coverage/enum-map.json`
@@ -97,7 +103,15 @@ variant added in Rust is noticed even when nobody edits the index.
   `unreachable` entry in `enum-map.json` (`enum`, `variant`, `rationale` with `file:line`), when a
   documented level names no variant, when a row of finite levels maps to no enum and has no
   `no_enum` entry, or when an entry is stale (its row is gone, the struct field already maps it, the
-  variant is documented or does not exist). The dry run's coverage step therefore catches them.
+  variant is documented or does not exist). A row is compared with its enum however many
+  backticked levels it lists. The dry run's coverage step therefore catches them.
+- The other direction too: every enum field the roots reach and every type must be named by a row
+  (directly or through `rows`), or be recorded under `unindexed` in `enum-map.json` (`enum`,
+  optionally `field`, `rationale` with `file:line`), for example the election's voting statuses,
+  which only the lifecycle sets, or Keycloak realm attributes.
+- A rationale's cited lines (with three lines either side) must mention what it justifies: the
+  field, the enum or variant, in any of their spellings (`snake_case`, `kebab-case`,
+  `CamelCase`). A citation of unrelated lines fails as a problem.
 - A variant that is declared but not implemented is documented as a level whose expected behaviour
   is a refusal, with a case that shows where the product refuses it. `contest.counting_algorithm`
   lists all ten `CountingAlgType` variants; velvet counts only `plurality-at-large` and
@@ -119,8 +133,9 @@ variant added in Rust is noticed even when nobody edits the index.
 
 ## Credit split
 
-Each row and finite level also gets the kinds of case its evidence names, whatever the verdict
-(whether they passed is the row state's business): `runtime` (an observed `portal-behaviour`,
+Each row and finite level also gets the kinds of case its evidence names, except a case that
+failed or was skipped in this run (a case not run here still counts; whether the named cases
+passed is the row state's business): `runtime` (an observed `portal-behaviour`,
 `service-behaviour`, `tally-behaviour` or `core-library` case), `admin` (an observed
 `admin-authoring` case), `storage` (a read-back, or a `storage` or `ignored-path` credit),
 `refusal` (an `expected-refusal` case). Its state is the strongest of `runtime`, `refused`,
@@ -186,6 +201,8 @@ outputs fails. `--require-lanes` and `--browser-set pr|all` declare the run's sc
   withheld by the publication scan, or a shard artifact is not named by any `--expect-shard`;
 - a required lane has no output;
 - any case in an output failed or skipped, or ran in more than one output;
+- the core lane ran but `election/enum_schema.robot`'s freshness case did not (the gate reads the
+  committed schema it keeps fresh);
 - a row or level is in a failing state above;
 - schema errors, repeated entries, entries for rows outside the denominator, invalid family files;
 - a battery case named by no evidence or family entry and not listed, with a reason, in

@@ -179,7 +179,39 @@ paper count status, paper count channel).
 `random_elections.robot` (lane-core) and `random_election_stack.robot` (lane-stack)
 draw whole elections from seeds (step-robot's `libraries/random_election/`) and
 compare the product's count with a reference count written from the product's
-rules. `random-seeds.json` holds the number of fixed seeds and the regression
-seeds that always run; append a failing nightly seed there with a note. See
-"Random elections" in the battery run guide
+rules. See "Random elections" in the battery run guide
 (`docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-battery-run.md`).
+
+- `random-seeds.json` (version 2) holds the number of fixed seeds and three lists
+  of pinned elections, each `{"seed", "election", "note"}` where `election` names
+  a file of `random-elections/`: `pinned` and `regression` run in the core lane
+  with the fixed seeds, `stack` in the stack lane beside the run's seed. A pinned
+  election is the JSON the generator drew, so a later change to the generator
+  does not change what it checks. Draw one with
+  `step-robot random-elections draw --seed N [--product P] [--stack]` and add its
+  `.license` file.
+- `random-fingerprints.json` records, per product, a digest of each fixed seed's
+  election. The core case fails, naming the seeds, when the generator draws
+  another election for one; after a deliberate change to the generator run
+  `step-robot random-elections fingerprints --write`.
+- An election can have one area, or a parent region with two or three weighted
+  children and sometimes an area beside it; contests counted by different
+  algorithms; a plurality contest with a write-in line; ranked ballots that rank
+  more candidates than the contest allows.
+- The core lane hands velvet each ballot's plaintext integer (`ballots.csv`, as
+  windmill writes it after decryption), so velvet's own decode stage runs. It
+  also checks the winning positions and the percentages velvet publishes against
+  the result's figures. Each area's census is velvet's input: only the sums
+  velvet makes of it (the contest and a parent's aggregate) are its own.
+- The stack lane enters every paper count of the election through harvest,
+  approved or not, and checks every area's stored result, parents included
+  (windmill stores each area's own ballots, not its children's aggregate), and
+  the instant-runoff rounds windmill stores with the contest.
+- A contest whose last round is a tie settled by lot must elect the candidate the
+  lot drew; one left to an external tie-break procedure must publish no winner.
+  Velvet's mark-winners elects the first name of the tied counts instead
+  (`packages/velvet/src/pipes/mark_winners/mark_winners.rs`). Velvet draws lots at random
+  (`thread_rng` in `instant_runoff.rs`), so an election tied by lot fails whenever the draw
+  is not that first name: which fixed seeds fail varies between runs (30, 102, 161 and 197
+  have such ties), while the regression election `seed-161-pending-external-tie.json`
+  fails every run, until velvet is fixed.

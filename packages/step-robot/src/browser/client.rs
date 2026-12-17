@@ -32,8 +32,23 @@ fn guid_of(value: Option<&Value>) -> Option<String> {
     value?.get("guid")?.as_str().map(String::from)
 }
 
+/// The deadline of a wait of `timeout` ms; none for Playwright's 0, which
+/// [`Connection::wait_until`] bounds by the unanswered-call limit.
 fn deadline_of(timeout: f64) -> Option<Instant> {
     (timeout > 0.0).then(|| Instant::now() + Duration::from_secs_f64(timeout / 1000.0))
+}
+
+/// What a wait of `timeout` ms exceeded: its timeout, or for Playwright's 0
+/// the unanswered-call limit that bounds it.
+fn exceeded(timeout: f64, limit: Duration) -> String {
+    if timeout > 0.0 {
+        format!("Timeout {}ms exceeded", js_number(timeout))
+    } else {
+        format!(
+            "No timeout was set, and nothing came within the {} s limit of an unanswered wait",
+            js_number(limit.as_secs_f64())
+        )
+    }
 }
 
 /// A browser on a Playwright server.
@@ -1001,8 +1016,8 @@ impl Page {
                 Ok(Some(Err(error))) | Err(error) => Err(E::from(error.in_call(api))),
                 Ok(None) => Err(E::from(
                     Error::timeout(format!(
-                        "Timeout {}ms exceeded while waiting for event \"{}\"{}",
-                        js_number(timeout),
+                        "{} while waiting for event \"{}\"{}",
+                        exceeded(timeout, self.inner.conn.unanswered_limit()),
                         kind.name(),
                         format_log_recording(&log)
                     ))
@@ -1193,8 +1208,8 @@ impl<'a> Waiter<'a> {
 
     fn timed_out(&self) -> Error {
         Error::timeout(format!(
-            "Timeout {}ms exceeded.{}",
-            js_number(self.timeout),
+            "{}.{}",
+            exceeded(self.timeout, self.page.inner.conn.unanswered_limit()),
             format_log_recording(&self.logs)
         ))
     }
@@ -1921,5 +1936,23 @@ impl CdpSession {
             .call(&self.guid, "detach", json!({}), NO_TIMEOUT)
             .map(drop)
             .map_err(|error| error.in_call("CDPSession.detach"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Review 10.1 #9: a timeout-0 wait said "Timeout 0ms exceeded".
+    #[test]
+    fn a_wait_without_a_timeout_names_the_limit_it_ran_into() {
+        let limit = Duration::from_secs(600);
+        assert_eq!(exceeded(30_000.0, limit), "Timeout 30000ms exceeded");
+        assert!(
+            exceeded(0.0, limit).contains("600 s limit"),
+            "{}",
+            exceeded(0.0, limit)
+        );
+        assert!(deadline_of(0.0).is_none());
     }
 }

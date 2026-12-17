@@ -66,14 +66,14 @@
       "row": "tally.configuration.weighted_voting_policy",
       "enum": "WeightedVotingPolicy",
       "reason": "A field of the tally session's TallySessionConfiguration (packages/sequent-core/src/types/hasura/core.rs), which has no JSON Schema; the enum is the event presentation's."
+    },
+    {
+      "row": "event.presentation.automatic_recount_policy",
+      "enum": "AutomaticRecountPolicy",
+      "reason": "sequent-core's ElectionEventPresentation has no such field, but the event presentation's text value is parsed with AutomaticRecountPolicy (ElectionEvent::automatic_recount_policy in packages/sequent-core/src/types/hasura/core.rs)."
     }
   ],
   "no_enum": [
-    {
-      "row": "event.presentation.automatic_recount_policy",
-      "product": "ovcs",
-      "rationale": "Declared only in TypeScript (packages/ui-core/src/types/ElectionEventPresentation.ts:309); sequent-core's ElectionEventPresentation has no such field."
-    },
     {
       "row": "election.presentation.initialization_report_generated",
       "product": "ovcs",
@@ -93,11 +93,6 @@
       "row": "candidate.presentation.invalid_vote_position",
       "product": "ovcs",
       "rationale": "sequent-core stores it as free text (packages/sequent-core/src/ballot.rs:515); the levels are the TypeScript enum's."
-    },
-    {
-      "row": "event.presentation.automatic_recount_policy",
-      "product": "release-10.1",
-      "rationale": "Declared only in TypeScript (packages/ui-core/src/types/ElectionEventPresentation.ts:249); sequent-core's ElectionEventPresentation has no such field."
     },
     {
       "row": "election.presentation.initialization_report_generated",
@@ -120,5 +115,127 @@
       "rationale": "sequent-core stores it as free text (packages/sequent-core/src/ballot.rs:479); the levels are the TypeScript enum's."
     }
   ],
-  "unreachable": []
+  "unreachable": [
+    {
+      "enum": "KeysCeremonyPolicy",
+      "variant": "ELECTION_EVENT",
+      "product": "ovcs",
+      "rationale": "The field index documents no levels for event.presentation.keys_ceremony_policy because no service reads it: the tally reads each keys ceremony's own policy (packages/windmill/src/services/ceremonies/tally_ceremony.rs:786), so ELECTION_EVENT changes nothing at run time; declared at packages/sequent-core/src/ballot.rs:1057."
+    },
+    {
+      "enum": "KeysCeremonyPolicy",
+      "variant": "ELECTION",
+      "product": "ovcs",
+      "rationale": "The field index documents no levels for event.presentation.keys_ceremony_policy because no service reads it: the tally reads each keys ceremony's own policy (packages/windmill/src/services/ceremonies/tally_ceremony.rs:786), so ELECTION changes nothing at run time; declared at packages/sequent-core/src/ballot.rs:1060."
+    },
+    {
+      "enum": "KeysCeremonyPolicy",
+      "variant": "ELECTION_EVENT",
+      "product": "release-10.1",
+      "rationale": "The field index documents no levels for event.presentation.keys_ceremony_policy because no service reads it: the tally reads each keys ceremony's own policy (packages/windmill/src/services/ceremonies/tally_ceremony.rs:673), so ELECTION_EVENT changes nothing at run time; declared at packages/sequent-core/src/ballot.rs:992."
+    },
+    {
+      "enum": "KeysCeremonyPolicy",
+      "variant": "ELECTION",
+      "product": "release-10.1",
+      "rationale": "The field index documents no levels for event.presentation.keys_ceremony_policy because no service reads it: the tally reads each keys ceremony's own policy (packages/windmill/src/services/ceremonies/tally_ceremony.rs:673), so ELECTION changes nothing at run time; declared at packages/sequent-core/src/ballot.rs:995."
+    }
+  ],
+  "unindexed": [
+    {
+      "field": "election.status.voting_status",
+      "enum": "VotingStatus",
+      "product": "ovcs",
+      "rationale": "Lifecycle state, not configuration: the import resets voting_status to not started whatever the document says (packages/windmill/src/services/import/import_election_event.rs:1870), and only opening or closing voting changes it afterwards."
+    },
+    {
+      "field": "election.status.kiosk_voting_status",
+      "enum": "VotingStatus",
+      "product": "ovcs",
+      "rationale": "Lifecycle state, not configuration: the import resets kiosk_voting_status to not started whatever the document says (packages/windmill/src/services/import/import_election_event.rs:1871), and only opening or closing voting changes it afterwards."
+    },
+    {
+      "field": "election.status.early_voting_status",
+      "enum": "VotingStatus",
+      "product": "ovcs",
+      "rationale": "Lifecycle state, not configuration: the import resets early_voting_status to not started whatever the document says (packages/windmill/src/services/import/import_election_event.rs:1872), and only opening or closing voting changes it afterwards."
+    },
+    {
+      "field": "election.status.telephone_voting_status",
+      "enum": "VotingStatus",
+      "product": "ovcs",
+      "rationale": "Lifecycle state, not configuration: the import resets telephone_voting_status to not started whatever the document says (packages/windmill/src/services/import/import_election_event.rs:1873), and only opening or closing voting changes it afterwards."
+    },
+    {
+      "field": "election.status.init_report",
+      "enum": "InitReport",
+      "product": "ovcs",
+      "rationale": "Lifecycle state, not a setting the field index lists: the scheduled ALLOW_INIT_REPORT event sets init_report (packages/windmill/src/tasks/manage_election_event_date.rs:284), and the initialization report checks it (packages/windmill/src/services/ceremonies/tally_validation.rs:46). The import keeps the document's value as the starting state; the lifecycle battery reaches the field through the scheduled event."
+    },
+    {
+      "enum": "LifecycleWindow",
+      "product": "ovcs",
+      "rationale": "The keys of election.status.lifecycle_windows (packages/sequent-core/src/ballot.rs:3309), the election's schedule; the field index has no row for the schedule, which the lifecycle battery covers through its dates, not its window names."
+    },
+    {
+      "enum": "CredentialInputPolicy",
+      "product": "ovcs",
+      "rationale": "A Keycloak realm attribute, validated when an event's realm is written (packages/sequent-core/src/services/keycloak/realm_attributes.rs:156); the field index covers the election event document, not realm attributes."
+    },
+    {
+      "enum": "LoginValidationPolicy",
+      "product": "ovcs",
+      "rationale": "A Keycloak realm attribute, validated when an event's realm is written (packages/sequent-core/src/services/keycloak/realm_attributes.rs:168); the field index covers the election event document, not realm attributes."
+    },
+    {
+      "enum": "CredentialFieldPosition",
+      "product": "ovcs",
+      "rationale": "A Keycloak realm attribute, validated when an event's realm is written (packages/sequent-core/src/services/keycloak/realm_attributes.rs:173); the field index covers the election event document, not realm attributes."
+    },
+    {
+      "field": "election.status.voting_status",
+      "enum": "VotingStatus",
+      "product": "release-10.1",
+      "rationale": "Lifecycle state, not configuration: the import resets voting_status to not started whatever the document says (packages/windmill/src/services/import/import_election_event.rs:1549), and only opening or closing voting changes it afterwards."
+    },
+    {
+      "field": "election.status.kiosk_voting_status",
+      "enum": "VotingStatus",
+      "product": "release-10.1",
+      "rationale": "Lifecycle state, not configuration: the import resets kiosk_voting_status to not started whatever the document says (packages/windmill/src/services/import/import_election_event.rs:1550), and only opening or closing voting changes it afterwards."
+    },
+    {
+      "field": "election.status.telephone_voting_status",
+      "enum": "VotingStatus",
+      "product": "release-10.1",
+      "rationale": "Lifecycle state, not configuration: the import resets telephone_voting_status to not started whatever the document says (packages/windmill/src/services/import/import_election_event.rs:1551), and only opening or closing voting changes it afterwards."
+    },
+    {
+      "field": "election.status.early_voting_status",
+      "enum": "VotingStatus",
+      "product": "release-10.1",
+      "rationale": "Lifecycle state, not configuration: opening or closing the EARLY_VOTING channel changes it (packages/windmill/src/services/voting_status.rs:129, read through ElectionStatus::status_by_channel at packages/sequent-core/src/ballot.rs:2161). Unlike the other channels, the release 10.1 import does not reset it (packages/windmill/src/services/import/import_election_event.rs:1549-1551 reset only voting, kiosk and telephone)."
+    },
+    {
+      "field": "election.status.init_report",
+      "enum": "InitReport",
+      "product": "release-10.1",
+      "rationale": "Lifecycle state, not a setting the field index lists: the scheduled ALLOW_INIT_REPORT event sets init_report (packages/windmill/src/tasks/manage_election_init_report.rs:79), and the initialization report checks it (packages/windmill/src/services/ceremonies/tally_validation.rs:54). The import keeps the document's value as the starting state; the lifecycle battery reaches the field through the scheduled event."
+    },
+    {
+      "enum": "CredentialInputPolicy",
+      "product": "release-10.1",
+      "rationale": "A Keycloak realm attribute, validated when an event's realm is written (packages/sequent-core/src/services/keycloak/realm_attributes.rs:153); the field index covers the election event document, not realm attributes."
+    },
+    {
+      "enum": "LoginValidationPolicy",
+      "product": "release-10.1",
+      "rationale": "A Keycloak realm attribute, validated when an event's realm is written (packages/sequent-core/src/services/keycloak/realm_attributes.rs:165); the field index covers the election event document, not realm attributes."
+    },
+    {
+      "enum": "CredentialFieldPosition",
+      "product": "release-10.1",
+      "rationale": "A Keycloak realm attribute, validated when an event's realm is written (packages/sequent-core/src/services/keycloak/realm_attributes.rs:170); the field index covers the election event document, not realm attributes."
+    }
+  ]
 }

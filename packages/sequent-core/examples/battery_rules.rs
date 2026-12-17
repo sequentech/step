@@ -338,15 +338,22 @@ fn decode(styles: &[BallotStyle], ballots: &[AreaBallot]) -> Result<Value> {
                         plaintext.contest_id
                     )
                 })?;
-            let decoded =
-                contest.encode_plaintext_contest_bigint(plaintext).and_then(
-                    |bigint| contest.decode_plaintext_contest_bigint(&bigint),
-                );
+            // The plaintext integer is what windmill writes to velvet's
+            // ballots.csv after decryption; the core lane hands it to
+            // velvet's own decode stage.
+            let decoded = contest
+                .encode_plaintext_contest_bigint(plaintext)
+                .and_then(|bigint| {
+                    contest
+                        .decode_plaintext_contest_bigint(&bigint)
+                        .map(|decoded| (bigint, decoded))
+                });
             match decoded {
-                Ok(decoded) => {
+                Ok((bigint, decoded)) => {
                     contests.push(json!({
                         "contest_id": contest.id,
                         "encoded": true,
+                        "plaintext": bigint.to_str_radix(10),
                         "decoded": decoded,
                     }));
                     decoded_by_contest.insert(contest.id.clone(), decoded);

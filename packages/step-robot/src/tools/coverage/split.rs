@@ -7,8 +7,9 @@
 //! case), only through the admin form, only by a storage read-back, by a
 //! refusal, or be unreachable. The split never changes a row state; it shows
 //! where behaviour rests on the admin form or on storage alone. It counts every
-//! case the evidence names that its suite has, whatever its verdict: whether
-//! the case passed is the row state's business.
+//! case the evidence names that its suite has and that did not fail or skip in
+//! this run: a case not run here still names how the level is observed, but a
+//! failed or skipped one observed nothing.
 
 use std::collections::BTreeSet;
 
@@ -50,7 +51,9 @@ pub const SPLIT_STATES: [&str; 6] = [
 ];
 
 const ADMIN_LAYER: &str = "admin-authoring";
-const MISSING_CASE: &str = "missing case";
+/// The entry classes that earn no credit: a case its suite lacks, and a case
+/// that failed or was skipped in this run.
+const NO_CREDIT: [&str; 3] = ["missing case", "failed", "skipped"];
 
 /// What the named cases of one row or level show.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -106,9 +109,10 @@ impl Split {
 }
 
 /// The credit kind of one entry naming a case, or `None` for an unreachable
-/// record or a case its suite does not have.
+/// record, a case its suite does not have, or a case that failed or was
+/// skipped in this run.
 pub fn credit_kind(entry: &Entry) -> Option<&'static str> {
-    if entry.class_is(MISSING_CASE) || entry.case.is_none() {
+    if entry.case.is_none() || NO_CREDIT.iter().any(|class| entry.class_is(class)) {
         return None;
     }
     match strength(entry) {

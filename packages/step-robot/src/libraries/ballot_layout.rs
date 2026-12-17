@@ -668,7 +668,6 @@ fn on_page(
     on(ctx, |me, ctx| f(me, &page, ctx))
 }
 
-/// Runs a page keyword that keeps no state.
 /// How many elements match `selector` once the view `anchor` shows and its
 /// render settled ([`voter_options::settle`]): the browser layer reads a
 /// selector once, so what a view lacks is read only from the rendered view,

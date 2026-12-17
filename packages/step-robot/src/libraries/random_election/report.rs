@@ -21,12 +21,18 @@ pub const FOLDER: &str = "random-election";
 pub const CORE_SUITE: &str = "tally/random_elections.robot";
 /// The stack suite, from the battery directory.
 pub const STACK_SUITE: &str = "tally/random_election_stack.robot";
+/// The core case that counts the fixed seeds and the pinned elections.
+pub const LISTED_CASE: &str =
+    "Velvet counts the random elections of the fixed seeds and the pinned elections as the reference does";
 /// The core case that counts the election of `RANDOM_SEED` alone.
 pub const CORE_CASE: &str =
     "Velvet counts the random election of RANDOM_SEED as the reference does";
 /// The stack case.
 pub const STACK_CASE: &str =
     "The stack stores the results of the random election of RANDOM_SEED as the reference counts them";
+/// The stack case that runs the pinned stack elections.
+pub const PINNED_STACK_CASE: &str =
+    "The stack stores the results of the pinned stack elections as the reference counts them";
 /// The battery's suites, from the checkout.
 const BATTERY: &str = "scripts/e2e/robot/battery";
 
@@ -92,6 +98,16 @@ pub fn replay_lines(lane: Lane, seed: u64, product: &str) -> String {
     )
 }
 
+/// The failure message's replay lines of a pinned election: the case that
+/// counts every pinned election (the file is the election, whatever the
+/// generator draws today).
+pub fn replay_pinned(file: &str, product: &str) -> String {
+    format!(
+        "Replay (counts {file} with the fixed seeds): {} --lanes core --paths {CORE_SUITE} --test \"{LISTED_CASE}\"",
+        runner_command(product)
+    )
+}
+
 /// What a record holds.
 pub struct Record<'a> {
     /// The lane.
@@ -128,15 +144,15 @@ pub fn to_json(record: &Record<'_>) -> Json {
     })
 }
 
-/// Writes the record under `results`; returns its path.
+/// Writes the record under `results` as `<name>.json`; returns its path.
 ///
 /// # Errors
 /// When it cannot be written.
-pub fn write(results: &Path, record: &Record<'_>) -> Result<PathBuf, String> {
+pub fn write(results: &Path, name: &str, record: &Record<'_>) -> Result<PathBuf, String> {
     let folder = results.join(FOLDER);
     std::fs::create_dir_all(&folder)
         .map_err(|error| format!("creating {}: {error}", folder.display()))?;
-    let path = folder.join(format!("{}.json", record.election.seed));
+    let path = folder.join(format!("{name}.json"));
     let text = serde_json::to_string_pretty(&to_json(record))
         .map_err(|error| format!("writing the record: {error}"))?;
     std::fs::write(&path, text + "\n")
@@ -170,5 +186,10 @@ mod tests {
             assert!(text.contains(lane.case()), "{}", lane.suite());
             assert!(text.contains("${RANDOM_SEED}"));
         }
+        let core = std::fs::read_to_string(battery.join(CORE_SUITE)).expect("suite");
+        assert!(core.contains(LISTED_CASE));
+        let stack = std::fs::read_to_string(battery.join(STACK_SUITE)).expect("suite");
+        assert!(stack.contains(PINNED_STACK_CASE));
+        assert!(replay_pinned("lot-tie.json", "ovcs").contains(LISTED_CASE));
     }
 }

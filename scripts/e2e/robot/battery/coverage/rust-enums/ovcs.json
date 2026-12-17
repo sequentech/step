@@ -2166,6 +2166,15 @@
     }
   },
   "types": {
+    "AutomaticRecountPolicy": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "enum": [
+        "enabled",
+        "disabled"
+      ],
+      "title": "AutomaticRecountPolicy",
+      "type": "string"
+    },
     "CountingAlgType": {
       "$schema": "http://json-schema.org/draft-07/schema#",
       "enum": [
@@ -2181,6 +2190,57 @@
         "cumulative"
       ],
       "title": "CountingAlgType",
+      "type": "string"
+    },
+    "CredentialFieldPosition": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "enum": [
+        "LAST",
+        "FIRST"
+      ],
+      "title": "CredentialFieldPosition",
+      "type": "string"
+    },
+    "CredentialInputPolicy": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "enum": [
+        "standard",
+        "structured"
+      ],
+      "title": "CredentialInputPolicy",
+      "type": "string"
+    },
+    "LifecycleWindow": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "oneOf": [
+        {
+          "enum": [
+            "TEST_VOTING"
+          ],
+          "type": "string"
+        },
+        {
+          "enum": [
+            "READINESS_TEST"
+          ],
+          "type": "string"
+        },
+        {
+          "enum": [
+            "FINAL_TESTING"
+          ],
+          "type": "string"
+        }
+      ],
+      "title": "LifecycleWindow"
+    },
+    "LoginValidationPolicy": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "enum": [
+        "BROWSER",
+        "SERVER_ONLY"
+      ],
+      "title": "LoginValidationPolicy",
       "type": "string"
     },
     "MobileCandidateLists": {

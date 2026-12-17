@@ -271,6 +271,11 @@ impl Connection {
         self.unanswered_limit.set(limit);
     }
 
+    /// How long a call or wait without a timeout of its own may go unanswered.
+    pub(crate) fn unanswered_limit(&self) -> Duration {
+        self.unanswered_limit.get()
+    }
+
     fn send(&self, message: &Value) -> Result<()> {
         let text = message.to_string();
         let mut socket = self
@@ -362,7 +367,9 @@ impl Connection {
     }
 
     /// Reads messages until `check` returns a value or `deadline` passes
-    /// (`Ok(None)`).
+    /// (`Ok(None)`). A wait without a deadline (Playwright's timeout 0) still
+    /// ends after the [unanswered-call limit](UNANSWERED_CALL_LIMIT): an
+    /// event that never comes fails the wait instead of holding the lane.
     ///
     /// # Errors
     /// `TargetClosedError` when the socket closes.
@@ -371,6 +378,7 @@ impl Connection {
         deadline: Option<Instant>,
         mut check: impl FnMut() -> Option<T>,
     ) -> Result<Option<T>> {
+        let deadline = deadline.or_else(|| Some(Instant::now() + self.unanswered_limit.get()));
         loop {
             if let Some(found) = check() {
                 return Ok(Some(found));
@@ -749,6 +757,20 @@ mod tests {
             later.message.contains("did not answer initialize"),
             "{later:?}"
         );
+    }
+
+    /// Review 10.1 #9: a wait with timeout 0 read the socket forever.
+    #[test]
+    fn a_wait_without_a_deadline_still_ends() {
+        let connection =
+            Connection::open(&silent_server(), &[], Duration::from_secs(5)).expect("open");
+        connection.set_unanswered_limit(Duration::from_millis(200));
+        let started = Instant::now();
+        let found = connection
+            .wait_until(None, || None::<()>)
+            .expect("no error");
+        assert!(found.is_none());
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]

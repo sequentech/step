@@ -227,12 +227,23 @@ fn relative_source(source: &str) -> String {
         .map_or_else(String::new, |name| name.to_string_lossy().to_string())
 }
 
+/// A test's stable ID: its suite file relative to the repository and its
+/// name, which neither the lane's name (`--name`) nor how the run combined
+/// its suites changes; the suite's long name only for a test with no file.
+pub fn test_id(suite: &str, source: &str, name: &str) -> String {
+    if source.is_empty() {
+        format!("{suite}.{name}")
+    } else {
+        format!("{source}::{name}")
+    }
+}
+
 fn test(node: Node<'_, '_>, suite: &str, source: &str) -> Json {
     let state = state(node);
     let name = node.attribute("name").unwrap_or_default();
     let mut budget = Budget(MAX_STEPS);
     let mut out = Map::new();
-    out.insert("id".into(), json!(format!("{suite}.{name}")));
+    out.insert("id".into(), json!(test_id(suite, source, name)));
     out.insert("suite".into(), json!(suite));
     out.insert("name".into(), json!(name));
     // Robot's own id (`s1-s2-t3`), which names the test's evidence folder.
@@ -389,16 +400,20 @@ pub enum RunField {
     Commit,
     /// The GitHub Actions run.
     RunId,
+    /// The plurality lane's eligible voters (`STEP_ROBOT_ELECTORATE`), which
+    /// the Explorer's replay command passes back.
+    Electorate,
 }
 
 impl RunField {
     /// Every field, in the order the metadata lists them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Product,
         Self::Lane,
         Self::Paths,
         Self::Commit,
         Self::RunId,
+        Self::Electorate,
     ];
 
     /// The metadata name, as the Explorer reads it.
@@ -409,6 +424,7 @@ impl RunField {
             Self::Paths => "Paths",
             Self::Commit => "Commit",
             Self::RunId => "Run id",
+            Self::Electorate => "Electorate",
         }
     }
 
@@ -420,6 +436,7 @@ impl RunField {
             Self::Paths => &["STEP_E2E_PATHS"],
             Self::Commit => &["STEP_E2E_COMMIT", "GITHUB_SHA"],
             Self::RunId => &["STEP_E2E_RUN_ID", "GITHUB_RUN_ID"],
+            Self::Electorate => &["STEP_ROBOT_ELECTORATE"],
         }
     }
 
@@ -444,6 +461,12 @@ impl RunField {
             }
             Self::RunId => {
                 (1..=19).contains(&value.len())
+                    && !value.starts_with('0')
+                    && value.bytes().all(|b| b.is_ascii_digit())
+            }
+            // A count of voters, as the Explorer's replay reads it.
+            Self::Electorate => {
+                (1..=9).contains(&value.len())
                     && !value.starts_with('0')
                     && value.bytes().all(|b| b.is_ascii_digit())
             }
@@ -621,7 +644,10 @@ mod tests {
         assert_eq!(data["counts"]["failed"], 1);
         assert_eq!(data["metadata"]["Background seed"], "1");
         let test = &data["tests"][0];
-        assert_eq!(test["id"], "Core lane.Ballot.Bo marks Mayor invalid");
+        assert_eq!(
+            test["id"],
+            "scripts/e2e/robot/battery/ballot/ballot-meaning.robot::Bo marks Mayor invalid"
+        );
         assert_eq!(test["robotId"], "s1-s1-t1");
         assert_eq!(
             test["source"],
@@ -712,9 +738,39 @@ mod tests {
             (RunField::Commit, "abc12"),
             (RunField::RunId, "12345678901234567890"),
             (RunField::Lane, "Stack"),
+            (RunField::Electorate, "0"),
+            (RunField::Electorate, "$(id)"),
+            (RunField::Electorate, "1234567890"),
         ] {
             assert!(!field.accepts(bad), "{field:?} {bad}");
         }
+    }
+
+    /// Review 10.1 #3: the Explorer replays a plurality run with its
+    /// electorate, which no run metadata carried.
+    #[test]
+    fn the_electorate_is_run_metadata() {
+        let environment = |name: &str| match name {
+            "STEP_ROBOT_ELECTORATE" => Some(" 1000 ".to_string()),
+            "STEP_E2E_LANE" => Some("plurality".to_string()),
+            _ => None,
+        };
+        let metadata = run_metadata(&[], environment);
+        assert!(
+            metadata.contains(&("Electorate".to_string(), "1000".to_string())),
+            "{metadata:?}"
+        );
+        let given = vec![("Electorate".to_string(), "7".to_string())];
+        let metadata = run_metadata(&given, environment);
+        assert_eq!(
+            metadata
+                .iter()
+                .filter(|(name, _)| name == "Electorate")
+                .count(),
+            1,
+            "{metadata:?}"
+        );
+        assert!(RunField::Electorate.accepts("5"));
     }
 
     #[test]
@@ -731,6 +787,23 @@ mod tests {
         // output.xml's own value wins; what it lacks is added.
         assert_eq!(data["metadata"]["Background seed"], "1");
         assert_eq!(data["metadata"]["Lane"], "core");
+    }
+
+    /// Review 10.1 #6: the ID held the lane's suite name, so renaming the lane
+    /// or running the suite with others changed every ID and broke history.
+    #[test]
+    fn a_test_id_is_its_file_and_name_whatever_the_run_calls_the_suite() {
+        let file = "/work/scripts/e2e/robot/battery/ballot/ballot-meaning.robot";
+        let id = |suite: &str| test_id(suite, &relative_source(file), "Bo marks Mayor invalid");
+        assert_eq!(
+            id("Core lane.Ballot"),
+            id("Core lane & Stack lane.Battery.Ballot")
+        );
+        assert_eq!(
+            id("Ballot"),
+            "scripts/e2e/robot/battery/ballot/ballot-meaning.robot::Bo marks Mayor invalid"
+        );
+        assert_eq!(test_id("Lane.Suite", "", "T"), "Lane.Suite.T");
     }
 
     #[test]
@@ -758,7 +831,7 @@ mod tests {
             .map(|l| serde_json::from_str(l).unwrap())
             .collect();
         assert_eq!(lines[0]["kind"], "run");
-        assert_eq!(lines[1]["id"], "Core lane.A story");
+        assert_eq!(lines[1]["id"], "scripts/e2e/robot/a.robot::A story");
         assert_eq!(lines[1]["source"], "scripts/e2e/robot/a.robot");
         assert_eq!(lines[1]["status"], "passed");
         write_from_xml(XML, dir.path()).unwrap();

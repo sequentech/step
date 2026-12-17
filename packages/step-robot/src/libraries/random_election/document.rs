@@ -130,6 +130,9 @@ pub fn build_from(mut json: Json, election: &Election) -> Result<Document, Strin
         presentation["blank_vote_policy"] = json!(policies.blank.as_str());
         presentation["duplicated_rank_policy"] = json!(policies.duplicates.as_str());
         presentation["preference_gaps_policy"] = json!(policies.gaps.as_str());
+        if contest.writes_in() {
+            presentation["allow_writeins"] = json!(true);
+        }
         contest_items.push(item);
         let mut ids = Vec::new();
         for candidate in &contest.candidates {
@@ -140,6 +143,7 @@ pub fn build_from(mut json: Json, election: &Election) -> Result<Document, Strin
             set_name(&mut entry, &candidate.name);
             entry["presentation"]["is_explicit_blank"] =
                 json!(candidate.kind == CandidateKind::ExplicitBlank);
+            entry["presentation"]["is_write_in"] = json!(candidate.kind == CandidateKind::WriteIn);
             candidate_items.push(entry);
             ids.push(candidate_id);
         }
