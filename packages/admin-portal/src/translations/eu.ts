@@ -707,6 +707,13 @@ const basqueTranslation: TranslationType = {
                     noDecodedBallots:
                         "Bozkatzaileen araberako Bozketa Ponderatua ezin da emaitzetan deszifratutako botoak sartzearekin konbinatu",
                 },
+                tallyPartialResultsPolicy: {
+                    policyLabel: "Zenbaketaren emaitza partzialen politika",
+                    options: {
+                        "each-run": "Exekuzio bakoitzean eguneratu",
+                        "when-complete": "Osatzean bakarrik",
+                    },
+                },
                 delegatedVotingPolicy: {
                     policyLabel: "Botoa Eskualdatzeko Politika",
                     options: {

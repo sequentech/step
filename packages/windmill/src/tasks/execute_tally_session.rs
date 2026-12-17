@@ -83,6 +83,7 @@ use rand::{Rng, SeedableRng};
 use sequent_core::ballot::BallotStyle;
 use sequent_core::ballot::Contest;
 use sequent_core::ballot::ContestEncryptionPolicy;
+use sequent_core::ballot::TallyPartialResultsPolicy;
 use sequent_core::ballot::Weight;
 use sequent_core::ballot::WeightedVotingPolicy;
 use sequent_core::ballot_codec::multi_ballot::votable_contests;
@@ -1348,6 +1349,23 @@ fn should_force_initial_results(
     is_execution_completed && previous_results_event_id.is_none()
 }
 
+/// Whether this run computes results: the velvet tally, the results tables
+/// and the result documents. Progress, logs and the execution row are
+/// written on every run regardless.
+///
+/// `explicit_rerun` is a recount, a tie-break re-run or a forced new results
+/// id: those replace existing results on request, so they always compute.
+fn should_compute_results(
+    policy: &TallyPartialResultsPolicy,
+    is_execution_completed: bool,
+    explicit_rerun: bool,
+) -> bool {
+    match policy {
+        TallyPartialResultsPolicy::EACH_RUN => true,
+        TallyPartialResultsPolicy::WHEN_COMPLETE => is_execution_completed || explicit_rerun,
+    }
+}
+
 #[instrument(err, skip(hasura_transaction, keycloak_transaction))]
 pub async fn execute_tally_session_wrapped(
     tenant_id: String,
@@ -1462,19 +1480,47 @@ pub async fn execute_tally_session_wrapped(
 
     event!(Level::INFO, "Num plaintexts_data {}", plaintexts_data.len());
 
+    // Same reasoning as the replay decision: a recount must produce a fresh
+    // results event even when the celery argument that requested it was
+    // lost, so the reason on the execution row counts too.
+    let explicit_rerun = force_new_results_id
+        || has_resolved_tie_break
+        || tally_session_execution.run_reason() == TallyRunReason::RECOUNT;
+    let compute_results = should_compute_results(
+        &tally_session
+            .configuration
+            .clone()
+            .unwrap_or_default()
+            .get_tally_partial_results_policy(),
+        is_execution_completed,
+        explicit_rerun,
+    );
+    if !compute_results {
+        event!(
+            Level::INFO,
+            "Deferring results until every batch is decrypted ({} batches so far)",
+            session_ids
+                .as_ref()
+                .map(|ids| ids.len())
+                .unwrap_or_default()
+        );
+    }
+
     // base temp folder
     let base_tempdir = tempdir()?;
-    export_auditable_ballots(
-        hasura_transaction,
-        base_tempdir.path(),
-        &tally_session_contests,
-    )
-    .await?;
+    if compute_results {
+        export_auditable_ballots(
+            hasura_transaction,
+            base_tempdir.path(),
+            &tally_session_contests,
+        )
+        .await?;
+    }
 
     let areas: Vec<Area> =
         get_event_areas(hasura_transaction, &tenant_id, &election_event_id).await?;
 
-    let status = if !plaintexts_data.is_empty() {
+    let status = if compute_results && !plaintexts_data.is_empty() {
         match run_velvet_tally(
             base_tempdir.path().to_path_buf(),
             &plaintexts_data,
@@ -1504,31 +1550,33 @@ pub async fn execute_tally_session_wrapped(
 
     let default_language = election_event.get_default_language();
 
-    let (results_event_id, tally_session_execution_documents) = populate_results_tables(
-        hasura_transaction,
-        &base_tempdir.path().to_path_buf(),
-        status,
-        &tenant_id,
-        &election_event_id,
-        &tally_session_id,
-        session_ids.clone(),
-        tally_session_execution.clone(),
-        &areas,
-        &default_language,
-        tally_type_enum.clone(),
-        plaintexts_data.is_empty(),
-        // Same reasoning as the replay decision: a recount must produce a fresh
-        // results event even when the celery argument that requested it was
-        // lost, so the reason on the execution row counts too.
-        force_new_results_id
-            || has_resolved_tie_break
-            || tally_session_execution.run_reason() == TallyRunReason::RECOUNT
-            || should_force_initial_results(
-                is_execution_completed,
-                tally_session_execution.results_event_id.as_deref(),
-            ),
-    )
-    .await?;
+    // Without results to compute the session keeps the ones it had, exactly as
+    // a run without new decrypted ballots does. The completing run then has
+    // more session ids than this one, so it gets a new results event.
+    let (results_event_id, tally_session_execution_documents) = if !compute_results {
+        (tally_session_execution.results_event_id.clone(), None)
+    } else {
+        populate_results_tables(
+            hasura_transaction,
+            &base_tempdir.path().to_path_buf(),
+            status,
+            &tenant_id,
+            &election_event_id,
+            &tally_session_id,
+            session_ids.clone(),
+            tally_session_execution.clone(),
+            &areas,
+            &default_language,
+            tally_type_enum.clone(),
+            plaintexts_data.is_empty(),
+            explicit_rerun
+                || should_force_initial_results(
+                    is_execution_completed,
+                    tally_session_execution.results_event_id.as_deref(),
+                ),
+        )
+        .await?
+    };
 
     let expected = if uses_readiness_policy(tally_session.annotations.as_ref()) {
         let expected = expected_area_contests(
@@ -1820,11 +1868,11 @@ mod tests {
     use crate::services::ceremonies::election_electorates::ElectionElectorates;
     use crate::tasks::execute_tally_session::{
         count_cast_votes_election_with_census, generate_acclaimed_area_contests,
-        get_execution_status, should_force_initial_results,
+        get_execution_status, should_compute_results, should_force_initial_results,
     };
     use anyhow::anyhow;
     use anyhow::Result;
-    use sequent_core::ballot::{BallotStyle, Contest};
+    use sequent_core::ballot::{BallotStyle, Contest, TallyPartialResultsPolicy};
     use sequent_core::types::hasura::core::{Area, TallySessionContest};
 
     #[test]
@@ -1843,6 +1891,62 @@ mod tests {
             true,
             Some("existing-results")
         ));
+    }
+
+    #[test]
+    fn each_run_computes_results_from_partial_input() {
+        for completed in [false, true] {
+            for rerun in [false, true] {
+                assert!(should_compute_results(
+                    &TallyPartialResultsPolicy::EACH_RUN,
+                    completed,
+                    rerun
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn when_complete_waits_for_every_batch() {
+        assert!(!should_compute_results(
+            &TallyPartialResultsPolicy::WHEN_COMPLETE,
+            false,
+            false
+        ));
+        assert!(should_compute_results(
+            &TallyPartialResultsPolicy::WHEN_COMPLETE,
+            true,
+            false
+        ));
+    }
+
+    #[test]
+    fn when_complete_still_honours_an_explicit_rerun() {
+        // Recounts and tie-break re-runs are only offered on a numerically
+        // complete session, but if one ever arrives early it replaces the
+        // results it was asked to replace instead of being consumed silently.
+        assert!(should_compute_results(
+            &TallyPartialResultsPolicy::WHEN_COMPLETE,
+            false,
+            true
+        ));
+        assert!(should_compute_results(
+            &TallyPartialResultsPolicy::WHEN_COMPLETE,
+            true,
+            true
+        ));
+    }
+
+    #[test]
+    fn the_completing_run_of_a_deferred_tally_publishes_initial_results() {
+        // Deferred runs keep the previous (absent) results id, so the run that
+        // finds every batch is the first one with results and forces a new id.
+        assert!(should_compute_results(
+            &TallyPartialResultsPolicy::WHEN_COMPLETE,
+            true,
+            false
+        ));
+        assert!(should_force_initial_results(true, None));
     }
 
     #[test]

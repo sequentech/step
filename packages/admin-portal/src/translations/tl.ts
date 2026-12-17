@@ -715,6 +715,13 @@ const tagalogTranslation: TranslationType = {
                     noDecodedBallots:
                         "Ang Timbang na Pagboto ayon sa mga Botante ay hindi maaaring pagsamahin sa pagsasama ng mga na-decode na balota sa mga resulta",
                 },
+                tallyPartialResultsPolicy: {
+                    policyLabel: "Patakaran sa Bahagyang Resulta ng Bilangan",
+                    options: {
+                        "each-run": "I-update sa bawat takbo",
+                        "when-complete": "Kapag kumpleto na lamang",
+                    },
+                },
                 delegatedVotingPolicy: {
                     policyLabel: "Patakaran sa Delegadong Pagboto",
                     options: {

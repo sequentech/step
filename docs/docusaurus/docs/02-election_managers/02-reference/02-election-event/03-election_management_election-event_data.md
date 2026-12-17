@@ -320,3 +320,18 @@ Configure advanced system behaviors for this Election Event.
   - **Disabled Weighted Voting**: Disable weighted voting.
 - **Delegate Voting Policy**:
   - Allows for voters to delegate their vote to another voter. An additional column needs to be included in the voters imported csv with the name `delegate-vote-to` with the username of the voter to delgate the vote to.
+- **Tally Partial Results Policy**: when a tally recomputes its results while
+  the trustees are still decrypting.
+  - **Update on each run** (the default): every time the trustees post more
+    decrypted batches, the tally recomputes the results, the results tables and
+    the result reports from what has been decrypted so far, so the tally screen
+    shows partial results as they come in. This suits most events.
+  - **Only when complete**: while batches are still being decrypted, the tally
+    only updates its progress and logs; the results, results tables and
+    reports are computed once, when every batch is in. Use it for events with
+    many areas and contests, where computing the results takes long enough
+    that redoing it for each new set of batches delays the final result.
+    Recounts and tie-break re-runs always recompute the results.
+
+  Each tally uses the value set when it was created; changing the policy
+  doesn't affect a tally already under way.

@@ -62,6 +62,7 @@ import {
     EElectionEventAutomaticRecountPolicy,
     EElectionEventWeightedVotingPolicy,
     EElectionEventDelegatedVotingPolicy,
+    EElectionEventTallyPartialResultsPolicy,
     EResultsWebsiteAccess,
     EResultsWebsiteStatus,
     EResultsWebsiteVisibilityScope,
@@ -782,6 +783,13 @@ export const EditElectionEventDataForm: React.FC<{
         return Object.values(EElectionEventLockedDown).map((value) => ({
             id: value,
             name: t(`electionEventScreen.field.lockdownState.options.${value}`),
+        }))
+    }
+
+    const tallyPartialResultsPolicyChoices = () => {
+        return Object.values(EElectionEventTallyPartialResultsPolicy).map((value) => ({
+            id: value,
+            name: t(`electionEventScreen.field.tallyPartialResultsPolicy.options.${value}`),
         }))
     }
 
@@ -1832,6 +1840,16 @@ export const EditElectionEventDataForm: React.FC<{
                                 t("electionEventScreen.field.delegatedVotingPolicy.policyLabel")
                             )}
                             defaultValue={EElectionEventDelegatedVotingPolicy.DISABLED}
+                            emptyText={undefined}
+                            validate={required()}
+                        />
+                        <SelectInput
+                            source={"presentation.tally_partial_results_policy"}
+                            choices={tallyPartialResultsPolicyChoices()}
+                            label={String(
+                                t("electionEventScreen.field.tallyPartialResultsPolicy.policyLabel")
+                            )}
+                            defaultValue={EElectionEventTallyPartialResultsPolicy.EACH_RUN}
                             emptyText={undefined}
                             validate={required()}
                         />

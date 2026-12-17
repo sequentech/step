@@ -564,6 +564,8 @@ pub async fn create_tally_ceremony(
         == WeightedVotingPolicy::VOTERS_WEIGHTED_VOTING)
         .then_some(VOTE_WEIGHT_BATCHES);
     final_configuration.weighted_voting_policy = Some(weighted_voting_policy);
+    final_configuration.tally_partial_results_policy =
+        Some(election_event.get_tally_partial_results_policy());
     let contests: Vec<Contest> = all_contests
         .into_iter()
         .filter(|contest| election_ids.contains(&contest.election_id))
