@@ -18,11 +18,13 @@ use crate::services::join::merge_join_csv;
 use crate::services::join::MultiplicitySource;
 use crate::services::protocol_manager::*;
 use crate::services::public_keys::deserialize_public_key;
+use crate::services::reusable_clients::ReusableClients;
 use crate::services::users::{
     list_keycloak_enabled_users_by_area_id_and_authorized_elections, VoterMultiplicityColumn,
 };
 use crate::services::weight_batches::{reconcile_batch, weight_batch_offsets, BatchReconciliation};
 use anyhow::{anyhow, Context, Result};
+use b3::client::pgsql::PgsqlB3Client;
 use b3::messages::artifact::{Ballots, Configuration};
 use b3::messages::message::Message;
 use b3::messages::newtypes::BatchNumber;
@@ -36,6 +38,7 @@ use base64::{
 use chrono::{DateTime, Utc};
 use csv::WriterBuilder;
 use deadpool_postgres::Transaction;
+use futures::{StreamExt, TryStreamExt};
 use sequent_core::ballot::{
     ContestEncryptionPolicy, DelegatedVotingPolicy, ElectionPresentation, HashableBallot,
     WeightedVotingPolicy,
@@ -151,14 +154,16 @@ pub async fn insert_ballots_messages(
             .filter_map(|election| election.external_id.map(|x| (election.id.clone(), x)))
             .collect();
 
-    // Collect all futures for parallel execution
-    let mut tally_session_contests_updated = Vec::with_capacity(tally_session_contests.len());
+    // Board connections shared by the contest areas, at most one per area in
+    // flight, instead of a new connection per area.
+    let board_clients: Arc<ReusableClients<PgsqlB3Client>> = Arc::new(ReusableClients::default());
 
-    for tally_session_contest_batch in tally_session_contests.chunks(get_worker_threads()) {
-        let mut tasks = Vec::with_capacity(get_worker_threads());
-        let tally_session_contest_batch = tally_session_contest_batch.to_vec();
-
-        for tally_session_contest in tally_session_contest_batch {
+    // Up to get_worker_threads() contest areas run at once, as before, but
+    // the next one starts as soon as one finishes rather than once the whole
+    // group has finished. Results keep the order of `tally_session_contests`.
+    let tasks = tally_session_contests
+        .into_iter()
+        .map(|tally_session_contest| {
             // Clone necessary variables for each task. Arc::clone increments the ref count.
             let tenant_id_clone = tenant_id.to_string();
             let election_event_id_clone = election_event_id.to_string();
@@ -173,6 +178,7 @@ pub async fn insert_ballots_messages(
             let board_messages_clone = Arc::clone(&board_messages); // board_messages also needs to be cloned if it's not Sync + Send
             let posted_ballots_clone = Arc::clone(&posted_ballots);
             let posted_ballots_batches_clone = Arc::clone(&posted_ballots_batches);
+            let board_clients_clone = Arc::clone(&board_clients);
             let multiplicity_column = if delegated_voting_policy == DelegatedVotingPolicy::ENABLED {
                 VoterMultiplicityColumn::DelegateCount
             } else if is_voter_weighted {
@@ -181,7 +187,7 @@ pub async fn insert_ballots_messages(
                 VoterMultiplicityColumn::None
             };
 
-            let task = tokio::task::spawn_blocking(move || {
+            tokio::task::spawn_blocking(move || {
                 tokio::runtime::Handle::current().block_on(async move {
                     event!(
                 Level::INFO,
@@ -509,7 +515,7 @@ pub async fn insert_ballots_messages(
                             );
                         }
 
-                        let mut board = get_b3_pgsql_client().await?;
+                        let mut board = board_clients_clone.take(get_b3_pgsql_client).await?;
                         for (bit, ciphertexts) in batches.into_iter().enumerate() {
                             // Post exactly the batches the mask names, so the
                             // tally waits for exactly what was posted. Every
@@ -573,6 +579,7 @@ pub async fn insert_ballots_messages(
                             )
                             .await?;
                         }
+                        board_clients_clone.give_back(board);
                     }
 
                     // Finish validation and board posting before uploading the
@@ -633,20 +640,29 @@ pub async fn insert_ballots_messages(
                     }
                     Ok(updated_tally_session_contest)
                 })
-            });
-            tasks.push(task);
-        }
-        // Await all tasks and collect results
-        let mut tally_session_contest_to_add: Vec<TallySessionContest> =
-            futures::future::try_join_all(tasks)
-                .await?
-                .into_iter()
-                .collect::<Result<Vec<_>>>()?;
+            })
+        });
 
-        tally_session_contests_updated.append(&mut tally_session_contest_to_add);
-    }
+    run_in_order_bounded(tasks, get_worker_threads()).await
+}
 
-    Ok(tally_session_contests_updated)
+/// Awaits the spawned `tasks` with at most `limit` of them started and not
+/// yet awaited at once, starting the next as soon as one finishes. Returns
+/// their results in the order of `tasks`, or the first error in that order.
+/// A task is only started (spawned) when the iterator yields it.
+pub async fn run_in_order_bounded<T, I>(tasks: I, limit: usize) -> Result<Vec<T>>
+where
+    I: IntoIterator<Item = JoinHandle<Result<T>>>,
+{
+    futures::stream::iter(tasks)
+        .buffered(limit.max(1))
+        .map(|joined| {
+            joined
+                .map_err(anyhow::Error::from)
+                .and_then(|result| result)
+        })
+        .try_collect()
+        .await
 }
 
 /// The position on the board of the first Ballots message of each batch, so
@@ -717,6 +733,82 @@ pub async fn get_elections_end_dates(
 mod tests {
     use super::*;
     use crate::services::weight_batches::test_messages::board_message;
+
+    mod bounded {
+        use super::super::run_in_order_bounded;
+        use anyhow::anyhow;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        /// Spawns `count` tasks that each sleep a little (longer for lower
+        /// indexes, so they finish out of order) and record how many run at
+        /// once. Task `fail` returns an error.
+        async fn run(
+            count: usize,
+            limit: usize,
+            fail: Option<usize>,
+        ) -> (anyhow::Result<Vec<usize>>, usize, usize) {
+            let running = Arc::new(AtomicUsize::new(0));
+            let most = Arc::new(AtomicUsize::new(0));
+            let started = Arc::new(AtomicUsize::new(0));
+            let tasks = (0..count).map(|index| {
+                let (running, most, started) = (running.clone(), most.clone(), started.clone());
+                started.fetch_add(1, Ordering::SeqCst);
+                tokio::spawn(async move {
+                    let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(now, Ordering::SeqCst);
+                    tokio::time::sleep(Duration::from_millis(((count - index) % 4) as u64)).await;
+                    running.fetch_sub(1, Ordering::SeqCst);
+                    if Some(index) == fail {
+                        return Err(anyhow!("task {index} failed"));
+                    }
+                    Ok(index)
+                })
+            });
+            let result = run_in_order_bounded(tasks, limit).await;
+            (
+                result,
+                most.load(Ordering::SeqCst),
+                started.load(Ordering::SeqCst),
+            )
+        }
+
+        #[tokio::test]
+        async fn results_keep_the_input_order() {
+            let (result, _, _) = run(50, 4, None).await;
+            assert_eq!(result.unwrap(), (0..50).collect::<Vec<_>>());
+        }
+
+        #[tokio::test]
+        async fn no_more_than_the_limit_run_at_once() {
+            let (result, most, _) = run(50, 3, None).await;
+            assert!(result.is_ok());
+            assert!(most <= 3, "{most} tasks ran at once");
+        }
+
+        #[tokio::test]
+        async fn the_first_error_stops_starting_tasks() {
+            let (result, _, started) = run(50, 4, Some(10)).await;
+            assert_eq!(result.unwrap_err().to_string(), "task 10 failed");
+            // Task 10 and at most the limit's worth after it were started.
+            assert!(started <= 10 + 4 + 1, "{started} tasks started");
+        }
+
+        #[tokio::test]
+        async fn no_tasks_give_no_results() {
+            let (result, _, started) = run(0, 4, None).await;
+            assert!(result.unwrap().is_empty());
+            assert_eq!(started, 0);
+        }
+
+        #[tokio::test]
+        async fn a_zero_limit_runs_one_at_a_time() {
+            let (result, most, _) = run(5, 0, None).await;
+            assert_eq!(result.unwrap(), (0..5).collect::<Vec<_>>());
+            assert_eq!(most, 1);
+        }
+    }
 
     /// The board scans `posted_ballots_by_batch` and `posted_batches_mask`
     /// replaced.

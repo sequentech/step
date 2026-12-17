@@ -56,6 +56,7 @@ pub mod rayon_pools;
 pub mod reports;
 pub mod reports_vault;
 pub mod results_publication;
+pub mod reusable_clients;
 pub mod serialize_tasks_logs;
 pub mod sql_utils;
 pub mod support_materials;

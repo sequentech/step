@@ -341,6 +341,11 @@ impl PgsqlB3Client {
         Ok(ret)
     }
 
+    /// Whether the connection has closed, so the client is no longer usable.
+    pub fn is_closed(&self) -> bool {
+        self.client.is_closed()
+    }
+
     pub async fn create_index_ine(&mut self) -> Result<()> {
         create_index_ine(self.client.borrow_mut()).await
     }
