@@ -247,7 +247,10 @@ journeys rather than a timed window after a warm-up. The case drives the same ca
 plurality library uses, from the driver, inside the Compose network.
 
 Every plurality run applies `.devcontainer/docker-compose-robot-benchmark.yml`. It limits Windmill
-to two CPUs and 6 GiB and each trustee to one CPU and 4 GiB, sets Windmill's database pools to
+to two CPUs and 6 GiB and each trustee to one CPU and 4 GiB, gives every other service whose memory
+is judged a fixed limit (`harvest` 1 GiB, `keycloak` 4 GiB, `postgres` 4 GiB, `postgres-b3` 1 GiB, `immudb` 3 GiB)
+and Keycloak a fixed heap (`JAVA_OPTS_KC_HEAP=-Xms1g -Xmx2g`; `kc.sh` otherwise sizes it at 70% of
+the container's memory, or of the host's without a limit), sets Windmill's database pools to
 eight connections (their default is two per CPU, too few for the import), gives the driver the
 database settings `duplicate-votes` needs, and names the stores the storage benchmarks size.
 
@@ -335,8 +338,16 @@ Docker access; the 100,000-ballot case reads the samples of its own window when 
 before Linux 6.12 it cannot be reset, so it cannot cover one case. A sample's interval can miss a
 peak shorter than a second.
 
-A service's peak fails when it exceeds its recorded median by more than 10% or 64 MiB, whichever
-is more, or when it exceeds 80% of the container's memory limit, with or without a history. Any OOM
+A service's peak fails when it exceeds 80% of the container's memory limit, with or without a
+history, or when it exceeds its recorded median by more than 10% or 64 MiB, whichever is more.
+Only a service with a memory limit is judged: without one its peak depends on the host's memory (a
+release 10.1 run on a 58 GB host saw Keycloak's JVM reach 10.5 GB), so it is reported, recorded and
+marked `report-only` in the table, whose note says why. The databases (`postgres`, `postgres-b4v6`,
+`postgres-b3`, `immudb`) are judged against their limit only, their median shown but never failing:
+with the default 128 MB of shared buffers PostgreSQL's working set is mostly the page cache it keeps
+active, which moved by 700 MiB between two OVCS runs of the same work, and immudb's is mostly its
+in-memory index and page cache (929 to 1,050 MiB in three release 10.1 runs). Each limit leaves the
+peaks measured on both lines well under 80% of it. Any OOM
 kill during the case fails it: `memory.events`' `oom_kill`, or a main process OOM-killed and the
 container restarted (`docker inspect`'s `OOMKilled`).
 
@@ -418,6 +429,10 @@ this revision on, either rate moving discards every normalised value, so that ca
 discarded. In both tallies the results documents were already stored when first checked, right
 after the tally's success: release 10.1's tally stores them before it reports success, so their
 time is part of the tally's and is not recorded.
+
+A third run with the overlay's fixed memory limits and Keycloak's fixed heap passed every value it
+judged: Keycloak's peak was 1,701 MiB of its 4 GiB, `postgres`'s 380 MiB, and immudb's 1,050 MiB,
+now judged against its limit; its normalised values were discarded for the runner's drift.
 
 ## Deterministic configuration tables
 

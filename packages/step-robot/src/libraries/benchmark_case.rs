@@ -22,7 +22,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value as Json};
 
-use super::benchmark::{self, Direction, Kind, Metric, Rates, Recorded, Rule, Unit, Verdict, MIB};
+use super::benchmark::{
+    self, Direction, Footprint, Kind, Metric, Rates, Recorded, Rule, Unit, Verdict, MIB,
+};
 use super::journeys::client;
 use super::py::assertion;
 use crate::exec::Ctx;
@@ -39,6 +41,11 @@ const MEMORY_SAMPLE_WAIT: Duration = Duration::from_secs(10);
 /// the tally and starts the post-tally task, so their times move by up to one
 /// tick with no change in the work.
 pub const TICK_SECONDS: f64 = 15.0;
+/// The database services the run scripts sample (both lines'), whose working
+/// set is mostly caches: PostgreSQL's shared buffers and the page cache it
+/// keeps active (700 MiB apart between two OVCS runs of the same work), and
+/// immudb's in-memory index and page cache (929 to 1,050 MiB in three 10.1 runs).
+const DATABASES: &[&str] = &["postgres", "postgres-b4v6", "postgres-b3", "immudb"];
 
 /// Metric names.
 pub mod metrics {
@@ -341,8 +348,15 @@ impl Case {
                 ));
             }
             let limit = peak.limit.map(|bytes| bytes as f64 / MIB);
-            self.values
-                .push((Metric::memory(&service, limit), peak.peak as f64 / MIB));
+            let footprint = if DATABASES.contains(&service.as_str()) {
+                Footprint::Cache
+            } else {
+                Footprint::Process
+            };
+            self.values.push((
+                Metric::memory(&service, limit, footprint),
+                peak.peak as f64 / MIB,
+            ));
         }
     }
 }
