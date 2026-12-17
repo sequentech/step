@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::Value as Json;
 
 use super::model::{Algorithm, CandidateKind, Contest, Election, SheetStatus};
-use super::reference::{micro_percent, ContestCount, Count, Round, Tally};
+use super::reference::{micro_percent, ContestCount, Count, Round, SeatTie, Tally};
 
 /// What a lane can read of the product's count.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +24,7 @@ pub enum Scope {
 
 /// The result figures the stack stores (`save_results`,
 /// `packages/windmill/src/services/ceremonies/results.rs`).
-const STORED: [&str; 9] = [
+const STORED: [&str; 10] = [
     "census",
     "total_votes",
     "valid",
@@ -34,6 +34,7 @@ const STORED: [&str; 9] = [
     "blank_implicit",
     "candidates",
     "winners",
+    "tie",
 ];
 
 /// Where `actual` differs from `expected`, one line per difference.
@@ -57,7 +58,13 @@ pub fn differences(expected: &Count, actual: &Count, scope: Scope) -> Vec<String
         for (area, wanted_area) in &wanted.areas {
             let at = format!("contest {} area {area}", wanted.name);
             match got.areas.get(area) {
-                Some(got_area) => tally(&mut found, &at, wanted_area, got_area, scope),
+                Some(got_area) => tally(
+                    &mut found,
+                    &at,
+                    &settle_seats(wanted_area, got_area),
+                    got_area,
+                    scope,
+                ),
                 None => found.push(format!("{at}: no result")),
             }
         }
@@ -65,7 +72,13 @@ pub fn differences(expected: &Count, actual: &Count, scope: Scope) -> Vec<String
             for (area, wanted_area) in &wanted.aggregates {
                 let at = format!("contest {} aggregate {area}", wanted.name);
                 match got.aggregates.get(area) {
-                    Some(got_area) => tally(&mut found, &at, wanted_area, got_area, scope),
+                    Some(got_area) => tally(
+                        &mut found,
+                        &at,
+                        &settle_seats(wanted_area, got_area),
+                        got_area,
+                        scope,
+                    ),
                     None => found.push(format!("{at}: no result")),
                 }
             }
@@ -80,8 +93,9 @@ pub fn differences(expected: &Count, actual: &Count, scope: Scope) -> Vec<String
 /// product's recorded lot settled it: the contest elects the drawn candidate,
 /// whatever the order of names among the tied counts. Without a recorded draw
 /// among the tied candidates the seat stays empty, and [`rounds`] says why.
+/// A tie for the last seats of a count is settled by [`settle_seats`].
 pub fn settled(expected: &ContestCount, actual: &ContestCount) -> Tally {
-    let mut total = expected.contest.clone();
+    let mut total = settle_seats(&expected.contest, &actual.contest);
     let lot = expected
         .rounds
         .last()
@@ -97,6 +111,40 @@ pub fn settled(expected: &ContestCount, actual: &ContestCount) -> Tally {
             .collect();
     }
     total
+}
+
+/// The reference tally with its tie for the last seats settled as the
+/// product's lot settled it: the tied candidates it drew, one per seat, join
+/// the candidates elected above the tie, in winning order (more votes, then
+/// the name). A draw that is not one distinct tied candidate per seat
+/// settles nothing, and the comparison shows it. A tie the contest leaves to
+/// an external procedure stays as it is: its seats are empty.
+pub fn settle_seats(expected: &Tally, actual: &Tally) -> Tally {
+    let mut settled = expected.clone();
+    let (Some(tie), Some(got)) = (settled.tie.as_mut(), actual.tie.as_ref()) else {
+        return settled;
+    };
+    if tie.pending || got.tied != tie.tied {
+        return settled;
+    }
+    let drawn = names(&got.drawn);
+    let valid = got.drawn.len() as u64 == tie.seats
+        && drawn.len() == got.drawn.len()
+        && got.drawn.iter().all(|name| tie.tied.contains(name));
+    if !valid {
+        return settled;
+    }
+    tie.drawn = got.drawn.clone();
+    settled.winners.extend(got.drawn.iter().cloned());
+    let votes = |name: &String| settled.candidates.get(name).copied().unwrap_or(0);
+    let mut ranked: Vec<(u64, String)> = settled
+        .winners
+        .iter()
+        .map(|name| (votes(name), name.clone()))
+        .collect();
+    ranked.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
+    settled.winners = ranked.into_iter().map(|(_, name)| name).collect();
+    settled
 }
 
 fn tally(found: &mut Vec<String>, at: &str, expected: &Tally, actual: &Tally, scope: Scope) {
@@ -414,6 +462,18 @@ pub fn invariants(election: &Election, actual: &Count, accepted: u64, scope: Sco
             if tally.candidates.is_empty() || (undecided && *at == format!("contest {name}")) {
                 continue;
             }
+            // A tie left to an external procedure leaves its seats empty.
+            let seats = match &tally.tie {
+                Some(tie) if tie.pending => seats.saturating_sub(tie.seats as usize),
+                Some(tie) if tie.drawn.is_empty() => {
+                    found.push(format!(
+                        "{at}: a tie among {:?} for {} seats is not settled: no draw is recorded",
+                        tie.tied, tie.seats
+                    ));
+                    continue;
+                }
+                _ => seats,
+            };
             let distinct: BTreeSet<&String> = tally.winners.iter().collect();
             let blank_won = tally.winners.iter().any(|winner| {
                 contest
@@ -427,9 +487,45 @@ pub fn invariants(election: &Election, actual: &Count, accepted: u64, scope: Sco
                     tally.winners
                 ));
             }
+            if let Some(tie) = &tally.tie {
+                seat_tie(&mut found, at, tally, tie);
+            }
         }
     }
     found
+}
+
+/// A tie for the last seats is settled as its policy says: by lot, one
+/// distinct tied candidate per seat, each elected; by an external procedure,
+/// no tied candidate elected until it is resolved.
+fn seat_tie(found: &mut Vec<String>, at: &str, tally: &Tally, tie: &SeatTie) {
+    let tied = names(&tie.tied);
+    let elected_tied: Vec<&String> = tally
+        .winners
+        .iter()
+        .filter(|name| tied.contains(name.as_str()))
+        .collect();
+    if tie.pending {
+        if !tie.drawn.is_empty() || !elected_tied.is_empty() {
+            found.push(format!(
+                "{at}: a tie among {:?} waits for an external procedure, yet {:?} of them are elected",
+                tie.tied, elected_tied
+            ));
+        }
+        return;
+    }
+    let drawn = names(&tie.drawn);
+    if tie.drawn.len() as u64 != tie.seats
+        || drawn.len() != tie.drawn.len()
+        || !drawn.is_subset(&tied)
+        || elected_tied.len() != tie.drawn.len()
+        || !tie.drawn.iter().all(|name| tally.winners.contains(name))
+    {
+        found.push(format!(
+            "{at}: a tie among {:?} for {} seats, the lot drew {:?} and {:?} are elected",
+            tie.tied, tie.seats, tie.drawn, tally.winners
+        ));
+    }
 }
 
 fn add(sum: &mut Tally, tally: &Tally) {
@@ -502,6 +598,22 @@ mod tests {
     fn drawn_first(expected: &Count) -> Count {
         let mut actual = expected.clone();
         for contest in &mut actual.contests {
+            let tallies = std::iter::once(&mut contest.contest)
+                .chain(contest.areas.values_mut())
+                .chain(contest.aggregates.values_mut());
+            for tally in tallies {
+                let Some(tie) = tally.tie.clone().filter(|tie| !tie.pending) else {
+                    continue;
+                };
+                let product = Tally {
+                    tie: Some(SeatTie {
+                        drawn: tie.tied[..tie.seats as usize].to_vec(),
+                        ..tie
+                    }),
+                    ..tally.clone()
+                };
+                *tally = settle_seats(tally, &product);
+            }
             let Some(last) = contest.rounds.last_mut().filter(|round| round.open_lot()) else {
                 continue;
             };
@@ -521,8 +633,14 @@ mod tests {
             let election = generate(&plan, seed, "ovcs").expect("election");
             let expected = count(&election);
             let accepted = (election.ballots.len() - expected.refused.len()) as u64;
+            // The reference leaves each lot open: only that is reported.
             let broken = invariants(&election, &expected, accepted, Scope::Core);
-            assert!(broken.is_empty(), "seed {seed}: {broken:?}");
+            assert!(
+                broken
+                    .iter()
+                    .all(|line| line.contains("no draw is recorded")),
+                "seed {seed}: {broken:?}"
+            );
             let actual = drawn_first(&expected);
             let broken = invariants(&election, &actual, accepted, Scope::Core);
             assert!(broken.is_empty(), "seed {seed}: {broken:?}");
@@ -734,5 +852,122 @@ mod tests {
             .expect("published") += 10;
         let found = mine(invariants(&election, &wrong, accepted, Scope::Core));
         assert_eq!(found.len(), 2, "{found:?}");
+    }
+
+    fn seat_tally(winners: &[&str], tie: Option<SeatTie>) -> Tally {
+        Tally {
+            candidates: [("Ada", 3), ("Bo", 2), ("Cy", 2), ("Di", 2)]
+                .iter()
+                .map(|(name, votes)| ((*name).to_string(), *votes))
+                .collect(),
+            winners: winners.iter().map(|name| (*name).to_string()).collect(),
+            tie,
+            ..Tally::default()
+        }
+    }
+
+    fn three_way(seats: u64, pending: bool, drawn: &[&str]) -> Option<SeatTie> {
+        Some(SeatTie {
+            tied: vec!["Bo".into(), "Cy".into(), "Di".into()],
+            seats,
+            votes: 2,
+            pending,
+            drawn: drawn.iter().map(|name| (*name).to_string()).collect(),
+        })
+    }
+
+    fn compared(expected: &Tally, actual: &Tally) -> Vec<String> {
+        let mut found = Vec::new();
+        tally(
+            &mut found,
+            "x",
+            &settle_seats(expected, actual),
+            actual,
+            Scope::Core,
+        );
+        found
+    }
+
+    /// A tie for the last seats elects the candidates the product's lot drew,
+    /// whatever their names; not a candidate outside the tie, not more or
+    /// fewer than the seats, and nobody while an external procedure decides.
+    #[test]
+    fn a_tie_for_the_last_seats_accepts_the_drawn_candidates_only() {
+        let expected = seat_tally(&["Ada"], three_way(2, false, &[]));
+        let drawn = seat_tally(&["Ada", "Cy", "Di"], three_way(2, false, &["Di", "Cy"]));
+        assert!(compared(&expected, &drawn).is_empty());
+        let mut found = Vec::new();
+        seat_tie(&mut found, "x", &drawn, drawn.tie.as_ref().unwrap());
+        assert!(found.is_empty(), "{found:?}");
+        // The alphabetical pick without a draw, a draw outside the tie, a
+        // draw elected nowhere, one draw for two seats.
+        for wrong in [
+            seat_tally(&["Ada", "Bo", "Cy"], three_way(2, false, &[])),
+            seat_tally(&["Ada", "Ada", "Cy"], three_way(2, false, &["Ada", "Cy"])),
+            seat_tally(&["Ada", "Bo", "Cy"], three_way(2, false, &["Di", "Cy"])),
+            seat_tally(&["Ada", "Cy"], three_way(2, false, &["Cy"])),
+        ] {
+            assert!(!compared(&expected, &wrong).is_empty(), "{wrong:?}");
+        }
+        let mut found = Vec::new();
+        let elected_elsewhere =
+            seat_tally(&["Ada", "Bo", "Cy"], three_way(2, false, &["Di", "Cy"]));
+        seat_tie(
+            &mut found,
+            "x",
+            &elected_elsewhere,
+            elected_elsewhere.tie.as_ref().unwrap(),
+        );
+        assert_eq!(found.len(), 1, "{found:?}");
+        // Left to an external procedure: the seats stay empty.
+        let pending = seat_tally(&["Ada"], three_way(2, true, &[]));
+        assert!(compared(&pending, &pending).is_empty());
+        let mut found = Vec::new();
+        seat_tie(&mut found, "x", &pending, pending.tie.as_ref().unwrap());
+        assert!(found.is_empty(), "{found:?}");
+        let filled = seat_tally(&["Ada", "Bo", "Cy"], three_way(2, true, &[]));
+        assert!(!compared(&pending, &filled).is_empty());
+        let mut found = Vec::new();
+        seat_tie(&mut found, "x", &filled, filled.tie.as_ref().unwrap());
+        assert_eq!(found.len(), 1, "{found:?}");
+    }
+
+    /// The seed-161 regression (`random-seeds.json`) and every seed whose
+    /// count ties: the product elected the first name among the tied counts.
+    #[test]
+    fn electing_the_first_name_of_a_tie_is_reported() {
+        let plan = Plan::load(&repository_root(), "ovcs").expect("plan");
+        let mut checked = 0;
+        for seed in 1..=150 {
+            let election = generate(&plan, seed, "ovcs").expect("election");
+            let expected = count(&election);
+            let accepted = (election.ballots.len() - expected.refused.len()) as u64;
+            for (index, contest) in expected.contests.iter().enumerate() {
+                let Some(tie) = contest.contest.tie.as_ref() else {
+                    continue;
+                };
+                // What mark-winners published before: the first names, no
+                // tie recorded.
+                let mut by_name = drawn_first(&expected);
+                let tally = &mut by_name.contests[index].contest;
+                tally.tie = None;
+                if !tie.pending {
+                    assert!(
+                        !differences(&expected, &by_name, Scope::Core).is_empty(),
+                        "seed {seed}"
+                    );
+                } else {
+                    tally
+                        .winners
+                        .extend(tie.tied[..tie.seats as usize].iter().cloned());
+                    let mut with_tie = by_name.clone();
+                    with_tie.contests[index].contest.tie = Some(tie.clone());
+                    assert!(!invariants(&election, &with_tie, accepted, Scope::Core).is_empty());
+                    assert!(!differences(&expected, &by_name, Scope::Core).is_empty());
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 0, "no seed ties a plurality contest");
     }
 }

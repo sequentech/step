@@ -42,7 +42,7 @@ use crate::services::ceremonies::tally_ceremony::{
 };
 use crate::services::ceremonies::tally_progress::generate_tally_progress;
 use crate::services::ceremonies::tally_resolution::{
-    build_tie_resolutions_map, handle_pending_irv_resolutions,
+    build_tie_resolutions_map, handle_pending_irv_resolutions, previous_lot_seed,
 };
 use crate::services::ceremonies::tally_session_error::handle_tally_session_error;
 use crate::services::ceremonies::velvet_tally::run_velvet_tally;
@@ -1426,6 +1426,21 @@ pub async fn execute_tally_session_wrapped(
         build_tie_resolutions_map(&all_resolutions)
     };
     let has_resolved_tie_break = !tie_resolutions.is_empty();
+    // A rerun after an external tie-break resolution draws its lots from the
+    // seed of the run it resolves, so a tie the lot settled there keeps the
+    // candidate it drew. Any other run lets velvet draw a fresh seed.
+    let lot_seed = match tally_session_execution.results_event_id.as_deref() {
+        Some(previous_results) if has_resolved_tie_break => {
+            previous_lot_seed(
+                hasura_transaction,
+                &tenant_id,
+                &election_event_id,
+                previous_results,
+            )
+            .await?
+        }
+        _ => None,
+    };
 
     // map plaintexts to contests
     let plaintexts_data_opt = map_plaintext_data(
@@ -1489,6 +1504,7 @@ pub async fn execute_tally_session_wrapped(
             &tally_session,
             tally_type_enum.clone(),
             tie_resolutions,
+            lot_seed.as_deref(),
         )
         .await
         {

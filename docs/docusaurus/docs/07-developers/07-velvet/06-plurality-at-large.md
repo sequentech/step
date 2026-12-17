@@ -37,7 +37,15 @@ The Plurality at Large algorithm is a multi-winner electoral system where voters
 
 ### Winner Determination
 
-*Documentation to be added.*
+The candidates with the most votes win, as many as the contest's
+`winning_candidates_num`; the explicit blank and explicit invalid options
+never win. When more candidates tie for the last seats than there are seats
+left, the candidates with more votes are elected and the contest's
+tie-breaking policy settles the tie: `random` (the default) draws the seats
+by a recorded lot, `external-procedure` leaves them empty and records the
+tie as pending. Area and aggregate breakdowns follow the same rule. See
+[Ties and lots](02-pipes.md#ties-and-lots). Before this rule the
+alphabetically first names among the tied candidates won.
 
 ### Result Calculation
 

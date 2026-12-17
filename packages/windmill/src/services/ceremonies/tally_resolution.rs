@@ -8,6 +8,7 @@ use sequent_core::types::ceremonies::{
     TallyExecutionStatus, TallyResolution, TallySessionResolution, TallySessionResolutionData,
     TallySessionResolutionStatus, TallySessionResolutionType,
 };
+use sequent_core::types::results::{PROCESS_RESULTS, TIE_BREAK};
 use std::collections::HashMap;
 use thiserror::Error;
 use tracing::info;
@@ -109,24 +110,83 @@ pub async fn check_for_tie_resolutions(
         let Some(annotations) = annotations else {
             continue;
         };
-        let Some(process_results) = annotations
-            .get("process_results")
-            .and_then(|v| v.as_object())
-        else {
-            continue;
-        };
-        let Some(pending_tie) = process_results.get("pending_tie_resolution") else {
-            continue;
-        };
-        if pending_tie.is_null() {
-            continue;
+        if let Some(tie_metadata) = pending_tie_of(&annotations)? {
+            pending.push((contest_id_uuid.to_string(), tie_metadata));
         }
-
-        let tie_metadata: TallySessionResolutionData = serde_json::from_value(pending_tie.clone())?;
-        pending.push((contest_id_uuid.to_string(), tie_metadata));
     }
 
     Ok(TieResolutionCheck { pending })
+}
+
+/// The tie a stored contest result leaves to the external procedure: a full
+/// instant-runoff tie (`process_results`) or a tie for the last seats of a
+/// count (`tie_break`, velvet's `tie_break.rs`).
+pub fn pending_tie_of(
+    annotations: &serde_json::Value,
+) -> Result<Option<TallySessionResolutionData>> {
+    for key in [PROCESS_RESULTS, TIE_BREAK] {
+        let Some(pending_tie) = annotations
+            .get(key)
+            .and_then(|value| value.get("pending_tie_resolution"))
+            .filter(|value| !value.is_null())
+        else {
+            continue;
+        };
+        return Ok(Some(serde_json::from_value(pending_tie.clone())?));
+    }
+    Ok(None)
+}
+
+/// The lot seed recorded with the stored results of `results_event_id`, if
+/// any (velvet's `LotRecord::seed`, in `process_results.lot` or
+/// `tie_break.lot`).
+pub fn lot_seed_of(annotations: &serde_json::Value) -> Option<String> {
+    [PROCESS_RESULTS, TIE_BREAK].iter().find_map(|key| {
+        annotations
+            .get(*key)
+            .and_then(|value| value.get("lot"))
+            .and_then(|lot| lot.get("seed"))
+            .and_then(|seed| seed.as_str())
+            .map(str::to_string)
+    })
+}
+
+/// The lot seed the tally of `results_event_id` drew its lots from, read
+/// from its stored contest results. A rerun after an external tie-break
+/// resolution draws from it again, so the contests whose ties the lot
+/// settled keep the candidates it drew.
+pub async fn previous_lot_seed(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    results_event_id: &str,
+) -> Result<Option<String>> {
+    let rows = hasura_transaction
+        .query(
+            r#"
+                SELECT annotations
+                FROM sequent_backend.results_contest
+                WHERE tenant_id = $1
+                  AND election_event_id = $2
+                  AND results_event_id = $3
+                UNION ALL
+                SELECT annotations
+                FROM sequent_backend.results_area_contest
+                WHERE tenant_id = $1
+                  AND election_event_id = $2
+                  AND results_event_id = $3
+            "#,
+            &[
+                &Uuid::parse_str(tenant_id)?,
+                &Uuid::parse_str(election_event_id)?,
+                &Uuid::parse_str(results_event_id)?,
+            ],
+        )
+        .await?;
+    Ok(rows.iter().find_map(|row| {
+        let annotations: Option<serde_json::Value> = row.get(0);
+        annotations.as_ref().and_then(lot_seed_of)
+    }))
 }
 
 /// Checks for pending IRV tie-breaks in the freshly-computed results, ensures a
@@ -521,7 +581,8 @@ pub fn is_resubmission(resolution: &TallySessionResolution) -> bool {
 mod tally_resolution_tests {
     use super::{
         build_tie_resolutions_map, classify_resolution_submission, extract_tied_candidate_ids,
-        is_resubmission, pending_resolution_exists, ResolutionSubmission,
+        is_resubmission, lot_seed_of, pending_resolution_exists, pending_tie_of,
+        ResolutionSubmission,
     };
     use rocket::http::Status;
     use sequent_core::types::ceremonies::{
@@ -915,5 +976,41 @@ mod tally_resolution_tests {
             "contest-x",
             &make_irv_metadata(4)
         ));
+    }
+
+    #[test]
+    fn a_pending_tie_is_read_from_the_runoff_or_from_the_tie_break() {
+        let pending = serde_json::json!({
+            "round_number": null, "tied_candidate_ids": ["a", "b"], "vote_count": 3,
+            "method_used": "ExternalProcedure", "resolved_by_candidate_id": null
+        });
+        let runoff = serde_json::json!({"process_results": {"pending_tie_resolution": pending}});
+        let count = serde_json::json!({"tie_break": {"pending_tie_resolution": pending}});
+        for annotations in [runoff, count] {
+            let tie = pending_tie_of(&annotations)
+                .unwrap()
+                .expect("a pending tie");
+            assert_eq!(tie.tied_candidate_ids, vec!["a", "b"]);
+            assert_eq!(tie.method_used, TieBreakingMethod::ExternalProcedure);
+        }
+        let settled = serde_json::json!({
+            "process_results": {"pending_tie_resolution": null},
+            "tie_break": {"pending_tie_resolution": null}
+        });
+        assert!(pending_tie_of(&settled).unwrap().is_none());
+        assert!(pending_tie_of(&serde_json::json!({})).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_lot_seed_is_read_from_the_runoff_or_from_the_tie_break() {
+        let seed = "ab".repeat(32);
+        let runoff = serde_json::json!({"process_results": {"lot": {"seed": seed}}});
+        let count = serde_json::json!({"tie_break": {"lot": {"seed": seed}}});
+        assert_eq!(lot_seed_of(&runoff), Some(seed.clone()));
+        assert_eq!(lot_seed_of(&count), Some(seed));
+        assert_eq!(
+            lot_seed_of(&serde_json::json!({"process_results": {}})),
+            None
+        );
     }
 }

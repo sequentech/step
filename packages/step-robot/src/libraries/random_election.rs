@@ -22,6 +22,7 @@ pub mod check;
 pub mod core;
 pub mod document;
 pub mod generate;
+pub mod lot;
 pub mod model;
 pub mod reference;
 pub mod report;
@@ -254,6 +255,7 @@ pub fn check_core(
     match core::count(ctx, tools, election, &document, dir.path()) {
         Ok(counted) => {
             let mut problems = check::differences(&expected, &counted.count, CheckScope::Core);
+            problems.extend(counted.lots.iter().cloned());
             problems.extend(check::invariants(
                 election,
                 &counted.count,

@@ -66,6 +66,8 @@ use velvet::cli::state::State;
 use velvet::cli::CliRun;
 use velvet::config::ballot_images_config::PipeConfigBallotImages;
 use velvet::config::generate_reports::PipeConfigGenerateReports;
+use velvet::pipes::do_tally::lot::LotSeed;
+use velvet::pipes::do_tally::PipeConfigDoTally;
 use velvet::pipes::generate_db::{PipeConfigGenerateDatabase, DATABASE_FILENAME};
 use velvet::pipes::pipe_inputs::{batch_file_name, AreaConfig, ElectionConfig, BALLOTS_FILE};
 use velvet::pipes::pipe_inputs::{
@@ -673,6 +675,7 @@ pub async fn create_config_file(
     election_event: &ElectionEvent,
     tally_session: &TallySession,
     tally_type: TallyType,
+    lot_seed: Option<&str>,
 ) -> Result<()> {
     let contest_encryption_policy = tally_session
         .configuration
@@ -709,6 +712,15 @@ pub async fn create_config_file(
 
     info!("FFF enable pdfs: {}", gen_report_pipe_config.enable_pdfs);
 
+    // Without a seed velvet draws one from the operating system when the
+    // tally runs and records it with the results.
+    let do_tally_pipe_config = PipeConfigDoTally {
+        lot_seed: lot_seed
+            .map(LotSeed::from_hex)
+            .transpose()
+            .map_err(|error| anyhow!("Invalid lot seed: {error}"))?,
+    };
+
     let stages_def = {
         let mut map = HashMap::new();
         map.insert(
@@ -726,7 +738,7 @@ pub async fn create_config_file(
                     velvet::config::PipeConfig {
                         id: "do-tally".to_string(),
                         pipe: PipeName::DoTally,
-                        config: Some(serde_json::Value::Null),
+                        config: Some(serde_json::to_value(do_tally_pipe_config)?),
                     },
                     velvet::config::PipeConfig {
                         id: "mark-winners".to_string(),
@@ -925,6 +937,7 @@ pub async fn run_velvet_tally(
     tally_session: &TallySession,
     tally_type: TallyType,
     tie_resolutions: HashMap<String, Vec<TallySessionResolutionData>>,
+    lot_seed: Option<&str>,
 ) -> Result<State> {
     let basic_areas: Vec<TreeNodeArea> = areas.into_iter().map(|area| area.into()).collect();
     // map<(area_id,contest_id), tally_sheet>
@@ -962,6 +975,7 @@ pub async fn run_velvet_tally(
         election_event,
         tally_session,
         tally_type,
+        lot_seed,
     )
     .await?;
     call_velvet(base_tally_path.clone(), "decode-ballots").await

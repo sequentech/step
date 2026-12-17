@@ -2,8 +2,6 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-use rand::seq::SliceRandom;
-use rand::thread_rng;
 use rayon::prelude::*;
 use sequent_core::{
     ballot::{

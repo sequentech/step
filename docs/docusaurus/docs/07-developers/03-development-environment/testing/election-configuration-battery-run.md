@@ -311,9 +311,9 @@ deliberate change to the generator, rewrite it with `step-robot random-elections
 
 Velvet's results must match the reference, and they must also hold without it: valid, blank and
 invalid votes add up to the votes cast, the areas add up to the contest, no refused ballot is
-counted, and as many candidates are elected as there are seats. A contest whose last round is a tie
-settled by lot must elect the candidate the lot drew; one left to an external tie-break procedure
-must publish no winner. A failing election is shrunk:
+counted, and as many candidates are elected as there are seats, but for seats a tie leaves to an
+external procedure. Ties are checked exactly (see "Ties and lots" below). A failing election is
+shrunk:
 fewer ballots (halves first, then one at a time), then fewer candidates, contests and areas, then
 factor defaults, for as long as it still fails the same way. The result is written to
 `random-election/<seed>.json` in the results directory. The record holds the election, both counts,
@@ -330,17 +330,31 @@ When a seed of a scheduled or local run fails, draw its election file
 `tally/random-seeds.json` with a note, so that every run checks it from then on. Do not adjust the
 reference count to a product result. Each rule in it cites the product code it restates.
 
-**Known product bug.** Velvet's mark-winners
-(`packages/velvet/src/pipes/mark_winners/mark_winners.rs`, lines 65-68) orders tied
-candidates by name and elects the alphabetically first. It ignores the candidate a lot drew and a
-tie still pending an external procedure. Velvet draws lots with `thread_rng`
-(`instant_runoff.rs`), so an election tied by lot fails whenever the draw is not that first name,
-and which fixed seeds fail varies from run to run; the regression election
-`seed-527653222699-tie-by-lot.json` has such a tie. The regression election
-`seed-161-pending-external-tie.json`, a tie left to an external procedure, fails on every run.
-Until velvet is fixed, the fixed-seed case ("Velvet counts the random elections of the fixed seeds
-and the pinned elections as the reference does") fails on these elections. Whether and how to fix
-velvet is still to be decided.
+**Ties and lots.** Velvet settles every tie by the contest's tie-breaking policy and records how
+(see "Ties and lots" in the velvet pipes documentation,
+`docs/docusaurus/docs/07-developers/07-velvet/02-pipes.md`). The checks follow it exactly:
+
+- A contest whose last instant-runoff round is a full tie settled by lot must publish the round's
+  winner, the candidate the recorded lot drew among the tied ones; one left to an external
+  procedure must publish no winner and record the tie as pending.
+- When more candidates tie for the last seats of a count (a plurality contest, an area or a
+  parent's aggregate) than there are seats left, the reference elects the candidates above the tie.
+  By lot, the product must also elect one distinct tied candidate per seat left, the ones its
+  recorded draw names; under an external procedure those seats stay empty and the tie is pending.
+- The core lane gives velvet a lot seed derived from the election's seed (the seed in 64
+  hexadecimal digits, the do-tally pipe's `lot_seed`), so an election draws the same lots on every
+  run, and checks that each recorded lot names that seed. In both lanes the harness redoes every
+  recorded draw from its seed with its own implementation of velvet's procedure
+  (`libraries/random_election/lot.rs`) and checks that each tie settled by lot is one of them.
+- The stack lane lets velvet draw its seed. Windmill pauses a tally whose contest has a tie left to
+  an external procedure until an administrator resolves it, so the stack runs such an election
+  with its ties settled by lot; a tie in an area's breakdown does not pause it and stays pending.
+
+The regression elections `seed-527653222699-tie-by-lot.json` and
+`seed-161-pending-external-tie.json` hold a full tie by lot and a full tie left to an external
+procedure. Before velvet recorded its lots, mark-winners elected the first name among tied counts,
+and these elections failed, as did the fixed seeds 30, 102, 161 and 197 on OVCS whenever the lot
+drew another candidate.
 
 ### Tally benchmark
 
