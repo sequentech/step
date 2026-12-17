@@ -8618,9 +8618,7 @@
               "name": "uuid",
               "ofType": null
             },
-            "defaultValue": null,
-            "isDeprecated": false,
-            "deprecationReason": null
+            "defaultValue": null
           },
           {
             "name": "selected_candidate_id",
