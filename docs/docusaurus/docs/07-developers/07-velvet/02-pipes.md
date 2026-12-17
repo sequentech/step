@@ -57,14 +57,29 @@ candidate is elected; the result records the pending tie
 (`pending_tie_resolution`), and Windmill pauses the tally until an
 administrator records the decision, which the next run applies.
 
+A contest nobody voted in (no ballots, or none for a candidate) is no
+exception: every candidate it can elect ties at zero votes for its seats,
+so `random` draws the seats by lot and `external-procedure` leaves them empty
+and pauses the tally like any other tie.
+
+Windmill offers the administrator the ties of contest results only. A tie
+for the last seats of an area, an area's aggregate, a tally sheet or a
+channel breakdown under `external-procedure` is recorded as pending in that
+result, its seats stay empty, and the tally does not pause for it: the
+contest's own result is what is resolved, and a resolution names the
+contest's tied candidates, so it fills a breakdown's seat only when the
+breakdown has the same tie.
+
 Every lot is drawn from a 32-byte seed by the procedure
 `velvet-lot-v1:sha256-chacha20-rejection` (`do_tally/lot.rs`): the key of
 each draw is SHA-256 over the procedure name, the seed, the contest's scope
 (`election__<id>/contest__<id>`), the round (none for a seat tie), the tied
 candidates' votes and their ids sorted; a ChaCha20 stream under that key
-picks the index among the sorted ids by rejection sampling. The same seed
-draws the same candidates in every run, and the same tie draws the same
-candidate in a contest and its area breakdowns.
+picks the index among the sorted ids by rejection sampling. A tie for
+several seats is drawn once per seat, each draw among the tied candidates
+the earlier ones left. The same seed draws the same candidates in every
+run, and the same tie draws the same candidate in a contest and its area
+breakdowns.
 
 The seed comes from the do-tally pipe's configuration, so a recorded tally
 can be replayed:
@@ -74,19 +89,52 @@ can be replayed:
 ```
 
 Without `lot_seed` (or with a `null` config) do-tally draws a fresh seed from
-the operating system's random generator when the tally runs. Windmill passes
-none on a first run; a rerun after an administrator resolves an external tie
-reuses the seed the previous run recorded.
+the operating system's random generator when the tally runs. Windmill never
+passes one: every run of a tally draws its new lots from a fresh seed, so
+nobody can work out a draw from a seed already published.
+
+#### Draws carried from an earlier run
+
+A rerun of a tally session (the next run after more ballots arrive, a
+recount, the rerun after an administrator resolves an external tie, a run
+that forces new results) keeps the draws of the ties its previous results
+already settled by lot. Windmill passes them in the do-tally configuration:
+
+```json
+{"id": "do-tally", "pipe": "DoTally", "config": {"carried_ties": [
+  {"scope": "election__<id>/contest__<id>", "result": "election__<id>/contest__<id>",
+   "contest_id": "<id>", "round": null, "vote_count": 12, "seats": 1,
+   "tied_candidate_ids": ["2b1c...", "9f0e..."], "chosen_candidate_ids": ["9f0e..."],
+   "origin": {"algorithm": "velvet-lot-v1:sha256-chacha20-rejection",
+     "seed": "5d0c...", "results": "<results event id>"}}]}}
+```
+
+A tie identical to a carried one (the same result, that is the contest, an
+area, an area's aggregate, a tally sheet or a channel breakdown; the same
+round, votes, seats and sorted tied candidates) elects the candidates drawn
+then, and each of its draws records where it came from (`carried_from`: the
+procedure, the seed that drew it and the results that did). A new or changed
+tie is drawn from the run's own fresh seed. Before counting anything,
+do-tally redraws every carried tie from its origin's seed and refuses the
+tally if the draws differ, or if two carried ties disagree on the same tie.
+A carried tie keeps its first origin, so every draw leads back to the
+results and seed that drew it.
 
 The record is part of the output:
 
 - `velvet-do-tally/lot.json`: the seed of the run and where it came from
-  (`config` or `os`).
+  (`config` or `os`), the ties carried in (`carried_ties`) and every tie the
+  run settled by lot, drawn or carried (`ties`, in the form above). Replay a
+  run with its `seed` as `lot_seed` and its `carried_ties`. Windmill stores
+  the file in the `annotations` of the results event the run produced
+  (`lot`), and the next run carries its `ties`, naming that results event as
+  the origin of the ties it drew.
 - `process_results.lot` of an instant-runoff contest result, and
   `tie_break.lot` of a result with a tie for its last seats: the procedure,
-  the seed, the scope and every draw (`draw_index`, `contest_id`, `round`,
-  `vote_count`, `tied_candidate_ids` sorted, `chosen_index`,
-  `chosen_candidate_id`).
+  the seed, the scope, the result (`result`, its folder in the output) and
+  every draw (`draw_index`, `contest_id`, `round`, `vote_count`, `seats`,
+  `seat`, `tied_candidate_ids` sorted, `chosen_index`,
+  `chosen_candidate_id`, and `carried_from` for a carried draw).
 - `tie_break` of a contest result (absent without such a tie):
   `tie_breaking_policy`, `seats`, `vote_count`, `tied_candidate_ids`,
   `elected_candidate_ids`, `tie_resolutions` and `pending_tie_resolution`.
@@ -112,12 +160,18 @@ Example of a recorded draw (a plurality tie for the second of two seats):
     "algorithm": "velvet-lot-v1:sha256-chacha20-rejection",
     "seed": "5d0c...",
     "scope": "election__<id>/contest__<id>",
+    "result": "election__<id>/contest__<id>",
     "draws": [{"draw_index": 0, "contest_id": "<id>", "round": null, "vote_count": 12,
-      "tied_candidate_ids": ["2b1c...", "9f0e..."], "chosen_index": 1,
-      "chosen_candidate_id": "9f0e..."}]
+      "seats": 1, "seat": 0, "tied_candidate_ids": ["2b1c...", "9f0e..."],
+      "chosen_index": 1, "chosen_candidate_id": "9f0e..."}]
   }
 }
 ```
+
+Windmill records the tie of a paused tally as a `tally_session_resolution` of
+type `irv_tie_break` for any counting algorithm: the stored value predates
+plurality ties and stays, as the database constraint and the admin portal
+know it (the Rust variant is `TallySessionResolutionType::TieBreak`).
 
 ### generate_db
 

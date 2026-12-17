@@ -9,6 +9,7 @@
 //! both product lines for the elections the generator draws (no write-ins,
 //! disabled candidates or declined ballots).
 
+use super::lot::Draw;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -222,6 +223,11 @@ pub struct SeatTie {
     /// order of the draws (`elected_candidate_ids`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drawn: Vec<String>,
+    /// The product's count only: the draws its lot record names
+    /// (`tie_break.lot`), which [`super::check::differences`] binds to the
+    /// reference's tie.
+    #[serde(skip)]
+    pub draws: Vec<Draw>,
 }
 
 /// The winning positions and percentages a result publishes.
@@ -293,6 +299,11 @@ pub struct Round {
     pub drawn: Option<String>,
     /// A full tie left to an external procedure.
     pub pending: bool,
+    /// The product's count only: the draws its lot record names for the
+    /// round (`process_results.lot`), which [`super::check::differences`]
+    /// binds to the reference's tie.
+    #[serde(skip)]
+    pub draws: Vec<Draw>,
 }
 
 impl Round {
@@ -587,6 +598,7 @@ pub fn winners(
         votes,
         pending: contest.policies.tie_breaking == TieBreaking::ExternalProcedure,
         drawn: Vec::new(),
+        draws: Vec::new(),
     };
     (elected, Some(tie))
 }
@@ -857,6 +869,7 @@ mod tests {
                 votes: 1,
                 pending: false,
                 drawn: Vec::new(),
+                draws: Vec::new(),
             })
         );
         // Under-votes: 0+1+1+2+2+1+0+2; the over-vote marks one too many.

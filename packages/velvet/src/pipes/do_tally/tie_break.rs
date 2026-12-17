@@ -139,6 +139,25 @@ fn same_candidates(a: &[String], b: &[String]) -> bool {
     a.len() == b.len() && a.iter().all(|id| b.contains(id)) && b.iter().all(|id| a.contains(id))
 }
 
+/// Gives `chosen`, one of the tied candidates `remaining`, the next seat of
+/// `tie_break`, settled by `method`.
+fn elect(
+    tie_break: &mut TieBreak,
+    remaining: &mut Vec<String>,
+    chosen: String,
+    method: TieBreakingMethod,
+) {
+    tie_break.tie_resolutions.push(TallySessionResolutionData {
+        round_number: None,
+        tied_candidate_ids: remaining.clone(),
+        vote_count: tie_break.vote_count,
+        method_used: method,
+        resolved_by_candidate_id: Some(chosen.clone()),
+    });
+    remaining.retain(|id| *id != chosen);
+    tie_break.elected_candidate_ids.push(chosen);
+}
+
 /// Settles a tie for the last seats of `result` by the contest's policy and
 /// records how in `result.tie_break`. A result with instant-runoff rounds, an
 /// acclaimed result and a result without such a tie are left as they are.
@@ -162,49 +181,59 @@ pub fn decide(result: &mut ContestResult, lot: &mut Lot) {
         ..TieBreak::default()
     };
     let mut remaining = cut.tied.clone();
-    for _ in 0..cut.seats {
-        let (chosen, method) = match policy {
-            TieBreakingPolicy::RANDOM => (
-                lot.draw(&contest_id, None, cut.vote_count, &remaining),
-                TieBreakingMethod::Random,
-            ),
-            TieBreakingPolicy::EXTERNAL_PROCEDURE => (
-                resolutions
+    match policy {
+        // One draw per seat, or the draws of the same tie an earlier tally
+        // made (`lot.rs`).
+        TieBreakingPolicy::RANDOM => {
+            let drawn = lot.settle(
+                &contest_id,
+                None,
+                cut.vote_count,
+                cut.seats as u64,
+                &cut.tied,
+            );
+            for chosen in drawn {
+                elect(
+                    &mut tie_break,
+                    &mut remaining,
+                    chosen,
+                    TieBreakingMethod::Random,
+                );
+            }
+            tie_break.lot = Some(lot.record());
+        }
+        TieBreakingPolicy::EXTERNAL_PROCEDURE => {
+            for _ in 0..cut.seats {
+                let left = remaining.clone();
+                let resolved = resolutions
                     .iter()
                     .find(|data| {
                         data.round_number.is_none()
-                            && same_candidates(&data.tied_candidate_ids, &remaining)
+                            && same_candidates(&data.tied_candidate_ids, &left)
                             && data
                                 .resolved_by_candidate_id
                                 .as_ref()
-                                .is_some_and(|id| remaining.contains(id))
+                                .is_some_and(|id| left.contains(id))
                     })
-                    .and_then(|data| data.resolved_by_candidate_id.clone()),
-                TieBreakingMethod::ExternalProcedure,
-            ),
-        };
-        let Some(chosen) = chosen else {
-            tie_break.pending_tie_resolution = Some(TallySessionResolutionData {
-                round_number: None,
-                tied_candidate_ids: remaining.clone(),
-                vote_count: cut.vote_count,
-                method_used: TieBreakingMethod::ExternalProcedure,
-                resolved_by_candidate_id: None,
-            });
-            break;
-        };
-        tie_break.tie_resolutions.push(TallySessionResolutionData {
-            round_number: None,
-            tied_candidate_ids: remaining.clone(),
-            vote_count: cut.vote_count,
-            method_used: method,
-            resolved_by_candidate_id: Some(chosen.clone()),
-        });
-        remaining.retain(|id| *id != chosen);
-        tie_break.elected_candidate_ids.push(chosen);
-    }
-    if policy == TieBreakingPolicy::RANDOM {
-        tie_break.lot = Some(lot.record());
+                    .and_then(|data| data.resolved_by_candidate_id.clone());
+                let Some(chosen) = resolved else {
+                    tie_break.pending_tie_resolution = Some(TallySessionResolutionData {
+                        round_number: None,
+                        tied_candidate_ids: left,
+                        vote_count: cut.vote_count,
+                        method_used: TieBreakingMethod::ExternalProcedure,
+                        resolved_by_candidate_id: None,
+                    });
+                    break;
+                };
+                elect(
+                    &mut tie_break,
+                    &mut remaining,
+                    chosen,
+                    TieBreakingMethod::ExternalProcedure,
+                );
+            }
+        }
     }
     result.tie_break = Some(tie_break);
 }

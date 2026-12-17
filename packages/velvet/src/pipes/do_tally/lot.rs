@@ -12,10 +12,25 @@
 //! tied candidates' votes and the tied candidates sorted by id. So a draw does
 //! not depend on the order velvet computes results in (it is parallel), on the
 //! order ballots arrived in, or on any other draw, and the same tie draws the
-//! same candidate wherever it appears (a one-area contest and its area).
-//! Every draw is recorded with the result ([`LotRecord`]): the seed, the scope
-//! and, for each draw, the contest, the round, the votes, the tied candidates
-//! in that order, the index drawn and the candidate at that index.
+//! same candidate wherever it appears in one tally (a one-area contest and its
+//! area). Every draw is recorded with the result ([`LotRecord`]): the seed, the
+//! scope, the result and, for each draw, the contest, the round, the votes,
+//! the seats the tie shares and the one the draw fills, the tied candidates in
+//! that order, the index drawn and the candidate at that index.
+//!
+//! A tally can carry the draws of an earlier tally of the same election
+//! ([`LotTie`], the do-tally pipe's `carried_ties`): a tie identical to one the
+//! earlier tally settled by lot (the same result, that is the contest, an area,
+//! an area's aggregate, a tally sheet or a breakdown; the same round, votes,
+//! seats and tied candidates) keeps the candidates drawn then, and its draws
+//! are recorded with where they come from ([`LotOrigin`]: the seed that drew
+//! them and the tally that did). Every other tie is drawn from the tally's own
+//! seed, never from an earlier one, so nobody can work out a new draw from a
+//! published seed. A carried tie must replay from its origin's seed, or the
+//! tally refuses it ([`LotBook::new`]). The do-tally output records the seed,
+//! the ties carried in and every tie the tally settled by lot
+//! ([`LotSeedRecord`], `lot.json`): the seed and the carried ties replay the
+//! tally, and the settled ties are what a later tally carries.
 //!
 //! The algorithm, [`LOT_ALGORITHM`], is fully specified so an auditor can redo
 //! a draw without velvet:
@@ -27,7 +42,9 @@
 //!   `ChaCha20Rng::from_seed`), read as little-endian 64-bit words;
 //! - among `n` tied candidates the draw takes the stream's words `w` in turn,
 //!   skips those above `u64::MAX - (2^64 mod n)` (so every index is equally
-//!   likely), and picks index `w mod n` of the candidates sorted by id.
+//!   likely), and picks index `w mod n` of the candidates sorted by id;
+//! - a tie for several seats is drawn once per seat, each draw among the tied
+//!   candidates the earlier draws left.
 
 use rand::TryRngCore;
 use rand_chacha::rand_core::{RngCore, SeedableRng};
@@ -35,12 +52,13 @@ use rand_chacha::ChaCha20Rng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
+use std::sync::{Arc, Mutex};
 
 /// The name and version of the draw procedure, recorded with every draw.
 pub const LOT_ALGORITHM: &str = "velvet-lot-v1:sha256-chacha20-rejection";
 /// Seed length in bytes.
 pub const LOT_SEED_BYTES: usize = 32;
-/// The file in the do-tally output that records the tally's seed.
+/// The file in the do-tally output that records the tally's seed and ties.
 pub const OUTPUT_LOT_FILE: &str = "lot.json";
 
 /// The seed every lot of a tally is drawn from.
@@ -81,9 +99,20 @@ impl LotSeed {
         &self.0
     }
 
-    /// The draws of a result of the contest `scope` names.
+    /// The draws of the contest `scope` names, from this seed alone (no tie
+    /// carried from an earlier tally); the result is the scope.
     pub fn stream(&self, scope: impl Into<String>) -> Lot {
-        Lot::new(*self, scope)
+        let scope = scope.into();
+        Arc::new(LotBook::fresh(*self)).stream(scope.clone(), scope)
+    }
+
+    /// Where a draw from this seed comes from.
+    pub fn origin(&self) -> LotOrigin {
+        LotOrigin {
+            algorithm: LOT_ALGORITHM.to_string(),
+            seed: self.to_hex(),
+            results: None,
+        }
     }
 }
 
@@ -106,6 +135,23 @@ impl<'de> Deserialize<'de> for LotSeed {
     }
 }
 
+/// Where a tie's draws were drawn: the seed and the tally.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LotOrigin {
+    pub algorithm: String,
+    /// The seed that drew them, 64 hexadecimal digits.
+    pub seed: String,
+    /// The tally that drew them, as the caller of velvet names it (windmill:
+    /// the results event). None in the tally that drew them, whose caller
+    /// knows it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub results: Option<String>,
+}
+
+fn one() -> u64 {
+    1
+}
+
 /// One draw: who was tied, which index the stream gave and whom it chose.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LotDraw {
@@ -119,10 +165,21 @@ pub struct LotDraw {
     /// The votes of each tied candidate.
     #[serde(default)]
     pub vote_count: u64,
-    /// The tied candidates, sorted by id: the list the index points into.
+    /// The seats the tie shares: 1 for an instant-runoff tie.
+    #[serde(default = "one")]
+    pub seats: u64,
+    /// The seat of the tie this draw fills, from 0.
+    #[serde(default)]
+    pub seat: u64,
+    /// The tied candidates the draw is among, sorted by id: the list the
+    /// index points into (for a later seat, those the earlier draws left).
     pub tied_candidate_ids: Vec<String>,
     pub chosen_index: u64,
     pub chosen_candidate_id: String,
+    /// For a draw carried from an earlier tally: where it was drawn. None
+    /// for a draw from the record's own seed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carried_from: Option<LotOrigin>,
 }
 
 /// The draws of one result, with what is needed to redo them.
@@ -136,24 +193,239 @@ pub struct LotRecord {
     /// The contest the draws belong to (`election__ID/contest__ID`).
     #[serde(default)]
     pub scope: String,
+    /// The result the draws were made for: its folder under the do-tally
+    /// output (the scope, or a folder in it).
+    #[serde(default)]
+    pub result: String,
     #[serde(default)]
     pub draws: Vec<LotDraw>,
 }
 
-/// What the do-tally pipe records about the tally's seed.
+/// A tie settled by lot, as a later tally of the same election carries it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LotTie {
+    /// The lot scope the draws were made in (the contest's).
+    pub scope: String,
+    /// The result the tie is in (as [`LotRecord::result`]).
+    pub result: String,
+    pub contest_id: String,
+    /// The instant-runoff round; none for a tie for the last seats.
+    #[serde(default)]
+    pub round: Option<u64>,
+    pub vote_count: u64,
+    pub seats: u64,
+    /// The tied candidates, sorted by id.
+    pub tied_candidate_ids: Vec<String>,
+    /// The candidates drawn, one per seat in the order drawn.
+    pub chosen_candidate_ids: Vec<String>,
+    /// Where they were drawn.
+    pub origin: LotOrigin,
+}
+
+impl LotTie {
+    /// Whether `other` is the same tie: the same result, round, votes,
+    /// seats and tied candidates.
+    pub fn same_tie(&self, other: &LotTie) -> bool {
+        self.scope == other.scope
+            && self.result == other.result
+            && self.contest_id == other.contest_id
+            && self.round == other.round
+            && self.vote_count == other.vote_count
+            && self.seats == other.seats
+            && self.tied_candidate_ids == other.tied_candidate_ids
+    }
+
+    /// The tie's draws as its origin's seed made them.
+    pub fn record(&self) -> Result<LotRecord, String> {
+        let mut remaining = self.tied_candidate_ids.clone();
+        let mut draws = Vec::new();
+        for (seat, chosen) in self.chosen_candidate_ids.iter().enumerate() {
+            let chosen_index = remaining
+                .iter()
+                .position(|id| id == chosen)
+                .ok_or_else(|| format!("{chosen:?} is not among the tied candidates left"))?;
+            draws.push(LotDraw {
+                draw_index: seat as u64,
+                contest_id: self.contest_id.clone(),
+                round: self.round,
+                vote_count: self.vote_count,
+                seats: self.seats,
+                seat: seat as u64,
+                tied_candidate_ids: remaining.clone(),
+                chosen_index: chosen_index as u64,
+                chosen_candidate_id: chosen.clone(),
+                carried_from: None,
+            });
+            remaining.remove(chosen_index);
+        }
+        Ok(LotRecord {
+            algorithm: self.origin.algorithm.clone(),
+            seed: self.origin.seed.clone(),
+            scope: self.scope.clone(),
+            result: self.result.clone(),
+            draws,
+        })
+    }
+
+    /// Why the tie cannot be carried: not one drawn candidate per seat among
+    /// the sorted tied candidates, or draws its origin's seed does not make.
+    pub fn check(&self) -> Result<(), String> {
+        let mut sorted = self.tied_candidate_ids.clone();
+        sorted.sort();
+        sorted.dedup();
+        let wrong = if sorted != self.tied_candidate_ids || sorted.is_empty() {
+            Some("its tied candidates are not sorted and distinct".to_string())
+        } else if self.seats == 0
+            || self.seats > sorted.len() as u64
+            || self.chosen_candidate_ids.len() as u64 != self.seats
+        {
+            Some(format!(
+                "it does not draw one of {} tied candidates for each of {} seats",
+                sorted.len(),
+                self.seats
+            ))
+        } else {
+            match self.record().and_then(|record| replays(&record)) {
+                Ok(true) => None,
+                Ok(false) => Some(format!(
+                    "its draws are not the ones seed {} draws",
+                    self.origin.seed
+                )),
+                Err(error) => Some(error),
+            }
+        };
+        match wrong {
+            Some(reason) => Err(format!(
+                "The carried tie of {} among {:?} in {}: {reason}",
+                self.contest_id, self.tied_candidate_ids, self.result
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
+/// What the do-tally pipe records about the tally's lots (`lot.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LotSeedRecord {
     pub algorithm: String,
     pub seed: LotSeed,
     /// `config` when the tally's input gave the seed, `os` when velvet drew it.
     pub source: String,
+    /// The ties the tally's input carried from earlier tallies (the do-tally
+    /// pipe's `carried_ties`). With the seed, they replay the tally.
+    #[serde(default)]
+    pub carried_ties: Vec<LotTie>,
+    /// Every tie the tally settled by lot, drawn or carried: what a later
+    /// tally of the election carries.
+    #[serde(default)]
+    pub ties: Vec<LotTie>,
+}
+
+/// A tally's seed, the ties it carries and the ties it settled by lot.
+#[derive(Debug)]
+pub struct LotBook {
+    seed: LotSeed,
+    carried: Vec<LotTie>,
+    settled: Mutex<Vec<LotTie>>,
+}
+
+impl LotBook {
+    /// The lots of a tally drawn from `seed` that carries `carried`. Refuses
+    /// a carried tie that does not replay from its origin's seed, and two
+    /// different draws for the same tie.
+    pub fn new(seed: LotSeed, carried: Vec<LotTie>) -> Result<Self, String> {
+        let mut kept: Vec<LotTie> = Vec::new();
+        for tie in carried {
+            tie.check()?;
+            match kept.iter().find(|known| known.same_tie(&tie)) {
+                Some(known) if known.chosen_candidate_ids != tie.chosen_candidate_ids => {
+                    return Err(format!(
+                        "Two carried ties of {} among {:?} in {} drew {:?} and {:?}",
+                        tie.contest_id,
+                        tie.tied_candidate_ids,
+                        tie.result,
+                        known.chosen_candidate_ids,
+                        tie.chosen_candidate_ids
+                    ));
+                }
+                Some(_) => {}
+                None => kept.push(tie),
+            }
+        }
+        Ok(Self {
+            seed,
+            carried: kept,
+            settled: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// The lots of a tally drawn from `seed` alone.
+    pub fn fresh(seed: LotSeed) -> Self {
+        Self {
+            seed,
+            carried: Vec::new(),
+            settled: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// The ties carried in, without duplicates.
+    pub fn carried(&self) -> &[LotTie] {
+        &self.carried
+    }
+
+    /// The draws of the result `result` in the contest `scope` names.
+    pub fn stream(self: &Arc<Self>, scope: impl Into<String>, result: impl Into<String>) -> Lot {
+        Lot {
+            book: Arc::clone(self),
+            scope: scope.into(),
+            result: result.into(),
+            draws: Vec::new(),
+        }
+    }
+
+    /// Every tie settled by lot so far, once each, in a fixed order.
+    pub fn settled(&self) -> Vec<LotTie> {
+        let mut ties = self
+            .settled
+            .lock()
+            .map(|ties| ties.clone())
+            .unwrap_or_else(|poisoned| poisoned.into_inner().clone());
+        ties.sort_by(|a, b| {
+            (
+                &a.result,
+                a.round,
+                a.vote_count,
+                a.seats,
+                &a.tied_candidate_ids,
+            )
+                .cmp(&(
+                    &b.result,
+                    b.round,
+                    b.vote_count,
+                    b.seats,
+                    &b.tied_candidate_ids,
+                ))
+        });
+        ties
+    }
+
+    fn record_settled(&self, tie: LotTie) {
+        let mut ties = match self.settled.lock() {
+            Ok(ties) => ties,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if !ties.iter().any(|known| known.same_tie(&tie)) {
+            ties.push(tie);
+        }
+    }
 }
 
 /// The draws of one result.
 #[derive(Debug, Clone)]
 pub struct Lot {
-    seed: LotSeed,
+    book: Arc<LotBook>,
     scope: String,
+    result: String,
     draws: Vec<LotDraw>,
 }
 
@@ -198,17 +470,96 @@ fn index_below(rng: &mut ChaCha20Rng, n: u64) -> u64 {
     }
 }
 
+/// The index `seed` draws in `scope` among `sorted` (not empty), each with
+/// `vote_count` votes in `round`.
+fn draw_from(
+    seed: &LotSeed,
+    scope: &str,
+    round: Option<u64>,
+    vote_count: u64,
+    sorted: &[String],
+) -> u64 {
+    let mut rng = tie_stream(seed, scope, round, vote_count, sorted);
+    index_below(&mut rng, sorted.len() as u64)
+}
+
 impl Lot {
-    pub fn new(seed: LotSeed, scope: impl Into<String>) -> Self {
-        Self {
-            seed,
-            scope: scope.into(),
-            draws: Vec::new(),
+    /// Settles a tie for `seats` seats among `tied` (in any order;
+    /// duplicates count once), each with `vote_count` votes, and records the
+    /// draws: the candidates an earlier tally drew for the same tie, if it
+    /// is carried, or else one draw per seat from the tally's seed. Returns
+    /// the candidates drawn in order, one per seat (all of them when there
+    /// are no more than seats).
+    pub fn settle(
+        &mut self,
+        contest_id: &str,
+        round: Option<u64>,
+        vote_count: u64,
+        seats: u64,
+        tied: &[String],
+    ) -> Vec<String> {
+        let mut sorted = tied.to_vec();
+        sorted.sort();
+        sorted.dedup();
+        let seats = seats.min(sorted.len() as u64);
+        if seats == 0 {
+            return Vec::new();
         }
+        let mut tie = LotTie {
+            scope: self.scope.clone(),
+            result: self.result.clone(),
+            contest_id: contest_id.to_string(),
+            round,
+            vote_count,
+            seats,
+            tied_candidate_ids: sorted.clone(),
+            chosen_candidate_ids: Vec::new(),
+            origin: self.book.seed.origin(),
+        };
+        let carried = self
+            .book
+            .carried
+            .iter()
+            .find(|known| known.same_tie(&tie))
+            .cloned();
+        let mut remaining = sorted;
+        for seat in 0..seats {
+            // A carried tie draws a candidate among those left for each seat
+            // (`LotBook::new` checked it).
+            let chosen_index = match carried
+                .as_ref()
+                .and_then(|known| known.chosen_candidate_ids.get(seat as usize))
+                .and_then(|id| remaining.iter().position(|left| left == id))
+            {
+                Some(index) => index as u64,
+                None => draw_from(&self.book.seed, &self.scope, round, vote_count, &remaining),
+            };
+            let chosen = remaining[chosen_index as usize].clone();
+            self.draws.push(LotDraw {
+                draw_index: self.draws.len() as u64,
+                contest_id: contest_id.to_string(),
+                round,
+                vote_count,
+                seats,
+                seat,
+                tied_candidate_ids: remaining.clone(),
+                chosen_index,
+                chosen_candidate_id: chosen.clone(),
+                carried_from: carried.as_ref().map(|known| known.origin.clone()),
+            });
+            remaining.remove(chosen_index as usize);
+            tie.chosen_candidate_ids.push(chosen);
+        }
+        if let Some(known) = carried {
+            tie.origin = known.origin;
+        }
+        let chosen = tie.chosen_candidate_ids.clone();
+        self.book.record_settled(tie);
+        chosen
     }
 
-    /// Draws one of `tied` (in any order; duplicates count once), each with
-    /// `vote_count` votes, and records the draw. None when nobody is tied.
+    /// Settles a tie for one seat ([`Lot::settle`]). None when nobody is
+    /// tied.
     pub fn draw(
         &mut self,
         contest_id: &str,
@@ -216,61 +567,54 @@ impl Lot {
         vote_count: u64,
         tied: &[String],
     ) -> Option<String> {
-        let mut sorted = tied.to_vec();
-        sorted.sort();
-        sorted.dedup();
-        if sorted.is_empty() {
-            return None;
-        }
-        let mut rng = tie_stream(&self.seed, &self.scope, round, vote_count, &sorted);
-        let chosen_index = index_below(&mut rng, sorted.len() as u64);
-        let chosen = sorted[chosen_index as usize].clone();
-        self.draws.push(LotDraw {
-            draw_index: self.draws.len() as u64,
-            contest_id: contest_id.to_string(),
-            round,
-            vote_count,
-            tied_candidate_ids: sorted,
-            chosen_index,
-            chosen_candidate_id: chosen.clone(),
-        });
-        Some(chosen)
-    }
-
-    // Read by `replays`, which the velvet binary does not call.
-    #[allow(dead_code)]
-    pub fn draws(&self) -> &[LotDraw] {
-        &self.draws
+        self.settle(contest_id, round, vote_count, 1, tied)
+            .into_iter()
+            .next()
     }
 
     pub fn record(&self) -> LotRecord {
         LotRecord {
             algorithm: LOT_ALGORITHM.to_string(),
-            seed: self.seed.to_hex(),
+            seed: self.book.seed.to_hex(),
             scope: self.scope.clone(),
+            result: self.result.clone(),
             draws: self.draws.clone(),
         }
     }
 }
 
-/// Redoes the draws of `record` from its seed and scope and says whether they
-/// are the recorded ones. For auditors and tests; the velvet binary does not
-/// call it.
-#[allow(dead_code)]
+/// Redoes the draws of `record` and says whether they are the recorded
+/// ones: each draw from the record's seed in its scope, or, for a carried
+/// draw, from its origin's seed. Velvet checks every carried tie with it
+/// before a tally ([`LotTie::check`]); an auditor can check any record.
 pub fn replays(record: &LotRecord) -> Result<bool, String> {
     if record.algorithm != LOT_ALGORITHM {
         return Err(format!("Unknown lot algorithm {:?}", record.algorithm));
     }
-    let mut lot = LotSeed::from_hex(&record.seed)?.stream(record.scope.clone());
-    for draw in &record.draws {
-        lot.draw(
-            &draw.contest_id,
-            draw.round,
-            draw.vote_count,
-            &draw.tied_candidate_ids,
-        );
+    let own = LotSeed::from_hex(&record.seed)?;
+    for (number, draw) in record.draws.iter().enumerate() {
+        let seed = match &draw.carried_from {
+            Some(origin) if origin.algorithm != LOT_ALGORITHM => {
+                return Err(format!("Unknown lot algorithm {:?}", origin.algorithm));
+            }
+            Some(origin) => LotSeed::from_hex(&origin.seed)?,
+            None => own,
+        };
+        let mut sorted = draw.tied_candidate_ids.clone();
+        sorted.sort();
+        sorted.dedup();
+        if draw.draw_index != number as u64
+            || sorted != draw.tied_candidate_ids
+            || sorted.is_empty()
+        {
+            return Ok(false);
+        }
+        let index = draw_from(&seed, &record.scope, draw.round, draw.vote_count, &sorted);
+        if index != draw.chosen_index || sorted[index as usize] != draw.chosen_candidate_id {
+            return Ok(false);
+        }
     }
-    Ok(lot.draws() == record.draws.as_slice())
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -331,7 +675,7 @@ mod tests {
         let a = sorted.draw("contest", None, 2, &ids(&["a", "b", "c"]));
         let b = shuffled.draw("contest", None, 2, &ids(&["c", "a", "b", "a"]));
         assert_eq!(a, b);
-        assert_eq!(sorted.draws()[0].tied_candidate_ids, ids(&["a", "b", "c"]));
+        assert_eq!(sorted.draws[0].tied_candidate_ids, ids(&["a", "b", "c"]));
     }
 
     #[test]
@@ -360,7 +704,7 @@ mod tests {
         }
         assert_eq!(seen.len(), 3);
         assert!(lot
-            .draws()
+            .draws
             .iter()
             .enumerate()
             .all(|(index, draw)| draw.draw_index == index as u64));
@@ -388,5 +732,104 @@ mod tests {
         record.draws[0].chosen_candidate_id =
             record.draws[0].tied_candidate_ids[record.draws[0].chosen_index as usize].clone();
         assert!(!replays(&record).unwrap());
+    }
+
+    /// The tie `seed` settles for `seats` seats among `tied` in the result
+    /// "area", as a later tally would carry it from results "earlier".
+    fn settled_tie(seed: LotSeed, seats: u64, votes: u64, tied: &[&str]) -> LotTie {
+        let book = Arc::new(LotBook::fresh(seed));
+        book.stream("scope", "area")
+            .settle("c", None, votes, seats, &ids(tied));
+        let mut tie = book.settled().remove(0);
+        tie.origin.results = Some("earlier".to_string());
+        tie
+    }
+
+    #[test]
+    fn a_carried_tie_keeps_the_candidates_drawn_then() {
+        let tied = ["a", "b", "c", "d", "e"];
+        let earlier = LotSeed::from_hex(SEED).unwrap();
+        let carried = settled_tie(earlier, 2, 4, &tied);
+        assert_eq!(carried.chosen_candidate_ids.len(), 2);
+        assert_eq!(carried.origin.seed, SEED);
+        // A tally from other seeds keeps them for the same tie, and records
+        // where they come from; the record replays from the origin's seed.
+        for byte in 0..8u8 {
+            let seed = LotSeed::from_hex(&format!("{byte:02x}").repeat(32)).unwrap();
+            let book = Arc::new(LotBook::new(seed, vec![carried.clone()]).unwrap());
+            let mut lot = book.stream("scope", "area");
+            assert_eq!(
+                lot.settle("c", None, 4, 2, &ids(&["e", "d", "c", "b", "a"])),
+                carried.chosen_candidate_ids
+            );
+            let record = lot.record();
+            assert_eq!(record.seed, seed.to_hex());
+            assert!(record
+                .draws
+                .iter()
+                .all(|draw| draw.carried_from.as_ref() == Some(&carried.origin)));
+            assert_eq!(record.draws[1].seat, 1);
+            assert_eq!(record.draws[1].seats, 2);
+            assert!(replays(&record).unwrap());
+            // What this tally settled carries the first tally's origin on.
+            assert_eq!(book.settled(), vec![carried.clone()]);
+        }
+    }
+
+    #[test]
+    fn a_changed_tie_is_drawn_from_the_tally_s_own_seed() {
+        let tied: Vec<String> = (0..1000).map(|i| format!("{i:04}")).collect();
+        let tied: Vec<&str> = tied.iter().map(String::as_str).collect();
+        let carried = settled_tie(LotSeed::from_hex(SEED).unwrap(), 1, 4, &tied);
+        let own = LotSeed::from_hex(&"ab".repeat(32)).unwrap();
+        let book = Arc::new(LotBook::new(own, vec![carried.clone()]).unwrap());
+        let fresh = |result: &str, votes: u64, seats: u64, tied: &[&str]| {
+            let mut lot = book.stream("scope", result);
+            let chosen = lot.settle("c", None, votes, seats, &ids(tied));
+            let mut alone = own.stream("scope");
+            let expected = alone.settle("c", None, votes, seats, &ids(tied));
+            assert_eq!(chosen, expected, "{result} {votes} {seats}");
+            assert!(lot.record().draws.iter().all(|d| d.carried_from.is_none()));
+            assert!(replays(&lot.record()).unwrap());
+        };
+        // Another result, other votes, other seats, other tied candidates.
+        fresh("contest", 4, 1, &tied);
+        fresh("area", 5, 1, &tied);
+        fresh("area", 4, 2, &tied);
+        fresh("area", 4, 1, &tied[1..]);
+        let settled = book.settled();
+        assert_eq!(settled.len(), 4);
+        assert!(settled.iter().all(|tie| tie.origin == own.origin()));
+    }
+
+    #[test]
+    fn a_carried_tie_must_be_its_origin_s_draw() {
+        let tied = ["a", "b", "c", "d"];
+        let carried = settled_tie(LotSeed::from_hex(SEED).unwrap(), 1, 3, &tied);
+        let own = LotSeed::from_hex(&"cd".repeat(32)).unwrap();
+        assert!(LotBook::new(own, vec![carried.clone(), carried.clone()]).is_ok());
+        let mut forged = carried.clone();
+        let other = tied
+            .iter()
+            .find(|id| **id != carried.chosen_candidate_ids[0])
+            .unwrap();
+        forged.chosen_candidate_ids = vec![other.to_string()];
+        let refused = LotBook::new(own, vec![forged.clone()]).unwrap_err();
+        assert!(refused.contains("not the ones seed"), "{refused}");
+        // Two different draws of the same tie, each its own origin's.
+        let many: Vec<String> = (0..1000).map(|i| format!("{i:04}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let first = settled_tie(LotSeed::from_hex(SEED).unwrap(), 1, 3, &many);
+        let second = settled_tie(LotSeed::from_hex(&"ef".repeat(32)).unwrap(), 1, 3, &many);
+        assert_ne!(first.chosen_candidate_ids, second.chosen_candidate_ids);
+        let both = LotBook::new(own, vec![first, second]).unwrap_err();
+        assert!(both.contains("Two carried ties"), "{both}");
+        // Not one candidate per seat, or unsorted.
+        let mut short = carried.clone();
+        short.seats = 2;
+        assert!(LotBook::new(own, vec![short]).is_err());
+        let mut unsorted = carried.clone();
+        unsorted.tied_candidate_ids.reverse();
+        assert!(LotBook::new(own, vec![unsorted]).is_err());
     }
 }
