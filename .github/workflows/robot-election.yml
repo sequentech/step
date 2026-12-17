@@ -25,8 +25,8 @@ on:
       - rust-toolchain.toml
       # The coverage gate's denominator and the documents its evidence cites.
       - docs/docusaurus/docs/07-developers/**
-  # A push to the base branch runs only the plurality shard, to record the tally
-  # benchmark's time for the pull requests that follow.
+  # A push to the base branch runs only the plurality shard, to record the
+  # benchmarks' values for the pull requests that follow.
   push:
     branches: [ovcs]
     paths:
@@ -341,15 +341,15 @@ jobs:
       - name: Make the binaries runnable
         run: find "$STEP_E2E_BIN_DIR" -maxdepth 1 -type f -exec chmod +x {} +
 
-      # The tally benchmark compares its time with the runs pushes to the base branch
-      # recorded (the newest cache of this product); without one it records a first run.
-      - name: Restore the tally benchmark's recorded runs
+      # The benchmarks compare their values with the runs pushes to the base branch
+      # recorded (the newest cache of this product); without one they record a first run.
+      - name: Restore the benchmarks' recorded runs
         if: contains(matrix.lanes, 'plurality')
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: .cache/tally-benchmark/history.json
-          key: tally-benchmark-ovcs-${{ github.run_id }}
-          restore-keys: tally-benchmark-ovcs-
+          path: .cache/benchmarks/history.json
+          key: benchmarks-ovcs-${{ github.run_id }}
+          restore-keys: benchmarks-ovcs-
 
       - name: Run the ${{ matrix.shard }} shard
         env:
@@ -368,44 +368,44 @@ jobs:
           if [[ -n $EXCLUDE ]]; then args+=(--exclude "$EXCLUDE"); fi
           if [[ -n $TEST ]]; then args+=(--test "$TEST"); fi
           if [[ $BROWSER_SET == all ]]; then args+=(--nightly); fi
-          if [[ -f .cache/tally-benchmark/history.json ]]; then
-            export STEP_ROBOT_TALLY_BASELINE=.cache/tally-benchmark/history.json
+          if [[ -f .cache/benchmarks/history.json ]]; then
+            export STEP_ROBOT_BENCHMARK_HISTORY=.cache/benchmarks/history.json
           fi
           scripts/e2e/run-battery.sh "${args[@]}"
 
-      - name: Report the tally benchmark
+      # The driver writes the run's benchmarks as a Markdown table beside run.json.
+      - name: Report the benchmarks
         if: always() && contains(matrix.lanes, 'plurality')
         run: |
-          run="$STEP_E2E_OUTPUT_DIR/tally-benchmark/run.json"
-          if [[ -f $run ]]; then
+          summary="$STEP_E2E_OUTPUT_DIR/benchmarks/summary.md"
+          if [[ -f $summary ]]; then
             {
-              echo "### Tally benchmark"
-              echo '```json'
-              cat "$run"
-              echo '```'
+              echo "### Benchmarks"
+              cat "$summary"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # Every push to the base branch that reached the benchmark adds its time to the
-      # recorded runs, a slower one too: a merged slowdown becomes the new baseline
-      # within three pushes instead of failing every later pull request.
-      - name: Keep this run among the tally benchmark's recorded runs
+      # Every push to the base branch that reached a benchmark adds its values to the
+      # recorded runs, worse ones too: a merged slowdown becomes the new baseline
+      # within three pushes instead of failing every later pull request. Values measured
+      # while the runner's speed moved are discarded and never recorded.
+      - name: Keep this run among the benchmarks' recorded runs
         id: benchmark-history
         if: ${{ !cancelled() && github.event_name == 'push' && contains(matrix.lanes, 'plurality') }}
         run: |
-          history="$STEP_E2E_OUTPUT_DIR/tally-benchmark/history.json"
+          history="$STEP_E2E_OUTPUT_DIR/benchmarks/history.json"
           if [[ -f $history ]]; then
-            mkdir -p .cache/tally-benchmark
-            cp "$history" .cache/tally-benchmark/history.json
+            mkdir -p .cache/benchmarks
+            cp "$history" .cache/benchmarks/history.json
             echo "kept=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Save the tally benchmark's recorded runs
+      - name: Save the benchmarks' recorded runs
         if: ${{ !cancelled() && steps.benchmark-history.outputs.kept == 'true' }}
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
-          path: .cache/tally-benchmark/history.json
-          key: tally-benchmark-ovcs-${{ github.run_id }}
+          path: .cache/benchmarks/history.json
+          key: benchmarks-ovcs-${{ github.run_id }}
 
       - name: Record the background seed and its replay commands in the summary
         if: always()
@@ -429,7 +429,8 @@ jobs:
           results="$STEP_E2E_OUTPUT_DIR" upload="$RUNNER_TEMP/robot-upload"
           mkdir -p "$upload"
           # Only these files are published: Robot outputs, Explorer data, evidence and
-          # screenshots, the coverage report, the background seed and the service status.
+          # screenshots, the coverage report, the benchmarks, the background seed and the
+          # service status.
           (
             cd "$results"
             find robot coverage -type f \( -name output.xml \
@@ -437,11 +438,12 @@ jobs:
             # Evidence of failed tests and of one test per story: the Explorer's downloads and
             # portal views. The scanner below also reads inside its archives and databases.
             find robot -type f -path 'robot/*/evidence/s*/*' 2> /dev/null
-            if [[ -d tally-benchmark ]]; then find tally-benchmark -type f -name '*.json'; fi
-            # The Explorer shows the benchmarks and the generated elections tests failed on.
-            for folder in benchmarks random-election; do
-              if [[ -d $folder ]]; then find "$folder" -maxdepth 1 -type f -name '*.json'; fi
-            done
+            # The benchmarks (run.json, history.json, summary.md, the memory samples)
+            # and the generated elections tests failed on, which the Explorer shows.
+            if [[ -d benchmarks ]]; then
+              find benchmarks -type f \( -name '*.json' -o -name '*.md' -o -name '*.tsv' \)
+            fi
+            if [[ -d random-election ]]; then find random-election -maxdepth 1 -type f -name '*.json'; fi
             for file in bootstrap.json background-seed.json services.txt; do
               if [[ -f $file ]]; then echo "$file"; fi
             done
