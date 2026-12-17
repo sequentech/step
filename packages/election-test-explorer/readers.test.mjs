@@ -93,6 +93,28 @@ test("benchmarks keep each metric's value, allowance, verdict and the last 200 r
     }
 })
 
+// Review round 4: "worse" (a higher-is-better value) was refused, and a drift-widened, unjudged
+// or missing value could not be shown.
+test("benchmarks show worse, unjudged and missing values, and a widened tolerance", () => {
+    const metric = benchmark.metrics[0]
+    const run = {...benchmark, unjudged: true, drift: 0.31, metrics: [
+        {...metric, verdict: "worse", direction: "higher"},
+        {...metric, verdict: "within", drift: 0.12},
+        {...metric, verdict: "unjudged", allowed: null, tolerance: null},
+        {...metric, verdict: "missing", value: null, allowed: null, tolerance: null, recorded: [],
+            reason: "STEP_ROBOT_BALLOT_BOX_PG_URL is not set"},
+    ]}
+    const read = readBenchmarks(run)
+    assert.equal(read.unjudged, true)
+    assert.equal(read.drift, 0.31)
+    assert.deepEqual(read.metrics.map(item => item.verdict), ["worse", "within", "unjudged", "missing"])
+    assert.equal(read.metrics[1].drift, 0.12)
+    assert.equal(read.metrics[3].value, undefined)
+    assert.equal(read.metrics[3].reason, "STEP_ROBOT_BALLOT_BOX_PG_URL is not set")
+    refused(readBenchmarks, {...run, metrics: [{...metric, verdict: "missing"}]})
+    refused(readBenchmarks, {...run, metrics: [{...metric, verdict: "within", value: null}]})
+})
+
 test("an older run's tally benchmark reads as one report-only metric with its recorded runs", async () => {
     const run = {benchmark: {product: "ovcs", electorate: 100000, areas: 10, ballots: 100000}, seconds: 231.42, calibration: 9698.07,
         runner: {cpu: "CPU", cpus: 16}, commit: "", recorded_at: "2026-12-16T18:22:03Z"}

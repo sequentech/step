@@ -29,9 +29,11 @@ Eight voters at a time cast ballots no slower than the recorded runs
     ...                encrypted beforehand through the voting portal's InsertCastVote, one
     ...                voter after another. Casts completed in the first 15 seconds warm the
     ...                stack up; those completed in the next 60 count. Accepted casts per
-    ...                second and the cast latency's p50 and p99 are judged against the
-    ...                recorded runs (15%), with the bytes per ballot of the ballot box and
-    ...                the electoral log (2%); any refused cast fails the case. See
+    ...                second and the cast latency's p50 are judged against the recorded
+    ...                runs (15%); the latency's p99, the sign-in and the bytes per ballot
+    ...                of the ballot box (and on OVCS of the electoral log) are reported
+    ...                only. Any refused cast, a window that completed no cast or a ballot
+    ...                box that holds other than the accepted casts fails the case. See
     ...                "Benchmarks" in the battery's run guide.
     [Tags]    benchmark    -smoke
     Given this case is the cast load benchmark
@@ -43,9 +45,11 @@ Eight voters at a time cast ballots no slower than the recorded runs
 
 Ten thousand ballots in ten areas are tallied no slower than the recorded runs
     [Documentation]    The reference of the tally's scaling: the 100,000-ballot case below
-    ...                fails when its tally takes more than 1.3 times this tally's time per
-    ...                ballot. 10,000 voters in ten areas, filled as below. It waits for the
-    ...                results documents, so their generation does not overlap the next case.
+    ...                judges its marginal cost per ballot, its tally's time less this
+    ...                one's over the 90,000 more ballots. Its own tally time is judged
+    ...                against the recorded runs. 10,000 voters in ten areas, filled as
+    ...                below. It waits for the results documents, so their generation does
+    ...                not overlap the next case.
     [Tags]    benchmark    -smoke
     Given this case is the scaling tally benchmark
     And a two-seat plurality-at-large election with 10000 eligible voters in 10 areas
@@ -64,14 +68,15 @@ A hundred thousand ballots in ten areas are tallied no slower than the recorded 
     ...                voting portal and step-cli's duplicate-votes copies their ballots to
     ...                the area's other voters through the ballot box's own rules. The tally
     ...                runs under the CPU and memory limits of
-    ...                .devcontainer/docker-compose-robot-benchmark.yml. The voter import,
-    ...                the ballot box's fill, the key ceremony, the tally, its mixing,
-    ...                decryption and results per ballot, the results documents, the bytes
-    ...                per ballot of the ballot box and the bulletin board, and each
-    ...                service's peak memory are judged against the runs the base branch
-    ...                recorded (STEP_ROBOT_BENCHMARK_HISTORY); see "Benchmarks" in the
-    ...                battery's run guide. Each run's values are in benchmarks/ in the
-    ...                lane's output.
+    ...                .devcontainer/docker-compose-robot-benchmark.yml. The key ceremony,
+    ...                the tally, its marginal cost per ballot over the 10,000-ballot case,
+    ...                its mixing, decryption and results per ballot, the results documents
+    ...                (OVCS), the bytes per ballot of the ballot box and the bulletin
+    ...                board, and each limited service's peak memory are judged against the
+    ...                runs the base branch recorded (STEP_ROBOT_BENCHMARK_HISTORY); the
+    ...                voter import and the ballot box's fill are reported only. See
+    ...                "Benchmarks" in the battery's run guide. Each run's values are in
+    ...                benchmarks/ in the run's results directory.
     [Tags]    benchmark    -smoke
     Given this case is the full tally benchmark
     And a two-seat plurality-at-large election with 100000 eligible voters in 10 areas

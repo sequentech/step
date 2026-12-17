@@ -48,9 +48,11 @@ pub struct Journey {
 pub struct Outcome {
     /// Accepted casts completed inside the measured window, per second.
     pub casts_per_second: f64,
-    pub cast_p50_ms: f64,
-    pub cast_p99_ms: f64,
-    pub login_p50_ms: f64,
+    /// The latencies of the casts inside the window; `None` when none
+    /// completed there, which measured nothing.
+    pub cast_p50_ms: Option<f64>,
+    pub cast_p99_ms: Option<f64>,
+    pub login_p50_ms: Option<f64>,
     /// Accepted casts inside the window.
     pub counted: usize,
     /// Accepted casts in all, warm-up and stragglers included.
@@ -61,15 +63,15 @@ pub struct Outcome {
     pub exhausted: bool,
 }
 
-/// The `quantile` (0 to 1) of `values` by nearest rank; 0 for none.
-pub fn quantile(values: &[f64], quantile: f64) -> f64 {
+/// The `quantile` (0 to 1) of `values` by nearest rank; `None` for none.
+pub fn quantile(values: &[f64], quantile: f64) -> Option<f64> {
     if values.is_empty() {
-        return 0.0;
+        return None;
     }
     let mut sorted = values.to_vec();
     sorted.sort_by(f64::total_cmp);
     let rank = (quantile * sorted.len() as f64).ceil() as usize;
-    sorted[rank.clamp(1, sorted.len()) - 1]
+    Some(sorted[rank.clamp(1, sorted.len()) - 1])
 }
 
 /// Summarises the journeys of a load run with `plan`.
@@ -187,10 +189,10 @@ mod tests {
     #[test]
     fn quantiles_take_the_nearest_rank() {
         let values: Vec<f64> = (1..=100).map(f64::from).collect();
-        assert_eq!(quantile(&values, 0.50), 50.0);
-        assert_eq!(quantile(&values, 0.99), 99.0);
-        assert_eq!(quantile(&[7.0], 0.99), 7.0);
-        assert_eq!(quantile(&[], 0.5), 0.0);
+        assert_eq!(quantile(&values, 0.50), Some(50.0));
+        assert_eq!(quantile(&values, 0.99), Some(99.0));
+        assert_eq!(quantile(&[7.0], 0.99), Some(7.0));
+        assert_eq!(quantile(&[], 0.5), None);
     }
 
     #[test]
@@ -211,8 +213,25 @@ mod tests {
         assert_eq!(measured.counted, 2);
         assert_eq!(measured.accepted, 4);
         assert!((measured.casts_per_second - 1.0).abs() < 1e-9);
-        assert_eq!(measured.cast_p50_ms, 200.0);
-        assert_eq!(measured.cast_p99_ms, 300.0);
+        assert_eq!(measured.cast_p50_ms, Some(200.0));
+        assert_eq!(measured.cast_p99_ms, Some(300.0));
         assert_eq!(measured.failures, ["refused"]);
+    }
+
+    /// Review round 4: a window in which no cast completed reported a p50
+    /// and a p99 of 0 ms, recorded as the fastest run ever.
+    #[test]
+    fn an_empty_window_has_no_latency() {
+        let plan = Plan {
+            concurrency: 1,
+            warm_up: Duration::from_secs(1),
+            measured: Duration::from_secs(2),
+        };
+        let measured = outcome(&plan, &[at(500, 100, None), at(4_000, 100, None)], false);
+        assert_eq!(measured.counted, 0);
+        assert_eq!(measured.accepted, 2);
+        assert_eq!(measured.cast_p50_ms, None);
+        assert_eq!(measured.cast_p99_ms, None);
+        assert_eq!(measured.login_p50_ms, None);
     }
 }
