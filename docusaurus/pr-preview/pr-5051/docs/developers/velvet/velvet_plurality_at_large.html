@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Plurality at Large Algorithm | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-5051/docs/developers/velvet/velvet_plurality_at_large"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Plurality at Large Algorithm | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-5051/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5051/docs/developers/velvet/velvet_plurality_at_large"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5051/docs/developers/velvet/velvet_plurality_at_large" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-5051/docs/developers/velvet/velvet_plurality_at_large" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Plurality at Large Algorithm","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-5051/docs/developers/velvet/velvet_plurality_at_large"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-5051/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-5051/assets/js/runtime~main.6c2d0093.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-5051/assets/js/runtime~main.68854393.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-5051/assets/js/main.f08b1132.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -34,6 +34,17 @@ by a recorded lot, <code>external-procedure</code> leaves them empty and records
 tie as pending. Area and aggregate breakdowns follow the same rule. See
 <a class="" href="/docusaurus/pr-preview/pr-5051/docs/developers/velvet/velvet_pipes#ties-and-lots">Ties and lots</a>. Before this rule the
 alphabetically first names among the tied candidates won.</p>
+<p>A contest nobody voted in ties all its candidates at zero votes, and that tie
+is settled like any other: by lot under <code>random</code>, and left pending (the
+tally pauses) under <code>external-procedure</code>. Under <code>external-procedure</code> the
+tally pauses only for the contest&#x27;s own tie: a tie in an area, aggregate,
+tally sheet or channel breakdown keeps its seats empty and pending, and is
+not offered for resolution. Once the administrator resolves the contest&#x27;s
+tie, the rerun applies that decision to every breakdown that ties the same
+candidates; a breakdown&#x27;s tie among other candidates stays pending. A rerun of the tally session keeps the
+candidates a lot drew for the same tie, and draws a new or changed tie from
+its own fresh seed (<a class="" href="/docusaurus/pr-preview/pr-5051/docs/developers/velvet/velvet_pipes#draws-carried-from-an-earlier-run">Draws carried from an earlier
+run</a>).</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="result-calculation">Result Calculation<a href="#result-calculation" class="hash-link" aria-label="Direct link to Result Calculation" title="Direct link to Result Calculation" translate="no">​</a></h3>
 <p><em>Documentation to be added.</em></p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="edge-cases">Edge Cases<a href="#edge-cases" class="hash-link" aria-label="Direct link to Edge Cases" title="Direct link to Edge Cases" translate="no">​</a></h3>
