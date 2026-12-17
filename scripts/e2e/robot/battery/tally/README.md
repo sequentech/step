@@ -168,3 +168,13 @@ run with the stack environment that `scripts/e2e/run.sh` exports, or
 `tally.configuration` and `published_style` to cases; `family.json` describes
 the five-setting family (area structure, North area weight, counting algorithm,
 paper count status, paper count channel).
+
+## Random elections
+
+`random_elections.robot` (lane-core) and `random_election_stack.robot` (lane-stack)
+draw whole elections from seeds (step-robot's `libraries/random_election/`) and
+compare the product's count with a reference count written from the product's
+rules. `random-seeds.json` holds the number of fixed seeds and the regression
+seeds that always run; append a failing nightly seed there with a note. See
+"Random elections" in the battery run guide
+(`docs/docusaurus/docs/07-developers/03-development-environment/testing/election-configuration-battery-run.md`).

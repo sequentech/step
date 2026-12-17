@@ -34,7 +34,7 @@ const WINNERS: &str = "winners.json";
 const TIMEOUT: Duration = Duration::from_secs(300);
 
 /// `VELVET_BIN`, else the CI image's binary directory, else the shared local build.
-fn velvet_binary() -> Result<PathBuf, Failure> {
+pub(crate) fn velvet_binary() -> Result<PathBuf, Failure> {
     let bin_dir =
         process::env_path("STEP_E2E_BIN_DIR").unwrap_or_else(|| PathBuf::from("/opt/step-e2e/bin"));
     [

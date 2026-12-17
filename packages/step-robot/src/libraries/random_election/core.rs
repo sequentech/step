@@ -1,0 +1,556 @@
+// SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! Counts a generated election with the product's own tools, without a stack.
+//!
+//! `battery_rules publish` builds the ballot styles from the import document
+//! as windmill does on publication; `battery_rules decode` encodes and decodes
+//! every voter's ballot as the voting portal and windmill do and gives the
+//! voting screen's verdict. The ballots the screen lets through are laid out
+//! as windmill hands them to velvet
+//! (`packages/windmill/src/services/ceremonies/velvet_tally.rs`), velvet runs
+//! do-tally and mark-winners, and its result files are read back.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{json, Value as Json};
+use std::collections::BTreeMap;
+
+use super::document::Document;
+use super::model::{CandidateKind, Election, SheetStatus};
+use super::reference::{ContestCount, Count, Round, Tally};
+use crate::exec::Ctx;
+use crate::libraries::process::{self, NotFinished};
+use crate::libraries::{election_rules, py, velvet_count};
+
+const TIMEOUT: Duration = Duration::from_secs(300);
+const DECODED_BALLOTS: &str = "decoded_ballots.json";
+const RESULT: &str = "contest_result.json";
+const WINNERS: &str = "winners.json";
+const AGGREGATE: &str = "aggregate";
+const DO_TALLY: &str = "velvet-do-tally";
+const MARK_WINNERS: &str = "velvet-mark-winners";
+const DECODE: &str = "velvet-decode-ballots";
+/// The electronic channel of the cast ballots.
+const ONLINE: &str = "ONLINE";
+
+/// The product tools the core lane runs.
+#[derive(Clone, Debug)]
+pub struct Tools {
+    /// `battery_rules`.
+    pub rules: PathBuf,
+    /// `velvet`.
+    pub velvet: PathBuf,
+}
+
+impl Tools {
+    /// The tools as the other core suites find them.
+    ///
+    /// # Errors
+    /// When one is not built.
+    pub fn find() -> Result<Self, String> {
+        Ok(Self {
+            rules: election_rules::runner().map_err(|failure| failure.message)?,
+            velvet: velvet_count::velvet_binary().map_err(|failure| failure.message)?,
+        })
+    }
+}
+
+/// The product's count of an election.
+#[derive(Clone, Debug)]
+pub struct Counted {
+    /// The count, in the reference's terms.
+    pub count: Count,
+    /// Ballots the voting screen let through.
+    pub accepted: u64,
+}
+
+fn write(path: &Path, value: &Json) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("creating {}: {error}", parent.display()))?;
+    }
+    std::fs::write(path, py::dumps(value))
+        .map_err(|error| format!("writing {}: {error}", path.display()))
+}
+
+fn read(path: &Path) -> Result<Json, String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("reading {}: {error}", path.display()))?;
+    serde_json::from_str(&text).map_err(|error| format!("parsing {}: {error}", path.display()))
+}
+
+fn run(ctx: &mut Ctx<'_>, program: &Path, args: &[String], what: &str) -> Result<String, String> {
+    match process::run(ctx, program, args, TIMEOUT, None, &[("NO_COLOR", "1")]) {
+        Ok(finished) if finished.code == 0 => Ok(finished.stdout),
+        Ok(finished) => Err(format!(
+            "{what} exited {}: {}",
+            finished.code,
+            py::tail(
+                format!("{}{}", finished.stderr, finished.stdout).trim(),
+                1500
+            )
+        )),
+        Err(NotFinished::TimedOut(_)) => {
+            Err(format!("{what} did not finish in {}s", TIMEOUT.as_secs()))
+        }
+        Err(NotFinished::Spawn(error)) => Err(format!("{what} could not start: {error}")),
+    }
+}
+
+/// Runs `battery_rules COMMAND FILES...` and returns its result.
+fn rules(
+    ctx: &mut Ctx<'_>,
+    tools: &Tools,
+    dir: &Path,
+    command: &str,
+    files: &[&Path],
+) -> Result<Json, String> {
+    let out = dir.join(format!("{command}-result.json"));
+    let mut args = vec![
+        "--out".to_string(),
+        out.to_string_lossy().into_owned(),
+        command.to_string(),
+    ];
+    args.extend(files.iter().map(|file| file.to_string_lossy().into_owned()));
+    run(
+        ctx,
+        &tools.rules,
+        &args,
+        &format!("battery_rules {command}"),
+    )?;
+    let document = read(&out)?;
+    if document.get("ok") != Some(&Json::Bool(true)) {
+        return Err(format!(
+            "battery_rules {command} failed: {}",
+            document["error"]
+        ));
+    }
+    Ok(document["result"].clone())
+}
+
+/// The voter's selection as the voting portal hands it to the encoder.
+fn selection(election: &Election, document: &Document, index: usize) -> Json {
+    let Some(ballot) = election.ballots.get(index) else {
+        return json!([]);
+    };
+    let contests: Vec<Json> = election
+        .contests
+        .iter()
+        .zip(&ballot.votes)
+        .enumerate()
+        .map(|(contest_index, (contest, vote))| {
+            let ids = document
+                .candidates
+                .get(contest_index)
+                .cloned()
+                .unwrap_or_default();
+            let choices: Vec<Json> = contest
+                .candidates
+                .iter()
+                .enumerate()
+                .map(|(candidate, _)| {
+                    let selected = vote
+                        .marks
+                        .iter()
+                        .find(|mark| mark.candidate == candidate)
+                        .map_or(-1, |mark| mark.position as i64);
+                    json!({"id": ids.get(candidate), "selected": selected, "write_in_text": null})
+                })
+                .collect();
+            json!({
+                "contest_id": document.contests.get(contest_index),
+                "is_explicit_invalid": vote.explicit_invalid,
+                "is_decline_to_vote": false, "is_blank_ballot": false,
+                "invalid_errors": [], "invalid_alerts": [], "choices": choices,
+            })
+        })
+        .collect();
+    Json::Array(contests)
+}
+
+/// A paper sheet as windmill stores it (`TallySheet`, `packages/sequent-core/src/types/tally_sheets.rs`).
+fn sheet(election: &Election, document: &Document, index: usize) -> Option<Json> {
+    let sheet = election.sheets.get(index)?;
+    let contest = election.contests.get(sheet.contest)?;
+    let contest_id = document.contests.get(sheet.contest)?;
+    let ids = document.candidates.get(sheet.contest)?;
+    let area_id = document.areas.get(sheet.area)?;
+    let mut results = serde_json::Map::new();
+    for ((candidate, votes), id) in contest.candidates.iter().zip(&sheet.votes).zip(ids) {
+        if candidate.kind == CandidateKind::Ordinary {
+            results.insert(
+                id.clone(),
+                json!({"candidate_id": id, "total_votes": votes}),
+            );
+        }
+    }
+    let invalid = sheet.invalid_explicit + sheet.invalid_implicit;
+    Some(json!({
+        "id": py::uuid4(), "tenant_id": document.tenant, "election_event_id": document.event,
+        "election_id": document.election, "contest_id": contest_id, "area_id": area_id,
+        "created_at": null, "last_updated_at": null, "labels": null, "annotations": null,
+        "reviewed_at": null, "reviewed_by_user_id": null,
+        "content": {
+            "area_id": area_id, "contest_id": contest_id, "total_votes": sheet.total(),
+            "total_valid_votes": sheet.valid(),
+            "invalid_votes": {"total_invalid": invalid, "implicit_invalid": sheet.invalid_implicit,
+                "explicit_invalid": sheet.invalid_explicit},
+            "total_blank_votes": sheet.blank, "blank_ballots": null, "census": sheet.total(),
+            "candidate_results": results, "annotations": null,
+        },
+        "channel": sheet.channel.as_str(), "deleted_at": null, "created_by_user_id": "battery",
+        "status": sheet.status.as_str(), "version": 1, "import_id": null,
+    }))
+}
+
+/// Counts `election` with the product's tools in `dir`.
+///
+/// # Errors
+/// When a tool fails or writes something unexpected.
+pub fn count(
+    ctx: &mut Ctx<'_>,
+    tools: &Tools,
+    election: &Election,
+    document: &Document,
+    dir: &Path,
+) -> Result<Counted, String> {
+    let document_path = dir.join("document.json");
+    write(&document_path, &document.json)?;
+    let published = rules(ctx, tools, dir, "publish", &[&document_path])?;
+    if let Some(refusal) = published.get("refused") {
+        return Err(format!("publishing the ballot was refused: {refusal}"));
+    }
+    let styles = published["styles"].clone();
+    let styles_path = dir.join("styles.json");
+    write(&styles_path, &styles)?;
+    let ballots: Vec<Json> = (0..election.ballots.len())
+        .map(|index| {
+            let area = election.ballots.get(index).map_or(0, |ballot| ballot.area);
+            json!({"area_id": document.areas.get(area), "selection": selection(election, document, index)})
+        })
+        .collect();
+    let ballots_path = dir.join("ballots.json");
+    write(&ballots_path, &Json::Array(ballots))?;
+    let decoded = rules(ctx, tools, dir, "decode", &[&styles_path, &ballots_path])?;
+    let verdicts = decoded["ballots"].as_array().cloned().unwrap_or_default();
+    if verdicts.len() != election.ballots.len() {
+        return Err(format!(
+            "battery_rules decoded {} of {} ballots",
+            verdicts.len(),
+            election.ballots.len()
+        ));
+    }
+
+    let inputs = dir.join("input");
+    let output = dir.join("output");
+    let election_dir = format!("election__{}", document.election);
+    let configs = inputs.join("default/configs").join(&election_dir);
+    let mut refused = Vec::new();
+    // Decoded ballots per contest and area.
+    let mut by_place: HashMap<(usize, usize), Vec<Json>> = HashMap::new();
+    for (index, (ballot, verdict)) in election.ballots.iter().zip(&verdicts).enumerate() {
+        if verdict["blocks_next"] != Json::Bool(false) {
+            refused.push(index);
+            continue;
+        }
+        for (contest, decoded) in verdict["contests"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            by_place
+                .entry((contest, ballot.area))
+                .or_default()
+                .push(decoded["decoded"].clone());
+        }
+    }
+    let accepted = (election.ballots.len() - refused.len()) as u64;
+    let style_list = styles.as_array().cloned().unwrap_or_default();
+    let tree: Vec<Json> = election
+        .areas
+        .iter()
+        .enumerate()
+        .map(|(index, area)| {
+            json!({"id": document.areas.get(index), "tenant_id": document.tenant, "annotations": null,
+                "election_event_id": document.event,
+                "parent_id": area.parent.and_then(|parent| document.areas.get(parent))})
+        })
+        .collect();
+    let census: Vec<u64> = (0..election.areas.len())
+        .map(|area| {
+            election
+                .ballots
+                .iter()
+                .filter(|ballot| ballot.area == area)
+                .count() as u64
+                + election
+                    .areas
+                    .get(area)
+                    .map_or(0, |found| found.abstentions)
+        })
+        .collect();
+    write(
+        &configs.join("election-config.json"),
+        &json!({
+            "id": document.election, "name": "City election", "alias": "City election",
+            "description": "", "annotations": {}, "election_event_annotations": {},
+            "tenant_id": document.tenant, "election_event_id": document.event,
+            "census": census.iter().sum::<u64>(), "total_votes": accepted,
+            "ballot_styles": style_list, "areas": tree, "dates": null, "presentation": null,
+        }),
+    )?;
+    for (contest_index, contest_id) in document.contests.iter().enumerate() {
+        let contest_dir = format!("contest__{contest_id}");
+        let config = style_list
+            .iter()
+            .flat_map(|style| style["contests"].as_array().cloned().unwrap_or_default())
+            .find(|contest| contest["id"] == json!(contest_id))
+            .ok_or_else(|| format!("no ballot style has contest {contest_id}"))?;
+        write(
+            &configs.join(&contest_dir).join("contest-config.json"),
+            &config,
+        )?;
+        for (area_index, area) in election.areas.iter().enumerate() {
+            let area_id = document.areas.get(area_index).cloned().unwrap_or_default();
+            let ballots = by_place
+                .remove(&(contest_index, area_index))
+                .unwrap_or_default();
+            let channels = if ballots.is_empty() {
+                Json::Null
+            } else {
+                json!({ONLINE: ballots.len()})
+            };
+            write(
+                &configs
+                    .join(&contest_dir)
+                    .join(format!("area__{area_id}"))
+                    .join("area-config.json"),
+                &json!({
+                    "id": area_id, "name": area.name, "tenant_id": document.tenant,
+                    "election_event_id": document.event, "election_id": document.election,
+                    "census": census.get(area_index), "auditable_votes": 0,
+                    "parent_id": area.parent.and_then(|parent| document.areas.get(parent)),
+                    "votes_by_channel": channels,
+                }),
+            )?;
+            write(
+                &output
+                    .join(DECODE)
+                    .join(&election_dir)
+                    .join(&contest_dir)
+                    .join(format!("area__{area_id}"))
+                    .join(DECODED_BALLOTS),
+                &Json::Array(ballots),
+            )?;
+        }
+    }
+    // Windmill hands velvet the approved sheets only.
+    for index in 0..election.sheets.len() {
+        let approved = election
+            .sheets
+            .get(index)
+            .is_some_and(|found| found.status == SheetStatus::Approved);
+        let Some(item) = sheet(election, document, index).filter(|_| approved) else {
+            continue;
+        };
+        let folder = inputs
+            .join("default/tally_sheets")
+            .join(&election_dir)
+            .join(format!("contest__{}", py::str(&item["contest_id"])))
+            .join(format!("area__{}", py::str(&item["area_id"])))
+            .join(format!("tally_sheet__{}", py::str(&item["id"])));
+        write(&folder.join("tally-sheet.json"), &item)?;
+    }
+    let config = dir.join("velvet-config.json");
+    write(
+        &config,
+        &json!({"version": "0.0.0", "stages": {"order": ["main"], "main": {"pipeline": [
+            {"id": "do-tally", "pipe": "DoTally", "config": null},
+            {"id": "mark-winners", "pipe": "MarkWinners", "config": null},
+        ]}}}),
+    )?;
+    let args: Vec<String> = [
+        "run",
+        "main",
+        "do-tally",
+        "--config",
+        &config.to_string_lossy(),
+        "--input-dir",
+        &inputs.to_string_lossy(),
+        "--output-dir",
+        &output.to_string_lossy(),
+    ]
+    .iter()
+    .map(|arg| (*arg).to_string())
+    .collect();
+    run(ctx, &tools.velvet, &args, "velvet")?;
+    let contests = election
+        .contests
+        .iter()
+        .enumerate()
+        .map(|(index, contest)| {
+            read_contest(
+                election,
+                document,
+                index,
+                &contest.name,
+                &output.join(DO_TALLY).join(&election_dir),
+                &output.join(MARK_WINNERS).join(&election_dir),
+            )
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(Counted {
+        count: Count { refused, contests },
+        accepted,
+    })
+}
+
+fn number(value: &Json, pointer: &str) -> u64 {
+    value.pointer(pointer).and_then(Json::as_u64).unwrap_or(0)
+}
+
+fn tally_at(
+    results: &Path,
+    winners: &Path,
+    names: &HashMap<String, String>,
+) -> Result<Tally, String> {
+    let result = read(&results.join(RESULT))?;
+    let candidates: BTreeMap<String, u64> = result["candidate_result"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            let id = py::str(&entry["candidate"]["id"]);
+            (
+                names.get(&id).cloned().unwrap_or(id),
+                number(entry, "/total_count"),
+            )
+        })
+        .collect();
+    let mut elected: Vec<(u64, String)> = read(&winners.join(WINNERS))?
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|entry| {
+            let id = py::str(&entry["candidate"]["id"]);
+            (
+                number(entry, "/winning_position"),
+                names.get(&id).cloned().unwrap_or(id),
+            )
+        })
+        .collect();
+    elected.sort();
+    Ok(Tally {
+        census: number(&result, "/census"),
+        ballots: number(&result, "/extended_metrics/total_ballots"),
+        total_votes: number(&result, "/total_votes"),
+        valid: number(&result, "/total_valid_votes"),
+        invalid_explicit: number(&result, "/invalid_votes/explicit"),
+        invalid_implicit: number(&result, "/invalid_votes/implicit"),
+        blank_explicit: number(&result, "/blank_votes/explicit"),
+        blank_implicit: number(&result, "/blank_votes/implicit"),
+        over_votes: number(&result, "/extended_metrics/over_votes"),
+        under_votes: number(&result, "/extended_metrics/under_votes"),
+        votes_actually: number(&result, "/extended_metrics/votes_actually"),
+        expected_votes: number(&result, "/extended_metrics/expected_votes"),
+        candidates,
+        winners: elected.into_iter().map(|(_, name)| name).collect(),
+    })
+}
+
+/// The rounds of `RunoffStatus` (`process_results`).
+fn rounds_of(result: &Json, names: &HashMap<String, String>) -> Vec<Round> {
+    let name = |id: &Json| {
+        let id = py::str(id);
+        names.get(&id).cloned().unwrap_or(id)
+    };
+    let mut rounds: Vec<Round> = result["process_results"]["rounds"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|round| Round {
+            wins: round["candidates_wins"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(id, outcome)| (name(&json!(id)), number(outcome, "/wins")))
+                .collect(),
+            winner: round["winner"].get("id").map(name),
+            eliminated: round["eliminated_candidates"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|candidate| name(&candidate["id"]))
+                .collect(),
+            exhausted: number(round, "/exhausted_ballots_count"),
+            by_lot: Vec::new(),
+            pending: false,
+        })
+        .collect();
+    let pending = !result["process_results"]["pending_tie_resolution"].is_null();
+    if let Some(last) = rounds.last_mut() {
+        last.pending = pending;
+    }
+    rounds
+}
+
+fn read_contest(
+    election: &Election,
+    document: &Document,
+    index: usize,
+    name: &str,
+    results: &Path,
+    winners: &Path,
+) -> Result<ContestCount, String> {
+    let contest_id = document.contests.get(index).cloned().unwrap_or_default();
+    let names: HashMap<String, String> = election
+        .contests
+        .get(index)
+        .map(|contest| {
+            contest
+                .candidates
+                .iter()
+                .zip(document.candidates.get(index).into_iter().flatten())
+                .map(|(candidate, id)| (id.clone(), candidate.name.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    let results = results.join(format!("contest__{contest_id}"));
+    let winners = winners.join(format!("contest__{contest_id}"));
+    let contest = tally_at(&results, &winners, &names)?;
+    let rounds = rounds_of(&read(&results.join(RESULT))?, &names);
+    let mut areas = BTreeMap::new();
+    let mut aggregates = BTreeMap::new();
+    let parents = election.parents();
+    for (area_index, area) in election.areas.iter().enumerate() {
+        let folder = format!(
+            "area__{}",
+            document.areas.get(area_index).cloned().unwrap_or_default()
+        );
+        areas.insert(
+            area.name.clone(),
+            tally_at(&results.join(&folder), &winners.join(&folder), &names)?,
+        );
+        if parents.contains(&area_index) {
+            aggregates.insert(
+                area.name.clone(),
+                tally_at(
+                    &results.join(&folder).join(AGGREGATE),
+                    &winners.join(&folder).join(AGGREGATE),
+                    &names,
+                )?,
+            );
+        }
+    }
+    Ok(ContestCount {
+        name: name.to_string(),
+        contest,
+        areas,
+        aggregates,
+        rounds,
+    })
+}
