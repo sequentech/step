@@ -288,6 +288,84 @@ pub async fn insert_document(
     .await
 }
 
+/// A private document row to insert with [`insert_documents`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewDocument {
+    pub id: Uuid,
+    pub tenant_id: Uuid,
+    pub election_event_id: Option<Uuid>,
+    pub name: String,
+    pub media_type: String,
+    pub size: i64,
+}
+
+/// Inserts private documents without annotations in one statement, as
+/// [`insert_document_with_annotations`] does for each one.
+#[instrument(err, skip_all, fields(count = documents.len()))]
+pub async fn insert_documents(
+    hasura_transaction: &Transaction<'_>,
+    documents: &[NewDocument],
+) -> Result<()> {
+    if documents.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<Uuid> = documents.iter().map(|document| document.id).collect();
+    let tenant_ids: Vec<Uuid> = documents
+        .iter()
+        .map(|document| document.tenant_id)
+        .collect();
+    let election_event_ids: Vec<Option<Uuid>> = documents
+        .iter()
+        .map(|document| document.election_event_id)
+        .collect();
+    let names: Vec<&str> = documents
+        .iter()
+        .map(|document| document.name.as_str())
+        .collect();
+    let media_types: Vec<&str> = documents
+        .iter()
+        .map(|document| document.media_type.as_str())
+        .collect();
+    let sizes: Vec<i64> = documents.iter().map(|document| document.size).collect();
+
+    let inserted = hasura_transaction
+        .execute(
+            r#"
+                INSERT INTO sequent_backend.document (
+                    id,
+                    tenant_id,
+                    election_event_id,
+                    name,
+                    media_type,
+                    size,
+                    is_public,
+                    annotations,
+                    created_at
+                )
+                SELECT id, tenant_id, election_event_id, name, media_type, size, FALSE, NULL, NOW()
+                FROM UNNEST($1::uuid[], $2::uuid[], $3::uuid[], $4::text[], $5::text[], $6::int8[])
+                    AS new_document(id, tenant_id, election_event_id, name, media_type, size);
+            "#,
+            &[
+                &ids,
+                &tenant_ids,
+                &election_event_ids,
+                &names,
+                &media_types,
+                &sizes,
+            ],
+        )
+        .await
+        .map_err(|err| anyhow!("Error inserting documents: {}", err))?;
+    if inserted != documents.len() as u64 {
+        return Err(anyhow!(
+            "Inserted {inserted} documents instead of {}",
+            documents.len()
+        ));
+    }
+    Ok(())
+}
+
 #[instrument(err, skip(hasura_transaction, annotations))]
 pub async fn insert_document_with_annotations(
     hasura_transaction: &Transaction<'_>,

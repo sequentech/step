@@ -118,6 +118,96 @@ pub async fn insert_results_election_area_documents(
     Ok(())
 }
 
+/// One results_election_area row to insert with
+/// [`insert_results_election_areas_documents`].
+#[derive(Debug, Clone)]
+pub struct ResultsElectionAreaDocuments {
+    pub tenant_id: Uuid,
+    pub results_event_id: Uuid,
+    pub election_event_id: Uuid,
+    pub election_id: Uuid,
+    pub area_id: Uuid,
+    pub area_name: String,
+    pub documents: ResultDocuments,
+    pub blank_ballots: Option<i64>,
+    pub blank_ballots_percent: Option<f64>,
+}
+
+/// Inserts results_election_area rows in batches, as
+/// [`insert_results_election_area_documents`] does for each one.
+#[instrument(err, skip_all, fields(count = rows.len()))]
+pub async fn insert_results_election_areas_documents(
+    hasura_transaction: &Transaction<'_>,
+    rows: &[ResultsElectionAreaDocuments],
+) -> Result<()> {
+    for chunk in rows.chunks(crate::postgres::results_area_contest::RESULTS_DOCUMENTS_BATCH_ROWS) {
+        let documents = chunk
+            .iter()
+            .map(|row| serde_json::to_value(&row.documents))
+            .collect::<std::result::Result<Vec<Value>, _>>()?;
+        let tenant_ids: Vec<Uuid> = chunk.iter().map(|row| row.tenant_id).collect();
+        let results_event_ids: Vec<Uuid> = chunk.iter().map(|row| row.results_event_id).collect();
+        let election_event_ids: Vec<Uuid> = chunk.iter().map(|row| row.election_event_id).collect();
+        let election_ids: Vec<Uuid> = chunk.iter().map(|row| row.election_id).collect();
+        let area_ids: Vec<Uuid> = chunk.iter().map(|row| row.area_id).collect();
+        let names: Vec<&str> = chunk.iter().map(|row| row.area_name.as_str()).collect();
+        let blank_ballots: Vec<Option<i64>> = chunk.iter().map(|row| row.blank_ballots).collect();
+        // numeric column: bind Decimal, as insert_results_election_area_documents does.
+        let blank_ballots_percent: Vec<Option<Decimal>> = chunk
+            .iter()
+            .map(|row| row.blank_ballots_percent.and_then(Decimal::from_f64_retain))
+            .collect();
+
+        let inserted = hasura_transaction
+            .execute(
+                r#"
+                    INSERT INTO sequent_backend.results_election_area (
+                        documents,
+                        tenant_id,
+                        results_event_id,
+                        election_event_id,
+                        election_id,
+                        area_id,
+                        name,
+                        blank_ballots,
+                        blank_ballots_percent
+                    )
+                    SELECT * FROM UNNEST(
+                        $1::jsonb[],
+                        $2::uuid[],
+                        $3::uuid[],
+                        $4::uuid[],
+                        $5::uuid[],
+                        $6::uuid[],
+                        $7::text[],
+                        $8::int8[],
+                        $9::numeric[]
+                    );
+                "#,
+                &[
+                    &documents,
+                    &tenant_ids,
+                    &results_event_ids,
+                    &election_event_ids,
+                    &election_ids,
+                    &area_ids,
+                    &names,
+                    &blank_ballots,
+                    &blank_ballots_percent,
+                ],
+            )
+            .await
+            .map_err(|err| anyhow!("Error at insert into results_election_area {} ", err))?;
+        if inserted != chunk.len() as u64 {
+            return Err(anyhow!(
+                "Inserted {inserted} rows in results_election_area instead of {}",
+                chunk.len()
+            ));
+        }
+    }
+    Ok(())
+}
+
 #[instrument(err)]
 pub async fn get_event_results_election_area(
     hasura_transaction: &Transaction<'_>,

@@ -9,6 +9,19 @@ use rusqlite::{params, Transaction};
 use serde_json::to_string;
 use tracing::instrument;
 
+/// One results_election_area row to insert.
+pub struct ResultsElectionAreaSqliteRow<'a> {
+    pub tenant_id: &'a str,
+    pub results_event_id: &'a str,
+    pub election_event_id: &'a str,
+    pub election_id: &'a str,
+    pub area_id: &'a str,
+    pub area_name: &'a str,
+    pub documents: &'a ResultDocuments,
+    pub blank_ballots: Option<i64>,
+    pub blank_ballots_percent: Option<NotNan<f64>>,
+}
+
 #[instrument(err, skip_all)]
 pub async fn create_results_election_area_sqlite(
     sqlite_transaction: &Transaction<'_>,
@@ -21,6 +34,29 @@ pub async fn create_results_election_area_sqlite(
     documents: &ResultDocuments,
     blank_ballots: Option<i64>,
     blank_ballots_percent: Option<NotNan<f64>>,
+) -> Result<()> {
+    create_results_election_areas_sqlite(
+        sqlite_transaction,
+        &[ResultsElectionAreaSqliteRow {
+            tenant_id,
+            results_event_id,
+            election_event_id,
+            election_id,
+            area_id,
+            area_name,
+            documents,
+            blank_ballots,
+            blank_ballots_percent,
+        }],
+    )
+}
+
+/// Inserts results_election_area rows, creating or migrating the table
+/// once for all of them.
+#[instrument(err, skip_all)]
+pub fn create_results_election_areas_sqlite(
+    sqlite_transaction: &Transaction<'_>,
+    rows: &[ResultsElectionAreaSqliteRow<'_>],
 ) -> Result<()> {
     sqlite_transaction.execute_batch(
         "
@@ -66,20 +102,23 @@ pub async fn create_results_election_area_sqlite(
         );",
     )?;
 
-    let docs_json = to_string(documents)
-        .map_err(|e| anyhow!("Failed to serialize documents to JSON: {}", e))?;
+    for row in rows {
+        let docs_json = to_string(row.documents).map_err(|e| {
+            anyhow!("Failed to serialize documents to JSON: {}", e)
+        })?;
 
-    insert.execute(params![
-        tenant_id,
-        election_event_id,
-        election_id,
-        area_id,
-        results_event_id,
-        area_name,
-        docs_json,
-        blank_ballots,
-        opt_f64(&blank_ballots_percent),
-    ])?;
+        insert.execute(params![
+            row.tenant_id,
+            row.election_event_id,
+            row.election_id,
+            row.area_id,
+            row.results_event_id,
+            row.area_name,
+            docs_json,
+            row.blank_ballots,
+            opt_f64(&row.blank_ballots_percent),
+        ])?;
+    }
 
     Ok(())
 }
