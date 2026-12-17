@@ -87,6 +87,8 @@ pub const RUN_FILE: &str = "run.json";
 pub const HISTORY_FILE: &str = "history.json";
 /// The run's metrics as a Markdown table.
 pub const SUMMARY_FILE: &str = "summary.md";
+/// The start of a memory metric's name, before the service's.
+pub const MEMORY_PREFIX: &str = "peak_memory_";
 /// The memory samples the run script writes (see [`memory_peaks`]).
 pub const MEMORY_FILE: &str = "memory.tsv";
 /// How long each calibration round signs for.
@@ -183,14 +185,31 @@ pub enum Rule {
         max_tolerance: f64,
         slack: f64,
     },
-    /// A memory peak: more than the recorded median by [`MEMORY_TOLERANCE`] or
-    /// [`MEMORY_SLACK_MIB`], whichever is more, fails; so does more than
-    /// [`MEMORY_LIMIT_SHARE`] of the container's limit, with or without history.
-    Memory { limit_mib: Option<f64> },
+    /// The memory peak of a service with a limit of `limit_mib`: more than
+    /// [`MEMORY_LIMIT_SHARE`] of it fails, with or without history; with
+    /// [`Footprint::Process`], so does more than the recorded median by
+    /// [`MEMORY_TOLERANCE`] or [`MEMORY_SLACK_MIB`], whichever is more. A
+    /// service without a limit is [`Rule::ReportOnly`]: its peak depends on the
+    /// host's memory.
+    Memory {
+        limit_mib: f64,
+        footprint: Footprint,
+    },
     /// A bound measured in the same run (no history): past it fails.
     Limit(f64),
     /// Reported, never judged.
     ReportOnly,
+}
+
+/// What a service's working set mostly holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Footprint {
+    /// The process's own memory, which the work it does sets.
+    Process,
+    /// A database's caches (shared buffers and the page cache it keeps
+    /// active), which grow with what it has read up to what the host lets it
+    /// keep: judged against its limit only.
+    Cache,
 }
 
 /// What a benchmark measures.
@@ -282,14 +301,17 @@ impl Metric {
         )
     }
 
-    /// A service's peak memory.
-    pub fn memory(service: &str, limit_mib: Option<f64>) -> Self {
+    /// A service's peak memory: report-only without a limit.
+    pub fn memory(service: &str, limit_mib: Option<f64>, footprint: Footprint) -> Self {
         Self::new(
-            &format!("peak_memory_{}", service.replace('-', "_")),
+            &format!("{MEMORY_PREFIX}{}", service.replace('-', "_")),
             Unit::Mebibytes,
             Direction::Lower,
             Kind::Absolute,
-            Rule::Memory { limit_mib },
+            limit_mib.map_or(Rule::ReportOnly, |limit_mib| Rule::Memory {
+                limit_mib,
+                footprint,
+            }),
         )
     }
 }
@@ -521,27 +543,26 @@ pub fn judge(
             };
             judged(beyond(allowed), Some(allowed), Some(tolerance))
         }
-        Rule::Memory { limit_mib } => {
-            let ceiling = limit_mib.map(|limit| limit * MEMORY_LIMIT_SHARE);
-            let history = (!scaled_values.is_empty()).then(|| {
-                let typical = median(&mut scaled_values);
-                (
-                    typical,
-                    (typical * (1.0 + MEMORY_TOLERANCE)).max(typical + MEMORY_SLACK_MIB),
-                )
-            });
-            let allowed = match (history, ceiling) {
-                (Some((_, allowed)), Some(ceiling)) => allowed.min(ceiling),
-                (Some((_, allowed)), None) => allowed,
-                (None, Some(ceiling)) => ceiling,
-                (None, None) => return judged(Verdict::NoBaseline, None, None),
-            };
+        Rule::Memory {
+            limit_mib,
+            footprint,
+        } => {
+            let ceiling = limit_mib * MEMORY_LIMIT_SHARE;
+            let history =
+                (footprint == Footprint::Process && !scaled_values.is_empty()).then(|| {
+                    let typical = median(&mut scaled_values);
+                    (
+                        typical,
+                        (typical * (1.0 + MEMORY_TOLERANCE)).max(typical + MEMORY_SLACK_MIB),
+                    )
+                });
+            let allowed = history.map_or(ceiling, |(_, allowed)| allowed.min(ceiling));
             let tolerance = history
                 .filter(|(typical, _)| *typical > 0.0)
                 .map(|(typical, _)| allowed / typical - 1.0);
-            let verdict = match (beyond(allowed), history) {
-                (Verdict::Within, None) => Verdict::NoBaseline,
-                (verdict, _) => verdict,
+            let verdict = match (beyond(allowed), history, footprint) {
+                (Verdict::Within, None, Footprint::Process) => Verdict::NoBaseline,
+                (verdict, _, _) => verdict,
             };
             judged(verdict, Some(allowed), tolerance)
         }
@@ -688,6 +709,21 @@ pub fn summary(run: &Json) -> String {
     if run["discarded"] == json!(true) {
         text.push_str(
             "\nThe runner's speed moved by more than 5% during a case: its normalised values were discarded.\n",
+        );
+    }
+    let unlimited = run["metrics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|metric| {
+            metric["metric"]
+                .as_str()
+                .is_some_and(|name| name.starts_with(MEMORY_PREFIX))
+                && metric["verdict"] == json!(Verdict::ReportOnly.as_str())
+        });
+    if unlimited {
+        text.push_str(
+            "\nA service without a memory limit in the benchmark overlay has its peak reported only: it depends on the host's memory.\n",
         );
     }
     text
@@ -911,7 +947,7 @@ mod tests {
             value,
             calibration: None,
         };
-        let small = Metric::memory("trustee1", None);
+        let small = Metric::memory("trustee1", Some(100_000.0), Footprint::Process);
         // 100 MiB recorded: the 64 MiB slack is the larger allowance.
         assert_eq!(
             judge(&small, 164.0, None, &[absolute(100.0)], false).verdict,
@@ -930,7 +966,7 @@ mod tests {
             judge(&small, 1101.0, None, &[absolute(1000.0)], false).verdict,
             Verdict::Slower
         );
-        let limited = Metric::memory("windmill", Some(1000.0));
+        let limited = Metric::memory("windmill", Some(1000.0), Footprint::Process);
         let judged = judge(&limited, 801.0, None, &[absolute(790.0)], false);
         assert_eq!(judged.allowed, Some(800.0));
         assert_eq!(judged.verdict, Verdict::Slower);
@@ -945,6 +981,43 @@ mod tests {
         assert_eq!(
             judge(&small, 700.0, None, &[], false).verdict,
             Verdict::NoBaseline
+        );
+    }
+
+    #[test]
+    fn memory_without_a_limit_is_report_only() {
+        let keycloak = Metric::memory("keycloak", None, Footprint::Process);
+        assert_eq!(keycloak.rule, Rule::ReportOnly);
+        let recorded = [Recorded {
+            value: 6_400.0,
+            calibration: None,
+        }];
+        let judged = judge(&keycloak, 10_600.0, None, &recorded, false);
+        assert_eq!(judged.verdict, Verdict::ReportOnly);
+        assert!(!judged.verdict.fails());
+        assert_eq!(judged.recorded, [6_400.0]);
+    }
+
+    #[test]
+    fn a_database_cache_is_judged_against_its_limit_only() {
+        let postgres = Metric::memory("postgres", Some(4_096.0), Footprint::Cache);
+        let recorded = [Recorded {
+            value: 413.0,
+            calibration: None,
+        }];
+        // 75 MiB over the median, which a process's peak may not grow by.
+        let judged = judge(&postgres, 488.0, None, &recorded, false);
+        assert_eq!(judged.verdict, Verdict::Within);
+        assert_eq!(judged.allowed, Some(4_096.0 * MEMORY_LIMIT_SHARE));
+        assert_eq!(judged.recorded, [413.0]);
+        assert_eq!(
+            judge(&postgres, 3_300.0, None, &recorded, false).verdict,
+            Verdict::Slower
+        );
+        // Without history the limit still judges it.
+        assert_eq!(
+            judge(&postgres, 488.0, None, &[], false).verdict,
+            Verdict::Within
         );
     }
 
@@ -1081,6 +1154,27 @@ broken line
             text.contains("| `ovcs/100000x10/tally_seconds` | 120 s | 110 s | **slower** |"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_summary_says_why_an_unlimited_service_s_memory_is_report_only() {
+        let memory = Metric::memory("keycloak", None, Footprint::Process);
+        let judged = judge(&memory, 10_568.0, None, &[], false);
+        let entry = metric_entry(
+            "release-10.1/100000x10/peak_memory_keycloak",
+            "A case",
+            &memory,
+            10_568.0,
+            &judged,
+        );
+        let text = summary(&json!({"metrics": [entry], "discarded": false}));
+        assert!(text.contains("| 10568 MiB | – | report-only |"), "{text}");
+        assert!(text.contains("without a memory limit"), "{text}");
+        let limited = Metric::memory("windmill", Some(6_144.0), Footprint::Process);
+        let judged = judge(&limited, 900.0, None, &[], false);
+        let entry = metric_entry("k", "A case", &limited, 900.0, &judged);
+        let text = summary(&json!({"metrics": [entry], "discarded": false}));
+        assert!(!text.contains("without a memory limit"), "{text}");
     }
 
     #[test]

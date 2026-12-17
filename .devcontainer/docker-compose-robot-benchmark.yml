@@ -33,6 +33,29 @@ services:
     cpus: 1.0
     mem_limit: 4g
 
+  # Every service whose peak memory the benchmarks judge has a fixed limit, so
+  # the peak does not depend on the host's memory (a service without one is
+  # only reported). Each limit leaves its measured peaks well under the 80%
+  # the judgement allows.
+  harvest:
+    mem_limit: 1g
+
+  keycloak:
+    mem_limit: 4g
+    environment:
+      # kc.sh sizes the heap at 70% of the container's memory (of the host's
+      # without a limit) unless this is set: a fixed heap keeps the JVM's
+      # footprint the same on every host.
+      JAVA_OPTS_KC_HEAP: -Xms1g -Xmx2g
+
+  postgres:
+    # Judged against this limit only: its working set is mostly page cache.
+    mem_limit: 6g
+
+  postgres-b4v6:
+    # Judged against this limit only: its working set is mostly page cache.
+    mem_limit: 1g
+
   driver:
     environment:
       HASURA_PG_HOST: ${HASURA_PG_HOST}
