@@ -10,6 +10,7 @@ Cleanup always runs. Exits non-zero when any check failed. Run it with the virtu
 """
 
 import shutil
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -56,8 +57,13 @@ def main() -> int:
                 if run("e2e_x509_setup.py"):
                     run("e2e_x509_login.py")
     finally:
-        cleanup()
-        run("port_forwards.py", "stop")
+        # The scripts started from here inherit this, so Ctrl-C doesn't stop them either.
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        print("\ncleaning up, Ctrl-C is ignored until it ends")
+        try:
+            cleanup()
+        finally:
+            run("port_forwards.py", "stop")
 
     print(f"\nscreenshots: {OUT / 'screenshots'}")
     if failed:
