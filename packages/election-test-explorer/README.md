@@ -190,9 +190,9 @@ it never stops the report.
 | View | File | What it shows |
 | --- | --- | --- |
 | Coverage | `coverage/row-states.json` | Every reviewed configuration row with its state, and each level with its state, credit kinds and the cases that cover it; a case opens its test |
-| Enum variants | `coverage/enum-variants.json` | Per enum, which variants are covered at runtime, only through the admin portal, only in storage, refused, unreachable or missing; the view is left out without the file |
+| Enum variants | `coverage/enum-variants.json` | Per enum and each row that maps to it, which variants are covered at runtime, only through the admin portal, only in storage, refused, unreachable or missing; the view is left out without the file |
 | Families | `scripts/e2e/robot/battery/*/family.json` | Each family's rows as a grid of its factors, the matched controls (the cell where a row differs from its partner) and the four corners, with each row's case and status |
-| Benchmarks | `benchmarks/run.json` (or an older run's `tally-benchmark/run.json`) | Each metric's value, allowance and verdict (within, slower, worse, no baseline, report only, unjudged, missing), the tolerance a drifting runner widened, why a value is missing, and a sparkline of the recorded runs with this one |
+| Benchmarks | `benchmarks/run.json` (or an older run's `tally-benchmark/run.json`) | Each metric's value, allowance and verdict (within, slower, worse, no baseline, report only, unjudged, missing), the tolerance a drifting runner widened, why a value is missing, and a sparkline of the recorded runs with this one; each case's waits for the idle stack before its calibrations and the drift of each rate |
 | Slowest | the lanes | Per lane, the slowest tests and story steps |
 | History | `--history FILE` | Each test's pass rate and durations over the recorded full runs, and the tests that passed and failed on one commit, in two runs or two attempts of one run (flaky) |
 | On a test | `random-election/<seed>.json` | The generated election the test ran |
@@ -243,7 +243,11 @@ run has is new or removed only when the other run ran its part of the battery: i
 over paths that hold its suite, and for a browser case outside the `pr` set, such cases.
 Otherwise it is listed as **not run** in that run (a CI shard, a `--paths` run, the `pr`
 browser set), not as removed. For an older run, which records neither its lane nor its
-paths, the suite files its tests came from stand for its paths.
+paths, the suite files its tests came from stand for its paths. A lane split into CI shards
+counts as whole only when the report holds every shard the run's plan gave that lane: the
+shards of a full CI run record their name (`Shard`) and the plan (`Plan`, `shard=lanes ...`),
+so a suite or directory the other run never listed is new or removed. When a planned shard's
+report is missing, the lane is only the paths its other shards list.
 
 ## Actual Voting Portal capture
 

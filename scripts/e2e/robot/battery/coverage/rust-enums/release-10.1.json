@@ -1278,6 +1278,13 @@
           ],
           "type": "string"
         },
+        "PublicBallotLookupPolicy": {
+          "enum": [
+            "disabled",
+            "enabled"
+          ],
+          "type": "string"
+        },
         "Publish": {
           "enum": [
             "always",
@@ -1560,6 +1567,16 @@
           "anyOf": [
             {
               "$ref": "#/definitions/PlatformBrandingPolicy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "public_ballot_lookup_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PublicBallotLookupPolicy"
             },
             {
               "type": "null"

@@ -115,6 +115,27 @@ test("benchmarks show worse, unjudged and missing values, and a widened toleranc
     refused(readBenchmarks, {...run, metrics: [{...metric, verdict: "within", value: null}]})
 })
 
+// Review round 5: each case's waits for the idle stack and its drift per calibration are shown.
+test("benchmarks read each case's calibrations", () => {
+    const cases = [
+        {case: "Load", remeasured: true, drift: {single: 0.01, multi: 0.24},
+            idle: {before: {waited_seconds: 3.5, idle: true, cores: 0.4}, after: {waited_seconds: 180, idle: false, cores: 2.1}},
+            calibration: {before: {single: 9500, multi: 92000}, after: {single: 9400, multi: 70000}}},
+        {case: "Tally", drift: {single: 0.02, multi: null}, idle: {before: {waited_seconds: 0, idle: null, cores: null}}},
+    ]
+    const read = readBenchmarks({...benchmark, cases})
+    assert.deepEqual(read.cases, [
+        {case: "Load", remeasured: true, drift: {single: 0.01, multi: 0.24},
+            before: {waited_seconds: 3.5, idle: true, cores: 0.4}, after: {waited_seconds: 180, idle: false, cores: 2.1}},
+        {case: "Tally", remeasured: false, drift: {single: 0.02}, before: {waited_seconds: 0, idle: null}},
+    ])
+    assert.equal(readBenchmarks(benchmark).cases, undefined)
+    for (const bad of [{case: 3}, {case: "A", drift: {single: "x"}}, {case: "A", idle: {before: {waited_seconds: -1}}},
+        {case: "A", idle: {after: {waited_seconds: 1, idle: "yes"}}}]) {
+        refused(readBenchmarks, {...benchmark, cases: [bad]})
+    }
+})
+
 test("an older run's tally benchmark reads as one report-only metric with its recorded runs", async () => {
     const run = {benchmark: {product: "ovcs", electorate: 100000, areas: 10, ballots: 100000}, seconds: 231.42, calibration: 9698.07,
         runner: {cpu: "CPU", cpus: 16}, commit: "", recorded_at: "2026-12-16T18:22:03Z"}

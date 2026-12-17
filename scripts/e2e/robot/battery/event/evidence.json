@@ -5342,5 +5342,29 @@
     "case": "An event reader sees a labelled event only while they hold its permission label",
     "rationale": "Reading with the election-event-read role, the administrator gets the imported event while it has no label and no row once its label is one they do not hold: Hasura's select filter admits only an empty label or one in X-Hasura-Permission-Labels (hasura/metadata/databases/backend-db/tables/sequent_backend_election_event.yaml:287-297). Harvest's routes apply the same rule (packages/harvest/src/services/authorization.rs:59-76).",
     "product": "release-10.1"
+  },
+  {
+    "scope": "event.presentation",
+    "field": "public_ballot_lookup_policy",
+    "value": "enabled",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/event/event-policies-in-service.robot",
+    "case": "Anyone can locate a cast ballot by its Ballot ID when the event enables the public lookup",
+    "rationale": "Release 10.1's harvest answers its public \"Locate your ballot\" route without credentials (harvest/src/routes/public_ballot_lookup.rs:203-206), found only when the stored event presentation says enabled, which the lookup's own query reads (windmill/src/postgres/cast_vote.rs:420-431); the case casts a ballot and finds it by its Ballot ID, and an unknown Ballot ID is not found. The matched disabled case finds nothing.",
+    "product": "release-10.1"
+  },
+  {
+    "scope": "event.presentation",
+    "field": "public_ballot_lookup_policy",
+    "value": "disabled",
+    "layer": "service-behaviour",
+    "state": "observed",
+    "kind": "configurable",
+    "suite": "scripts/e2e/robot/battery/event/event-policies-in-service.robot",
+    "case": "A cast ballot is not found by the public lookup when the event disables it",
+    "rationale": "The same lookup (windmill/src/postgres/cast_vote.rs:420-431) answers not found for a ballot that is in the ballot box when the stored event presentation says disabled; the case checks that the ballot box holds the ballot. The matched enabled case finds it.",
+    "product": "release-10.1"
   }
 ]

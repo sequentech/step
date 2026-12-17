@@ -5,15 +5,18 @@
 Every selected lane must run, and a run whose lanes select no case must fail: a replay of one
 browser case must never end in success having run nothing. The harness tools the fake does not
 stand in for (product, seed, image plan, retry, selection) are a built step-robot's:
-STEP_E2E_STEP_ROBOT, else packages/target/debug/step-robot; without one the tests skip.
+STEP_E2E_STEP_ROBOT, else packages/target/debug/step-robot; without one the tests skip, and fail
+under CI (CI=true), where a skip would hide that they never ran.
 """
 
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -33,6 +36,9 @@ mode = os.environ.get("FAKE_DOCKER_MODE", "success")
 if args[0] == "info":
     print(os.environ["FAKE_DOCKER_ROOT"])
     sys.exit(0)
+if args[0] == "kill" and mode == "overrun":
+    # The watchdog's SIGINT reaches the lane's runner, which stops after its running case.
+    Path(os.environ["FAKE_DOCKER_ROOT"], "interrupted").write_text(" ".join(args))
 if args[0] != "compose":
     sys.exit(0)
 portal = any("robot-portal" in arg for arg in args)
@@ -48,6 +54,14 @@ elif "config" in args and "json" in args:
     print(json.dumps({"services": services}))
 elif "run" in args and "--outputdir" in args:
     lane = args[args.index("--outputdir") + 1].rsplit("/", 1)[1]
+    if mode == "overrun":
+        # A lane that runs until the watchdog interrupts it, then passes every case it ran.
+        import time
+        interrupted = Path(os.environ["FAKE_DOCKER_ROOT"], "interrupted")
+        Path(os.environ["FAKE_DOCKER_ROOT"], "lane-started").write_text(str(os.getpid()))
+        deadline = time.monotonic() + 25
+        while not interrupted.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
     if mode != "no-output":
         output = Path(os.environ["STEP_E2E_OUTPUT_DIR"], "robot", lane, "output.xml")
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -89,11 +103,22 @@ def real_step_robot():
     return None
 
 
+def lacking(case, what):
+    """Skips `case` for want of `what`, or fails it under CI (GitHub sets CI=true).
+
+    The workflow provides every tool these tests need: a skip there would hide that they
+    never ran.
+    """
+    if os.environ.get("CI") == "true":
+        case.fail(f"needs {what}, which CI must provide")
+    case.skipTest(f"needs {what}")
+
+
 class RobotRun(unittest.TestCase):
     def setUp(self):
         real = real_step_robot()
         if real is None:
-            self.skipTest("needs a built step-robot: STEP_E2E_STEP_ROBOT or packages/target/debug/step-robot")
+            lacking(self, "a built step-robot: STEP_E2E_STEP_ROBOT or packages/target/debug/step-robot")
         temporary = tempfile.TemporaryDirectory(prefix="step-e2e-robot-run-test-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -197,6 +222,54 @@ class RobotRun(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("--lanes core --paths ballot selected no case", result.stderr)
 
+    def test_a_lane_the_watchdog_interrupts_fails_even_when_its_cases_passed(self):
+        # Review round 5: past its budget a lane was interrupted, and its cases' outcome alone
+        # decided the run: a lane stopped after a passing case passed.
+        project = "robot-run-overrun-%d" % os.getpid()
+        result = self.run_sh("--lanes", "core", "--skip-build", "--skip-images", STEP_E2E_PROJECT=project,
+                             FAKE_DOCKER_MODE="overrun", STEP_E2E_LANE_SECONDS="1")  # fmt: skip
+        self.assertEqual((self.root / "interrupted").read_text(), f"kill --signal INT {project}-robot-core")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Lane core used its budget of 1 seconds", result.stderr)
+        self.assertIn("Lane core ran past its budget: it fails", result.stderr)
+        self.assertIn("Failed: core", result.stderr)
+        self.assertEqual(list(self.root.rglob(".lane-overran-*")), [])
+        # Within its budget the same lane passes.
+        (self.root / "interrupted").write_text("")
+        result = self.run_sh("--lanes", "core", "--skip-build", "--skip-images", STEP_E2E_PROJECT=project,
+                             FAKE_DOCKER_MODE="overrun", STEP_E2E_LANE_SECONDS="60")  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Failed", result.stderr)
+
+    def test_a_run_interrupted_mid_lane_leaves_no_watchdog_behind(self):
+        # Review round 4: a run interrupted mid-lane left the watchdog to kill a container
+        # later; finish stops it. The lane's budget passes after the run has ended.
+        run = subprocess.Popen([str(self.root / "scripts/e2e/run.sh"), "--suite", "robot", "--lanes", "core",
+                                "--skip-build", "--skip-images"], cwd=self.root,
+                               env={**self.env, "STEP_E2E_PROJECT": "robot-run-stopped-%d" % os.getpid(),
+                                    "FAKE_DOCKER_MODE": "overrun", "STEP_E2E_LANE_SECONDS": "8"},
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)  # fmt: skip
+        started = self.root / "lane-started"
+        try:
+            deadline = time.monotonic() + 60
+            while not started.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(started.exists(), "the lane never started")
+            time.sleep(0.2)
+            # The run is stopped, and its lane's runner dies with it: the watchdog is left.
+            run.terminate()
+            os.kill(int(started.read_text()), signal.SIGKILL)
+            run.communicate(timeout=30)
+        finally:
+            if run.poll() is None:
+                run.kill()
+                run.communicate()
+        self.assertEqual(run.returncode, 143)
+        # Past the budget, a watchdog still alive would have sent the lane its SIGINT.
+        time.sleep(10)
+        self.assertFalse((self.root / "interrupted").exists())
+        self.assertEqual([call for call in self.calls() if call[0] == "kill"], [])
+
     def test_a_lane_that_writes_no_output_fails(self):
         result = self.run_sh("--lanes", "core", "--skip-build", "--skip-images", FAKE_DOCKER_MODE="no-output")
         self.assertEqual(result.returncode, 1)
@@ -224,10 +297,18 @@ class RobotRun(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_lane_list_of_only_commas_runs_nothing_and_fails(self):
-        for lanes in (",", ",,", " , "):
+        for lanes in (",", ",,"):
             result = self.run_sh("--dry-run-only", "--lanes", lanes, STEP_E2E_OUTPUT_DIR=str(self.root / "dry"))
             self.assertEqual(result.returncode, 2, lanes)
             self.assertIn("names no lane", result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_lane_list_with_spaces_is_refused_rather_than_dropping_a_lane(self):
+        # Review round 5: "core, stack" ran core alone, since " stack" matched no lane.
+        for lanes in ("core, stack", " core", "core ,stack", " , ", "core,stack "):
+            result = self.run_sh("--dry-run-only", "--lanes", lanes, STEP_E2E_OUTPUT_DIR=str(self.root / "dry"))
+            self.assertEqual(result.returncode, 2, (lanes, result.stderr))
+            self.assertIn("without spaces", result.stderr)
         self.assertEqual(self.calls(), [])
 
     def test_the_plurality_lane_gets_its_electorate_for_the_explorer(self):
@@ -243,6 +324,28 @@ class RobotRun(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         (lane,) = [call for call in self.calls() if "--outputdir" in call]
         self.assertIn("STEP_E2E_COMMIT=" + commit, lane)
+
+
+class MissingTools(unittest.TestCase):
+    """Review round 5: without a built step-robot these tests skipped, under CI too."""
+
+    def test_a_missing_step_robot_skips_locally_and_fails_under_ci(self):
+        from unittest.mock import patch
+
+        case = RobotRun("test_a_lane_list_of_only_commas_runs_nothing_and_fails")
+        with patch(f"{__name__}.real_step_robot", return_value=None):
+            with patch.dict(os.environ, {"CI": "true"}):
+                try:
+                    case.setUp()
+                except unittest.SkipTest as skipped:
+                    self.fail(f"skipped under CI: {skipped}")
+                except case.failureException as failure:
+                    self.assertIn("which CI must provide", str(failure))
+                else:
+                    self.fail("set up without a step-robot")
+            with patch.dict(os.environ, {"CI": "false"}):
+                with self.assertRaises(unittest.SkipTest):
+                    case.setUp()
 
 
 if __name__ == "__main__":

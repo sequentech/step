@@ -94,6 +94,34 @@ An event that is not archived takes a ballot and closes on request
     When the administrator asks to close online voting for the whole event
     Then the stored online voting status of the election should be CLOSED
 
+Anyone can locate a cast ballot by its Ballot ID when the event enables the public lookup
+    [Documentation]    Release 10.1's harvest answers POST /api/public/locate-ballot without credentials
+    ...                (harvest/src/routes/public_ballot_lookup.rs public_locate_ballot): found only
+    ...                when the ballot is in the election's ballot box and the stored event presentation
+    ...                says enabled, read in the lookup's own query (windmill/src/postgres/cast_vote.rs
+    ...                is_ballot_publicly_recorded). An unknown Ballot ID is not found. The matched
+    ...                disabled case below finds nothing.
+    [Tags]    scope:event.presentation    product:release-10.1
+    Given a synthetic election event with 1 eligible voters
+    And the event setting "presentation.public_ballot_lookup_policy" is "enabled"
+    When the administrator imports the election event
+    Then the stored event setting "presentation.public_ballot_lookup_policy" should be "enabled"
+    When the administrator prepares the election and opens online voting
+    And voter 1 casts a ballot for Alice
+    Then the public ballot lookup of voter 1's Ballot ID should answer found
+    And the public ballot lookup of an unknown Ballot ID should answer not-found
+
+A cast ballot is not found by the public lookup when the event disables it
+    [Tags]    scope:event.presentation    product:release-10.1
+    Given a synthetic election event with 1 eligible voters
+    And the event setting "presentation.public_ballot_lookup_policy" is "disabled"
+    When the administrator imports the election event
+    Then the stored event setting "presentation.public_ballot_lookup_policy" should be "disabled"
+    When the administrator prepares the election and opens online voting
+    And voter 1 casts a ballot for Alice
+    Then the ballot box of the election should hold 1 ballot
+    And the public ballot lookup of voter 1's Ballot ID should answer not-found
+
 An event that publishes only after lockdown still publishes before it is locked down
     [Documentation]    Ignored-path case: the product declares publish_policy (sequent-core src/ballot.rs:1366
     ...                on OVCS) but no service decides on it; publication is gated by locked_down alone

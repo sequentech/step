@@ -2540,6 +2540,97 @@ fn kw_voter_ballots<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     })
 }
 
+/// harvest's public "Locate your ballot" route (release 10.1's
+/// `harvest/src/routes/public_ballot_lookup.rs`), which takes no credentials.
+const PUBLIC_LOOKUP_PATH: &str = "/api/public/locate-ballot";
+/// A Ballot ID no ballot has: the route answers `not-found` for it.
+const UNKNOWN_BALLOT_ID: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+/// harvest's address inside the stack: `HARVEST_URL`, else its Compose service.
+fn harvest_url() -> String {
+    std::env::var("HARVEST_URL")
+        .ok()
+        .filter(|url| !url.is_empty())
+        .unwrap_or_else(|| "http://harvest:8400".to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Asks harvest's public lookup, without credentials, whether `ballot_id` is
+/// recorded in the ballot box of `election`: its `status` (`found` or
+/// `not-found`).
+///
+/// # Errors
+/// When harvest cannot be reached or answers other than 200 with a status.
+pub fn public_ballot_lookup(
+    base: &str,
+    tenant: &str,
+    event: &str,
+    election: &str,
+    ballot_id: &str,
+) -> Result<String, Failure> {
+    let url = format!("{base}{PUBLIC_LOOKUP_PATH}");
+    let body = json!({
+        "tenant_id": tenant,
+        "election_event_id": event,
+        "election_id": election,
+        "ballot_id": ballot_id,
+    });
+    let response = client::Http::new()
+        .request("POST", &url, client::Body::Json(&body), &[])
+        .map_err(|error| match error {
+            Error::Transport(text) => Failure::fail(format!("{text} ({url})")),
+            Error::GraphQl(errors) => Failure::fail(errors.to_string()),
+            Error::Fail(failure) => failure,
+        })?;
+    let answer = response.json().unwrap_or(Json::Null);
+    match answer.get("status").and_then(Json::as_str) {
+        Some(status) if response.status == 200 => Ok(status.to_string()),
+        _ => Err(assertion(format!(
+            "The public ballot lookup answered {} {}",
+            response.status,
+            response.text()
+        ))),
+    }
+}
+
+fn kw_public_lookup<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let (voter, expected) = (number(args, "number")?, text(args, "status")?);
+    on::<T>(ctx, |me, ctx| {
+        let ballot = me
+            .receipts
+            .get(&voter)
+            .and_then(|receipts| receipts.last())
+            .cloned()
+            .ok_or_else(|| assertion(format!("Voter {voter} has no receipt to look up")))?;
+        let status = public_ballot_lookup(
+            &harvest_url(),
+            &client::tenant_id()?,
+            &me.event()?,
+            &me.election()?,
+            &ballot,
+        )?;
+        ctx.info(format!(
+            "The public lookup of voter {voter}'s Ballot ID answered {status}"
+        ));
+        equal(Some(&json!(status)), &json!(expected), "Public lookup")
+    })
+}
+
+fn kw_public_lookup_unknown<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let expected = text(args, "status")?;
+    on::<T>(ctx, |me, _| {
+        let status = public_ballot_lookup(
+            &harvest_url(),
+            &client::tenant_id()?,
+            &me.event()?,
+            &me.election()?,
+            UNKNOWN_BALLOT_ID,
+        )?;
+        equal(Some(&json!(status)), &json!(expected), "Public lookup")
+    })
+}
+
 fn kw_ballot_box<T: Battery>(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let count = number(args, "count")?;
     on::<T>(ctx, |me, ctx| {
@@ -2722,6 +2813,16 @@ pub fn keywords<T: Battery>() -> Vec<KeywordDef> {
             ),
             KeywordDef::native("voter ${number:\\d+} should have ${count} stored ballot${plural:s?}", &[], kw_voter_ballots::<T>),
             KeywordDef::native("the ballot box of the election should hold ${count:\\d+} ballot${plural:s?}", &[], kw_ballot_box::<T>),
+            KeywordDef::native(
+                "the public ballot lookup of voter ${number:\\d+}'s Ballot ID should answer ${status:found|not-found}",
+                &[],
+                kw_public_lookup::<T>,
+            ),
+            KeywordDef::native(
+                "the public ballot lookup of an unknown Ballot ID should answer ${status:found|not-found}",
+                &[],
+                kw_public_lookup_unknown::<T>,
+            ),
             KeywordDef::native("the administrator completes the tally", &[], kw_tally::<T>),
             KeywordDef::native("the administrator closes voting and completes the tally", &[], kw_close_and_tally::<T>),
             KeywordDef::native(
@@ -3583,5 +3684,38 @@ mod logic {
                     "failure_reason": "synthetic"}]),
         );
         fails_with(wait(1), "seal failed: synthetic");
+    }
+
+    /// The public "Locate your ballot" route takes no credentials: the
+    /// lookup sends the four IDs and nothing else, and reads `status`.
+    #[test]
+    fn the_public_ballot_lookup_posts_the_ids_without_credentials() {
+        let http = FakeHttp::serve(|request: &crate::test_support::Request| {
+            let found = request.json()["ballot_id"] == json!("ab".repeat(32));
+            match request.path.as_str() {
+                "/api/public/locate-ballot" if found => (200, r#"{"status":"found"}"#.to_string()),
+                "/api/public/locate-ballot" => (200, r#"{"status":"not-found"}"#.to_string()),
+                _ => (404, String::new()),
+            }
+        });
+        let look = |ballot: &str| public_ballot_lookup(&http.base, "t", "e", "x", ballot);
+        assert_eq!(look(&"ab".repeat(32)).unwrap(), "found");
+        assert_eq!(look(UNKNOWN_BALLOT_ID).unwrap(), "not-found");
+        let sent = &http.requests()[0];
+        assert_eq!(
+            sent.json(),
+            json!({"tenant_id": "t", "election_event_id": "e", "election_id": "x",
+                   "ballot_id": "ab".repeat(32)})
+        );
+        assert!(sent.header("Authorization").is_none());
+        let refused = FakeHttp::serve(|_: &crate::test_support::Request| {
+            (400, r#"{"message":"Invalid request"}"#.to_string())
+        });
+        let failure = public_ballot_lookup(&refused.base, "t", "e", "x", "z").unwrap_err();
+        assert!(
+            failure.message.contains("answered 400"),
+            "{}",
+            failure.message
+        );
     }
 }

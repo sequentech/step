@@ -24,7 +24,8 @@ services:
   # (packages/step-robot/tests/harness_tools.rs checks the sum).
   windmill:
     # Two CPUs: with one, a long import starves the task-queue lease renewal and
-    # Windmill stops its own worker mid-task. A peak of 1,143 MiB.
+    # Windmill stops its own worker mid-task. A peak of 1,143 MiB, judged
+    # against this limit only.
     cpus: 2.0
     mem_limit: 2560m
     environment:
@@ -100,8 +101,6 @@ services:
       DEFAULT_SQL_LIMIT: ${DEFAULT_SQL_LIMIT}
       DEFAULT_SQL_BATCH_SIZE: ${DEFAULT_SQL_BATCH_SIZE}
       STEP_ROBOT_BENCHMARK_HISTORY: ${STEP_ROBOT_BENCHMARK_HISTORY:-}
-      # true when this run records the history: an unjudged value then fails.
-      STEP_ROBOT_BENCHMARK_RECORD: ${STEP_ROBOT_BENCHMARK_RECORD:-false}
       # The stores the benchmarks size (step-robot's benchmark_storage): the ballot box is
       # sequent_backend.cast_vote and the bulletin board is b3's database. The electoral log
       # is in immudb, which has no tables to size.
