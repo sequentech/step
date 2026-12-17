@@ -222,11 +222,15 @@ The runner, the workflow and the checks call the harness tools as step-robot sub
 ## Continuous integration
 
 `.github/workflows/robot-election.yml` runs on pull requests that touch the stack, the packages or
-the harness, on manual dispatch, and nightly at 02:17 UTC with the run id as the background seed.
-GitHub fires the nightly schedule only from the default branch's copy of the workflow. **The pull request run is the complete run**: every core,
+the harness. Its nightly schedule (02:17 UTC, with the run id as the background seed) and its manual
+dispatch work only on the repository's default branch, `main`: GitHub fires a schedule only on the
+default branch and offers a dispatch only for a workflow the default branch has. On `ovcs` the
+schedule never fires. Both triggers stay in the workflow for when it reaches `main`; until then, run
+the whole battery with a new seed locally with `--seed`. **The pull request run is the complete run**: every core,
 plurality and stack case and every browser combination, with strict coverage. A push to `ovcs` that
 touches the same paths runs only the plurality shard, to record the tally benchmark's time (see
-"Tally benchmark" above); it takes effect once the workflow is on `ovcs`.
+"Tally benchmark" above); it takes effect once the workflow is on `ovcs`. Pushes have a
+concurrency group of their own, so no other run on `ovcs` cancels one.
 
 | Job | What it does |
 | --- | --- |

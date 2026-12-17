@@ -16,6 +16,15 @@ use super::{dumps, get, py_str, relative, repr, truthy, Gate, RunScope, Verdicts
 pub const FAMILY_LAYERS: [&str; 3] = ["core", "service", "portal"];
 const FAMILY_LAYERS_REPR: &str = "('core', 'service', 'portal')";
 
+/// The lists of a family whose items may name the one product they hold for.
+const FAMILY_LISTS: [&str; 5] = [
+    "rows",
+    "open_rules",
+    "matched_controls",
+    "four_corners",
+    "refusals",
+];
+
 fn family_lane(layer: &str) -> &'static str {
     match layer {
         "core" => "lane-core",
@@ -114,6 +123,11 @@ pub fn check_family(gate: &Gate, path: &Path, verdicts: &Verdicts, scope: &RunSc
         errors.push(format!("{place}: missing fixed_intention"));
     }
     let suite = get(&family, "suite").cloned();
+    for key in FAMILY_LISTS {
+        for item in list(get(&family, key)) {
+            errors.extend(Gate::unknown_product(item, &format!("{place}: {key}")));
+        }
+    }
     let mine = |key: &str| -> Vec<Json> {
         list(get(&family, key))
             .into_iter()
@@ -131,6 +145,12 @@ pub fn check_family(gate: &Gate, path: &Path, verdicts: &Verdicts, scope: &RunSc
     let mut rows: IndexMap<String, (Json, Json)> = IndexMap::new();
     for row in &family_rows {
         let identifier = get(row, "id").cloned().unwrap_or(Json::Null);
+        if rows.contains_key(&identity(&identifier)) {
+            errors.push(format!(
+                "{place}: two rows have the id {}",
+                py_str(&identifier)
+            ));
+        }
         rows.insert(identity(&identifier), (identifier, row.clone()));
     }
     let name_set: BTreeSet<String> = name_keys.iter().cloned().collect();

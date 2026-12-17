@@ -16,7 +16,10 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{json, Map, Value as Json};
 
-use super::battery_election::{equal, BatteryElection, Outcome, DO_NOT_SEAL};
+use super::battery_election::{
+    equal, refused_by_the_product, tally_failure, BatteryElection, Outcome, DO_NOT_SEAL,
+    TALLY_FAILED,
+};
 use super::fixtures::repository_root;
 use super::journeys::client::{self, wait_until, Error, Hasura, StepCli};
 use super::journeys::voting;
@@ -414,8 +417,11 @@ fn record(
     action: &str,
     status: i32,
     output: &str,
-) {
+) -> Result<(), Failure> {
     let refused = status != 0 || output.contains("Error!");
+    if refused {
+        refused_by_the_product(action, status, output)?;
+    }
     let outcome = Outcome {
         action: action.into(),
         accepted: !refused,
@@ -428,6 +434,7 @@ fn record(
     };
     ctx.info(outcome.describe());
     election.last_outcome = Some(outcome);
+    Ok(())
 }
 
 fn results(election: &BatteryElection) -> Result<&Json, Failure> {
@@ -912,6 +919,8 @@ fn kw_awaits_tie_break(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
         expected.sort();
         let query = "query ($session: uuid!) {
           sessions: sequent_backend_tally_session(where: {id: {_eq: $session}}) { execution_status }
+          executions: sequent_backend_tally_session_execution(where: {tally_session_id: {_eq: $session}},
+            order_by: {created_at: desc}, limit: 1) { status }
           resolutions: sequent_backend_tally_session_resolution(where: {tally_session_id: {_eq: $session}}) {
             resolution_type status resolution_data
           }
@@ -939,6 +948,17 @@ fn kw_awaits_tie_break(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
                     .get("execution_status")
                     .cloned()
                     .unwrap_or(Json::Null);
+                if status == json!(TALLY_FAILED) {
+                    let execution = seen
+                        .get("executions")
+                        .and_then(Json::as_array)
+                        .and_then(|rows| rows.first())
+                        .and_then(|row| row.get("status"));
+                    return Err(Error::Fail(assertion(format!(
+                        "The tally failed without waiting for a tie-break: {}",
+                        tally_failure(execution)
+                    ))));
+                }
                 if status == json!("SUCCESS") || status == json!("CANCELLED") {
                     return Err(Error::Fail(assertion(format!(
                         "The tally ended in {} without waiting",
@@ -1027,8 +1047,7 @@ fn kw_try_tally(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
             ],
             false,
         )?;
-        record(ctx, election, "Starting the tally", status, &output);
-        Ok(())
+        record(ctx, election, "Starting the tally", status, &output)
     })
 }
 
@@ -1043,8 +1062,7 @@ fn kw_try_publish(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
             "Publishing the ballot again",
             status,
             &output,
-        );
-        Ok(())
+        )
     })
 }
 
@@ -1088,7 +1106,7 @@ fn current_execution(admin: &Hasura, session: &str) -> Result<Json, Failure> {
     let executions = admin.rows(
         "query ($session: uuid!) {
           rows: sequent_backend_tally_session_execution(where: {tally_session_id: {_eq: $session}}) {
-            id created_at current_message_id results_event_id
+            id created_at current_message_id results_event_id status
           }
         }",
         json!({"session": session}),
@@ -1123,6 +1141,13 @@ fn tally_source(ctx: &mut Ctx<'_>, election: &BatteryElection) -> Result<(Json, 
                 return Ok(None);
             }
             let session = newest(&sessions)?;
+            if session.get("execution_status") == Some(&json!(TALLY_FAILED)) {
+                let execution = current_execution(&admin, &py::str(py::at(&session, "id")?))?;
+                return Err(Error::Fail(assertion(format!(
+                    "The tally failed before its post-tally task: {}",
+                    tally_failure(execution.get("status"))
+                ))));
+            }
             let settled = post_tally_settled(&session);
             seen = Some(session);
             Ok(settled.then_some(()))
@@ -1562,24 +1587,30 @@ fn refusal_warnings(election: &BatteryElection) -> Result<Vec<Json>, Failure> {
         .as_ref()
         .filter(|o| o.code == "import-refused")
         .ok_or_else(|| assertion("No import was refused in this case"))?;
-    let rows = Hasura::admin()?.rows(
-        "query ($tenant: uuid!) {
-          rows: sequent_backend_tasks_execution(where: {tenant_id: {_eq: $tenant},
-            execution_status: {_eq: \"FAILED\"}}, order_by: {created_at: desc}, limit: 1) { annotations }
-        }",
-        json!({"tenant": client::tenant_id()?}),
-    )?;
-    let problems = rows
-        .first()
-        .and_then(|row| row.get("annotations"))
-        .filter(|a| !is_falsy(a))
+    let task = election.refused_import_task.as_ref().ok_or_else(|| {
+        assertion("The refused import left no failed import task of its own to read")
+    })?;
+    check_report_warnings(task)
+}
+
+/// The warnings of the import check report a failed import task stores in its
+/// annotations' `problems` (windmill services/tasks_execution.rs failure_annotations).
+fn check_report_warnings(task: &Json) -> Result<Vec<Json>, Failure> {
+    let annotations = task.get("annotations").filter(|a| !is_falsy(a));
+    let problems = annotations
         .and_then(|a| a.get("problems"))
         .and_then(Json::as_array)
-        .cloned()
-        .unwrap_or_default();
+        .ok_or_else(|| {
+            assertion(format!(
+                "The failed import task {} stores no import check report: annotations {}",
+                task.get("id").map(py::str).unwrap_or_default(),
+                py::repr(annotations.unwrap_or(&Json::Null))
+            ))
+        })?;
     Ok(problems
-        .into_iter()
+        .iter()
         .filter(|p| p.get("severity") == Some(&json!("warning")))
+        .cloned()
         .collect())
 }
 
@@ -2124,6 +2155,77 @@ mod logic {
         assert_eq!(chosen["id"], json!(SESSION));
         assert_eq!(execution["id"], post_tally()["id"]);
         assert_eq!(reads, 4);
+    }
+
+    /// A failed tally session never settles: the source fails at once with the
+    /// failure the session's execution records.
+    #[test]
+    fn a_failed_tally_is_no_source_and_fails_at_once() {
+        if !in_child(
+            module_path!(),
+            "a_failed_tally_is_no_source_and_fails_at_once",
+            &[],
+        ) {
+            return;
+        }
+        let failed = with(
+            first(),
+            "status",
+            json!({"failure": {"reason": "TRUSTEE_HALTED",
+                                                                 "detail": "trustee-1 halted"}}),
+        );
+        let reads = Arc::new(Mutex::new(VecDeque::from(vec![
+            json!({"sessions": [session(TALLY_FAILED, true, false)]}),
+            json!({"rows": [failed]}),
+        ])));
+        let http = serve(move |_| reads.lock().unwrap().pop_front().unwrap_or(Json::Null));
+        let outcome = run_with_ctx(|ctx| {
+            let election = BatteryElection {
+                event: Some("event".into()),
+                ..BatteryElection::default()
+            };
+            tally_source(ctx, &election).map(|_| ())
+        });
+        fails(
+            &outcome,
+            "The tally failed before its post-tally task: TRUSTEE_HALTED: trustee-1 halted",
+        );
+        assert_eq!(http.requests().len(), 2);
+    }
+
+    /// A tally that failed will never wait for a tie-break: the wait fails at once
+    /// with the failure the session's execution records.
+    #[test]
+    fn a_failed_tally_fails_the_tie_break_wait_at_once() {
+        if !in_child(
+            module_path!(),
+            "a_failed_tally_fails_the_tie_break_wait_at_once",
+            &[],
+        ) {
+            return;
+        }
+        let http = serve(|request| {
+            if request.query().contains("sequent_backend_tally_session(") {
+                json!({"sessions": [{"execution_status": TALLY_FAILED}],
+                       "executions": [{"status": {"failure": {"reason": "INVALID_BOARD_CONTENT",
+                                                              "detail": "braid refused"}}}],
+                       "resolutions": []})
+            } else {
+                Json::Null
+            }
+        });
+        fails(
+            &case(
+                |election| {
+                    election.names = [("ca".to_string(), json!("Alice")), ("cb".to_string(), json!("Bob"))]
+                        .into_iter()
+                        .collect();
+                },
+                "    The tally should wait for an administrator tie-break between Alice and Bob\n",
+            ),
+            "The tally failed without waiting for a tie-break: INVALID_BOARD_CONTENT: braid refused",
+        );
+        assert_eq!(http.requests().len(), 1);
     }
 
     /// From `test_an_initialization_report_session_is_not_a_source`.
@@ -2769,22 +2871,24 @@ mod logic {
     const NO_WARNING: &str =
         "    The refused import should not warn \"election.spoil-without-revote\"\n";
 
-    fn refused_with(problems: Json, refused: bool, lines: &str) -> (Outcome, Vec<Request>) {
-        let http = serve(move |request| {
-            if request.query().contains("sequent_backend_tasks_execution(") {
-                json!({"rows": [{"annotations": {"problems": problems}}]})
-            } else {
-                Json::Null
-            }
-        });
-        let outcome = case(
+    /// A case whose import was refused (or not), leaving `task` as its failed import task.
+    fn refused_with_task(task: Option<Json>, refused: bool, lines: &str) -> Outcome {
+        case(
             move |election| {
                 election.last_outcome =
                     refused.then(|| Refusal::new("Import", false, "import-refused", ""));
+                election.refused_import_task.clone_from(&task);
             },
             lines,
-        );
-        (outcome, http.requests())
+        )
+    }
+
+    fn refused_with(problems: Json, refused: bool, lines: &str) -> Outcome {
+        refused_with_task(
+            Some(json!({"id": "task", "annotations": {"problems": problems}})),
+            refused,
+            lines,
+        )
     }
 
     /// From RefusedImportProblemTests: a refused import check stores its whole report,
@@ -2796,33 +2900,172 @@ mod logic {
             return;
         }
         // test_a_listed_warning_passes_and_its_absence_fails
-        let (outcome, requests) = refused_with(json!([warning("warning")]), true, WARNS);
-        passes(&outcome);
-        assert_eq!(requests[0].json()["variables"], json!({"tenant": "tenant"}));
+        passes(&refused_with(json!([warning("warning")]), true, WARNS));
         fails(
-            &refused_with(json!([warning("warning")]), true, NO_WARNING).0,
+            &refused_with(json!([warning("warning")]), true, NO_WARNING),
             "Unexpected warning election.spoil-without-revote",
         );
         // test_an_error_with_the_same_id_is_not_a_warning
         fails(
-            &refused_with(json!([warning("error")]), true, WARNS).0,
+            &refused_with(json!([warning("error")]), true, WARNS),
             "No warning election.spoil-without-revote at elections[0].spoil_ballot_option",
         );
-        passes(&refused_with(json!([warning("error")]), true, NO_WARNING).0);
+        passes(&refused_with(json!([warning("error")]), true, NO_WARNING));
         // test_another_path_fails
         fails(
             &refused_with(
                 json!([warning("warning")]),
                 true,
                 "    The refused import should warn \"election.spoil-without-revote\" at elections[1].spoil_ballot_option\n",
-            )
-            .0,
+            ),
             "No warning election.spoil-without-revote at elections[1].spoil_ballot_option",
         );
         // test_it_needs_a_refused_import
         fails(
-            &refused_with(json!([warning("warning")]), false, WARNS).0,
+            &refused_with(json!([warning("warning")]), false, WARNS),
             "No import was refused in this case",
+        );
+    }
+
+    /// The check report is read from the refused import's own failed task, so a
+    /// case whose import left no such task, or a task without a report, cannot
+    /// pass "does not warn" by reading nothing.
+    #[test]
+    fn no_warning_needs_the_refused_import_s_own_check_report() {
+        if !in_child(
+            module_path!(),
+            "no_warning_needs_the_refused_import_s_own_check_report",
+            &[],
+        ) {
+            return;
+        }
+        for lines in [WARNS, NO_WARNING] {
+            fails(
+                &refused_with_task(None, true, lines),
+                "left no failed import task of its own",
+            );
+            for annotations in [Json::Null, json!({}), json!({"problems": null})] {
+                fails(
+                    &refused_with_task(
+                        Some(json!({"id": "task", "annotations": annotations})),
+                        true,
+                        lines,
+                    ),
+                    "The failed import task task stores no import check report",
+                );
+            }
+        }
+        passes(&refused_with(json!([]), true, NO_WARNING));
+    }
+
+    /// A refused import remembers the one failed event import task created after it
+    /// began, so another operation's failed task neither adds its reasons to the
+    /// refusal nor stands in for the import's check report.
+    #[test]
+    fn a_refused_import_reads_only_its_own_failed_import_task() {
+        let Some(directory) = step_cli_lane(
+            module_path!(),
+            "a_refused_import_reads_only_its_own_failed_import_task",
+            &[("STEP_E2E_PRODUCT", std::ffi::OsStr::new(OVCS))],
+        ) else {
+            return;
+        };
+        fake_step_cli(
+            &directory.join("bin").join("step-cli"),
+            &directory.join("step-cli-calls"),
+            "import-election) echo 'Error! Failed to create election event: refused' ; exit 1 ;;",
+        );
+        let http = serve(|request| {
+            let filter = &request.json()["variables"]["where"];
+            if !request.query().contains("sequent_backend_tasks_execution(") {
+                return Json::Null;
+            }
+            let own = filter["type"] == json!({"_eq": "IMPORT_ELECTION_EVENT"});
+            let failed = filter.get("execution_status").is_some();
+            let after = filter["created_at"] == json!({"_gt": "2026-01-01T00:00:01Z"});
+            let rows = match (own, failed, after) {
+                (true, false, _) => {
+                    json!([{"id": "earlier", "created_at": "2026-01-01T00:00:01Z"}])
+                }
+                (true, true, true) => json!([{
+                    "id": "own", "created_at": "2026-01-01T00:00:02Z",
+                    "annotations": {"problems": [warning("warning")]},
+                    "logs": [{"log_text": "Error checking import: the import's own reason"}],
+                }]),
+                _ => json!([{
+                    "id": "other", "created_at": "2026-01-01T00:00:03Z",
+                    "annotations": null,
+                    "logs": [{"log_text": "Error exporting: another operation's reason"}],
+                }]),
+            };
+            json!({"rows": rows})
+        });
+        let refused = "    Importing the election event should be refused\n";
+        let set_up = |election: &mut BatteryElection| {
+            election.document =
+                json!({"keycloak_event_realm": {"clients": [{"clientId": "voting-portal"}]}});
+        };
+        passes(&case(
+            set_up,
+            &format!(
+                "{refused}{WARNS}    The import refusal should report \"the import's own reason\"\n"
+            ),
+        ));
+        fails(
+            &case(
+                set_up,
+                &format!("{refused}    The import refusal should report \"another operation's reason\"\n"),
+            ),
+            "The refusal does not report",
+        );
+        let filters: Vec<Json> = http
+            .requests()
+            .iter()
+            .filter(|r| r.query().contains("sequent_backend_tasks_execution("))
+            .map(|r| r.json()["variables"]["where"].clone())
+            .collect();
+        assert_eq!(
+            filters[..2],
+            [
+                json!({"tenant_id": {"_eq": "tenant"}, "type": {"_eq": "IMPORT_ELECTION_EVENT"}}),
+                json!({"tenant_id": {"_eq": "tenant"}, "type": {"_eq": "IMPORT_ELECTION_EVENT"},
+                       "execution_status": {"_eq": "FAILED"},
+                       "created_at": {"_gt": "2026-01-01T00:00:01Z"}}),
+            ]
+        );
+    }
+
+    /// An import the API never answered is no refusal: the attempt fails, naming why.
+    #[test]
+    fn an_import_that_got_no_answer_is_no_refusal() {
+        let Some(directory) = step_cli_lane(
+            module_path!(),
+            "an_import_that_got_no_answer_is_no_refusal",
+            &[("STEP_E2E_PRODUCT", std::ffi::OsStr::new(OVCS))],
+        ) else {
+            return;
+        };
+        fake_step_cli(
+            &directory.join("bin").join("step-cli"),
+            &directory.join("step-cli-calls"),
+            "import-election) echo 'Error! Failed: HTTP Status: 502 Bad Gateway' ; exit 1 ;;",
+        );
+        let _http = serve(|request| {
+            if request.query().contains("sequent_backend_tasks_execution(") {
+                json!({"rows": []})
+            } else {
+                Json::Null
+            }
+        });
+        fails(
+            &case(
+                |election| {
+                    election.document = json!({"keycloak_event_realm": {"clients": [{"clientId": "voting-portal"}]}});
+                },
+                "    Importing the election event should be refused\n",
+            ),
+            "The import got no answer from the product: the request failed before the product \
+             answered it (HTTP Status: 502)",
         );
     }
 

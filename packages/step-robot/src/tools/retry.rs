@@ -12,12 +12,18 @@
 //! rate limit, a 5xx answer, a reset connection or a timeout is transient and
 //! the command runs again after the next delay; anything else, such as a
 //! missing artifact, a refused login or a compile error, fails at once, and so
-//! does output that holds both. Exhausted attempts fail with the command's own
-//! exit status and its last error line.
+//! does output that holds both. An HTTP status counts only where a tool prints
+//! one (`status 503`, `HTTP/1.1 429`, `503 Service Unavailable`), never as any
+//! number on an error line. Exhausted attempts fail with the command's own exit
+//! status and its last error line. Output is read until the command exits and
+//! then for at most [`DRAIN_GRACE`], so a process it left in the background
+//! holding the output open cannot hold the run.
 
 use std::collections::VecDeque;
 use std::io::{BufRead as _, Write as _};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::LazyLock;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use regex::{Captures, Regex};
@@ -33,8 +39,8 @@ fn regex(pattern: &str) -> Regex {
 
 static TRANSIENT: LazyLock<Regex> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)\b429\b|too many requests|toomanyrequests|rate limit",
-        r"|\b50[0234]\b|bad gateway|service unavailable|gateway time-?out",
+        r"(?i)too many requests|toomanyrequests|rate limit",
+        r"|bad gateway|service unavailable|gateway time-?out",
         r"|connection reset|econnreset|connection refused|connection timed out|etimedout|i/o timeout",
         r"|tls handshake timeout|read timed out|temporary failure in name resolution|eai_again",
         r"|unexpected eof|network is unreachable",
@@ -42,12 +48,51 @@ static TRANSIENT: LazyLock<Regex> = LazyLock::new(|| {
 });
 static PERMANENT: LazyLock<Regex> = LazyLock::new(|| {
     regex(concat!(
-        r"(?i)\b40[134]\b|not found|could not find artifact|unauthori[sz]ed|access denied|pull access denied",
+        r"(?i)not found|could not find artifact|unauthori[sz]ed|access denied|pull access denied",
         r"|compilation (error|failure)|error\[e\d+\]|could not compile|syntax error|no such file",
         r"|manifest unknown|invalid reference format|incorrect username or password",
         r"|requested access to the resource is denied|\bforbidden\b|no space left on device|\benospc\b",
     ))
 });
+/// HTTP statuses of a rate limit or a server failure, and of a refused or missing request.
+const TRANSIENT_STATUSES: &str = "429|50[0234]";
+const PERMANENT_STATUSES: &str = "40[134]";
+static TRANSIENT_STATUS: LazyLock<Regex> = LazyLock::new(|| http_status(TRANSIENT_STATUSES));
+static PERMANENT_STATUS: LazyLock<Regex> = LazyLock::new(|| http_status(PERMANENT_STATUSES));
+
+/// One of `codes` where a tool prints an HTTP status: after "status", "status code",
+/// "response code" or an HTTP version, after "error", "returned", "received" or "got"
+/// and a space, or before its reason phrase. A number elsewhere on an error line, such
+/// as a count of tests or files, is not a status.
+fn http_status(codes: &str) -> Regex {
+    regex(&format!(
+        concat!(
+            r"(?i)(?:\b(?:status(?:\s+code)?|response\s+code|http/[0-9.]+)\s*[:=]?\s*",
+            r"|\b(?:error|returned|received|got)\s+)(?P<code>{codes})\b",
+            r"|\b(?P<phrased>{codes})\s+(?:too many requests|internal server error|bad gateway",
+            r"|service unavailable|gateway time-?out|unauthori[sz]ed|forbidden|not found)\b",
+        ),
+        codes = codes
+    ))
+}
+
+/// The earliest of `signatures` in `text`, as the text it matched.
+fn earliest(text: &str, signatures: &[&Regex]) -> Option<String> {
+    signatures
+        .iter()
+        .filter_map(|signature| signature.captures(text))
+        .filter_map(|found| {
+            let whole = found.get(0)?;
+            let shown = found
+                .name("code")
+                .or_else(|| found.name("phrased"))
+                .unwrap_or(whole);
+            Some((whole.start(), shown.as_str().to_string()))
+        })
+        .min_by_key(|(start, _)| *start)
+        .map(|(_, shown)| shown)
+}
+
 // Go's HTTP client, as Docker reports a registry or token request that got no answer in time.
 // Only a line that names the request counts; a deadline without one is not known to be the network's.
 static REQUEST: LazyLock<Regex> =
@@ -122,11 +167,11 @@ pub fn classify(text: &str) -> (&'static str, String) {
         .filter(|line| ERROR_LINE.is_match(line))
         .collect::<Vec<_>>()
         .join("\n");
-    if let Some(permanent) = PERMANENT.find(&text) {
-        return ("permanent", permanent.as_str().to_string());
+    if let Some(permanent) = earliest(&text, &[&PERMANENT, &PERMANENT_STATUS]) {
+        return ("permanent", permanent);
     }
-    if let Some(transient) = TRANSIENT.find(&text) {
-        return ("transient", transient.as_str().to_string());
+    if let Some(transient) = earliest(&text, &[&TRANSIENT, &TRANSIENT_STATUS]) {
+        return ("transient", transient);
     }
     if splitlines(&text).into_iter().any(request_timed_out) {
         return ("transient", "request timed out".to_string());
@@ -216,6 +261,11 @@ pub fn last_error(text: &str, limit: usize) -> String {
         )
 }
 
+/// How long the output of a command that has exited is still read.
+pub const DRAIN_GRACE: Duration = Duration::from_secs(5);
+/// How often a command that writes nothing is checked for its exit.
+const EXIT_POLL: Duration = Duration::from_millis(100);
+
 /// Runs the command once, passing its output (stdout and stderr together)
 /// through, and returns its status and its last lines.
 fn run_once(command: &[String]) -> (i32, String) {
@@ -238,25 +288,56 @@ fn run_once(command: &[String]) -> (i32, String) {
             return (1, message);
         }
     };
-    let mut tail: VecDeque<String> = VecDeque::with_capacity(TAIL);
-    let mut reader = std::io::BufReader::new(reader);
-    let mut line = Vec::new();
-    let mut stdout = std::io::stdout();
-    while matches!(reader.read_until(b'\n', &mut line), Ok(read) if read > 0) {
-        let _ = stdout.write_all(&line);
-        let _ = stdout.flush();
-        if tail.len() == TAIL {
-            tail.pop_front();
+    // The pipe is read on its own thread: a process the command left running can keep
+    // it open after the command exits, and that thread is then left behind.
+    let (sender, lines) = mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut reader = std::io::BufReader::new(reader);
+        let mut line = Vec::new();
+        while matches!(reader.read_until(b'\n', &mut line), Ok(read) if read > 0) {
+            if sender.send(std::mem::take(&mut line)).is_err() {
+                break;
+            }
         }
-        tail.push_back(String::from_utf8_lossy(&line).into_owned());
-        line.clear();
-    }
-    let status = process.wait().map_or(1, |status| {
-        use std::os::unix::process::ExitStatusExt as _;
-        status
-            .code()
-            .unwrap_or_else(|| -status.signal().unwrap_or(1))
     });
+    let mut tail: VecDeque<String> = VecDeque::with_capacity(TAIL);
+    let mut stdout = std::io::stdout();
+    let mut exited = None;
+    let mut deadline = None;
+    loop {
+        if exited.is_none() {
+            if let Ok(Some(status)) = process.try_wait() {
+                exited = Some(status);
+                deadline = Some(Instant::now() + DRAIN_GRACE);
+            }
+        }
+        let wait = deadline.map_or(EXIT_POLL, |deadline: Instant| {
+            deadline.saturating_duration_since(Instant::now())
+        });
+        match lines.recv_timeout(wait) {
+            Ok(line) => {
+                let _ = stdout.write_all(&line);
+                let _ = stdout.flush();
+                if tail.len() == TAIL {
+                    tail.pop_front();
+                }
+                tail.push_back(String::from_utf8_lossy(&line).into_owned());
+            }
+            Err(RecvTimeoutError::Disconnected) => break,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            break;
+        }
+    }
+    let status = exited
+        .map_or_else(|| process.wait(), Ok)
+        .map_or(1, |status| {
+            use std::os::unix::process::ExitStatusExt as _;
+            status
+                .code()
+                .unwrap_or_else(|| -status.signal().unwrap_or(1))
+        });
     (status, tail.into_iter().collect())
 }
 

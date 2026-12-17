@@ -22,6 +22,7 @@ use serde_json::{json, Map, Value as Json};
 use super::audit_tool;
 use super::battery_election::BatteryElection;
 use super::browser::{self, Page};
+use super::event_branding::VOTER_DETAILS;
 use super::journeys::client::env;
 use super::observations::{self as seen, tuples_repr};
 use super::py::{self, assertion, repr, repr_str};
@@ -64,6 +65,8 @@ pub const AUDIT_CONFIRM: &str = ".audit-ballot-dialog .ok-button";
 pub const AUDIT_SCREEN_DOWNLOAD: &str = ".audit-screen .download-auditable-ballot-button";
 pub const RESTART: &str = ".audit-screen .restart-voting-button";
 pub const AUDIT_DATA: &str = ".audit-screen .auditable-ballot-data";
+/// The audit screen.
+const AUDIT_SCREEN: &str = ".audit-screen";
 pub const UNFILLED_DIALOG: &str = ".unfilled-contests-dialog";
 pub const UNFILLED_OK: &str = ".unfilled-contests-dialog .ok-button";
 pub const UNFILLED_ITEM: &str = ".unfilled-contests-dialog .unfilled-contest";
@@ -745,23 +748,34 @@ fn kw_close(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
     })
 }
 
+/// What a capture of the whole voter portal page paints over: the header's
+/// voter details, as the branding screenshots do, and on the audit screen the
+/// challenged ballot's revealed content. Only what the page shows is masked.
+///
+/// # Errors
+/// The driver's error.
+pub fn page_masks<S: Surface>(page: &S) -> Result<Vec<&'static str>, Failure> {
+    let mut mask = Vec::new();
+    if page.locator(VOTER_DETAILS).count()? > 0 {
+        mask.push(VOTER_DETAILS);
+    }
+    if page.locator(AUDIT_SCREEN).count()? > 0 {
+        mask.push(AUDIT_DATA);
+    }
+    Ok(mask)
+}
+
 /// Keeps the visible page as `browser/<name>.png` in the Robot output, if the
-/// case passes. On the audit screen the challenged ballot's revealed content
-/// is painted over.
+/// case passes, masked as [`page_masks`] says.
 ///
 /// # Errors
 /// When the capture is refused or the driver fails.
 pub fn screenshot(page: &Page, name: &str) -> Result<(), Failure> {
-    let mask: &[&str] = if page.locator(".audit-screen").count()? > 0 {
-        &[AUDIT_DATA]
-    } else {
-        &[]
-    };
     session::screenshot(
         page,
         &format!("browser/{name}"),
         Shot {
-            mask,
+            mask: &page_masks(page)?,
             ..Shot::default()
         },
     )
@@ -951,6 +965,7 @@ fn diagnose(page: &Page, step: &str) -> Result<String, Failure> {
         page,
         &name,
         Shot {
+            mask: &page_masks(page)?,
             keep_on_failure: true,
             ..Shot::default()
         },
@@ -1577,6 +1592,15 @@ mod tests {
     use super::*;
     use crate::browser::session::DIALOG_CHARS;
     use crate::libraries::fake_page::{FakePage, State};
+
+    #[test]
+    fn a_page_capture_masks_the_header_s_voter_details_and_the_audit_data() {
+        let ballot_list = FakePage::showing(&[(VOTER_DETAILS, "e2e-a1")]);
+        assert_eq!(page_masks(&ballot_list).unwrap(), [VOTER_DETAILS]);
+        let audit = FakePage::showing(&[(VOTER_DETAILS, "e2e-a1"), (AUDIT_SCREEN, "")]);
+        assert_eq!(page_masks(&audit).unwrap(), [VOTER_DETAILS, AUDIT_DATA]);
+        assert!(page_masks(&FakePage::default()).unwrap().is_empty());
+    }
 
     #[test]
     fn the_plain_password_is_authored_on_the_event_realm() {

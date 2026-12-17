@@ -50,7 +50,14 @@ use crate::suite::{self, Selection};
 /// The battery's lanes, in the order the runner runs them.
 pub const LANES: [&str; 4] = ["core", "plurality", "stack", "browser"];
 const DEFAULT_ELECTORATE: i64 = 5;
-const ISSUERS: [&str; 2] = ["none", "test"];
+/// A shard's voter credential issuer (`credential_issuer` in the shard plan), and the tag
+/// of the cases the battery runner leaves out under it (`STEP_E2E_CREDENTIAL_ISSUER`).
+pub const CREDENTIAL_ISSUERS: [(&str, &str); 2] = [
+    (NO_ISSUER, "needs-credential-issuer"),
+    ("test", "needs-no-credential-issuer"),
+];
+/// The issuer of a shard whose plan row names none.
+pub const NO_ISSUER: &str = "none";
 const BROWSER_SETS: [&str; 2] = ["all", "pr"];
 
 #[derive(Parser, Debug)]
@@ -264,13 +271,12 @@ pub fn intersection(shard_path: &str, wanted: &str) -> Option<String> {
     None
 }
 
-/// The tag a stack with (test) or without (none) the voter credential issuer leaves out.
-pub fn issuer_exclusion(issuer: &str) -> &'static str {
-    if issuer == "none" {
-        "needs-credential-issuer"
-    } else {
-        "needs-no-credential-issuer"
-    }
+/// The tag a stack under this voter credential issuer leaves out, if the issuer is known.
+pub fn issuer_exclusion(issuer: &str) -> Option<&'static str> {
+    CREDENTIAL_ISSUERS
+        .iter()
+        .find(|(known, _)| *known == issuer)
+        .map(|(_, tag)| *tag)
 }
 
 /// Robot --include patterns of a lane, as the battery runner builds them.
@@ -401,13 +407,13 @@ pub fn chosen_shards(
         let row_lanes: Vec<&str> = lanes_text.split(',').collect();
         let issuer = row
             .get("credential_issuer")
-            .map_or_else(|| "none".to_string(), py::str);
-        if !ISSUERS.contains(&issuer.as_str()) {
+            .map_or_else(|| NO_ISSUER.to_string(), py::str);
+        let Some(exclusion) = issuer_exclusion(&issuer) else {
             return Ok(Err(Refused(format!(
                 "Shard {}: credential_issuer must be none or test",
                 text(row.get("shard"))
             ))));
-        }
+        };
         if !wanted_lanes.is_empty() && !wanted_lanes.iter().any(|lane| row_lanes.contains(lane)) {
             continue;
         }
@@ -443,7 +449,7 @@ pub fn chosen_shards(
             }
         }
         let mut excluded = excludes.clone();
-        excluded.push(issuer_exclusion(&issuer).to_string());
+        excluded.push(exclusion.to_string());
         let mut counts: Vec<(String, usize)> = Vec::new();
         for (part, target) in &parts {
             let mut cases = 0;
@@ -513,7 +519,7 @@ pub fn github_outputs(picked: &[IndexMap<String, Json>]) -> Vec<(&'static str, S
                 "credential_issuer": row
                     .get("credential_issuer")
                     .cloned()
-                    .unwrap_or_else(|| json!("none")),
+                    .unwrap_or_else(|| json!(NO_ISSUER)),
             })
         })
         .collect();
@@ -703,4 +709,16 @@ pub fn run(arguments: &[String]) -> Result<u8> {
         )
     );
     Ok(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_known_issuer_leaves_out_the_cases_of_the_other() {
+        assert_eq!(issuer_exclusion(NO_ISSUER), Some("needs-credential-issuer"));
+        assert_eq!(issuer_exclusion("test"), Some("needs-no-credential-issuer"));
+        assert_eq!(issuer_exclusion("vault"), None);
+    }
 }

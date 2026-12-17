@@ -28,7 +28,10 @@ use regex::Regex;
 use serde_json::{json, Map, Value as Json};
 use sha2::Digest as _;
 
-use super::battery_election::{self, timeout_text, Battery, BatteryElection, Outcome};
+use super::battery_election::{
+    self, tally_failure, timeout_text, Battery, BatteryElection, Outcome, PLAIN_TEXT_REFUSAL,
+    TALLY_FAILED,
+};
 use super::election_stack::described;
 use super::journeys::client::{self, wait_until, Error, Hasura, Keycloak, StepCli};
 use super::journeys::voting::{self, Portal};
@@ -40,7 +43,6 @@ use crate::exec::Ctx;
 use crate::library::{Args, Failure, KeywordDef, KwResult, Library, LibraryDef, Scope};
 use crate::value::Value;
 
-const PLAIN_TEXT_REFUSAL: &str = "not a valid json response from webhook";
 /// Tally session configuration fields only OVCS records (P5 batch anonymity). Release 10.1
 /// has no such policy, so its recorded configuration must carry none of them.
 const OVCS_ONLY_CONFIGURATION: [&str; 1] = ["batch_anonymity_policy"];
@@ -288,6 +290,68 @@ fn batch_anonymity_refusal(voters: i64) -> Result<[String; 2], Failure> {
         ),
     ])
 }
+
+/// Why a tally sheet review failed: step-cli's first error line, or its exit
+/// status when it failed without one. `None` when it succeeded.
+fn review_failure(code: i32, output: &str) -> Option<String> {
+    ERROR_LINE
+        .find(output)
+        .map(|found| found.as_str().to_string())
+        .or_else(|| {
+            (code != 0).then(|| {
+                format!(
+                    "step-cli exited with status {code}: {}",
+                    py::tail(output, 300)
+                )
+            })
+        })
+}
+
+/// Whether `message` holds step-cli's report of a refusal harvest answered in
+/// plain text: the line `<text>: not a valid json response from webhook`, its
+/// whole error. Hasura gives step-cli only that message for such an answer, never
+/// harvest's status or body; any other failure (no answer, a refused token, a
+/// GraphQL error) reads otherwise.
+fn plain_text_refusal(message: &str, text: &str) -> bool {
+    let expected = format!("{text}: {PLAIN_TEXT_REFUSAL}");
+    message.lines().any(|line| {
+        let line = line.trim();
+        line.strip_prefix("Error!").map_or(line, str::trim_start) == expected
+    })
+}
+
+/// Every log line of the executions' statuses.
+fn logs_of(executions: &[Json]) -> Vec<Json> {
+    executions
+        .iter()
+        .flat_map(|row| {
+            row.get("status")
+                .filter(|s| !is_falsy(s))
+                .and_then(|s| s.get("logs"))
+                .filter(|l| !is_falsy(l))
+                .and_then(Json::as_array)
+                .cloned()
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// The results events the executions stored.
+fn stored_results(executions: &[Json]) -> Vec<Json> {
+    executions
+        .iter()
+        .filter_map(|row| {
+            row.get("results_event_id")
+                .filter(|id| !is_falsy(id))
+                .cloned()
+        })
+        .collect()
+}
+
+/// A tally session's `execution_status` once it ended.
+const TALLY_ENDED: [&str; 3] = ["SUCCESS", TALLY_FAILED, "CANCELLED"];
+/// How long "the tally stores no results" watches a session that has not ended.
+const NO_RESULTS_SETTLE_SECS: u64 = 30;
 
 fn log_text(entry: &Json) -> String {
     entry
@@ -1052,10 +1116,15 @@ impl TallyStack {
         let (receipt, errors) = Portal::cast(&token, &ballot)?;
         let refused = errors.as_ref().is_some_and(|e| !is_falsy(e));
         let action = format!("Voter {number}'s ballot");
-        if refused || receipt.as_ref().is_none_or(is_falsy) {
+        let Some(receipt) = receipt.filter(|receipt| !refused && !is_falsy(receipt)) else {
             let text = py::dumps(errors.as_ref().unwrap_or(&Json::Null));
             return Ok(Outcome::new(action, false, "", &py::head(&text, 300)));
-        }
+        };
+        equal(
+            py::at(&receipt, "ballot_id")?,
+            py::at(&ballot, "ballotId")?,
+            "Receipt ballot ID",
+        )?;
         Ok(Outcome::new(action, true, "", ""))
     }
 
@@ -1185,7 +1254,7 @@ impl TallyStack {
     fn review(&mut self, ctx: &mut Ctx<'_>, label: &str, status: &str) -> Result<(), Failure> {
         let event = self.event()?;
         let sheet = py::str(self.sheets.get(label).ok_or_else(|| py::key_error(label))?);
-        let (_, output) = self.check(
+        let (code, output) = self.check(
             ctx,
             &[
                 "tally-sheet",
@@ -1198,9 +1267,7 @@ impl TallyStack {
                 status,
             ],
         )?;
-        let failure = ERROR_LINE
-            .find(&output)
-            .map(|found| found.as_str().to_string());
+        let failure = review_failure(code, &output);
         self.base.last_outcome = Some(Outcome::new(
             format!("Review of tally sheet {label}"),
             failure.is_none(),
@@ -1364,22 +1431,6 @@ impl TallyStack {
         )
     }
 
-    fn execution_logs(&self) -> Result<Vec<Json>, Error> {
-        Ok(self
-            .executions()?
-            .iter()
-            .flat_map(|row| {
-                row.get("status")
-                    .filter(|s| !is_falsy(s))
-                    .and_then(|s| s.get("logs"))
-                    .filter(|l| !is_falsy(l))
-                    .and_then(Json::as_array)
-                    .cloned()
-                    .unwrap_or_default()
-            })
-            .collect())
-    }
-
     fn wait_for_log(
         &self,
         ctx: &mut Ctx<'_>,
@@ -1390,7 +1441,20 @@ impl TallyStack {
         let waited = wait_until(
             ctx,
             description,
-            |_| Ok(matches(&self.execution_logs()?).then_some(())),
+            |_| {
+                let session = self.session_row("execution_status")?;
+                let executions = self.executions()?;
+                if matches(&logs_of(&executions)) {
+                    return Ok(Some(()));
+                }
+                if session.get("execution_status") == Some(&json!(TALLY_FAILED)) {
+                    return Err(Error::Fail(assertion(format!(
+                        "{failure}: the tally failed: {}",
+                        tally_failure(executions.first().and_then(|row| row.get("status")))
+                    ))));
+                }
+                Ok(None)
+            },
             900,
             5.0,
         );
@@ -1401,6 +1465,57 @@ impl TallyStack {
                 None => Err(error),
             },
         }
+    }
+
+    /// "the tally stores no results": the session must store no results event
+    /// until it ends, or for [`NO_RESULTS_SETTLE_SECS`] while it stays held, and
+    /// must not end in SUCCESS.
+    fn holds_no_results(&self, ctx: &mut Ctx<'_>) -> Result<(), Failure> {
+        let waited = wait_until(
+            ctx,
+            "the held tally session to end",
+            |_| Ok(self.held_without_results()?),
+            NO_RESULTS_SETTLE_SECS,
+            3.0,
+        );
+        match waited {
+            Ok(status) => {
+                ctx.info(format!("The tally session ended {status} without results."));
+                Ok(())
+            }
+            Err(failure) if timeout_text(&failure).is_some() => {
+                // A read that failed during the window must not pass for a held session.
+                self.held_without_results()?;
+                ctx.info(format!(
+                    "The tally session stayed held for {NO_RESULTS_SETTLE_SECS} s without results."
+                ));
+                Ok(())
+            }
+            Err(failure) => Err(failure),
+        }
+    }
+
+    /// The session's status once it ended, `None` while it is held; a failure
+    /// when it stored results or ended in SUCCESS.
+    fn held_without_results(&self) -> Result<Option<String>, Failure> {
+        let session = self.session_row("execution_status")?;
+        let stored = stored_results(&self.executions()?);
+        equal(
+            &Json::Array(stored),
+            &json!([]),
+            "Results events of the tally session",
+        )?;
+        let status = session
+            .get("execution_status")
+            .cloned()
+            .unwrap_or(Json::Null);
+        if status == json!("SUCCESS") {
+            return Err(assertion("The held tally session reports SUCCESS"));
+        }
+        Ok(TALLY_ENDED
+            .iter()
+            .any(|ended| status == json!(ended))
+            .then(|| py::str(&status)))
     }
 
     fn session_row(&self, fields: &str) -> Result<Json, Failure> {
@@ -1864,8 +1979,18 @@ keyword!(kw_stored_sheet_content, |me, _c, args| {
 keyword!(kw_refused_mentioning, |me, ctx, args| me
     .refused_mentioning(ctx, &text(args, "text")?));
 keyword!(kw_refused_plain, |me, ctx, args| {
-    me.refused_mentioning(ctx, &text(args, "text")?)?;
-    me.refused_mentioning(ctx, PLAIN_TEXT_REFUSAL)
+    let wanted = text(args, "text")?;
+    me.refused_mentioning(ctx, &wanted)?;
+    match &me.base.last_outcome {
+        Some(outcome) if plain_text_refusal(&outcome.message, &wanted) => Ok(()),
+        other => Err(assertion(format!(
+            "Expected step-cli to report {} from a refusal answered in plain text; {}",
+            py::repr_str(&format!("{wanted}: {PLAIN_TEXT_REFUSAL}")),
+            other
+                .as_ref()
+                .map_or_else(|| "nothing was requested".to_string(), Outcome::describe)
+        ))),
+    }
 });
 keyword!(kw_no_sheets, |me, _c, _a| equal(
     &json!(me.stored_sheets()?.len()),
@@ -1905,26 +2030,7 @@ keyword!(kw_tally_held_mentioning, |me, ctx, args| {
     ctx.info(format!("The tally session logged: {wanted}"));
     Ok(())
 });
-keyword!(kw_no_results, |me, _c, _a| {
-    let stored: Vec<Json> = me
-        .executions()?
-        .into_iter()
-        .filter_map(|row| {
-            row.get("results_event_id")
-                .filter(|id| !is_falsy(id))
-                .cloned()
-        })
-        .collect();
-    equal(
-        &Json::Array(stored),
-        &json!([]),
-        "Results events of the tally session",
-    )?;
-    if me.session_row("execution_status")?.get("execution_status") == Some(&json!("SUCCESS")) {
-        return Err(assertion("The held tally session reports SUCCESS"));
-    }
-    Ok(())
-});
+keyword!(kw_no_results, |me, ctx, _a| me.holds_no_results(ctx));
 keyword!(kw_try_start, |me, ctx, _a| {
     me.close_voting(ctx)?;
     me.start_tally(ctx, None).map(|_| ())
@@ -2320,6 +2426,9 @@ keyword!(kw_try_publish, |me, ctx, _a| {
     let event = me.event()?;
     let (status, output) = me.check(ctx, &["publish", "--election-event-id", &event])?;
     let accepted = status == 0 && !ERROR_LINE.is_match(&output);
+    if !accepted {
+        battery_election::refused_by_the_product("Publishing the ballot", status, &output)?;
+    }
     me.base.last_outcome = Some(Outcome::new(
         "Publishing the ballot",
         accepted,
@@ -3462,5 +3571,230 @@ mod delegation {
             })
             .collect();
         assert_eq!(marks, [vec!["Alice"], vec!["Bob"]]);
+    }
+
+    /// A ballot the box answers with another ballot's receipt is not taken as cast.
+    #[test]
+    fn a_receipt_for_another_ballot_fails_the_cast() {
+        let Some(directory) = step_cli_lane(
+            module_path!(),
+            "a_receipt_for_another_ballot_fails_the_cast",
+            &[],
+        ) else {
+            return;
+        };
+        fake_step_cli(
+            &directory.join("bin").join("step-cli"),
+            &directory.join("step-cli-calls"),
+            "encrypt) echo '{\"ballotId\": \"mine\", \"electionId\": \"e1\", \"content\": \"c\"}' ;;",
+        );
+        let style =
+            json!({"contests": [{"id": "mayor", "candidates": [{"id": "ca", "name": "Alice"}]}]});
+        let http = FakeHttp::serve(Box::new(move |request: &crate::test_support::Request| {
+            let query = request.query();
+            if request.path.ends_with("/style.json") {
+                return (200, json!({"ballot_eml": style.to_string()}).to_string());
+            }
+            if request.path.ends_with("/event.json") {
+                return (200, "{}".into());
+            }
+            let host = request.header("Host").unwrap_or_default().to_string();
+            let data = if query.contains("sequent_backend_contest(") {
+                json!({"rows": [{"id": "c1", "counting_algorithm": "plurality-at-large",
+                                 "presentation": {}}]})
+            } else if query.contains("get_ballot_files_urls") {
+                json!({
+                    "get_ballot_files_urls": {"files": [{"election_id": "e1", "urls": {
+                        "event_url": format!("http://{host}/event.json"),
+                        "style_url": format!("http://{host}/style.json"),
+                    }}]},
+                    "cast_votes": [],
+                })
+            } else if query.contains("insert_cast_vote") {
+                json!({"insert_cast_vote": {"ballot_id": "another"}})
+            } else {
+                return (200, json!({"errors": [{"message": query}]}).to_string());
+            };
+            (200, json!({"data": data}).to_string())
+        }));
+        http.point_the_stack_here();
+        let set_up: Probe = Box::new(|ctx| {
+            ctx.with_library::<TallyStack, _>("TallyStack", |me, _| {
+                let base = &mut me.base;
+                base.event = Some("ev".into());
+                base.elections = vec![json!({"id": "e1"})];
+                base.voters = vec!["voter1".into()];
+                base.tokens = [(1, "t1".to_string())].into_iter().collect();
+                base.portal = Some(Portal::new("ev")?);
+                Ok::<(), Failure>(())
+            })?
+        });
+        let outcomes = run_suite(
+            "*** Settings ***\nLibrary    TallyStack\nLibrary    Probes\n\n\
+             *** Test Cases ***\nCase\n    Probe set up\n    \
+             The voters of North prefer    Alice\n    \
+             Every voter casts their preference\n",
+            vec![("set up", set_up)],
+        );
+        assert_eq!(outcomes[0].status, Status::Fail, "{}", outcomes[0].message);
+        assert!(
+            outcomes[0].message.contains("Receipt ballot ID"),
+            "{}",
+            outcomes[0].message
+        );
+    }
+}
+
+/// The tally session checks that watch the session over time: a held tally's
+/// results and a log awaited from a session that failed.
+#[cfg(test)]
+mod session_watch {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::output::Status;
+    use crate::test_support::{in_child, run_suite, FakeHttp, Outcome, Probe};
+
+    /// Serves the session's status and its executions, the `read`th time each is read.
+    fn serve(session: fn(usize) -> Json, executions: fn(usize) -> Json) -> FakeHttp {
+        let reads = Arc::new(AtomicUsize::new(0));
+        let http = FakeHttp::serve(Box::new(move |request: &crate::test_support::Request| {
+            let query = request.query();
+            let rows = if query.contains("sequent_backend_tally_session(") {
+                json!([{"execution_status": session(reads.fetch_add(1, Ordering::SeqCst))}])
+            } else if query.contains("sequent_backend_tally_session_execution(") {
+                executions(reads.load(Ordering::SeqCst))
+            } else {
+                return (200, json!({"errors": [{"message": query}]}).to_string());
+            };
+            (200, json!({"data": {"rows": rows}}).to_string())
+        }));
+        http.point_the_stack_here();
+        http
+    }
+
+    fn run(line: &str) -> Outcome {
+        let set_up: Probe = Box::new(|ctx| {
+            ctx.with_library::<TallyStack, _>("TallyStack", |me, _| {
+                me.base.event = Some("ev".into());
+                me.session = Some("s1".into());
+            })
+        });
+        run_suite(
+            &format!(
+                "*** Settings ***\nLibrary    TallyStack\nLibrary    Probes\n\n\
+                 *** Test Cases ***\nCase\n    Probe set up\n    {line}\n"
+            ),
+            vec![("set up", set_up)],
+        )
+        .remove(0)
+    }
+
+    /// A held session that stores results after the first read fails the check.
+    #[test]
+    fn results_stored_after_the_first_read_fail_a_held_tally() {
+        if !in_child(
+            module_path!(),
+            "results_stored_after_the_first_read_fail_a_held_tally",
+            &[],
+        ) {
+            return;
+        }
+        let _http = serve(
+            |_| json!("IN_PROGRESS"),
+            |read| {
+                if read < 2 {
+                    json!([{"status": {}, "results_event_id": null}])
+                } else {
+                    json!([{"status": {}, "results_event_id": "r1"}])
+                }
+            },
+        );
+        let outcome = run("The tally stores no results");
+        assert_eq!(outcome.status, Status::Fail, "{}", outcome.message);
+        assert!(
+            outcome
+                .message
+                .contains("Results events of the tally session"),
+            "{}",
+            outcome.message
+        );
+    }
+
+    /// A session that ended without results passes at once.
+    #[test]
+    fn a_tally_that_ended_without_results_holds_none() {
+        if !in_child(
+            module_path!(),
+            "a_tally_that_ended_without_results_holds_none",
+            &[],
+        ) {
+            return;
+        }
+        let _http = serve(
+            |_| json!(TALLY_FAILED),
+            |_| json!([{"status": {}, "results_event_id": null}]),
+        );
+        let outcome = run("The tally stores no results");
+        assert_eq!(outcome.status, Status::Pass, "{}", outcome.message);
+    }
+
+    /// A failed session never logs what the case waits for: the wait fails at once.
+    #[test]
+    fn a_failed_tally_ends_the_wait_for_its_log() {
+        if !in_child(
+            module_path!(),
+            "a_failed_tally_ends_the_wait_for_its_log",
+            &[],
+        ) {
+            return;
+        }
+        let _http = serve(
+            |_| json!(TALLY_FAILED),
+            |_| {
+                json!([{"status": {"logs": [{"log_text": "other"}],
+                                   "failure": {"reason": "TRUSTEE_HALTED", "detail": "t1 halted"}}}])
+            },
+        );
+        let outcome = run("The tally is held with a log mentioning \"never logged\"");
+        assert_eq!(outcome.status, Status::Fail, "{}", outcome.message);
+        assert!(
+            outcome
+                .message
+                .contains("the tally failed: TRUSTEE_HALTED: t1 halted"),
+            "{}",
+            outcome.message
+        );
+    }
+
+    #[test]
+    fn a_review_that_exits_non_zero_without_an_error_line_failed() {
+        assert_eq!(review_failure(0, "Success!"), None);
+        assert_eq!(
+            review_failure(0, "x\nError! Failed to review tally sheet: no").as_deref(),
+            Some("Error! Failed to review tally sheet: no")
+        );
+        let crashed = review_failure(101, "thread 'main' panicked").expect("failed");
+        assert!(
+            crashed.starts_with("step-cli exited with status 101"),
+            "{crashed}"
+        );
+    }
+
+    #[test]
+    fn only_the_plain_text_marker_as_the_whole_error_is_a_plain_text_refusal() {
+        let text = "Failed to review tally sheet";
+        assert!(plain_text_refusal(
+            "Error! Failed to review tally sheet: not a valid json response from webhook",
+            text
+        ));
+        for other in [
+            "Error! Failed to review tally sheet: HTTP Status: 502 Bad Gateway\nnot a valid json response from webhook",
+            "Error! Failed to review tally sheet: error sending request for url",
+            "Error! Failed to create tally sheet: not a valid json response from webhook",
+        ] {
+            assert!(!plain_text_refusal(other, text), "{other}");
+        }
     }
 }

@@ -165,7 +165,7 @@ Opening voting is refused while a required initialization report is missing
     And the trustees complete the automatic key ceremony
     And the administrator publishes the ballot
     When the administrator tries to set online voting of the election to OPEN
-    Then the status change should be refused
+    Then the status change should be refused because "initialization report must be generated before opening the election"
     And the stored online voting status of the election should be NOT_STARTED
 
 A tally runs while voting is open when the election allows tallying
@@ -215,7 +215,7 @@ Opening voting is refused under a required initialization report when none was g
     And the administrator publishes the ballot
     Then the stored election setting "initialization_report_generated" should be false
     When the administrator tries to set online voting of the election to OPEN
-    Then the status change should be refused
+    Then the status change should be refused because "initialization report must be generated before opening the election"
     And the stored online voting status of the election should be NOT_STARTED
 
 Opening voting is accepted under a required initialization report once the report was generated
@@ -276,7 +276,7 @@ Closing voting is refused when ending the voting period is disallowed
     And the administrator imports the election event
     And the administrator prepares the election and opens online voting
     When the administrator tries to set online voting of the election to CLOSED
-    Then the status change should be refused
+    Then the status change should be refused because "has the voting period end disallowed"
     And the stored online voting status of the election should be OPEN
 
 Closing voting is accepted when ending the voting period is allowed

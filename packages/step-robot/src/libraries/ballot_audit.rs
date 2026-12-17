@@ -916,18 +916,40 @@ fn mark(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     })
 }
 
+/// Whether the voter declined: every contest of the selection carries the
+/// decline, as the portal's decline control marks it.
+fn declines(selection: &Json) -> Result<bool, Failure> {
+    let contests = py::list(selection)?;
+    Ok(!contests.is_empty()
+        && contests
+            .iter()
+            .all(|contest| contest.get("is_decline_to_vote") == Some(&json!(true))))
+}
+
 fn check_screen(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
     let expected = args.string("expected")?;
     on(ctx, |me, ctx| {
-        if expected == NOT_SHOWN {
-            me.screen = None;
-            ctx.info("A decline goes from the start screen to review without the voting screen.");
-            return Ok(());
-        }
         let selection = me
             .selection
             .clone()
             .ok_or_else(|| Failure::fail("TypeError: 'NoneType' object is not iterable"))?;
+        let declined = declines(&selection)?;
+        if (expected == NOT_SHOWN) != declined {
+            return Err(assertion(if declined {
+                format!(
+                    "A decline goes from the start screen to review without the voting screen, \
+                     which so says nothing; expected it to say {}",
+                    repr_str(&expected)
+                )
+            } else {
+                "Only a decline skips the voting screen, and this ballot is not declined".into()
+            }));
+        }
+        if declined {
+            me.screen = None;
+            ctx.info("A decline goes from the start screen to review without the voting screen.");
+            return Ok(());
+        }
         let unmarked: Vec<Json> = py::list(&selection)?
             .iter()
             .map(|contest| {
@@ -1266,7 +1288,49 @@ mod tests {
     use std::ffi::OsStr;
 
     use super::*;
-    use crate::test_support::in_child;
+    use crate::output::Status;
+    use crate::test_support::{in_child, run_suite, Probe};
+
+    /// "the voting screen should say `expected`" after a selection that does or
+    /// does not decline.
+    fn screen_after(declined: bool, expected: &str) -> (Status, String) {
+        let set_up: Probe = Box::new(move |ctx| {
+            ctx.with_library::<BallotAudit, _>("BallotAudit", |me, _| {
+                me.selection = Some(json!([
+                    {"contest_id": "mayor", "is_decline_to_vote": declined},
+                    {"contest_id": "council", "is_decline_to_vote": declined},
+                ]));
+            })
+        });
+        let outcome = run_suite(
+            &format!(
+                "*** Settings ***\nLibrary    BallotAudit\nLibrary    Probes\n\n\
+                 *** Test Cases ***\nCase\n    Probe set up\n    \
+                 The voting screen should say    {expected}\n"
+            ),
+            vec![("set up", set_up)],
+        )
+        .remove(0);
+        (outcome.status, outcome.message)
+    }
+
+    /// "not shown" holds for a decline only, and a decline says nothing else.
+    #[test]
+    fn only_a_decline_skips_the_voting_screen() {
+        assert_eq!(screen_after(true, NOT_SHOWN).0, Status::Pass);
+        let (status, message) = screen_after(false, NOT_SHOWN);
+        assert_eq!(status, Status::Fail);
+        assert_eq!(
+            message,
+            "Only a decline skips the voting screen, and this ballot is not declined"
+        );
+        let (status, message) = screen_after(true, "continues");
+        assert_eq!(status, Status::Fail);
+        assert!(
+            message.ends_with("expected it to say 'continues'"),
+            "{message}"
+        );
+    }
 
     fn rows() -> Json {
         serde_json::from_str(&std::fs::read_to_string(fixture()).unwrap()).unwrap()

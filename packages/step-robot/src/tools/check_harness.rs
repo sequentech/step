@@ -43,33 +43,23 @@ use serde_json::Value as Json;
 
 use super::coverage::LAYERS;
 use super::robot_data::{self, Case};
+use super::select::{issuer_exclusion, NO_ISSUER};
 use crate::libraries::product::{self, PRODUCTS};
 use crate::libraries::py::{self, repr_list, repr_str};
 
 const LANE_TAGS: [&str; 3] = ["lane-core", "lane-stack", "lane-browser"];
 const PRODUCT_TAG: &str = "product:";
 const SHARD_LANES: [&str; 4] = ["core", "plurality", "stack", "browser"];
-/// A shard's voter credential issuer, and the tag of the cases run-battery.sh leaves out
-/// under it (`STEP_E2E_CREDENTIAL_ISSUER`, `none` when the shard names none).
-const CREDENTIAL_ISSUERS: [(&str, &str); 2] = [
-    ("none", "needs-credential-issuer"),
-    ("test", "needs-no-credential-issuer"),
-];
-
 /// The shard's credential issuer as the plan names it (`none` when it names none).
 fn credential_issuer(shard: &Json) -> String {
     shard
         .get("credential_issuer")
-        .map_or_else(|| "none".to_string(), py::str)
+        .map_or_else(|| NO_ISSUER.to_string(), py::str)
 }
 
 /// The tag of the cases a shard leaves out for its credential issuer, if the issuer is known.
 fn left_out_for_issuer(shard: &Json) -> Option<&'static str> {
-    let issuer = credential_issuer(shard);
-    CREDENTIAL_ISSUERS
-        .iter()
-        .find(|(known, _)| *known == issuer)
-        .map(|(_, tag)| *tag)
+    issuer_exclusion(&credential_issuer(shard))
 }
 /// What the workflow must contain so its matrix and its aggregate derive from the plan job.
 const DERIVED: [(&str, &str); 2] = [
