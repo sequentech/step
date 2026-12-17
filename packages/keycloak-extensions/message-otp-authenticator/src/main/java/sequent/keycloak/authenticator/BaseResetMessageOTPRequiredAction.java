@@ -62,6 +62,14 @@ public abstract class BaseResetMessageOTPRequiredAction implements RequiredActio
   }
 
   /**
+   * Whether the voter entered the test code of the login flow in use. An action that doesn't follow
+   * the login flow's settings must not accept it.
+   */
+  protected boolean isTestCode(AuthenticationSessionModel authSession, String enteredCode) {
+    return Utils.isFlowTestCode(authSession, getCourier(), enteredCode);
+  }
+
+  /**
    * Returns the FTL template for the contact entry form (email or mobile). Subclasses may override
    * to use a different template.
    */
@@ -361,7 +369,7 @@ public abstract class BaseResetMessageOTPRequiredAction implements RequiredActio
       return;
     }
     boolean isValid =
-        Utils.isFlowTestCode(authSession, getCourier(), enteredCode)
+        isTestCode(authSession, enteredCode)
             || (enteredCode != null
                 && enteredCode.length() == codeLength
                 && Utils.constantTimeIsEqual(enteredCode.getBytes(), code.getBytes()));
