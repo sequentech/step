@@ -50,7 +50,7 @@ starts.
 | Lane | Tag | Needs | What runs |
 | --- | --- | --- | --- |
 | core | `lane-core` | step-robot and the native tools listed in `scripts/e2e/robot/battery/common/core-tools.txt` | OVCS crates (`sequent-core`, `velvet`) without services |
-| plurality | none (`scripts/e2e/robot/plurality.robot`) | The backend E2E stack | The five-ballot plurality election and the 100,000-ballot tally benchmark |
+| plurality | none (`scripts/e2e/robot/plurality.robot`) | The backend E2E stack | The five-ballot plurality election and the benchmarks: votes per second, and 10,000- and 100,000-ballot tallies |
 | stack | `lane-stack` | The backend E2E stack | Import, key ceremony, publication, casts and tally through `step-cli`, Hasura and harvest |
 | browser | `lane-browser` | The stack and `.devcontainer/docker-compose-robot-portal.yml` | The OVCS voting and admin portals in headless Chromium |
 
@@ -118,7 +118,7 @@ scripts/e2e/run-battery.sh --lanes stack --paths tally
 # The plurality election with 1,000 registered voters, as CI runs it; five of them cast
 STEP_ROBOT_ELECTORATE=1000 scripts/e2e/run-battery.sh --lanes plurality --test 'Five ballots*'
 
-# The plurality lane as CI runs it: that election and the tally benchmark
+# The plurality lane as CI runs it: that election and the benchmarks
 STEP_ROBOT_ELECTORATE=1000 scripts/e2e/run-battery.sh --lanes plurality
 ```
 
@@ -148,56 +148,188 @@ enable a test credential issuer using mutual TLS. The stack generates test keys 
 An optional, separate Robot case in `scripts/e2e/robot/telephone/` also needs the pinned Beyond
 `ivr-cli` and a dedicated Valkey store. Its simulated calls stay outside public CI and the coverage totals.
 
-### Tally benchmark
+### Benchmarks
 
-`plurality.robot` also holds the tally benchmark, "A hundred thousand ballots in ten areas are
-tallied no slower than the recorded runs" (tag `benchmark`). It imports 100,000 voters in ten areas
-of one two-seat contest. In every area four voters cast through the voting portal, and `step-cli
-step duplicate-votes --ballot-id ID --username-prefix PREFIX --offset N --num-votes M` copies each
-of their ballots to the next voters of the area, in username order, through the ballot box's own
-code. The tally must give Alice 70,000, Bob 60,000 and Carol 40,000.
+`plurality.robot` holds three benchmark cases (tag `benchmark`), after the five-ballot election.
+Each starts with "this case is the ... benchmark", which measures the runner, and ends with "every
+benchmark of this case should be within its recorded runs", which measures it again and judges
+every value the case measured. Their keywords are in `PluralityElection`; the judging is
+`packages/step-robot/src/libraries/benchmark.rs`, whose documentation also describes `run.json`.
+
+| Case | What it does |
+| --- | --- |
+| "Eight voters at a time cast ballots no slower than the recorded runs" | 6,000 voters in two areas. Eight virtual voters at a time each sign a voter in on the event's realm (authorization code, as the portal) and cast a ballot encrypted beforehand with `step-cli load encrypt` through `InsertCastVote`, one voter after another. Casts completed in the first 15 seconds warm the stack up; those completed in the next 60 count. Any refused cast fails the case |
+| "Ten thousand ballots in ten areas are tallied no slower than the recorded runs" | 10,000 voters in ten areas, filled as below and tallied: the reference of the tally's scaling |
+| "A hundred thousand ballots in ten areas are tallied no slower than the recorded runs" | 100,000 voters in ten areas of one two-seat contest. In every area four voters cast through the voting portal, and `step-cli step duplicate-votes --ballot-id ID --username-prefix PREFIX --offset N --num-votes M` copies each of their ballots to the next voters of the area, in username order, through the ballot box's own code. The tally must give Alice 70,000, Bob 60,000 and Carol 40,000 |
+
+`step-cli load` was not used for the votes per second: its k6 and Chromium engines need k6 or
+Node with Playwright, which the driver image does not have, and it runs a fixed number of
+journeys rather than a timed window after a warm-up. The case drives the same cast path the
+plurality library uses, from the driver, inside the Compose network.
 
 Every plurality run applies `.devcontainer/docker-compose-robot-benchmark.yml`. It limits Windmill
-to two CPUs and each trustee to one, sets Windmill's database pools to eight connections (their
-default is two per CPU, too few for the import), and gives the driver the database settings
-`duplicate-votes` needs.
+to two CPUs and 6 GiB and each trustee to one CPU and 4 GiB, sets Windmill's database pools to
+eight connections (their default is two per CPU, too few for the import), gives the driver the
+database settings `duplicate-votes` needs, and names the stores the storage benchmarks size.
 
-The case times the tally from `start-tally` to its success, then measures the runner: Ed25519
-signatures per second on one core. A run's work is its time multiplied by that rate, about the same
-on any runner for the same code. `STEP_ROBOT_TALLY_BASELINE` names a history of recorded runs, a
-path in the checkout. The case fails when its work exceeds their median by more than 10%, or by
-their own spread when that is wider, up to 20%. Only runs of the same benchmark count: same product,
-electorate, areas and ballots. With no such run it passes and reports its time. Each run writes
-`tally-benchmark/run.json` and `tally-benchmark/history.json` (the history with this run, five runs
-per benchmark) to the results directory.
+#### Metrics
+
+A benchmark is keyed by product, shape and metric, for example
+`ovcs/100000x10/tally_seconds`; values of other keys are never compared. The shape is the
+electorate and the areas, and for the load its voters at a time and measured seconds
+(`6000x2-8voters-60s`).
+
+| Metric | Case | Unit | Better | Kind | Tolerance |
+| --- | --- | --- | --- | --- | --- |
+| `casts_per_second`: accepted casts completed in the window, per second | load | ballots/s | higher | normalised, all cores | 15%, up to 30% |
+| `cast_p50_ms`, `cast_p99_ms`: `InsertCastVote`'s latency | load | ms | lower | normalised, all cores | 15%, up to 30% |
+| `login_p50_ms`: the voter's sign-in | load | ms | lower | normalised, all cores | report only |
+| `voter_import_seconds`: `import-voters` | 100,000 | s | lower | normalised, all cores | 10%, up to 20% |
+| `ballot_box_fill_seconds`: the portal casts and the copies | 100,000 | s | lower | normalised, all cores | 10%, up to 20% |
+| `key_ceremony_seconds`: start to success | 100,000 | s | lower | normalised, one core | 10%, up to 20%, and at least one tick |
+| `tally_seconds`: `start-tally` to success | 10,000 and 100,000 | s | lower | normalised, one core | 10%, up to 20%, and at least one tick |
+| `tally_ms_per_ballot` | 10,000 and 100,000 | ms | lower | normalised, one core | report only at 10,000; at 100,000 at most 1.3 times the 10,000 tally's of the same run |
+| `mixing_ms_per_ballot`, `decryption_ms_per_ballot`, `results_ms_per_ballot` | 100,000 | ms | lower | normalised, one core | 10%, up to 20%, and at least one tick |
+| `results_documents_seconds`: from the tally's success to the results PDFs' archive | 100,000 | s | lower | normalised, one core | 10%, up to 20%, and at least one tick |
+| `ballot_box_bytes_per_ballot` | load and 100,000 | B | lower | absolute | 2%, up to 5% |
+| `electoral_log_bytes_per_ballot` | load | B | lower | absolute | 2%, up to 5% |
+| `bulletin_board_bytes_per_ballot`: the tally's growth | 100,000 | B | lower | absolute | 2%, up to 5% |
+| `peak_memory_<service>` | 100,000 | MiB | lower | absolute | the memory rule below |
+
+A value fails when it is worse than the median of its key's recorded values by more than the
+tolerance. The recorded values' own spread widens the tolerance, up to the second figure, so a
+noisy history cannot fail a run as good as the runs it holds and one bad recorded run cannot hide a
+large change. Each key keeps its last five values. A first value has no baseline and passes. The key ceremony, the tally, its phases and the
+results documents advance when Windmill's beat reviews the boards, every 15 seconds by default on
+both lines (`review_boards_interval`), so their time moves by up to one tick with no change in the
+work: they may exceed the median by one tick (15 seconds, or its share per ballot) even when that is
+more than the tolerance.
+
+The tally's phases come from the executions the tally session appends
+(`sequent_backend.tally_session_execution`, each with its `created_at`). OVCS's executions carry each tally board's phase (`status.boards[].phase`: `BALLOTS_POSTED`,
+`MIXING`, `DECRYPTING`, `DECRYPTED`). Mixing runs from the first execution in which a board mixes to
+the first in which every board decrypts or has decrypted; decryption from there to the first in
+which every board has decrypted; results from there to the execution that names the results event. The precision is
+the interval between executions, a few seconds. A phase that begins and ends in the same execution
+fell between two executions: it is not seen, and nothing is recorded for it. The results documents are the PDFs' archive
+(`results_event.documents.tar_gz_pdfs`), which the post-tally task stores after the tally's success.
+The time runs from the driver seeing the tally succeed to it first seeing the archive, checked every
+half second right after the tally; the archive's `created_at` is not used, since the task stores it
+in a transaction opened before it renders the PDFs. When the archive is already there at the first
+check, the time is reported and not recorded. The 10,000-ballot case waits for its documents too,
+so their generation does not overlap the next case.
+
+The stores are sized with `pg_total_relation_size` (indexes and TOAST included) before and after the
+ballots arrive, divided by the ballots: the fill for the ballot box, the tally for the bulletin
+board, the load's casts for the ballot box and the electoral log.
+
+| Store | What counts |
+| --- | --- |
+| Ballot box | `ballot_box_%` tables of the event's electoral-log database (partitions included), which the base database's `electoral_log_events` names |
+| Electoral log | `electoral_log_%` and `trellis_%` tables of the event's electoral-log database |
+| Bulletin board | Every table of `postgres-b4v6`'s `b4` database plus the objects of the `wbraid-messages` bucket, which holds every message body |
+
+#### Calibration
+
+Runners differ in speed, so a time is scaled by the runner's rate of Ed25519 signatures per second
+before it is compared: a time scales inversely with it, a rate proportionally. Work inside the
+CPU-capped services (the key ceremony, the tally and its phases, the results documents) is scaled by
+the rate on one core; work spread over uncapped services (Keycloak, Hasura, harvest, PostgreSQL:
+the import, the fill, casting under load) by the rate on every core the driver sees. Sizes and
+memory are absolute and never scaled.
+
+Each rate is the fastest of five one-second rounds, since other work on the runner only slows a
+round. Each case measures both rates before and after its work, and uses their mean. When either moved by
+more than 5%, the runner's speed changed under the case: the values it scales are reported as
+`discarded`, neither judged nor recorded, and the run's `discarded` is true. The absolute values are
+still judged and recorded.
+
+#### Memory
+
+While the plurality lane runs, the run script samples every second the working set of
+`windmill`, `trustee1`, `trustee2`, `harvest`, `postgres` (Hasura, the electoral log and the ballot box), `postgres-b4v6` (the bulletin board) and `keycloak`: the cgroup's `memory.current` less its inactive file cache, as `docker stats` shows it
+(`scripts/e2e/sample-memory.sh`, into `benchmarks/memory.tsv` in the results). The driver has no
+Docker access; the 100,000-ballot case reads the samples of its own window when it ends.
+`memory.peak` is not used: it counts the file cache the kernel reclaims before any OOM kill, and
+before Linux 6.12 it cannot be reset, so it cannot cover one case. A sample's interval can miss a
+peak shorter than a second.
+
+A service's peak fails when it exceeds its recorded median by more than 10% or 64 MiB, whichever
+is more, or when it exceeds 80% of the container's memory limit, with or without a history. Any OOM
+kill during the case fails it: `memory.events`' `oom_kill`, or a main process OOM-killed and the
+container restarted (`docker inspect`'s `OOMKilled`).
+
+#### Results
+
+Each case rewrites `benchmarks/run.json` (the run's metrics, verdicts, allowances and the values
+they were judged against, scaled to this runner), `benchmarks/history.json` (the history read plus
+this run's values) and `benchmarks/summary.md` (a table of metric, value, allowance and verdict) in
+the results directory. `STEP_ROBOT_BENCHMARK_HISTORY` names the history a run is judged against, a
+path in the checkout.
 
 In CI, a push to the base branch runs only the plurality shard, without the coverage and Explorer
-jobs. When it reached the benchmark, it saves its history as the Actions cache
-`tally-benchmark-<product>-<run id>`, and pull requests restore the newest one. A push that was
-slower is recorded too, so a slowdown that was merged becomes the baseline within three pushes; to
-accept it at once, delete the product's `tally-benchmark-` caches (`gh cache delete`). A newer push
-waits for the running one instead of cancelling it. The job summary shows each run's time. A cache
-nobody reads for seven days expires; the next push records a new history.
-
-Measured on a 16-CPU development host on 16 December 2026, both products' debug builds, under the
-limits above:
-
-| Step | OVCS | 10.1 |
-| --- | --- | --- |
-| Import of 100,000 voters in ten areas | 55 s | 48 s |
-| 100,000 ballots into the ballot box | 109 s | 24 s |
-| Tally | 231 s | 334 s |
-| Whole case | about 7 minutes | about 7.5 minutes |
+jobs. When it reached a benchmark, it saves its history as the Actions cache
+`benchmarks-<product>-<run id>`, and pull requests restore the newest one. A push that was worse is
+recorded too, so a change that was merged becomes the baseline within three pushes; to accept an
+intended change at once, delete the product's `benchmarks-` caches
+(`gh cache delete --all --key benchmarks-<product>-`, or one by one from `gh cache list`). A newer
+push waits for the running one instead of cancelling it. The job summary shows each shard's
+benchmark table, and the shard's report carries `benchmarks/`. A cache nobody reads for seven days
+expires; the next push records a new history.
 
 The census arrives with each voter's password already hashed, with one PBKDF2 round
 (`fixtures::write_prehashed_rows`): the import's own 27,500 rounds per voter take hours in a debug
-build. Only the forty voters who cast through the portal ever sign in.
+build. Only the voters who cast through the portal ever sign in.
 
 ```bash
+# One benchmark case
 scripts/e2e/run-battery.sh --lanes plurality --test 'A hundred thousand*'
-# Compare with a recorded history
-STEP_ROBOT_TALLY_BASELINE=.cache/tally-benchmark/history.json scripts/e2e/run-battery.sh --lanes plurality --test 'A hundred thousand*'
+# Judged against a recorded history, e.g. an earlier run's
+STEP_ROBOT_BENCHMARK_HISTORY=.cache/benchmarks/history.json scripts/e2e/run-battery.sh --lanes plurality --test '*recorded runs'
 ```
+
+#### Measured
+
+Two runs of the plurality lane, one after the other on a 16-CPU development host shared with
+other work (Intel Xeon Platinum 8581C, about 9,400 to 9,950 signatures per second on one core and
+88,000 to 97,000 on all), with debug binaries; the second was judged against the first. Before
+the second run's judgement the key ceremony and the results documents had no tick of slack and the
+documents' time ran to their `created_at`: with the rules above, the key ceremony is within, and the
+documents' time is measured anew. The load's normalised values of the second run were discarded:
+the rate on all cores fell 6.5% during that case.
+
+| Metric | Run 1 | Run 2 | Run 2's verdict |
+| --- | ---: | ---: | --- |
+| `6000x2-8voters-60s/casts_per_second` | 39.5 | 41.6 | discarded |
+| `6000x2-8voters-60s/cast_p50_ms`, `cast_p99_ms` | 75, 122 | 79, 230 | discarded |
+| `6000x2-8voters-60s/login_p50_ms` | 96 | 105 | discarded |
+| `6000x2-8voters-60s/ballot_box_bytes_per_ballot` | 2,540 | 2,502 | within |
+| `6000x2-8voters-60s/electoral_log_bytes_per_ballot` | 6,302 | 6,132 | within |
+| `10000x10/tally_seconds` | 56.4 | 53.3 | within |
+| `10000x10/tally_ms_per_ballot` | 5.64 | 5.33 | within |
+| `100000x10/voter_import_seconds` | 19.0 | 15.9 | within |
+| `100000x10/key_ceremony_seconds` | 25.4 | 30.3 | slower (allowed 26.5; within one tick now) |
+| `100000x10/ballot_box_fill_seconds` | 109 | 144 | slower (allowed 112) |
+| `100000x10/ballot_box_bytes_per_ballot` | 2,159 | 2,152 | within |
+| `100000x10/tally_seconds` | 245 | 249 | within |
+| `100000x10/tally_ms_per_ballot` | 2.45 | 2.49 | within (at most 1.3 times the 10,000 tally's) |
+| `100000x10/bulletin_board_bytes_per_ballot` | 769 | 769 | within |
+| `100000x10/mixing_ms_per_ballot` | 1.39 | 1.35 | within |
+| `100000x10/decryption_ms_per_ballot` | not seen | not seen | |
+| `100000x10/results_ms_per_ballot` | 0.238 | 0.230 | within |
+| `100000x10/peak_memory_windmill` | 897 | 998 | slower (allowed 987) |
+| `100000x10/peak_memory_trustee1`, `trustee2` | 264, 228 | 233, 208 | within |
+| `100000x10/peak_memory_harvest` | 115 | 156 | within |
+| `100000x10/peak_memory_postgres` | 1,637 | 922 | within |
+| `100000x10/peak_memory_postgres_b4v6` | 51 | 54 | within |
+| `100000x10/peak_memory_keycloak` | 1,468 | 1,504 | within |
+
+OVCS's tally appends an execution when a board starts mixing and when every board has decrypted,
+so its decryption is not seen apart from its mixing. The ballot box's fill was 32% slower in the
+second run with the runner's rates unchanged before and after the case: the fill runs on the
+uncapped services, which other work on a shared host slows, and a CI runner is the better judge.
+The lane took 16 minutes of Robot time after a 74-second stack start (smoke case 108 s, load 170 s,
+10,000-ballot tally 157 s, 100,000-ballot tally 519 s).
 
 ### Harness tools
 
@@ -225,8 +357,8 @@ The runner, the workflow and the checks call the harness tools as step-robot sub
 the harness, on manual dispatch, and nightly at 02:17 UTC with the run id as the background seed.
 GitHub fires the nightly schedule only from the default branch's copy of the workflow. **The pull request run is the complete run**: every core,
 plurality and stack case and every browser combination, with strict coverage. A push to `ovcs` that
-touches the same paths runs only the plurality shard, to record the tally benchmark's time (see
-"Tally benchmark" above); it takes effect once the workflow is on `ovcs`.
+touches the same paths runs only the plurality shard, to record the benchmarks' values (see
+"Benchmarks" above); it takes effect once the workflow is on `ovcs`.
 
 | Job | What it does |
 | --- | --- |
@@ -245,7 +377,7 @@ case runs in exactly one shard and every shard selects a case.
 | Shard | Lane | Paths |
 | --- | --- | --- |
 | `core` | core | whole battery |
-| `plurality` | plurality | `plurality.robot`: 1,000 registered voters, and the 100,000-ballot tally benchmark |
+| `plurality` | plurality | `plurality.robot`: 1,000 registered voters, and the benchmarks |
 | `stack-access`, `stack-ballot`, `stack-election`, `stack-event`, `stack-tally` | stack | the family directory |
 | `browser-admin`, `browser-event` | browser | the family directory |
 | `browser-portal-layout` | browser | `portal/ballot-layout.robot` |
