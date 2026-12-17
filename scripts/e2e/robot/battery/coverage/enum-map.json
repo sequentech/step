@@ -181,7 +181,7 @@
       "field": "election.status.lifecycle_windows",
       "enum": "LifecycleWindowState",
       "product": "ovcs",
-      "rationale": "Lifecycle state, not configuration: the scheduled lifecycle window events open and close each window (packages/windmill/src/tasks/manage_election_lifecycle_window.rs `.get_or_insert_with(BTreeMap::new)`), and the field index has no row for the schedule, which the lifecycle battery covers through its dates."
+      "rationale": "Lifecycle state, not configuration: the scheduled lifecycle window events open and close each window (packages/windmill/src/tasks/manage_election_lifecycle_window.rs `pub fn set_window(` > `.lifecycle_windows`), and the field index has no row for the schedule, which the lifecycle battery covers through its dates."
     },
     {
       "enum": "CredentialInputPolicy",

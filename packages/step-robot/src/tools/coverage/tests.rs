@@ -1152,10 +1152,10 @@ fn the_reviewed_index_pins_rows_scopes_domains_and_levels() {
         let rows = index_rows(&index, Some(&mut excluded), branch_of(&named)).unwrap();
         let domains: Vec<_> = rows.iter().filter(|row| !row.discrete.is_empty()).collect();
         let scopes: BTreeSet<&Option<String>> = rows.iter().map(|row| &row.scope).collect();
-        assert_eq!((rows.len(), scopes.len(), domains.len()), (224, 34, 96));
+        assert_eq!((rows.len(), scopes.len(), domains.len()), (225, 34, 97));
         assert_eq!(
             domains.iter().map(|row| row.discrete.len()).sum::<usize>(),
-            233
+            235
         );
         assert_eq!(excluded.values().sum::<usize>(), 31);
         return;
