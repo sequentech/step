@@ -1,15 +1,17 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use crate::services::consolidation::aes_256_cbc_encrypt::encrypt_file_aes_256_cbc;
 use crate::types::error::Result;
 use anyhow::Context;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 use flate2::Compression;
 use sequent_core::util::temp_path::generate_temp_file;
-use std::fs::File;
+use std::fs::{self, File};
+use std::io::{BufWriter, Write};
 use std::path::Component;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tempfile::{tempdir_in, TempDir, TempPath};
 use tracing::{event, instrument, Level};
 
@@ -75,6 +77,133 @@ pub fn create_archive_from_folder(
     );
 
     Ok((tar_file_temp_path, tar_file_str, file_size))
+}
+
+/// How one entry of a folder is written by [`create_mapped_archive_from_folder`].
+pub struct ArchiveEntryPlan {
+    /// Path of the entry in the archive.
+    pub name: PathBuf,
+    /// When set, the file is stored encrypted with this password.
+    pub encryption_password: Option<String>,
+}
+
+/// Like [`create_archive_from_folder`], with each entry's archive path (and
+/// optional encryption) chosen by `plan`, which receives the path relative to
+/// `folder_path` and whether it is a directory. The folder is read once and
+/// left untouched: nothing is copied or renamed on disk. Entries are written
+/// in the same order as [`tar::Builder::append_dir_all`] does.
+#[instrument(err, skip(plan))]
+pub fn create_mapped_archive_from_folder<F>(
+    folder_path: &Path,
+    compress: bool,
+    mut plan: F,
+) -> Result<(TempPath, String, u64)>
+where
+    F: FnMut(&Path, bool) -> anyhow::Result<ArchiveEntryPlan>,
+{
+    if !folder_path.is_dir() {
+        return Err(format!(
+            "Path doesn't exist or it's not a folder: {}",
+            folder_path.display()
+        )
+        .into());
+    }
+    let extension = if compress { ".tar.gz" } else { ".tar" };
+    let tar_temp_file = generate_temp_file("tally-", extension)
+        .with_context(|| format!("Error generating temporary {} file", extension))?;
+    let file_write_handle = tar_temp_file
+        .reopen()
+        .with_context(|| "Couldn't reopen temporary file for writing")?;
+    let tar_file_temp_path = tar_temp_file.into_temp_path();
+    let tar_file_str = tar_file_temp_path.to_string_lossy().to_string();
+    let encrypted_dir =
+        tempfile::tempdir().with_context(|| "Error creating a directory for encrypted files")?;
+
+    let writer = BufWriter::new(&file_write_handle);
+    if compress {
+        let mut tar_builder = tar::Builder::new(GzEncoder::new(writer, Compression::fast()));
+        append_mapped_folder(
+            &mut tar_builder,
+            folder_path,
+            encrypted_dir.path(),
+            &mut plan,
+        )?;
+        tar_builder
+            .into_inner()?
+            .finish()?
+            .into_inner()
+            .map_err(|err| err.into_error())?;
+    } else {
+        let mut tar_builder = tar::Builder::new(writer);
+        append_mapped_folder(
+            &mut tar_builder,
+            folder_path,
+            encrypted_dir.path(),
+            &mut plan,
+        )?;
+        tar_builder
+            .into_inner()?
+            .into_inner()
+            .map_err(|err| err.into_error())?;
+    }
+    file_write_handle.sync_all()?;
+
+    let file_size = file_write_handle
+        .metadata()
+        .with_context(|| "Failed to get metadata from temporary archive file")?
+        .len();
+    event!(
+        Level::INFO,
+        "Archive file ({}) size: {} bytes",
+        extension,
+        file_size
+    );
+
+    Ok((tar_file_temp_path, tar_file_str, file_size))
+}
+
+fn append_mapped_folder<W, F>(
+    tar_builder: &mut tar::Builder<W>,
+    folder_path: &Path,
+    encrypted_dir: &Path,
+    plan: &mut F,
+) -> anyhow::Result<()>
+where
+    W: Write,
+    F: FnMut(&Path, bool) -> anyhow::Result<ArchiveEntryPlan>,
+{
+    // Same traversal as tar's append_dir_all (which follows symlinks), so
+    // the entries come in the same order as in an archive of the folder.
+    let mut stack = vec![(folder_path.to_path_buf(), true)];
+    while let Some((source, is_dir)) = stack.pop() {
+        let relative = source.strip_prefix(folder_path)?;
+        if is_dir || source.is_dir() {
+            for entry in fs::read_dir(&source)? {
+                let entry = entry?;
+                stack.push((entry.path(), entry.file_type()?.is_dir()));
+            }
+            if relative != Path::new("") {
+                let entry_plan = plan(relative, true)?;
+                tar_builder.append_dir(&entry_plan.name, &source)?;
+            }
+            continue;
+        }
+        let entry_plan = plan(relative, false)?;
+        match entry_plan.encryption_password {
+            None => tar_builder.append_path_with_name(&source, &entry_plan.name)?,
+            Some(password) => {
+                let encrypted = encrypted_dir.join("encrypted");
+                encrypt_file_aes_256_cbc(
+                    &source.to_string_lossy(),
+                    &encrypted.to_string_lossy(),
+                    &password,
+                )?;
+                tar_builder.append_path_with_name(&encrypted, &entry_plan.name)?;
+                fs::remove_file(&encrypted)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Decompresses/extracts a .tar.gz or .tar file into a temporary directory, returning the directory path.

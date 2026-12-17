@@ -115,6 +115,92 @@ pub async fn traversal_find_secrets_for_files(
     Ok(report_secrets_map)
 }
 
+/// Election ids named by `election__<name>__<id>` folders in a renamed path.
+fn election_ids_in_path(election_id_regex: &Regex, path: &Path) -> Vec<String> {
+    path.to_string_lossy()
+        .lines()
+        .filter_map(|line| {
+            election_id_regex
+                .captures(line)
+                .and_then(|cap| cap.get(1).map(|m| m.as_str().to_string()))
+        })
+        .collect()
+}
+
+fn renamed_election_id_regex() -> Regex {
+    Regex::new(r"election__[a-zA-Z0-9\s\-\_]*__([0-9a-fA-F\-]{36})").unwrap()
+}
+
+/// The first report of `report_type` that applies to one of `election_ids`,
+/// or to any election when `election_ids` is `None`.
+pub fn find_report_for_encryption<'a>(
+    all_reports: &'a [Report],
+    report_type: &ReportType,
+    election_ids: Option<&[String]>,
+) -> Option<&'a Report> {
+    let report_type = report_type.to_string();
+    all_reports.iter().find(|report| {
+        report.report_type == report_type
+            && match election_ids {
+                Some(election_ids) => report
+                    .election_id
+                    .as_ref()
+                    .is_some_and(|election_id| election_ids.contains(election_id)),
+                None => true,
+            }
+    })
+}
+
+/// Decides, for the files of a renamed tally folder, which ones are
+/// encrypted and with which password, as [`traversal_encrypt_files`] does.
+pub struct RenamedFileEncryption<'a> {
+    report_secrets_map: &'a HashMap<String, String>,
+    all_reports: &'a [Report],
+    election_id_regex: Regex,
+}
+
+impl<'a> RenamedFileEncryption<'a> {
+    pub fn new(report_secrets_map: &'a HashMap<String, String>, all_reports: &'a [Report]) -> Self {
+        RenamedFileEncryption {
+            report_secrets_map,
+            all_reports,
+            election_id_regex: renamed_election_id_regex(),
+        }
+    }
+
+    /// The password to encrypt the file at `renamed_path` with, if any. The
+    /// encrypted file is named `<file name>.enc`.
+    pub fn password_for(&self, renamed_path: &Path) -> Result<Option<String>> {
+        let Some(file_name) = renamed_path.file_name().and_then(|name| name.to_str()) else {
+            return Ok(None);
+        };
+        let Some(report_type) =
+            get_file_report_type(file_name).context("Error getting file report type")?
+        else {
+            return Ok(None);
+        };
+        let election_ids = election_ids_in_path(&self.election_id_regex, renamed_path);
+        let Some(report) =
+            find_report_for_encryption(self.all_reports, &report_type, Some(&election_ids))
+        else {
+            return Ok(None);
+        };
+        if report.encryption_policy != EReportEncryption::ConfiguredPassword {
+            return Ok(None);
+        }
+        self.report_secrets_map
+            .get(&report.id)
+            .cloned()
+            .map(Some)
+            .ok_or_else(|| anyhow!("Encryption password not found"))
+    }
+}
+
+/// The name of the encrypted copy of `path`.
+pub fn encrypted_file_path(path: &str) -> String {
+    format!("{}.enc", path)
+}
+
 /// Encrypts all eligible files in a directory
 #[instrument(err, skip_all)]
 pub async fn traversal_encrypt_files(
@@ -126,41 +212,14 @@ pub async fn traversal_encrypt_files(
         return Err(anyhow!("The provided path is not a directory"));
     }
 
-    let entries = WalkDir::new(folder_path).into_iter().filter_map(|e| e.ok());
-    let election_id_regex =
-        Regex::new(r"election__[a-zA-Z0-9\s\-\_]*__([0-9a-fA-F\-]{36})").unwrap();
-
-    for entry in entries {
+    let encryption = RenamedFileEncryption::new(&report_secrets_map, all_reports);
+    for entry in WalkDir::new(folder_path).into_iter().filter_map(|e| e.ok()) {
         let path = entry.path();
-
-        if path.is_file() {
-            if let Some(file_name) = path.file_name().and_then(|name| name.to_str()) {
-                let report_type =
-                    get_file_report_type(file_name).context("Error getting file report type")?;
-
-                // Use the regex to extract the election_id
-                let election_ids = path
-                    .to_string_lossy()
-                    .lines()
-                    .filter_map(|line| {
-                        election_id_regex
-                            .captures(line)
-                            .and_then(|cap| cap.get(1).map(|m| m.as_str().to_string()))
-                    })
-                    .collect::<Vec<String>>();
-
-                if let Some(report_type) = report_type {
-                    encrypt_directory_contents(
-                        &report_secrets_map,
-                        Some(election_ids),
-                        report_type,
-                        &path.to_string_lossy().to_string(),
-                        all_reports,
-                    )
-                    .await
-                    .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?;
-                }
-            }
+        if !path.is_file() {
+            continue;
+        }
+        if let Some(encryption_password) = encryption.password_for(path)? {
+            encrypt_file_inner(&path.to_string_lossy(), &encryption_password)?;
         }
     }
 
@@ -177,22 +236,7 @@ pub async fn encrypt_directory_contents_sql(
     old_path: &str,
     all_reports: &Vec<Report>,
 ) -> Result<String> {
-    let report = all_reports
-        .iter()
-        .find(|report| {
-            report.report_type == report_type.to_string() && {
-                if let Some(election_ids) = &election_ids {
-                    if let Some(election_id) = &report.election_id {
-                        election_ids.contains(&election_id)
-                    } else {
-                        false
-                    }
-                } else {
-                    true
-                }
-            }
-        })
-        .cloned();
+    let report = find_report_for_encryption(all_reports, &report_type, election_ids.as_deref());
     info!("Report: {:?}", report);
 
     let upload_path = if let Some(report) = report {
@@ -232,22 +276,7 @@ pub async fn encrypt_directory_contents(
     old_path: &str,
     all_reports: &Vec<Report>,
 ) -> Result<String> {
-    let report = all_reports
-        .iter()
-        .find(|report| {
-            report.report_type == report_type.to_string() && {
-                if let Some(election_ids) = &election_ids {
-                    if let Some(election_id) = &report.election_id {
-                        election_ids.contains(&election_id)
-                    } else {
-                        false
-                    }
-                } else {
-                    true
-                }
-            }
-        })
-        .cloned();
+    let report = find_report_for_encryption(all_reports, &report_type, election_ids.as_deref());
 
     info!("Report: {:?}", report);
 
@@ -273,7 +302,7 @@ pub async fn encrypt_directory_contents(
 
 #[instrument(err, skip_all)]
 pub fn encrypt_file_inner(old_path: &str, encryption_password: &str) -> Result<String> {
-    let new_path = format!("{}.enc", old_path);
+    let new_path = encrypted_file_path(old_path);
 
     encrypt_file_aes_256_cbc(old_path, &new_path, encryption_password)
         .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?;

@@ -2,10 +2,10 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::encrypter::{
-    encrypt_directory_contents, encrypt_directory_contents_sql, get_file_report_type,
-    traversal_encrypt_files, traversal_find_secrets_for_files,
+    encrypt_directory_contents_sql, encrypted_file_path, get_file_report_type,
+    traversal_find_secrets_for_files, RenamedFileEncryption,
 };
-use super::renamer::rename_folders;
+use super::renamer::FolderRenamer;
 use crate::postgres::document::get_document;
 use crate::postgres::reports::Report;
 use crate::postgres::reports::{get_reports_by_election_event_id, ReportType};
@@ -19,9 +19,11 @@ use crate::{
         results_event::update_results_event_documents,
     },
     services::{
-        compress::create_archive_from_folder,
+        compress::{
+            create_archive_from_folder, create_mapped_archive_from_folder, ArchiveEntryPlan,
+        },
         documents::upload_and_return_document,
-        folders::{copy_to_temp_dir, RemoveFileOnDrop},
+        folders::RemoveFileOnDrop,
     },
 };
 use anyhow::{anyhow, Context, Result};
@@ -327,22 +329,13 @@ impl GenerateResultDocuments for Vec<ElectionReportDataComputed> {
             .map_err(|_| anyhow!("Error encrypting file"))?;
 
             let handle = tokio::task::spawn_blocking(move || {
-                let path = Path::new(&tar_gz_path);
-                let temp_dir = copy_to_temp_dir(&path.to_path_buf())?;
-                let mut temp_dir_path = temp_dir.path().to_path_buf();
-                let renames = rename_map.unwrap_or(HashMap::new());
-                let report_secrets_map = report_secrets_map.clone();
-                rename_folders(&renames, &temp_dir_path)?;
-                // Execute asynchronous encryption
-                tokio::runtime::Handle::current().block_on(async {
-                    traversal_encrypt_files(report_secrets_map, &temp_dir_path, &all_reports_clone)
-                        .await
-                        .map_err(|err| anyhow!("Error encrypting file"))?;
-
-                    Ok::<_, anyhow::Error>(())
-                })?;
-
-                create_archive_from_folder(&temp_dir_path, false)
+                let renames = rename_map.unwrap_or_default();
+                create_renamed_archive(
+                    Path::new(&tar_gz_path),
+                    &renames,
+                    &report_secrets_map,
+                    &all_reports_clone,
+                )
             });
 
             // Await the result
@@ -685,6 +678,39 @@ impl GenerateResultDocuments for ReportDataComputed {
     }
 }
 
+/// Archives the tally folder with its folders renamed by `renames` and the
+/// files that reports configure with a password encrypted, in one pass over
+/// the folder.
+fn create_renamed_archive(
+    folder_path: &Path,
+    renames: &HashMap<String, String>,
+    report_secrets_map: &HashMap<String, String>,
+    all_reports: &[Report],
+) -> Result<(tempfile::TempPath, String, u64)> {
+    let renamer = FolderRenamer::new(renames);
+    let encryption = RenamedFileEncryption::new(report_secrets_map, all_reports);
+    let archive = create_mapped_archive_from_folder(folder_path, false, |relative, is_dir| {
+        let name = renamer.rename_relative_path(relative, is_dir);
+        if is_dir {
+            return Ok(ArchiveEntryPlan {
+                name,
+                encryption_password: None,
+            });
+        }
+        match encryption.password_for(&name)? {
+            Some(password) => Ok(ArchiveEntryPlan {
+                name: PathBuf::from(encrypted_file_path(&name.to_string_lossy())),
+                encryption_password: Some(password),
+            }),
+            None => Ok(ArchiveEntryPlan {
+                name,
+                encryption_password: None,
+            }),
+        }
+    })?;
+    Ok(archive)
+}
+
 #[instrument(skip(results, areas), err)]
 pub fn generate_ids_map(
     results: &Vec<ElectionReportDataComputed>,
@@ -692,11 +718,7 @@ pub fn generate_ids_map(
     default_language: &str,
 ) -> Result<HashMap<String, String>> {
     let mut rename_map: HashMap<String, String> = HashMap::new();
-    let election_reports = results
-        .into_iter()
-        .map(|result| result.reports.clone())
-        .flat_map(|inner_vec| inner_vec)
-        .collect::<Vec<ReportDataComputed>>();
+    let election_reports = results.iter().flat_map(|result| result.reports.iter());
 
     const UUID_LEN: usize = 36;
     // Account for each folder prefix so that prefix + name + __ + uuid <= FOLDER_MAX_CHARS
@@ -717,7 +739,7 @@ pub fn generate_ids_map(
             ),
         );
 
-        if let Some(contest) = election_report.contest.clone() {
+        if let Some(contest) = election_report.contest.as_ref() {
             let contest_name = contest.get_name(default_language);
             rename_map.insert(
                 contest.id.clone(),
@@ -1040,6 +1062,206 @@ mod tests {
             total_votes: 0,
             blank_ballots: None,
             reports: vec![report],
+        }
+    }
+
+    mod renamed_archive {
+        use super::super::*;
+        use crate::postgres::reports::Report;
+        use crate::services::ceremonies::encrypter::traversal_encrypt_files;
+        use crate::services::consolidation::aes_256_cbc_encrypt::decrypt_file_aes_256_cbc;
+        use crate::services::folders::copy_to_temp_dir;
+        use crate::services::reports::template_renderer::EReportEncryption;
+        use std::collections::BTreeMap;
+        use std::io::Read;
+        use walkdir::WalkDir;
+
+        const ELECTION: &str = "00000001-0000-4000-8000-000000000001";
+        const CONTEST: &str = "00000002-0000-4000-8000-000000000001";
+        const AREA_1: &str = "00000003-0000-4000-8000-000000000001";
+        const AREA_2: &str = "00000003-0000-4000-8000-000000000002";
+        const PASSWORD: &str = "test-password";
+
+        fn tally_folder() -> tempfile::TempDir {
+            let root = tempfile::tempdir().unwrap();
+            let write = |relative: &str, content: &str| {
+                let path = root.path().join(relative);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, content).unwrap();
+            };
+            write("velvet-config.json", "{}");
+            let reports = format!("output/velvet-generate-reports/election__{ELECTION}");
+            write(&format!("{reports}/report.json"), "election json");
+            write(&format!("{reports}/report.html"), "election html");
+            write(&format!("{reports}/all_areas/all_areas_results.json"), "[]");
+            for area in [AREA_1, AREA_2] {
+                write(&format!("{reports}/area__{area}/report.json"), area);
+                write(
+                    &format!("{reports}/contest__{CONTEST}/area__{area}/report.json"),
+                    &format!("{CONTEST} {area}"),
+                );
+                write(
+                    &format!("{reports}/contest__{CONTEST}/area__{area}/ballot_images.html"),
+                    &format!("images {area}"),
+                );
+            }
+            write(&format!("{reports}/contest__{CONTEST}/report.pdf"), "pdf");
+            write(
+                &format!("output/velvet-decode-ballots/election__{ELECTION}/contest__{CONTEST}/area__{AREA_1}/decoded_ballots.json"),
+                "[]",
+            );
+            fs::create_dir_all(root.path().join("output/empty-folder")).unwrap();
+            root
+        }
+
+        fn rename_map() -> HashMap<String, String> {
+            HashMap::from([
+                (
+                    ELECTION.to_string(),
+                    format!("General Election__{ELECTION}"),
+                ),
+                (CONTEST.to_string(), format!("Mayor (Round 1)__{CONTEST}")),
+                (
+                    AREA_1.to_string(),
+                    format!("{:.30}__{AREA_1}", "North District"),
+                ),
+            ])
+        }
+
+        fn reports() -> Vec<Report> {
+            vec![Report {
+                id: "report-1".to_string(),
+                election_event_id: String::new(),
+                tenant_id: String::new(),
+                election_id: Some(ELECTION.to_string()),
+                report_type: ReportType::BALLOT_IMAGES.to_string(),
+                template_alias: None,
+                encryption_policy: EReportEncryption::ConfiguredPassword,
+                cron_config: None,
+                created_at: Default::default(),
+                permission_label: None,
+            }]
+        }
+
+        /// The folder renaming as it was: every directory, deepest first,
+        /// renamed on disk with every key of the map.
+        fn rename_folders_reference(replacements: &HashMap<String, String>, folder: &Path) {
+            let mut directories: Vec<_> = WalkDir::new(folder)
+                .min_depth(1)
+                .into_iter()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_type().is_dir())
+                .collect();
+            directories.sort_by(|a, b| b.depth().cmp(&a.depth()));
+            for entry in directories {
+                let dir_name = entry.file_name().to_string_lossy().into_owned();
+                let mut new_dir_name = dir_name.clone();
+                for (from, to) in replacements {
+                    new_dir_name = new_dir_name.replace(from, to);
+                }
+                let new_dir_name = FolderRenamer::new(&HashMap::new()).rename(&new_dir_name);
+                if new_dir_name != dir_name {
+                    fs::rename(entry.path(), entry.path().with_file_name(new_dir_name)).unwrap();
+                }
+            }
+        }
+
+        /// Entry names in archive order, and each entry's kind and content
+        /// (decrypted for `.enc` files).
+        fn read_archive(path: &Path) -> (Vec<String>, BTreeMap<String, (bool, Vec<u8>)>) {
+            let scratch = tempfile::tempdir().unwrap();
+            let mut archive = tar::Archive::new(fs::File::open(path).unwrap());
+            let mut order = vec![];
+            let mut entries = BTreeMap::new();
+            for entry in archive.entries().unwrap() {
+                let mut entry = entry.unwrap();
+                let name = entry.path().unwrap().display().to_string();
+                let is_dir = entry.header().entry_type().is_dir();
+                let mut content = vec![];
+                entry.read_to_end(&mut content).unwrap();
+                if name.ends_with(".enc") {
+                    let encrypted = scratch.path().join("in.enc");
+                    let decrypted = scratch.path().join("out");
+                    fs::write(&encrypted, &content).unwrap();
+                    decrypt_file_aes_256_cbc(
+                        &encrypted.to_string_lossy(),
+                        &decrypted.to_string_lossy(),
+                        PASSWORD,
+                    )
+                    .unwrap();
+                    content = fs::read(&decrypted).unwrap();
+                }
+                order.push(name.clone());
+                entries.insert(name, (is_dir, content));
+            }
+            (order, entries)
+        }
+
+        #[tokio::test]
+        async fn renamed_archive_has_the_entries_of_the_copy_rename_and_encrypt_pipeline() {
+            let folder = tally_folder();
+            let renames = rename_map();
+            let secrets = HashMap::from([("report-1".to_string(), PASSWORD.to_string())]);
+            let all_reports = reports();
+
+            let copy = copy_to_temp_dir(&folder.path().to_path_buf()).unwrap();
+            rename_folders_reference(&renames, copy.path());
+            traversal_encrypt_files(secrets.clone(), copy.path(), &all_reports)
+                .await
+                .unwrap();
+            let (reference_path, _, _) = create_archive_from_folder(copy.path(), false).unwrap();
+
+            let (new_path, _, _) =
+                create_renamed_archive(folder.path(), &renames, &secrets, &all_reports).unwrap();
+
+            let (_, reference) = read_archive(&reference_path);
+            let (new_order, new) = read_archive(&new_path);
+            assert_eq!(
+                reference.keys().collect::<Vec<_>>(),
+                new.keys().collect::<Vec<_>>()
+            );
+            assert_eq!(reference, new);
+            let encrypted: Vec<_> = new.keys().filter(|name| name.ends_with(".enc")).collect();
+            assert_eq!(encrypted.len(), 2, "{encrypted:?}");
+            assert!(encrypted
+                .iter()
+                .any(|name| name.contains("area__North_District__")));
+
+            // Same order as an archive of the original folder.
+            let (original_path, _, _) = create_archive_from_folder(folder.path(), false).unwrap();
+            let (original_order, _) = read_archive(&original_path);
+            let renamer = FolderRenamer::new(&renames);
+            let encryption = RenamedFileEncryption::new(&secrets, &all_reports);
+            let expected_order: Vec<String> = original_order
+                .iter()
+                .map(|name| {
+                    let is_dir = folder.path().join(name).is_dir();
+                    let renamed = renamer.rename_relative_path(Path::new(name), is_dir);
+                    let renamed = renamed.display().to_string();
+                    match (
+                        is_dir,
+                        encryption.password_for(Path::new(&renamed)).unwrap(),
+                    ) {
+                        (false, Some(_)) => encrypted_file_path(&renamed),
+                        _ => renamed,
+                    }
+                })
+                .collect();
+            let new_order_without_slashes: Vec<String> = new_order
+                .iter()
+                .map(|name| name.trim_end_matches('/').to_string())
+                .collect();
+            let expected_order: Vec<String> = expected_order
+                .iter()
+                .map(|name| name.trim_end_matches('/').to_string())
+                .collect();
+            assert_eq!(new_order_without_slashes, expected_order);
+
+            // The tally folder itself is left as it was.
+            assert!(folder
+                .path()
+                .join(format!("output/velvet-generate-reports/election__{ELECTION}/contest__{CONTEST}/area__{AREA_1}/ballot_images.html"))
+                .is_file());
         }
     }
 
