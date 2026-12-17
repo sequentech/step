@@ -20,6 +20,18 @@
 //! run: its first [`STACK_BALLOTS`] ballots, and a contest's tie (a full
 //! instant-runoff tie or one for the last seats) settled by lot where the
 //! election would leave it to an external procedure, which pauses the tally.
+//!
+//! The lots stored with the results are checked against the reference's ties
+//! ([`check::differences`]) and redone from their seeds ([`lot::check_result`]):
+//! one seed per tally run, the one its results event records
+//! (`annotations.lot`, windmill's `set_results_event_lot`).
+//!
+//! One pinned election keeps a contest's tie left to an external procedure
+//! beside another contest's tie settled by lot: the tally pauses, an
+//! administrator resolves the tie (`step-cli step submit-tally-resolution`,
+//! the admin portal's `submit_tally_resolution` action), and the rerun must
+//! elect the candidate chosen and keep the candidate the first run's lot
+//! drew, carried from the first run's seed and results.
 
 use std::collections::HashMap;
 
@@ -29,7 +41,7 @@ use std::collections::BTreeMap;
 use super::check::{self, Scope as CheckScope};
 use super::document;
 use super::generate::{self, Plan};
-use super::lot;
+use super::lot::{self, ALGORITHM};
 use super::model::{Election, SheetStatus, TieBreaking};
 use super::reference::{self, ContestCount, Count, Tally};
 use super::report::{self, Lane};
@@ -37,7 +49,7 @@ use super::seed_of;
 use crate::exec::Ctx;
 use crate::libraries::battery_election::{BatteryElection, ERROR_LINE};
 use crate::libraries::fixtures::{self, repository_root};
-use crate::libraries::journeys::client::{Hasura, StepCli};
+use crate::libraries::journeys::client::{wait_until, Error, Hasura, StepCli};
 use crate::libraries::journeys::diagnostics;
 use crate::libraries::journeys::voting::{self, Portal};
 use crate::libraries::py::{self, assertion};
@@ -97,6 +109,26 @@ struct RandomElectionStack {
     /// Seeds to draw, or pinned elections (by file) with their election.
     sources: Vec<(String, Option<Election>, u64)>,
     runs: Vec<Run>,
+    /// The election whose tally waits for an external tie-break.
+    resolving: Option<Resolving>,
+}
+
+/// An election run as pinned, its ties as its contests leave them: the
+/// tally pauses on the tie an external procedure decides.
+struct Resolving {
+    /// Its file under the pinned elections.
+    file: String,
+    election: Election,
+    expected: Count,
+    /// The contest whose tie waits, and the one whose tie the lot settles.
+    waiting: usize,
+    by_lot: usize,
+    stored: Option<Stored>,
+    session: Option<String>,
+    /// The results the paused run stored.
+    first: Option<Json>,
+    /// The candidate the administrator chose.
+    chosen: Option<String>,
 }
 
 impl Library for RandomElectionStack {
@@ -123,6 +155,8 @@ fn on(
 
 /// Stored ids of the election's parts, by name.
 struct Stored {
+    /// The election's: the lots are drawn in its contests' scopes.
+    election: String,
     contests: Vec<String>,
     candidates: Vec<HashMap<String, String>>,
     areas: Vec<String>,
@@ -179,7 +213,9 @@ impl RandomElectionStack {
             .map(|area| find(&areas, &area.name, &|row: &Json| row.get("name").cloned()))
             .collect::<Result<Vec<_>, _>>()?;
         self.import_census(ctx, election)?;
+        let election_id = py::str(py::at(&py::single(self.base.elections.clone())?, "id")?);
         Ok(Stored {
+            election: election_id,
             contests: contest_ids,
             candidates: candidate_ids,
             areas: area_ids,
@@ -445,7 +481,8 @@ impl RandomElectionStack {
         Ok(())
     }
 
-    fn tally(&mut self, ctx: &mut Ctx<'_>) -> Result<Json, Failure> {
+    /// Starts the electoral results tally; returns its session.
+    fn start_tally(&mut self, ctx: &mut Ctx<'_>) -> Result<String, Failure> {
         self.base.wait_for_ballot_box_seals(ctx, SEAL_SECONDS)?;
         let event = self.base.event()?;
         let (_, output) = self.base.step(
@@ -459,7 +496,11 @@ impl RandomElectionStack {
             ],
             true,
         )?;
-        let session = StepCli::last_id(&output)?;
+        StepCli::last_id(&output)
+    }
+
+    fn tally(&mut self, ctx: &mut Ctx<'_>) -> Result<Json, Failure> {
+        let session = self.start_tally(ctx)?;
         self.base.completed(
             ctx,
             "sequent_backend_tally_session",
@@ -467,39 +508,12 @@ impl RandomElectionStack {
             "Electoral results tally",
             TALLY_SECONDS,
         )?;
-        let admin = Hasura::admin()?;
-        let execution = py::single(admin.rows(
-            "query ($session: uuid!) {
-              rows: sequent_backend_tally_session_execution(where: {tally_session_id: {_eq: $session},
-                results_event_id: {_is_null: false}}, order_by: {current_message_id: desc}, limit: 1) { results_event_id }
-            }",
-            json!({"session": session}),
-        )?)?;
-        let fields =
-            "contest_id elegible_census total_votes total_valid_votes explicit_invalid_votes \
-                      implicit_invalid_votes explicit_blank_votes implicit_blank_votes";
-        Ok(admin.query(
-            &format!(
-                "query ($result: uuid!) {{
-                  contests: sequent_backend_results_contest(where: {{results_event_id: {{_eq: $result}}}}) {{ {fields} annotations }}
-                  candidates: sequent_backend_results_contest_candidate(where: {{results_event_id: {{_eq: $result}}}}) {{
-                    contest_id candidate_id cast_votes winning_position }}
-                  areas: sequent_backend_results_area_contest(where: {{results_event_id: {{_eq: $result}}}}) {{ area_id {fields} annotations }}
-                  area_candidates: sequent_backend_results_area_contest_candidate(where: {{results_event_id: {{_eq: $result}}}}) {{
-                    area_id contest_id candidate_id cast_votes winning_position }}
-                }}"
-            ),
-            json!({"result": py::at(&execution, "results_event_id")?}),
-        )?)
+        stored_results(&session)
     }
 
-    /// Runs `election`; returns the stored count and what is wrong with its
-    /// parent areas' stored results and with the lots stored with them.
-    fn run_one(
-        &mut self,
-        ctx: &mut Ctx<'_>,
-        election: &Election,
-    ) -> Result<(Count, Vec<String>), Failure> {
+    /// Imports `election`, completes the key ceremony, casts every ballot
+    /// the voting screen accepts and enters its paper sheets.
+    fn prepare(&mut self, ctx: &mut Ctx<'_>, election: &Election) -> Result<Stored, Failure> {
         self.base = BatteryElection::default();
         self.base.new_event(0)?;
         let built = document::build_from(self.base.document.clone(), election)?;
@@ -522,11 +536,51 @@ impl RandomElectionStack {
         ));
         self.base.set_event_voting(ctx, "CLOSED")?;
         self.enter_sheets(ctx, election, &stored)?;
+        Ok(stored)
+    }
+
+    /// Runs `election`; returns the stored count and what is wrong with its
+    /// parent areas' stored results and with the lots stored with them.
+    fn run_one(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        election: &Election,
+    ) -> Result<(Count, Vec<String>), Failure> {
+        let stored = self.prepare(ctx, election)?;
         let results = self.tally(ctx)?;
         let mut problems = area_row_problems(election, &stored, &results);
         problems.extend(lot_problems(election, &stored, &results));
         Ok((stored_count(election, &stored, &results), problems))
     }
+}
+
+/// The results the newest run of tally session `session` stored, with its
+/// results event (`event`, whose annotations hold the run's lots).
+fn stored_results(session: &str) -> Result<Json, Failure> {
+    let admin = Hasura::admin()?;
+    let execution = py::single(admin.rows(
+        "query ($session: uuid!) {
+          rows: sequent_backend_tally_session_execution(where: {tally_session_id: {_eq: $session},
+            results_event_id: {_is_null: false}}, order_by: [{created_at: desc}, {current_message_id: desc}], limit: 1) { results_event_id }
+        }",
+        json!({"session": session}),
+    )?)?;
+    let fields = "contest_id elegible_census total_votes total_valid_votes explicit_invalid_votes \
+                      implicit_invalid_votes explicit_blank_votes implicit_blank_votes";
+    Ok(admin.query(
+            &format!(
+                "query ($result: uuid!) {{
+                  contests: sequent_backend_results_contest(where: {{results_event_id: {{_eq: $result}}}}) {{ {fields} annotations }}
+                  candidates: sequent_backend_results_contest_candidate(where: {{results_event_id: {{_eq: $result}}}}) {{
+                    contest_id candidate_id cast_votes winning_position }}
+                  areas: sequent_backend_results_area_contest(where: {{results_event_id: {{_eq: $result}}}}) {{ area_id {fields} annotations }}
+                  area_candidates: sequent_backend_results_area_contest_candidate(where: {{results_event_id: {{_eq: $result}}}}) {{
+                    area_id contest_id candidate_id cast_votes winning_position }}
+                  event: sequent_backend_results_event(where: {{id: {{_eq: $result}}}}) {{ id annotations }}
+                }}"
+            ),
+            json!({"result": py::at(&execution, "results_event_id")?}),
+        )?)
 }
 
 fn rows<'a>(results: &'a Json, key: &str) -> impl Iterator<Item = &'a Json> {
@@ -620,22 +674,61 @@ fn stored_count(election: &Election, stored: &Stored, results: &Json) -> Count {
 
 /// What is wrong with the lots stored with the results
 /// ([`super::lot::check_result`]): the stack lets velvet draw its own seed,
-/// so each draw is redone from the seed it recorded.
+/// so each draw is redone from the seed it recorded, in its contest's scope.
+/// Every lot of the run is drawn from one seed, the one its results event
+/// records (`annotations.lot`), and a draw carried from an earlier run
+/// names a seed and results the run's record carried.
 fn lot_problems(election: &Election, stored: &Stored, results: &Json) -> Vec<String> {
     let mut found = Vec::new();
+    let run = &results["event"][0]["annotations"]["lot"];
+    if run["algorithm"] != ALGORITHM {
+        found.push(format!(
+            "the results event records no lot of {ALGORITHM}: {run}"
+        ));
+    }
+    let seed = run["seed"].as_str().unwrap_or_default();
+    let carried: Vec<(String, Option<String>)> = run["carried_ties"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|tie| {
+            (
+                py::str(&tie["origin"]["seed"]),
+                tie["origin"]["results"].as_str().map(str::to_string),
+            )
+        })
+        .collect();
+    let mut check = |row: &Json, at: &str, scope: &str| {
+        let expected = lot::Expected {
+            seed: None,
+            scope: Some(scope),
+        };
+        found.extend(lot::check_result(&row["annotations"], at, expected));
+        let (own, from) = lot::seeds_of(&row["annotations"]);
+        for other in own.iter().filter(|other| *other != seed) {
+            found.push(format!(
+                "{at}: lot drawn from seed {other}, the run's is {seed:?}"
+            ));
+        }
+        for origin in from.iter().filter(|origin| !carried.contains(origin)) {
+            found.push(format!(
+                "{at}: a draw carried from {origin:?}, which the run did not carry"
+            ));
+        }
+    };
     for (index, contest) in election.contests.iter().enumerate() {
         let id = stored.contests.get(index).cloned().unwrap_or_default();
+        let scope = lot::scope_of(&stored.election, &id);
         let of_contest = |row: &&Json| py::str(&row["contest_id"]) == id;
         for row in rows(results, "contests").filter(of_contest) {
-            let at = format!("contest {}", contest.name);
-            found.extend(lot::check_result(&row["annotations"], &at, None));
+            check(row, &format!("contest {}", contest.name), &scope);
         }
         for (area_index, area) in election.areas.iter().enumerate() {
             let area_id = stored.areas.get(area_index).cloned().unwrap_or_default();
             let here = |row: &&Json| of_contest(row) && py::str(&row["area_id"]) == area_id;
             for row in rows(results, "areas").filter(here) {
                 let at = format!("contest {} area {}", contest.name, area.name);
-                found.extend(lot::check_result(&row["annotations"], &at, None));
+                check(row, &at, &scope);
             }
         }
     }
@@ -858,6 +951,429 @@ fn kw_archive(ctx: &mut Ctx<'_>, _args: &Args) -> KwResult {
     on(ctx, |me, ctx| me.base.archive_and_cleanup(ctx))
 }
 
+/// The contest of `expected` whose tie waits for an external procedure and
+/// the one whose tie the lot settles: one of each, each a tie of the
+/// contest's own count.
+fn resolving_contests(expected: &Count) -> Result<(usize, usize), String> {
+    let with_tie = |pending: bool| -> Vec<usize> {
+        expected
+            .contests
+            .iter()
+            .enumerate()
+            .filter(|(_, contest)| {
+                contest
+                    .contest
+                    .tie
+                    .as_ref()
+                    .is_some_and(|tie| tie.pending == pending)
+            })
+            .map(|(index, _)| index)
+            .collect()
+    };
+    match (with_tie(true).as_slice(), with_tie(false).as_slice()) {
+        ([waiting], [by_lot]) => Ok((*waiting, *by_lot)),
+        (waiting, by_lot) => Err(format!(
+            "the election must tie one contest left to an external procedure and one settled \
+             by lot; contests {waiting:?} and {by_lot:?} tie"
+        )),
+    }
+}
+
+/// The tie-break resolutions of tally session `session` once it waits for
+/// one, failing when it ends without waiting.
+fn wait_for_tie_break(ctx: &mut Ctx<'_>, session: &str) -> Result<Vec<Json>, Failure> {
+    let admin = Hasura::admin()?;
+    let query = "query ($session: uuid!) {
+      sessions: sequent_backend_tally_session(where: {id: {_eq: $session}}) { execution_status }
+      resolutions: sequent_backend_tally_session_resolution(where: {tally_session_id: {_eq: $session}}) {
+        contest_id resolution_type status resolution_data
+      }
+    }";
+    wait_until(
+        ctx,
+        "the tally waiting for a tie-break",
+        |_| {
+            let seen = admin.query(query, json!({"session": session}))?;
+            let status = seen["sessions"][0]["execution_status"].clone();
+            if status == json!("FAILED")
+                || status == json!("SUCCESS")
+                || status == json!("CANCELLED")
+            {
+                return Err(Error::Fail(assertion(format!(
+                    "The tally ended in {} without waiting for a tie-break",
+                    py::str(&status)
+                ))));
+            }
+            let resolutions = seen["resolutions"].as_array().cloned().unwrap_or_default();
+            Ok(
+                (status == json!("AWAITING_INPUT") && !resolutions.is_empty())
+                    .then_some(resolutions),
+            )
+        },
+        TALLY_SECONDS,
+        3.0,
+    )
+}
+
+/// The seed the results event of `results` records for its run.
+fn run_seed(results: &Json) -> String {
+    py::str(&results["event"][0]["annotations"]["lot"]["seed"])
+}
+
+impl RandomElectionStack {
+    fn resolving(&mut self) -> Result<Resolving, Failure> {
+        self.resolving
+            .take()
+            .ok_or_else(|| assertion("No pinned election waits for a tie-break"))
+    }
+
+    fn until_waiting(&mut self, ctx: &mut Ctx<'_>, run: &mut Resolving) -> Result<(), Failure> {
+        let stored = self.prepare(ctx, &run.election)?;
+        let session = self.start_tally(ctx)?;
+        let resolutions = wait_for_tie_break(ctx, &session)?;
+        let names = stored
+            .candidates
+            .get(run.waiting)
+            .cloned()
+            .unwrap_or_default();
+        let contest_id = stored
+            .contests
+            .get(run.waiting)
+            .cloned()
+            .unwrap_or_default();
+        let tie = run.expected.contests[run.waiting]
+            .contest
+            .tie
+            .clone()
+            .unwrap_or_default();
+        let mut problems = Vec::new();
+        // One resolution waits: the tie of the contest's own count, as the
+        // reference has it; its breakdowns' ties wait without one of their own.
+        let resolution = py::single(resolutions)?;
+        let mut tied: Vec<String> = resolution["resolution_data"]["tied_candidate_ids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|id| {
+                let id = py::str(id);
+                names.get(&id).cloned().unwrap_or(id)
+            })
+            .collect();
+        tied.sort();
+        if resolution["resolution_type"] != json!("irv_tie_break")
+            || resolution["status"] != json!("pending")
+            || py::str(&resolution["contest_id"]) != contest_id
+            || tied != tie.tied
+        {
+            problems.push(format!(
+                "the tally waits for {resolution}, not for the tie of {:?} in contest {}",
+                tie.tied, run.expected.contests[run.waiting].name
+            ));
+        }
+        let results = stored_results(&session)?;
+        let actual = stored_count(&run.election, &stored, &results);
+        problems.extend(check::differences(
+            &run.expected,
+            &actual,
+            CheckScope::Stack,
+        ));
+        problems.extend(area_row_problems(&run.election, &stored, &results));
+        problems.extend(lot_problems(&run.election, &stored, &results));
+        let drawn = actual.contests[run.by_lot]
+            .contest
+            .tie
+            .as_ref()
+            .map(|tie| tie.drawn.clone())
+            .unwrap_or_default();
+        ctx.info(format!(
+            "The tally waits for the tie of {:?} in contest {}; the lot (seed {}) drew {drawn:?} in contest {}.",
+            tie.tied,
+            run.expected.contests[run.waiting].name,
+            run_seed(&results),
+            run.expected.contests[run.by_lot].name
+        ));
+        run.stored = Some(stored);
+        run.session = Some(session);
+        run.first = Some(results);
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(assertion(format!(
+                "The paused tally of {} differs from the reference:\n    {}",
+                run.file,
+                problems.join("\n    ")
+            )))
+        }
+    }
+
+    fn resolve(
+        &mut self,
+        ctx: &mut Ctx<'_>,
+        run: &mut Resolving,
+        name: &str,
+    ) -> Result<(), Failure> {
+        let (Some(stored), Some(session)) = (run.stored.as_ref(), run.session.clone()) else {
+            return Err(assertion("The tally did not wait for a tie-break"));
+        };
+        let contest_id = stored
+            .contests
+            .get(run.waiting)
+            .cloned()
+            .unwrap_or_default();
+        let candidate = stored
+            .candidates
+            .get(run.waiting)
+            .into_iter()
+            .flatten()
+            .find(|(_, candidate)| *candidate == name)
+            .map(|(id, _)| id.clone())
+            .ok_or_else(|| assertion(format!("No candidate {name} in the waiting contest")))?;
+        let event = self.base.event()?;
+        let resolution = format!("{contest_id}:{candidate}");
+        let (_, output) = self.base.step(
+            ctx,
+            &[
+                "submit-tally-resolution",
+                "--election-event-id",
+                &event,
+                "--tally-id",
+                &session,
+                "--resolution",
+                &resolution,
+            ],
+            true,
+        )?;
+        // step-cli reports a refused resolution on its output, not its status.
+        if !output.contains("Success!") {
+            return Err(assertion(format!(
+                "The resolution for {name} was refused:\n{}",
+                diagnostics::summary(&output)
+            )));
+        }
+        self.base.completed(
+            ctx,
+            "sequent_backend_tally_session",
+            &session,
+            "The tally rerun after the tie-break resolution",
+            TALLY_SECONDS,
+        )?;
+        run.chosen = Some(name.to_string());
+        Ok(())
+    }
+}
+
+/// Checks that `got`, a result whose tie the reference leaves to an external
+/// procedure (`expected`), took the administrator's resolution for `chosen`:
+/// its tie is the same and no longer waits for the seat, `chosen` fills it
+/// without a lot and joins the candidates elected above the tie. Then sets
+/// `got` back to the reference's terms, for the rest of the comparison.
+fn took_resolution(
+    problems: &mut Vec<String>,
+    at: &str,
+    expected: &Tally,
+    got: &mut Tally,
+    chosen: &str,
+) {
+    let tie = expected.tie.clone().unwrap_or_default();
+    let mut winners = expected.winners.clone();
+    winners.push(chosen.to_string());
+    let resolved = got.tie.as_ref().is_some_and(|got| {
+        got.tied == tie.tied
+            && got.pending == (tie.seats > 1)
+            && got.drawn == [chosen.to_string()]
+            && got.draws.is_empty()
+    });
+    if !resolved || got.winners != winners {
+        problems.push(format!(
+            "{at}: the resolution for {chosen} gives {:?} elected and the tie {:?}",
+            got.winners, got.tie
+        ));
+    }
+    got.tie = Some(tie);
+    got.winners = expected.winners.clone();
+    got.published.positions = (1..=got.winners.len() as u64).collect();
+}
+
+/// What is wrong with the rerun of `run` after its tie-break resolution:
+/// new results; the waiting contest electing the chosen candidate with its
+/// tie resolved and not drawn, and so each breakdown that ties the same
+/// candidates (velvet applies the contest's resolution to the same tie,
+/// `tie_break::decide`), while a breakdown's other tie still waits; every
+/// lot of the first run carried from its seed and results with the same
+/// candidates; the rerun's own seed a fresh one; and the rest as the
+/// reference counts it.
+fn resolved_problems(run: &Resolving, results: &Json) -> Result<Vec<String>, Failure> {
+    let (Some(stored), Some(first), Some(chosen)) =
+        (run.stored.as_ref(), run.first.as_ref(), run.chosen.as_ref())
+    else {
+        return Err(assertion("No tie-break was resolved"));
+    };
+    let mut problems = Vec::new();
+    let first_id = py::str(&first["event"][0]["id"]);
+    let second_id = py::str(&results["event"][0]["id"]);
+    if first_id == second_id {
+        problems.push(format!(
+            "the rerun stored no new results: results event {first_id} again"
+        ));
+    }
+    let (first_seed, second_seed) = (run_seed(first), run_seed(results));
+    if first_seed == second_seed {
+        problems.push(format!(
+            "the rerun drew from the first run's seed {first_seed}, not a fresh one"
+        ));
+    }
+    let before = stored_count(&run.election, stored, first);
+    let mut actual = stored_count(&run.election, stored, results);
+    // The waiting contest elects the chosen candidate, by the resolution, and
+    // so does each breakdown that ties the same candidates.
+    let waiting = &run.expected.contests[run.waiting];
+    let tied = waiting.contest.tie.as_ref().map(|tie| tie.tied.clone());
+    let got = &mut actual.contests[run.waiting];
+    took_resolution(
+        &mut problems,
+        &format!("contest {}", waiting.name),
+        &waiting.contest,
+        &mut got.contest,
+        chosen,
+    );
+    for (area, expected) in &waiting.areas {
+        let same = expected
+            .tie
+            .as_ref()
+            .is_some_and(|tie| tie.pending && Some(&tie.tied) == tied.as_ref());
+        if let (true, Some(got)) = (same, got.areas.get_mut(area)) {
+            let at = format!("contest {} area {area}", waiting.name);
+            took_resolution(&mut problems, &at, expected, got, chosen);
+        }
+    }
+    // Each tie the first run drew is carried, with the candidates it drew.
+    let by_lot = &run.expected.contests[run.by_lot].name;
+    let origin = (first_seed.clone(), Some(first_id.clone()));
+    let tallies = |count: &Count| -> Vec<(String, Option<SeatTieDraws>)> {
+        let contest = &count.contests[run.by_lot];
+        std::iter::once((format!("contest {by_lot}"), &contest.contest))
+            .chain(
+                contest
+                    .areas
+                    .iter()
+                    .map(|(area, tally)| (format!("contest {by_lot} area {area}"), tally)),
+            )
+            .map(|(at, tally)| {
+                (
+                    at,
+                    tally
+                        .tie
+                        .as_ref()
+                        .map(|tie| (tie.drawn.clone(), tie.draws.clone())),
+                )
+            })
+            .collect()
+    };
+    for ((at, then), (_, now)) in tallies(&before).into_iter().zip(tallies(&actual)) {
+        let (Some((drawn, _)), Some((again, draws))) = (then, now) else {
+            problems.push(format!("{at}: no tie settled by lot in both runs"));
+            continue;
+        };
+        if drawn != again
+            || draws.is_empty()
+            || draws
+                .iter()
+                .any(|draw| draw.carried.as_ref() != Some(&origin))
+        {
+            problems.push(format!(
+                "{at}: the first run drew {drawn:?}, the rerun {again:?} with draws {draws:?}, \
+                 not carried from seed {first_seed} of results {first_id}"
+            ));
+        }
+    }
+    problems.extend(check::differences(
+        &run.expected,
+        &actual,
+        CheckScope::Stack,
+    ));
+    problems.extend(area_row_problems(&run.election, stored, results));
+    problems.extend(lot_problems(&run.election, stored, results));
+    Ok(problems)
+}
+
+/// The candidates a tie's lot drew, and its recorded draws.
+type SeatTieDraws = (Vec<String>, Vec<lot::Draw>);
+
+fn kw_resolving_election(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let file = args.string("file")?;
+    on(ctx, |me, ctx| {
+        let pinned = super::PinnedElection {
+            seed: None,
+            election: file.clone(),
+            note: String::new(),
+        };
+        let election = pinned.load().map_err(assertion)?;
+        let expected = reference::count(&election);
+        let (waiting, by_lot) = resolving_contests(&expected).map_err(assertion)?;
+        ctx.info(format!(
+            "Pinned {file}: contest {} leaves its tie to an external procedure, contest {} settles its tie by lot.",
+            expected.contests[waiting].name, expected.contests[by_lot].name
+        ));
+        me.resolving = Some(Resolving {
+            file,
+            election,
+            expected,
+            waiting,
+            by_lot,
+            stored: None,
+            session: None,
+            first: None,
+            chosen: None,
+        });
+        Ok(())
+    })
+}
+
+fn kw_until_waiting(ctx: &mut Ctx<'_>, _args: &Args) -> KwResult {
+    on(ctx, |me, ctx| {
+        let mut run = me.resolving()?;
+        let outcome = me.until_waiting(ctx, &mut run);
+        me.resolving = Some(run);
+        outcome
+    })
+}
+
+fn kw_resolve(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
+    let name = args.string("name")?;
+    on(ctx, |me, ctx| {
+        let mut run = me.resolving()?;
+        let outcome = me.resolve(ctx, &mut run, &name);
+        me.resolving = Some(run);
+        outcome
+    })
+}
+
+fn kw_resolved(ctx: &mut Ctx<'_>, _args: &Args) -> KwResult {
+    on(ctx, |me, ctx| {
+        let run = me.resolving()?;
+        let session = run.session.clone().unwrap_or_default();
+        let outcome = stored_results(&session).and_then(|results| {
+            ctx.info(format!(
+                "The rerun stored results event {} (lot seed {}).",
+                py::str(&results["event"][0]["id"]),
+                run_seed(&results)
+            ));
+            resolved_problems(&run, &results)
+        });
+        let file = run.file.clone();
+        me.resolving = Some(run);
+        let problems = outcome?;
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(assertion(format!(
+                "The rerun of {file} after the tie-break resolution:\n    {}",
+                problems.join("\n    ")
+            )))
+        }
+    })
+}
+
 /// The `RandomElectionStack` library.
 pub fn library() -> LibraryDef {
     LibraryDef {
@@ -882,6 +1398,26 @@ pub fn library() -> LibraryDef {
                 kw_all_match,
             ),
             KeywordDef::native("archive the random election event", &[], kw_archive),
+            KeywordDef::native(
+                "the pinned stack election ${file}, its ties as its contests leave them",
+                &[],
+                kw_resolving_election,
+            ),
+            KeywordDef::native(
+                "it is imported, voted and tallied on the stack until the tally waits for a tie-break",
+                &[],
+                kw_until_waiting,
+            ),
+            KeywordDef::native(
+                "an administrator resolves the waiting tie for ${name}",
+                &[],
+                kw_resolve,
+            ),
+            KeywordDef::native(
+                "the rerun elects the chosen candidate and keeps the candidates the lot drew",
+                &[],
+                kw_resolved,
+            ),
         ],
     }
 }
@@ -918,6 +1454,7 @@ mod tests {
             .find(|election| !election.parents().is_empty())
             .expect("an election with a parent area");
         let stored = Stored {
+            election: "e".to_string(),
             contests: (0..election.contests.len())
                 .map(|i| format!("c{i}"))
                 .collect(),
@@ -960,5 +1497,39 @@ mod tests {
         let found = check::differences(&expected, &actual, CheckScope::Stack);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].contains(&parent), "{found:?}");
+    }
+
+    /// The pinned election of the tie-break case pauses on Mayor's tie and
+    /// settles Council's by lot, in the contest and in its areas alike.
+    #[test]
+    fn the_resolution_case_ties_one_contest_by_procedure_and_one_by_lot() {
+        let pinned = super::super::PinnedElection {
+            seed: None,
+            election: "stack-external-and-lot-ties.json".to_string(),
+            note: String::new(),
+        };
+        let election = pinned.load().expect("the pinned election");
+        assert!(election.ballots.len() <= STACK_BALLOTS);
+        let expected = reference::count(&election);
+        assert_eq!(resolving_contests(&expected), Ok((0, 1)));
+        let waiting = expected.contests[0].contest.tie.clone().expect("a tie");
+        assert_eq!(waiting.tied, vec!["Ada", "Bo"]);
+        assert!(waiting.pending);
+        // City ties Mayor's candidates as the contest does, so the
+        // resolution settles it too; Harbour ties all three and still waits.
+        let areas = &expected.contests[0].areas;
+        let city = areas["City"].tie.clone().expect("City ties");
+        let harbour = areas["Harbour"].tie.clone().expect("Harbour ties");
+        assert!(city.pending && harbour.pending);
+        assert_eq!(city.tied, waiting.tied);
+        assert_eq!(harbour.tied, vec!["Ada", "Bo", "Cy"]);
+        // Council's ties, in the contest and both areas, are drawn by lot.
+        for area in expected.contests[1].areas.values() {
+            assert!(area.tie.as_ref().is_some_and(|tie| !tie.pending));
+        }
+        // The stack's copy of a drawn election would settle Mayor by lot.
+        let (copy, changes) = for_stack(&election);
+        assert!(!changes.is_empty());
+        assert!(resolving_contests(&reference::count(&copy)).is_err());
     }
 }

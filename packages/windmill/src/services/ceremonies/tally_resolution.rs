@@ -9,12 +9,17 @@ use sequent_core::types::ceremonies::{
     TallySessionResolutionStatus, TallySessionResolutionType,
 };
 use sequent_core::types::results::{PROCESS_RESULTS, TIE_BREAK};
+use serde_json::Value;
 use std::collections::HashMap;
 use tracing::info;
 use uuid::Uuid;
+use velvet::pipes::do_tally::lot::LotTie;
 
 use crate::postgres::election_event::get_election_event_by_id;
+use crate::postgres::results_event::{get_results_event_by_id, RESULTS_EVENT_LOT};
+use crate::postgres::tally_provenance::latest_session_results_event;
 use crate::postgres::tally_session::{get_tally_session_by_id, update_tally_session_status};
+use crate::postgres::tally_session_execution::get_tally_session_executions;
 use crate::postgres::tally_session_resolution::{
     create_tally_session_resolution, get_pending_resolutions, get_resolution_by_tally_session,
     submit_resolution, update_resolution,
@@ -22,8 +27,8 @@ use crate::postgres::tally_session_resolution::{
 use crate::services::election_event_board::get_election_event_board;
 use crate::services::electoral_log::ElectoralLog;
 
-/// Groups resolved IRV tie-break rows into a per-contest map keyed by the
-/// actual contest UUID.
+/// Groups resolved tie-break rows (instant-runoff and count ties) into a
+/// per-contest map keyed by the actual contest UUID.
 pub fn build_tie_resolutions_map(
     resolutions: &[TallySessionResolution],
 ) -> HashMap<String, Vec<TallySessionResolutionData>> {
@@ -31,7 +36,7 @@ pub fn build_tie_resolutions_map(
     for r in resolutions
         .iter()
         .filter(|r| r.status == TallySessionResolutionStatus::Resolved)
-        .filter(|r| r.resolution_type == TallySessionResolutionType::IrvTieBreak)
+        .filter(|r| r.resolution_type == TallySessionResolutionType::TieBreak)
         .filter(|r| r.resolution_data.is_some())
     {
         let Some(actual_contest_id) = r.contest_id.as_deref() else {
@@ -47,7 +52,7 @@ pub fn build_tie_resolutions_map(
     map
 }
 
-/// Returns true if `existing` already contains a pending IRV tie-break resolution
+/// Returns true if `existing` already contains a pending tie-break resolution
 /// for the given `contest_id` and the same `round_number` as in `tie_metadata`.
 ///
 /// Using `(contest_id, round_number)` as the key — rather than `contest_id` alone —
@@ -60,7 +65,7 @@ pub fn pending_resolution_exists(
 ) -> bool {
     existing.iter().any(|r| {
         r.contest_id.as_deref() == Some(contest_id)
-            && r.resolution_type == TallySessionResolutionType::IrvTieBreak
+            && r.resolution_type == TallySessionResolutionType::TieBreak
             && r.resolution_data.as_ref().map(|d| d.round_number) == Some(tie_metadata.round_number)
     })
 }
@@ -132,60 +137,86 @@ pub fn pending_tie_of(
     Ok(None)
 }
 
-/// The lot seed recorded with the stored results of `results_event_id`, if
-/// any (velvet's `LotRecord::seed`, in `process_results.lot` or
-/// `tie_break.lot`).
-pub fn lot_seed_of(annotations: &serde_json::Value) -> Option<String> {
-    [PROCESS_RESULTS, TIE_BREAK].iter().find_map(|key| {
-        annotations
-            .get(*key)
-            .and_then(|value| value.get("lot"))
-            .and_then(|lot| lot.get("seed"))
-            .and_then(|seed| seed.as_str())
-            .map(str::to_string)
-    })
+/// The ties the tally of `results_event_id` settled by lot, as a rerun of
+/// the tally session carries them (velvet's `carried_ties`, `lot.rs`): the
+/// `ties` of its `lot.json`, which the results event's annotations hold
+/// ([`RESULTS_EVENT_LOT`]). A tie drawn by that tally is named as drawn by
+/// `results_event_id`; a tie it carried keeps naming the results that drew
+/// it. None for results recorded without their lots.
+pub fn lot_ties_of(annotations: Option<&Value>, results_event_id: &str) -> Result<Vec<LotTie>> {
+    let Some(ties) = annotations
+        .and_then(|annotations| annotations.get(RESULTS_EVENT_LOT))
+        .and_then(|lot| lot.get("ties"))
+        .filter(|ties| !ties.is_null())
+    else {
+        return Ok(Vec::new());
+    };
+    let mut ties: Vec<LotTie> = serde_json::from_value(ties.clone())
+        .with_context(|| format!("Unreadable lot ties of results event {results_event_id}"))?;
+    for tie in &mut ties {
+        tie.origin
+            .results
+            .get_or_insert_with(|| results_event_id.to_string());
+    }
+    Ok(ties)
 }
 
-/// The lot seed the tally of `results_event_id` drew its lots from, read
-/// from its stored contest results. A rerun after an external tie-break
-/// resolution draws from it again, so the contests whose ties the lot
-/// settled keep the candidates it drew.
-pub async fn previous_lot_seed(
+/// The results a run of the tally session follows: the newest results event
+/// the tally worker recorded for the session (`tally_results_provenance`),
+/// or, in a session with none recorded (a legacy one), the newest results
+/// event one of its executions names. A recount's own execution names none
+/// until it produces its results, so it follows the results it recounts.
+pub async fn previous_results_event_id(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    tally_session_id: &str,
+) -> Result<Option<String>> {
+    if let Some(recorded) = latest_session_results_event(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        tally_session_id,
+    )
+    .await?
+    {
+        return Ok(Some(recorded.results_event_id));
+    }
+    let executions = get_tally_session_executions(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        tally_session_id,
+    )
+    .await?;
+    Ok(executions
+        .into_iter()
+        .find_map(|execution| execution.results_event_id))
+}
+
+/// The ties the tally of `results_event_id` settled by lot
+/// ([`lot_ties_of`]). A rerun of the tally session keeps their draws where
+/// the same tie appears again, and draws any other tie from a fresh seed:
+/// never from the seed of results already published.
+pub async fn previous_lot_ties(
     hasura_transaction: &Transaction<'_>,
     tenant_id: &str,
     election_event_id: &str,
     results_event_id: &str,
-) -> Result<Option<String>> {
-    let rows = hasura_transaction
-        .query(
-            r#"
-                SELECT annotations
-                FROM sequent_backend.results_contest
-                WHERE tenant_id = $1
-                  AND election_event_id = $2
-                  AND results_event_id = $3
-                UNION ALL
-                SELECT annotations
-                FROM sequent_backend.results_area_contest
-                WHERE tenant_id = $1
-                  AND election_event_id = $2
-                  AND results_event_id = $3
-            "#,
-            &[
-                &Uuid::parse_str(tenant_id)?,
-                &Uuid::parse_str(election_event_id)?,
-                &Uuid::parse_str(results_event_id)?,
-            ],
-        )
-        .await?;
-    Ok(rows.iter().find_map(|row| {
-        let annotations: Option<serde_json::Value> = row.get(0);
-        annotations.as_ref().and_then(lot_seed_of)
-    }))
+) -> Result<Vec<LotTie>> {
+    let results_event = get_results_event_by_id(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        results_event_id,
+    )
+    .await?;
+    lot_ties_of(results_event.annotations.as_ref(), results_event_id)
 }
 
-/// Checks for pending IRV tie-breaks in the freshly-computed results, ensures a
-/// `tally_session_resolution` record exists for each, and posts a
+/// Checks for pending tie-breaks (instant-runoff and count ties) in the
+/// freshly-computed results, ensures a `tally_session_resolution` record
+/// exists for each, and posts a
 /// `tally_paused_pending_resolution` entry to the electoral log.
 ///
 /// Returns the IDs of all pending resolution records (empty if no ties detected).
@@ -232,12 +263,12 @@ pub async fn handle_pending_irv_resolutions(
                 election_event_id,
                 tally_session_id,
                 contest_id,
-                TallySessionResolutionType::IrvTieBreak,
+                TallySessionResolutionType::TieBreak,
                 tie_metadata.clone(),
             )
             .await?;
             info!(
-                "Created pending resolution {} for IRV tie-break in contest {}",
+                "Created pending resolution {} for a tie-break in contest {}",
                 resolution_id, contest_id
             );
             pending_resolution_ids.push(resolution_id);
@@ -341,7 +372,7 @@ pub async fn submit_tally_resolution(
         let latest_resolution = all_resolutions
             .iter()
             .find(|r| {
-                r.resolution_type == TallySessionResolutionType::IrvTieBreak
+                r.resolution_type == TallySessionResolutionType::TieBreak
                     && r.contest_id.as_ref() == Some(&tie_resolution.contest_id)
                     && r.status == TallySessionResolutionStatus::Pending
             })
@@ -349,7 +380,7 @@ pub async fn submit_tally_resolution(
                 all_resolutions
                     .iter()
                     .filter(|r| {
-                        r.resolution_type == TallySessionResolutionType::IrvTieBreak
+                        r.resolution_type == TallySessionResolutionType::TieBreak
                             && r.contest_id.as_ref() == Some(&tie_resolution.contest_id)
                     })
                     .max_by_key(|r| r.created_at)
@@ -521,7 +552,7 @@ pub fn is_resubmission(resolution: &TallySessionResolution) -> bool {
 #[cfg(test)]
 mod tally_resolution_tests {
     use super::{
-        build_tie_resolutions_map, extract_tied_candidate_ids, is_resubmission, lot_seed_of,
+        build_tie_resolutions_map, extract_tied_candidate_ids, is_resubmission, lot_ties_of,
         pending_resolution_exists, pending_tie_of, validate_resolution_allowed,
     };
     use rocket::http::Status;
@@ -543,7 +574,7 @@ mod tally_resolution_tests {
             contest_id: Some(contest_id.to_string()),
             created_at: None,
             last_updated_at: None,
-            resolution_type: TallySessionResolutionType::IrvTieBreak,
+            resolution_type: TallySessionResolutionType::TieBreak,
             status,
             resolution_data: Some(TallySessionResolutionData {
                 round_number: Some(2),
@@ -671,19 +702,19 @@ mod tally_resolution_tests {
                 "contest-1",
                 1,
                 "candidate-a",
-                TallySessionResolutionType::IrvTieBreak,
+                TallySessionResolutionType::TieBreak,
             ),
             make_resolution(
                 "contest-1",
                 3,
                 "candidate-c",
-                TallySessionResolutionType::IrvTieBreak,
+                TallySessionResolutionType::TieBreak,
             ),
             make_resolution(
                 "contest-2",
                 2,
                 "candidate-b",
-                TallySessionResolutionType::IrvTieBreak,
+                TallySessionResolutionType::TieBreak,
             ),
         ];
         let map = build_tie_resolutions_map(&rows);
@@ -715,7 +746,7 @@ mod tally_resolution_tests {
             "contest-1",
             1,
             "candidate-a",
-            TallySessionResolutionType::IrvTieBreak,
+            TallySessionResolutionType::TieBreak,
         );
         no_contest_id.contest_id = None;
 
@@ -723,7 +754,7 @@ mod tally_resolution_tests {
             "contest-1",
             2,
             "candidate-a",
-            TallySessionResolutionType::IrvTieBreak,
+            TallySessionResolutionType::TieBreak,
         );
         no_resolution.resolution_data = None;
 
@@ -754,7 +785,7 @@ mod tally_resolution_tests {
             contest_id: Some(contest_id.to_string()),
             created_at: None,
             last_updated_at: None,
-            resolution_type: TallySessionResolutionType::IrvTieBreak,
+            resolution_type: TallySessionResolutionType::TieBreak,
             status: TallySessionResolutionStatus::Pending,
             resolution_data: Some(TallySessionResolutionData {
                 round_number: Some(round_number),
@@ -879,15 +910,51 @@ mod tally_resolution_tests {
     }
 
     #[test]
-    fn the_lot_seed_is_read_from_the_runoff_or_from_the_tie_break() {
-        let seed = "ab".repeat(32);
-        let runoff = serde_json::json!({"process_results": {"lot": {"seed": seed}}});
-        let count = serde_json::json!({"tie_break": {"lot": {"seed": seed}}});
-        assert_eq!(lot_seed_of(&runoff), Some(seed.clone()));
-        assert_eq!(lot_seed_of(&count), Some(seed));
+    fn a_rerun_carries_the_ties_the_results_event_recorded() {
+        let tie = |results: Option<&str>| {
+            let mut origin = serde_json::json!({
+                "algorithm": "velvet-lot-v1:sha256-chacha20-rejection",
+                "seed": "ab".repeat(32),
+            });
+            if let Some(results) = results {
+                origin["results"] = serde_json::json!(results);
+            }
+            serde_json::json!({
+                "scope": "election__e/contest__c", "result": "election__e/contest__c",
+                "contest_id": "c", "round": null, "vote_count": 2, "seats": 1,
+                "tied_candidate_ids": ["a", "b"], "chosen_candidate_ids": ["b"],
+                "origin": origin,
+            })
+        };
+        let annotations = serde_json::json!({"lot": {"ties": [tie(None), tie(Some("older"))]}});
+        let ties = lot_ties_of(Some(&annotations), "latest").unwrap();
+        // Drawn by the results read; carried by them from older results.
+        assert_eq!(ties[0].origin.results.as_deref(), Some("latest"));
+        assert_eq!(ties[1].origin.results.as_deref(), Some("older"));
+        assert!(lot_ties_of(None, "latest").unwrap().is_empty());
+        assert!(lot_ties_of(Some(&serde_json::json!({"lot": {}})), "latest")
+            .unwrap()
+            .is_empty());
+        assert!(lot_ties_of(Some(&serde_json::json!({"lot": {"ties": [1]}})), "latest").is_err());
+    }
+
+    /// Ties of any count pause the tally under this type; the stored and
+    /// GraphQL value stays the one the database constraint allows.
+    #[test]
+    fn the_tie_break_resolution_type_keeps_its_stored_value() {
+        let stored = "irv_tie_break";
+        assert_eq!(TallySessionResolutionType::TieBreak.to_string(), stored);
         assert_eq!(
-            lot_seed_of(&serde_json::json!({"process_results": {}})),
-            None
+            stored.parse::<TallySessionResolutionType>().unwrap(),
+            TallySessionResolutionType::TieBreak
+        );
+        assert_eq!(
+            serde_json::to_value(TallySessionResolutionType::TieBreak).unwrap(),
+            serde_json::json!(stored)
         );
     }
 }
+
+#[cfg(test)]
+#[path = "tally_lot_tests.rs"]
+mod lot_tests;
