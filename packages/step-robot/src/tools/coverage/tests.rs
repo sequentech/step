@@ -906,6 +906,23 @@ fn evidence_of_the_other_product_is_left_out() {
 }
 
 #[test]
+fn evidence_naming_no_known_product_is_a_problem() {
+    let fx = Fixture::new();
+    passing_suite(&fx, &[], &[]);
+    fx.evidence(&full_evidence(vec![(
+        ("policy", "on"),
+        Some(json!({"case": "On", "product": "ovsc"})),
+    )]));
+    let report = browser_report(&fx);
+    assert!(
+        any(&report["problems"], |p| p
+            .contains("product 'ovsc' is not one of ovcs, release-10.1")),
+        "{}",
+        report["problems"]
+    );
+}
+
+#[test]
 fn a_duplicate_evidence_entry_is_a_problem() {
     let fx = Fixture::new();
     passing_suite(&fx, &[], &[]);
@@ -2026,6 +2043,48 @@ fn open_rules_cover_a_pair_without_counting_as_coverage() {
         .join(" ")
         .contains(&format!("row {id} has no layer")));
     assert_eq!(missing["by_layer"]["rows"]["core"], count - 1);
+}
+
+#[test]
+fn a_family_item_naming_no_known_product_or_a_repeated_row_id_is_an_error() {
+    let mut rows: Vec<Json> = FLIPS
+        .iter()
+        .enumerate()
+        .map(|(n, flip)| {
+            json!({"id": format!("R{n}"), "case": "none", "settings": probe_settings(flip),
+                   "expected": "x", "state": "observed", "layer": "core"})
+        })
+        .collect();
+    let family = |rows: &[Json]| {
+        json!({"name": "probe", "suite": "nowhere.robot", "fixed_intention": "x",
+               "factors": probe_factors(), "rows": rows})
+    };
+    let clean = strings(&check(&family(&rows))["errors"]);
+    assert!(
+        !clean
+            .iter()
+            .any(|e| e.contains("product") || e.contains("two rows")),
+        "{clean:?}"
+    );
+    rows.push(
+        json!({"id": "R1", "case": "none", "settings": probe_settings("QS"),
+                     "expected": "y", "state": "observed", "layer": "core"}),
+    );
+    rows.push(json!({"id": "R11", "case": "none", "settings": probe_settings(""),
+                     "expected": "x", "state": "observed", "layer": "core", "product": "release-101"}));
+    let errors = strings(&check(&family(&rows))["errors"]);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.ends_with(": two rows have the id R1")),
+        "{errors:?}"
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.ends_with(": rows: product 'release-101' is not one of ovcs, release-10.1")),
+        "{errors:?}"
+    );
 }
 
 #[test]

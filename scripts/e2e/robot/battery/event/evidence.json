@@ -1086,7 +1086,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/event/event-policies-in-service.robot",
     "case": "A locked-down event cannot publish its ballot",
-    "rationale": "harvest generate-ballot-publication refuses a locked-down event (harvest src/routes/ballot_publication.rs:169-180). That refusal is plain text and loses its wording through Hasura, so the case checks the refusal and that no ballot publication was created; the matched not-locked-down case publishes."
+    "rationale": "harvest generate-ballot-publication refuses a locked-down event (harvest src/routes/ballot_publication.rs:169-180). step-cli reports its wording, Election event is locked down, so the case checks that wording and that no ballot publication was created; the matched not-locked-down case publishes."
   },
   {
     "scope": "event.presentation",
@@ -1097,7 +1097,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/event/event-policies-in-service.robot",
     "case": "An event that is not locked down publishes its ballot",
-    "rationale": "harvest generate-ballot-publication refuses a locked-down event (harvest src/routes/ballot_publication.rs:169-180). That refusal is plain text and loses its wording through Hasura, so the case checks the refusal and that no ballot publication was created; the matched not-locked-down case publishes."
+    "rationale": "harvest generate-ballot-publication refuses a locked-down event (harvest src/routes/ballot_publication.rs:169-180). step-cli reports its wording, Election event is locked down, so the case checks that wording and that no ballot publication was created; the matched not-locked-down case publishes."
   },
   {
     "scope": "event.presentation",

@@ -1201,8 +1201,10 @@ impl Runner {
                 let result = self.execute(&resolved, args, frame);
                 // A keyword that returns after the test or keyword timeout fails as
                 // Robot's would have when the timeout interrupted it.
+                // Only a pass or an ordinary failure gives way: a timeout, a fatal
+                // error, a skip or invalid data keeps its own kind.
                 match (result, self.check_deadline()) {
-                    (Err(failure), _) if failure.kind == FailureKind::Timeout => Err(failure),
+                    (Err(failure), _) if failure.kind != FailureKind::Fail => Err(failure),
                     (_, Err(timeout)) => Err(timeout),
                     (result, Ok(())) => result,
                 }
@@ -2796,6 +2798,19 @@ pub(crate) mod tests {
         Ok(Value::None)
     }
 
+    fn block_then_stop(ctx: &mut Ctx<'_>, args: &crate::library::Args) -> KwResult {
+        block(ctx, args)?;
+        Err(Failure::fatal("stopped after the block"))
+    }
+
+    fn block_then_skip(ctx: &mut Ctx<'_>, args: &crate::library::Args) -> KwResult {
+        block(ctx, args)?;
+        Err(Failure {
+            message: "skipped after the block".into(),
+            kind: FailureKind::Skip,
+        })
+    }
+
     fn request_stop(ctx: &mut Ctx<'_>, _args: &crate::library::Args) -> KwResult {
         ctx.runner.stop.store(true, Ordering::Relaxed);
         Ok(Value::None)
@@ -2828,6 +2843,8 @@ pub(crate) mod tests {
                 keywords: vec![
                     KeywordDef::native("Block", &["ms"], block),
                     KeywordDef::native("Request Stop", &[], request_stop),
+                    KeywordDef::native("Block Then Stop", &["ms"], block_then_stop),
+                    KeywordDef::native("Block Then Skip", &["ms"], block_then_skip),
                 ],
             },
             LibraryDef {
@@ -3016,6 +3033,35 @@ pub(crate) mod tests {
                     "Keyword timeout 100 milliseconds exceeded.".into()
                 ),
                 ("In Time".into(), Status::Pass, String::new()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_fatal_error_or_a_skip_after_the_timeout_keeps_its_kind() {
+        let suite = "*** Settings ***\nLibrary    Steps\n\n*** Test Cases ***\n\
+                     Skipped Late\n    [Timeout]    0.1 s\n    Block Then Skip    300\n\
+                     Stopped Late\n    [Timeout]    0.1 s\n    Block Then Stop    300\n\
+                     Not Started\n    Log    body\n";
+        let run = run_files(&[("late.robot", suite)], false);
+        assert_eq!(
+            statuses(&run),
+            [
+                (
+                    "Skipped Late".into(),
+                    Status::Skip,
+                    "skipped after the block".into()
+                ),
+                (
+                    "Stopped Late".into(),
+                    Status::Fail,
+                    "stopped after the block".into()
+                ),
+                (
+                    "Not Started".into(),
+                    Status::Fail,
+                    "Test execution stopped due to a fatal error.".into()
+                ),
             ]
         );
     }

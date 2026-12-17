@@ -15,9 +15,10 @@ Test Tags        lane-stack    service-behaviour    layer:service-behaviour
 
 *** Test Cases ***
 A locked-down event cannot publish its ballot
-    [Documentation]    The refusal is plain text (harvest/src/routes/ballot_publication.rs:169-180),
-    ...                which does not keep its wording through Hasura, so the case checks the refusal
-    ...                and that the product created no publication.
+    [Documentation]    harvest refuses with 403 "Election event is locked down"
+    ...                (harvest/src/routes/ballot_publication.rs:169-180; :133-144 on release 10.1) and
+    ...                step-cli reports that wording; the case checks it and that the product created no
+    ...                publication.
     [Tags]    scope:event.presentation
     Given a synthetic election event with 1 eligible voters
     And the event setting "presentation.locked_down" is "locked-down"
@@ -25,6 +26,7 @@ A locked-down event cannot publish its ballot
     Then the stored event setting "presentation.locked_down" should be "locked-down"
     When the administrator tries to publish the ballot
     Then the publication should be refused
+    And the refusal should mention "Election event is locked down"
     And no ballot publication should exist for the event
 
 An event that is not locked down publishes its ballot

@@ -1343,9 +1343,11 @@ fn kw_check_marked(ctx: &mut Ctx<'_>, args: &Args) -> KwResult {
 
 fn kw_no_candidate_boxes(ctx: &mut Ctx<'_>, _: &Args) -> KwResult {
     with_page(ctx, |page, _| {
-        let boxes = page
-            .locator(&format!("{VOTING_ITEM} {ITEM_INPUT}"))
-            .count()?;
+        let boxes = ballot_layout::count_settled(
+            page,
+            ballot_layout::VOTING_CONTEST,
+            &format!("{VOTING_ITEM} {ITEM_INPUT}"),
+        )?;
         if boxes > 0 {
             return Err(assertion(format!("{boxes} candidate checkboxes are shown")));
         }

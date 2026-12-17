@@ -20,6 +20,9 @@ on:
         description: Seed of the seeded background suites (blank = this run's id)
         type: string
         required: false
+  # Nightly: the whole battery with a seed taken from the run id. GitHub fires a schedule only
+  # on the default branch, main: on release/10.1 it never fires. The trigger stays for when
+  # this workflow reaches main.
   schedule:
     - cron: '17 2 * * *'
   pull_request:
@@ -48,7 +51,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: robot-election-${{ github.event.pull_request.number || github.ref }}
+  # Pushes have a group of their own: cancel-in-progress is read from the incoming run, so a
+  # dispatch on the base branch would otherwise cancel a running push and its benchmark record.
+  group: robot-election-${{ github.event_name == 'push' && 'push' || 'other' }}-${{ github.event.pull_request.number || github.ref }}
   # A newer push queues behind a running one: each push records a benchmark run.
   cancel-in-progress: ${{ github.event_name != 'push' }}
 

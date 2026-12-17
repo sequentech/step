@@ -1114,6 +1114,11 @@
     "doc": ""
    },
    {
+    "name": "the status change should be refused because \"${reason}\"",
+    "args": [],
+    "doc": ""
+   },
+   {
     "name": "the stored ${owner} has no \"${path}\" setting",
     "args": [],
     "doc": ""
@@ -2630,6 +2635,11 @@
    },
    {
     "name": "the status change should be refused",
+    "args": [],
+    "doc": ""
+   },
+   {
+    "name": "the status change should be refused because \"${reason}\"",
     "args": [],
     "doc": ""
    },

@@ -623,6 +623,24 @@ fn pull_requests_run_every_browser_case_and_strict_coverage_only_when_full() {
     assert!(workflow.contains("schedule:"));
 }
 
+#[test]
+fn a_push_has_a_concurrency_group_no_other_run_cancels() {
+    // cancel-in-progress is read from the incoming run: a dispatch on the base branch in the
+    // push's group would cancel the push and its benchmark record.
+    let workflow = workflow();
+    assert!(workflow.contains(
+        "group: robot-election-${{ github.event_name == 'push' && 'push' || 'other' }}-${{ github.event.pull_request.number || github.ref }}"
+    ));
+    assert!(workflow.contains("cancel-in-progress: ${{ github.event_name != 'push' }}"));
+}
+
+#[test]
+fn the_schedule_is_documented_as_firing_only_on_main() {
+    let workflow = workflow();
+    assert!(workflow.contains("GitHub fires a schedule only"));
+    assert!(workflow.contains("default branch, main: on release/10.1 it never fires"));
+}
+
 // WorkflowShardTests (the no-Python case is in src/tools/check_harness/tests.rs)
 
 #[test]

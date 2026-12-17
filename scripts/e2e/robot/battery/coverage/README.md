@@ -121,8 +121,12 @@ report lists each pair with the rows holding it.
 `step-robot check-harness` and `step-robot scan-artifacts` are supplementary: lane, layer and
 product tags, one CI shard per case for each product, stray cargo workspaces, Bash 3.2 syntax,
 battery example formatting, and that no Python file or pip requirements file lives under
-`scripts/e2e/robot`; and credentials in the files CI uploads, inside zip and tar archives and
-databases too.
+`scripts/e2e/robot`; and credentials in the files CI uploads. The scan reads inside zip, tar, gzip
+and zlib data, an archive's own bytes, databases, PDF streams, UTF-16 text and base64 runs, and it
+fails closed on data it cannot read, including compressed formats it has no decoder for (xz, bzip2,
+Zstandard, lzma, 7-Zip, RAR). Credentials are the values of the env file's credential variables; a
+variable naming a setting (a `_TYPE`, `_MODE`, `_FILE`...) or a value holding a Compose reference
+contributes none of its own.
 
 Failure messages mask tokens and the values (8 characters or more) of environment variables whose
 names mark them as credentials, before any cut (`libraries::journeys::diagnostics` in step-robot).

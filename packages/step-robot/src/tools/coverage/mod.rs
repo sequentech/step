@@ -59,6 +59,7 @@ pub use family::check_family;
 pub use index::{branch_levels, index_rows, Row};
 pub use outputs::{read_outputs, Executed};
 
+use crate::libraries::product::PRODUCTS;
 use crate::libraries::py;
 
 /// The index, relative to the checkout.
@@ -391,6 +392,23 @@ impl Gate {
             None => true,
             Some(product) => product.as_str() == Some(self.product.as_str()),
         }
+    }
+
+    /// The problem of an item whose `product` names no product: neither
+    /// product's run would check or count it.
+    fn unknown_product(item: &Json, place: &str) -> Option<String> {
+        let product = get(item, "product")?;
+        if product
+            .as_str()
+            .is_some_and(|name| PRODUCTS.contains(&name))
+        {
+            return None;
+        }
+        Some(format!(
+            "{place}: product {} is not one of {}",
+            repr(product),
+            PRODUCTS.join(", ")
+        ))
     }
 
     fn an(&self) -> String {
@@ -1545,9 +1563,9 @@ impl Gate {
         problems.extend(self.case_reference_problems(&every_entry, base)?);
         let mut entries: Vec<Entry> = Vec::new();
         for entry in every_entry {
-            if self.for_this_product(&Json::Object(entry.data.clone()))
-                && self.case_runs_here(&entry)
-            {
+            let data = Json::Object(entry.data.clone());
+            problems.extend(Self::unknown_product(&data, &entry.origin()));
+            if self.for_this_product(&data) && self.case_runs_here(&entry) {
                 entries.push(entry);
             }
         }

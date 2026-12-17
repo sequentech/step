@@ -280,15 +280,6 @@ impl Selection {
     }
 }
 
-/// Applies the selection, removing suites left without tests. A malformed
-/// pattern selects no test; [`try_filter`] reports it instead.
-pub fn filter(root: &mut SuiteNode, selection: &Selection) {
-    if try_filter(root, selection).is_err() {
-        root.children.clear();
-        root.tests.clear();
-    }
-}
-
 /// Applies the selection, removing suites left without tests.
 ///
 /// # Errors
@@ -433,18 +424,19 @@ mod tests {
             "--exclude: Invalid pattern 'lane-[z-a]'."
         );
         assert_eq!(root.test_count(), 1);
-        filter(
+        let malformed = try_filter(
             &mut root,
             &Selection {
                 include: vec!["lane-[z-a]".into()],
                 ..Selection::default()
             },
-        );
+        )
+        .expect_err("a malformed --include");
         assert_eq!(
-            root.test_count(),
-            0,
-            "a malformed --include selects nothing"
+            malformed.to_string(),
+            "--include: Invalid pattern 'lane-[z-a]'."
         );
+        assert_eq!(root.test_count(), 1, "the tree is left as it was");
     }
 
     #[test]

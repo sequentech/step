@@ -787,3 +787,284 @@ fn a_member_over_the_size_limit_is_refused() {
     assert!(found[0].0.ends_with("export.zip!huge.bin"));
     assert!(found[0].1.contains("larger than 64 MiB"), "{found:?}");
 }
+
+// Compressed data, other encodings and the bytes around an archive's members.
+
+const SECRET_LINE: &str = "client_secret=synthetic-admin-value-0003";
+const SECRET_FOUND: &str = "value of KEYCLOAK_ADMIN_PASSWORD";
+
+fn zlib_of(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+fn tar_of(name: &str, data: &[u8]) -> Vec<u8> {
+    let mut archive = tar::Builder::new(Vec::new());
+    let mut header = tar::Header::new_gnu();
+    header.set_size(data.len() as u64);
+    header.set_mode(0o644);
+    header.set_cksum();
+    archive.append_data(&mut header, name, data).unwrap();
+    archive.into_inner().unwrap()
+}
+
+#[test]
+fn a_raw_zlib_stream_is_read() {
+    let scan = Scan::new();
+    // Long enough to compress: a short stream is stored, its bytes as they are.
+    let log = format!("{}{SECRET_LINE}\n", "request sent\n".repeat(50));
+    let compressed = zlib_of(log.as_bytes());
+    assert!(!String::from_utf8_lossy(&compressed).contains(SECRET_LINE));
+    let found = scan.bytes("trace.bin", &compressed);
+    assert_eq!(descriptions(&found), [SECRET_FOUND], "{found:?}");
+    std::fs::remove_file(scan.results.join("trace.bin")).unwrap();
+    assert!(scan.bytes("clean.zz", &zlib_of(b"all good\n")).is_empty());
+    std::fs::remove_file(scan.results.join("clean.zz")).unwrap();
+    // A zlib header over data that does not inflate is binary data, read as bytes.
+    let mut noise = b"\x78\x9c".to_vec();
+    noise.extend_from_slice(&[0xff; 64]);
+    assert!(scan.bytes("shot.bin", &noise).is_empty());
+}
+
+#[test]
+fn a_compressed_stream_the_scanner_cannot_open_is_refused() {
+    let scan = Scan::new();
+    for (name, data) in [
+        ("log.xz", &b"\xfd7zXZ\x00\x00\x04\xe6\xd6\xb4\x46"[..]),
+        ("log.bin", &b"\xfd7zXZ\x00\x00\x04\xe6\xd6\xb4\x46"[..]),
+        ("log.bz2", &b"BZh91AY&SY\x00\x01"[..]),
+        ("bzip", &b"BZh91AY&SY\x00\x01"[..]),
+        ("log.zst", &b"\x28\xb5\x2f\xfd\x04\x00"[..]),
+        ("zstd", &b"\x28\xb5\x2f\xfd\x04\x00"[..]),
+        ("log.lzma", &b"\x5d\x00\x00\x80\x00\xff\xff"[..]),
+        ("lzma", &b"\x5d\x00\x00\x80\x00\xff\xff"[..]),
+        ("bundle.7z", &b"7z\xbc\xaf\x27\x1c\x00\x04"[..]),
+        ("log.xz", &b"plain text named like xz"[..]),
+    ] {
+        let found = scan.bytes(name, data);
+        assert_eq!(unreadable_parts(&found).len(), 1, "{name}: {found:?}");
+        assert!(found[0].0.ends_with(name), "{found:?}");
+        std::fs::remove_file(scan.results.join(name)).unwrap();
+    }
+    // Text that only starts with the letters of a bzip2 header is text.
+    assert!(scan.bytes("notes.txt", b"BZh is a prefix").is_empty());
+}
+
+fn utf16(text: &str, little_endian: bool, bom: bool) -> Vec<u8> {
+    let mut units: Vec<u16> = text.encode_utf16().collect();
+    if bom {
+        units.insert(0, 0xfeff);
+    }
+    units
+        .into_iter()
+        .flat_map(|unit| {
+            if little_endian {
+                unit.to_le_bytes()
+            } else {
+                unit.to_be_bytes()
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_secret_saved_as_utf16_is_refused() {
+    let scan = Scan::new();
+    for little_endian in [true, false] {
+        for bom in [true, false] {
+            let label = format!("little endian {little_endian}, mark {bom}");
+            let found = scan.bytes("settings.txt", &utf16(SECRET_LINE, little_endian, bom));
+            assert_eq!(descriptions(&found), [SECRET_FOUND], "{label}");
+            let mut embedded = b"\x89PNG\r\n\x1a\n\x00\x00".to_vec();
+            embedded.extend(utf16(&format!("token {TOKEN}"), little_endian, false));
+            embedded.extend_from_slice(b"\x00\x01\x02");
+            let found = scan.bytes("settings.txt", &embedded);
+            assert_eq!(descriptions(&found), ["JSON web token"], "{label}");
+        }
+    }
+    assert!(scan
+        .bytes("settings.txt", &utf16("all good", true, true))
+        .is_empty());
+}
+
+#[test]
+fn the_bytes_around_an_archives_members_are_read() {
+    let scan = Scan::new();
+    // A zip comment.
+    let mut buffer = std::io::Cursor::new(Vec::new());
+    {
+        let mut archive = zip::ZipWriter::new(&mut buffer);
+        archive
+            .start_file("event.json", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(b"{\"name\": \"Council\"}").unwrap();
+        archive.set_comment(format!("uploaded with {TOKEN}"));
+        archive.finish().unwrap();
+    }
+    let found = scan.bytes("export.zip", &buffer.into_inner());
+    assert_eq!(descriptions(&found), ["JSON web token"], "{found:?}");
+    assert!(found[0].0.ends_with("export.zip"), "{found:?}");
+    std::fs::remove_file(scan.results.join("export.zip")).unwrap();
+    // Data after a tar's end blocks.
+    let mut tar = tar_of("report.txt", b"all good\n");
+    tar.extend_from_slice(SECRET_LINE.as_bytes());
+    let found = scan.bytes("results.tar", &tar);
+    assert_eq!(descriptions(&found), [SECRET_FOUND], "{found:?}");
+    assert!(found[0].0.ends_with("results.tar"), "{found:?}");
+    std::fs::remove_file(scan.results.join("results.tar")).unwrap();
+    // A tar that starts with zero blocks, which end the archive for a reader.
+    let mut hidden = vec![0u8; 1024];
+    hidden.extend(tar_of("report.txt", SECRET_LINE.as_bytes()));
+    let found = scan.bytes("results.tar", &hidden);
+    assert_eq!(descriptions(&found), [SECRET_FOUND], "{found:?}");
+    std::fs::remove_file(scan.results.join("results.tar")).unwrap();
+    // A member's finding is not repeated for the archive that stores it uncompressed.
+    let found = scan.bytes(
+        "stored.zip",
+        &zip_of(&[("logs.txt", SECRET_LINE.as_bytes())]),
+    );
+    assert_eq!(descriptions(&found), [SECRET_FOUND], "{found:?}");
+    assert!(found[0].0.ends_with("stored.zip!logs.txt"), "{found:?}");
+}
+
+#[test]
+fn base64_encoded_credentials_are_refused() {
+    let scan = Scan::new();
+    let engine = base64::engine::general_purpose::STANDARD;
+    for (label, text) in [
+        ("line", engine.encode(SECRET_LINE)),
+        ("value", engine.encode("synthetic-admin-value-0003")),
+        (
+            "value in JSON",
+            format!(
+                "{{\"blob\": \"{}\"}}",
+                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .encode("{\"password\": \"synthetic-admin-value-0003\"}")
+            ),
+        ),
+    ] {
+        let found = scan.bytes("output.xml", text.as_bytes());
+        assert_eq!(descriptions(&found), [SECRET_FOUND], "{label}: {text}");
+    }
+    let found = scan.bytes("output.xml", engine.encode(TOKEN).as_bytes());
+    assert_eq!(descriptions(&found), ["JSON web token"]);
+    assert!(scan
+        .bytes(
+            "output.xml",
+            engine.encode("all good, nothing to see").as_bytes()
+        )
+        .is_empty());
+}
+
+#[test]
+fn ballot_and_token_keys_are_found_in_escaped_json_and_python_reprs() {
+    let scan = Scan::new();
+    for (text, expected) in [
+        (
+            r#"body: "{\"randomness\": \"12\"}""#,
+            "ballot encryption randomness",
+        ),
+        ("{'randomness': '12'}", "ballot encryption randomness"),
+        (r#"body: "{\"access_token\": \"x\"}""#, "token response"),
+        ("{'refresh_token': 'x'}", "token response"),
+        (
+            r#"{\"issue_date\":\"x\",\"config\":{},\"ballot_hash\":\"ab\"}"#,
+            "auditable ballot",
+        ),
+        (
+            "{'issue_date': 'x', 'config': {}, 'ballot_hash': 'ab'}",
+            "auditable ballot",
+        ),
+    ] {
+        assert_eq!(
+            descriptions(&scan.bytes("output.xml", text.as_bytes())),
+            [expected],
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_pgp_private_key_block_is_refused() {
+    let scan = Scan::new();
+    assert_eq!(
+        scan.found(
+            "coverage.md",
+            "-----BEGIN PGP PRIVATE KEY BLOCK-----\n\nlQOYBF\n"
+        ),
+        ["private key"]
+    );
+    assert!(scan
+        .found("coverage.md", "-----BEGIN PGP PUBLIC KEY BLOCK-----\n")
+        .is_empty());
+}
+
+fn secrets_of(env: &str) -> Secrets {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("env");
+    std::fs::write(&path, env).unwrap();
+    configured_secrets(&path).unwrap()
+}
+
+#[test]
+fn pass_variables_are_configured_secrets() {
+    let secrets = secrets_of(concat!(
+        "RABBITMQ_DEFAULT_PASS=synthetic-rabbit-0004\n",
+        "PASS=synthetic-pass-0005\n",
+        "MONITORING_VOTER_FULL_PASS_SECONDS=1200\n",
+        "SMTP_PASSWD=synthetic-passwd-0006\n",
+    ));
+    assert_eq!(
+        secrets.get("synthetic-rabbit-0004").map(String::as_str),
+        Some("RABBITMQ_DEFAULT_PASS")
+    );
+    assert!(secrets.contains_key("synthetic-pass-0005"));
+    assert!(secrets.contains_key("synthetic-passwd-0006"));
+    assert!(!secrets.contains_key("1200"));
+}
+
+#[test]
+fn references_and_settings_named_like_secrets_are_not_configured_secrets() {
+    let secrets = secrets_of(concat!(
+        "KC_DB_PASSWORD=synthetic-db-value-0007\n",
+        "KEYCLOAK_DB__PASSWORD=${KC_DB_PASSWORD}\n",
+        "HASURA_PG_DATABASE_URL=\"postgres://${USER}:${KC_DB_PASSWORD}@db:5432/x\"\n",
+        "OTHER_PASSWORD=$KC_DB_PASSWORD\n",
+        "SECRETS_BACKEND=EnvVarMasterSecret\n",
+        "TOKEN_TYPE=OpaqueReference\n",
+        "LITERAL_PASSWORD='synthetic$dollar-0008'\n",
+        "ESCAPED_PASSWORD=synthetic$$dollar-0009\n",
+    ));
+    let values: Vec<&str> = secrets.keys().map(String::as_str).collect();
+    assert_eq!(
+        values,
+        [
+            "synthetic-db-value-0007",
+            "synthetic$dollar-0008",
+            "synthetic$$dollar-0009"
+        ]
+    );
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("compose.log"),
+        "password: ${KC_DB_PASSWORD} backend EnvVarMasterSecret",
+    )
+    .unwrap();
+    assert!(findings(directory.path(), &secrets, &BTreeSet::new()).is_empty());
+}
+
+#[test]
+fn diagnostics_behind_a_symbolic_link_are_not_rewritten() {
+    let directory = tempfile::tempdir().unwrap();
+    let results = directory.path().join("results");
+    std::fs::create_dir(&results).unwrap();
+    let outside = directory.path().join("outside.txt");
+    std::fs::write(&outside, "kept as it is\n").unwrap();
+    std::os::unix::fs::symlink(&outside, results.join("services.txt")).unwrap();
+    assert!(redact_diagnostics(&results).is_err());
+    assert_eq!(
+        std::fs::read_to_string(&outside).unwrap(),
+        "kept as it is\n"
+    );
+}

@@ -34,6 +34,11 @@ use super::protocol::{format_call_log, patch_error_message};
 /// the major and minor version of the `User-Agent` against its own.
 pub const PLAYWRIGHT_VERSION: &str = "1.65.3";
 
+/// How long a call may go unanswered beyond the timeout the server enforces on
+/// it (all of it for a call without one): a frozen Playwright server then fails
+/// the call instead of holding the lane until its watchdog.
+pub(crate) const UNANSWERED_CALL_LIMIT: Duration = Duration::from_secs(600);
+
 /// A listener of protocol events: the object's guid and the event's params.
 pub(crate) type Handler = Rc<RefCell<dyn FnMut(&str, &Value)>>;
 
@@ -69,6 +74,8 @@ pub(crate) struct Connection {
     next_listener: Cell<u64>,
     prefix: String,
     closed: RefCell<Option<Error>>,
+    /// [`UNANSWERED_CALL_LIMIT`], shorter in tests.
+    unanswered_limit: Cell<Duration>,
 }
 
 impl Connection {
@@ -174,6 +181,7 @@ impl Connection {
             next_listener: Cell::new(0),
             prefix,
             closed: RefCell::new(None),
+            unanswered_limit: Cell::new(UNANSWERED_CALL_LIMIT),
         }))
     }
 
@@ -206,10 +214,13 @@ impl Connection {
 
     /// Sends `method` to the object `guid` and waits for its answer. The
     /// server enforces `timeout` (milliseconds, 0 for none); the error keeps
-    /// the server's message and call log, without the API name.
+    /// the server's message and call log, without the API name. A call left
+    /// unanswered [`UNANSWERED_CALL_LIMIT`] past that timeout closes the
+    /// connection, as a server that stopped answering.
     ///
     /// # Errors
-    /// The server's error, or `TargetClosedError` when the connection is gone.
+    /// The server's error, or `TargetClosedError` when the connection is gone
+    /// or the server did not answer in time.
     pub(crate) fn call(
         &self,
         guid: &str,
@@ -231,6 +242,8 @@ impl Connection {
             "metadata": {"internal": false, "timeout": timeout},
         });
         self.send(&message)?;
+        let allowed = answer_time(timeout, self.unanswered_limit.get());
+        let deadline = Instant::now() + allowed;
         loop {
             if let Some(reply) = self.replies.borrow_mut().remove(&id) {
                 return match reply {
@@ -241,8 +254,21 @@ impl Connection {
             if let Some(error) = self.closed_error() {
                 return Err(error);
             }
-            self.pump(None)?;
+            if Instant::now() >= deadline {
+                self.close_with(&format!(
+                    "The Playwright server did not answer {method} within {} s; the connection \
+                     was closed",
+                    allowed.as_secs_f64()
+                ));
+                continue;
+            }
+            self.pump(Some(deadline))?;
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_unanswered_limit(&self, limit: Duration) {
+        self.unanswered_limit.set(limit);
     }
 
     fn send(&self, message: &Value) -> Result<()> {
@@ -667,9 +693,63 @@ fn sanitize_surrogates(text: &str) -> String {
     out
 }
 
+/// How long a call with the server-enforced `timeout` (milliseconds, 0 for
+/// none) may wait for its answer: that timeout and `limit` more.
+fn answer_time(timeout: f64, limit: Duration) -> Duration {
+    Duration::try_from_secs_f64(timeout / 1000.0).unwrap_or_default() + limit
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_waits_its_timeout_and_the_unanswered_limit() {
+        let limit = Duration::from_secs(600);
+        assert_eq!(answer_time(0.0, limit), limit);
+        assert_eq!(answer_time(30_000.0, limit), Duration::from_secs(630));
+        assert_eq!(answer_time(f64::NAN, limit), limit);
+    }
+
+    /// A server that takes the WebSocket upgrade and never answers a call.
+    fn silent_server() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let address = listener.local_addr().expect("address");
+        std::thread::spawn(move || {
+            if let Ok((stream, _)) = listener.accept() {
+                if let Ok(mut socket) = tungstenite::accept(stream) {
+                    while socket.read().is_ok() {}
+                }
+            }
+        });
+        format!("ws://{address}/")
+    }
+
+    #[test]
+    fn a_call_the_server_never_answers_fails_and_closes_the_connection() {
+        let connection =
+            Connection::open(&silent_server(), &[], Duration::from_secs(5)).expect("open");
+        connection.set_unanswered_limit(Duration::from_millis(200));
+        let started = Instant::now();
+        let error = connection
+            .call("", "initialize", json!({}), 0.0)
+            .expect_err("unanswered");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(error.is_target_closed(), "{error:?}");
+        assert!(
+            error
+                .message
+                .contains("The Playwright server did not answer initialize within 0.2 s"),
+            "{error:?}"
+        );
+        let later = connection
+            .call("", "newContext", json!({}), 0.0)
+            .expect_err("closed");
+        assert!(
+            later.message.contains("did not answer initialize"),
+            "{later:?}"
+        );
+    }
 
     #[test]
     fn null_options_are_left_out() {

@@ -450,9 +450,10 @@ neither `main` nor `release/10.1`. It comes with the pull request that adds it.
   requests to `release/10.1` that touch its paths, with the fixed background seed 1.
 - **`push`:** once the workflow is on `release/10.1`, a push to it that touches the same paths runs
   only the plurality shard, to record the tally benchmark's time for later pull requests (see
-  "Tally benchmark" above).
-- **`schedule`:** GitHub fires a schedule only from the workflow file on the default branch
-  (`main`). The nightly run, with a seed taken from the run id, therefore does not exist until the
+  "Tally benchmark" above). Pushes have a concurrency group of their own, so no other run on
+  `release/10.1`, such as a dispatch, cancels one.
+- **`schedule`:** GitHub fires a schedule only on the default branch, `main`; on `release/10.1` it
+  never fires. The nightly run, with a seed taken from the run id, therefore does not exist until the
   file is on `main`. That holds even after this pull request merges into `release/10.1`.
 - **`workflow_dispatch`:** GitHub offers a manual run only once the workflow file exists on the
   default branch. From then on it can be run against the `release/10.1` ref, with `browser_set` and

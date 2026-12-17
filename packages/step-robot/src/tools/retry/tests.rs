@@ -403,3 +403,49 @@ fn the_command_line_bounds_attempts_and_delays() {
         7
     );
 }
+
+#[test]
+fn a_number_on_an_error_line_is_not_an_http_status() {
+    for output in [
+        "error: test result: FAILED. 500 passed; 1 failed",
+        "Error: 429 files failed to copy",
+        "Error: 503 of 600 steps failed",
+    ] {
+        assert_eq!(kind(output), "permanent", "{output}");
+    }
+    for (output, status) in [
+        ("Error: unexpected status 503 from the registry", "503"),
+        ("error: HTTP/1.1 504", "504"),
+        ("Error: the registry returned 429", "429"),
+        ("error 502 from the proxy", "502"),
+        ("ERROR: status code: 500", "500"),
+    ] {
+        assert_eq!(
+            classify(output),
+            ("transient", status.to_string()),
+            "{output}"
+        );
+    }
+    assert_eq!(
+        classify("Error: the registry returned 401"),
+        ("permanent", "401".to_string())
+    );
+    assert_eq!(
+        kind("error: 404 tests failed: connection reset by peer"),
+        "transient"
+    );
+}
+
+#[test]
+fn a_process_left_holding_the_output_does_not_hold_the_run() {
+    let started = std::time::Instant::now();
+    let command = ["sh", "-c", "sleep 30 & echo done; exit 3"].map(String::from);
+    let (status, output) = run_once(&command);
+    assert_eq!(status, 3);
+    assert!(output.contains("done"), "{output}");
+    assert!(
+        started.elapsed() < DRAIN_GRACE + std::time::Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+}
