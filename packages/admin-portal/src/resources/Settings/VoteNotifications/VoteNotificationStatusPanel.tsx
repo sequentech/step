@@ -6,7 +6,16 @@ import React, {useState} from "react"
 import {useApolloClient, useQuery} from "@apollo/client"
 import {useGetList, useNotify} from "react-admin"
 import {useTranslation} from "react-i18next"
-import {Alert, Box, Button, CircularProgress, MenuItem, TextField, Typography} from "@mui/material"
+import {
+    Alert,
+    Box,
+    Button,
+    CircularProgress,
+    MenuItem,
+    Paper,
+    TextField,
+    Typography,
+} from "@mui/material"
 import DownloadIcon from "@mui/icons-material/Download"
 import RefreshIcon from "@mui/icons-material/Refresh"
 import {Sequent_Backend_Election_Event} from "@/gql/graphql"
@@ -20,18 +29,19 @@ import {
     IVoteNotificationStatus,
 } from "./types"
 import {reconciliationFileName} from "./voteNotificationSettings"
+import {VoteNotificationSection} from "./VoteNotificationSection"
 
 const ELECTION_EVENT_RESOURCE = "sequent_backend_election_event"
 const MAX_ELECTION_EVENTS = 1000
 
 type StatusCount = keyof Omit<IVoteNotificationStatus, "oldest_pending">
 
-const STATUS_COUNTS: Array<{field: StatusCount; label: string}> = [
-    {field: "pending", label: "pending"},
-    {field: "delivered", label: "delivered"},
-    {field: "failed", label: "failed"},
-    {field: "expired", label: "expired"},
-    {field: "not_due", label: "notDue"},
+const STATUS_COUNTS: Array<{field: StatusCount; label: string; color: string}> = [
+    {field: "pending", label: "pending", color: "warning.main"},
+    {field: "delivered", label: "delivered", color: "success.main"},
+    {field: "failed", label: "failed", color: "error.main"},
+    {field: "expired", label: "expired", color: "error.main"},
+    {field: "not_due", label: "notDue", color: "text.primary"},
 ]
 
 const errorMessage = (error: unknown): string =>
@@ -115,86 +125,84 @@ export const VoteNotificationStatusPanel: React.FC<VoteNotificationStatusPanelPr
     }
 
     return (
-        <Box sx={{display: "flex", flexDirection: "column", gap: 2}}>
-            <Typography variant="h6">
-                {t("integrationsScreen.voteNotifications.status.title")}
-            </Typography>
-            <TextField
-                select
-                label={t("integrationsScreen.voteNotifications.status.electionEvent")}
-                value={electionEventId}
-                onChange={(event) => setElectionEventId(event.target.value)}
-                disabled={loadingEvents}
-                sx={{maxWidth: 480}}
-            >
-                {(electionEvents ?? []).map((electionEvent) => (
-                    <MenuItem key={electionEvent.id} value={electionEvent.id}>
-                        {aliasRenderer(electionEvent)}
-                    </MenuItem>
-                ))}
-            </TextField>
-            {electionEventId ? (
-                <>
-                    {statusError ? (
-                        <Alert severity="error">
-                            {t("integrationsScreen.voteNotifications.status.loadError", {
-                                error: statusError.message,
-                            })}
-                        </Alert>
-                    ) : null}
-                    {status ? (
-                        <Box
-                            sx={{
-                                display: "grid",
-                                gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))",
-                                gap: 2,
-                            }}
-                        >
-                            {STATUS_COUNTS.map(({field, label}) => (
-                                <Box key={field}>
-                                    <Typography variant="caption" color="text.secondary">
-                                        {t(`integrationsScreen.voteNotifications.status.${label}`)}
-                                    </Typography>
-                                    <Typography variant="h6">{status[field]}</Typography>
-                                </Box>
-                            ))}
-                            <Box>
-                                <Typography variant="caption" color="text.secondary">
-                                    {t("integrationsScreen.voteNotifications.status.oldestPending")}
-                                </Typography>
-                                <Typography variant="body1">
-                                    {status.oldest_pending
-                                        ? new Date(status.oldest_pending).toLocaleString()
-                                        : t("integrationsScreen.voteNotifications.status.none")}
-                                </Typography>
-                            </Box>
-                        </Box>
-                    ) : null}
-                    <Box sx={{display: "flex", gap: 1, flexWrap: "wrap"}}>
-                        <Button
-                            startIcon={
-                                loadingStatus ? <CircularProgress size={16} /> : <RefreshIcon />
-                            }
-                            onClick={refresh}
-                            disabled={loadingStatus}
-                        >
-                            {t("integrationsScreen.voteNotifications.status.refresh")}
-                        </Button>
-                        <Button
-                            startIcon={
-                                downloading ? <CircularProgress size={16} /> : <DownloadIcon />
-                            }
-                            onClick={downloadReconciliation}
-                            disabled={downloading}
-                        >
-                            {t("integrationsScreen.voteNotifications.reconciliation.download")}
-                        </Button>
-                    </Box>
-                    <Typography variant="body2" color="text.secondary">
-                        {t("integrationsScreen.voteNotifications.reconciliation.helperText")}
-                    </Typography>
-                </>
+        <VoteNotificationSection
+            title={t("integrationsScreen.voteNotifications.status.title")}
+            description={t("integrationsScreen.voteNotifications.reconciliation.helperText")}
+        >
+            <Box sx={{display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center"}}>
+                <TextField
+                    select
+                    size="small"
+                    label={t("integrationsScreen.voteNotifications.status.electionEvent")}
+                    value={electionEventId}
+                    onChange={(event) => setElectionEventId(event.target.value)}
+                    disabled={loadingEvents}
+                    sx={{flex: "1 1 320px", maxWidth: 480}}
+                >
+                    {(electionEvents ?? []).map((electionEvent) => (
+                        <MenuItem key={electionEvent.id} value={electionEvent.id}>
+                            {aliasRenderer(electionEvent)}
+                        </MenuItem>
+                    ))}
+                </TextField>
+                <Button
+                    variant="outlined"
+                    startIcon={loadingStatus ? <CircularProgress size={16} /> : <RefreshIcon />}
+                    onClick={refresh}
+                    disabled={!electionEventId || loadingStatus}
+                >
+                    {t("integrationsScreen.voteNotifications.status.refresh")}
+                </Button>
+                <Button
+                    variant="outlined"
+                    startIcon={downloading ? <CircularProgress size={16} /> : <DownloadIcon />}
+                    onClick={downloadReconciliation}
+                    disabled={!electionEventId || downloading}
+                >
+                    {t("integrationsScreen.voteNotifications.reconciliation.download")}
+                </Button>
+            </Box>
+            {electionEventId && statusError ? (
+                <Alert severity="error">
+                    {t("integrationsScreen.voteNotifications.status.loadError", {
+                        error: statusError.message,
+                    })}
+                </Alert>
             ) : null}
-        </Box>
+            {status ? (
+                <Box
+                    sx={{
+                        display: "grid",
+                        gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+                        gap: 1.5,
+                    }}
+                >
+                    {STATUS_COUNTS.map(({field, label, color}) => (
+                        <Paper key={field} variant="outlined" sx={{p: 1.5, borderRadius: 2}}>
+                            <Typography variant="caption" color="text.secondary">
+                                {t(`integrationsScreen.voteNotifications.status.${label}`)}
+                            </Typography>
+                            <Typography
+                                variant="h5"
+                                component="p"
+                                sx={{m: 0, color: status[field] > 0 ? color : "text.disabled"}}
+                            >
+                                {status[field]}
+                            </Typography>
+                        </Paper>
+                    ))}
+                    <Paper variant="outlined" sx={{p: 1.5, borderRadius: 2}}>
+                        <Typography variant="caption" color="text.secondary">
+                            {t("integrationsScreen.voteNotifications.status.oldestPending")}
+                        </Typography>
+                        <Typography variant="body1" sx={{m: 0, mt: 0.5}}>
+                            {status.oldest_pending
+                                ? new Date(status.oldest_pending).toLocaleString()
+                                : t("integrationsScreen.voteNotifications.status.none")}
+                        </Typography>
+                    </Paper>
+                </Box>
+            ) : null}
+        </VoteNotificationSection>
     )
 }

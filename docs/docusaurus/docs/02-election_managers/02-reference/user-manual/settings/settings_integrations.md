@@ -43,7 +43,7 @@ Notifications are off until two policies turn them on:
    while it is disabled no election event of the tenant notifies, and the
    receiver's settings and the signing keys are kept.
 2. **Vote notifications** in the **Data** tab of each election event that
-   must notify. It also chooses what is notified of: **All ballots cast**
+   must notify, under **Advanced Configurations**. It also chooses what is notified of: **All ballots cast**
    or **Each election**. See
    [the election event's data](../../02-election-event/03-election_management_election-event_data.md).
 

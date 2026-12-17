@@ -10,6 +10,7 @@ import {
     Alert,
     Box,
     Button,
+    Chip,
     CircularProgress,
     Divider,
     MenuItem,
@@ -23,6 +24,7 @@ import {GET_VOTE_NOTIFICATION_SETTINGS} from "@/queries/GetVoteNotificationSetti
 import {SAVE_VOTE_NOTIFICATION_SETTINGS} from "@/queries/SaveVoteNotificationSettings"
 import {VOTE_NOTIFICATION_REQUEST_CONTEXT} from "./VoteNotifications/browserFiles"
 import {ImportVoteNotificationKeyDialog} from "./VoteNotifications/ImportVoteNotificationKeyDialog"
+import {VoteNotificationSection} from "./VoteNotifications/VoteNotificationSection"
 import {VoteNotificationKeysTable} from "./VoteNotifications/VoteNotificationKeysTable"
 import {VoteNotificationStatusPanel} from "./VoteNotifications/VoteNotificationStatusPanel"
 import {
@@ -40,8 +42,9 @@ import {
     settingsFromForm,
 } from "./VoteNotifications/voteNotificationSettings"
 
-const CERTIFICATE_ROWS = 6
-const CODES_ROWS = 3
+const CERTIFICATE_ROWS = 3
+const CERTIFICATE_MAX_ROWS = 12
+const CODES_ROWS = 4
 const DEFAULT_RETRY_WINDOW_SECS = 86400
 
 type TextFormField = Exclude<keyof IVoteNotificationForm, "policy" | "keys">
@@ -128,13 +131,25 @@ export const SettingsVoteNotifications: React.FC<SettingsVoteNotificationsProps>
         )
     }
 
+    const enabled = form.policy === ETenantVoteNotificationPolicy.ENABLED
+
     return (
-        <Box sx={{display: "flex", flexDirection: "column", gap: 3, p: 2}}>
+        <Box sx={{display: "flex", flexDirection: "column", gap: 3, p: 2, maxWidth: 1200}}>
             <Divider />
             <Box>
-                <Typography variant="h5">
-                    {t("integrationsScreen.voteNotifications.title")}
-                </Typography>
+                <Box sx={{display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap"}}>
+                    <Typography variant="h5" component="h2" sx={{m: 0}}>
+                        {t("integrationsScreen.voteNotifications.title")}
+                    </Typography>
+                    <Chip
+                        size="small"
+                        color={enabled ? "success" : "default"}
+                        variant={enabled ? "filled" : "outlined"}
+                        label={t(
+                            `integrationsScreen.voteNotifications.policy.options.${form.policy}`
+                        )}
+                    />
+                </Box>
                 <Typography variant="body2" color="text.secondary">
                     {t("integrationsScreen.voteNotifications.subtitle")}
                 </Typography>
@@ -145,109 +160,135 @@ export const SettingsVoteNotifications: React.FC<SettingsVoteNotificationsProps>
                 </Alert>
             ) : null}
 
-            <TextField
-                select
-                label={t("integrationsScreen.voteNotifications.policy.label")}
-                helperText={t("integrationsScreen.voteNotifications.policy.helperText")}
-                value={form.policy}
-                onChange={(event) =>
-                    setForm((current) => ({
-                        ...current,
-                        policy: event.target.value as ETenantVoteNotificationPolicy,
-                    }))
-                }
-                sx={{maxWidth: 480}}
+            <VoteNotificationSection
+                title={t("integrationsScreen.voteNotifications.policy.label")}
+                description={t("integrationsScreen.voteNotifications.policy.helperText")}
             >
-                {Object.values(ETenantVoteNotificationPolicy).map((policy) => (
-                    <MenuItem key={policy} value={policy}>
-                        {t(`integrationsScreen.voteNotifications.policy.options.${policy}`)}
-                    </MenuItem>
-                ))}
-            </TextField>
+                <TextField
+                    select
+                    size="small"
+                    label={t("integrationsScreen.voteNotifications.policy.label")}
+                    value={form.policy}
+                    onChange={(event) =>
+                        setForm((current) => ({
+                            ...current,
+                            policy: event.target.value as ETenantVoteNotificationPolicy,
+                        }))
+                    }
+                    sx={{maxWidth: 320}}
+                >
+                    {Object.values(ETenantVoteNotificationPolicy).map((policy) => (
+                        <MenuItem key={policy} value={policy}>
+                            {t(`integrationsScreen.voteNotifications.policy.options.${policy}`)}
+                        </MenuItem>
+                    ))}
+                </TextField>
+            </VoteNotificationSection>
 
-            <Box sx={{display: "flex", flexDirection: "column", gap: 2}}>
-                <Typography variant="h6">
-                    {t("integrationsScreen.voteNotifications.receiver.title")}
-                </Typography>
-                <TextField
-                    label={t("integrationsScreen.voteNotifications.receiver.endpoint")}
-                    helperText={t("integrationsScreen.voteNotifications.receiver.endpointHelp")}
-                    value={form.endpoint}
-                    onChange={setField("endpoint")}
-                    type="url"
-                    required
-                />
-                <TextField
-                    label={t("integrationsScreen.voteNotifications.receiver.issuer")}
-                    helperText={t("integrationsScreen.voteNotifications.receiver.issuerHelp")}
-                    value={form.issuer}
-                    onChange={setField("issuer")}
-                    required
-                />
-                <TextField
-                    label={t("integrationsScreen.voteNotifications.receiver.audience")}
-                    helperText={t("integrationsScreen.voteNotifications.receiver.audienceHelp")}
-                    value={form.audience}
-                    onChange={setField("audience")}
-                    required
-                />
-                <TextField
-                    label={t("integrationsScreen.voteNotifications.receiver.retryWindow")}
-                    helperText={t("integrationsScreen.voteNotifications.receiver.retryWindowHelp", {
-                        seconds: DEFAULT_RETRY_WINDOW_SECS,
-                    })}
-                    value={form.retryWindowSecs}
-                    onChange={setField("retryWindowSecs")}
-                    type="number"
-                    placeholder={String(DEFAULT_RETRY_WINDOW_SECS)}
-                    slotProps={{htmlInput: {min: 0, step: 1}}}
-                    sx={{maxWidth: 480}}
-                />
-                <TextField
-                    label={t("integrationsScreen.voteNotifications.receiver.retryableCodes")}
-                    helperText={t(
-                        "integrationsScreen.voteNotifications.receiver.retryableCodesHelp"
-                    )}
-                    value={form.retryableUnauthorizedCodes}
-                    onChange={setField("retryableUnauthorizedCodes")}
-                    multiline
-                    minRows={CODES_ROWS}
-                />
-                <TextField
-                    label={t("integrationsScreen.voteNotifications.receiver.trustedCertificates")}
-                    helperText={t(
-                        "integrationsScreen.voteNotifications.receiver.trustedCertificatesHelp"
-                    )}
-                    value={form.trustedCertificates}
-                    onChange={setField("trustedCertificates")}
-                    multiline
-                    minRows={CERTIFICATE_ROWS}
-                    slotProps={{
-                        htmlInput: {
-                            spellCheck: false,
-                            style: {fontFamily: "monospace", fontSize: "0.8rem"},
-                        },
+            <VoteNotificationSection
+                title={t("integrationsScreen.voteNotifications.receiver.title")}
+            >
+                <Box
+                    sx={{
+                        display: "grid",
+                        gridTemplateColumns: {xs: "1fr", md: "1fr 1fr"},
+                        columnGap: 2,
+                        rowGap: 2,
+                        alignItems: "start",
                     }}
-                />
-            </Box>
+                >
+                    <TextField
+                        label={t("integrationsScreen.voteNotifications.receiver.endpoint")}
+                        helperText={t("integrationsScreen.voteNotifications.receiver.endpointHelp")}
+                        value={form.endpoint}
+                        onChange={setField("endpoint")}
+                        type="url"
+                        required
+                        size="small"
+                        sx={{gridColumn: "1 / -1"}}
+                    />
+                    <TextField
+                        label={t("integrationsScreen.voteNotifications.receiver.issuer")}
+                        helperText={t("integrationsScreen.voteNotifications.receiver.issuerHelp")}
+                        value={form.issuer}
+                        onChange={setField("issuer")}
+                        required
+                        size="small"
+                    />
+                    <TextField
+                        label={t("integrationsScreen.voteNotifications.receiver.audience")}
+                        helperText={t("integrationsScreen.voteNotifications.receiver.audienceHelp")}
+                        value={form.audience}
+                        onChange={setField("audience")}
+                        required
+                        size="small"
+                    />
+                    <TextField
+                        label={t("integrationsScreen.voteNotifications.receiver.retryWindow")}
+                        helperText={t(
+                            "integrationsScreen.voteNotifications.receiver.retryWindowHelp",
+                            {seconds: DEFAULT_RETRY_WINDOW_SECS}
+                        )}
+                        value={form.retryWindowSecs}
+                        onChange={setField("retryWindowSecs")}
+                        type="number"
+                        placeholder={String(DEFAULT_RETRY_WINDOW_SECS)}
+                        slotProps={{htmlInput: {min: 0, step: 1}}}
+                        size="small"
+                    />
+                    <TextField
+                        label={t("integrationsScreen.voteNotifications.receiver.retryableCodes")}
+                        helperText={t(
+                            "integrationsScreen.voteNotifications.receiver.retryableCodesHelp"
+                        )}
+                        value={form.retryableUnauthorizedCodes}
+                        onChange={setField("retryableUnauthorizedCodes")}
+                        multiline
+                        maxRows={CODES_ROWS}
+                        size="small"
+                    />
+                    <TextField
+                        label={t(
+                            "integrationsScreen.voteNotifications.receiver.trustedCertificates"
+                        )}
+                        helperText={t(
+                            "integrationsScreen.voteNotifications.receiver.trustedCertificatesHelp"
+                        )}
+                        value={form.trustedCertificates}
+                        onChange={setField("trustedCertificates")}
+                        multiline
+                        minRows={CERTIFICATE_ROWS}
+                        maxRows={CERTIFICATE_MAX_ROWS}
+                        size="small"
+                        sx={{gridColumn: "1 / -1"}}
+                        slotProps={{
+                            htmlInput: {
+                                spellCheck: false,
+                                style: {fontFamily: "monospace", fontSize: "0.8rem"},
+                            },
+                        }}
+                    />
+                </Box>
+            </VoteNotificationSection>
 
-            <Box sx={{display: "flex", flexDirection: "column", gap: 2}}>
-                <Typography variant="h6">
-                    {t("integrationsScreen.voteNotifications.keys.title")}
-                </Typography>
-                <Typography variant="body2" color="text.secondary">
-                    {t("integrationsScreen.voteNotifications.keys.helperText")}
-                </Typography>
-                <VoteNotificationKeysTable keys={form.keys} publicKeys={publicKeys} />
-                <Box>
-                    <Button startIcon={<UploadFileIcon />} onClick={() => setImportOpen(true)}>
+            <VoteNotificationSection
+                title={t("integrationsScreen.voteNotifications.keys.title")}
+                description={t("integrationsScreen.voteNotifications.keys.helperText")}
+                action={
+                    <Button
+                        variant="outlined"
+                        startIcon={<UploadFileIcon />}
+                        onClick={() => setImportOpen(true)}
+                    >
                         {t("integrationsScreen.voteNotifications.keys.importButton")}
                     </Button>
-                </Box>
-            </Box>
+                }
+            >
+                <VoteNotificationKeysTable keys={form.keys} publicKeys={publicKeys} />
+            </VoteNotificationSection>
 
             {saveError ? <Alert severity="error">{saveError}</Alert> : null}
-            <Box>
+            <Box sx={{display: "flex", justifyContent: "flex-end"}}>
                 <Button
                     variant="contained"
                     startIcon={saving ? <CircularProgress size={16} /> : <SaveIcon />}
@@ -258,7 +299,6 @@ export const SettingsVoteNotifications: React.FC<SettingsVoteNotificationsProps>
                 </Button>
             </Box>
 
-            <Divider />
             <VoteNotificationStatusPanel tenantId={tenantId} />
 
             <ImportVoteNotificationKeyDialog
