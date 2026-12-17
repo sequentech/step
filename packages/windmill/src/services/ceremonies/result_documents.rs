@@ -43,6 +43,7 @@ use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use futures::{StreamExt, TryStreamExt};
 use rusqlite::Transaction as SqliteTransaction;
+use sequent_core::ballot::Contest;
 use sequent_core::ballot::TallyReportsPolicy;
 use sequent_core::services::s3;
 use sequent_core::services::translations::Name;
@@ -72,8 +73,8 @@ use tracing::instrument;
 use uuid::Uuid;
 use velvet::pipes::do_tally::stored_count;
 use velvet::pipes::generate_reports::{
-    BasicArea, ElectionReportDataComputed, ReportDataComputed, OUTPUT_ALL_AREAS_HTML,
-    OUTPUT_ALL_AREAS_JSON, OUTPUT_HTML, OUTPUT_JSON, OUTPUT_PDF,
+    BasicArea, ElectionReportDataComputed, ElectionResults, ReportDataComputed,
+    OUTPUT_ALL_AREAS_HTML, OUTPUT_ALL_AREAS_JSON, OUTPUT_HTML, OUTPUT_JSON, OUTPUT_PDF,
 };
 use velvet::pipes::pipe_inputs::{PREFIX_ALL_AREAS, PREFIX_CONTEST, PREFIX_ELECTION};
 
@@ -739,8 +740,60 @@ pub fn generate_ids_map(
     areas: &Vec<Area>,
     default_language: &str,
 ) -> Result<HashMap<String, String>> {
+    let election_reports = results.iter().flat_map(|result| {
+        result.reports.iter().map(|report| ReportNames {
+            election_name: &report.election_name,
+            election_alias: &report.election_alias,
+            election_id: &report.election_id,
+            contest: report.contest.as_ref(),
+        })
+    });
+    ids_map(election_reports, areas, default_language)
+}
+
+/// [`generate_ids_map`] of the elections' reports, from the contests they
+/// are reports of: each contest has a report, and its area-contest reports
+/// name the same election and contest.
+#[instrument(skip(elections, areas), err)]
+pub fn generate_ids_map_for_elections(
+    elections: &[ElectionResults<'_>],
+    areas: &Vec<Area>,
+    default_language: &str,
+) -> Result<HashMap<String, String>> {
+    let election_ids: Vec<String> = elections
+        .iter()
+        .map(|election| election.election().id.to_string())
+        .collect();
+    let election_reports =
+        elections
+            .iter()
+            .zip(&election_ids)
+            .flat_map(|(election, election_id)| {
+                let input = election.election();
+                election.contests().map(move |contest| ReportNames {
+                    election_name: &input.name,
+                    election_alias: &input.alias,
+                    election_id,
+                    contest: Some(&contest.contest),
+                })
+            });
+    ids_map(election_reports, areas, default_language)
+}
+
+/// What a report's folders are renamed after.
+struct ReportNames<'a> {
+    election_name: &'a str,
+    election_alias: &'a str,
+    election_id: &'a str,
+    contest: Option<&'a Contest>,
+}
+
+fn ids_map<'a>(
+    election_reports: impl Iterator<Item = ReportNames<'a>>,
+    areas: &Vec<Area>,
+    default_language: &str,
+) -> Result<HashMap<String, String>> {
     let mut rename_map: HashMap<String, String> = HashMap::new();
-    let election_reports = results.iter().flat_map(|result| result.reports.iter());
 
     const UUID_LEN: usize = 36;
     // Account for each folder prefix so that prefix + name + __ + uuid <= FOLDER_MAX_CHARS
@@ -749,11 +802,11 @@ pub fn generate_ids_map(
 
     for election_report in election_reports {
         let election_display_name = resolve_display_name(
-            &election_report.election_name,
-            &election_report.election_alias,
+            election_report.election_name,
+            election_report.election_alias,
         );
         rename_map.insert(
-            election_report.election_id.clone(),
+            election_report.election_id.to_string(),
             format!(
                 "{}__{}",
                 take_first_n_chars(&election_display_name, MAX_ELECTION_NAME_LEN),
@@ -761,7 +814,7 @@ pub fn generate_ids_map(
             ),
         );
 
-        if let Some(contest) = election_report.contest.as_ref() {
+        if let Some(contest) = election_report.contest {
             let contest_name = contest.get_name(default_language);
             rename_map.insert(
                 contest.id.clone(),
@@ -784,10 +837,10 @@ pub fn generate_ids_map(
     Ok(rename_map)
 }
 
-#[instrument(skip(hasura_transaction, results, areas), err)]
+#[instrument(skip(hasura_transaction, elections, areas), err)]
 pub async fn save_result_documents(
     hasura_transaction: &Transaction<'_>,
-    results: Vec<ElectionReportDataComputed>,
+    elections: &[ElectionResults<'_>],
     tenant_id: &str,
     election_event_id: &str,
     results_event_id: &str,
@@ -798,9 +851,19 @@ pub async fn save_result_documents(
     sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
     tally_reports_policy: TallyReportsPolicy,
 ) -> Result<()> {
-    let rename_map = generate_ids_map(&results, areas, default_language)?;
-    let event_document_paths = results.get_document_paths(None, base_tally_path);
-    results
+    let rename_map = generate_ids_map_for_elections(elections, areas, default_language)?;
+    // The tally's documents read only the elections' ids and their first
+    // reports.
+    let first_reports = elections
+        .iter()
+        .map(|election| {
+            let mut election_report = election.summary();
+            election_report.reports = election.first_report()?.into_iter().collect();
+            Ok(election_report)
+        })
+        .collect::<Result<Vec<ElectionReportDataComputed>>>()?;
+    let event_document_paths = first_reports.get_document_paths(None, base_tally_path);
+    first_reports
         .save_documents(
             hasura_transaction,
             tenant_id,
@@ -830,7 +893,11 @@ pub async fn save_result_documents(
         ),
     );
 
-    for election_report in results {
+    for (election_index, election) in elections.iter().enumerate() {
+        // The election report's documents read only its first report.
+        let election_report = first_reports
+            .get(election_index)
+            .context("Missing election report")?;
         let document_paths = election_report.get_document_paths(
             election_report.area.clone().map(|value| value.id),
             base_tally_path,
@@ -848,40 +915,48 @@ pub async fn save_result_documents(
             )
             .await?;
         let mut election_areas: HashMap<String, BasicArea> = HashMap::new();
+        // The blank ballots and total votes of the first report of each
+        // area, looked up below. Kept only when the blank ballots policy is
+        // enabled.
+        let mut area_blank_ballots_by_area: HashMap<String, Option<(u64, u64)>> = HashMap::new();
 
         // Area-contest (and contest) documents. The writer saves them in
         // batches: see ResultDocumentsWriter.
-        for contest_report in election_report.reports.iter() {
-            let area = contest_report.area.clone();
-            if let Some(area) = area {
-                election_areas.insert(area.id.clone(), area);
+        for chunk in election.chunks() {
+            let chunk = chunk?;
+            if election_report.blank_ballots.is_some() {
+                for (area_id, report) in first_report_by_area(&chunk) {
+                    area_blank_ballots_by_area
+                        .entry(area_id.to_string())
+                        .or_insert_with(|| report_blank_ballots(report));
+                }
             }
-            if !saves_report_documents(&tally_reports_policy, contest_report) {
-                continue;
+            for contest_report in chunk.iter() {
+                let area = contest_report.area.clone();
+                if let Some(area) = area {
+                    election_areas.insert(area.id.clone(), area);
+                }
+                if !saves_report_documents(&tally_reports_policy, contest_report) {
+                    continue;
+                }
+                let contest_document_paths = contest_report.get_document_paths(
+                    contest_report.area.clone().map(|value| value.id),
+                    base_tally_path,
+                );
+                writer
+                    .push(PendingResultDocuments::for_report(
+                        contest_report,
+                        contest_document_paths,
+                    ))
+                    .await?;
             }
-            let contest_document_paths = contest_report.get_document_paths(
-                contest_report.area.clone().map(|value| value.id),
-                base_tally_path,
-            );
-            writer
-                .push(PendingResultDocuments::for_report(
-                    contest_report,
-                    contest_document_paths,
-                ))
-                .await?;
         }
         let areas: Vec<BasicArea> = election_areas.into_values().collect();
 
-        let report_election_event_id = election_report.reports[0].election_event_id.clone();
-        let report_tenant_id = election_report.reports[0].tenant_id.clone();
-        let report_election_id = election_report.reports[0].election_id.clone();
-
-        // The first report of each area, looked up below for its blank
-        // ballots. Built only when the blank ballots policy is enabled.
-        let first_report_by_area: HashMap<&str, &ReportDataComputed> = election_report
-            .blank_ballots
-            .map(|_| first_report_by_area(&election_report.reports))
-            .unwrap_or_default();
+        let first_report = election_report.reports.first().context("Missing reports")?;
+        let report_election_event_id = first_report.election_event_id.clone();
+        let report_tenant_id = first_report.tenant_id.clone();
+        let report_election_id = first_report.election_id.clone();
 
         // Area documents.
         for area in areas {
@@ -900,14 +975,10 @@ pub async fn save_result_documents(
             // report found: a MULTIPLE_CONTESTS election's contests can
             // have non-identical area coverage.
             let area_blank_ballots = election_report.blank_ballots.and_then(|_| {
-                first_report_by_area
+                area_blank_ballots_by_area
                     .get(area.id.as_str())
-                    .and_then(|report| report.contest_result.as_ref())
-                    .and_then(|contest_result| {
-                        contest_result.extended_metrics.as_ref().map(|metrics| {
-                            (metrics.total_blank_ballots, contest_result.total_votes)
-                        })
-                    })
+                    .copied()
+                    .flatten()
             });
             let area_blank_ballots_count = area_blank_ballots
                 .map(|(count, _)| stored_count(count, "blank ballots"))
@@ -934,6 +1005,16 @@ pub async fn save_result_documents(
         }
     }
     writer.flush().await
+}
+
+/// The blank ballots and total votes a report's result counts.
+fn report_blank_ballots(report: &ReportDataComputed) -> Option<(u64, u64)> {
+    report.contest_result.as_ref().and_then(|contest_result| {
+        contest_result
+            .extended_metrics
+            .as_ref()
+            .map(|metrics| (metrics.total_blank_ballots, contest_result.total_votes))
+    })
 }
 
 /// The first report of each area, as a linear search through `reports` for

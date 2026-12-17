@@ -123,6 +123,13 @@ impl State {
 
     #[instrument(skip_all, err)]
     pub fn get_results(&self, force: bool) -> Result<Vec<ElectionReportDataComputed>> {
+        Ok(self.results_reader(force)?.read_reports()?)
+    }
+
+    /// The reader of the results [`State::get_results`] returns, to read
+    /// them a chunk at a time with [`GenerateReports::election_results`].
+    #[instrument(skip_all, err)]
+    pub fn results_reader(&self, force: bool) -> Result<GenerateReports> {
         let next_pipename = self.get_next();
 
         // not all pipelines have been executed, bail out
@@ -137,9 +144,7 @@ impl State {
         let cli = self.cli.clone();
         let pipe_inputs = PipeInputs::new(cli, stage.clone())?;
 
-        let gen_reports = GenerateReports::new(pipe_inputs);
-        let reports = gen_reports.read_reports()?;
-        Ok(reports)
+        Ok(GenerateReports::new(pipe_inputs))
     }
 }
 
