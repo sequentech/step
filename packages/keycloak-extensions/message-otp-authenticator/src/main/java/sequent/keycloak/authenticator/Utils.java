@@ -524,14 +524,17 @@ public class Utils {
       AuthenticationSessionModel authSession, MessageCourier courier) {
     List<AuthenticatorConfigModel> configs = getFlowConfigs(authSession);
     return configs.stream()
-        .filter(
-            config -> {
-              MessageCourier stepCourier =
-                  MessageCourier.fromString(config.getConfig().get(MESSAGE_COURIER_ATTRIBUTE));
-              return stepCourier == courier || stepCourier == MessageCourier.BOTH;
-            })
+        .filter(config -> sendsThrough(config, courier))
         .findFirst()
         .or(() -> configs.stream().findFirst());
+  }
+
+  private boolean sendsThrough(AuthenticatorConfigModel config, MessageCourier courier) {
+    MessageCourier stepCourier =
+        MessageCourier.fromString(config.getConfig().get(MESSAGE_COURIER_ATTRIBUTE));
+    return courier == MessageCourier.BOTH
+        || stepCourier == courier
+        || stepCourier == MessageCourier.BOTH;
   }
 
   /** Same as {@link #getFlowConfig}, or any step of the realm when the flow has none. */
@@ -580,13 +583,14 @@ public class Utils {
 
   /**
    * Same as {@link #isTestCode}, for the steps that register a phone or an email. They have no
-   * settings of their own, so only a step of the flow in use can put them in test mode.
+   * settings of their own: any step of the flow in use that sends through the same channel can put
+   * them in test mode.
    */
   boolean isFlowTestCode(
       AuthenticationSessionModel authSession, MessageCourier courier, String enteredCode) {
-    return getFlowConfig(authSession, courier)
-        .filter(config -> isTestCode(config, enteredCode))
-        .isPresent();
+    return getFlowConfigs(authSession).stream()
+        .filter(config -> sendsThrough(config, courier))
+        .anyMatch(config -> isTestCode(config, enteredCode));
   }
 
   /**

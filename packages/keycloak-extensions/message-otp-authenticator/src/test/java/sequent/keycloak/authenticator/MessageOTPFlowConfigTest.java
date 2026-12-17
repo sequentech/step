@@ -322,6 +322,25 @@ class MessageOTPFlowConfigTest {
   }
 
   @Test
+  void anyStepForTheSameChannelCanTurnOnTestMode() {
+    AuthenticationFlowModel browser = flow("browser");
+    otpStep("browser", Requirement.ALTERNATIVE, Map.of(Utils.MESSAGE_COURIER_ATTRIBUTE, "SMS"));
+    otpStep("browser", Requirement.ALTERNATIVE, testMode(TEST_CODE));
+    when(realm.getBrowserFlow()).thenReturn(browser);
+
+    verify(registerPhoneWith(TEST_CODE)).success();
+  }
+
+  @Test
+  void testModeOfAnotherChannelDoesNotApply() {
+    Map<String, String> emailStep = new HashMap<>(testMode(TEST_CODE));
+    emailStep.put(Utils.MESSAGE_COURIER_ATTRIBUTE, "EMAIL");
+    browserFlowWith(emailStep);
+
+    verify(registerPhoneWith(TEST_CODE), never()).success();
+  }
+
+  @Test
   void theStepForTheSameChannelIsPreferred() {
     AuthenticationFlowModel browser = flow("browser");
     otpStep("browser", Requirement.ALTERNATIVE, Map.of(Utils.MESSAGE_COURIER_ATTRIBUTE, "EMAIL"));
