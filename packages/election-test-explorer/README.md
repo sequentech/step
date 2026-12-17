@@ -40,13 +40,15 @@ scripts/e2e/run.sh --lanes core,stack --paths tally           # release/10.1
 In a second terminal, with the output directory the runner printed:
 
 ```sh
-node packages/election-test-explorer/index.mjs serve OUTPUT_DIR/robot
+node packages/election-test-explorer/index.mjs serve OUTPUT_DIR
 ```
 
 Open the **private** port 4178 from Codespaces' Ports tab, or
 <http://127.0.0.1:4178> locally. The page follows the run: tests appear as they
 finish, and a lane that is still running is marked **Running**. Selecting a test adds
 `#case=…` to the URL, so the same view can reopen it. Stop the viewer with Ctrl+C.
+Serving `OUTPUT_DIR` rather than `OUTPUT_DIR/robot` adds the run's coverage, benchmarks
+and generated elections (see [The run's other outputs](#the-runs-other-outputs)).
 
 ## Finding tests
 
@@ -54,11 +56,34 @@ finish, and a lane that is still running is marked **Running**. Selecting a test
   suites and source files (arrow keys to choose, Enter to take one, Escape to close).
   `tag:lane-stack`, `suite:Tally` and `file:access/` narrow the list; every term has
   to match, so `tag:family:access tag:lane-stack revote` is an AND of three.
+  `field:contest.presentation.blank_vote_policy` (or the bare `field:blank_vote_policy`)
+  finds the tests that cover a configuration field, and `value:not-allowed` the tests
+  that cover a level, from the run's coverage report and from the `scope:`, `field:`
+  and `value:` tags.
 - **Tags** (in the sidebar) lists every tag of the loaded lanes with its test count,
   grouped by family (`family:`, `lane-`, `layer:`, `scope:`, `field:`, `product:`,
   `value:`, other prefixes, then plain tags). Filter the list; click a tag to add or
   remove it from the search. A tag on a test does the same.
-- Filter by lane (the lane cards) and by status.
+- Filter by lane (the lane cards) and by status, and order the list by duration to see
+  the slowest tests first.
+
+## Running a test again
+
+Every test shows the command that runs it again locally, with a **Copy** button, built
+from the metadata step-robot records for its run (`Product`, `Lane`, `Paths`, `Commit`,
+`Run id` and `Background seed`):
+
+```sh
+scripts/e2e/run-battery.sh --lanes stack --paths tally --test 'NAME' --seed 4711                  # ovcs
+scripts/e2e/run.sh --suite robot --lanes stack --paths tally --test 'NAME' --seed 4711           # release/10.1
+```
+
+A browser test outside the `pr` set adds `--nightly`, on ovcs a test tagged
+`needs-credential-issuer` sets `STEP_E2E_CREDENTIAL_ISSUER=test`, and the plurality lane
+keeps its electorate when the run recorded it. The test name is single-quoted for the shell; paths, seeds and
+electorates that are not plain values are left out. A failed test has the command in its
+failure panel and in the CI job summary. Older runs without the `Product` metadata take
+it from the CI shard directory name or the checkout's `scripts/e2e/product`.
 
 ## Failures
 
@@ -72,6 +97,12 @@ written from real battery failures (CI runs of both products, the release/10.1
 integration runs) and the messages the keyword libraries raise; the first pattern that
 matches wins, and nothing outside the catalog is guessed. The CI job summary uses the
 same catalog. To add an entry, add a real message to `interpret.test.mjs` first.
+
+Under the error, **Evidence for this failure** links the failed step to the portal view
+tab or download it is about (a tally step to the tally, a ballot step to the ballot, a log
+step to the electoral log). A test that ran a generated election shows its
+`random-election/<seed>.json` (the election, expected and actual results, and its own
+replay command).
 
 ## Evidence, downloads and portal views
 
@@ -137,6 +168,53 @@ packages/target/debug/step-robot scan-artifacts NEW_REPORT_DIR
 node --test packages/election-test-explorer/*.test.mjs
 ```
 
+## The run's other outputs
+
+Given the whole output directory (or a directory of CI shards), the Explorer also reads
+these files when they are there, each with its own whitelisted reader. A file that
+does not read is left out and named above the views (**report files were left out**);
+it never stops the report.
+
+| View | File | What it shows |
+| --- | --- | --- |
+| Coverage | `coverage/row-states.json` | Every reviewed configuration row with its state, and each level with its state, credit kinds and the cases that cover it; a case opens its test |
+| Enum variants | `coverage/enum-variants.json` | Per enum, which variants are covered at runtime, only through the admin portal, only in storage, refused, unreachable or missing; the view is left out without the file |
+| Families | `scripts/e2e/robot/battery/*/family.json` | Each family's rows as a grid of its factors, the matched controls (the cell where a row differs from its partner) and the four corners, with each row's case and status |
+| Benchmarks | `benchmarks/run.json` (or an older run's `tally-benchmark/run.json`) | Each metric's value, allowance and verdict, and a sparkline of the recorded runs with this one |
+| Slowest | the lanes | Per lane, the slowest tests and story steps |
+| History | `--history FILE` | Each test's pass rate and durations over the recorded full runs, and the tests that passed and failed on one commit (flaky) |
+| On a test | `random-election/<seed>.json` | The generated election the test ran |
+
+The families come from this checkout's battery, or from the `families/` folder of a
+saved report. With several shards, `--coverage DIR` names the combined coverage report
+(`DIR/row-states.json`); without it the Explorer uses the only one it finds. Each view
+has its own URL (`#view=coverage`).
+
+### History of full runs
+
+```sh
+node packages/election-test-explorer/index.mjs history OUTPUT_DIR HISTORY_FILE [--run-id ID --commit SHA --date ISO --keep 30]
+node packages/election-test-explorer/index.mjs export OUTPUT_DIR NEW_REPORT_DIR --history HISTORY_FILE
+```
+
+`history` adds the run's results to `HISTORY_FILE` (version 1: the test ids once, then
+per run its id, commit, date and `[test, p|f|s|n, ms]` for each test), replacing a run
+with the same id, and keeps the newest `--keep` runs. The run id and commit default to
+the lanes' `Run id` and `Commit` metadata. An unreadable file is replaced rather than
+stopping the job. In CI the coverage job restores the file from the Actions cache on
+every run, adds each full run to it, and saves it after a scheduled run of the base
+branch (on release/10.1, whose schedule GitHub never fires, after a full dispatch run).
+
+### Comparing two runs
+
+```sh
+node packages/election-test-explorer/index.mjs diff A B --out NEW_DIFF_DIR
+```
+
+`A` and `B` are results directories or Actions run ids. It prints, and writes as a
+static page, the status changes, the new and removed tests, and the tests whose duration
+changed by more than 20% (when either time is at least one second).
+
 ## Actual Voting Portal capture
 
 PC-08 is a browser-lane case. After the real portal displays the verified
@@ -171,3 +249,10 @@ get `files` (`label`, `kind`, `href`, `bytes`, `mediaType`), `views` (`kind`, `l
 `problems`). The reader accepts only
 these fields, refuses linked files, duplicate test IDs and paths outside the
 repository, and reads at most four directory levels below the folder it is given.
+
+A saved report embeds, beside `runs` and `tests`, `coverage` (`rowStates`,
+`enumVariants`), `benchmarks` (each with its `shard`), `families` (each with its `key`),
+`history` (`runs` and, per test id, `[run index, status, ms]`), `problems`, and per test
+`randomElections`; each is in the shape its reader in [readers.mjs](readers.mjs) and
+[history.mjs](history.mjs) returns, so `actions RUN_ID` reads it back with the same
+readers.
