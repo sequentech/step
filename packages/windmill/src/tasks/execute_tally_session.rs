@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::postgres::area::get_event_areas;
-use crate::postgres::cast_vote::count_unresolved_cast_votes;
+use crate::postgres::cast_vote::count_unresolved_cast_votes_by_area;
 use crate::postgres::election::set_election_initialization_report_generated;
 use crate::postgres::election_event::{get_election_event_by_id, update_election_event_status};
 use crate::postgres::keys_ceremony::{get_keys_ceremonies, get_keys_ceremony_by_id};
@@ -914,27 +914,19 @@ async fn map_plaintext_data(
     let tenant_uuid = parse_uuid_v4(&tenant_id).with_context(|| "Error parsing tenant_id")?;
     let election_event_uuid =
         parse_uuid_v4(&election_event_id).with_context(|| "Error parsing election_event_id")?;
-    for contest in &tally_session_contest {
-        let election_uuid =
-            parse_uuid_v4(&contest.election_id).with_context(|| "Error parsing election_id")?;
-        let area_uuid = parse_uuid_v4(&contest.area_id).with_context(|| "Error parsing area_id")?;
-        let unresolved_count = count_unresolved_cast_votes(
-            hasura_transaction,
-            &tenant_uuid,
-            &election_event_uuid,
-            &election_uuid,
-            &area_uuid,
+    let unresolved_by_area =
+        count_unresolved_cast_votes_by_area(hasura_transaction, &tenant_uuid, &election_event_uuid)
+            .await?;
+    if let Some((contest, unresolved_count)) =
+        first_unresolved_contest_area(&tally_session_contest, &unresolved_by_area)?
+    {
+        return Err(anyhow!(
+            "Refusing to tally election {} area {} for event {election_event_id}: \
+             {unresolved_count} cast vote(s) have an unresolved Datafix outcome",
+            contest.election_id,
+            contest.area_id,
         )
-        .await?;
-        if unresolved_count > 0 {
-            return Err(anyhow!(
-                "Refusing to tally election {} area {} for event {election_event_id}: \
-                 {unresolved_count} cast vote(s) have an unresolved Datafix outcome",
-                contest.election_id,
-                contest.area_id,
-            )
-            .into());
-        }
+        .into());
     }
 
     let last_message_id: i64 = tally_session_execution.current_message_id as i64;
@@ -2026,8 +2018,152 @@ pub async fn execute_tally_session(
     }
 }
 
+/// The first of `contests`, in order, whose (election, area) has unresolved
+/// votes in `unresolved_by_area`, as counted by
+/// [`count_unresolved_cast_votes_by_area`], with their number.
+fn first_unresolved_contest_area<'a>(
+    contests: &'a [TallySessionContest],
+    unresolved_by_area: &HashMap<(Uuid, Uuid), i64>,
+) -> AnyhowResult<Option<(&'a TallySessionContest, i64)>> {
+    for contest in contests {
+        let election_uuid =
+            parse_uuid_v4(&contest.election_id).with_context(|| "Error parsing election_id")?;
+        let area_uuid = parse_uuid_v4(&contest.area_id).with_context(|| "Error parsing area_id")?;
+        let unresolved_count = unresolved_by_area
+            .get(&(election_uuid, area_uuid))
+            .copied()
+            .unwrap_or(0);
+        if unresolved_count > 0 {
+            return Ok(Some((contest, unresolved_count)));
+        }
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
+
+    mod unresolved_areas {
+        use super::super::first_unresolved_contest_area;
+        use sequent_core::types::hasura::core::TallySessionContest;
+        use std::collections::HashMap;
+        use uuid::Uuid;
+
+        /// A cast vote as the unresolved-vote guard sees it.
+        struct Vote {
+            election: Uuid,
+            area: Uuid,
+            in_progress: bool,
+        }
+
+        fn contest(election: Uuid, area: Uuid) -> TallySessionContest {
+            TallySessionContest {
+                id: Uuid::new_v4().to_string(),
+                tenant_id: Uuid::new_v4().to_string(),
+                election_event_id: Uuid::new_v4().to_string(),
+                area_id: area.to_string(),
+                contest_id: None,
+                session_id: 1,
+                created_at: None,
+                last_updated_at: None,
+                labels: None,
+                annotations: None,
+                tally_session_id: Uuid::new_v4().to_string(),
+                election_id: election.to_string(),
+            }
+        }
+
+        /// The guard as it was: one count per contest area, in order.
+        fn per_area_reference(
+            contests: &[TallySessionContest],
+            votes: &[Vote],
+        ) -> Option<(String, i64)> {
+            contests.iter().find_map(|contest| {
+                let count = votes
+                    .iter()
+                    .filter(|vote| {
+                        vote.in_progress
+                            && vote.election.to_string() == contest.election_id
+                            && vote.area.to_string() == contest.area_id
+                    })
+                    .count() as i64;
+                (count > 0).then(|| (contest.id.clone(), count))
+            })
+        }
+
+        /// The grouped query, over the same votes.
+        fn grouped(votes: &[Vote]) -> HashMap<(Uuid, Uuid), i64> {
+            let mut counts = HashMap::new();
+            for vote in votes.iter().filter(|vote| vote.in_progress) {
+                *counts.entry((vote.election, vote.area)).or_insert(0) += 1;
+            }
+            counts
+        }
+
+        fn grouped_result(
+            contests: &[TallySessionContest],
+            votes: &[Vote],
+        ) -> Option<(String, i64)> {
+            first_unresolved_contest_area(contests, &grouped(votes))
+                .unwrap()
+                .map(|(contest, count)| (contest.id.clone(), count))
+        }
+
+        #[test]
+        fn grouped_counts_find_the_same_area_as_per_area_counts() {
+            let elections: Vec<Uuid> = (0..2).map(|_| Uuid::new_v4()).collect();
+            let areas: Vec<Uuid> = (0..50).map(|_| Uuid::new_v4()).collect();
+            let contests: Vec<TallySessionContest> = elections
+                .iter()
+                .flat_map(|election| areas.iter().map(|area| contest(*election, *area)))
+                .collect();
+            // Votes in areas outside the session and resolved votes count for
+            // neither; the guard reports the first contest area in order.
+            let other_area = Uuid::new_v4();
+            let mut votes: Vec<Vote> = areas
+                .iter()
+                .map(|area| Vote {
+                    election: elections[0],
+                    area: *area,
+                    in_progress: false,
+                })
+                .chain([Vote {
+                    election: elections[1],
+                    area: other_area,
+                    in_progress: true,
+                }])
+                .collect();
+            assert_eq!(per_area_reference(&contests, &votes), None);
+            assert_eq!(grouped_result(&contests, &votes), None);
+
+            for (election, area, times) in [(1, 30, 2), (0, 40, 1), (1, 5, 3)] {
+                for _ in 0..times {
+                    votes.push(Vote {
+                        election: elections[election],
+                        area: areas[area],
+                        in_progress: true,
+                    });
+                }
+                let expected = per_area_reference(&contests, &votes);
+                assert!(expected.is_some());
+                assert_eq!(grouped_result(&contests, &votes), expected);
+            }
+        }
+
+        #[test]
+        fn no_contests_have_no_unresolved_area() {
+            assert!(first_unresolved_contest_area(&[], &HashMap::new())
+                .unwrap()
+                .is_none());
+        }
+
+        #[test]
+        fn an_unparseable_area_id_is_an_error_as_before() {
+            let mut bad = contest(Uuid::new_v4(), Uuid::new_v4());
+            bad.area_id = "not-a-uuid".into();
+            assert!(first_unresolved_contest_area(&[bad], &HashMap::new()).is_err());
+        }
+    }
 
     use crate::services::cast_votes::ElectionCastVotes;
     use crate::services::ceremonies::election_electorates::ElectionElectorates;
