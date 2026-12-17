@@ -9,7 +9,6 @@ import static org.mockito.Mockito.*;
 
 import com.sun.net.httpserver.HttpServer;
 import java.io.InputStream;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URL;
@@ -287,8 +286,7 @@ class UrlTruststoreProviderFactoryTest {
       bundle = pem.readAllBytes();
     }
     AtomicInteger status = new AtomicInteger(503);
-    HttpServer harvest =
-        HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    HttpServer harvest = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     harvest.createContext(
         "/",
         exchange -> {
