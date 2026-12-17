@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use crate::postgres::batch_insert::insert_jsonb_in_chunks;
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Local};
 use deadpool_postgres::Transaction;
@@ -63,10 +64,7 @@ pub async fn insert_results_contest_candidates(
     election_event_id: &str,
     results_event_id: &str,
     contest_candidates: Vec<ResultsContestCandidate>,
-) -> Result<Vec<ResultsContestCandidate>> {
-    if contest_candidates.is_empty() {
-        return Ok(Vec::new());
-    }
+) -> Result<u64> {
     #[derive(Debug, Serialize)]
     pub struct InsertResultsContestCandidate {
         pub tenant_id: Uuid,
@@ -85,28 +83,23 @@ pub async fn insert_results_contest_candidates(
     let election_event_uuid = parse_uuid_v4(election_event_id)?;
     let results_event_uuid = parse_uuid_v4(results_event_id)?;
 
-    let insert_data: Vec<InsertResultsContestCandidate> = contest_candidates
-        .iter()
-        .map(|contest_candidate| {
-            Ok(InsertResultsContestCandidate {
-                tenant_id: tenant_uuid,
-                election_event_id: election_event_uuid,
-                results_event_id: results_event_uuid,
-                election_id: parse_uuid_v4(&contest_candidate.election_id)?,
-                contest_id: parse_uuid_v4(&contest_candidate.contest_id)?,
-                candidate_id: parse_uuid_v4(&contest_candidate.candidate_id)?,
-                cast_votes: contest_candidate.cast_votes,
-                winning_position: contest_candidate.winning_position,
-                points: contest_candidate.points,
-                cast_votes_percent: contest_candidate
-                    .cast_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-            })
+    let to_insert = |contest_candidate: &ResultsContestCandidate| {
+        Ok(InsertResultsContestCandidate {
+            tenant_id: tenant_uuid,
+            election_event_id: election_event_uuid,
+            results_event_id: results_event_uuid,
+            election_id: parse_uuid_v4(&contest_candidate.election_id)?,
+            contest_id: parse_uuid_v4(&contest_candidate.contest_id)?,
+            candidate_id: parse_uuid_v4(&contest_candidate.candidate_id)?,
+            cast_votes: contest_candidate.cast_votes,
+            winning_position: contest_candidate.winning_position,
+            points: contest_candidate.points,
+            cast_votes_percent: contest_candidate
+                .cast_votes_percent
+                .clone()
+                .map(|n| n.into()),
         })
-        .collect::<Result<Vec<InsertResultsContestCandidate>>>()?;
-
-    let json_data = serde_json::to_value(&insert_data)?;
+    };
 
     // Construct the base SQL query
     let sql: &str = "WITH data AS (
@@ -146,27 +139,18 @@ pub async fn insert_results_contest_candidates(
             winning_position,
             points,
             cast_votes_percent
-        FROM data
-        RETURNING *;";
+        FROM data";
 
     info!("SQL statement: {}", sql);
 
-    let statement = hasura_transaction.prepare(sql).await?;
-    let rows: Vec<Row> = hasura_transaction
-        .query(&statement, &[&json_data])
-        .await
-        .map_err(|err| anyhow!("Error inserting rows: {}", err))?;
-
-    // Convert rows to ResultsElection instances
-    let values: Vec<ResultsContestCandidate> = rows
-        .into_iter()
-        .map(|row| {
-            row.try_into()
-                .map(|res: ResultsContestCandidateWrapper| res.0)
-        })
-        .collect::<Result<Vec<ResultsContestCandidate>>>()?;
-
-    Ok(values)
+    insert_jsonb_in_chunks(
+        hasura_transaction,
+        "results_contest_candidate",
+        sql,
+        &contest_candidates,
+        to_insert,
+    )
+    .await
 }
 
 #[instrument(skip(hasura_transaction), err)]
@@ -234,38 +218,29 @@ struct InsertableResultsContestCandidate {
 pub async fn insert_many_results_contest_candidates(
     hasura_transaction: &Transaction<'_>,
     candidates: Vec<ResultsContestCandidate>,
-) -> Result<Vec<ResultsContestCandidate>> {
-    if candidates.is_empty() {
-        return Ok(vec![]);
-    }
+) -> Result<u64> {
+    let to_insert = |c: &ResultsContestCandidate| {
+        let documents_json = c.documents.as_ref().map(serde_json::to_value).transpose()?;
 
-    let insertable: Vec<InsertableResultsContestCandidate> = candidates
-        .into_iter()
-        .map(|c| {
-            let documents_json = c.documents.map(|d| serde_json::to_value(&d)).transpose()?;
-
-            Ok(InsertableResultsContestCandidate {
-                id: parse_uuid_v4(&c.id)?,
-                tenant_id: parse_uuid_v4(&c.tenant_id)?,
-                election_event_id: parse_uuid_v4(&c.election_event_id)?,
-                election_id: parse_uuid_v4(&c.election_id)?,
-                contest_id: parse_uuid_v4(&c.contest_id)?,
-                candidate_id: parse_uuid_v4(&c.candidate_id)?,
-                results_event_id: parse_uuid_v4(&c.results_event_id)?,
-                cast_votes: c.cast_votes,
-                winning_position: c.winning_position,
-                points: c.points,
-                created_at: c.created_at,
-                last_updated_at: c.last_updated_at,
-                labels: c.labels.clone(),
-                annotations: c.annotations.clone(),
-                cast_votes_percent: c.cast_votes_percent.map(|v| v.into_inner()),
-                documents: documents_json,
-            })
+        Ok(InsertableResultsContestCandidate {
+            id: parse_uuid_v4(&c.id)?,
+            tenant_id: parse_uuid_v4(&c.tenant_id)?,
+            election_event_id: parse_uuid_v4(&c.election_event_id)?,
+            election_id: parse_uuid_v4(&c.election_id)?,
+            contest_id: parse_uuid_v4(&c.contest_id)?,
+            candidate_id: parse_uuid_v4(&c.candidate_id)?,
+            results_event_id: parse_uuid_v4(&c.results_event_id)?,
+            cast_votes: c.cast_votes,
+            winning_position: c.winning_position,
+            points: c.points,
+            created_at: c.created_at,
+            last_updated_at: c.last_updated_at,
+            labels: c.labels.clone(),
+            annotations: c.annotations.clone(),
+            cast_votes_percent: c.cast_votes_percent.map(|v| v.into_inner()),
+            documents: documents_json,
         })
-        .collect::<Result<_>>()?;
-
-    let json_data = serde_json::to_value(&insertable)?;
+    };
 
     let sql = r#"
         WITH data AS (
@@ -299,20 +274,15 @@ pub async fn insert_many_results_contest_candidates(
             candidate_id, results_event_id, cast_votes, winning_position, points,
             created_at, last_updated_at, labels, annotations,
             cast_votes_percent, documents
-        FROM data
-        RETURNING *;
+        FROM data;
     "#;
 
-    let statement = hasura_transaction.prepare(sql).await?;
-    let rows = hasura_transaction.query(&statement, &[&json_data]).await?;
-
-    let inserted = rows
-        .into_iter()
-        .map(|row| {
-            let wrapper: ResultsContestCandidateWrapper = row.try_into()?;
-            Ok(wrapper.0)
-        })
-        .collect::<Result<Vec<ResultsContestCandidate>>>()?;
-
-    Ok(inserted)
+    insert_jsonb_in_chunks(
+        hasura_transaction,
+        "results_contest_candidate",
+        sql,
+        &candidates,
+        to_insert,
+    )
+    .await
 }

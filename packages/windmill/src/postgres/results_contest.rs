@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::results_area_contest::RESULTS_DOCUMENTS_BATCH_ROWS;
+use crate::postgres::batch_insert::insert_jsonb_in_chunks;
 use anyhow::{anyhow, Context, Result};
 use chrono::{DateTime, Local};
 use deadpool_postgres::Transaction;
@@ -333,11 +334,7 @@ pub async fn insert_results_contests(
     election_event_id: &str,
     results_event_id: &str,
     contests: Vec<ResultsContest>,
-) -> Result<Vec<ResultsContest>> {
-    if contests.is_empty() {
-        return Ok(Vec::new());
-    }
-
+) -> Result<u64> {
     #[derive(Serialize)]
     struct InsertContestData {
         tenant_id: Uuid,
@@ -374,67 +371,56 @@ pub async fn insert_results_contests(
     let election_event_uuid = parse_uuid_v4(election_event_id)?;
     let results_event_uuid = parse_uuid_v4(results_event_id)?;
 
-    let insert_data: Vec<InsertContestData> = contests
-        .iter()
-        .map(|contest| {
-            Ok(InsertContestData {
-                tenant_id: tenant_uuid,
-                election_event_id: election_event_uuid,
-                election_id: parse_uuid_v4(&contest.election_id)?,
-                contest_id: parse_uuid_v4(&contest.contest_id)?,
-                results_event_id: results_event_uuid,
-                elegible_census: contest.elegible_census,
-                total_votes: contest.total_votes,
-                total_votes_percent: contest.total_votes_percent.clone().map(|n| n.into()),
-                total_auditable_votes: contest.total_auditable_votes,
-                total_auditable_votes_percent: contest
-                    .total_auditable_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-                total_valid_votes: contest.total_valid_votes,
-                total_valid_votes_percent: contest
-                    .total_valid_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-                total_invalid_votes: contest.total_invalid_votes,
-                total_invalid_votes_percent: contest
-                    .total_invalid_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-                explicit_invalid_votes: contest.explicit_invalid_votes,
-                explicit_invalid_votes_percent: contest
-                    .explicit_invalid_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-                implicit_invalid_votes: contest.implicit_invalid_votes,
-                implicit_invalid_votes_percent: contest
-                    .implicit_invalid_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-                total_blank_votes: contest.total_blank_votes,
-                explicit_blank_votes: contest.explicit_blank_votes,
-                implicit_blank_votes: contest.implicit_blank_votes,
-                total_blank_votes_percent: contest
-                    .total_blank_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-                explicit_blank_votes_percent: contest
-                    .explicit_blank_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-                implicit_blank_votes_percent: contest
-                    .implicit_blank_votes_percent
-                    .clone()
-                    .map(|n| n.into()),
-                voting_type: contest.voting_type.clone(),
-                counting_algorithm: contest.counting_algorithm.clone(),
-                name: contest.name.clone(),
-                annotations: contest.annotations.clone(),
-            })
+    let to_insert = |contest: &ResultsContest| {
+        Ok(InsertContestData {
+            tenant_id: tenant_uuid,
+            election_event_id: election_event_uuid,
+            election_id: parse_uuid_v4(&contest.election_id)?,
+            contest_id: parse_uuid_v4(&contest.contest_id)?,
+            results_event_id: results_event_uuid,
+            elegible_census: contest.elegible_census,
+            total_votes: contest.total_votes,
+            total_votes_percent: contest.total_votes_percent.clone().map(|n| n.into()),
+            total_auditable_votes: contest.total_auditable_votes,
+            total_auditable_votes_percent: contest
+                .total_auditable_votes_percent
+                .clone()
+                .map(|n| n.into()),
+            total_valid_votes: contest.total_valid_votes,
+            total_valid_votes_percent: contest.total_valid_votes_percent.clone().map(|n| n.into()),
+            total_invalid_votes: contest.total_invalid_votes,
+            total_invalid_votes_percent: contest
+                .total_invalid_votes_percent
+                .clone()
+                .map(|n| n.into()),
+            explicit_invalid_votes: contest.explicit_invalid_votes,
+            explicit_invalid_votes_percent: contest
+                .explicit_invalid_votes_percent
+                .clone()
+                .map(|n| n.into()),
+            implicit_invalid_votes: contest.implicit_invalid_votes,
+            implicit_invalid_votes_percent: contest
+                .implicit_invalid_votes_percent
+                .clone()
+                .map(|n| n.into()),
+            total_blank_votes: contest.total_blank_votes,
+            explicit_blank_votes: contest.explicit_blank_votes,
+            implicit_blank_votes: contest.implicit_blank_votes,
+            total_blank_votes_percent: contest.total_blank_votes_percent.clone().map(|n| n.into()),
+            explicit_blank_votes_percent: contest
+                .explicit_blank_votes_percent
+                .clone()
+                .map(|n| n.into()),
+            implicit_blank_votes_percent: contest
+                .implicit_blank_votes_percent
+                .clone()
+                .map(|n| n.into()),
+            voting_type: contest.voting_type.clone(),
+            counting_algorithm: contest.counting_algorithm.clone(),
+            name: contest.name.clone(),
+            annotations: contest.annotations.clone(),
         })
-        .collect::<Result<Vec<InsertContestData>>>()?;
-
-    let json_data = serde_json::to_value(&insert_data)?;
+    };
 
     // Construct the SQL query using jsonb_to_recordset
     let sql = r#"
@@ -529,24 +515,19 @@ pub async fn insert_results_contests(
             counting_algorithm,
             name,
             annotations
-        FROM data
-        RETURNING *;
+        FROM data;
     "#;
 
     info!("SQL statement: {}", sql);
 
-    let statement = hasura_transaction.prepare(sql).await?;
-    let rows: Vec<Row> = hasura_transaction
-        .query(&statement, &[&json_data])
-        .await
-        .map_err(|err| anyhow!("Error inserting rows: {}", err))?;
-
-    let values: Vec<ResultsContest> = rows
-        .into_iter()
-        .map(|row| row.try_into().map(|res: ResultsContestWrapper| res.0))
-        .collect::<Result<Vec<ResultsContest>>>()?;
-
-    Ok(values)
+    insert_jsonb_in_chunks(
+        hasura_transaction,
+        "results_contest",
+        sql,
+        &contests,
+        to_insert,
+    )
+    .await
 }
 
 #[instrument(skip(hasura_transaction), err)]
@@ -631,65 +612,50 @@ struct InsertableResultsContest {
 pub async fn insert_many_results_contests(
     hasura_transaction: &Transaction<'_>,
     results_contests: Vec<ResultsContest>,
-) -> Result<Vec<ResultsContest>> {
-    if results_contests.is_empty() {
-        return Ok(vec![]);
-    }
+) -> Result<u64> {
+    let to_insert = |c: &ResultsContest| {
+        let documents_json = c.documents.as_ref().map(serde_json::to_value).transpose()?;
 
-    let insertable: Vec<InsertableResultsContest> = results_contests
-        .into_iter()
-        .map(|c| {
-            let documents_json = c.documents.map(|d| serde_json::to_value(&d)).transpose()?;
-
-            Ok(InsertableResultsContest {
-                id: parse_uuid_v4(&c.id)?,
-                tenant_id: parse_uuid_v4(&c.tenant_id)?,
-                election_event_id: parse_uuid_v4(&c.election_event_id)?,
-                election_id: parse_uuid_v4(&c.election_id)?,
-                contest_id: parse_uuid_v4(&c.contest_id)?,
-                results_event_id: parse_uuid_v4(&c.results_event_id)?,
-                elegible_census: c.elegible_census,
-                total_valid_votes: c.total_valid_votes,
-                explicit_invalid_votes: c.explicit_invalid_votes,
-                implicit_invalid_votes: c.implicit_invalid_votes,
-                total_blank_votes: c.total_blank_votes,
-                explicit_blank_votes: c.explicit_blank_votes,
-                implicit_blank_votes: c.implicit_blank_votes,
-                voting_type: c.voting_type.clone(),
-                counting_algorithm: c.counting_algorithm.clone(),
-                name: c.name.clone(),
-                created_at: c.created_at,
-                last_updated_at: c.last_updated_at,
-                labels: c.labels.clone(),
-                annotations: c.annotations.clone(),
-                total_invalid_votes: c.total_invalid_votes,
-                total_invalid_votes_percent: c.total_invalid_votes_percent.map(|v| v.into_inner()),
-                total_valid_votes_percent: c.total_valid_votes_percent.map(|v| v.into_inner()),
-                explicit_invalid_votes_percent: c
-                    .explicit_invalid_votes_percent
-                    .map(|v| v.into_inner()),
-                implicit_invalid_votes_percent: c
-                    .implicit_invalid_votes_percent
-                    .map(|v| v.into_inner()),
-                total_blank_votes_percent: c.total_blank_votes_percent.map(|v| v.into_inner()),
-                explicit_blank_votes_percent: c
-                    .explicit_blank_votes_percent
-                    .map(|v| v.into_inner()),
-                implicit_blank_votes_percent: c
-                    .implicit_blank_votes_percent
-                    .map(|v| v.into_inner()),
-                total_votes: c.total_votes,
-                total_votes_percent: c.total_votes_percent.map(|v| v.into_inner()),
-                documents: documents_json,
-                total_auditable_votes: c.total_auditable_votes,
-                total_auditable_votes_percent: c
-                    .total_auditable_votes_percent
-                    .map(|v| v.into_inner()),
-            })
+        Ok(InsertableResultsContest {
+            id: parse_uuid_v4(&c.id)?,
+            tenant_id: parse_uuid_v4(&c.tenant_id)?,
+            election_event_id: parse_uuid_v4(&c.election_event_id)?,
+            election_id: parse_uuid_v4(&c.election_id)?,
+            contest_id: parse_uuid_v4(&c.contest_id)?,
+            results_event_id: parse_uuid_v4(&c.results_event_id)?,
+            elegible_census: c.elegible_census,
+            total_valid_votes: c.total_valid_votes,
+            explicit_invalid_votes: c.explicit_invalid_votes,
+            implicit_invalid_votes: c.implicit_invalid_votes,
+            total_blank_votes: c.total_blank_votes,
+            explicit_blank_votes: c.explicit_blank_votes,
+            implicit_blank_votes: c.implicit_blank_votes,
+            voting_type: c.voting_type.clone(),
+            counting_algorithm: c.counting_algorithm.clone(),
+            name: c.name.clone(),
+            created_at: c.created_at,
+            last_updated_at: c.last_updated_at,
+            labels: c.labels.clone(),
+            annotations: c.annotations.clone(),
+            total_invalid_votes: c.total_invalid_votes,
+            total_invalid_votes_percent: c.total_invalid_votes_percent.map(|v| v.into_inner()),
+            total_valid_votes_percent: c.total_valid_votes_percent.map(|v| v.into_inner()),
+            explicit_invalid_votes_percent: c
+                .explicit_invalid_votes_percent
+                .map(|v| v.into_inner()),
+            implicit_invalid_votes_percent: c
+                .implicit_invalid_votes_percent
+                .map(|v| v.into_inner()),
+            total_blank_votes_percent: c.total_blank_votes_percent.map(|v| v.into_inner()),
+            explicit_blank_votes_percent: c.explicit_blank_votes_percent.map(|v| v.into_inner()),
+            implicit_blank_votes_percent: c.implicit_blank_votes_percent.map(|v| v.into_inner()),
+            total_votes: c.total_votes,
+            total_votes_percent: c.total_votes_percent.map(|v| v.into_inner()),
+            documents: documents_json,
+            total_auditable_votes: c.total_auditable_votes,
+            total_auditable_votes_percent: c.total_auditable_votes_percent.map(|v| v.into_inner()),
         })
-        .collect::<Result<_>>()?;
-
-    let json_data = serde_json::to_value(&insertable)?;
+    };
 
     let sql = r#"
         WITH data AS (
@@ -752,20 +718,15 @@ pub async fn insert_many_results_contests(
             explicit_blank_votes_percent, implicit_blank_votes_percent, total_votes,
             total_votes_percent, documents, total_auditable_votes,
             total_auditable_votes_percent
-        FROM data
-        RETURNING *;
+        FROM data;
     "#;
 
-    let statement = hasura_transaction.prepare(sql).await?;
-    let rows = hasura_transaction.query(&statement, &[&json_data]).await?;
-
-    let inserted = rows
-        .into_iter()
-        .map(|row| {
-            let wrapper: ResultsContestWrapper = row.try_into()?;
-            Ok(wrapper.0)
-        })
-        .collect::<Result<Vec<ResultsContest>>>()?;
-
-    Ok(inserted)
+    insert_jsonb_in_chunks(
+        hasura_transaction,
+        "results_contest",
+        sql,
+        &results_contests,
+        to_insert,
+    )
+    .await
 }
