@@ -356,7 +356,15 @@ pub async fn submit_tally_resolution(
     )
     .await?;
 
-    let input_contest_ids: Vec<&str> = resolutions.iter().map(|r| r.contest_id.as_str()).collect();
+    // A decision that names its record must name a tie-break of this session
+    // and contest, and revises that record (`target_resolution`); one that
+    // names none goes to the contest's pending record, else to its most recent
+    // one.
+    let input_contest_ids: Vec<&str> = resolutions
+        .iter()
+        .filter(|r| r.resolution_id.is_none())
+        .map(|r| r.contest_id.as_str())
+        .collect();
     let submission = classify_resolution_submission(
         &execution_status,
         tally_session.is_execution_completed,
@@ -364,6 +372,16 @@ pub async fn submit_tally_resolution(
         &all_resolutions,
     )
     .map_err(|(_, msg)| TallyValidationError::new(msg))?;
+    let targets = resolutions
+        .iter()
+        .map(|tie_resolution| target_resolution(&all_resolutions, tally_session_id, tie_resolution))
+        .collect::<Result<Vec<_>>>()?;
+    for (tie_resolution, target) in resolutions.iter().zip(&targets) {
+        if tie_resolution.resolution_id.is_some() {
+            validate_named_resolution_allowed(&execution_status, &submission, target)
+                .map_err(|(_, msg)| TallyValidationError::new(msg))?;
+        }
+    }
     if !permitted.contains(&submission) {
         return Err(ResolutionSubmissionNotPermitted(submission).into());
     }
@@ -387,48 +405,23 @@ pub async fn submit_tally_resolution(
     // Validate and submit each resolution
     let mut resolved_count = 0;
 
-    for tie_resolution in resolutions {
-        // First submission: find the single Pending record for this contest.
-        // Re-submission: no Pending record exists, fall back to the most recently
-        // created Resolved record (admin is changing a prior decision).
-        let latest_resolution = all_resolutions
-            .iter()
-            .find(|r| {
-                r.resolution_type == TallySessionResolutionType::TieBreak
-                    && r.contest_id.as_ref() == Some(&tie_resolution.contest_id)
-                    && r.status == TallySessionResolutionStatus::Pending
-            })
-            .or_else(|| {
-                all_resolutions
-                    .iter()
-                    .filter(|r| {
-                        r.resolution_type == TallySessionResolutionType::TieBreak
-                            && r.contest_id.as_ref() == Some(&tie_resolution.contest_id)
-                    })
-                    .max_by_key(|r| r.created_at)
-            })
-            .ok_or_else(|| {
-                anyhow!(
-                    "No resolution found for contest {}",
-                    tie_resolution.contest_id
-                )
-            })?;
-
+    for (tie_resolution, target) in resolutions.iter().zip(targets) {
         // Validate selected candidate is in tied candidates
-        let tied_candidate_ids =
-            extract_tied_candidate_ids(latest_resolution, &tie_resolution.contest_id)
-                .map_err(|(_, msg)| anyhow!(msg))?;
+        let tied_candidate_ids = extract_tied_candidate_ids(target, &tie_resolution.contest_id)
+            .map_err(|(_, msg)| anyhow!(msg))?;
 
         if !tied_candidate_ids.contains(&tie_resolution.selected_candidate_id) {
             return Err(anyhow!(
-                "Selected candidate {} is not in tied candidates for contest {}: {:?}",
+                "Selected candidate {} is not in tied candidates for contest {} (resolution {}): \
+                 {:?}",
                 tie_resolution.selected_candidate_id,
                 tie_resolution.contest_id,
+                target.id,
                 tied_candidate_ids
             ));
         }
 
-        let pending_data = latest_resolution.resolution_data.clone().ok_or_else(|| {
+        let pending_data = target.resolution_data.clone().ok_or_else(|| {
             anyhow!(
                 "Missing resolution data for contest {}",
                 tie_resolution.contest_id
@@ -439,8 +432,8 @@ pub async fn submit_tally_resolution(
             ..pending_data
         };
 
-        let resolution_id = latest_resolution.id.clone();
-        let resubmission = is_resubmission(latest_resolution);
+        let resolution_id = target.id.clone();
+        let resubmission = is_resubmission(target);
 
         if !resubmission {
             // First submission: resolve the existing pending record
@@ -538,6 +531,80 @@ pub async fn submit_tally_resolution(
     Ok(resolved_count)
 }
 
+/// The tie-break record of tally session `tally_session_id` that
+/// `tie_resolution` decides, among the session's records `all_resolutions`.
+///
+/// A decision that names its record (`resolution_id`) decides that record,
+/// which must be a tie-break of the same session and contest: a tie for
+/// several seats left to an external procedure has one record per seat, and
+/// the administrator revises any of them. A decision that names none goes to
+/// the contest's pending record (a first decision), else to its most recent
+/// record (a revision of the latest decision). A named record that is not
+/// such a tie-break is refused with a [`TallyValidationError`].
+pub fn target_resolution<'a>(
+    all_resolutions: &'a [TallySessionResolution],
+    tally_session_id: &str,
+    tie_resolution: &TallyResolution,
+) -> Result<&'a TallySessionResolution> {
+    let contest_id = &tie_resolution.contest_id;
+    let is_contest_tie_break = |r: &TallySessionResolution| {
+        r.resolution_type == TallySessionResolutionType::TieBreak
+            && r.contest_id.as_ref() == Some(contest_id)
+    };
+    if let Some(resolution_id) = &tie_resolution.resolution_id {
+        let named = all_resolutions
+            .iter()
+            .find(|r| r.id == *resolution_id && r.tally_session_id == tally_session_id)
+            .ok_or_else(|| {
+                TallyValidationError::new(format!(
+                    "Resolution {resolution_id} is not a resolution of tally session \
+                     {tally_session_id}"
+                ))
+            })?;
+        if !is_contest_tie_break(named) {
+            return Err(TallyValidationError::new(format!(
+                "Resolution {resolution_id} is not a tie-break of contest {contest_id}: it \
+                 belongs to contest {}",
+                named.contest_id.as_deref().unwrap_or("none")
+            ))
+            .into());
+        }
+        return Ok(named);
+    }
+    all_resolutions
+        .iter()
+        .find(|r| is_contest_tie_break(r) && r.status == TallySessionResolutionStatus::Pending)
+        .or_else(|| {
+            all_resolutions
+                .iter()
+                .filter(|r| is_contest_tie_break(r))
+                .max_by_key(|r| r.created_at)
+        })
+        .ok_or_else(|| anyhow!("No resolution found for contest {contest_id}"))
+}
+
+/// Returns `Err` unless the tally is paused or `target`, a record a decision
+/// names, already has a decision: a completed tally accepts only revisions
+/// (see [`classify_resolution_submission`]).
+pub fn validate_named_resolution_allowed(
+    execution_status: &TallyExecutionStatus,
+    submission: &ResolutionSubmission,
+    target: &TallySessionResolution,
+) -> Result<(), (Status, String)> {
+    if *submission != ResolutionSubmission::ResumePausedTally
+        && target.status != TallySessionResolutionStatus::Resolved
+    {
+        return Err((
+            Status::BadRequest,
+            format!(
+                "Tally session is not awaiting input. Current status: {}",
+                execution_status
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// Decides what submitting decisions for `input_contest_ids` does to a tally
 /// session. A paused tally accepts any decision; a completed tally accepts only
 /// changes to contests that already have one. Every other status is rejected:
@@ -600,12 +667,13 @@ pub fn is_resubmission(resolution: &TallySessionResolution) -> bool {
 mod tally_resolution_tests {
     use super::{
         build_tie_resolutions_map, classify_resolution_submission, extract_tied_candidate_ids,
-        is_resubmission, lot_ties_of, pending_resolution_exists, pending_tie_of,
-        ResolutionSubmission,
+        is_resubmission, lot_ties_of, pending_resolution_exists, pending_tie_of, target_resolution,
+        validate_named_resolution_allowed, ResolutionSubmission,
     };
+    use crate::services::ceremonies::tally_validation::TallyValidationError;
     use rocket::http::Status;
     use sequent_core::types::ceremonies::{
-        TallyExecutionStatus, TallySessionResolution, TallySessionResolutionData,
+        TallyExecutionStatus, TallyResolution, TallySessionResolution, TallySessionResolutionData,
         TallySessionResolutionStatus, TallySessionResolutionType, TieBreakingMethod,
     };
 
@@ -636,6 +704,184 @@ mod tally_resolution_tests {
             labels: None,
             annotations: None,
         }
+    }
+
+    /// One seat's record of a tie left to an external procedure: `id` of
+    /// tally session `session`, created at minute `minute`, deciding
+    /// `resolved_by` among `tied`, or still pending.
+    fn seat_record(
+        id: &str,
+        session: &str,
+        contest_id: &str,
+        minute: u32,
+        tied: &[&str],
+        resolved_by: Option<&str>,
+    ) -> TallySessionResolution {
+        let mut record = make_resolution_tests(
+            contest_id,
+            if resolved_by.is_some() {
+                TallySessionResolutionStatus::Resolved
+            } else {
+                TallySessionResolutionStatus::Pending
+            },
+            tied,
+        );
+        record.id = id.to_string();
+        record.tally_session_id = session.to_string();
+        record.created_at = chrono::DateTime::from_timestamp(i64::from(minute) * 60, 0);
+        if let Some(data) = record.resolution_data.as_mut() {
+            data.round_number = None;
+            data.resolved_by_candidate_id = resolved_by.map(str::to_string);
+        }
+        record
+    }
+
+    fn decision(contest_id: &str, candidate: &str, resolution_id: Option<&str>) -> TallyResolution {
+        TallyResolution {
+            contest_id: contest_id.to_string(),
+            selected_candidate_id: candidate.to_string(),
+            resolution_id: resolution_id.map(str::to_string),
+        }
+    }
+
+    /// Ada, Bo and Cy tie for two seats of contest-1: the first seat's record
+    /// went to Ada, the second's (Bo and Cy left) to Bo.
+    fn two_resolved_seats() -> Vec<TallySessionResolution> {
+        vec![
+            seat_record(
+                "seat-1",
+                "4",
+                "contest-1",
+                1,
+                &["ada", "bo", "cy"],
+                Some("ada"),
+            ),
+            seat_record("seat-2", "4", "contest-1", 2, &["bo", "cy"], Some("bo")),
+        ]
+    }
+
+    #[test]
+    fn a_decision_naming_the_first_of_two_resolved_seats_revises_that_seat() {
+        let records = two_resolved_seats();
+        let revision = decision("contest-1", "cy", Some("seat-1"));
+        let target = target_resolution(&records, "4", &revision).expect("the first seat");
+        assert_eq!(target.id, "seat-1");
+        assert!(is_resubmission(target));
+        let tied = extract_tied_candidate_ids(target, "contest-1").unwrap();
+        assert!(tied.contains(&"cy".to_string()));
+        // Naming the first seat lets the administrator give it back to Ada's
+        // rivals or to Ada: without the name, only the latest seat is revised,
+        // and Ada, not tied for it, is refused.
+        let unnamed = target_resolution(&records, "4", &decision("contest-1", "ada", None))
+            .expect("the latest seat");
+        assert_eq!(unnamed.id, "seat-2");
+        let latest_tied = extract_tied_candidate_ids(unnamed, "contest-1").unwrap();
+        assert!(!latest_tied.contains(&"ada".to_string()));
+        let named = target_resolution(&records, "4", &decision("contest-1", "ada", Some("seat-1")))
+            .expect("the first seat");
+        assert_eq!(named.id, "seat-1");
+    }
+
+    #[test]
+    fn a_decision_naming_a_record_of_another_session_or_contest_is_refused() {
+        let mut records = two_resolved_seats();
+        records.push(seat_record(
+            "other-session",
+            "5",
+            "contest-1",
+            3,
+            &["ada", "bo", "cy"],
+            Some("ada"),
+        ));
+        records.push(seat_record(
+            "other-contest",
+            "4",
+            "contest-2",
+            4,
+            &["di", "ed"],
+            Some("di"),
+        ));
+        for (named, reason) in [
+            ("other-session", "is not a resolution of tally session 4"),
+            ("unknown", "is not a resolution of tally session 4"),
+            (
+                "other-contest",
+                "is not a tie-break of contest contest-1: it belongs to contest contest-2",
+            ),
+        ] {
+            let refused =
+                target_resolution(&records, "4", &decision("contest-1", "cy", Some(named)))
+                    .expect_err(named);
+            assert!(refused.to_string().contains(reason), "{named}: {refused}");
+            // Harvest answers it as a bad request.
+            assert!(
+                refused.downcast_ref::<TallyValidationError>().is_some(),
+                "{named}: {refused:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_decision_naming_no_record_goes_to_the_pending_one_else_the_latest() {
+        let mut records = two_resolved_seats();
+        // No pending record: the most recent one, whatever the list's order.
+        records.reverse();
+        let latest = target_resolution(&records, "4", &decision("contest-1", "cy", None)).unwrap();
+        assert_eq!(latest.id, "seat-2");
+        // A pending record comes first, even an older one.
+        records.push(seat_record(
+            "seat-0",
+            "4",
+            "contest-1",
+            0,
+            &["bo", "cy"],
+            None,
+        ));
+        let pending = target_resolution(&records, "4", &decision("contest-1", "cy", None)).unwrap();
+        assert_eq!(pending.id, "seat-0");
+        assert!(!is_resubmission(pending));
+        // A contest without records has none to decide.
+        let none = target_resolution(&records, "4", &decision("contest-9", "cy", None))
+            .expect_err("no record");
+        assert!(none
+            .to_string()
+            .contains("No resolution found for contest contest-9"));
+    }
+
+    #[test]
+    fn a_named_record_without_a_decision_waits_for_a_paused_tally() {
+        let pending = seat_record("seat-3", "4", "contest-1", 3, &["bo", "cy"], None);
+        let resolved = seat_record("seat-1", "4", "contest-1", 1, &["bo", "cy"], Some("bo"));
+        assert!(validate_named_resolution_allowed(
+            &TallyExecutionStatus::AWAITING_INPUT,
+            &ResolutionSubmission::ResumePausedTally,
+            &pending
+        )
+        .is_ok());
+        assert!(validate_named_resolution_allowed(
+            &TallyExecutionStatus::SUCCESS,
+            &ResolutionSubmission::RecountCompletedTally,
+            &resolved
+        )
+        .is_ok());
+        let (status, message) = validate_named_resolution_allowed(
+            &TallyExecutionStatus::SUCCESS,
+            &ResolutionSubmission::RecountCompletedTally,
+            &pending,
+        )
+        .expect_err("a first decision after the tally ended");
+        assert_eq!(status, Status::BadRequest);
+        assert!(message.contains("not awaiting input"), "{message}");
+    }
+
+    /// A completed tally whose decisions all name resolved records is
+    /// recounted: no contest is left to classify by its records.
+    #[test]
+    fn a_completed_tally_recounts_when_every_decision_names_its_record() {
+        assert_eq!(
+            classify_resolution_submission(&TallyExecutionStatus::SUCCESS, true, &[], &[]),
+            Ok(ResolutionSubmission::RecountCompletedTally)
+        );
     }
 
     #[test]

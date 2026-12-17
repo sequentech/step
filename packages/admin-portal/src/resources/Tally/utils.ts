@@ -3,7 +3,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {ParsedAnnotations, RunoffStatus} from "./types"
-import {Sequent_Backend_Candidate, Sequent_Backend_Contest} from "@/gql/graphql"
+import {
+    Sequent_Backend_Candidate,
+    Sequent_Backend_Contest,
+    TallyResolutionInput,
+} from "@/gql/graphql"
 import {
     ENumberFormatPolicy,
     formatNumber,
@@ -30,6 +34,46 @@ export const getTallyKeyRestoreEligibility = (
         tallyExecutionStatus === ITallyExecutionStatus.CONNECTED)
         ? ETallyKeyRestoreEligibility.ALLOWED
         : ETallyKeyRestoreEligibility.DENIED
+
+/** The part of a tally session's tie-break record a decision on it needs. */
+export interface TieBreakRecord {
+    id: string
+    contest_id?: string | null
+}
+
+/**
+ * The decisions to submit: one per record in `records` the administrator
+ * chose a candidate for (`selections`, by record id). Each names its record,
+ * since a tie for several seats has one record per seat in the same contest.
+ */
+export const tallyResolutionInputs = (
+    selections: Readonly<Record<string, string>>,
+    records: readonly TieBreakRecord[]
+): TallyResolutionInput[] =>
+    records.flatMap((record) => {
+        const selected = selections[record.id]
+        return record.contest_id && selected
+            ? [
+                  {
+                      contest_id: record.contest_id,
+                      selected_candidate_id: selected,
+                      resolution_id: record.id,
+                  },
+              ]
+            : []
+    })
+
+/** The contests with more than one record in `records`: one per seat of a tie. */
+export const contestsWithSeveralRecords = (records: readonly TieBreakRecord[]): Set<string> => {
+    const seen = new Set<string>()
+    const several = new Set<string>()
+    for (const {contest_id} of records) {
+        if (!contest_id) continue
+        if (seen.has(contest_id)) several.add(contest_id)
+        seen.add(contest_id)
+    }
+    return several
+}
 
 /**
  * The tied candidates' share of their contest's votes, as a percentage with one
