@@ -8,6 +8,7 @@ election event smoke_realm_lifecycle.py created if it did not get to delete it, 
 """
 
 import sys
+from functools import partial
 
 from common import (
     TENANT_ID,
@@ -25,6 +26,36 @@ from common import (
 )
 
 
+def delete_voter(checks: Checks, event_id: str, username: str) -> None:
+    realm = event_realm(event_id)
+    voter_id = user_id(realm, username)
+    if not voter_id:
+        checks.skip(f"delete_user ({username})", "not found")
+        return
+    result = graphql(
+        "mutation($t:String!,$e:String,$u:String!){delete_user(tenant_id:$t,election_event_id:$e,user_id:$u){id}}",
+        {"t": TENANT_ID, "e": event_id, "u": voter_id},
+    )
+    checks.check(
+        f"delete_user ({username})",
+        data(result, "delete_user") is not None,
+        errors(result) if result.get("errors") else "",
+    )
+    checks.check(
+        f"voter gone from Keycloak ({username})",
+        user_id(realm, username) is None,
+        "",
+    )
+
+
+def delete_realm_event(checks: Checks, event_id: str) -> None:
+    if not election_event_exists(event_id):
+        checks.skip("delete smoke realm event", "already deleted")
+        forget_state("smoke_realm_event_id")
+    elif delete_election_event(checks, event_id):
+        forget_state("smoke_realm_event_id")
+
+
 def main() -> int:
     state = load_state()
     checks = Checks()
@@ -33,35 +64,17 @@ def main() -> int:
         ("smoke_pin_event_id", "smoke_pin_voter"),
     ):
         event_id, username = state.get(event_key), state.get(voter_key)
-        if not event_id or not username:
-            continue
-        realm = event_realm(event_id)
-        voter_id = user_id(realm, username)
-        if not voter_id:
-            checks.skip(f"delete_user ({username})", "not found")
-            continue
-        result = graphql(
-            "mutation($t:String!,$e:String,$u:String!){delete_user(tenant_id:$t,election_event_id:$e,user_id:$u){id}}",
-            {"t": TENANT_ID, "e": event_id, "u": voter_id},
-        )
-        checks.check(
-            f"delete_user ({username})",
-            data(result, "delete_user") is not None,
-            errors(result) if result.get("errors") else "",
-        )
-        checks.check(
-            f"voter gone from Keycloak ({username})",
-            user_id(realm, username) is None,
-            "",
-        )
+        if event_id and username:
+            checks.attempt(
+                f"delete voter ({username})",
+                partial(delete_voter, checks, event_id, username),
+            )
     event_id = state.get("smoke_realm_event_id")
     if event_id:
-        if not election_event_exists(event_id):
-            checks.skip("delete smoke realm event", "already deleted")
-            forget_state("smoke_realm_event_id")
-        elif delete_election_event(checks, event_id):
-            forget_state("smoke_realm_event_id")
-    delete_test_admin(checks)
+        checks.attempt(
+            "delete smoke realm event", partial(delete_realm_event, checks, event_id)
+        )
+    checks.attempt("delete test admin", partial(delete_test_admin, checks))
     return checks.finish()
 
 
