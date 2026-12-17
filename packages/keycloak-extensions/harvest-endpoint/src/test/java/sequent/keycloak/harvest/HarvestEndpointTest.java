@@ -152,6 +152,18 @@ class HarvestEndpointTest {
   }
 
   @Test
+  void acceptsAnAtSignInTheBasePath() {
+    Optional<HarvestEndpoint> endpoint =
+        resolve(
+            Map.of(
+                HarvestEndpoint.ENV_HARVEST_INTERNAL_URL,
+                "https://gateway:8443/team@district/harvest"));
+
+    assertEquals(
+        "https://gateway:8443/team@district/harvest" + PATH, endpoint.orElseThrow().url(PATH));
+  }
+
+  @Test
   void rejectsHarvestUrlWithoutHost() {
     assertThrows(
         IllegalStateException.class,
@@ -204,7 +216,10 @@ class HarvestEndpointTest {
         List.of(
             "https://user:synthetic@harvest:8400",
             "https://user:synthetic%ZZ@harvest:8400",
-            "https://user:synthetic@harvest:bad")) {
+            "https://user:synthetic@harvest:bad",
+            "https://user:synthetic/more@harvest:8400",
+            "https://user:8400/synthetic@harvest:8400?",
+            "user:synthetic@harvest:8400")) {
       IllegalStateException error =
           assertThrows(
               IllegalStateException.class,

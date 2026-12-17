@@ -31,6 +31,7 @@ public final class HarvestEndpoint {
   private static final String SCHEME_SEPARATOR = "://";
   private static final String PATH_SEPARATOR = "/";
   private static final String USER_INFO_SEPARATOR = "@";
+  private static final String HIDDEN_URL = "<hidden, it may have credentials>";
 
   private final String baseUrl;
 
@@ -82,7 +83,7 @@ public final class HarvestEndpoint {
               + " "
               + ENV_HARVEST_INTERNAL_URL
               + ", got: "
-              + baseUrl);
+              + describe(baseUrl));
     }
     return Optional.of(new HarvestEndpoint(baseUrl));
   }
@@ -117,28 +118,36 @@ public final class HarvestEndpoint {
   }
 
   private static String parseScheme(String baseUrl) {
-    // Before parsing: the errors below repeat the URL.
-    if (baseUrl.contains(USER_INFO_SEPARATOR)) {
-      throw new IllegalStateException("Harvest URL must not have credentials");
-    }
     URI uri;
     try {
       uri = new URI(baseUrl);
     } catch (URISyntaxException e) {
-      throw new IllegalStateException("Invalid harvest URL: " + baseUrl, e);
+      // Without the cause, whose message repeats the URL.
+      throw new IllegalStateException(
+          "Invalid harvest URL: " + describe(baseUrl) + " (" + e.getReason() + ")");
+    }
+    String authority = uri.getRawAuthority();
+    if (authority != null && authority.contains(USER_INFO_SEPARATOR)) {
+      throw new IllegalStateException("Harvest URL must not have credentials");
     }
     String scheme = uri.getScheme() == null ? "" : uri.getScheme().toLowerCase(Locale.ROOT);
     if (!HTTP_SCHEME.equals(scheme) && !HTTPS_SCHEME.equals(scheme)) {
       throw new IllegalStateException(
-          "Harvest URL must use " + HTTP_SCHEME + " or " + HTTPS_SCHEME + ": " + baseUrl);
+          "Harvest URL must use " + HTTP_SCHEME + " or " + HTTPS_SCHEME + ": " + describe(baseUrl));
     }
     if (uri.getHost() == null) {
-      throw new IllegalStateException("Harvest URL has no host: " + baseUrl);
+      throw new IllegalStateException("Harvest URL has no host: " + describe(baseUrl));
     }
     if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
-      throw new IllegalStateException("Harvest URL must not have a query or fragment: " + baseUrl);
+      throw new IllegalStateException(
+          "Harvest URL must not have a query or fragment: " + describe(baseUrl));
     }
     return scheme;
+  }
+
+  /** The URL for an error message, hidden when it may have credentials. */
+  private static String describe(String baseUrl) {
+    return baseUrl.contains(USER_INFO_SEPARATOR) ? HIDDEN_URL : baseUrl;
   }
 
   private static boolean isBlank(String value) {

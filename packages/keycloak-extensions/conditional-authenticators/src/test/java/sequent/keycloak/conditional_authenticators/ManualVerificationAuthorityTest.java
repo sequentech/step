@@ -11,7 +11,6 @@ import static org.mockito.Mockito.when;
 import com.sun.net.httpserver.HttpServer;
 import jakarta.ws.rs.ForbiddenException;
 import java.io.IOException;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.List;
 import java.util.Map;
@@ -106,8 +105,7 @@ class ManualVerificationAuthorityTest {
     ServiceAccountTokenClient tokens = mock(ServiceAccountTokenClient.class);
     when(tokens.fetchAccessToken("tenant-" + T)).thenReturn("synthetic-service-token");
     AtomicReference<String> request = new AtomicReference<>();
-    HttpServer harvest =
-        HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    HttpServer harvest = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     harvest.createContext(
         "/",
         exchange -> {
