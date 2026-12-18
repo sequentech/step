@@ -21,6 +21,13 @@ SELECT gin_clean_pending_list('sequent_backend.cast_vote_ciphertext_fingerprints
 -- instead of reading the index. count(*) has to read every match, so the
 -- index wins at any table size, and planning each call with the cast's
 -- fingerprints keeps a cached generic plan from bringing the scan back.
+-- The planner expects more matches for each fingerprint it looks up at once,
+-- and from about 30 contests encrypted separately it scanned every ballot
+-- again, so look them up one at a time.
+--
+-- Keep count(*), the lookup per fingerprint, force_custom_plan and the
+-- index's fastupdate = off when replacing this function or the index:
+-- dropping any one of them makes every cast slow again.
 CREATE OR REPLACE FUNCTION check_ciphertext_not_cast_by_other_voter()
 RETURNS TRIGGER
 SET plan_cache_mode = force_custom_plan
@@ -50,16 +57,18 @@ BEGIN
     );
   END LOOP;
 
-  IF (
-    SELECT count(*)
-    FROM sequent_backend.cast_vote cv
-    WHERE cv.ciphertext_fingerprints && NEW.ciphertext_fingerprints
-      AND cv.tenant_id = NEW.tenant_id
-      AND cv.election_event_id = NEW.election_event_id
-      AND cv.voter_id_string IS DISTINCT FROM NEW.voter_id_string
-  ) > 0 THEN
-    RAISE EXCEPTION 'ciphertext_already_cast';
-  END IF;
+  FOREACH fingerprint IN ARRAY NEW.ciphertext_fingerprints LOOP
+    IF (
+      SELECT count(*)
+      FROM sequent_backend.cast_vote cv
+      WHERE cv.ciphertext_fingerprints && ARRAY[fingerprint]
+        AND cv.tenant_id = NEW.tenant_id
+        AND cv.election_event_id = NEW.election_event_id
+        AND cv.voter_id_string IS DISTINCT FROM NEW.voter_id_string
+    ) > 0 THEN
+      RAISE EXCEPTION 'ciphertext_already_cast';
+    END IF;
+  END LOOP;
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
