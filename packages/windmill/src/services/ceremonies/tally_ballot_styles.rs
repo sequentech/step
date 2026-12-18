@@ -1,0 +1,518 @@
+// SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
+//
+// SPDX-License-Identifier: AGPL-3.0-only
+
+//! The published ballot styles a tally execution reads, with what areas
+//! share held once.
+//!
+//! A published ballot style is a full copy, per area, of data that is the same
+//! in every area of an election: the election event and election
+//! presentation, annotations, dates and public key, and every contest the area
+//! votes on with all its candidates. An election with tens of thousands of
+//! areas stores it tens of thousands of times, and a tally used to read every
+//! stored copy at once and then parse each into a full ballot style. Here the
+//! stored styles are read a page at a time, each is parsed and then reduced to
+//! its own fields plus shared handles to its election-level fields and
+//! contests, and its stored text and parsed copy are dropped before the next.
+//!
+//! Sharing is found by comparing values, never assumed: a style whose fields
+//! or contests differ from the others' keeps its own copy and comes back
+//! exactly as it was published.
+
+use crate::postgres::ballot_style::PublishedBallotStylePages;
+use crate::services::cpu_bound::run_in_place_cpu_bound;
+use crate::types::error::{Error, Result};
+use deadpool_postgres::Transaction;
+use sequent_core::ballot::{AreaAnnotations, AreaPresentation, BallotStyle, Contest};
+use sequent_core::serialization::deserialize_with_path::deserialize_str;
+use sequent_core::types::hasura::core::BallotStyle as BallotStyleRow;
+use std::collections::HashMap;
+use std::fmt;
+use std::sync::Arc;
+use tracing::{event, instrument, Level};
+use velvet::pipes::shared_ballot_styles::{BallotStyleShared, SharedBallotStyles};
+
+/// How many stored ballot styles are read from the database at a time.
+const BALLOT_STYLES_PAGE_SIZE: i32 = 256;
+
+/// How many earlier distinct values a new one is compared with before it is
+/// kept as a distinct copy. Equal values are normally found at the first
+/// comparison; the bound keeps an election whose styles all differ from
+/// taking time quadratic in its areas. A value kept twice is still exact.
+const MAX_COMPARED: usize = 16;
+
+/// One published ballot style: its own fields, and shared handles to the
+/// parts it has in common with other styles.
+#[derive(Clone, PartialEq)]
+pub struct TallyBallotStyle {
+    pub id: String,
+    pub area_id: String,
+    pub area_presentation: Option<AreaPresentation>,
+    pub area_annotations: Option<AreaAnnotations>,
+    /// The election-level fields, shared with every style with equal ones.
+    pub shared: Arc<BallotStyleShared>,
+    /// The contests in the style's order, each shared with every style that
+    /// has an equal copy.
+    pub contests: Vec<Arc<Contest>>,
+}
+
+impl fmt::Debug for TallyBallotStyle {
+    // The shared parts are the same in every area-contest that logs one.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TallyBallotStyle")
+            .field("id", &self.id)
+            .field("area_id", &self.area_id)
+            .field("election_id", &self.shared.election_id)
+            .field("contests", &self.contests.len())
+            .finish()
+    }
+}
+
+impl TallyBallotStyle {
+    pub fn election_id(&self) -> &str {
+        &self.shared.election_id
+    }
+
+    /// The contests that are not acclaimed, as
+    /// `sequent_core::ballot_codec::multi_ballot::votable_contests` picks
+    /// them.
+    pub fn votable_contests(&self) -> impl Iterator<Item = &Arc<Contest>> {
+        self.contests
+            .iter()
+            .filter(|contest| !contest.is_acclaimed())
+    }
+
+    /// The ballot style as an owned value, equal to the published one. For
+    /// an API that needs a whole style: build it for one area and drop it.
+    pub fn to_ballot_style(&self) -> BallotStyle {
+        let shared = BallotStyleShared::clone(&self.shared);
+        BallotStyle {
+            id: self.id.clone(),
+            tenant_id: shared.tenant_id,
+            election_event_id: shared.election_event_id,
+            election_id: shared.election_id,
+            num_allowed_revotes: shared.num_allowed_revotes,
+            description: shared.description,
+            public_key: shared.public_key,
+            area_id: self.area_id.clone(),
+            area_presentation: self.area_presentation.clone(),
+            contests: self
+                .contests
+                .iter()
+                .map(|contest| Contest::clone(contest))
+                .collect(),
+            election_event_presentation: shared.election_event_presentation,
+            election_presentation: shared.election_presentation,
+            election_dates: shared.election_dates,
+            election_event_annotations: shared.election_event_annotations,
+            election_annotations: shared.election_annotations,
+            area_annotations: self.area_annotations.clone(),
+            multi_contest_encoding_mode: shared.multi_contest_encoding_mode,
+        }
+    }
+
+    /// Adds the style to velvet's shared ballot styles, as
+    /// `SharedBallotStyles::push_ref` would add the whole style.
+    pub fn push_to(&self, styles: &mut SharedBallotStyles) {
+        styles.push_parts(
+            &self.id,
+            &self.area_id,
+            self.area_presentation.as_ref(),
+            self.area_annotations.as_ref(),
+            &self.shared,
+            self.contests.iter().map(|contest| &**contest),
+        );
+    }
+}
+
+/// A style on its own, sharing nothing with other styles.
+impl From<BallotStyle> for TallyBallotStyle {
+    fn from(style: BallotStyle) -> Self {
+        BallotStyleInterner::default().intern(style)
+    }
+}
+
+/// Turns ballot styles into [`TallyBallotStyle`]s, keeping each distinct set
+/// of election-level fields and each distinct contest once.
+#[derive(Default)]
+pub struct BallotStyleInterner {
+    shared: Vec<Arc<BallotStyleShared>>,
+    contests: HashMap<String, Vec<Arc<Contest>>>,
+    contest_count: usize,
+}
+
+impl BallotStyleInterner {
+    /// How many distinct sets of election-level fields are held.
+    pub fn shared_count(&self) -> usize {
+        self.shared.len()
+    }
+
+    /// How many distinct contests are held.
+    pub fn contest_count(&self) -> usize {
+        self.contest_count
+    }
+
+    fn shared_of(&mut self, style: &BallotStyle) -> Arc<BallotStyleShared> {
+        let shared = BallotStyleShared::of(style);
+        if let Some(kept) = self
+            .shared
+            .iter()
+            .rev()
+            .take(MAX_COMPARED)
+            .find(|kept| ***kept == shared)
+        {
+            return Arc::clone(kept);
+        }
+        let shared = Arc::new(shared);
+        self.shared.push(Arc::clone(&shared));
+        shared
+    }
+
+    fn contest(&mut self, contest: Contest) -> Arc<Contest> {
+        let copies = self.contests.entry(contest.id.clone()).or_default();
+        if let Some(kept) = copies
+            .iter()
+            .rev()
+            .take(MAX_COMPARED)
+            .find(|kept| ***kept == contest)
+        {
+            return Arc::clone(kept);
+        }
+        let contest = Arc::new(contest);
+        copies.push(Arc::clone(&contest));
+        self.contest_count += 1;
+        contest
+    }
+
+    pub fn intern(&mut self, style: BallotStyle) -> TallyBallotStyle {
+        let shared = self.shared_of(&style);
+        // Exhaustive, so that a field added to `BallotStyle` fails to compile
+        // here rather than being dropped.
+        let BallotStyle {
+            id,
+            tenant_id: _,
+            election_event_id: _,
+            election_id: _,
+            num_allowed_revotes: _,
+            description: _,
+            public_key: _,
+            area_id,
+            area_presentation,
+            contests,
+            election_event_presentation: _,
+            election_presentation: _,
+            election_dates: _,
+            election_event_annotations: _,
+            election_annotations: _,
+            area_annotations,
+            multi_contest_encoding_mode: _,
+        } = style;
+        let contests = contests
+            .into_iter()
+            .map(|contest| self.contest(contest))
+            .collect();
+        TallyBallotStyle {
+            id,
+            area_id,
+            area_presentation,
+            area_annotations,
+            shared,
+            contests,
+        }
+    }
+}
+
+/// The ballot style stored in a row, parsed in full. A row without a
+/// `ballot_eml` fails as an empty document does.
+pub fn parse_ballot_style_row(row: &BallotStyleRow) -> Result<BallotStyle> {
+    deserialize_str(row.ballot_eml.as_deref().unwrap_or("")).map_err(Error::from)
+}
+
+/// Builds the tally's ballot styles from stored rows, one row at a time.
+#[derive(Default)]
+pub struct TallyBallotStylesBuilder {
+    interner: BallotStyleInterner,
+    styles: Vec<Arc<TallyBallotStyle>>,
+}
+
+impl TallyBallotStylesBuilder {
+    /// Parses and adds one stored ballot style; its text is dropped with it.
+    pub fn push_row(&mut self, row: BallotStyleRow) -> Result<()> {
+        let style = parse_ballot_style_row(&row)?;
+        drop(row);
+        self.styles.push(Arc::new(self.interner.intern(style)));
+        Ok(())
+    }
+
+    pub fn interner(&self) -> &BallotStyleInterner {
+        &self.interner
+    }
+
+    /// The styles in the order their rows were added.
+    pub fn finish(self) -> Vec<Arc<TallyBallotStyle>> {
+        self.styles
+    }
+}
+
+/// The published ballot styles of the elections, in the order
+/// `get_ballot_styles_by_elections` returns their rows, read and parsed a
+/// page at a time.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn load_tally_ballot_styles(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    election_ids: &Vec<String>,
+) -> Result<Vec<Arc<TallyBallotStyle>>> {
+    let mut pages = PublishedBallotStylePages::open(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        election_ids,
+        None,
+        BALLOT_STYLES_PAGE_SIZE,
+    )
+    .await?;
+    let mut builder = TallyBallotStylesBuilder::default();
+    while let Some(rows) = pages.next_page(hasura_transaction).await? {
+        run_in_place_cpu_bound(|| -> Result<()> {
+            for row in rows {
+                builder.push_row(row)?;
+            }
+            Ok(())
+        })?;
+    }
+    event!(
+        Level::INFO,
+        "Read {} ballot styles holding {} distinct election-level fields and {} distinct contests",
+        builder.styles.len(),
+        builder.interner.shared_count(),
+        builder.interner.contest_count()
+    );
+    Ok(builder.finish())
+}
+
+/// The rows of the published ballot styles of the elections, in the order
+/// `get_ballot_styles_by_elections` returns them, without their
+/// `ballot_eml`: for a caller that reads only the other columns.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn load_ballot_style_rows_without_eml(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    election_ids: &Vec<String>,
+) -> Result<Vec<BallotStyleRow>> {
+    let mut pages = PublishedBallotStylePages::open(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        election_ids,
+        None,
+        BALLOT_STYLES_PAGE_SIZE,
+    )
+    .await?;
+    let mut rows = Vec::new();
+    while let Some(page) = pages.next_page(hasura_transaction).await? {
+        rows.extend(page.into_iter().map(|row| BallotStyleRow {
+            ballot_eml: None,
+            ..row
+        }));
+    }
+    Ok(rows)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use sequent_core::ballot::MultiContestEncodingMode;
+    use uuid::Uuid;
+    use velvet::fixtures::ballot_styles::get_ballot_style_1;
+
+    /// `count` styles of one election, each in its own area with the same
+    /// `contests` contests.
+    pub(crate) fn styles_sharing_contests(count: usize, contests: usize) -> Vec<BallotStyle> {
+        let template = get_ballot_style_1(
+            &Uuid::new_v4(),
+            &Uuid::new_v4(),
+            &Uuid::new_v4(),
+            &Uuid::new_v4(),
+        );
+        let contest_template = template.contests[0].clone();
+        let contests: Vec<Contest> = (0..contests)
+            .map(|index| Contest {
+                id: format!("contest-{index}"),
+                name: Some(format!("Contest {index}")),
+                ..contest_template.clone()
+            })
+            .collect();
+        (0..count)
+            .map(|index| BallotStyle {
+                id: format!("style-{index}"),
+                area_id: format!("area-{index}"),
+                contests: contests.clone(),
+                ..template.clone()
+            })
+            .collect()
+    }
+
+    fn row(style: &BallotStyle) -> BallotStyleRow {
+        BallotStyleRow {
+            id: style.id.clone(),
+            tenant_id: style.tenant_id.clone(),
+            election_id: style.election_id.clone(),
+            area_id: Some(style.area_id.clone()),
+            created_at: None,
+            last_updated_at: None,
+            labels: None,
+            annotations: None,
+            ballot_eml: Some(serde_json::to_string(style).unwrap()),
+            ballot_signature: None,
+            status: None,
+            election_event_id: style.election_event_id.clone(),
+            deleted_at: None,
+            ballot_publication_id: "publication".to_string(),
+        }
+    }
+
+    /// The parsing the tally did before: every row at once, in full.
+    fn reference_parse(rows: &[BallotStyleRow]) -> Result<Vec<BallotStyle>> {
+        rows.iter()
+            .map(|row| {
+                deserialize_str::<BallotStyle>(row.ballot_eml.as_deref().unwrap_or(""))
+                    .map_err(|error| error.into())
+            })
+            .collect()
+    }
+
+    fn build(rows: Vec<BallotStyleRow>) -> Result<Vec<Arc<TallyBallotStyle>>> {
+        let mut builder = TallyBallotStylesBuilder::default();
+        for row in rows {
+            builder.push_row(row)?;
+        }
+        Ok(builder.finish())
+    }
+
+    /// Styles that differ from the others in their election-level fields,
+    /// their own fields or one contest.
+    fn shared_and_differing_styles() -> Vec<BallotStyle> {
+        let mut styles = styles_sharing_contests(12, 4);
+        styles[3].public_key = None;
+        styles[5].election_annotations =
+            Some(HashMap::from([("key".to_string(), "value".to_string())]));
+        styles[7].description = Some("another description".to_string());
+        styles[9].multi_contest_encoding_mode = Some(MultiContestEncodingMode::EXPANDED_CAPACITY);
+        styles[4].contests[1].name = Some("renamed in one area".to_string());
+        styles[6].contests[0].candidates.pop();
+        styles[8].area_presentation = Some(Default::default());
+        styles[10].area_id = styles[1].area_id.clone();
+        styles[11].contests.reverse();
+        styles[2].contests[0].is_acclaimed = Some(true);
+        styles
+    }
+
+    /// Each row reads back as the full parse of its `ballot_eml`, in order,
+    /// whether it shares its parts or not.
+    #[test]
+    fn each_style_reads_back_as_its_full_parse() {
+        let styles = shared_and_differing_styles();
+        let rows: Vec<BallotStyleRow> = styles.iter().map(row).collect();
+        let expected = reference_parse(&rows).unwrap();
+        assert_eq!(expected, styles);
+
+        let mut builder = TallyBallotStylesBuilder::default();
+        for row in rows {
+            builder.push_row(row).unwrap();
+        }
+        assert_eq!(builder.interner().shared_count(), 5);
+        assert_eq!(builder.interner().contest_count(), 7);
+        let actual = builder.finish();
+
+        let read_back: Vec<BallotStyle> =
+            actual.iter().map(|style| style.to_ballot_style()).collect();
+        assert_eq!(read_back, expected);
+        for (style, expected) in actual.iter().zip(&expected) {
+            assert_eq!(style.election_id(), expected.election_id);
+            assert_eq!(
+                style
+                    .votable_contests()
+                    .map(|contest| &**contest)
+                    .collect::<Vec<_>>(),
+                sequent_core::ballot_codec::multi_ballot::votable_contests(&expected.contests)
+                    .collect::<Vec<_>>()
+            );
+        }
+        // the one style with a renamed contest keeps its own copy only of it
+        assert!(!Arc::ptr_eq(&actual[4].contests[1], &actual[0].contests[1]));
+        assert!(Arc::ptr_eq(&actual[4].contests[0], &actual[0].contests[0]));
+    }
+
+    /// A row without a ballot or with one that does not parse fails as the
+    /// full parse of every row did.
+    #[test]
+    fn missing_and_invalid_ballot_styles_fail_as_before() {
+        let styles = styles_sharing_contests(2, 1);
+        for broken in [
+            None,
+            Some("{".to_string()),
+            Some(r#"{"id": 3}"#.to_string()),
+        ] {
+            let mut rows: Vec<BallotStyleRow> = styles.iter().map(row).collect();
+            rows[1].ballot_eml = broken;
+            let expected = reference_parse(&rows).unwrap_err().to_string();
+            let actual = build(rows).unwrap_err().to_string();
+            assert_eq!(actual, expected);
+        }
+    }
+
+    /// However many areas share them, `k` equal contests and one set of
+    /// election-level fields are held once.
+    #[test]
+    fn shared_parts_are_held_once_whatever_the_number_of_areas() {
+        for areas in [1, 10, 2_000] {
+            let rows: Vec<BallotStyleRow> =
+                styles_sharing_contests(areas, 5).iter().map(row).collect();
+            let styles = build(rows).unwrap();
+
+            let first = &styles[0];
+            for contest in &first.contests {
+                // one handle per style, nothing else
+                assert_eq!(Arc::strong_count(contest), areas);
+            }
+            assert_eq!(Arc::strong_count(&first.shared), areas);
+            assert!(styles.iter().all(|style| {
+                Arc::ptr_eq(&style.shared, &first.shared)
+                    && style
+                        .contests
+                        .iter()
+                        .zip(&first.contests)
+                        .all(|(contest, first)| Arc::ptr_eq(contest, first))
+            }));
+        }
+    }
+
+    /// Velvet's shared ballot styles built from the parts are the ones built
+    /// from the whole styles, byte for byte.
+    #[test]
+    fn velvet_shared_styles_from_parts_match_the_whole_styles() {
+        let styles = shared_and_differing_styles();
+        let whole: SharedBallotStyles = styles.iter().collect();
+        let tally = build(styles.iter().map(row).collect()).unwrap();
+        let mut parts = SharedBallotStyles::new();
+        for style in &tally {
+            style.push_to(&mut parts);
+        }
+        assert_eq!(
+            serde_json::to_vec(&parts).unwrap(),
+            serde_json::to_vec(&whole).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_style_on_its_own_is_unchanged() {
+        let style = shared_and_differing_styles().remove(11);
+        assert_eq!(
+            TallyBallotStyle::from(style.clone()).to_ballot_style(),
+            style
+        );
+    }
+}

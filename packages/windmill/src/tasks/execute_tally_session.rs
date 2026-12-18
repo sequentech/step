@@ -22,8 +22,8 @@ use crate::services::cast_votes::{count_cast_votes_election, ElectionCastVotes};
 use crate::services::celery_app::get_celery_app;
 use crate::services::ceremonies::auditable_ballots::export_auditable_ballots;
 use crate::services::ceremonies::election_electorates::{
-    counted_before, record_election_electorates, recorded_election_electorates,
-    records_electorates, ElectionElectorates,
+    counted_before, record_election_electorates, recorded_election_areas,
+    recorded_election_electorates, records_electorates, ElectionElectorates,
 };
 use crate::services::ceremonies::insert_ballots::{
     get_elections_end_dates, insert_ballots_messages,
@@ -35,6 +35,9 @@ use crate::services::ceremonies::result_readiness::{
 use crate::services::ceremonies::results::populate_results_tables;
 use crate::services::ceremonies::serialize_logs::{
     append_tally_finished, append_tally_updated, generate_logs, print_messages, sort_logs,
+};
+use crate::services::ceremonies::tally_ballot_styles::{
+    load_ballot_style_rows_without_eml, load_tally_ballot_styles, TallyBallotStyle,
 };
 use crate::services::ceremonies::tally_ceremony::find_last_tally_session_execution_and_all_related_data;
 use crate::services::ceremonies::tally_ceremony::{
@@ -87,13 +90,11 @@ use deadpool_postgres::Transaction;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
-use sequent_core::ballot::BallotStyle;
 use sequent_core::ballot::Contest;
 use sequent_core::ballot::ContestEncryptionPolicy;
 use sequent_core::ballot::TallyPartialResultsPolicy;
 use sequent_core::ballot::Weight;
 use sequent_core::ballot::WeightedVotingPolicy;
-use sequent_core::ballot_codec::multi_ballot::votable_contests;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
 use sequent_core::serialization::deserialize_with_path::*;
 use sequent_core::services::area_tree::TreeNode;
@@ -133,52 +134,12 @@ use tempfile::tempdir;
 use tracing::{event, info, instrument, warn, Level};
 use uuid::Uuid;
 
-#[instrument(skip_all, err)]
-fn get_ballot_styles(ballot_styles: &Vec<BallotStyleHasura>) -> Result<Vec<BallotStyle>> {
-    // get ballot styles, from where we'll get the Contest(s)
-    ballot_styles
-        .iter()
-        .map(|ballot_style_row| {
-            let ballot_style_res: Result<BallotStyle, Error> =
-                deserialize_str(ballot_style_row.ballot_eml.as_deref().unwrap_or(""))
-                    .map_err(|error| error.into());
-            ballot_style_res
-        })
-        .collect::<Result<Vec<BallotStyle>>>()
-}
-
-/// Shares equal copies of a contest among area-contests. Every area's ballot
-/// style carries its own copy of each of its contests, so cloning the
-/// style's copy made one per area-contest. A copy is reused only when it is
-/// equal to the style's, so each area-contest keeps the value it had. Only
-/// the latest copy of each contest is compared, which keeps a lookup to one
-/// comparison even if the copies differ from area to area.
-#[derive(Default)]
-struct SharedContests<'a> {
-    latest: HashMap<(&'a str, &'a str), Arc<Contest>>,
-}
-
-impl<'a> SharedContests<'a> {
-    fn get(&mut self, contest: &'a Contest) -> Arc<Contest> {
-        let key = (contest.election_id.as_str(), contest.id.as_str());
-        if let Some(shared) = self.latest.get(&key) {
-            if **shared == *contest {
-                return Arc::clone(shared);
-            }
-        }
-        let shared = Arc::new(contest.clone());
-        self.latest.insert(key, Arc::clone(&shared));
-        shared
-    }
-}
-
 fn generate_acclaimed_area_contests(
-    ballot_styles: &[Arc<BallotStyle>],
+    ballot_styles: &[Arc<TallyBallotStyle>],
     areas_map: &HashMap<&str, Arc<Area>>,
 ) -> Vec<AreaContestDataType> {
     let mut found = HashSet::new();
     let mut result = Vec::new();
-    let mut shared_contests = SharedContests::default();
 
     for ballot_style in ballot_styles {
         let Some(area) = areas_map.get(ballot_style.area_id.as_str()) else {
@@ -195,7 +156,7 @@ fn generate_acclaimed_area_contests(
             }
             result.push(AreaContestDataType {
                 plaintext_batches: Vec::new(),
-                contest: shared_contests.get(contest),
+                contest: Arc::clone(contest),
                 ballot_style: Arc::clone(ballot_style),
                 eligible_voters: 0,
                 area: Arc::clone(area),
@@ -221,16 +182,13 @@ fn shared_areas_by_id(areas: &[Area]) -> HashMap<&str, Arc<Area>> {
 /// list order, so that a lookup finds the same style the linear search over
 /// the whole list found first.
 fn ballot_styles_by_area_election(
-    ballot_styles: &[Arc<BallotStyle>],
+    ballot_styles: &[Arc<TallyBallotStyle>],
 ) -> HashMap<(&str, &str), Vec<usize>> {
     let mut map: HashMap<(&str, &str), Vec<usize>> = HashMap::new();
     for (index, ballot_style) in ballot_styles.iter().enumerate() {
-        map.entry((
-            ballot_style.area_id.as_str(),
-            ballot_style.election_id.as_str(),
-        ))
-        .or_default()
-        .push(index);
+        map.entry((ballot_style.area_id.as_str(), ballot_style.election_id()))
+            .or_default()
+            .push(index);
     }
     map
 }
@@ -238,13 +196,12 @@ fn ballot_styles_by_area_election(
 #[instrument(skip_all, err)]
 fn generate_area_contests_mc(
     relevant_plaintexts: &PlaintextsByBatch<'_>,
-    ballot_styles: &[Arc<BallotStyle>],
+    ballot_styles: &[Arc<TallyBallotStyle>],
     tally_session_contest: &[TallySessionContest],
     areas_map: &HashMap<&str, Arc<Area>>,
     weight_batches: u32,
 ) -> AnyhowResult<Vec<AreaContestDataType>> {
     let styles_index = ballot_styles_by_area_election(ballot_styles);
-    let mut shared_contests = SharedContests::default();
     let mut almost_vec: Vec<AreaContestDataType> = vec![];
     for session_election in tally_session_contest {
         // the first style of this area and election
@@ -269,7 +226,7 @@ fn generate_area_contests_mc(
             event!(Level::INFO, "Area not found {}", session_election.area_id);
             continue;
         };
-        let contests = votable_contests(&ballot_style.contests).collect::<Vec<_>>();
+        let contests = ballot_style.votable_contests().collect::<Vec<_>>();
         if contests.is_empty() {
             event!(
                 Level::WARN,
@@ -328,7 +285,7 @@ fn generate_area_contests_mc(
 
             almost_vec.push(AreaContestDataType {
                 plaintext_batches,
-                contest: shared_contests.get(contest),
+                contest: Arc::clone(contest),
                 ballot_style: Arc::clone(ballot_style),
                 eligible_voters,
                 auditable_votes,
@@ -344,7 +301,7 @@ fn generate_area_contests_mc(
 #[instrument(skip_all, err)]
 fn generate_area_contests(
     relevant_plaintexts: &PlaintextsByBatch<'_>,
-    ballot_styles: &[Arc<BallotStyle>],
+    ballot_styles: &[Arc<TallyBallotStyle>],
     tally_session_contest: &[TallySessionContest],
     areas_map: &HashMap<&str, Arc<Area>>,
     weight_batches: u32,
@@ -355,7 +312,6 @@ fn generate_area_contests(
         &tally_session_contest.len()
     );
     let styles_index = ballot_styles_by_area_election(ballot_styles);
-    let mut shared_contests = SharedContests::default();
 
     // A loop rather than `filter_map`, because gathering the plaintexts can
     // fail and a closure has nowhere to report it. Hoisting that call above the
@@ -428,7 +384,7 @@ fn generate_area_contests(
 
         almost_vec.push(AreaContestDataType {
             plaintext_batches,
-            contest: shared_contests.get(contest),
+            contest: Arc::clone(contest),
             ballot_style: Arc::clone(ballot_style),
             eligible_voters,
             auditable_votes,
@@ -465,7 +421,7 @@ fn ensure_areas_in_tree(
 #[instrument(skip_all, err)]
 async fn process_plaintexts(
     relevant_plaintexts: Vec<&Message>,
-    ballot_styles: &[Arc<BallotStyle>],
+    ballot_styles: &[Arc<TallyBallotStyle>],
     tally_session_contest: &[TallySessionContest],
     areas: &Vec<Area>,
     contest_encryption_policy: ContestEncryptionPolicy,
@@ -731,12 +687,12 @@ fn get_tally_session_created_at_timestamp_secs(tally_session: &TallySession) -> 
 #[instrument(skip_all, err)]
 pub fn clean_tally_sheets(
     tally_sheet_rows: &Vec<TallySheet>,
-    ballot_styles: &[Arc<BallotStyle>],
+    ballot_styles: &[Arc<TallyBallotStyle>],
 ) -> Result<Vec<TallySheet>> {
     let contests_map: HashMap<&str, &Contest> = ballot_styles
         .iter()
         .flat_map(|ballot_style| ballot_style.contests.iter())
-        .map(|contest| (contest.id.as_str(), contest))
+        .map(|contest| (contest.id.as_str(), &**contest))
         .collect();
     tally_sheet_rows
         .iter()
@@ -778,6 +734,28 @@ fn first_message_after(board_message_ids: &[i64], last_message_id: i64) -> Optio
         .position(|id| *id > last_message_id)
 }
 
+/// The ballot style rows `record_election_electorates` reads, without their
+/// `ballot_eml`, which it does not read. It reads them only for a session
+/// that did not record its election areas, so for any other no rows are read.
+async fn electorate_ballot_style_rows(
+    hasura_transaction: &Transaction<'_>,
+    tally_session: &TallySession,
+    tenant_id: &str,
+    election_event_id: &str,
+    election_ids: &Vec<String>,
+) -> Result<Vec<BallotStyleHasura>> {
+    if recorded_election_areas(tally_session)?.is_some() {
+        return Ok(Vec::new());
+    }
+    load_ballot_style_rows_without_eml(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        election_ids,
+    )
+    .await
+}
+
 #[instrument(skip_all, err)]
 async fn map_plaintext_data(
     hasura_transaction: &Transaction<'_>,
@@ -790,7 +768,7 @@ async fn map_plaintext_data(
     tally_session: TallySession,
     tally_session_execution: TallySessionExecution,
     tally_session_contest: Vec<TallySessionContest>,
-    ballot_style_rows: Vec<BallotStyleHasura>,
+    election_ids: Vec<String>,
     force_recount: bool,
 ) -> Result<
     Option<(
@@ -803,7 +781,7 @@ async fn map_plaintext_data(
         Vec<TallySheet>,
         ElectionEvent,
         TallySession,
-        Vec<Arc<BallotStyle>>,
+        Vec<Arc<TallyBallotStyle>>,
     )>,
 > {
     let Some(execution_status) = get_execution_status(
@@ -1039,6 +1017,9 @@ async fn map_plaintext_data(
     // This runs before the ballots are dumped, because posting the batches is
     // what makes each voter's weight public, and the board write is on
     // its own connection that a rolled back transaction would not undo.
+    // The published ballot styles are read only once a run needs them, and
+    // at most once.
+    let mut loaded_ballot_styles: Option<Vec<Arc<TallyBallotStyle>>> = None;
     if tally_session
         .configuration
         .clone()
@@ -1046,9 +1027,15 @@ async fn map_plaintext_data(
         .get_weighted_voting_policy()
         == WeightedVotingPolicy::VOTERS_WEIGHTED_VOTING
     {
-        // Parsed here rather than higher up so that a session not using this
+        // Read here rather than higher up so that a session not using this
         // policy does not pay for it on every board poll.
-        let published_ballot_styles: Vec<BallotStyle> = get_ballot_styles(&ballot_style_rows)?;
+        let published_ballot_styles = load_tally_ballot_styles(
+            hasura_transaction,
+            &tenant_id,
+            &election_event_id,
+            &election_ids,
+        )
+        .await?;
         let weighted: Vec<String> = published_ballot_styles
             .iter()
             .filter(|ballot_style| {
@@ -1114,7 +1101,7 @@ async fn map_plaintext_data(
         let mut unsupported: Vec<String> = Vec::new();
         for contest in published_ballot_styles
             .iter()
-            .flat_map(|ballot_style| votable_contests(&ballot_style.contests))
+            .flat_map(|ballot_style| ballot_style.votable_contests())
         {
             if contest.get_counting_algorithm() != CountingAlgType::PluralityAtLarge
                 && !unsupported.contains(&contest.id)
@@ -1131,6 +1118,7 @@ async fn map_plaintext_data(
             )
             .into());
         }
+        loaded_ballot_styles = Some(published_ballot_styles);
     }
 
     let new_ballots_messages = upsert_ballots_messages(
@@ -1160,7 +1148,14 @@ async fn map_plaintext_data(
                 hasura_transaction,
                 keycloak_transaction,
                 &tally_session,
-                &ballot_style_rows,
+                &electorate_ballot_style_rows(
+                    hasura_transaction,
+                    &tally_session,
+                    &tenant_id,
+                    &election_event_id,
+                    &election_ids,
+                )
+                .await?,
                 &tally_session_contest,
             )
             .await?;
@@ -1185,7 +1180,14 @@ async fn map_plaintext_data(
                 hasura_transaction,
                 keycloak_transaction,
                 &tally_session,
-                &ballot_style_rows,
+                &electorate_ballot_style_rows(
+                    hasura_transaction,
+                    &tally_session,
+                    &tenant_id,
+                    &election_event_id,
+                    &election_ids,
+                )
+                .await?,
                 &tally_session_contest,
             )
             .await?,
@@ -1298,13 +1300,18 @@ async fn map_plaintext_data(
 
     // get ballot styles, from where we'll get the Contest(s)
     // Shared by every area-contest of the style rather than copied into each.
-    let ballot_styles: Vec<Arc<BallotStyle>> =
-        run_in_place_cpu_bound(|| get_ballot_styles(&ballot_style_rows))?
-            .into_iter()
-            .map(Arc::new)
-            .collect();
-    // Every row carries its style as JSON, as large as the parsed style.
-    drop(ballot_style_rows);
+    let ballot_styles: Vec<Arc<TallyBallotStyle>> = match loaded_ballot_styles {
+        Some(ballot_styles) => ballot_styles,
+        None => {
+            load_tally_ballot_styles(
+                hasura_transaction,
+                &tenant_id,
+                &election_event_id,
+                &election_ids,
+            )
+            .await?
+        }
+    };
     event!(Level::INFO, "Num ballot_styles {}", ballot_styles.len());
 
     // find all plaintexs (even with lower ids/timestamps) for this tally session/batch ids
@@ -1529,13 +1536,12 @@ pub async fn execute_tally_session_wrapped(
     election_ids: Option<Vec<String>>,
     force_new_results_id: bool,
 ) -> Result<()> {
-    let Some((tally_session_execution, tally_session, tally_session_contests, ballot_style_rows)) =
+    let Some((tally_session_execution, tally_session, tally_session_contests)) =
         find_last_tally_session_execution_and_all_related_data(
             hasura_transaction,
             tenant_id.clone(),
             election_event_id.clone(),
             tally_session_id.clone(),
-            election_ids.clone().unwrap_or(vec![]),
         )
         .await?
     else {
@@ -1609,7 +1615,7 @@ pub async fn execute_tally_session_wrapped(
         tally_session.clone(),
         tally_session_execution.clone(),
         tally_session_contests.clone(),
-        ballot_style_rows,
+        election_ids.clone().unwrap_or(vec![]),
         force_new_results_id,
     )
     .await?;
@@ -2349,7 +2355,9 @@ mod tests {
 
         let areas = [area];
         let result = generate_acclaimed_area_contests(
-            &[std::sync::Arc::new(ballot_style)],
+            &[std::sync::Arc::new(super::TallyBallotStyle::from(
+                ballot_style,
+            ))],
             &super::shared_areas_by_id(&areas),
         );
 
@@ -2587,7 +2595,10 @@ mod tests {
 #[cfg(test)]
 mod area_contest_lookup_tests {
     use super::*;
+    use crate::services::ceremonies::tally_ballot_styles::BallotStyleInterner;
     use crate::services::weight_batches::test_messages::{board_message, plaintexts_artifact};
+    use sequent_core::ballot::BallotStyle;
+    use sequent_core::ballot_codec::multi_ballot::votable_contests;
     use std::time::{Duration, Instant};
 
     fn area(id: &str, parent_id: Option<&str>) -> Area {
@@ -2658,8 +2669,17 @@ mod area_contest_lookup_tests {
         }
     }
 
+    /// The styles as the tally reads them, equal parts shared.
+    fn tally_styles(styles: impl IntoIterator<Item = BallotStyle>) -> Vec<Arc<TallyBallotStyle>> {
+        let mut interner = BallotStyleInterner::default();
+        styles
+            .into_iter()
+            .map(|style| Arc::new(interner.intern(style)))
+            .collect()
+    }
+
     /// Two styles for (a1, e1) with different contests, one per other pair.
-    fn styles() -> Vec<Arc<BallotStyle>> {
+    fn styles() -> Vec<BallotStyle> {
         [
             style("s1", "a1", "e1", &["c1"]),
             style("s2", "a1", "e1", &["c1", "c2"]),
@@ -2668,23 +2688,22 @@ mod area_contest_lookup_tests {
             style("s5", "a2", "e1", &["c2"]),
         ]
         .into_iter()
-        .map(Arc::new)
         .collect()
     }
 
     fn mc_linear<'a>(
-        styles: &'a [Arc<BallotStyle>],
+        styles: &'a [BallotStyle],
         row: &TallySessionContest,
-    ) -> Option<&'a Arc<BallotStyle>> {
+    ) -> Option<&'a BallotStyle> {
         styles.iter().find(|ballot_style| {
             ballot_style.area_id == row.area_id && ballot_style.election_id == row.election_id
         })
     }
 
     fn single_linear<'a>(
-        styles: &'a [Arc<BallotStyle>],
+        styles: &'a [BallotStyle],
         row: &TallySessionContest,
-    ) -> Option<&'a Arc<BallotStyle>> {
+    ) -> Option<&'a BallotStyle> {
         styles.iter().find(|ballot_style| {
             ballot_style.area_id == row.area_id
                 && ballot_style.election_id == row.election_id
@@ -2736,7 +2755,8 @@ mod area_contest_lookup_tests {
 
     #[test]
     fn multi_contest_rows_get_the_style_the_linear_search_found() {
-        let styles = styles();
+        let full_styles = styles();
+        let styles = tally_styles(full_styles.clone());
         let areas = areas();
         let areas_map = shared_areas_by_id(&areas);
         let (rows, messages) = rows_and_plaintexts();
@@ -2754,7 +2774,7 @@ mod area_contest_lookup_tests {
 
         let mut expected = Vec::new();
         for row in &rows {
-            if let Some(ballot_style) = mc_linear(&styles, row) {
+            if let Some(ballot_style) = mc_linear(&full_styles, row) {
                 for contest in votable_contests(&ballot_style.contests) {
                     expected.push((
                         ballot_style.id.clone(),
@@ -2789,7 +2809,8 @@ mod area_contest_lookup_tests {
 
     #[test]
     fn single_contest_rows_get_the_style_the_linear_search_found() {
-        let styles = styles();
+        let full_styles = styles();
+        let styles = tally_styles(full_styles.clone());
         let areas = areas();
         let areas_map = shared_areas_by_id(&areas);
         let (rows, messages) = rows_and_plaintexts();
@@ -2808,7 +2829,7 @@ mod area_contest_lookup_tests {
         let expected: Vec<_> = rows
             .iter()
             .filter_map(|row| {
-                single_linear(&styles, row).map(|ballot_style| {
+                single_linear(&full_styles, row).map(|ballot_style| {
                     (
                         ballot_style.id.clone(),
                         row.area_id.clone(),
@@ -2844,16 +2865,13 @@ mod area_contest_lookup_tests {
         acclaimed.contests[0].is_acclaimed = Some(true);
         let mut acclaimed_too = style("s5", "a2", "e2", &["c4"]);
         acclaimed_too.contests[0].is_acclaimed = Some(true);
-        let styles: Vec<Arc<BallotStyle>> = [
+        let styles = tally_styles([
             style("s1", "a1", "e1", &["c1", "c2"]),
             style("s2", "a2", "e1", &["c1", "c2"]),
             different,
             acclaimed,
             acclaimed_too,
-        ]
-        .into_iter()
-        .map(Arc::new)
-        .collect();
+        ]);
         let areas = areas();
         let areas_map = shared_areas_by_id(&areas);
         let mut rows = Vec::new();
@@ -2904,7 +2922,7 @@ mod area_contest_lookup_tests {
                     .iter()
                     .find(|contest| contest.id == area_contest.contest.id)
                     .unwrap();
-                assert_eq!(*area_contest.contest, *own);
+                assert!(Arc::ptr_eq(&area_contest.contest, own));
             }
         }
         let [mc, single, acclaimed] = &generated;
@@ -2935,8 +2953,12 @@ mod area_contest_lookup_tests {
                 &find(area_contests, "a1", "c2"),
                 &find(area_contests, "a3", "c2")
             ));
-            // c2 is held once by its three area-contests (and this lookup)
-            assert_eq!(Arc::strong_count(&find(area_contests, "a1", "c2")), 4);
+            // c2 is held once: by its three styles, its three area-contests
+            // in each of `mc` and `single`, and this lookup
+            assert_eq!(
+                Arc::strong_count(&find(area_contests, "a1", "c2")),
+                3 + 3 + 3 + 1
+            );
         }
         assert!(Arc::ptr_eq(
             &find(acclaimed, "a1", "c4"),
@@ -2967,7 +2989,7 @@ mod area_contest_lookup_tests {
         AreaContestDataType {
             plaintext_batches: vec![],
             contest: Arc::new(Contest::default()),
-            ballot_style: Arc::new(style("s", &area.id, "e", &[])),
+            ballot_style: Arc::new(TallyBallotStyle::from(style("s", &area.id, "e", &[]))),
             eligible_voters: 0,
             auditable_votes: 0,
             votes_by_channel: None,
@@ -3027,16 +3049,14 @@ mod area_contest_lookup_tests {
         let count = 30_000usize;
         let mut areas = vec![area("root", None)];
         areas.extend((0..count).map(|index| area(&format!("area-{index}"), Some("root"))));
-        let styles: Vec<Arc<BallotStyle>> = (0..count)
-            .map(|index| {
-                Arc::new(style(
-                    &format!("style-{index}"),
-                    &format!("area-{index}"),
-                    "e1",
-                    &["c1", "c2", "c3"],
-                ))
-            })
-            .collect();
+        let styles = tally_styles((0..count).map(|index| {
+            style(
+                &format!("style-{index}"),
+                &format!("area-{index}"),
+                "e1",
+                &["c1", "c2", "c3"],
+            )
+        }));
         let rows: Vec<TallySessionContest> = (0..count)
             .map(|index| session_contest(&format!("area-{index}"), "e1", None, index as i32))
             .collect();
