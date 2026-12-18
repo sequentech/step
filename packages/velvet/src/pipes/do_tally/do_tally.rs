@@ -20,9 +20,9 @@ use sequent_core::ballot::{Contest, Weight};
 use sequent_core::{
     ballot::{BallotStyle, Candidate},
     ballot_style,
-    services::area_tree::AreaTreeIndex,
+    services::area_tree::{AreaTreeIndex, TreeNodeArea},
     sqlite::election_event,
-    types::ceremonies::{ScopeOperation, TallyOperation},
+    types::ceremonies::{CountingAlgType, ScopeOperation, TallyOperation},
     types::hasura::core::TallySheet,
     types::participation::VotesByChannel,
     types::tally_sheets::VotingChannel,
@@ -358,6 +358,14 @@ impl Pipe for DoTally {
                             })
                             .collect();
 
+                    // Whether an area of this contest has areas below it, which
+                    // its aggregate adds up.
+                    let has_parent_areas = contest_input.area_list.iter().any(|area_input| {
+                        areas_tree
+                            .subtree(&area_input.id.to_string())
+                            .is_some_and(|subtree| subtree.len() > 1)
+                    });
+
                     // Processes one area of this contest.
                     let process_area = |area_input: &InputAreaConfig| {
                         // Clone data needed per area task.
@@ -379,127 +387,19 @@ impl Pipe for DoTally {
                             Some(&area_id),
                         );
 
-                        // Create aggregate tally from children areas
-                        let Some(children_areas) = areas_tree.subtree(&area_input.id.to_string())
-                        else {
+                        // A parent area's aggregate is written once every area
+                        // of the contest has been tallied.
+                        if areas_tree.subtree(&area_input.id.to_string()).is_none() {
                             return Err(Error::UnexpectedError(format!(
                                 "Error finding area {} in areas tree for contest {}",
                                 area_input.id, contest_id
                             )));
-                        };
-                        let num_children_areas = children_areas
-                            .iter()
-                            .filter(|child| child.id != area_input.id.to_string())
-                            .count();
+                        }
 
                         let area_op = ballot_styles.tally_operation(
                             contest_object.get_counting_algorithm(),
                             &area_input.id,
                         );
-
-                        if num_children_areas > 0usize {
-                            let base_aggregate_path = base_output_path
-                                .join(OUTPUT_CONTEST_RESULT_AREA_CHILDREN_AGGREGATE_FOLDER);
-                            fs::create_dir_all(&base_aggregate_path)?;
-
-                            let census_size: u64 = children_areas
-                                .iter()
-                                .filter_map(|child_area| census_map.get(&child_area.id).copied())
-                                .try_fold(0u64, |total, census| {
-                                    add_count(total, census, "census")
-                                })?;
-                            let auditable_votes_size: u64 = children_areas
-                                .iter()
-                                .filter_map(|child_area| {
-                                    auditable_votes_map.get(&child_area.id).copied()
-                                })
-                                .try_fold(0u64, |total, auditable_votes| {
-                                    add_count(total, auditable_votes, "auditable votes")
-                                })?;
-
-                            let mut children_area_files: Vec<BallotsFile> = vec![];
-                            for child_area in children_areas {
-                                let child_area_id =
-                                    Uuid::parse_str(&child_area.id).map_err(|err| {
-                                        Error::UnexpectedError(format!("Uuid parse error: {err:?}"))
-                                    })?;
-
-                                let child_area_weight = ballot_styles.weight(&child_area_id);
-
-                                children_area_files.extend(area_ballots_files(
-                                    &PipeInputs::build_path(
-                                        &input_dir,
-                                        &election_id,
-                                        Some(&contest_id),
-                                        Some(&child_area_id),
-                                    ),
-                                    child_area_weight,
-                                )?);
-                            }
-
-                            let counting_algorithm = tally::create_tally(
-                                &contest_object,
-                                ScopeOperation::Area(area_op), // The operation of the parent area is used in the aggregate of its children, this makes sense so that each child has the same data available
-                                children_area_files,
-                                census_size,
-                                auditable_votes_size,
-                                vec![],
-                                vec![],
-                            )
-                            .map_err(|e| Error::UnexpectedError(e.to_string()))?;
-                            let mut aggregate_result: ContestResult = counting_algorithm
-                                .tally()
-                                .map_err(|e| Error::UnexpectedError(e.to_string()))?;
-
-                            let (electronic_channel_counts, all_channel_inputs_present) =
-                                aggregate_area_votes_by_channel(
-                                    children_areas.iter().map(|area| area.id.as_str()),
-                                    &votes_by_channel_map,
-                                )?;
-                            set_votes_by_channel(&mut aggregate_result, electronic_channel_counts);
-                            let has_complete_electronic_channels = if all_channel_inputs_present {
-                                validate_complete_votes_by_channel(&aggregate_result)?;
-                                true
-                            } else {
-                                participation_total(&aggregate_result)? == 0
-                            };
-
-                            let mut aggregate_tally_sheet_results = vec![];
-                            for child_area in children_areas {
-                                let child_area_id =
-                                    Uuid::parse_str(&child_area.id).map_err(|error| {
-                                        Error::UnexpectedError(format!(
-                                            "Uuid parse error: {error:?}"
-                                        ))
-                                    })?;
-                                let child_tally_sheets_dir = PipeInputs::build_path(
-                                    &tally_sheets_dir,
-                                    &election_id,
-                                    Some(&contest_id),
-                                    Some(&child_area_id),
-                                );
-                                aggregate_tally_sheet_results.extend(load_tally_sheet_results(
-                                    &child_tally_sheets_dir,
-                                    &contest_object,
-                                )?);
-                            }
-
-                            aggregate_result = aggregate_tally_sheet_results.iter().try_fold(
-                                aggregate_result,
-                                |result, (tally_sheet_result, _)| {
-                                    result.aggregate(tally_sheet_result, false)
-                                },
-                            )?;
-                            if !has_complete_electronic_channels {
-                                set_votes_by_channel(&mut aggregate_result, VotesByChannel::new());
-                            }
-                            validate_votes_by_channel(&aggregate_result)?;
-
-                            let file_path = base_aggregate_path.join(OUTPUT_CONTEST_RESULT_FILE);
-                            let file = fs::File::create(file_path)?;
-                            write_json(file, &aggregate_result, JsonLayout::Pretty)?;
-                            // Using pretty for readability
-                        }
 
                         let area_weight = ballot_styles.weight(&area_input.id);
                         let area_files = area_ballots_files(&base_input_path, area_weight)?;
@@ -592,8 +492,18 @@ impl Pipe for DoTally {
                             JsonLayout::Pretty,
                         )?;
 
+                        let subtree_area = has_parent_areas.then(|| SubtreeArea {
+                            counts: Some(AreaCounts::from_area_result(
+                                &contest_object,
+                                &area_tally_results,
+                                area_op,
+                            )),
+                            tally_sheet_results: area_specific_tally_sheet_results.clone(),
+                        });
+
                         // Return data needed for final aggregation for the contest
                         Ok::<_, Error>((
+                            subtree_area,
                             area_files,
                             area_input.census,
                             area_input.auditable_votes,
@@ -607,19 +517,27 @@ impl Pipe for DoTally {
                     // ends, so that a contest holds one chunk of area results
                     // rather than all of them.
                     let mut contest_areas = ContestAreaResults::new(&contest_object, contest_op);
+                    let mut subtree_areas: HashMap<String, SubtreeArea> = HashMap::new();
                     for area_chunk in contest_input.area_list.chunks(DO_TALLY_AREA_CHUNK) {
                         let area_outputs = area_chunk
                             .par_iter()
                             .map(process_area)
                             .collect::<Result<Vec<_>, Error>>()?; // Propagate error if any area failed
                         for (
-                            ballot_files,
-                            census,
-                            auditable_votes_val,
-                            sheet_results,
-                            area_tally_results,
-                        ) in area_outputs
+                            area_input,
+                            (
+                                subtree_area,
+                                ballot_files,
+                                census,
+                                auditable_votes_val,
+                                sheet_results,
+                                area_tally_results,
+                            ),
+                        ) in area_chunk.iter().zip(area_outputs)
                         {
+                            if let Some(subtree_area) = subtree_area {
+                                subtree_areas.insert(area_input.id.to_string(), subtree_area);
+                            }
                             contest_areas.add(
                                 ballot_files,
                                 census,
@@ -630,6 +548,7 @@ impl Pipe for DoTally {
                         }
                     }
                     let ContestAreaResults {
+                        keeps_ballot_files: _,
                         contest_ballot_files,
                         totals,
                         tally_sheet_results: tally_sheet_results_for_contest,
@@ -637,6 +556,27 @@ impl Pipe for DoTally {
                         tally_results: area_tally_results_for_contest,
                     } = contest_areas;
                     let (sum_census, sum_auditable_votes) = totals?;
+
+                    if has_parent_areas {
+                        ParentAggregates {
+                            contest: &contest_object,
+                            election_id: &election_id_for_contest,
+                            contest_id: &contest_id_for_contest,
+                            areas_tree: &areas_tree,
+                            ballot_styles: &ballot_styles,
+                            input_dir: &input_dir_base,
+                            tally_sheets_dir: &tally_sheets_dir_base,
+                            census_map: &census_map,
+                            auditable_votes_map: &auditable_votes_map,
+                            votes_by_channel_map: &votes_by_channel_map,
+                        }
+                        .write(
+                            &contest_input.area_list,
+                            &output_dir_base,
+                            &subtree_areas,
+                        )?;
+                    }
+                    drop(subtree_areas);
 
                     // Create contest-level output path (directory for the contest)
                     let contest_output_dir_path = PipeInputs::build_path(
@@ -700,6 +640,7 @@ const DO_TALLY_AREA_CHUNK: usize = 2;
 /// area in area order. Errors are kept and returned where the contest's
 /// result would have met them with every area's results at hand.
 struct ContestAreaResults {
+    keeps_ballot_files: bool,
     contest_ballot_files: Vec<BallotsFile>,
     /// The census and auditable votes, or the first count to overflow.
     totals: Result<(u64, u64)>,
@@ -710,6 +651,8 @@ struct ContestAreaResults {
 
 impl ContestAreaResults {
     fn new(contest: &Contest, contest_op: TallyOperation) -> Self {
+        // An aggregate of the areas' results reads no ballots.
+        let keeps_ballot_files = contest_op != TallyOperation::AggregateResults;
         // Only an aggregate of the areas' results reads them: an acclaimed
         // contest has a fixed result, and the other operations count the
         // contest's ballots.
@@ -720,6 +663,7 @@ impl ContestAreaResults {
                 AreaTallyResults::Unread
             };
         Self {
+            keeps_ballot_files,
             contest_ballot_files: vec![],
             totals: Ok((0, 0)),
             tally_sheet_results: vec![],
@@ -747,10 +691,385 @@ impl ContestAreaResults {
                 })
                 .map_err(Error::from);
         }
-        self.contest_ballot_files.extend(ballot_files);
+        if self.keeps_ballot_files {
+            self.contest_ballot_files.extend(ballot_files);
+        }
         self.tally_sheet_results.extend(tally_sheet_results);
         self.channel_counts.add(&tally_result);
         self.tally_results.add(tally_result);
+    }
+}
+
+/// What a parent area's aggregate takes from an area below it (or from
+/// itself): the area's counts and its tally sheets.
+struct SubtreeArea {
+    /// `None` for an area outside the contest that holds ballots: a parent
+    /// above it counts its subtree's ballots again, as it always did.
+    counts: Option<AreaCounts>,
+    tally_sheet_results: Vec<(ContestResult, TallySheet)>,
+}
+
+/// The counts of an area's tally that add up to its parents' tallies.
+struct AreaCounts {
+    /// The votes of each candidate, in contest order, when the area's tally
+    /// produced candidate results.
+    candidate_votes: Option<Vec<u64>>,
+    total_valid_votes: u64,
+    total_invalid_votes: u64,
+    blank_votes: BlankVotes,
+    invalid_votes: InvalidVotes,
+    extended_metrics: ExtendedMetricsContest,
+}
+
+impl AreaCounts {
+    /// The counts of an area's own tally, before its tally sheets are added:
+    /// the weight and votes by channel set on the area's result are left
+    /// out, as a tally of ballots alone has neither.
+    fn from_area_result(
+        contest: &Contest,
+        result: &ContestResult,
+        area_op: TallyOperation,
+    ) -> Self {
+        let has_candidate_votes =
+            area_op != TallyOperation::SkipCandidateResults
+                && result.candidate_result.len() == contest.candidates.len()
+                && result.candidate_result.iter().zip(&contest.candidates).all(
+                    |(candidate_result, candidate)| candidate_result.candidate.id == candidate.id,
+                );
+        let mut extended_metrics = result.extended_metrics.clone().unwrap_or_default();
+        extended_metrics.weight = Weight::default();
+        extended_metrics.votes_by_channel = VotesByChannel::new();
+        Self {
+            candidate_votes: has_candidate_votes.then(|| {
+                result
+                    .candidate_result
+                    .iter()
+                    .map(|candidate_result| candidate_result.total_count)
+                    .collect()
+            }),
+            total_valid_votes: result.total_valid_votes,
+            total_invalid_votes: result.total_invalid_votes,
+            blank_votes: result.blank_votes,
+            invalid_votes: result.invalid_votes,
+            extended_metrics,
+        }
+    }
+
+    /// The counts of an area without ballots.
+    fn empty(contest: &Contest) -> Self {
+        Self {
+            candidate_votes: Some(vec![0; contest.candidates.len()]),
+            total_valid_votes: 0,
+            total_invalid_votes: 0,
+            blank_votes: BlankVotes::default(),
+            invalid_votes: InvalidVotes::default(),
+            extended_metrics: ExtendedMetricsContest::default(),
+        }
+    }
+}
+
+/// The result of tallying the ballots of all the `areas` together with the
+/// tally operation `area_op`, from the areas' counts instead of their ballots.
+/// `None` when the counts cannot give it: an instant runoff that runs its
+/// rounds, an area without candidate votes under a plurality that needs
+/// them, or an operation or algorithm that tallies no area.
+fn sum_area_counts(
+    contest: &Contest,
+    area_op: TallyOperation,
+    census: u64,
+    auditable_votes: u64,
+    areas: &[&AreaCounts],
+) -> Result<Option<ContestResult>> {
+    let with_candidates = match (contest.counting_algorithm, area_op) {
+        (Some(CountingAlgType::PluralityAtLarge), TallyOperation::ProcessBallotsAll) => true,
+        (
+            Some(CountingAlgType::PluralityAtLarge | CountingAlgType::InstantRunoff),
+            TallyOperation::SkipCandidateResults,
+        ) => false,
+        _ => return Ok(None),
+    };
+    if with_candidates && areas.iter().any(|area| area.candidate_votes.is_none()) {
+        return Ok(None);
+    }
+
+    let mut candidate_votes = vec![0u64; contest.candidates.len()];
+    let mut count_valid: u64 = 0;
+    let mut count_invalid: u64 = 0;
+    let mut blank_votes = BlankVotes::default();
+    let mut invalid_votes = InvalidVotes::default();
+    let mut extended_metrics = ExtendedMetricsContest::default();
+    for area in areas {
+        count_valid = add_count(count_valid, area.total_valid_votes, "valid votes")?;
+        count_invalid = add_count(count_invalid, area.total_invalid_votes, "invalid votes")?;
+        blank_votes = blank_votes.aggregate(&area.blank_votes)?;
+        invalid_votes = invalid_votes.aggregate(&area.invalid_votes)?;
+        extended_metrics = extended_metrics.aggregate(&area.extended_metrics)?;
+        if let (true, Some(votes)) = (with_candidates, &area.candidate_votes) {
+            for (total, votes) in candidate_votes.iter_mut().zip(votes) {
+                *total = add_count(*total, *votes, "candidate votes")?;
+            }
+        }
+    }
+
+    let tally = tally::Tally::new(
+        contest,
+        ScopeOperation::Area(area_op),
+        vec![],
+        census,
+        auditable_votes,
+        vec![],
+        vec![],
+    )
+    .map_err(|error| Error::UnexpectedError(error.to_string()))?;
+    let percentage_votes_denominator = extended_metrics.total_weight;
+    let candidate_result = if with_candidates {
+        let vote_count: HashMap<String, u64> = contest
+            .candidates
+            .iter()
+            .map(|candidate| candidate.id.clone())
+            .zip(candidate_votes)
+            .collect();
+        tally
+            .create_candidate_results(
+                vote_count,
+                blank_votes,
+                invalid_votes,
+                extended_metrics.clone(),
+                count_valid,
+                count_invalid,
+                percentage_votes_denominator,
+            )
+            .map_err(|error| Error::UnexpectedError(error.to_string()))?
+    } else {
+        vec![]
+    };
+    let result = tally
+        .create_contest_result(
+            None,
+            candidate_result,
+            blank_votes,
+            invalid_votes,
+            extended_metrics,
+            count_valid,
+            count_invalid,
+            percentage_votes_denominator,
+        )
+        .map_err(|error| Error::UnexpectedError(error.to_string()))?;
+    Ok(Some(result))
+}
+
+/// Writes the aggregate of each parent area of a contest, once every area of
+/// the contest has been tallied: the sum of the counts of the areas below it
+/// (itself included), with their tally sheets. Only when the counts cannot
+/// give the result are the subtree's ballots counted again.
+struct ParentAggregates<'a> {
+    contest: &'a Contest,
+    election_id: &'a Uuid,
+    contest_id: &'a Uuid,
+    areas_tree: &'a AreaTreeIndex,
+    ballot_styles: &'a AreaBallotStyles<'a>,
+    input_dir: &'a Path,
+    tally_sheets_dir: &'a Path,
+    census_map: &'a HashMap<String, u64>,
+    auditable_votes_map: &'a HashMap<String, u64>,
+    votes_by_channel_map: &'a HashMap<String, Option<VotesByChannel>>,
+}
+
+impl ParentAggregates<'_> {
+    #[instrument(err, skip_all)]
+    fn write(
+        &self,
+        area_list: &[InputAreaConfig],
+        output_dir: &Path,
+        subtree_areas: &HashMap<String, SubtreeArea>,
+    ) -> Result<()> {
+        let parents: Vec<(&InputAreaConfig, &[TreeNodeArea])> = area_list
+            .iter()
+            .filter_map(|area_input| {
+                self.areas_tree
+                    .subtree(&area_input.id.to_string())
+                    .filter(|subtree| subtree.len() > 1)
+                    .map(|subtree| (area_input, subtree))
+            })
+            .collect();
+        // The areas below a parent that are not part of the contest, each
+        // read once rather than once per parent above it.
+        let outside_areas: HashSet<&str> = parents
+            .iter()
+            .flat_map(|(_, subtree)| subtree.iter())
+            .map(|area| area.id.as_str())
+            .filter(|area_id| !subtree_areas.contains_key(*area_id))
+            .collect();
+        let outside_areas: HashMap<&str, SubtreeArea> = outside_areas
+            .into_par_iter()
+            .map(|area_id| Ok((area_id, self.outside_area(area_id)?)))
+            .collect::<Result<_>>()?;
+
+        parents.par_iter().try_for_each(|(area_input, subtree)| {
+            let areas = subtree
+                .iter()
+                .map(|area| {
+                    subtree_areas
+                        .get(&area.id)
+                        .or_else(|| outside_areas.get(area.id.as_str()))
+                        .ok_or_else(|| {
+                            Error::UnexpectedError(format!("Area {} was not tallied", area.id))
+                        })
+                })
+                .collect::<Result<Vec<&SubtreeArea>>>()?;
+            self.write_parent(area_input, subtree, &areas, output_dir)
+        })
+    }
+
+    /// An area below a parent that is not part of the contest: its tally
+    /// sheets, and its counts if it holds no ballots.
+    fn outside_area(&self, area_id: &str) -> Result<SubtreeArea> {
+        let area_uuid = Uuid::parse_str(area_id)
+            .map_err(|err| Error::UnexpectedError(format!("Uuid parse error: {err:?}")))?;
+        let files = area_ballots_files(
+            &PipeInputs::build_path(
+                self.input_dir,
+                self.election_id,
+                Some(self.contest_id),
+                Some(&area_uuid),
+            ),
+            self.ballot_styles.weight(&area_uuid),
+        )?;
+        let holds_ballots = files.iter().any(|file| file.path.exists());
+        let tally_sheet_results = load_tally_sheet_results(
+            &PipeInputs::build_path(
+                self.tally_sheets_dir,
+                self.election_id,
+                Some(self.contest_id),
+                Some(&area_uuid),
+            ),
+            self.contest,
+        )?;
+        Ok(SubtreeArea {
+            counts: (!holds_ballots).then(|| AreaCounts::empty(self.contest)),
+            tally_sheet_results,
+        })
+    }
+
+    /// The tally of every ballot of the subtree, counted again.
+    fn count_subtree_ballots(
+        &self,
+        area_op: TallyOperation,
+        subtree: &[TreeNodeArea],
+        census: u64,
+        auditable_votes: u64,
+    ) -> Result<ContestResult> {
+        let mut files: Vec<BallotsFile> = vec![];
+        for area in subtree {
+            let area_uuid = Uuid::parse_str(&area.id)
+                .map_err(|err| Error::UnexpectedError(format!("Uuid parse error: {err:?}")))?;
+            files.extend(area_ballots_files(
+                &PipeInputs::build_path(
+                    self.input_dir,
+                    self.election_id,
+                    Some(self.contest_id),
+                    Some(&area_uuid),
+                ),
+                self.ballot_styles.weight(&area_uuid),
+            )?);
+        }
+        tally::create_tally(
+            self.contest,
+            // The operation of the parent area is used in the aggregate of
+            // its children, so that each child has the same data available.
+            ScopeOperation::Area(area_op),
+            files,
+            census,
+            auditable_votes,
+            vec![],
+            vec![],
+        )
+        .map_err(|e| Error::UnexpectedError(e.to_string()))?
+        .tally()
+        .map_err(|e| Error::UnexpectedError(e.to_string()))
+    }
+
+    fn write_parent(
+        &self,
+        area_input: &InputAreaConfig,
+        subtree: &[TreeNodeArea],
+        areas: &[&SubtreeArea],
+        output_dir: &Path,
+    ) -> Result<()> {
+        let base_aggregate_path = PipeInputs::build_path(
+            output_dir,
+            self.election_id,
+            Some(self.contest_id),
+            Some(&area_input.id),
+        )
+        .join(OUTPUT_CONTEST_RESULT_AREA_CHILDREN_AGGREGATE_FOLDER);
+        fs::create_dir_all(&base_aggregate_path)?;
+
+        let area_op = self
+            .ballot_styles
+            .tally_operation(self.contest.get_counting_algorithm(), &area_input.id);
+        let census_size: u64 = subtree
+            .iter()
+            .filter_map(|area| self.census_map.get(&area.id).copied())
+            .try_fold(0u64, |total, census| add_count(total, census, "census"))?;
+        let auditable_votes_size: u64 = subtree
+            .iter()
+            .filter_map(|area| self.auditable_votes_map.get(&area.id).copied())
+            .try_fold(0u64, |total, auditable_votes| {
+                add_count(total, auditable_votes, "auditable votes")
+            })?;
+
+        let summed = if self.contest.is_acclaimed() {
+            None
+        } else {
+            match areas
+                .iter()
+                .map(|area| area.counts.as_ref())
+                .collect::<Option<Vec<&AreaCounts>>>()
+            {
+                Some(counts) => sum_area_counts(
+                    self.contest,
+                    area_op,
+                    census_size,
+                    auditable_votes_size,
+                    &counts,
+                )?,
+                None => None,
+            }
+        };
+        let mut aggregate_result = match summed {
+            Some(result) => result,
+            None => {
+                self.count_subtree_ballots(area_op, subtree, census_size, auditable_votes_size)?
+            }
+        };
+
+        let (electronic_channel_counts, all_channel_inputs_present) =
+            aggregate_area_votes_by_channel(
+                subtree.iter().map(|area| area.id.as_str()),
+                self.votes_by_channel_map,
+            )?;
+        set_votes_by_channel(&mut aggregate_result, electronic_channel_counts);
+        let has_complete_electronic_channels = if all_channel_inputs_present {
+            validate_complete_votes_by_channel(&aggregate_result)?;
+            true
+        } else {
+            participation_total(&aggregate_result)? == 0
+        };
+
+        aggregate_result = areas
+            .iter()
+            .flat_map(|area| area.tally_sheet_results.iter())
+            .try_fold(aggregate_result, |result, (tally_sheet_result, _)| {
+                result.aggregate(tally_sheet_result, false)
+            })?;
+        if !has_complete_electronic_channels {
+            set_votes_by_channel(&mut aggregate_result, VotesByChannel::new());
+        }
+        validate_votes_by_channel(&aggregate_result)?;
+
+        let file = fs::File::create(base_aggregate_path.join(OUTPUT_CONTEST_RESULT_FILE))?;
+        write_json(file, &aggregate_result, JsonLayout::Pretty)
     }
 }
 
@@ -1304,6 +1623,10 @@ impl HasId for Candidate {
         &self.id
     }
 }
+
+#[cfg(test)]
+#[path = "aggregate_tests.rs"]
+mod aggregate_tests;
 
 #[cfg(test)]
 mod tests {
