@@ -204,15 +204,15 @@ pub async fn update_task_execution_status(
     Ok(())
 }
 
-/// Performs a terminal export status transition only while the task is still
+/// Performs a terminal status transition only while the task is still
 /// active. Duplicate or late deliveries must never change a terminal export
 /// from SUCCESS back to FAILED (or overwrite its document annotation).
-pub async fn update_export_task_execution_status_if_in_progress(
+pub async fn update_task_execution_status_if_in_progress(
     tenant_id: &str,
     task_execution_id: &str,
     new_status: TasksExecutionStatus,
     new_logs: Option<Value>,
-    annotations: Value,
+    annotations: Option<Value>,
 ) -> Result<bool> {
     let db_client: DbClient = get_hasura_pool()
         .await
@@ -231,7 +231,8 @@ pub async fn update_export_task_execution_status_if_in_progress(
                 execution_status = $1,
                 logs = $2,
                 end_at = now(),
-                annotations = COALESCE(annotations, '{}'::jsonb) || $3::jsonb
+                annotations = CASE WHEN $3::jsonb IS NULL THEN annotations
+                                   ELSE COALESCE(annotations, '{}'::jsonb) || $3::jsonb END
             WHERE
                 id = $4 AND
                 tenant_id = $5 AND
@@ -239,7 +240,7 @@ pub async fn update_export_task_execution_status_if_in_progress(
             "#,
         )
         .await
-        .context("Failed to prepare conditional export task update")?;
+        .context("Failed to prepare conditional task update")?;
 
     let updated_rows = db_client
         .execute(
@@ -253,7 +254,7 @@ pub async fn update_export_task_execution_status_if_in_progress(
             ],
         )
         .await
-        .context("Failed to conditionally update export task status")?;
+        .context("Failed to conditionally update task status")?;
 
     Ok(updated_rows == 1)
 }
