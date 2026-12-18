@@ -99,7 +99,8 @@ impl BallotStyleShared {
             && self.multi_contest_encoding_mode == style.multi_contest_encoding_mode
     }
 
-    fn of(style: &BallotStyle) -> Self {
+    /// The election-level fields of `style`.
+    pub fn of(style: &BallotStyle) -> Self {
         Self {
             tenant_id: style.tenant_id.clone(),
             election_event_id: style.election_event_id.clone(),
@@ -296,6 +297,49 @@ impl SharedBallotStyles {
             area_id: style.area_id.clone(),
             area_presentation: style.area_presentation.clone(),
             area_annotations: style.area_annotations.clone(),
+            shared,
+            contests,
+        });
+    }
+
+    /// Adds a ballot style given as its own fields, its election-level
+    /// fields and its contests, for a caller that keeps a style in parts.
+    /// The result is the one [`Self::push_ref`] gives for the whole style.
+    pub fn push_parts<'c>(
+        &mut self,
+        id: &str,
+        area_id: &str,
+        area_presentation: Option<&AreaPresentation>,
+        area_annotations: Option<&AreaAnnotations>,
+        shared: &BallotStyleShared,
+        contests: impl IntoIterator<Item = &'c Contest>,
+    ) {
+        let shared = match self
+            .shared
+            .iter()
+            .enumerate()
+            .rev()
+            .take(MAX_COMPARED)
+            .find(|(_, kept)| *kept == shared)
+        {
+            Some((index, _)) => position(index),
+            None => {
+                self.shared.push(shared.clone());
+                position(self.shared.len() - 1)
+            }
+        };
+        let contests = contests
+            .into_iter()
+            .map(|contest| match self.find_contest(contest) {
+                Some(index) => index,
+                None => self.add_contest(contest.clone()),
+            })
+            .collect();
+        self.styles.push(OwnFields {
+            id: id.to_string(),
+            area_id: area_id.to_string(),
+            area_presentation: area_presentation.cloned(),
+            area_annotations: area_annotations.cloned(),
             shared,
             contests,
         });
@@ -603,6 +647,33 @@ mod tests {
                 .collect::<Vec<_>>()
         );
         assert_eq!(shared.to_ballot_styles(), styles);
+    }
+
+    /// A style added in parts is kept exactly as the whole style would be.
+    #[test]
+    fn a_style_added_in_parts_is_kept_as_the_whole_style() {
+        let mut styles = realistic_ballot_styles(12, 4, 2);
+        styles[3].public_key = None;
+        styles[4].contests[1].name = Some("renamed in one area".to_string());
+        styles[8].area_presentation = Some(Default::default());
+        let whole: SharedBallotStyles = styles.iter().collect();
+        let mut parts = SharedBallotStyles::new();
+        for style in &styles {
+            parts.push_parts(
+                &style.id,
+                &style.area_id,
+                style.area_presentation.as_ref(),
+                style.area_annotations.as_ref(),
+                &BallotStyleShared::of(style),
+                &style.contests,
+            );
+        }
+
+        assert_eq!(
+            serde_json::to_vec(&parts).unwrap(),
+            serde_json::to_vec(&whole).unwrap()
+        );
+        assert_eq!(parts.to_ballot_styles(), styles);
     }
 
     #[test]

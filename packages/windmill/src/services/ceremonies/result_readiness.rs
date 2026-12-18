@@ -1,10 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Sequent Tech Inc <legal@sequentech.io>
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Readiness belongs to the execution that produced a report, not today's tally head.
+use crate::services::ceremonies::tally_ballot_styles::TallyBallotStyle;
 use anyhow::{bail, Context, Result};
 use deadpool_postgres::Transaction;
-use sequent_core::ballot::BallotStyle;
-use sequent_core::ballot_codec::multi_ballot::votable_contests;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
 use sequent_core::types::hasura::core::{
     Document, TallySession, TallySessionContest, TallySessionExecution,
@@ -12,7 +11,7 @@ use sequent_core::types::hasura::core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::borrow::Borrow;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
 pub const POLICY: &str = "result_readiness_version";
@@ -84,7 +83,7 @@ type AreaContest = (String, String, String);
 ///
 /// `styles` can be owned ballot styles or the shared ones the tally's
 /// area-contests hold.
-pub fn expected_area_contests<S: Borrow<BallotStyle>>(
+pub fn expected_area_contests<S: Borrow<TallyBallotStyle>>(
     session: &TallySession,
     sessions: &[TallySessionContest],
     styles: &[S],
@@ -110,6 +109,14 @@ pub fn expected_area_contests<S: Borrow<BallotStyle>>(
     let in_scope = |election: &str, area: &str| {
         selected(election, area) && recorded.get(election).is_some_and(|ids| ids.contains(area))
     };
+    // The first style of each (election, area), as a search of the list in
+    // order finds it.
+    let mut first_style: HashMap<(&str, &str), &TallyBallotStyle> = HashMap::new();
+    for style in styles.iter().map(Borrow::borrow) {
+        first_style
+            .entry((style.election_id(), style.area_id.as_str()))
+            .or_insert(style);
+    }
     let mut expected = BTreeSet::new();
     for row in sessions
         .iter()
@@ -125,14 +132,10 @@ pub fn expected_area_contests<S: Borrow<BallotStyle>>(
                 row.area_id.clone(),
             ));
         } else {
-            let style = styles
-                .iter()
-                .map(Borrow::borrow)
-                .find(|style: &&BallotStyle| {
-                    style.election_id == row.election_id && style.area_id == row.area_id
-                })
+            let style = first_style
+                .get(&(row.election_id.as_str(), row.area_id.as_str()))
                 .context("Expected multi-contest area has no published ballot style")?;
-            let contests: Vec<_> = votable_contests(&style.contests).collect();
+            let contests: Vec<_> = style.votable_contests().collect();
             if contests.is_empty() {
                 bail!("Expected multi-contest area has no votable contests");
             }
@@ -148,7 +151,7 @@ pub fn expected_area_contests<S: Borrow<BallotStyle>>(
     for style in styles
         .iter()
         .map(Borrow::borrow)
-        .filter(|style: &&BallotStyle| in_scope(&style.election_id, &style.area_id))
+        .filter(|style: &&TallyBallotStyle| in_scope(style.election_id(), &style.area_id))
     {
         for contest in style
             .contests
@@ -156,7 +159,7 @@ pub fn expected_area_contests<S: Borrow<BallotStyle>>(
             .filter(|contest| contest.is_acclaimed())
         {
             expected.insert((
-                style.election_id.clone(),
+                style.election_id().to_string(),
                 contest.id.clone(),
                 style.area_id.clone(),
             ));
@@ -495,7 +498,7 @@ mod tests {
             "election_id":"e", "area_id":"a", "contest_id":"missing", "session_id":0
         })).unwrap();
         let expected =
-            expected_area_contests(&session, &[row.clone()], &[] as &[BallotStyle]).unwrap();
+            expected_area_contests(&session, &[row.clone()], &[] as &[TallyBallotStyle]).unwrap();
         assert_eq!(expected, vec![("e".into(), "missing".into(), "a".into())]);
         assert!(!rows_complete(
             "e",
@@ -505,17 +508,20 @@ mod tests {
             &HashSet::new()
         ));
         row.contest_id = None;
-        assert!(expected_area_contests(&session, &[row.clone()], &[] as &[BallotStyle]).is_err());
+        assert!(
+            expected_area_contests(&session, &[row.clone()], &[] as &[TallyBallotStyle]).is_err()
+        );
         let contest = |id: &str, acclaimed| sequent_core::ballot::Contest {
             id: id.into(),
             election_id: "e".into(),
             is_acclaimed: Some(acclaimed),
             ..Default::default()
         };
-        let style: BallotStyle = serde_json::from_value(json!({
+        let style: sequent_core::ballot::BallotStyle = serde_json::from_value(json!({
             "id":"style", "tenant_id":"tenant", "election_event_id":"event", "election_id":"e", "area_id":"a",
             "contests":[contest("c1",false),contest("c2",false),contest("acclaimed",true)]
         })).unwrap();
+        let style = TallyBallotStyle::from(style);
         assert_eq!(
             expected_area_contests(&session, &[row.clone()], &[style.clone()])
                 .unwrap()
@@ -548,6 +554,67 @@ mod tests {
         session.annotations = Some(json!({"election_areas":"{}"}));
         assert!(expected_area_contests(&session, &[row], &[style]).is_err());
     }
+    /// A multi-contest area takes the contests of its first published style,
+    /// found by lookup rather than by searching every style for every row,
+    /// which took time quadratic in the areas.
+    #[test]
+    fn multi_contest_areas_take_their_first_style_in_linear_time() {
+        let style = |id: &str, area: &str, contests: &[&str]| {
+            TallyBallotStyle::from(sequent_core::ballot::BallotStyle {
+                id: id.into(),
+                election_id: "e".into(),
+                area_id: area.into(),
+                contests: contests
+                    .iter()
+                    .map(|contest| sequent_core::ballot::Contest {
+                        id: contest.to_string(),
+                        election_id: "e".into(),
+                        ..Default::default()
+                    })
+                    .collect(),
+                ..serde_json::from_value(json!({
+                    "id":"", "tenant_id":"tenant", "election_event_id":"event",
+                    "election_id":"e", "area_id":"", "contests":[]
+                }))
+                .unwrap()
+            })
+        };
+        let row = |area: &str| -> TallySessionContest {
+            serde_json::from_value(json!({
+                "id":"row", "tenant_id":"tenant", "election_event_id":"event",
+                "tally_session_id":"tally", "election_id":"e", "area_id":area,
+                "contest_id":null, "session_id":0
+            }))
+            .unwrap()
+        };
+        let count = 20_000;
+        let areas: Vec<String> = (0..count).map(|index| format!("a{index}")).collect();
+        let session: TallySession = serde_json::from_value(json!({
+            "id":"tally", "tenant_id":"tenant", "election_event_id":"event", "keys_ceremony_id":"keys",
+            "threshold":1, "is_execution_completed":false, "election_ids":["e"],
+            "annotations":{"election_areas": serde_json::to_string(&json!({"e": areas})).unwrap()}
+        }))
+        .unwrap();
+        let mut styles: Vec<TallyBallotStyle> = areas
+            .iter()
+            .map(|area| style(&format!("s-{area}"), area, &["c1"]))
+            .collect();
+        styles.push(style("second", "a0", &["c2"]));
+        let rows: Vec<TallySessionContest> = areas.iter().map(|area| row(area)).collect();
+
+        let start = std::time::Instant::now();
+        let expected = expected_area_contests(&session, &rows, &styles).unwrap();
+        let elapsed = start.elapsed();
+
+        assert_eq!(expected.len(), count);
+        assert!(expected.contains(&("e".into(), "c1".into(), "a0".into())));
+        assert!(!expected.contains(&("e".into(), "c2".into(), "a0".into())));
+        assert!(
+            elapsed < std::time::Duration::from_secs(20),
+            "took {elapsed:?}"
+        );
+    }
+
     #[test]
     fn only_explicit_creation_marker_enables_policy() {
         assert!(!uses_readiness_policy(None));

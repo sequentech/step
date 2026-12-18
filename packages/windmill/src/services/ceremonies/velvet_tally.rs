@@ -10,6 +10,7 @@ use crate::postgres::election_event::get_election_event_by_id;
 use crate::postgres::reports::ReportType;
 use crate::postgres::scheduled_event::find_scheduled_event_by_election_event_id;
 use crate::services::cast_votes::ElectionCastVotes;
+use crate::services::ceremonies::tally_ballot_styles::TallyBallotStyle;
 use crate::services::consolidation::acm_json::get_acm_key_pair;
 use crate::services::database::get_hasura_pool;
 use crate::services::election_dates::get_election_dates;
@@ -27,8 +28,8 @@ use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::{Client as DbClient, Transaction};
 use rusqlite::Connection;
 use sequent_core::ballot::{
-    BallotStyle, Contest, ContestEncryptionPolicy, DecodedBallotsInclusionPolicy,
-    ElectionPresentation, StringifiedPeriodDates,
+    Contest, ContestEncryptionPolicy, DecodedBallotsInclusionPolicy, ElectionPresentation,
+    StringifiedPeriodDates,
 };
 use sequent_core::ballot_codec::PlaintextCodec;
 use sequent_core::serialization::deserialize_with_path::deserialize_value;
@@ -87,8 +88,10 @@ pub struct AreaContestDataType {
     pub contest: Arc<Contest>,
     /// Shared with every other area-contest of the same ballot style: an
     /// election with tens of thousands of areas would otherwise hold one copy
-    /// of the style, with all its contests, per area-contest.
-    pub ballot_style: Arc<BallotStyle>,
+    /// of the style, with all its contests, per area-contest. The style
+    /// itself shares its election-level fields and contests with the other
+    /// styles that have equal ones.
+    pub ballot_style: Arc<TallyBallotStyle>,
     pub eligible_voters: u64,
     /// Shared with every other area-contest of the same area.
     pub area: Arc<Area>,
@@ -362,7 +365,7 @@ pub struct ElectionBallotStyles {
     pub election_event_id: String,
     /// One per distinct ballot style id, in the order the area-contests first
     /// name them.
-    pub ballot_styles: Vec<Arc<BallotStyle>>,
+    pub ballot_styles: Vec<Arc<TallyBallotStyle>>,
 }
 
 /// Groups the area-contests' ballot styles by election, in the order each
@@ -420,6 +423,16 @@ struct ElectionConfigRef<'a> {
     areas: &'a [TreeNodeArea],
     dates: Option<StringifiedPeriodDates>,
     presentation: Option<ElectionPresentation>,
+}
+
+/// Velvet's shared form of the ballot styles, as it is built from the whole
+/// styles, built from their parts without copying a whole style.
+fn shared_ballot_styles(ballot_styles: &[Arc<TallyBallotStyle>]) -> SharedBallotStyles {
+    let mut shared = SharedBallotStyles::new();
+    for ballot_style in ballot_styles {
+        ballot_style.push_to(&mut shared);
+    }
+    shared
 }
 
 #[instrument(skip_all, err)]
@@ -501,11 +514,7 @@ pub fn create_election_configs_blocking(
             total_votes: election_cast_votes_count
                 .map(|data| data.cast_votes as u64)
                 .unwrap_or(0),
-            ballot_styles: election_styles
-                .ballot_styles
-                .iter()
-                .map(|ballot_style| &**ballot_style)
-                .collect(),
+            ballot_styles: shared_ballot_styles(&election_styles.ballot_styles),
             areas,
             presentation: election_presentation,
         };
@@ -1088,6 +1097,7 @@ pub async fn run_velvet_tally(
 mod tests {
     use super::*;
     use crate::services::weight_batches::weight_batch_offsets;
+    use sequent_core::ballot::BallotStyle;
     use sequent_core::ballot::VotingStatusChannel;
     use sequent_core::ballot_codec::multi_ballot::{BallotChoices, ContestChoices};
     use sequent_core::ballot_codec::vec::encode_vec_to_array;
@@ -1256,7 +1266,7 @@ mod tests {
             let area_contest = AreaContestDataType {
                 plaintext_batches,
                 contest: Arc::new(self.contest.clone()),
-                ballot_style: Arc::new(self.ballot_style.clone()),
+                ballot_style: Arc::new(TallyBallotStyle::from(self.ballot_style.clone())),
                 eligible_voters: 8,
                 area: Arc::new(self.area.clone()),
                 auditable_votes: 0,
@@ -1718,7 +1728,7 @@ mod tests {
             };
             velvet_election
                 .ballot_styles
-                .push(BallotStyle::clone(&area_contest.ballot_style));
+                .push(area_contest.ballot_style.to_ballot_style());
             elections_map.insert(election_id, velvet_election);
         }
         elections_map
@@ -1789,7 +1799,7 @@ mod tests {
                 if !keep_contests {
                     ballot_style.contests = vec![];
                 }
-                let mut ballot_style = Arc::new(ballot_style);
+                let mut ballot_style = Arc::new(TallyBallotStyle::from(ballot_style));
                 let mut contest = fixture.contest.clone();
                 contest.id = Uuid::new_v4().to_string();
                 contest.election_id = election_id.to_string();
@@ -2017,7 +2027,7 @@ mod tests {
             ballot_styles: election_styles
                 .ballot_styles
                 .iter()
-                .map(|ballot_style| BallotStyle::clone(ballot_style))
+                .map(|ballot_style| ballot_style.to_ballot_style())
                 .collect::<Vec<_>>()
                 .into(),
             areas: areas.to_vec(),
@@ -2188,33 +2198,16 @@ mod tests {
         use velvet::pipes::do_tally::counting_algorithm::utils::AreaBallotStyles;
         let fixture = fixture(ContestEncryptionPolicy::MULTIPLE_CONTESTS);
         let area_ids: Vec<String> = (0..6).map(|_| Uuid::new_v4().to_string()).collect();
-        let styles: Vec<Arc<BallotStyle>> = vec![
-            Arc::new(style_for_area(
-                &fixture,
-                &area_ids[0],
-                2,
-                "aggregate-results",
-            )),
-            Arc::new(style_for_area(
-                &fixture,
-                &area_ids[1],
-                3,
-                "process-ballots-all",
-            )),
+        let styles: Vec<Arc<TallyBallotStyle>> = vec![
+            style_for_area(&fixture, &area_ids[0], 2, "aggregate-results"),
+            style_for_area(&fixture, &area_ids[1], 3, "process-ballots-all"),
             // a second, different style for area 0, after its first one
-            Arc::new(style_for_area(
-                &fixture,
-                &area_ids[0],
-                7,
-                "process-ballots-all",
-            )),
-            Arc::new(style_for_area(
-                &fixture,
-                &area_ids[2],
-                5,
-                "aggregate-results",
-            )),
-        ];
+            style_for_area(&fixture, &area_ids[0], 7, "process-ballots-all"),
+            style_for_area(&fixture, &area_ids[2], 5, "aggregate-results"),
+        ]
+        .into_iter()
+        .map(|style| Arc::new(TallyBallotStyle::from(style)))
+        .collect();
         // several contests per area, the styles interleaved and repeated
         let order = [0, 0, 1, 2, 0, 1, 3, 2, 3, 3, 0];
         let area_contests: Vec<AreaContestDataType> = order
@@ -2239,14 +2232,14 @@ mod tests {
 
         let duplicated: Vec<BallotStyle> = area_contests
             .iter()
-            .map(|area_contest| BallotStyle::clone(&area_contest.ballot_style))
+            .map(|area_contest| area_contest.ballot_style.to_ballot_style())
             .collect();
         let collected = collect_election_ballot_styles(&area_contests);
         assert_eq!(collected.len(), 1);
         let deduplicated: Vec<BallotStyle> = collected[0]
             .ballot_styles
             .iter()
-            .map(|ballot_style| BallotStyle::clone(ballot_style))
+            .map(|ballot_style| ballot_style.to_ballot_style())
             .collect();
         assert_eq!(deduplicated.len(), 4);
         assert_eq!(deduplicated, dedup_by_id(&duplicated));
@@ -2313,11 +2306,11 @@ mod tests {
                     contest
                 })
                 .collect();
-            let ballot_style = Arc::new(ballot_style);
+            let ballot_style = Arc::new(TallyBallotStyle::from(ballot_style));
             for contest in &ballot_style.contests {
                 area_contests.push(AreaContestDataType {
                     plaintext_batches: vec![],
-                    contest: Arc::new(contest.clone()),
+                    contest: Arc::clone(contest),
                     ballot_style: Arc::clone(&ballot_style),
                     eligible_voters: 0,
                     area: Arc::clone(&area),
@@ -2358,7 +2351,7 @@ mod tests {
         let expected_styles: Vec<BallotStyle> = area_contests
             .iter()
             .filter(|area_contest| seen.insert(area_contest.ballot_style.id.clone()))
-            .map(|area_contest| BallotStyle::clone(&area_contest.ballot_style))
+            .map(|area_contest| area_contest.ballot_style.to_ballot_style())
             .collect();
         assert_eq!(read.ballot_styles.to_ballot_styles(), expected_styles);
         assert_eq!(read.ballot_styles.contest_count(), 3);
@@ -2366,7 +2359,9 @@ mod tests {
         config["ballot_styles"] = serde_json::Value::Array(
             area_contests
                 .iter()
-                .map(|area_contest| serde_json::to_value(&*area_contest.ballot_style).unwrap())
+                .map(|area_contest| {
+                    serde_json::to_value(area_contest.ballot_style.to_ballot_style()).unwrap()
+                })
                 .collect(),
         );
         let before = serde_json::to_string(&config).unwrap().len() + 1;
