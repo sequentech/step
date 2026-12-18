@@ -179,6 +179,11 @@ public class UsernamePasswordFormWithExpiry extends AbstractUsernameFormAuthenti
       log.infov(
           "validateForm(): expired password, currentTime[{0}] > passwordExpirationInt[{1}]",
           currentTime, passwordExpirationInt);
+      // Leave no voter selected, as after a wrong password: Keycloak refuses to select another
+      // user later in this login, so a retry with another username would fail.
+      if (!isUserAlreadySetBeforeUsernamePasswordAuth(context)) {
+        context.clearUser();
+      }
       context.failureChallenge(
           AuthenticationFlowError.INVALID_CREDENTIALS,
           challenge(context, Messages.INVALID_PASSWORD, Validation.FIELD_PASSWORD));
