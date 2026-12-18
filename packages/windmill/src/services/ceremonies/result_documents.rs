@@ -2,9 +2,9 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::encrypter::{
-    encrypt_file_inner, encrypt_file_to_temp, encrypted_file_path, find_report_for_encryption,
-    get_file_report_type, report_encryption_password, traversal_find_secrets_for_files,
-    RenamedFileEncryption,
+    encrypt_file_inner, encrypt_file_to_temp, encrypt_openssl_aes_256_cbc, encrypted_file_path,
+    find_report_for_encryption, get_file_report_type, openssl_aes_256_cbc_size,
+    report_encryption_password, traversal_find_secrets_for_files, RenamedFileEncryption,
 };
 use super::renamer::FolderRenamer;
 use crate::postgres::document::{insert_documents, NewDocument};
@@ -40,7 +40,9 @@ use crate::{
     },
 };
 use anyhow::{anyhow, Context, Result};
+use aws_sdk_s3::primitives::ByteStream;
 use deadpool_postgres::Transaction;
+use futures::future::BoxFuture;
 use rusqlite::Transaction as SqliteTransaction;
 use sequent_core::ballot::Contest;
 use sequent_core::ballot::TallyReportsPolicy;
@@ -66,9 +68,11 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
+    sync::Arc,
+    time::Instant,
 };
 use strand::hash::hash_b64;
-use tracing::instrument;
+use tracing::{info, instrument};
 use uuid::Uuid;
 use velvet::pipes::do_tally::stored_count;
 use velvet::pipes::generate_reports::{
@@ -715,44 +719,12 @@ impl GenerateResultDocuments for ReportDataComputed {
         base_path: &PathBuf,
     ) -> ResultDocumentPaths {
         let contest = self.contest.as_ref().expect("report is missing contest");
-
-        let folder_path = match area_id.clone() {
-            Some(area_id_str) => base_path.join(format!(
-                "output/velvet-generate-reports/election__{}/contest__{}/area__{}",
-                self.election_id, contest.id, area_id_str
-            )),
-            None => base_path.join(format!(
-                "output/velvet-generate-reports/election__{}/contest__{}",
-                self.election_id, contest.id
-            )),
-        };
-
-        let json_path = folder_path.join(OUTPUT_JSON);
-        let pdf_path = folder_path.join(OUTPUT_PDF);
-        let html_path = folder_path.join(OUTPUT_HTML);
-
-        ResultDocumentPaths {
-            json: if json_path.is_file() {
-                Some(json_path.display().to_string())
-            } else {
-                None
-            },
-            pdf: if pdf_path.is_file() {
-                Some(pdf_path.display().to_string())
-            } else {
-                None
-            },
-            html: if html_path.is_file() {
-                Some(html_path.display().to_string())
-            } else {
-                None
-            },
-            tar_gz: None,
-            tar_gz_original: None,
-            tar_gz_pdfs: None,
-            all_areas_html: None,
-            all_areas_json: None,
-        }
+        contest_document_paths(
+            base_path,
+            &self.election_id,
+            &contest.id,
+            area_id.as_deref(),
+        )
     }
 
     #[instrument(err, skip(self), name = "ReportDataComputed::save_documents")]
@@ -831,6 +803,53 @@ impl GenerateResultDocuments for ReportDataComputed {
         }
 
         Ok(documents)
+    }
+}
+
+/// The documents of a contest's report, or of one of its areas' when
+/// `area_id` is given: the files of its folder that exist.
+fn contest_document_paths(
+    base_path: &Path,
+    election_id: &str,
+    contest_id: &str,
+    area_id: Option<&str>,
+) -> ResultDocumentPaths {
+    let folder_path = match area_id {
+        Some(area_id_str) => base_path.join(format!(
+            "output/velvet-generate-reports/election__{}/contest__{}/area__{}",
+            election_id, contest_id, area_id_str
+        )),
+        None => base_path.join(format!(
+            "output/velvet-generate-reports/election__{}/contest__{}",
+            election_id, contest_id
+        )),
+    };
+
+    let json_path = folder_path.join(OUTPUT_JSON);
+    let pdf_path = folder_path.join(OUTPUT_PDF);
+    let html_path = folder_path.join(OUTPUT_HTML);
+
+    ResultDocumentPaths {
+        json: if json_path.is_file() {
+            Some(json_path.display().to_string())
+        } else {
+            None
+        },
+        pdf: if pdf_path.is_file() {
+            Some(pdf_path.display().to_string())
+        } else {
+            None
+        },
+        html: if html_path.is_file() {
+            Some(html_path.display().to_string())
+        } else {
+            None
+        },
+        tar_gz: None,
+        tar_gz_original: None,
+        tar_gz_pdfs: None,
+        all_areas_html: None,
+        all_areas_json: None,
     }
 }
 
@@ -970,8 +989,151 @@ fn ids_map<'a>(
     Ok(rename_map)
 }
 
-#[instrument(skip(hasura_transaction, elections, areas), err)]
-pub async fn save_result_documents(
+/// One contest of an [`ElectionDocumentsPlan`], as its reports name it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PlannedContest {
+    tenant_id: String,
+    election_event_id: String,
+    election_id: String,
+    contest_id: String,
+}
+
+/// What an election's result documents are saved from: for each of its
+/// reports, in order, its contest and area, and the areas with the blank
+/// ballots of their first report. Collected while the reports are read for
+/// the results tables, so they are read once; a few bytes per report.
+#[derive(Debug, Default)]
+pub struct ElectionDocumentsPlan {
+    blank_ballots_enabled: bool,
+    contests: Vec<PlannedContest>,
+    contest_index: HashMap<PlannedContest, u32>,
+    /// The areas of the reports, each as its last report names it.
+    areas: Vec<BasicArea>,
+    area_index: HashMap<String, u32>,
+    /// Contest and area of each report, in report order.
+    reports: Vec<(u32, Option<u32>)>,
+    /// The blank ballots and total votes of the first report of each area,
+    /// kept only when the election counts blank ballots.
+    area_blank_ballots: HashMap<u32, Option<(u64, u64)>>,
+}
+
+impl ElectionDocumentsPlan {
+    /// A plan for an election whose summary has `blank_ballots` (counted
+    /// only when the blank ballots policy is enabled).
+    pub fn new(blank_ballots: Option<u64>) -> Self {
+        ElectionDocumentsPlan {
+            blank_ballots_enabled: blank_ballots.is_some(),
+            ..Default::default()
+        }
+    }
+
+    /// Adds the election's next reports.
+    pub fn add_reports(&mut self, reports: &[ReportDataComputed]) -> Result<()> {
+        for report in reports {
+            let contest = report
+                .contest
+                .as_ref()
+                .context("report is missing contest")?;
+            let planned = PlannedContest {
+                tenant_id: report.tenant_id.clone(),
+                election_event_id: report.election_event_id.clone(),
+                election_id: report.election_id.clone(),
+                contest_id: contest.id.clone(),
+            };
+            let contest_index = match self.contest_index.get(&planned) {
+                Some(index) => *index,
+                None => {
+                    let index = u32::try_from(self.contests.len())?;
+                    self.contests.push(planned.clone());
+                    self.contest_index.insert(planned, index);
+                    index
+                }
+            };
+            let area_index = match &report.area {
+                Some(area) => {
+                    let index = match self.area_index.get(&area.id) {
+                        Some(index) => {
+                            self.areas[*index as usize] = area.clone();
+                            *index
+                        }
+                        None => {
+                            let index = u32::try_from(self.areas.len())?;
+                            self.areas.push(area.clone());
+                            self.area_index.insert(area.id.clone(), index);
+                            index
+                        }
+                    };
+                    if self.blank_ballots_enabled {
+                        self.area_blank_ballots
+                            .entry(index)
+                            .or_insert_with(|| report_blank_ballots(report));
+                    }
+                    Some(index)
+                }
+                None => None,
+            };
+            self.reports.push((contest_index, area_index));
+        }
+        Ok(())
+    }
+
+    /// The documents of each report, as the reports themselves give them.
+    fn report_documents<'p>(
+        &'p self,
+        policy: &'p TallyReportsPolicy,
+        base_tally_path: &'p PathBuf,
+    ) -> impl Iterator<Item = PendingResultDocuments> + 'p {
+        self.reports
+            .iter()
+            .filter(move |(_, area)| saves_documents_of(policy, area.is_some()))
+            .map(move |(contest, area)| {
+                let contest = &self.contests[*contest as usize];
+                let area_id = area.map(|area| self.areas[area as usize].id.as_str());
+                let paths = contest_document_paths(
+                    base_tally_path,
+                    &contest.election_id,
+                    &contest.contest_id,
+                    area_id,
+                );
+                let row = match area_id {
+                    Some(area_id) => ResultsRow::AreaContest {
+                        election_id: contest.election_id.clone(),
+                        contest_id: contest.contest_id.clone(),
+                        area_id: area_id.to_string(),
+                    },
+                    None => ResultsRow::Contest {
+                        election_id: contest.election_id.clone(),
+                        contest_id: contest.contest_id.clone(),
+                    },
+                };
+                PendingResultDocuments {
+                    tenant_id: contest.tenant_id.clone(),
+                    election_event_id: contest.election_event_id.clone(),
+                    row: Some(row),
+                    paths: Some(paths),
+                }
+            })
+    }
+}
+
+/// The result documents of a tally once their archives are being built:
+/// see [`start_result_documents`].
+pub struct StartedResultDocuments {
+    first_reports: Vec<ElectionReportDataComputed>,
+    sqlite_area_contest_rowids: Option<HashMap<AreaContestRowKey, Vec<i64>>>,
+    archives: Option<TallyArchives>,
+    started: Instant,
+}
+
+/// Starts building and uploading the tally archives in the background. The
+/// tally folder, the SQLite results database in it included, must not change
+/// until [`StartedResultDocuments::save`] is done; writing the results tables
+/// in Postgres meanwhile is fine.
+#[instrument(
+    skip(hasura_transaction, elections, areas, sqlite_transaction_opt),
+    err
+)]
+pub async fn start_result_documents(
     hasura_transaction: &Transaction<'_>,
     elections: &[ElectionResults<'_>],
     tenant_id: &str,
@@ -982,8 +1144,8 @@ pub async fn save_result_documents(
     default_language: &str,
     tally_type_enum: TallyType,
     sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
-    tally_reports_policy: TallyReportsPolicy,
-) -> Result<()> {
+) -> Result<StartedResultDocuments> {
+    let started = Instant::now();
     let rename_map = generate_ids_map_for_elections(elections, areas, default_language)?;
     // The tally's documents read only the elections' ids and their first
     // reports.
@@ -1012,163 +1174,198 @@ pub async fn save_result_documents(
                 election_event_id,
                 PathBuf::from(folder),
                 rename_map,
-                tally_type_enum.clone(),
+                tally_type_enum,
             )
             .await?,
         ),
         None => None,
     };
+    info!("Tally archives started in {:?}", started.elapsed());
+    Ok(StartedResultDocuments {
+        first_reports,
+        sqlite_area_contest_rowids,
+        archives,
+        started,
+    })
+}
 
-    let all_reports =
-        get_reports_by_election_event_id(hasura_transaction, tenant_id, election_event_id)
-            .await
-            .map_err(|err| anyhow!("Error getting reports: {err:?}"))?;
-    let mut writer = ResultDocumentsWriter::new(
-        hasura_transaction,
-        sqlite_transaction_opt,
-        results_event_id,
-        tally_type_enum.clone(),
-        all_reports,
-        upload_concurrency_from(
+impl StartedResultDocuments {
+    /// Saves the documents of the elections (`plans`, in the order of the
+    /// elections they were started with), waits for the archives and
+    /// records them.
+    #[instrument(skip_all, err)]
+    pub async fn save(
+        self,
+        hasura_transaction: &Transaction<'_>,
+        plans: &[ElectionDocumentsPlan],
+        tenant_id: &str,
+        election_event_id: &str,
+        results_event_id: &str,
+        base_tally_path: &PathBuf,
+        tally_type_enum: TallyType,
+        sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
+        tally_reports_policy: TallyReportsPolicy,
+    ) -> Result<()> {
+        let StartedResultDocuments {
+            first_reports,
+            sqlite_area_contest_rowids,
+            archives,
+            started,
+        } = self;
+        let documents_started = Instant::now();
+        let all_reports =
+            get_reports_by_election_event_id(hasura_transaction, tenant_id, election_event_id)
+                .await
+                .map_err(|err| anyhow!("Error getting reports: {err:?}"))?;
+        let upload_concurrency = upload_concurrency_from(
             std::env::var(RESULT_DOCUMENTS_UPLOAD_CONCURRENCY_ENV)
                 .ok()
                 .as_deref(),
-        ),
-        sqlite_area_contest_rowids,
-    );
-
-    for (election_index, election) in elections.iter().enumerate() {
-        // The election report's documents read only its first report.
-        let election_report = first_reports
-            .get(election_index)
-            .context("Missing election report")?;
-        let document_paths = election_report.get_document_paths(
-            election_report.area.clone().map(|value| value.id),
-            base_tally_path,
         );
-        let election_documents = election_report
-            .save_documents(
-                hasura_transaction,
-                tenant_id,
-                election_event_id,
-                &document_paths,
-                results_event_id,
-                None,
-                tally_type_enum.clone(),
-                None,
-            )
-            .await?;
-        if sqlite_transaction_opt.is_some() {
-            let first_report = election_report.reports.first().context("Missing reports")?;
-            writer
-                .sqlite_writes
-                .elections
-                .push(SqliteElectionDocuments {
-                    tenant_id: first_report.tenant_id.clone(),
-                    election_event_id: first_report.election_event_id.clone(),
-                    election_id: first_report.election_id.clone(),
-                    documents: election_documents,
-                    json_hash: election_json_hash(&document_paths)?,
-                });
+        let uploader = DocumentUploader::start(
+            S3DocumentSink {
+                bucket: s3::get_private_bucket()?,
+            },
+            upload_concurrency,
+            RESULT_DOCUMENTS_UPLOAD_QUEUE,
+            RESULT_DOCUMENTS_IN_FLIGHT_BYTES,
+        );
+        let mut writer = ResultDocumentsWriter::new(
+            hasura_transaction,
+            sqlite_transaction_opt,
+            results_event_id,
+            tally_type_enum.clone(),
+            all_reports,
+            uploader,
+            sqlite_area_contest_rowids,
+        );
+        if plans.len() != first_reports.len() {
+            return Err(anyhow!(
+                "{} election document plans for {} elections",
+                plans.len(),
+                first_reports.len()
+            ));
         }
-        let mut election_areas: HashMap<String, BasicArea> = HashMap::new();
-        // The blank ballots and total votes of the first report of each
-        // area, looked up below. Kept only when the blank ballots policy is
-        // enabled.
-        let mut area_blank_ballots_by_area: HashMap<String, Option<(u64, u64)>> = HashMap::new();
 
-        // Area-contest (and contest) documents. The writer saves them in
-        // batches: see ResultDocumentsWriter.
-        for chunk in election.chunks() {
-            let chunk = chunk?;
-            if election_report.blank_ballots.is_some() {
-                for (area_id, report) in first_report_by_area(&chunk) {
-                    area_blank_ballots_by_area
-                        .entry(area_id.to_string())
-                        .or_insert_with(|| report_blank_ballots(report));
-                }
+        for (election_report, plan) in first_reports.iter().zip(plans) {
+            // The election report's documents read only its first report.
+            let document_paths = election_report.get_document_paths(
+                election_report.area.clone().map(|value| value.id),
+                base_tally_path,
+            );
+            let election_documents = election_report
+                .save_documents(
+                    hasura_transaction,
+                    tenant_id,
+                    election_event_id,
+                    &document_paths,
+                    results_event_id,
+                    None,
+                    tally_type_enum.clone(),
+                    None,
+                )
+                .await?;
+            if sqlite_transaction_opt.is_some() {
+                let first_report = election_report.reports.first().context("Missing reports")?;
+                writer
+                    .sqlite_writes
+                    .elections
+                    .push(SqliteElectionDocuments {
+                        tenant_id: first_report.tenant_id.clone(),
+                        election_event_id: first_report.election_event_id.clone(),
+                        election_id: first_report.election_id.clone(),
+                        documents: election_documents,
+                        json_hash: election_json_hash(&document_paths)?,
+                    });
             }
-            for contest_report in chunk.iter() {
-                let area = contest_report.area.clone();
-                if let Some(area) = area {
-                    election_areas.insert(area.id.clone(), area);
-                }
-                if !saves_report_documents(&tally_reports_policy, contest_report) {
-                    continue;
-                }
-                let contest_document_paths = contest_report.get_document_paths(
-                    contest_report.area.clone().map(|value| value.id),
+
+            // Area-contest (and contest) documents. The writer saves them in
+            // batches: see ResultDocumentsWriter.
+            for documents in plan.report_documents(&tally_reports_policy, base_tally_path) {
+                writer.push(documents).await?;
+            }
+
+            let first_report = election_report.reports.first().context("Missing reports")?;
+            let report_election_event_id = first_report.election_event_id.clone();
+            let report_tenant_id = first_report.tenant_id.clone();
+            let report_election_id = first_report.election_id.clone();
+
+            // Area documents.
+            for (index, area) in plan.areas.iter().enumerate() {
+                let documents = area_document_paths(
+                    &tally_reports_policy,
+                    area.id.clone(),
+                    report_election_id.to_string(),
                     base_tally_path,
                 );
+
+                // election_report.blank_ballots is None when the policy is
+                // disabled, or Some when enabled (already resolved by
+                // generate_reports.rs against the tally session
+                // configuration) -- reuse that gate rather than re-deriving
+                // the policy check here. Matched by area, not the first
+                // report found: a MULTIPLE_CONTESTS election's contests can
+                // have non-identical area coverage.
+                let area_blank_ballots = election_report.blank_ballots.and_then(|_| {
+                    plan.area_blank_ballots
+                        .get(&u32::try_from(index).ok()?)
+                        .copied()
+                        .flatten()
+                });
+                let area_blank_ballots_count = area_blank_ballots
+                    .map(|(count, _)| stored_count(count, "blank ballots"))
+                    .transpose()
+                    .with_context(|| format!("Area {}", area.id))?;
+                // Percentage over total votes cast, not census: a blank ballot
+                // is a valid cast ballot, matching results.rs/generate_db.rs.
+                let area_blank_ballots_percent = area_blank_ballots
+                    .map(|(count, total_votes)| (count as f64) / (cmp::max(total_votes, 1) as f64));
+
                 writer
-                    .push(PendingResultDocuments::for_report(
-                        contest_report,
-                        contest_document_paths,
-                    ))
+                    .push(PendingResultDocuments {
+                        tenant_id: report_tenant_id.clone(),
+                        election_event_id: report_election_event_id.clone(),
+                        row: Some(ResultsRow::ElectionArea {
+                            election_id: report_election_id.clone(),
+                            area: area.clone(),
+                            blank_ballots: area_blank_ballots_count,
+                            blank_ballots_percent: area_blank_ballots_percent,
+                        }),
+                        paths: documents,
+                    })
                     .await?;
             }
         }
-        let areas: Vec<BasicArea> = election_areas.into_values().collect();
-
-        let first_report = election_report.reports.first().context("Missing reports")?;
-        let report_election_event_id = first_report.election_event_id.clone();
-        let report_tenant_id = first_report.tenant_id.clone();
-        let report_election_id = first_report.election_id.clone();
-
-        // Area documents.
-        for area in areas {
-            let documents = area_document_paths(
-                &tally_reports_policy,
-                area.id.clone(),
-                report_election_id.to_string(),
-                base_tally_path,
-            );
-
-            // election_report.blank_ballots is None when the policy is
-            // disabled, or Some when enabled (already resolved by
-            // generate_reports.rs against the tally session
-            // configuration) -- reuse that gate rather than re-deriving
-            // the policy check here. Matched by area id, not the first
-            // report found: a MULTIPLE_CONTESTS election's contests can
-            // have non-identical area coverage.
-            let area_blank_ballots = election_report.blank_ballots.and_then(|_| {
-                area_blank_ballots_by_area
-                    .get(area.id.as_str())
-                    .copied()
-                    .flatten()
-            });
-            let area_blank_ballots_count = area_blank_ballots
-                .map(|(count, _)| stored_count(count, "blank ballots"))
-                .transpose()
-                .with_context(|| format!("Area {}", area.id))?;
-            // Percentage over total votes cast, not census: a blank ballot
-            // is a valid cast ballot, matching results.rs/generate_db.rs.
-            let area_blank_ballots_percent = area_blank_ballots
-                .map(|(count, total_votes)| (count as f64) / (cmp::max(total_votes, 1) as f64));
-
-            writer
-                .push(PendingResultDocuments {
-                    tenant_id: report_tenant_id.clone(),
-                    election_event_id: report_election_event_id.clone(),
-                    row: Some(ResultsRow::ElectionArea {
-                        election_id: report_election_id.clone(),
-                        area,
-                        blank_ballots: area_blank_ballots_count,
-                        blank_ballots_percent: area_blank_ballots_percent,
-                    }),
-                    paths: documents,
-                })
+        writer.flush().await?;
+        let queued = documents_started.elapsed();
+        let slot_wait = writer.uploader.waited;
+        let totals = writer.uploader.finish().await?;
+        let documents_done = documents_started.elapsed();
+        let archives_started = Instant::now();
+        if let Some(archives) = archives {
+            archives
+                .finish(hasura_transaction, results_event_id, sqlite_transaction_opt)
                 .await?;
         }
+        let archives_waited = archives_started.elapsed();
+        let sqlite_started = Instant::now();
+        writer.write_sqlite().await?;
+        info!(
+            "Result documents saved in {:?}: {} documents ({} bytes) uploaded {} at a time; \
+             queued in {queued:?}, of which {:?} database writes and {:?} waiting for upload \
+             slots; uploads done after {documents_done:?}; then {archives_waited:?} waiting \
+             for the archives and {:?} writing SQLite; {:?} since the archives started",
+            documents_started.elapsed(),
+            totals.documents,
+            totals.bytes,
+            upload_concurrency,
+            writer.database_time,
+            slot_wait,
+            sqlite_started.elapsed(),
+            started.elapsed(),
+        );
+        Ok(())
     }
-    writer.flush().await?;
-    writer.uploads.join_all().await?;
-    if let Some(archives) = archives {
-        archives
-            .finish(hasura_transaction, results_event_id, sqlite_transaction_opt)
-            .await?;
-    }
-    writer.write_sqlite().await
 }
 
 /// The blank ballots and total votes a report's result counts.
@@ -1182,7 +1379,9 @@ fn report_blank_ballots(report: &ReportDataComputed) -> Option<(u64, u64)> {
 }
 
 /// The first report of each area, as a linear search through `reports` for
-/// the area's id would find it.
+/// the area's id would find it. What the documents were planned from before
+/// [`ElectionDocumentsPlan`] kept them.
+#[cfg(test)]
 fn first_report_by_area(reports: &[ReportDataComputed]) -> HashMap<&str, &ReportDataComputed> {
     let mut first_reports = HashMap::new();
     for report in reports {
@@ -1197,7 +1396,11 @@ fn first_report_by_area(reports: &[ReportDataComputed]) -> HashMap<&str, &Report
 /// at the same time.
 pub const RESULT_DOCUMENTS_UPLOAD_CONCURRENCY_ENV: &str =
     "WINDMILL_RESULT_DOCUMENTS_UPLOAD_CONCURRENCY";
-const DEFAULT_RESULT_DOCUMENTS_UPLOAD_CONCURRENCY: usize = 16;
+/// Result documents are mostly a few kilobytes, so an upload is a round trip
+/// to S3 more than a transfer: many are uploaded at once.
+const DEFAULT_RESULT_DOCUMENTS_UPLOAD_CONCURRENCY: usize = 64;
+#[cfg(test)]
+const DEFAULT_RESULT_DOCUMENTS_UPLOAD_CONCURRENCY_BEFORE: usize = 16;
 /// Results rows whose documents are written to the database and S3 together.
 const RESULT_DOCUMENTS_FLUSH_ROWS: usize = 500;
 
@@ -1316,7 +1519,9 @@ impl PendingResultDocuments {
 
     /// The documents of a contest report, recorded on its area-contest row
     /// when it has an area and on its contest row otherwise, as
-    /// `ReportDataComputed::save_documents` does.
+    /// `ReportDataComputed::save_documents` does. What the documents were
+    /// planned from before [`ElectionDocumentsPlan`] kept them.
+    #[cfg(test)]
     fn for_report(report: &ReportDataComputed, paths: ResultDocumentPaths) -> Self {
         let row = report.contest.as_ref().map(|contest| match &report.area {
             Some(area) => ResultsRow::AreaContest {
@@ -1338,58 +1543,248 @@ impl PendingResultDocuments {
     }
 }
 
-/// One file to upload to the private bucket.
+/// One result document to upload to the private bucket.
+#[derive(Debug, Clone)]
 struct DocumentUpload {
     key: String,
     name: &'static str,
     media_type: &'static str,
+    /// The file in the tally folder, which is only read.
     path: String,
-    /// The encrypted copy uploaded instead of the file, removed once
-    /// uploaded.
-    encrypted_copy: Option<tempfile::TempPath>,
+    /// The password the uploaded copy is encrypted with, if any.
+    password: Option<Arc<str>>,
+    /// The size of what is uploaded, as recorded on the document row.
+    size: u64,
 }
 
-/// Spawned tasks, at most `limit` of them running at a time. Dropping it
-/// aborts the tasks still running.
-struct BoundedTasks {
-    tasks: tokio::task::JoinSet<Result<()>>,
-    limit: usize,
+/// Where result documents are uploaded to.
+trait DocumentSink: Send + Sync + 'static {
+    /// Uploads `body` as the object of `upload`.
+    fn put(&self, upload: &DocumentUpload, body: Vec<u8>) -> BoxFuture<'_, Result<()>>;
+    /// Uploads the file at `path` as the object of `upload`, streaming it.
+    fn put_file(&self, upload: &DocumentUpload, path: String) -> BoxFuture<'_, Result<()>>;
 }
 
-impl BoundedTasks {
-    fn new(limit: usize) -> Self {
-        BoundedTasks {
-            tasks: tokio::task::JoinSet::new(),
-            limit: limit.max(1),
+/// Documents above this size are streamed from a file (and encrypted into a
+/// temporary copy) rather than held in memory, as uploads above it are
+/// multipart.
+const RESULT_DOCUMENT_IN_MEMORY_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Bytes of result documents uploaded at once, at most: what the 16 uploads
+/// of documents up to [`RESULT_DOCUMENT_IN_MEMORY_BYTES`] held before.
+const RESULT_DOCUMENTS_IN_FLIGHT_BYTES: u64 = 16 * RESULT_DOCUMENT_IN_MEMORY_BYTES;
+
+/// The private bucket, through the shared S3 client.
+struct S3DocumentSink {
+    bucket: String,
+}
+
+impl DocumentSink for S3DocumentSink {
+    /// What [`s3::upload_file_to_s3`] does for a file of this size, from
+    /// memory and without logging each upload.
+    fn put(&self, upload: &DocumentUpload, body: Vec<u8>) -> BoxFuture<'_, Result<()>> {
+        let request = (
+            upload.key.clone(),
+            upload.media_type,
+            attachment_disposition(upload.name),
+        );
+        Box::pin(async move {
+            let (key, media_type, disposition) = request;
+            let client = s3::get_shared_s3_client(s3::S3Endpoint::Server)
+                .await
+                .context("Error getting s3 client")?;
+            client
+                .put_object()
+                .bucket(&self.bucket)
+                .key(key)
+                .content_type(media_type)
+                .content_disposition(disposition)
+                .body(ByteStream::from(body))
+                .send()
+                .await
+                .context("Failed uploading file to s3")?;
+            Ok(())
+        })
+    }
+
+    fn put_file(&self, upload: &DocumentUpload, path: String) -> BoxFuture<'_, Result<()>> {
+        let upload = upload.clone();
+        Box::pin(async move {
+            s3::upload_file_to_s3(
+                upload.key,
+                false,
+                self.bucket.clone(),
+                upload.media_type.to_string(),
+                path,
+                None,
+                Some(upload.name.to_string()),
+            )
+            .await
+            .context("Failed uploading file to s3")
+        })
+    }
+}
+
+/// The Content-Disposition [`s3::upload_file_to_s3`] gives a download name.
+fn attachment_disposition(name: &str) -> String {
+    format!("attachment; filename=\"{name}\"")
+}
+
+/// Reads a result document, encrypts it when it has a password, and uploads
+/// it. Fails if what is uploaded hasn't the size its document row records.
+async fn upload_result_document<S: DocumentSink + ?Sized>(
+    sink: &S,
+    upload: DocumentUpload,
+) -> Result<u64> {
+    if upload.size > RESULT_DOCUMENT_IN_MEMORY_BYTES {
+        let encrypted = match upload.password.clone() {
+            Some(password) => {
+                let path = upload.path.clone();
+                Some(
+                    tokio::task::spawn_blocking(move || encrypt_file_to_temp(&path, &password))
+                        .await??,
+                )
+            }
+            None => None,
+        };
+        let path = match &encrypted {
+            Some(encrypted) => encrypted.to_string_lossy().to_string(),
+            None => upload.path.clone(),
+        };
+        let size = get_file_size(&path)?;
+        check_uploaded_size(&upload, size)?;
+        sink.put_file(&upload, path).await?;
+        drop(encrypted);
+        return Ok(size);
+    }
+    let plain = tokio::fs::read(&upload.path)
+        .await
+        .with_context(|| format!("Error reading {}", upload.path))?;
+    let body = match upload.password.clone() {
+        Some(password) => {
+            tokio::task::spawn_blocking(move || encrypt_openssl_aes_256_cbc(&plain, &password))
+                .await?
+        }
+        None => plain,
+    };
+    let size = body.len() as u64;
+    check_uploaded_size(&upload, size)?;
+    sink.put(&upload, body).await?;
+    Ok(size)
+}
+
+fn check_uploaded_size(upload: &DocumentUpload, size: u64) -> Result<()> {
+    if size != upload.size {
+        return Err(anyhow!(
+            "{} changed while it was saved: {size} bytes instead of {}",
+            upload.path,
+            upload.size
+        ));
+    }
+    Ok(())
+}
+
+/// What a [`DocumentUploader`] uploaded.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct UploadTotals {
+    documents: u64,
+    bytes: u64,
+}
+
+/// Result documents queued for upload, uploaded by a background task, each
+/// in its own task and at most `concurrency` at a time. Queuing waits only
+/// while the queue is full, so the database work of the next documents goes
+/// on while these upload. The first failed upload stops the uploads and
+/// fails [`DocumentUploader::send`] or [`DocumentUploader::finish`].
+/// Dropping it aborts the uploads.
+struct DocumentUploader {
+    sender: Option<tokio::sync::mpsc::Sender<DocumentUpload>>,
+    task: Option<AbortOnDrop<Result<UploadTotals>>>,
+    /// Time spent waiting for room in the queue or for the last uploads.
+    waited: std::time::Duration,
+}
+
+/// Uploads waiting for a slot. Each holds a path and a key, not the file.
+const RESULT_DOCUMENTS_UPLOAD_QUEUE: usize = 4_096;
+
+impl DocumentUploader {
+    /// Uploads at most `concurrency` documents and `budget` bytes at once,
+    /// with up to `queue` more documents waiting.
+    fn start<S: DocumentSink>(sink: S, concurrency: usize, queue: usize, budget: u64) -> Self {
+        let (sender, mut receiver) = tokio::sync::mpsc::channel::<DocumentUpload>(queue.max(1));
+        let concurrency = concurrency.max(1);
+        let sink = Arc::new(sink);
+        let task = tokio::spawn(async move {
+            let mut uploads: tokio::task::JoinSet<Result<u64>> = tokio::task::JoinSet::new();
+            let mut totals = UploadTotals::default();
+            // Bytes of the documents being uploaded; an upload that would
+            // take it over the budget waits, unless nothing else uploads.
+            let mut in_flight_bytes = 0u64;
+            let mut waiting: Option<DocumentUpload> = None;
+            let mut receiving = true;
+            loop {
+                if let Some(upload) = waiting.take() {
+                    if uploads.is_empty() || in_flight_bytes + upload.size <= budget {
+                        in_flight_bytes += upload.size;
+                        let sink = sink.clone();
+                        uploads.spawn(async move {
+                            upload_result_document(sink.as_ref(), upload).await
+                        });
+                    } else {
+                        waiting = Some(upload);
+                    }
+                }
+                if !receiving && waiting.is_none() && uploads.is_empty() {
+                    break;
+                }
+                tokio::select! {
+                    biased;
+                    Some(done) = uploads.join_next(), if !uploads.is_empty() => {
+                        let bytes = done.map_err(|err| anyhow!("Upload task failed: {err:?}"))??;
+                        in_flight_bytes -= bytes;
+                        totals.documents += 1;
+                        totals.bytes += bytes;
+                    }
+                    upload = receiver.recv(),
+                        if receiving && waiting.is_none() && uploads.len() < concurrency =>
+                    {
+                        match upload {
+                            Some(upload) => waiting = Some(upload),
+                            None => receiving = false,
+                        }
+                    }
+                }
+            }
+            Ok(totals)
+        });
+        DocumentUploader {
+            sender: Some(sender),
+            task: Some(AbortOnDrop(task)),
+            waited: std::time::Duration::ZERO,
         }
     }
 
-    /// Spawns `task` once fewer than `limit` tasks are running, failing if
-    /// one that finished in the meantime failed.
-    async fn spawn<F>(&mut self, task: F) -> Result<()>
-    where
-        F: std::future::Future<Output = Result<()>> + Send + 'static,
-    {
-        while self.tasks.len() >= self.limit {
-            self.join_next().await?;
+    async fn send(&mut self, upload: DocumentUpload) -> Result<()> {
+        let started = Instant::now();
+        let sender = self.sender.as_ref().context("The uploads are finished")?;
+        let sent = sender.send(upload).await;
+        self.waited += started.elapsed();
+        if sent.is_err() {
+            // The uploads stopped: report why.
+            self.finish().await?;
+            return Err(anyhow!("The result document uploads stopped"));
         }
-        self.tasks.spawn(task);
         Ok(())
     }
 
-    async fn join_next(&mut self) -> Result<()> {
-        match self.tasks.join_next().await {
-            Some(result) => result.map_err(|err| anyhow!("Task failed: {err:?}"))?,
-            None => Ok(()),
-        }
-    }
-
-    /// Waits for every task, failing on the first one that fails.
-    async fn join_all(&mut self) -> Result<()> {
-        while !self.tasks.is_empty() {
-            self.join_next().await?;
-        }
-        Ok(())
+    /// Waits for every queued upload.
+    async fn finish(&mut self) -> Result<UploadTotals> {
+        let started = Instant::now();
+        drop(self.sender.take());
+        let task = self.task.take().context("The uploads are finished")?;
+        let totals = task.join().await?;
+        self.waited += started.elapsed();
+        totals
     }
 }
 
@@ -1559,18 +1954,21 @@ where
 /// in batches of [`RESULT_DOCUMENTS_FLUSH_ROWS`] rows: the document rows are
 /// inserted with one statement and the results rows updated by primary key
 /// in batches. Database writes stay sequential on the transaction. Files are
-/// uploaded by spawned tasks, [`RESULT_DOCUMENTS_UPLOAD_CONCURRENCY_ENV`] at
-/// a time, while the following batches are written; [`BoundedTasks::join_all`]
-/// on `uploads` waits for them. The SQLite writes are kept in `sqlite_writes`
-/// and done by [`ResultDocumentsWriter::write_sqlite`].
+/// queued on `uploader`, which uploads (and encrypts) them
+/// [`RESULT_DOCUMENTS_UPLOAD_CONCURRENCY_ENV`] at a time while the following
+/// batches are written; [`DocumentUploader::finish`] waits for them. The
+/// SQLite writes are kept in `sqlite_writes` and done by
+/// [`ResultDocumentsWriter::write_sqlite`].
 struct ResultDocumentsWriter<'a, 't, 's> {
     hasura_transaction: &'a Transaction<'t>,
     sqlite_transaction: Option<&'a SqliteTransaction<'s>>,
     results_event_id: &'a str,
     tally_type: TallyType,
     all_reports: Vec<Report>,
-    uploads: BoundedTasks,
+    uploader: DocumentUploader,
     pending: Vec<PendingResultDocuments>,
+    /// Time spent writing document rows and results rows.
+    database_time: std::time::Duration,
     /// Encryption password by tenant and election event, read once.
     passwords: HashMap<(String, String), Option<String>>,
     area_contest_ids: Option<HashMap<AreaContestKey, Vec<Uuid>>>,
@@ -1586,7 +1984,7 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
         results_event_id: &'a str,
         tally_type: TallyType,
         all_reports: Vec<Report>,
-        upload_concurrency: usize,
+        uploader: DocumentUploader,
         sqlite_area_contest_rowids: Option<HashMap<AreaContestRowKey, Vec<i64>>>,
     ) -> Self {
         ResultDocumentsWriter {
@@ -1595,8 +1993,9 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
             results_event_id,
             tally_type,
             all_reports,
-            uploads: BoundedTasks::new(upload_concurrency),
+            uploader,
             pending: vec![],
+            database_time: std::time::Duration::ZERO,
             passwords: HashMap::new(),
             area_contest_ids: None,
             contest_ids: None,
@@ -1669,6 +2068,7 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
             return Ok(());
         }
 
+        let started = Instant::now();
         let mut new_documents: Vec<NewDocument> = vec![];
         let mut uploads: Vec<DocumentUpload> = vec![];
         let mut saved: Vec<(PendingResultDocuments, ResultDocuments)> =
@@ -1680,6 +2080,7 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
             let password = if has_documents {
                 self.encryption_password(&item.tenant_id, &item.election_event_id)
                     .await?
+                    .map(Arc::<str>::from)
             } else {
                 None
             };
@@ -1688,16 +2089,12 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
                 let Some(path) = item.path(kind) else {
                     continue;
                 };
-                // Encrypted into a copy: the tally folder is archived at the
-                // same time.
-                let encrypted_copy = password
-                    .as_ref()
-                    .map(|password| encrypt_file_to_temp(path, password))
-                    .transpose()
-                    .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?;
-                let path = match &encrypted_copy {
-                    Some(encrypted_copy) => encrypted_copy.to_string_lossy().to_string(),
-                    None => path.clone(),
+                // The uploader encrypts a copy: the tally folder is archived
+                // at the same time. The size is the encrypted copy's.
+                let plain_size = get_file_size(path)?;
+                let size = match password {
+                    Some(_) => openssl_aes_256_cbc_size(plain_size),
+                    None => plain_size,
                 };
                 let document_id = Uuid::new_v4();
                 new_documents.push(NewDocument {
@@ -1706,7 +2103,7 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
                     election_event_id: Some(parse_uuid_v4(&item.election_event_id)?),
                     name: kind.name().to_string(),
                     media_type: kind.media_type().to_string(),
-                    size: get_file_size(&path)?.try_into()?,
+                    size: size.try_into()?,
                 });
                 uploads.push(DocumentUpload {
                     key: s3::get_document_key(
@@ -1717,8 +2114,9 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
                     ),
                     name: kind.name(),
                     media_type: kind.media_type(),
-                    path,
-                    encrypted_copy,
+                    path: path.clone(),
+                    password: password.clone(),
+                    size,
                 });
                 kind.set(&mut documents, document_id.to_string());
             }
@@ -1728,16 +2126,12 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
         for chunk in new_documents.chunks(RESULTS_DOCUMENTS_BATCH_ROWS) {
             insert_documents(self.hasura_transaction, chunk).await?;
         }
-        let bucket = if uploads.is_empty() {
-            None
-        } else {
-            Some(s3::get_private_bucket()?)
-        };
+        self.record_documents(&saved).await?;
+        self.database_time += started.elapsed();
         for upload in uploads {
-            let bucket = bucket.clone().context("Missing bucket")?;
-            self.uploads.spawn(upload_document(upload, bucket)).await?;
+            self.uploader.send(upload).await?;
         }
-        self.record_documents(&saved).await
+        Ok(())
     }
 
     /// Writes each set of document ids on its results row, in Postgres and
@@ -1943,38 +2337,20 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
     }
 }
 
-/// Uploads a file to the private bucket, then removes its encrypted copy if
-/// it has one.
-async fn upload_document(upload: DocumentUpload, bucket: String) -> Result<()> {
-    let DocumentUpload {
-        key,
-        name,
-        media_type,
-        path,
-        encrypted_copy,
-    } = upload;
-    s3::upload_file_to_s3(
-        key,
-        false,
-        bucket,
-        media_type.to_string(),
-        path,
-        None,
-        Some(name.to_string()),
-    )
-    .await
-    .with_context(|| "Failed uploading file to s3")?;
-    drop(encrypted_copy);
-    Ok(())
-}
-
 /// Whether the tally reports policy rendered a report's documents. The
 /// policy can leave out the reports of each area; their area-contest rows
 /// then keep the null `documents` that save_results wrote.
+#[cfg(test)]
 fn saves_report_documents(policy: &TallyReportsPolicy, report: &ReportDataComputed) -> bool {
+    saves_documents_of(policy, report.area.is_some())
+}
+
+/// Whether the tally reports policy rendered the documents of a report with
+/// an area (`has_area`) or without one.
+fn saves_documents_of(policy: &TallyReportsPolicy, has_area: bool) -> bool {
     match policy {
         TallyReportsPolicy::ALL => true,
-        TallyReportsPolicy::NO_AREA_REPORTS => report.area.is_none(),
+        TallyReportsPolicy::NO_AREA_REPORTS => !has_area,
     }
 }
 
@@ -2109,6 +2485,7 @@ mod tests {
     mod documents_phase {
         use super::super::*;
         use super::make_test_result;
+        use std::collections::BTreeMap;
 
         fn area(id: &str) -> BasicArea {
             BasicArea {
@@ -2182,6 +2559,219 @@ mod tests {
             );
             assert_eq!(first_reports.len(), 50_000);
             assert!(elapsed < std::time::Duration::from_secs(10), "{elapsed:?}");
+        }
+
+        /// What the old loop over the report chunks pushed: each report's
+        /// documents (the policy allowing), and each area (as its last
+        /// report names it) with the blank ballots of its first report.
+        fn documents_read_from_the_chunks(
+            chunks: &[Vec<ReportDataComputed>],
+            blank_ballots_enabled: bool,
+            policy: &TallyReportsPolicy,
+            base: &PathBuf,
+        ) -> (Vec<String>, BTreeMap<String, String>) {
+            let mut pushed = vec![];
+            let mut election_areas: HashMap<String, BasicArea> = HashMap::new();
+            let mut area_blank_ballots: HashMap<String, Option<(u64, u64)>> = HashMap::new();
+            for chunk in chunks {
+                if blank_ballots_enabled {
+                    for (area_id, report) in first_report_by_area(chunk) {
+                        area_blank_ballots
+                            .entry(area_id.to_string())
+                            .or_insert_with(|| report_blank_ballots(report));
+                    }
+                }
+                for report in chunk {
+                    if let Some(area) = report.area.clone() {
+                        election_areas.insert(area.id.clone(), area);
+                    }
+                    if !saves_report_documents(policy, report) {
+                        continue;
+                    }
+                    let paths =
+                        report.get_document_paths(report.area.clone().map(|area| area.id), base);
+                    pushed.push(format!(
+                        "{:?}",
+                        PendingResultDocuments::for_report(report, paths)
+                    ));
+                }
+            }
+            let areas = election_areas
+                .into_values()
+                .map(|area| {
+                    let blank_ballots = area_blank_ballots.get(&area.id).copied().flatten();
+                    (area.id.clone(), format!("{area:?} {blank_ballots:?}"))
+                })
+                .collect();
+            (pushed, areas)
+        }
+
+        fn documents_of_the_plan(
+            chunks: &[Vec<ReportDataComputed>],
+            blank_ballots_enabled: bool,
+            policy: &TallyReportsPolicy,
+            base: &PathBuf,
+        ) -> (Vec<String>, BTreeMap<String, String>) {
+            let mut plan = ElectionDocumentsPlan::new(blank_ballots_enabled.then_some(0));
+            for chunk in chunks {
+                plan.add_reports(chunk).unwrap();
+            }
+            let pushed = plan
+                .report_documents(policy, base)
+                .map(|documents| format!("{documents:?}"))
+                .collect();
+            let areas = plan
+                .areas
+                .iter()
+                .enumerate()
+                .map(|(index, area)| {
+                    let blank_ballots = plan
+                        .area_blank_ballots
+                        .get(&(index as u32))
+                        .copied()
+                        .flatten();
+                    (area.id.clone(), format!("{area:?} {blank_ballots:?}"))
+                })
+                .collect();
+            (pushed, areas)
+        }
+
+        /// Reports whose areas are named differently by different reports
+        /// and whose blank ballots differ, some files present on disk.
+        fn varied_reports(base: &Path) -> Vec<ReportDataComputed> {
+            let mut reports = reports(9, 50);
+            for (index, report) in reports.iter_mut().enumerate() {
+                if let Some(area) = report.area.as_mut() {
+                    area.name = format!("{} as report {index} names it", area.id);
+                }
+                report.contest_result = Some(velvet::pipes::do_tally::ContestResult {
+                    total_votes: index as u64 * 3,
+                    extended_metrics: (index % 4 != 1).then(|| {
+                        velvet::pipes::do_tally::ExtendedMetricsContest {
+                            total_blank_ballots: index as u64,
+                            ..Default::default()
+                        }
+                    }),
+                    ..Default::default()
+                });
+                let contest = report.contest.as_ref().unwrap();
+                let paths = contest_document_paths(
+                    base,
+                    &report.election_id,
+                    &contest.id,
+                    report.area.as_ref().map(|area| area.id.as_str()),
+                );
+                let folder = Path::new(base).join(format!(
+                    "output/velvet-generate-reports/election__{}/contest__{}{}",
+                    report.election_id,
+                    contest.id,
+                    report
+                        .area
+                        .as_ref()
+                        .map(|area| format!("/area__{}", area.id))
+                        .unwrap_or_default()
+                ));
+                assert!(paths.json.is_none());
+                fs::create_dir_all(&folder).unwrap();
+                if index % 2 == 0 {
+                    fs::write(folder.join(OUTPUT_JSON), "{}").unwrap();
+                }
+                if index % 3 == 0 {
+                    fs::write(folder.join(OUTPUT_HTML), "<html/>").unwrap();
+                }
+            }
+            reports
+        }
+
+        /// The plan kept while the results tables are written gives the
+        /// documents the second read of the reports gave, for any chunking,
+        /// policy and blank ballots setting.
+        #[test]
+        fn planned_documents_are_the_documents_read_from_the_reports() {
+            let base = tempfile::tempdir().unwrap();
+            let base_path = base.path().to_path_buf();
+            let reports = varied_reports(base.path());
+            for chunk_reports in [1, 7, 64, reports.len()] {
+                let chunks: Vec<Vec<ReportDataComputed>> = reports
+                    .chunks(chunk_reports)
+                    .map(|chunk| chunk.to_vec())
+                    .collect();
+                for policy in [TallyReportsPolicy::ALL, TallyReportsPolicy::NO_AREA_REPORTS] {
+                    for blank_ballots_enabled in [false, true] {
+                        let expected = documents_read_from_the_chunks(
+                            &chunks,
+                            blank_ballots_enabled,
+                            &policy,
+                            &base_path,
+                        );
+                        assert!(expected.0.len() >= 9);
+                        assert_eq!(expected.1.len(), 50);
+                        assert_eq!(
+                            documents_of_the_plan(
+                                &chunks,
+                                blank_ballots_enabled,
+                                &policy,
+                                &base_path
+                            ),
+                            expected,
+                            "chunks of {chunk_reports}, {policy:?}, blank ballots {blank_ballots_enabled}"
+                        );
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn contest_document_paths_are_the_report_document_paths() {
+            let base = tempfile::tempdir().unwrap();
+            let base_path = base.path().to_path_buf();
+            for report in varied_reports(base.path()) {
+                let contest = report.contest.as_ref().unwrap();
+                let area_id = report.area.as_ref().map(|area| area.id.clone());
+                assert_eq!(
+                    contest_document_paths(
+                        base.path(),
+                        &report.election_id,
+                        &contest.id,
+                        area_id.as_deref()
+                    ),
+                    report.get_document_paths(area_id.clone(), &base_path)
+                );
+            }
+        }
+
+        #[test]
+        fn a_report_without_a_contest_fails_the_plan() {
+            let mut report = reports(1, 0).remove(0);
+            report.contest = None;
+            assert!(ElectionDocumentsPlan::new(None)
+                .add_reports(&[report])
+                .is_err());
+        }
+
+        /// A plan holds a few bytes per report, not the reports.
+        #[test]
+        fn a_plan_of_hundreds_of_thousands_of_reports_is_small_and_fast() {
+            let template = reports(1, 0).remove(0);
+            let started = std::time::Instant::now();
+            let mut plan = ElectionDocumentsPlan::new(Some(0));
+            for contest in 0..300 {
+                let chunk: Vec<ReportDataComputed> = (0..1_000)
+                    .map(|area_index| {
+                        let mut report = template.clone();
+                        report.contest.as_mut().unwrap().id = format!("contest-{contest}");
+                        report.area = Some(area(&format!("area-{area_index}")));
+                        report
+                    })
+                    .collect();
+                plan.add_reports(&chunk).unwrap();
+            }
+            let elapsed = started.elapsed();
+            println!("300,000 reports planned in {elapsed:?}");
+            assert_eq!(plan.reports.len(), 300_000);
+            assert_eq!(plan.contests.len(), 300);
+            assert_eq!(plan.areas.len(), 1_000);
+            assert!(elapsed < std::time::Duration::from_secs(60), "{elapsed:?}");
         }
 
         #[test]
@@ -2273,11 +2863,11 @@ mod tests {
         }
 
         #[test]
-        fn upload_concurrency_defaults_to_sixteen() {
-            assert_eq!(upload_concurrency_from(None), 16);
-            assert_eq!(upload_concurrency_from(Some("")), 16);
-            assert_eq!(upload_concurrency_from(Some("0")), 16);
-            assert_eq!(upload_concurrency_from(Some("many")), 16);
+        fn upload_concurrency_defaults_to_sixty_four() {
+            assert_eq!(upload_concurrency_from(None), 64);
+            assert_eq!(upload_concurrency_from(Some("")), 64);
+            assert_eq!(upload_concurrency_from(Some("0")), 64);
+            assert_eq!(upload_concurrency_from(Some("many")), 64);
             assert_eq!(upload_concurrency_from(Some(" 4 ")), 4);
         }
     }
@@ -2972,11 +3562,432 @@ mod tests {
         }
     }
 
+    mod uploads {
+        use super::super::*;
+        use crate::services::consolidation::aes_256_cbc_encrypt::decrypt_file_aes_256_cbc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Mutex;
+        use std::time::Duration;
+
+        const PASSWORD: &str = "test-password";
+
+        /// An upload as the bucket receives it.
+        #[derive(Debug, Clone, PartialEq, Eq)]
+        struct Received {
+            key: String,
+            media_type: &'static str,
+            disposition: String,
+            body: Vec<u8>,
+            streamed: bool,
+        }
+
+        /// Keeps what is uploaded; optionally waits `latency` per upload and
+        /// refuses the key `fail_key`.
+        #[derive(Default)]
+        struct RecordingSink {
+            received: Mutex<Vec<Received>>,
+            latency: Duration,
+            fail_key: Option<String>,
+            running: AtomicUsize,
+            most_running: AtomicUsize,
+        }
+
+        impl RecordingSink {
+            fn with_latency(latency: Duration) -> Self {
+                RecordingSink {
+                    latency,
+                    ..Default::default()
+                }
+            }
+
+            async fn receive(
+                &self,
+                upload: &DocumentUpload,
+                body: Vec<u8>,
+                streamed: bool,
+            ) -> Result<()> {
+                let now = self.running.fetch_add(1, Ordering::SeqCst) + 1;
+                self.most_running.fetch_max(now, Ordering::SeqCst);
+                if !self.latency.is_zero() {
+                    tokio::time::sleep(self.latency).await;
+                }
+                self.running.fetch_sub(1, Ordering::SeqCst);
+                if self.fail_key.as_deref() == Some(upload.key.as_str()) {
+                    return Err(anyhow!("upload refused"));
+                }
+                self.received.lock().unwrap().push(Received {
+                    key: upload.key.clone(),
+                    media_type: upload.media_type,
+                    disposition: attachment_disposition(upload.name),
+                    body,
+                    streamed,
+                });
+                Ok(())
+            }
+        }
+
+        impl DocumentSink for Arc<RecordingSink> {
+            fn put(&self, upload: &DocumentUpload, body: Vec<u8>) -> BoxFuture<'_, Result<()>> {
+                let upload = upload.clone();
+                Box::pin(async move { self.receive(&upload, body, false).await })
+            }
+
+            fn put_file(&self, upload: &DocumentUpload, path: String) -> BoxFuture<'_, Result<()>> {
+                let upload = upload.clone();
+                Box::pin(async move {
+                    let body = fs::read(&path)?;
+                    self.receive(&upload, body, true).await
+                })
+            }
+        }
+
+        fn write_files(folder: &Path, count: usize, size: usize) -> Vec<String> {
+            (0..count)
+                .map(|index| {
+                    let path = folder.join(format!("document-{index}.json"));
+                    let content: Vec<u8> = (0..size + index % 37)
+                        .map(|byte| ((byte * 7 + index) % 251) as u8)
+                        .collect();
+                    fs::write(&path, content).unwrap();
+                    path.to_string_lossy().to_string()
+                })
+                .collect()
+        }
+
+        /// The upload the writer queues for a file, as its flush does.
+        fn upload_of(path: &str, index: usize, password: Option<&str>) -> DocumentUpload {
+            let kind = [ResultDocumentKind::Json, ResultDocumentKind::Html][index % 2];
+            let plain_size = get_file_size(path).unwrap();
+            DocumentUpload {
+                key: s3::get_document_key("tenant", Some("event"), &index.to_string(), kind.name()),
+                name: kind.name(),
+                media_type: kind.media_type(),
+                path: path.to_string(),
+                password: password.map(Arc::<str>::from),
+                size: match password {
+                    Some(_) => openssl_aes_256_cbc_size(plain_size),
+                    None => plain_size,
+                },
+            }
+        }
+
+        async fn upload_all(
+            sink: Arc<RecordingSink>,
+            uploads: Vec<DocumentUpload>,
+            concurrency: usize,
+        ) -> Result<UploadTotals> {
+            let mut uploader =
+                DocumentUploader::start(sink, concurrency, 8, RESULT_DOCUMENTS_IN_FLIGHT_BYTES);
+            for upload in uploads {
+                uploader.send(upload).await?;
+            }
+            uploader.finish().await
+        }
+
+        fn sorted(received: &Mutex<Vec<Received>>) -> Vec<Received> {
+            let mut received = received.lock().unwrap().clone();
+            received.sort_by(|left, right| left.key.cmp(&right.key));
+            received
+        }
+
+        /// What the old upload sent for a file: `upload_file_to_s3` of the
+        /// file (or of its encrypted copy) with the document's key, media
+        /// type and name as the download name.
+        fn old_upload(upload: &DocumentUpload) -> Received {
+            Received {
+                key: upload.key.clone(),
+                media_type: upload.media_type,
+                disposition: format!("attachment; filename=\"{}\"", upload.name),
+                body: fs::read(&upload.path).unwrap(),
+                streamed: false,
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn unencrypted_documents_are_uploaded_as_the_files_are() {
+            let folder = tempfile::tempdir().unwrap();
+            let files = write_files(folder.path(), 300, 200);
+            let uploads: Vec<DocumentUpload> = files
+                .iter()
+                .enumerate()
+                .map(|(index, path)| upload_of(path, index, None))
+                .collect();
+            let mut expected: Vec<Received> = uploads.iter().map(old_upload).collect();
+            expected.sort_by(|left, right| left.key.cmp(&right.key));
+            let sink = Arc::new(RecordingSink::default());
+            let totals = upload_all(sink.clone(), uploads, 7).await.unwrap();
+            assert_eq!(sorted(&sink.received), expected);
+            assert_eq!(totals.documents, 300);
+            assert_eq!(
+                totals.bytes,
+                expected
+                    .iter()
+                    .map(|received| received.body.len() as u64)
+                    .sum::<u64>()
+            );
+        }
+
+        /// Encrypted documents decrypt, with the existing decryption, to the
+        /// files, and have the size their document rows record. The folder
+        /// isn't changed and no copy is left.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn encrypted_documents_decrypt_to_the_files() {
+            let folder = tempfile::tempdir().unwrap();
+            let files = write_files(folder.path(), 40, 100);
+            let before: Vec<Vec<u8>> = files.iter().map(|path| fs::read(path).unwrap()).collect();
+            let uploads: Vec<DocumentUpload> = files
+                .iter()
+                .enumerate()
+                .map(|(index, path)| upload_of(path, index, Some(PASSWORD)))
+                .collect();
+            let sizes: HashMap<String, u64> = uploads
+                .iter()
+                .map(|upload| (upload.key.clone(), upload.size))
+                .collect();
+            let paths: HashMap<String, String> = uploads
+                .iter()
+                .map(|upload| (upload.key.clone(), upload.path.clone()))
+                .collect();
+            let sink = Arc::new(RecordingSink::default());
+            upload_all(sink.clone(), uploads, 5).await.unwrap();
+            let scratch = tempfile::tempdir().unwrap();
+            let received = sorted(&sink.received);
+            assert_eq!(received.len(), 40);
+            for upload in received {
+                assert_eq!(upload.body.len() as u64, sizes[&upload.key]);
+                let encrypted = scratch.path().join("encrypted");
+                let decrypted = scratch.path().join("decrypted");
+                fs::write(&encrypted, &upload.body).unwrap();
+                decrypt_file_aes_256_cbc(
+                    &encrypted.to_string_lossy(),
+                    &decrypted.to_string_lossy(),
+                    PASSWORD,
+                )
+                .unwrap();
+                assert_eq!(
+                    fs::read(&decrypted).unwrap(),
+                    fs::read(&paths[&upload.key]).unwrap()
+                );
+            }
+            let after: Vec<Vec<u8>> = files.iter().map(|path| fs::read(path).unwrap()).collect();
+            assert_eq!(before, after);
+            assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 40);
+        }
+
+        /// A document above the in-memory limit is streamed from the file, or
+        /// from an encrypted copy that is removed afterwards.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_large_document_is_streamed_from_a_file() {
+            let folder = tempfile::tempdir().unwrap();
+            let path = folder.path().join("large.json");
+            let content: Vec<u8> = (0..RESULT_DOCUMENT_IN_MEMORY_BYTES as usize + 1_000)
+                .map(|byte| (byte % 253) as u8)
+                .collect();
+            fs::write(&path, &content).unwrap();
+            let path = path.to_string_lossy().to_string();
+            for password in [None, Some(PASSWORD)] {
+                let sink = Arc::new(RecordingSink::default());
+                upload_all(sink.clone(), vec![upload_of(&path, 0, password)], 2)
+                    .await
+                    .unwrap();
+                let received = sorted(&sink.received);
+                assert_eq!(received.len(), 1);
+                assert!(received[0].streamed);
+                match password {
+                    None => assert_eq!(received[0].body, content),
+                    Some(_) => assert_eq!(
+                        received[0].body.len() as u64,
+                        openssl_aes_256_cbc_size(content.len() as u64)
+                    ),
+                }
+            }
+            assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 1);
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn uploads_run_at_most_the_concurrency_at_once() {
+            let folder = tempfile::tempdir().unwrap();
+            let files = write_files(folder.path(), 60, 10);
+            let sink = Arc::new(RecordingSink::with_latency(Duration::from_millis(5)));
+            let uploads = files
+                .iter()
+                .enumerate()
+                .map(|(index, path)| upload_of(path, index, None))
+                .collect();
+            upload_all(sink.clone(), uploads, 3).await.unwrap();
+            assert_eq!(sink.received.lock().unwrap().len(), 60);
+            let most = sink.most_running.load(Ordering::SeqCst);
+            assert!(most <= 3 && most >= 2, "{most}");
+        }
+
+        /// Uploads whose sizes add up past the bytes budget wait for each
+        /// other; one larger than the budget still goes, alone.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn uploads_stay_within_the_bytes_budget() {
+            let folder = tempfile::tempdir().unwrap();
+            let mut files = write_files(folder.path(), 30, 100);
+            let large = folder.path().join("large.json");
+            fs::write(&large, vec![7u8; 1_000]).unwrap();
+            files.insert(10, large.to_string_lossy().to_string());
+            let sink = Arc::new(RecordingSink::with_latency(Duration::from_millis(5)));
+            let mut uploader = DocumentUploader::start(sink.clone(), 64, 8, 300);
+            for (index, path) in files.iter().enumerate() {
+                uploader.send(upload_of(path, index, None)).await.unwrap();
+            }
+            let totals = uploader.finish().await.unwrap();
+            assert_eq!(totals.documents, 31);
+            assert_eq!(sink.most_running.load(Ordering::SeqCst), 2);
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+        async fn a_failed_upload_fails_the_uploads() {
+            let folder = tempfile::tempdir().unwrap();
+            let files = write_files(folder.path(), 50, 10);
+            let uploads: Vec<DocumentUpload> = files
+                .iter()
+                .enumerate()
+                .map(|(index, path)| upload_of(path, index, None))
+                .collect();
+            let sink = Arc::new(RecordingSink {
+                fail_key: Some(uploads[3].key.clone()),
+                ..Default::default()
+            });
+            let error = upload_all(sink, uploads, 2).await.unwrap_err();
+            assert!(format!("{error:?}").contains("upload refused"), "{error:?}");
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_file_that_changed_size_fails_the_uploads() {
+            let folder = tempfile::tempdir().unwrap();
+            let files = write_files(folder.path(), 1, 10);
+            let upload = upload_of(&files[0], 0, None);
+            fs::write(&files[0], "longer than it was when it was queued").unwrap();
+            let error = upload_all(Arc::new(RecordingSink::default()), vec![upload], 2)
+                .await
+                .unwrap_err();
+            assert!(format!("{error:?}").contains("changed while it was saved"));
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_missing_file_fails_the_uploads() {
+            let folder = tempfile::tempdir().unwrap();
+            let files = write_files(folder.path(), 1, 10);
+            let upload = upload_of(&files[0], 0, None);
+            fs::remove_file(&files[0]).unwrap();
+            assert!(
+                upload_all(Arc::new(RecordingSink::default()), vec![upload], 2)
+                    .await
+                    .is_err()
+            );
+        }
+
+        /// Timing model of the documents phase without S3: batches of
+        /// [`RESULT_DOCUMENTS_FLUSH_ROWS`] rows (two documents each), each
+        /// costing `database` of database writes, and uploads costing
+        /// `latency` each. The old writer spawned a batch's uploads,
+        /// `concurrency` at a time, before going on to the next batch, so
+        /// every batch's database time added to its uploads; the uploader
+        /// lets the next batches' database writes run while they upload.
+        async fn old_documents_phase(
+            uploads: &[DocumentUpload],
+            sink: Arc<RecordingSink>,
+            concurrency: usize,
+            database: Duration,
+        ) -> Duration {
+            let started = Instant::now();
+            let mut tasks: tokio::task::JoinSet<Result<u64>> = tokio::task::JoinSet::new();
+            for batch in uploads.chunks(RESULT_DOCUMENTS_FLUSH_ROWS * 2) {
+                tokio::time::sleep(database).await;
+                for upload in batch {
+                    while tasks.len() >= concurrency {
+                        tasks.join_next().await.unwrap().unwrap().unwrap();
+                    }
+                    let (sink, upload) = (sink.clone(), upload.clone());
+                    tasks.spawn(async move { upload_result_document(&sink, upload).await });
+                }
+            }
+            while let Some(done) = tasks.join_next().await {
+                done.unwrap().unwrap();
+            }
+            started.elapsed()
+        }
+
+        async fn new_documents_phase(
+            uploads: &[DocumentUpload],
+            sink: Arc<RecordingSink>,
+            concurrency: usize,
+            database: Duration,
+        ) -> Duration {
+            let started = Instant::now();
+            let mut uploader = DocumentUploader::start(
+                sink,
+                concurrency,
+                RESULT_DOCUMENTS_UPLOAD_QUEUE,
+                RESULT_DOCUMENTS_IN_FLIGHT_BYTES,
+            );
+            for batch in uploads.chunks(RESULT_DOCUMENTS_FLUSH_ROWS * 2) {
+                tokio::time::sleep(database).await;
+                for upload in batch {
+                    uploader.send(upload.clone()).await.unwrap();
+                }
+            }
+            uploader.finish().await.unwrap();
+            started.elapsed()
+        }
+
+        /// 20,000 small files, 1 ms per upload, 40 ms of database writes per
+        /// batch of 1,000 documents.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+        async fn queued_uploads_overlap_the_database_writes() {
+            let folder = tempfile::tempdir().unwrap();
+            let files = write_files(folder.path(), 20_000, 300);
+            let uploads: Vec<DocumentUpload> = files
+                .iter()
+                .enumerate()
+                .map(|(index, path)| upload_of(path, index, None))
+                .collect();
+            let latency = Duration::from_millis(1);
+            let database = Duration::from_millis(40);
+            let old = old_documents_phase(
+                &uploads,
+                Arc::new(RecordingSink::with_latency(latency)),
+                DEFAULT_RESULT_DOCUMENTS_UPLOAD_CONCURRENCY_BEFORE,
+                database,
+            )
+            .await;
+            let new_same_concurrency = new_documents_phase(
+                &uploads,
+                Arc::new(RecordingSink::with_latency(latency)),
+                DEFAULT_RESULT_DOCUMENTS_UPLOAD_CONCURRENCY_BEFORE,
+                database,
+            )
+            .await;
+            let sink = Arc::new(RecordingSink::with_latency(latency));
+            let new = new_documents_phase(
+                &uploads,
+                sink.clone(),
+                DEFAULT_RESULT_DOCUMENTS_UPLOAD_CONCURRENCY,
+                database,
+            )
+            .await;
+            println!(
+                "20,000 uploads: old writer {old:?}; uploader at {} {new_same_concurrency:?}; \
+                 at {} {new:?}",
+                DEFAULT_RESULT_DOCUMENTS_UPLOAD_CONCURRENCY_BEFORE,
+                DEFAULT_RESULT_DOCUMENTS_UPLOAD_CONCURRENCY,
+            );
+            assert_eq!(sink.received.lock().unwrap().len(), 20_000);
+            assert!(
+                new_same_concurrency < old,
+                "{new_same_concurrency:?} vs {old:?}"
+            );
+            assert!(new * 2 < old, "{new:?} vs {old:?}");
+        }
+    }
+
     mod deferred_writes {
         use super::super::*;
         use rusqlite::Connection;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::Arc;
 
         #[test]
         fn document_ids_hold_the_documents_the_writer_saves() {
@@ -2995,55 +4006,6 @@ mod tests {
                 ..Default::default()
             })
             .is_err());
-        }
-
-        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        async fn bounded_tasks_run_at_most_the_limit_at_once() {
-            let running = Arc::new(AtomicUsize::new(0));
-            let most = Arc::new(AtomicUsize::new(0));
-            let done = Arc::new(AtomicUsize::new(0));
-            let mut tasks = BoundedTasks::new(3);
-            for _ in 0..20 {
-                let (running, most, done) = (running.clone(), most.clone(), done.clone());
-                tasks
-                    .spawn(async move {
-                        let now = running.fetch_add(1, Ordering::SeqCst) + 1;
-                        most.fetch_max(now, Ordering::SeqCst);
-                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-                        running.fetch_sub(1, Ordering::SeqCst);
-                        done.fetch_add(1, Ordering::SeqCst);
-                        Ok(())
-                    })
-                    .await
-                    .unwrap();
-                assert!(tasks.tasks.len() <= 3);
-            }
-            tasks.join_all().await.unwrap();
-            assert_eq!(done.load(Ordering::SeqCst), 20);
-            assert!(most.load(Ordering::SeqCst) <= 3);
-        }
-
-        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        async fn a_failed_task_fails_the_bounded_tasks() {
-            let mut tasks = BoundedTasks::new(2);
-            tasks.spawn(async { Ok(()) }).await.unwrap();
-            tasks
-                .spawn(async { Err(anyhow!("upload refused")) })
-                .await
-                .unwrap();
-            let mut failed = false;
-            for _ in 0..5 {
-                failed |= tasks.spawn(async { Ok(()) }).await.is_err();
-            }
-            failed |= tasks.join_all().await.is_err();
-            assert!(failed);
-
-            let mut panicking = BoundedTasks::new(2);
-            panicking
-                .spawn(async { panic!("task panicked") })
-                .await
-                .unwrap();
-            assert!(panicking.join_all().await.is_err());
         }
 
         const TENANT: &str = "tenant";
