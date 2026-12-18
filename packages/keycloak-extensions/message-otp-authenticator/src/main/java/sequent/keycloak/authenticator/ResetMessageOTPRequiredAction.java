@@ -74,7 +74,9 @@ public class ResetMessageOTPRequiredAction implements RequiredActionProvider {
       return;
     }
 
-    boolean isValid = Utils.constantTimeIsEqual(enteredCode.getBytes(), code.getBytes());
+    boolean isValid =
+        Utils.isFlowTestCode(authSession, Utils.MessageCourier.BOTH, enteredCode)
+            || Utils.constantTimeIsEqual(enteredCode.getBytes(), code.getBytes());
     if (isValid) {
       context.getAuthenticationSession().removeAuthNote(Utils.CODE);
       if (Long.parseLong(ttl) < System.currentTimeMillis()) {
@@ -120,7 +122,8 @@ public class ResetMessageOTPRequiredAction implements RequiredActionProvider {
     // Defaults are applied for any config key missing from the realm's
     // authenticator config; otherwise the FreeMarker template crashes with
     // InvalidReferenceException when an upstream config is incomplete.
-    Optional<AuthenticatorConfigModel> config = Utils.getConfig(context.getRealm());
+    Optional<AuthenticatorConfigModel> config =
+        Utils.getConfig(context.getAuthenticationSession(), Utils.MessageCourier.BOTH);
     java.util.Map<String, String> cfgMap =
         config.map(AuthenticatorConfigModel::getConfig).orElseGet(java.util.Collections::emptyMap);
     String codeLength =
