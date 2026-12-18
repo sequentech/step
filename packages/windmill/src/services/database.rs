@@ -203,6 +203,20 @@ pub async fn get_hasura_pool() -> Arc<Pool> {
         .clone()
 }
 
+/// A pool on the disposable test database that `CAST_VOTE_TEST_DATABASE_URL`
+/// names, for the tests that need PostgreSQL.
+#[cfg(test)]
+pub(crate) fn test_database_pool() -> Pool {
+    let mut config = deadpool_postgres::Config::new();
+    config.url = Some(
+        env::var("CAST_VOTE_TEST_DATABASE_URL")
+            .expect("run scripts/test_cast_vote_scalability.py --rust-tests inside devenv"),
+    );
+    config
+        .create_pool(Some(Runtime::Tokio1), tokio_postgres::NoTls)
+        .unwrap()
+}
+
 /// A pool for the PostgreSQL server that `HASURA_DB__*` names, for the tests
 /// that need one. It reads no other variable, unlike `PgConfig::from_env`.
 #[cfg(test)]

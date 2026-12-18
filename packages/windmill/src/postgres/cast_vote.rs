@@ -2,7 +2,11 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::services::cast_votes::{CastVote, CastVoteStatus};
-use anyhow::{anyhow, Result};
+use crate::services::vote_notifications::event::Vote;
+use crate::services::vote_notifications::marker::{
+    Marker, Overdue, Status as MarkerStatus, MARKER_ANNOTATION,
+};
+use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
 use sequent_core::ballot::VotingStatusChannel;
 use sequent_core::services::uuid_validation::parse_uuid_v4;
@@ -12,6 +16,7 @@ use sequent_core::types::public_ballot_lookup::{
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::HashMap;
+use std::time::Duration;
 use tokio_postgres::row::Row;
 use tracing::instrument;
 use uuid::Uuid;
@@ -21,6 +26,8 @@ struct CastVoteAnnotations<'a> {
     ip: Option<&'a str>,
     country: Option<&'a str>,
     voting_channel: VotingStatusChannel,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    vote_notification: Option<&'a Value>,
 }
 
 #[derive(Clone, Copy)]
@@ -142,11 +149,13 @@ fn cast_vote_annotations(
     voter_ip: &Option<String>,
     voter_country: &Option<String>,
     voting_channel: VotingStatusChannel,
+    vote_notification: Option<&Value>,
 ) -> Result<Value> {
     Ok(serde_json::to_value(CastVoteAnnotations {
         ip: voter_ip.as_deref(),
         country: voter_country.as_deref(),
         voting_channel,
+        vote_notification,
     })?)
 }
 
@@ -174,6 +183,7 @@ pub async fn insert_cast_vote(
     voting_channel: VotingStatusChannel,
     initial_status: CastVoteStatus,
     ciphertext_fingerprints: &[String],
+    vote_notification: Option<&Value>,
 ) -> Result<CastVote> {
     let status = initial_status.to_string();
     let statement = hasura_transaction
@@ -203,7 +213,8 @@ pub async fn insert_cast_vote(
         )
         .await?;
 
-    let annotations = cast_vote_annotations(voter_ip, voter_country, voting_channel)?;
+    let annotations =
+        cast_vote_annotations(voter_ip, voter_country, voting_channel, vote_notification)?;
 
     let rows: Vec<Row> = hasura_transaction
         .query(
@@ -255,18 +266,43 @@ pub async fn insert_cast_vote(
 mod tests {
     use super::*;
 
+    /// The condition of `idx_cast_vote_notification_pending` (migration
+    /// `1795400000000_cast_vote_notification_pending_index`).
+    #[test]
+    fn take_overdue_names_the_pending_marker_as_its_index_does() {
+        let condition = format!(
+            "annotations->'{MARKER_ANNOTATION}'->>'status' = '{}'",
+            MarkerStatus::Pending
+        );
+        let statement = include_str!("sql/take_overdue_cast_vote_notifications.sql");
+        assert!(statement.contains(&condition), "{statement}");
+        assert!(statement.contains(&format!("'{{{MARKER_ANNOTATION},next_attempt_at}}'")));
+    }
+
     #[test]
     fn cast_vote_annotations_include_voting_channel() {
         let annotations = cast_vote_annotations(
             &Some("203.0.113.1".to_string()),
             &Some("CO".to_string()),
             VotingStatusChannel::TELEPHONE,
+            None,
         )
         .unwrap();
 
         assert_eq!(annotations["ip"], "203.0.113.1");
         assert_eq!(annotations["country"], "CO");
         assert_eq!(annotations["voting_channel"], "TELEPHONE");
+        assert!(annotations.get("vote_notification").is_none());
+    }
+
+    #[test]
+    fn cast_vote_annotations_include_the_vote_notification_marker() {
+        let marker = serde_json::json!({"status": "pending", "attempts": 0});
+        let annotations =
+            cast_vote_annotations(&None, &None, VotingStatusChannel::ONLINE, Some(&marker))
+                .unwrap();
+
+        assert_eq!(annotations["vote_notification"], marker);
     }
 }
 
@@ -793,4 +829,222 @@ pub async fn get_cast_votes_by_election_id(
         .collect::<Result<Vec<CastVote>>>()?;
 
     Ok(cast_votes)
+}
+
+/// A vote as vote notifications read it, or `None` when it does not exist or
+/// lacks the election, area, voter or time they need.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_cast_vote_for_notification(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    cast_vote_id: &Uuid,
+) -> Result<Option<Vote>> {
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                SELECT
+                    id,
+                    tenant_id,
+                    election_event_id,
+                    election_id,
+                    area_id,
+                    voter_id_string,
+                    status,
+                    created_at,
+                    annotations
+                FROM sequent_backend.cast_vote
+                WHERE
+                    tenant_id = $1 AND
+                    election_event_id = $2 AND
+                    id = $3 AND
+                    election_id IS NOT NULL AND
+                    area_id IS NOT NULL AND
+                    voter_id_string IS NOT NULL AND
+                    created_at IS NOT NULL
+            "#,
+        )
+        .await
+        .context("Error reading the vote")?;
+
+    hasura_transaction
+        .query_opt(&statement, &[tenant_id, election_event_id, cast_vote_id])
+        .await
+        .context("Error reading the vote")?
+        .map(Vote::try_from)
+        .transpose()
+}
+
+/// The valid votes of an election event that vote notifications can read,
+/// oldest first.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn get_valid_cast_votes_for_notification(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+) -> Result<Vec<Vote>> {
+    let status = CastVoteStatus::Valid.to_string();
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                SELECT
+                    id,
+                    tenant_id,
+                    election_event_id,
+                    election_id,
+                    area_id,
+                    voter_id_string,
+                    status,
+                    created_at,
+                    annotations
+                FROM sequent_backend.cast_vote
+                WHERE
+                    tenant_id = $1 AND
+                    election_event_id = $2 AND
+                    status = $3 AND
+                    election_id IS NOT NULL AND
+                    area_id IS NOT NULL AND
+                    voter_id_string IS NOT NULL AND
+                    created_at IS NOT NULL
+                ORDER BY created_at, id
+            "#,
+        )
+        .await
+        .context("Error reading the election event's votes")?;
+
+    hasura_transaction
+        .query(&statement, &[tenant_id, election_event_id, &status])
+        .await
+        .context("Error reading the election event's votes")?
+        .into_iter()
+        .map(Vote::try_from)
+        .collect()
+}
+
+/// The id, election and annotations of each valid vote of a voter in an
+/// election event, in the order they were cast.
+#[instrument(skip(hasura_transaction, voter_id_string), err)]
+pub async fn get_voter_valid_cast_vote_annotations(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    voter_id_string: &str,
+) -> Result<Vec<(Uuid, Uuid, Option<Value>)>> {
+    let status = CastVoteStatus::Valid.to_string();
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                SELECT id, election_id, annotations
+                FROM sequent_backend.cast_vote
+                WHERE
+                    tenant_id = $1 AND
+                    election_event_id = $2 AND
+                    voter_id_string = $3 AND
+                    status = $4 AND
+                    election_id IS NOT NULL
+                ORDER BY created_at, id
+            "#,
+        )
+        .await
+        .context("Error reading the voter's votes")?;
+
+    hasura_transaction
+        .query(
+            &statement,
+            &[tenant_id, election_event_id, &voter_id_string, &status],
+        )
+        .await
+        .context("Error reading the voter's votes")?
+        .into_iter()
+        .map(|row| {
+            Ok((
+                row.try_get("id")?,
+                row.try_get("election_id")?,
+                row.try_get("annotations")?,
+            ))
+        })
+        .collect()
+}
+
+/// Replaces the vote notification marker of a vote, as long as it is still
+/// pending with `seen_attempts` attempts: a vote sent twice has two tasks, and
+/// only the first to write goes on. Returns whether it was written.
+#[instrument(skip(hasura_transaction, marker), err)]
+pub async fn compare_and_set_cast_vote_notification_marker(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+    cast_vote_id: &Uuid,
+    seen_attempts: u32,
+    marker: &Marker,
+) -> Result<bool> {
+    let marker = serde_json::to_value(marker)?;
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                UPDATE sequent_backend.cast_vote
+                SET annotations = jsonb_set(annotations, ARRAY[$4::text], $5::jsonb)
+                WHERE
+                    tenant_id = $1 AND
+                    election_event_id = $2 AND
+                    id = $3 AND
+                    annotations->$4::text->>'status' = $6 AND
+                    COALESCE((annotations->$4::text->>'attempts')::bigint, 0) = $7
+            "#,
+        )
+        .await
+        .context("Error writing the vote's notification marker")?;
+
+    let written = hasura_transaction
+        .execute(
+            &statement,
+            &[
+                tenant_id,
+                election_event_id,
+                cast_vote_id,
+                &MARKER_ANNOTATION,
+                &marker,
+                &MarkerStatus::Pending.to_string(),
+                &i64::from(seen_attempts),
+            ],
+        )
+        .await
+        .context("Error writing the vote's notification marker")?;
+    Ok(written == 1)
+}
+
+/// Takes up to `limit` votes whose pending vote notification marker is
+/// overdue by `overdue_after`, oldest first, and makes their next attempt due
+/// now, so that they are not taken again until they are overdue once more. A
+/// vote that was never attempted is due from its casting.
+///
+/// The statement names the marker's annotation and status literally, not as
+/// parameters, so that the planner can match the condition of the
+/// `idx_cast_vote_notification_pending` index.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn take_overdue_cast_vote_notifications(
+    hasura_transaction: &Transaction<'_>,
+    overdue_after: Duration,
+    limit: i64,
+) -> Result<Vec<Overdue>> {
+    let statement = hasura_transaction
+        .prepare(include_str!("sql/take_overdue_cast_vote_notifications.sql"))
+        .await
+        .context("Error taking the votes with an overdue notification")?;
+
+    hasura_transaction
+        .query(&statement, &[&overdue_after.as_secs_f64(), &limit])
+        .await
+        .context("Error taking the votes with an overdue notification")?
+        .into_iter()
+        .map(|row| {
+            let attempts: i64 = row.try_get("attempts")?;
+            Ok(Overdue {
+                tenant_id: row.try_get("tenant_id")?,
+                election_event_id: row.try_get("election_event_id")?,
+                cast_vote_id: row.try_get("id")?,
+                attempts: u32::try_from(attempts).unwrap_or(u32::MAX),
+            })
+        })
+        .collect()
 }
