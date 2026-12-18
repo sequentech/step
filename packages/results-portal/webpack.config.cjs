@@ -31,11 +31,19 @@ class InterpolateHtmlPlugin {
 }
 
 module.exports = function (env, argv) {
+    const isProduction = argv.mode === "production"
     return {
         mode: argv.mode,
         entry: path.resolve(__dirname, "src/index.tsx"),
         output: {
-            filename: "index.js",
+            // Production files carry a content hash and live under assets/,
+            // so nginx can mark them immutable (see ../default.conf) and a
+            // deploy can never be served a stale cached bundle.
+            filename: isProduction ? "assets/[name].[contenthash].js" : "index.js",
+            chunkFilename: isProduction
+                ? "assets/[name].[contenthash].js"
+                : "[name].chunk.js",
+            assetModuleFilename: "assets/[hash][ext][query]",
             path: path.resolve(__dirname, "dist"),
             publicPath: "/",
             clean: true,
