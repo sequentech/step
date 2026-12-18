@@ -129,6 +129,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Instant;
 use strand::backend::ristretto::RistrettoCtx;
 use tempfile::tempdir;
 use tracing::{event, info, instrument, warn, Level};
@@ -1774,6 +1775,7 @@ pub async fn execute_tally_session_wrapped(
     // Without results to compute the session keeps the ones it had, exactly as
     // a run without new decrypted ballots does. The completing run then has
     // more session ids than this one, so it gets a new results event.
+    let step_started = Instant::now();
     let (results_event_id, tally_session_execution_documents) = if !compute_results {
         (tally_session_execution.results_event_id.clone(), None)
     } else {
@@ -1803,6 +1805,10 @@ pub async fn execute_tally_session_wrapped(
         )
         .await?
     };
+    info!("Results saved in {:?}", step_started.elapsed());
+    // The tally folder isn't read from here on, and removing its files takes
+    // a while on large tallies.
+    tokio::task::spawn_blocking(move || drop(base_tempdir));
 
     let expected = if uses_readiness_policy(tally_session.annotations.as_ref()) {
         let ballot_styles = ballot_styles
@@ -1821,6 +1827,7 @@ pub async fn execute_tally_session_wrapped(
     // handle_pending_irv_resolutions only returns ties from the freshly-computed
     // results, so old annotations are not accidentally re-processed.
     if let Some(ref results_event_id_str) = results_event_id {
+        let step_started = Instant::now();
         let pending_resolution_ids = handle_pending_irv_resolutions(
             hasura_transaction,
             &tenant_id,
@@ -1831,6 +1838,10 @@ pub async fn execute_tally_session_wrapped(
             tally_session.election_ids.clone(),
         )
         .await?;
+        info!(
+            "Pending tie-break resolutions checked in {:?}",
+            step_started.elapsed()
+        );
 
         if !pending_resolution_ids.is_empty() {
             // Insert execution record so frontend can load partial results
@@ -1895,6 +1906,7 @@ pub async fn execute_tally_session_wrapped(
     };
 
     // insert tally_session_execution
+    let step_started = Instant::now();
     let saved_execution = insert_tally_session_execution(
         hasura_transaction,
         &tenant_id,
@@ -1908,8 +1920,10 @@ pub async fn execute_tally_session_wrapped(
         TallyRunReason::NORMAL,
     )
     .await?;
+    info!("Tally execution saved in {:?}", step_started.elapsed());
 
     if uses_readiness_policy(tally_session.annotations.as_ref()) {
+        let step_started = Instant::now();
         record_result_origins(
             hasura_transaction,
             &saved_execution,
@@ -1918,9 +1932,11 @@ pub async fn execute_tally_session_wrapped(
             is_execution_completed,
         )
         .await?;
+        info!("Result origins recorded in {:?}", step_started.elapsed());
     }
 
     if is_execution_completed {
+        let step_started = Instant::now();
         // update tally session to flag it as completed
         set_tally_session_completed(
             hasura_transaction,
@@ -1956,6 +1972,7 @@ pub async fn execute_tally_session_wrapped(
                 .await?;
             }
         }
+        info!("Tally session completed in {:?}", step_started.elapsed());
     }
 
     Ok(())
@@ -2003,10 +2020,15 @@ pub async fn transactions_wrapper(
 
     match res {
         Ok(res) => {
+            let commit_started = Instant::now();
             hasura_transaction
                 .commit()
                 .await
                 .with_context(|| "error comitting transaction")?;
+            info!(
+                "Tally transaction committed in {:?}",
+                commit_started.elapsed()
+            );
             Ok(res)
         }
         Err(err) => {

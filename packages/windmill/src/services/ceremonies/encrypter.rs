@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use tempfile::TempPath;
 use tracing::{info, instrument};
 use walkdir::WalkDir;
 
@@ -62,18 +63,9 @@ pub async fn traversal_find_secrets_for_files(
                 let report_type =
                     get_file_report_type(file_name).context("Error getting file report type")?;
 
-                // Use the regex to extract the election_id
-                let election_ids = path
-                    .to_string_lossy()
-                    .lines()
-                    .filter_map(|line| {
-                        election_id_regex
-                            .captures(line)
-                            .and_then(|cap| cap.get(1).map(|m| m.as_str().to_string()))
-                    })
-                    .collect::<Vec<String>>();
-
                 if let Some(report_type) = report_type {
+                    // Use the regex to extract the election_id
+                    let election_ids = election_ids_in_path(&election_id_regex, path);
                     let report = all_reports
                         .iter()
                         .find(|report| {
@@ -226,6 +218,37 @@ pub async fn traversal_encrypt_files(
     Ok(())
 }
 
+/// The password that [`encrypt_directory_contents_sql`] encrypts a file of
+/// `report_type` with, or None when the report doesn't ask for encryption.
+#[instrument(err, skip(hasura_transaction, election_ids, all_reports))]
+pub async fn report_encryption_password(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &str,
+    election_event_id: &str,
+    election_ids: Option<&[String]>,
+    report_type: &ReportType,
+    all_reports: &[Report],
+) -> Result<Option<String>> {
+    let report = find_report_for_encryption(all_reports, report_type, election_ids);
+    info!("Report: {:?}", report);
+    let Some(report) = report else {
+        return Ok(None);
+    };
+    if report.encryption_policy != EReportEncryption::ConfiguredPassword {
+        return Ok(None);
+    }
+    let secret_key = get_report_secret_key(tenant_id, election_event_id, Some(report.id.clone()));
+    let encryption_password = vault::read_secret(
+        hasura_transaction,
+        tenant_id,
+        Some(election_event_id),
+        &secret_key,
+    )
+    .await?
+    .ok_or_else(|| anyhow!("Encryption password not found"))?;
+    Ok(Some(encryption_password))
+}
+
 #[instrument(err, skip(hasura_transaction, election_ids, all_reports, old_path))]
 pub async fn encrypt_directory_contents_sql(
     hasura_transaction: &Transaction<'_>,
@@ -236,36 +259,22 @@ pub async fn encrypt_directory_contents_sql(
     old_path: &str,
     all_reports: &Vec<Report>,
 ) -> Result<String> {
-    let report = find_report_for_encryption(all_reports, &report_type, election_ids.as_deref());
-    info!("Report: {:?}", report);
-
-    let upload_path = if let Some(report) = report {
-        if report.encryption_policy == EReportEncryption::ConfiguredPassword {
+    match report_encryption_password(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        election_ids.as_deref(),
+        &report_type,
+        all_reports,
+    )
+    .await?
+    {
+        Some(encryption_password) => {
             info!("Encrypting file: {:?}", old_path);
-
-            let secret_key =
-                get_report_secret_key(tenant_id, election_event_id, Some(report.id.clone()));
-
-            let encryption_password = vault::read_secret(
-                hasura_transaction,
-                tenant_id,
-                Some(election_event_id),
-                &secret_key,
-            )
-            .await?
-            .ok_or_else(|| anyhow!("Encryption password not found"))?;
-
-            let new_path = encrypt_file_inner(old_path, &encryption_password)?;
-
-            new_path
-        } else {
-            old_path.to_string()
+            encrypt_file_inner(old_path, &encryption_password)
         }
-    } else {
-        old_path.to_string()
-    };
-
-    Ok(upload_path)
+        None => Ok(old_path.to_string()),
+    }
 }
 
 #[instrument(err, skip(report_secrets_map, election_ids, all_reports, old_path))]
@@ -311,6 +320,20 @@ pub fn encrypt_file_inner(old_path: &str, encryption_password: &str) -> Result<S
         .map_err(|err| anyhow!("Error removing original file: {err:?}"))?;
 
     return Ok(new_path);
+}
+
+/// Encrypts `path` into a new temporary file, removed when the returned
+/// path is dropped, and leaves `path` as it is.
+#[instrument(err, skip_all)]
+pub fn encrypt_file_to_temp(path: &str, encryption_password: &str) -> Result<TempPath> {
+    let encrypted = tempfile::Builder::new()
+        .prefix("encrypted-")
+        .tempfile()
+        .context("Error creating a temporary file for an encrypted copy")?
+        .into_temp_path();
+    encrypt_file_aes_256_cbc(path, &encrypted.to_string_lossy(), encryption_password)
+        .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?;
+    Ok(encrypted)
 }
 
 #[instrument(err, skip_all)]
