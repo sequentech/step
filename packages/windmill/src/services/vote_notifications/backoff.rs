@@ -6,70 +6,73 @@
 
 use std::time::Duration;
 
-/// Delay before the second attempt.
+/// Shortest delay before an attempt is repeated.
 pub(super) const BASE_DELAY: Duration = Duration::from_secs(1);
-/// Longest delay between two attempts, also for a delay the endpoint asks for.
-/// A notification waits for its next attempt as a task a worker holds without
-/// acknowledging it, and the broker takes back a task held for too long
-/// (RabbitMQ: 30 minutes by default), so the delay stays well below that.
-pub(super) const MAX_DELAY: Duration = Duration::from_secs(5 * 60);
+/// Longest delay between two attempts, also for a delay the endpoint asks
+/// for.
+pub(super) const MAX_DELAY: Duration = Duration::from_secs(15 * 60);
 
-/// The delay after `attempts` failed attempts: exponential from
-/// [`BASE_DELAY`], capped at [`MAX_DELAY`], then reduced by up to half by
-/// `jitter` (0 to 1) so that notifications that failed together do not retry
-/// together. A delay the endpoint asked for replaces the exponential one and
-/// gets no jitter, but is never shorter than [`BASE_DELAY`]: an endpoint that
-/// asks for no wait must not be sent a request on every poll.
-pub(super) fn retry_delay(attempts: u32, requested: Option<Duration>, jitter: f64) -> Duration {
-    if let Some(requested) = requested {
-        return requested.clamp(BASE_DELAY, MAX_DELAY);
+/// The delay before the next attempt of a notification `age` old: as long
+/// as its age, between [`BASE_DELAY`] and [`MAX_DELAY`], so that the delays
+/// double from one attempt to the next without counting the attempts. It is
+/// then reduced by up to half by `jitter` (0 to 1), so that notifications
+/// that failed together do not retry together. A longer delay the endpoint
+/// asked for wins, capped at [`MAX_DELAY`].
+///
+/// The review sends the notifications whose time has come, so an attempt
+/// goes out with its first review after the delay.
+pub(super) fn retry_delay(age: Duration, requested: Option<Duration>, jitter: f64) -> Duration {
+    let delay = age
+        .clamp(BASE_DELAY, MAX_DELAY)
+        .mul_f64(1.0 - jitter.clamp(0.0, 1.0) / 2.0)
+        .max(BASE_DELAY);
+    match requested {
+        Some(requested) => delay.max(requested.min(MAX_DELAY)),
+        None => delay,
     }
-    let exponent = attempts.saturating_sub(1).min(31);
-    let delay = BASE_DELAY
-        .checked_mul(1u32 << exponent)
-        .unwrap_or(MAX_DELAY)
-        .min(MAX_DELAY);
-    delay.mul_f64(1.0 - jitter.clamp(0.0, 1.0) / 2.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_requested_delay_stays_between_the_base_and_the_cap() {
-        let requested = |secs| retry_delay(3, Some(Duration::from_secs(secs)), 1.0);
-        assert_eq!(requested(0), BASE_DELAY);
-        assert_eq!(requested(30), Duration::from_secs(30));
-        assert_eq!(requested(86_400), MAX_DELAY);
+    fn secs(secs: u64) -> Duration {
+        Duration::from_secs(secs)
     }
 
     #[test]
-    fn grows_from_one_second_and_stops_at_the_cap() {
-        assert_eq!(retry_delay(1, None, 0.0), Duration::from_secs(1));
-        assert_eq!(retry_delay(2, None, 0.0), Duration::from_secs(2));
-        assert_eq!(retry_delay(5, None, 0.0), Duration::from_secs(16));
-        assert_eq!(retry_delay(11, None, 0.0), MAX_DELAY);
-        assert_eq!(retry_delay(u32::MAX, None, 0.0), MAX_DELAY);
-        assert_eq!(retry_delay(0, None, 0.0), Duration::from_secs(1));
+    fn as_long_as_the_age_from_one_second_to_the_cap() {
+        assert_eq!(retry_delay(Duration::ZERO, None, 0.0), BASE_DELAY);
+        assert_eq!(retry_delay(secs(1), None, 0.0), secs(1));
+        assert_eq!(retry_delay(secs(40), None, 0.0), secs(40));
+        assert_eq!(retry_delay(secs(3600), None, 0.0), MAX_DELAY);
     }
 
     #[test]
-    fn jitter_takes_at_most_half() {
-        assert_eq!(retry_delay(3, None, 1.0), Duration::from_secs(2));
-        assert_eq!(retry_delay(3, None, 0.5), Duration::from_secs(3));
-        assert_eq!(retry_delay(3, None, 7.0), Duration::from_secs(2));
+    fn jitter_takes_at_most_half_and_never_goes_below_the_base() {
+        assert_eq!(retry_delay(secs(40), None, 1.0), secs(20));
+        assert_eq!(retry_delay(secs(40), None, 0.5), secs(30));
+        assert_eq!(retry_delay(secs(40), None, 7.0), secs(20));
+        assert_eq!(retry_delay(secs(1), None, 1.0), BASE_DELAY);
     }
 
     #[test]
-    fn a_requested_delay_wins_but_is_capped() {
-        assert_eq!(
-            retry_delay(1, Some(Duration::from_secs(30)), 1.0),
-            Duration::from_secs(30)
-        );
-        assert_eq!(
-            retry_delay(1, Some(Duration::from_secs(86_400)), 0.0),
-            MAX_DELAY
-        );
+    fn a_longer_requested_delay_wins_but_is_capped() {
+        assert_eq!(retry_delay(secs(2), Some(secs(30)), 1.0), secs(30));
+        assert_eq!(retry_delay(secs(600), Some(secs(30)), 0.0), secs(600));
+        assert_eq!(retry_delay(secs(2), Some(secs(86_400)), 0.0), MAX_DELAY);
+        assert_eq!(retry_delay(secs(2), Some(Duration::ZERO), 0.0), secs(2));
+    }
+
+    #[test]
+    fn the_attempts_after_a_vote_roughly_double() {
+        let mut age = Duration::ZERO;
+        let mut delays = Vec::new();
+        for _ in 0..6 {
+            let delay = retry_delay(age, None, 0.0);
+            delays.push(delay.as_secs());
+            age += delay;
+        }
+        assert_eq!(delays, [1, 1, 2, 4, 8, 16]);
     }
 }

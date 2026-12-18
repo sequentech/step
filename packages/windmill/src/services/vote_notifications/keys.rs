@@ -24,7 +24,7 @@ use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use strum_macros::{Display, EnumString};
-use tracing::instrument;
+use tracing::{instrument, warn};
 use uuid::Uuid;
 use x509_parser::pem::parse_x509_pem;
 
@@ -113,28 +113,42 @@ pub(super) struct KeyRing {
 }
 
 impl KeyRing {
-    /// Reads every configured key of the tenant from the secrets.
-    #[instrument(skip(transaction, configs), err)]
+    /// Reads the configured keys of the tenant from the secrets. A key that
+    /// cannot be read is left out with a warning, so that a key entry added
+    /// before its key is imported, a mistyped `kid` or a removed secret does
+    /// not stop the other keys from signing: signing fails only when no
+    /// active key was read.
+    #[instrument(skip(transaction, configs))]
     pub(super) async fn load(
         transaction: &Transaction<'_>,
         tenant_id: &Uuid,
         configs: &[KeyConfig],
-    ) -> Result<Self> {
+    ) -> Self {
         let mut ring = Self::default();
         for config in configs {
-            let pem = vault::read_secret(
-                transaction,
-                &tenant_id.to_string(),
-                None,
-                &secret_name(tenant_id, &config.kid),
-            )
-            .await
-            .with_context(|| format!("Error reading key {} from the secrets", config.kid))?
-            .ok_or_else(|| anyhow!("Key {} is not in the secrets", config.kid))?;
-            ring.add(&config.kid, config.alg, config.active_from, &pem)
-                .with_context(|| format!("Error loading key {}", config.kid))?;
+            if let Err(err) = ring.load_key(transaction, tenant_id, config).await {
+                warn!(kid = %config.kid, "Vote notification key left out: {err:#}");
+            }
         }
-        Ok(ring)
+        ring
+    }
+
+    async fn load_key(
+        &mut self,
+        transaction: &Transaction<'_>,
+        tenant_id: &Uuid,
+        config: &KeyConfig,
+    ) -> Result<()> {
+        let pem = vault::read_secret(
+            transaction,
+            &tenant_id.to_string(),
+            None,
+            &secret_name(tenant_id, &config.kid),
+        )
+        .await
+        .context("Error reading the key from the secrets")?
+        .ok_or_else(|| anyhow!("The key is not in the secrets"))?;
+        self.add(&config.kid, config.alg, config.active_from, &pem)
     }
 
     fn add(

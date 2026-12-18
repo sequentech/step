@@ -5,17 +5,18 @@
 //! The reconciliation document of an election event, signed with the active
 //! key of its tenant. It lists the notifications the votes on record give,
 //! whatever became of them: one per voter who cast all their ballots, of the
-//! vote that finished them.
+//! vote that finished them, by the rule the notifications apply ([`event`]).
 //!
-//! A vote cast before the tenant had vote notifications has no marker: its
-//! voter is taken to have a ballot in all the elections of their area.
+//! A vote cast before the tenant had vote notifications does not name the
+//! elections its session was authorized for: it is taken to have been
+//! authorized for all.
+//!
+//! [`event`]: super::event
 
 use crate::postgres::cast_vote::get_valid_cast_votes_for_notification;
 use crate::services::database::get_keycloak_pool;
 use crate::services::users::get_usernames_by_ids;
-use crate::services::vote_notifications::event::{
-    all_cast, authorized_only, elections_with_ballot, Vote,
-};
+use crate::services::vote_notifications::event::{Areas, Vote};
 use crate::services::vote_notifications::keys::KeyRing;
 use crate::services::vote_notifications::notify::notification_id;
 use crate::services::vote_notifications::settings;
@@ -79,7 +80,7 @@ pub(super) async fn reconcile_votes(
     let settings = settings::load(&transaction, tenant_id)
         .await?
         .ok_or_else(|| anyhow!("The tenant has no vote notification settings"))?;
-    let keys = KeyRing::load(&transaction, tenant_id, &settings.keys).await?;
+    let keys = KeyRing::load(&transaction, tenant_id, &settings.keys).await;
     let notifications = notifications(&transaction, votes, usernames).await?;
     let claims = reconciliation_claims(
         tenant_id,
@@ -94,56 +95,40 @@ pub(super) async fn reconcile_votes(
         .into_bytes())
 }
 
-/// Replays the votes in order and keeps, of each voter, the vote that
-/// finished them: the one that sent the notification. A voter the receiver
-/// could not be told about (no username) is left out, as the task leaves
-/// them.
+/// The notification of each voter of `votes`, the valid votes oldest first,
+/// who cast all their ballots, in the order they finished. A voter the
+/// receiver could not be told about (no username) is left out, as the task
+/// leaves them.
 #[instrument(skip_all, fields(votes = votes.len()), err)]
 pub(super) async fn notifications(
     hasura_transaction: &Transaction<'_>,
     votes: Vec<Vote>,
     usernames: &HashMap<String, String>,
 ) -> Result<Vec<Notification>> {
-    let mut with_ballot: HashMap<Uuid, Vec<Uuid>> = HashMap::new();
-    let mut voted: HashMap<String, HashSet<Uuid>> = HashMap::new();
-    let mut seen: HashSet<String> = HashSet::new();
+    let mut by_voter: HashMap<&str, Vec<&Vote>> = HashMap::new();
+    for vote in &votes {
+        by_voter
+            .entry(vote.voter_id.as_str())
+            .or_default()
+            .push(vote);
+    }
+    let mut areas = Areas::default();
     let mut notifications = Vec::new();
-    for vote in votes {
-        if !with_ballot.contains_key(&vote.area_id) {
-            let elections = elections_with_ballot(
-                hasura_transaction,
-                &vote.tenant_id,
-                &vote.election_event_id,
-                &vote.area_id,
-            )
-            .await?;
-            with_ballot.insert(vote.area_id, elections);
-        }
-        let required = authorized_only(
-            with_ballot.get(&vote.area_id).cloned().unwrap_or_default(),
-            vote.notification
-                .as_ref()
-                .and_then(|marker| marker.authorized_election_ids.as_deref()),
-        );
-        let voted = voted.entry(vote.voter_id.clone()).or_default();
-        voted.insert(vote.election_id);
-        if !all_cast(&required, voted) || seen.contains(&vote.voter_id) {
+    for (voter_id, votes) in by_voter {
+        let Some(completion) = areas.completion(hasura_transaction, &votes).await? else {
             continue;
-        }
-        let Some(username) = usernames
-            .get(&vote.voter_id)
-            .filter(|name| !name.is_empty())
-        else {
-            warn!(cast_vote_id = %vote.id,
+        };
+        let Some(username) = usernames.get(voter_id).filter(|name| !name.is_empty()) else {
+            warn!(cast_vote_id = %completion.vote_id,
                 "The voter has no username; the vote is left out of the reconciliation");
             continue;
         };
-        seen.insert(vote.voter_id.clone());
         notifications.push(Notification {
-            id: notification_id(&vote.election_event_id, &vote.voter_id),
+            id: notification_id(&votes[0].election_event_id, voter_id),
             username: username.clone(),
-            voted_at: vote.created_at,
+            voted_at: completion.voted_at,
         });
     }
+    notifications.sort_by_key(|notification| (notification.voted_at, notification.id));
     Ok(notifications)
 }

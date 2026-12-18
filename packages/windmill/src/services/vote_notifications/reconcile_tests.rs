@@ -32,13 +32,10 @@ async fn the_reconciliation_lists_every_voter_who_finished_whatever_became_of_th
     // The first is refused and the second delivered. The third revotes
     // after finishing; no task of theirs ever ran. The fourth has one
     // election left, and the fifth has no username.
-    let refused = finish("voter-1").await;
-    assert_eq!(fixture.notify(refused, "voter-1").await, Notified::Failed);
-    let delivered = finish("voter-2").await;
-    assert_eq!(
-        fixture.notify(delivered, "voter-2").await,
-        Notified::Delivered
-    );
+    finish("voter-1").await;
+    assert_eq!(fixture.notify("voter-1").await, Notified::Failed);
+    finish("voter-2").await;
+    assert_eq!(fixture.notify("voter-2").await, Notified::Delivered);
     let unsent = finish("voter-3").await;
     fixture.vote("voter-3", fixture.election).await;
     fixture.vote("voter-4", second).await;
@@ -101,15 +98,7 @@ async fn the_reconciliation_lists_every_voter_who_finished_whatever_became_of_th
         .collect();
     assert_eq!(sent, [json!(expected[0].1), json!(expected[1].1)]);
     // Each voter is listed at the time of the vote that finished them.
-    let finished_at: DateTime<Utc> = fixture
-        .client
-        .query_one(
-            "SELECT created_at FROM sequent_backend.cast_vote WHERE id = $1",
-            &[&unsent],
-        )
-        .await
-        .unwrap()
-        .get(0);
+    let finished_at = fixture.cast_at(unsent).await;
     let voted_at = claims["votes"][2]["voted_at"]
         .as_str()
         .unwrap()
@@ -146,12 +135,23 @@ async fn the_reconciliation_counts_the_elections_a_voter_was_authorized_for() {
         )
         .await;
     fixture.vote("unscoped", fixture.election).await;
-    // Votes from before the election event had vote notifications have no
-    // marker: their voter has all the area's elections to vote in.
-    let early = fixture.vote("early", fixture.election).await;
-    fixture.set_marker(early, None).await;
-    let early = fixture.vote("early", second).await;
-    fixture.set_marker(early, None).await;
+    // Votes from before the tenant had vote notifications do not name the
+    // session's elections: their voter has all the area's elections to vote
+    // in.
+    let mut early = Uuid::nil();
+    for election in [fixture.election, second] {
+        early = fixture.vote("early", election).await;
+        fixture.set_state(early, None, None).await;
+        fixture
+            .client
+            .execute(
+                "UPDATE sequent_backend.cast_vote \
+                 SET annotations = annotations - 'vote_notification' WHERE id = $1",
+                &[&early],
+            )
+            .await
+            .unwrap();
+    }
 
     let votes = fixture.valid_votes().await;
     let usernames: HashMap<String, String> = ["scoped", "unscoped", "early"]
@@ -169,20 +169,6 @@ async fn the_reconciliation_counts_the_elections_a_voter_was_authorized_for() {
             (username_of("early"), fixture.notification_id("early")),
         ]
     );
-    let voted_at = |vote: Uuid| {
-        let fixture = &fixture;
-        async move {
-            fixture
-                .client
-                .query_one(
-                    "SELECT created_at FROM sequent_backend.cast_vote WHERE id = $1",
-                    &[&vote],
-                )
-                .await
-                .unwrap()
-                .get::<_, DateTime<Utc>>(0)
-        }
-    };
-    assert_eq!(listed[0].voted_at, voted_at(finished).await);
-    assert_eq!(listed[1].voted_at, voted_at(early).await);
+    assert_eq!(listed[0].voted_at, fixture.cast_at(finished).await);
+    assert_eq!(listed[1].voted_at, fixture.cast_at(early).await);
 }

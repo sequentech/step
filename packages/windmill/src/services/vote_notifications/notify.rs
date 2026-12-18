@@ -2,24 +2,31 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! Sends the notification of an accepted vote and writes how it went in the
-//! vote's [`marker`](crate::services::vote_notifications::marker).
+//! Sends a voter's notification once they have cast all their ballots, and
+//! writes how it went in the state of the vote that carries it
+//! ([`status`](super::status)).
+//!
+//! One decision per voter at a time: under a lock of the voter held until
+//! its transaction ends, the decision reads all the voter's votes and either
+//! clears the pending state of their votes or claims one pending vote, the
+//! carrier, for the notification. The claim moves the carrier's next attempt
+//! [`CLAIM`] ahead, so that no lock is held during the request and other
+//! decisions leave the carrier alone meanwhile. The outcome is written on the
+//! carrier as long as the claim is still the one it took.
 
-use crate::postgres::cast_vote::{
-    compare_and_set_cast_vote_notification_marker, get_cast_vote_for_notification,
-};
+use crate::postgres::cast_vote::{get_voter_votes_for_notification, set_vote_notification_state};
 use crate::services::vote_notifications::backoff::{retry_delay, MAX_DELAY};
-use crate::services::vote_notifications::event::{finishing_vote, required_elections, Finishing};
+use crate::services::vote_notifications::event::{Areas, Completion, Vote};
 use crate::services::vote_notifications::keys::KeyRing;
-use crate::services::vote_notifications::marker::{Marker, Status};
-use crate::services::vote_notifications::settings::{self, DEFAULT_RETRY_WINDOW_SECS};
+use crate::services::vote_notifications::settings::{self, Settings};
+use crate::services::vote_notifications::status::{Status, CLAIM};
 use crate::services::vote_notifications::webhook::{
     classify, notification_claims, Notification, Outcome, Response, WebhookConfig,
     JWS_CONTENT_TYPE, JWT_TYPE, NAME, REQUEST_TIMEOUT,
 };
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use deadpool_postgres::Pool;
+use deadpool_postgres::{Pool, Transaction};
 use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
@@ -77,82 +84,76 @@ pub(super) fn notification_id(election_event_id: &Uuid, voter_id: &str) -> Uuid 
     uuid::Builder::from_custom_bytes(bytes).into_uuid()
 }
 
-/// The vote a notification may be due for, as the task carries it.
-#[derive(Debug, Clone)]
-pub(crate) struct VoteCast {
+/// A voter whose notification may be due.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Voter {
     pub tenant_id: Uuid,
     pub election_event_id: Uuid,
-    pub cast_vote_id: Uuid,
-    /// The voter's username.
-    pub username: Option<String>,
-    /// The attempts the vote's marker had when the task was sent. A task
-    /// whose vote has moved on since is another's repeat and does nothing.
-    pub attempts: u32,
+    pub voter_id: String,
 }
 
-/// How an attempt to notify ended.
+/// How a decision ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Notified {
-    /// No notification is due for the vote.
+    /// No request was sent.
     Nothing(&'static str),
     Delivered,
-    /// Refused for good by the endpoint.
+    /// Refused for good by the endpoint, or the voter has no username.
     Failed,
     /// Not delivered within the retry window.
     Expired,
-    /// Try again after this long: the marker says so, and the caller sends
-    /// the vote again for then.
+    /// Not delivered yet: the review sends it again after this long.
     Retry(Duration),
-    /// The vote or its marker could not be read or written. The marker is
-    /// as it was, and the review task sends the vote again.
+    /// The votes could not be read or written. They are as they were, and
+    /// the review decides again.
     Unknown,
 }
 
-/// What an attempt is logged with.
+/// What an attempt is logged with. Neither the request nor the voter is.
 #[derive(Default)]
 struct Detail {
-    /// The vote's marker, once it is read and found to be this task's.
-    marker: Option<Marker>,
-    /// When the retry window ends, once the vote is read: the default one
-    /// until the settings are read too.
-    window_ends: Option<DateTime<Utc>>,
+    carrier: Option<Uuid>,
     notification_id: Option<Uuid>,
     http_status: Option<u16>,
     code: Option<String>,
     error: Option<String>,
 }
 
-/// Notifies of the vote if it is the one that finishes its voter: reads from
-/// the committed votes whether the voter has cast all their ballots, and
-/// sends the request once. The outcome is written in the vote's marker. A
-/// vote that is not valid yet, settings or keys that cannot be read and an
-/// answer that asks for it give [`Notified::Retry`] until the retry window,
-/// counted from the vote, ends.
+/// A notification the decision claimed a carrier for.
+struct Claimed {
+    carrier: Uuid,
+    /// The carrier's next attempt as the claim wrote it.
+    claimed_until: DateTime<Utc>,
+    settings: Settings,
+    keys: KeyRing,
+    notification: Notification,
+    window_ends: DateTime<Utc>,
+}
+
+enum Decision {
+    Done(Notified),
+    Send(Claimed),
+}
+
+/// Decides whether `voter` is to be notified of now and, if so, sends the
+/// request once and writes the outcome on the vote that carries it. The
+/// receiver knows the voter by `username`; without one the notification
+/// fails.
 #[instrument(skip_all)]
-pub(crate) async fn notify_vote(pool: &Pool, http: &reqwest::Client, cast: &VoteCast) -> Notified {
-    let attempt = cast.attempts.saturating_add(1);
+pub(crate) async fn notify_voter(
+    pool: &Pool,
+    http: &reqwest::Client,
+    voter: &Voter,
+    username: Option<&str>,
+) -> Notified {
     let mut detail = Detail::default();
-    let outcome = match attempt_once(pool, http, cast, attempt, &mut detail).await {
+    let outcome = match attempt(pool, http, voter, username, &mut detail).await {
         Ok(outcome) => outcome,
-        // The database, the settings or the key: they may come back.
-        Err(err) => {
-            detail.error = Some(format!("{err:#}"));
-            match (&detail.marker, detail.window_ends) {
-                (Some(_), Some(window_ends)) => retry_until(window_ends, MAX_DELAY),
-                (Some(_), None) => Notified::Retry(MAX_DELAY),
-                (None, _) => Notified::Unknown,
-            }
-        }
-    };
-    let outcome = match record(pool, cast, detail.marker.as_ref(), &outcome).await {
-        Ok(true) => outcome,
-        Ok(false) => Notified::Nothing("superseded"),
         Err(err) => {
             detail.error = Some(format!("{err:#}"));
             Notified::Unknown
         }
     };
-    // Neither the request nor the voter is logged.
     let label = match &outcome {
         Notified::Nothing(reason) => reason,
         Notified::Delivered => "delivered",
@@ -165,14 +166,14 @@ pub(crate) async fn notify_vote(pool: &Pool, http: &reqwest::Client, cast: &Vote
         Notified::Retry(delay) => Some(delay.as_secs()),
         _ => None,
     };
+    let carrier = detail.carrier.map(|id| id.to_string());
     let notification = detail.notification_id.map(|id| id.to_string());
     macro_rules! log {
         ($level:ident) => {
             $level!(
-                cast_vote_id = %cast.cast_vote_id,
-                election_event_id = %cast.election_event_id,
+                election_event_id = %voter.election_event_id,
+                cast_vote_id = carrier,
                 notification_id = notification,
-                attempt,
                 http_status = detail.http_status,
                 code = detail.code,
                 error = detail.error,
@@ -185,156 +186,332 @@ pub(crate) async fn notify_vote(pool: &Pool, http: &reqwest::Client, cast: &Vote
     match &outcome {
         Notified::Failed | Notified::Expired => log!(error),
         Notified::Retry(_) | Notified::Unknown => log!(warn),
-        _ => log!(info),
+        Notified::Nothing(_) | Notified::Delivered => log!(info),
     }
     outcome
 }
 
-/// Writes the outcome of an attempt in the vote's marker. Without a marker
-/// of this task's there is nothing to write. Returns whether the marker was
-/// still as the task read it: when it was not, another task of the same vote
-/// has written first.
-#[instrument(skip_all, err)]
-async fn record(
+// No `err`: the error of settings that cannot be read can quote them.
+async fn attempt(
     pool: &Pool,
-    cast: &VoteCast,
-    marker: Option<&Marker>,
-    outcome: &Notified,
-) -> Result<bool> {
-    let Some(marker) = marker else {
-        return Ok(true);
+    http: &reqwest::Client,
+    voter: &Voter,
+    username: Option<&str>,
+    detail: &mut Detail,
+) -> Result<Notified> {
+    let claimed = match decide(pool, voter, username, detail).await? {
+        Decision::Done(outcome) => return Ok(outcome),
+        Decision::Send(claimed) => claimed,
     };
-    let next = match outcome {
-        Notified::Nothing(reason) => marker.settled(Status::NotDue, Some(reason)),
-        Notified::Delivered => marker.settled(Status::Delivered, None),
-        Notified::Failed => marker.settled(Status::Failed, None),
-        Notified::Expired => marker.settled(Status::Expired, None),
-        Notified::Retry(delay) => marker.postponed(Utc::now() + *delay),
-        Notified::Unknown => return Ok(true),
+    let outcome = send_claimed(http, voter, &claimed, detail).await;
+    let (status, next_attempt_at) = match &outcome {
+        Notified::Delivered => (Status::Delivered, None),
+        Notified::Retry(delay) => (Status::Pending, Some(Utc::now() + *delay)),
+        _ => (Status::Failed, None),
     };
     let mut client = pool.get().await.context("Error getting DB pool")?;
     let transaction = client.transaction().await?;
-    let written = compare_and_set_cast_vote_notification_marker(
+    let written = set_vote_notification_state(
         &transaction,
-        &cast.tenant_id,
-        &cast.election_event_id,
-        &cast.cast_vote_id,
-        marker.attempts,
-        &next,
+        &voter.tenant_id,
+        &voter.election_event_id,
+        &claimed.carrier,
+        Some(claimed.claimed_until),
+        Some(status),
+        next_attempt_at,
     )
     .await?;
     transaction.commit().await?;
-    Ok(written)
+    // Another decision took the carrier after the claim ran out.
+    Ok(if written {
+        outcome
+    } else {
+        Notified::Nothing("superseded")
+    })
 }
 
-// No `err`: the error of settings that cannot be read can quote them.
-#[instrument(skip_all)]
-async fn attempt_once(
-    pool: &Pool,
-    http: &reqwest::Client,
-    cast: &VoteCast,
-    attempt: u32,
-    detail: &mut Detail,
-) -> Result<Notified> {
-    // The connection goes back before the request is sent.
-    let (settings, keys, notification, window_ends) = {
-        let mut client = pool.get().await.context("Error getting DB pool")?;
-        let transaction = client.transaction().await?;
-        let Some(vote) = get_cast_vote_for_notification(
-            &transaction,
-            &cast.tenant_id,
-            &cast.election_event_id,
-            &cast.cast_vote_id,
+/// The voter's lock, held until the end of the transaction. A decision that
+/// waits more than a few seconds for it gives up and leaves the voter to the
+/// review.
+async fn lock_voter(transaction: &Transaction<'_>, voter: &Voter) -> Result<()> {
+    transaction
+        .batch_execute("SET LOCAL lock_timeout = '5s'")
+        .await?;
+    let key = format!(
+        "vote_notification:{}:{}:{}",
+        voter.tenant_id, voter.election_event_id, voter.voter_id
+    );
+    transaction
+        .execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+            &[&key],
         )
-        .await?
-        else {
-            return Ok(Notified::Nothing("no_vote"));
-        };
-        let Some(marker) = vote.notification.clone() else {
-            return Ok(Notified::Nothing("no_marker"));
-        };
-        if !marker.is_pending() {
-            return Ok(Notified::Nothing("settled"));
+        .await
+        .context("Error taking the voter's lock")?;
+    Ok(())
+}
+
+/// Writes the notification state of a pending vote, as long as it is still
+/// as it was read.
+async fn set_state(
+    transaction: &Transaction<'_>,
+    vote: &Vote,
+    status: Option<Status>,
+    next_attempt_at: Option<DateTime<Utc>>,
+) -> Result<bool> {
+    set_vote_notification_state(
+        transaction,
+        &vote.tenant_id,
+        &vote.election_event_id,
+        &vote.id,
+        vote.next_attempt_at,
+        status,
+        next_attempt_at,
+    )
+    .await
+}
+
+/// Clears the pending state of `votes`: they carry no notification.
+async fn clear(transaction: &Transaction<'_>, votes: &[&Vote]) -> Result<()> {
+    for vote in votes {
+        set_state(transaction, vote, None, None).await?;
+    }
+    Ok(())
+}
+
+/// The delay before the next attempt for something `since` old.
+fn backoff(since: DateTime<Utc>, requested: Option<Duration>) -> Duration {
+    let age = (Utc::now() - since).to_std().unwrap_or_default();
+    retry_delay(age, requested, rand::random::<f64>())
+}
+
+/// The vote that carries the voter's notification: the pending vote whose
+/// next attempt is set, which is being sent or is to be sent again, or else
+/// the newest pending valid vote, or else the newest pending vote.
+fn carrier<'a>(pending: &[&'a Vote]) -> &'a Vote {
+    pending
+        .iter()
+        .find(|vote| vote.next_attempt_at.is_some())
+        .or_else(|| pending.iter().rev().find(|vote| vote.is_valid()))
+        .or_else(|| pending.last())
+        .copied()
+        .expect("a voter with a pending vote")
+}
+
+/// Reads the voter's votes under their lock and decides: nothing to send, or
+/// a notification with the carrier claimed for it.
+async fn decide(
+    pool: &Pool,
+    voter: &Voter,
+    username: Option<&str>,
+    detail: &mut Detail,
+) -> Result<Decision> {
+    let mut client = pool.get().await.context("Error getting DB pool")?;
+    let transaction = client.transaction().await?;
+    lock_voter(&transaction, voter).await?;
+    let votes = get_voter_votes_for_notification(
+        &transaction,
+        &voter.tenant_id,
+        &voter.election_event_id,
+        &voter.voter_id,
+    )
+    .await?;
+    let pending: Vec<&Vote> = votes.iter().filter(|vote| vote.is_pending()).collect();
+    if pending.is_empty() {
+        return Ok(Decision::Done(Notified::Nothing("nothing_pending")));
+    }
+    let decision = match settings::load(&transaction, &voter.tenant_id).await {
+        Ok(Some(settings)) => {
+            decide_with(
+                &transaction,
+                voter,
+                username,
+                &votes,
+                &pending,
+                settings,
+                detail,
+            )
+            .await?
         }
-        if marker.attempts != cast.attempts {
-            return Ok(Notified::Nothing("superseded"));
+        Ok(None) => {
+            clear(&transaction, &pending).await?;
+            Decision::Done(Notified::Nothing("no_settings"))
         }
-        detail.window_ends = Some(vote.created_at + Duration::from_secs(DEFAULT_RETRY_WINDOW_SECS));
-        detail.marker = Some(marker.clone());
-        let Some(settings) = settings::load(&transaction, &cast.tenant_id).await? else {
-            return Ok(Notified::Nothing("no_settings"));
-        };
-        let window_ends = vote.created_at + settings.retry_window();
-        detail.window_ends = Some(window_ends);
-        if vote.is_in_progress() {
-            // Its confirmation is still to come.
-            return Ok(retry_until(window_ends, backoff(attempt, None)));
+        // They may be corrected: decide again later.
+        Err(err) => {
+            detail.error = Some(format!("{err:#}"));
+            let next_attempt_at = Utc::now() + MAX_DELAY;
+            for vote in &pending {
+                set_state(
+                    &transaction,
+                    vote,
+                    Some(Status::Pending),
+                    Some(next_attempt_at),
+                )
+                .await?;
+            }
+            Decision::Done(Notified::Retry(MAX_DELAY))
         }
-        if !vote.is_valid() {
-            return Ok(Notified::Nothing("vote_not_valid"));
-        }
-        let authorized = marker.authorized_election_ids.as_deref();
-        let required = required_elections(&transaction, &vote, authorized).await?;
-        let finishing = finishing_vote(&transaction, &vote, &required).await?;
-        if finishing == Finishing::None {
-            return Ok(Notified::Nothing("no_notification"));
-        }
-        // The receiver knows the voter by their username, so a voter
-        // without one cannot be notified of.
-        let Some(username) = cast.username.clone().filter(|name| !name.is_empty()) else {
-            detail.error = Some("The voter has no username".to_string());
-            return Ok(Notified::Nothing("refused"));
-        };
-        let id = notification_id(&cast.election_event_id, &vote.voter_id);
-        detail.notification_id = Some(id);
-        // Another vote of the voter is the one that finished them, and it
-        // sends the notification: a voter who votes again is not notified of
-        // again, and neither is one whose earlier votes are sent late.
-        if !finishing.notifies() {
-            return Ok(Notified::Nothing("duplicate"));
-        }
-        if Utc::now() >= window_ends {
-            return Ok(Notified::Expired);
-        }
-        let keys = KeyRing::load(&transaction, &cast.tenant_id, &settings.keys).await?;
-        let notification = Notification {
+    };
+    transaction.commit().await?;
+    Ok(decision)
+}
+
+async fn decide_with(
+    transaction: &Transaction<'_>,
+    voter: &Voter,
+    username: Option<&str>,
+    votes: &[Vote],
+    pending: &[&Vote],
+    settings: Settings,
+    detail: &mut Detail,
+) -> Result<Decision> {
+    let now = Utc::now();
+    if votes.iter().any(|vote| {
+        matches!(
+            vote.notification,
+            Some(Status::Delivered) | Some(Status::Failed)
+        )
+    }) {
+        clear(transaction, pending).await?;
+        return Ok(Decision::Done(Notified::Nothing("already_notified")));
+    }
+    let valid: Vec<&Vote> = votes.iter().filter(|vote| vote.is_valid()).collect();
+    let Some(Completion { voted_at, .. }) =
+        Areas::default().completion(transaction, &valid).await?
+    else {
+        return not_finished(transaction, pending, &settings, now).await;
+    };
+    let carrier = carrier(pending);
+    detail.carrier = Some(carrier.id);
+    let others: Vec<&Vote> = pending
+        .iter()
+        .copied()
+        .filter(|vote| vote.id != carrier.id)
+        .collect();
+    clear(transaction, &others).await?;
+    if carrier.next_attempt_at.is_some_and(|at| at > now) {
+        return Ok(Decision::Done(Notified::Nothing("not_due")));
+    }
+    let id = notification_id(&voter.election_event_id, &voter.voter_id);
+    detail.notification_id = Some(id);
+    let window_ends = voted_at + settings.retry_window();
+    if now >= window_ends {
+        set_state(transaction, carrier, Some(Status::Failed), None).await?;
+        return Ok(Decision::Done(Notified::Expired));
+    }
+    let Some(username) = username.filter(|name| !name.is_empty()) else {
+        detail.error = Some("The voter has no username".to_string());
+        set_state(transaction, carrier, Some(Status::Failed), None).await?;
+        return Ok(Decision::Done(Notified::Failed));
+    };
+    let keys = KeyRing::load(transaction, &voter.tenant_id, &settings.keys).await;
+    let claimed_until = now + CLAIM;
+    if !set_state(
+        transaction,
+        carrier,
+        Some(Status::Pending),
+        Some(claimed_until),
+    )
+    .await?
+    {
+        return Ok(Decision::Done(Notified::Nothing("superseded")));
+    }
+    Ok(Decision::Send(Claimed {
+        carrier: carrier.id,
+        claimed_until,
+        settings,
+        keys,
+        notification: Notification {
             id,
-            username,
-            voted_at: vote.created_at,
-        };
-        (settings, keys, notification, window_ends)
+            username: username.to_string(),
+            voted_at,
+        },
+        window_ends,
+    }))
+}
+
+/// The voter has ballots left. A vote whose confirmation is still to come
+/// may finish them: it stays pending and is looked at again after the
+/// backoff, until the retry window counted from it ends. The other votes
+/// carry no notification.
+async fn not_finished(
+    transaction: &Transaction<'_>,
+    pending: &[&Vote],
+    settings: &Settings,
+    now: DateTime<Utc>,
+) -> Result<Decision> {
+    let mut waiting = false;
+    for vote in pending {
+        if vote.is_in_progress() && now < vote.created_at + settings.retry_window() {
+            waiting = true;
+            if vote.next_attempt_at.map_or(true, |at| at <= now) {
+                let next_attempt_at = now + backoff(vote.created_at, None);
+                set_state(
+                    transaction,
+                    vote,
+                    Some(Status::Pending),
+                    Some(next_attempt_at),
+                )
+                .await?;
+            }
+        } else {
+            set_state(transaction, vote, None, None).await?;
+        }
+    }
+    Ok(Decision::Done(Notified::Nothing(if waiting {
+        "waiting_for_confirmation"
+    } else {
+        "not_finished"
+    })))
+}
+
+/// Signs and sends the claimed notification once.
+async fn send_claimed(
+    http: &reqwest::Client,
+    voter: &Voter,
+    claimed: &Claimed,
+    detail: &mut Detail,
+) -> Notified {
+    let retry = |requested| {
+        let delay = backoff(claimed.notification.voted_at, requested);
+        if Utc::now() + delay >= claimed.window_ends {
+            Notified::Expired
+        } else {
+            Notified::Retry(delay)
+        }
     };
     // Signed again for every attempt.
     let claims = notification_claims(
-        &cast.tenant_id,
-        &cast.election_event_id,
-        &notification,
-        &settings.webhook,
+        &voter.tenant_id,
+        &voter.election_event_id,
+        &claimed.notification,
+        &claimed.settings.webhook,
         Utc::now(),
     );
-    let jws = match keys.jws_sign(&claims.to_string(), Some(JWT_TYPE)) {
+    let jws = match claimed.keys.jws_sign(&claims.to_string(), Some(JWT_TYPE)) {
         Ok(jws) => jws,
         Err(err) => {
             detail.error = Some(format!("build_error: {err:#}"));
-            return Ok(retry_until(window_ends, backoff(attempt, None)));
+            return retry(None);
         }
     };
-    let http = match endpoint_client(http, &settings.webhook) {
+    let http = match endpoint_client(http, &claimed.settings.webhook) {
         Ok(http) => http,
         Err(err) => {
             detail.error = Some(format!("build_error: {err:#}"));
-            return Ok(retry_until(window_ends, backoff(attempt, None)));
+            return retry(None);
         }
     };
-    let response = match send(&http, &settings.webhook.endpoint, jws).await {
+    let response = match send(&http, &claimed.settings.webhook.endpoint, jws).await {
         Ok(response) => response,
         Err(err) => {
             detail.error = Some(format!("network_error: {err:#}"));
-            return Ok(retry_until(window_ends, backoff(attempt, None)));
+            return retry(None);
         }
     };
     detail.http_status = Some(response.status);
-    Ok(match classify(&response, &settings.webhook) {
+    match classify(&response, &claimed.settings.webhook) {
         Outcome::Delivered(code) => {
             detail.code = code;
             Notified::Delivered
@@ -343,21 +520,8 @@ async fn attempt_once(
             detail.code = code;
             Notified::Failed
         }
-        Outcome::Retry(requested) => retry_until(window_ends, backoff(attempt, requested)),
-    })
-}
-
-/// A retry after `delay`, unless it would come after the retry window.
-fn retry_until(window_ends: DateTime<Utc>, delay: Duration) -> Notified {
-    if Utc::now() + delay >= window_ends {
-        Notified::Expired
-    } else {
-        Notified::Retry(delay)
+        Outcome::Retry(requested) => retry(requested),
     }
-}
-
-fn backoff(attempt: u32, requested: Option<Duration>) -> Duration {
-    retry_delay(attempt, requested, rand::random::<f64>())
 }
 
 #[instrument(skip_all, err)]
