@@ -146,8 +146,14 @@ class VotingFlowTests(unittest.TestCase):
             self.connection.execute("ANALYZE sequent_backend.cast_vote")
 
             # PL/pgSQL plans its first five calls with the cast's fingerprints
-            # and may switch to a generic plan from the sixth call.
-            for mode, casts in [("auto", 7), ("force_generic_plan", 2), ("force_custom_plan", 2)]:
+            # and may switch to a generic plan from the sixth call. A ballot
+            # that encrypts each contest separately has one fingerprint per
+            # contest.
+            for mode, sizes in [
+                ("auto", [1] * 7 + [50]),
+                ("force_generic_plan", [1, 50]),
+                ("force_custom_plan", [1, 50]),
+            ]:
                 with psycopg.connect(self.db.dsn, autocommit=True) as connection:
                     plans = []
                     connection.add_notice_handler(lambda notice: plans.append(notice.message_primary))
@@ -156,19 +162,20 @@ class VotingFlowTests(unittest.TestCase):
                     connection.execute("SET auto_explain.log_nested_statements = on")
                     connection.execute("SET auto_explain.log_level = notice")
                     connection.execute(f"SET plan_cache_mode = {mode}")
-                    for cast in range(casts):
+                    for cast, size in enumerate(sizes):
                         plans.clear()
                         connection.execute(insert, (
                             *self.election.scope, f"{mode}-{cast}", self.election.area,
-                            [f"{mode}-{cast}-{uuid4()}"],
+                            [f"{mode}-{cast}-{n}-{uuid4()}" for n in range(size)],
                         ))
                         checks = [plan for plan in plans if "ciphertext_fingerprints &&" in plan]
-                        self.assertEqual(len(checks), 1, plans)
-                        with self.subTest(mode=mode, cast=cast):
-                            self.assertIn(
-                                "Bitmap Index Scan on cast_vote_ciphertext_fingerprints_idx", checks[0]
-                            )
-                            self.assertNotIn("Seq Scan", checks[0])
+                        self.assertTrue(checks, plans)
+                        with self.subTest(mode=mode, cast=cast, fingerprints=size):
+                            for check in checks:
+                                self.assertIn(
+                                    "Bitmap Index Scan on cast_vote_ciphertext_fingerprints_idx", check
+                                )
+                                self.assertNotIn("Seq Scan", check)
         finally:
             self.connection.execute(
                 "DELETE FROM sequent_backend.cast_vote WHERE election_event_id = %s",
