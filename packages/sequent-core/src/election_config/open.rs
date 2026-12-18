@@ -571,7 +571,16 @@ fn members(bytes: &[u8]) -> Result<Vec<String>, Report> {
         zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|error| {
             refuse(format!("this .zip could not be opened: {error}"))
         })?;
-    Ok(reader.file_names().map(str::to_string).collect())
+    reader
+        .file_names()
+        .map(|name| {
+            name.map(|name| name.into_owned()).map_err(|error| {
+                refuse(format!(
+                    "this .zip has an unreadable entry name: {error}"
+                ))
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

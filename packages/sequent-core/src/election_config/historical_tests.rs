@@ -2277,11 +2277,12 @@ fn rewrite_zip(bytes: &[u8], name: &str, replacement: &[u8]) -> Vec<u8> {
         let mut member = archive.by_index(i).unwrap();
         let mut data = Vec::new();
         member.read_to_end(&mut data).unwrap();
+        let member_name = member.name().unwrap().into_owned();
         output
-            .start_file(member.name(), zip::write::SimpleFileOptions::default())
+            .start_file(&member_name, zip::write::SimpleFileOptions::default())
             .unwrap();
         output
-            .write_all(if member.name() == name {
+            .write_all(if member_name == name {
                 replacement
             } else {
                 &data

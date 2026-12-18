@@ -637,11 +637,11 @@ fn election_event_json(plan: &Blueprint) -> Vec<u8> {
         zip::ZipArchive::new(std::io::Cursor::new(archive)).expect("a zip");
     let name = reader
         .file_names()
+        .map(|name| name.expect("a readable entry name").into_owned())
         .find(|name| {
             name.contains("export_election_event") && name.ends_with(".json")
         })
-        .expect("the export document")
-        .to_string();
+        .expect("the export document");
     let mut entry = reader.by_name(&name).expect("by name");
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut entry, &mut bytes).expect("read");
@@ -872,7 +872,7 @@ fn with_tempfile_prefixes(archive: Vec<u8>) -> Vec<u8> {
 
     for index in 0..reader.len() {
         let mut entry = reader.by_index(index).expect("an entry");
-        let name = entry.name().to_string();
+        let name = entry.name().unwrap().to_string();
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut entry, &mut bytes).expect("read");
 

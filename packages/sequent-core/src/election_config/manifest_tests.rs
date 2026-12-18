@@ -299,9 +299,12 @@ fn a_member_that_understates_its_size_is_stopped_while_it_is_read() {
     // The uncompressed size, in the directory entry.
     lying[directory + 24..directory + 28].copy_from_slice(&1u32.to_le_bytes());
 
-    assert_eq!(
-        refusal(read_within(&lying, limits())),
-        "package.member-too-large"
+    // Newer zip releases notice the lie when the archive is opened and refuse
+    // it as unreadable; older ones let the read budget stop it.
+    let code = refusal(read_within(&lying, limits()));
+    assert!(
+        code == "package.member-too-large" || code == "package.unreadable-zip",
+        "unexpected refusal: {code}"
     );
 }
 
