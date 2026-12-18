@@ -197,6 +197,34 @@ impl CompiledTemplates {
     ) -> Result<String, RenderError> {
         self.registry.render(template_name, variables_map)
     }
+
+    /// Renders like [`CompiledTemplates::render`], from variables that are
+    /// already a template context, so that they are not copied again.
+    #[instrument(skip_all, err)]
+    pub fn render_variables(
+        &self,
+        template_name: &str,
+        variables: &TemplateVariables,
+    ) -> Result<String, RenderError> {
+        self.registry
+            .render_with_context(template_name, &variables.context)
+    }
+}
+
+/// Template variables taken as a template context without copying them.
+/// [`CompiledTemplates::render`] copies its variables into a new context on
+/// every call, which for a report over thousands of contests is hundreds of
+/// megabytes.
+pub struct TemplateVariables {
+    context: Context,
+}
+
+impl TemplateVariables {
+    pub fn new(variables: Map<String, Value>) -> Self {
+        Self {
+            context: Context::from(Value::Object(variables)),
+        }
+    }
 }
 
 /// Fills each `placeholder` in `pattern` with the next character of `value`

@@ -365,7 +365,7 @@ pub(super) fn manifest(dir: &Path) -> Vec<(String, String)> {
     files
 }
 
-fn manifest_digest(manifest: &[(String, String)]) -> String {
+pub(super) fn manifest_digest(manifest: &[(String, String)]) -> String {
     let text = manifest
         .iter()
         .map(|(path, hash)| format!("{path} {hash}\n"))

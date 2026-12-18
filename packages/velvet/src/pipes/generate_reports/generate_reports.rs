@@ -15,7 +15,7 @@ use sequent_core::{
     services::{
         area_tree::TreeNodeArea,
         pdf,
-        reports::{self, CompiledTemplates},
+        reports::{self, CompiledTemplates, TemplateVariables},
     },
     sqlite::results_election_area,
     types::{
@@ -206,6 +206,61 @@ impl GenerateReports {
         areas_map: &HashMap<String, TreeNodeArea>,
         is_consolidated: bool,
     ) -> Result<(GeneratedReportsBytes, String)> {
+        let rendered = self.render_report_text(
+            renderer,
+            reports,
+            enable_pdfs,
+            election_hash,
+            areas_map,
+            is_consolidated,
+        )?;
+
+        let bytes_pdf = match rendered.pdf_html {
+            Some(pdf_html) => {
+                let pdf_options = renderer
+                    .config
+                    .pdf_options
+                    .clone()
+                    .map(|val| Some(val.to_print_to_pdf_options()))
+                    .unwrap_or_default();
+                Some(
+                    pdf::sync::PdfRenderer::render_pdf(pdf_html, pdf_options).map_err(|e| {
+                        Error::UnexpectedError(format!(
+                            "Error during html_to_pdf conversion: {}",
+                            e
+                        ))
+                    })?,
+                )
+            }
+            None => None,
+        };
+
+        let generated_report_bytes = GeneratedReportsBytes {
+            bytes_pdf,
+            bytes_html: rendered.html.into_bytes(),
+            bytes_json: rendered.json,
+        };
+
+        Ok((generated_report_bytes, rendered.results_hash))
+    }
+
+    /// The JSON and HTML of a report, and the HTML its PDF is printed from.
+    ///
+    /// The reports are turned into template variables once, each computed
+    /// report dropped as soon as it is, and the templates render from those
+    /// variables without copying them: a report over every contest of an
+    /// election with thousands of contests is hundreds of megabytes of
+    /// variables.
+    #[instrument(err, skip_all)]
+    fn render_report_text(
+        &self,
+        renderer: &ReportRenderer,
+        reports: &[ReportData],
+        enable_pdfs: bool,
+        election_hash: Option<String>,
+        areas_map: &HashMap<String, TreeNodeArea>,
+        is_consolidated: bool,
+    ) -> Result<RenderedReport> {
         let config = &renderer.config;
         let mut execution_annotations = config.execution_annotations.clone();
 
@@ -215,34 +270,38 @@ impl GenerateReports {
             is_consolidated,
             renderer.contest_order(reports),
         )?;
-        let template_data = TemplateData {
+        let reports_value = computed_reports
+            .into_iter()
+            .map(|report| serde_json::to_value(&report))
+            .collect::<serde_json::Result<Vec<serde_json::Value>>>()?;
+        let mut template_vars = TemplateData {
             execution_annotations: execution_annotations.clone(),
-            reports: computed_reports,
-        };
+            reports: vec![],
+        }
+        .to_map()
+        .map_err(|err| Error::UnexpectedError(format!("serialization error: {err:?}")))?;
+        template_vars.insert(
+            TEMPLATE_DATA_REPORTS.to_string(),
+            serde_json::Value::Array(reports_value),
+        );
 
-        let json_data = serde_json::to_value(&template_data)?;
-        let bytes_json = json_data.to_string().as_bytes().to_vec();
+        let json = serde_json::to_vec(&template_vars)?;
 
         // Hash the json results
         let results_hash = if let Some(election_hash) = election_hash {
             election_hash
         } else {
-            hash_b64(&bytes_json).map_err(|err| {
+            hash_b64(&json).map_err(|err| {
                 Error::UnexpectedError(format!("Error hashing the results file: {err:?}"))
             })?
         };
 
-        // Insert the results_hash into the execution_annotations and re-render the template for both PDF and HTML
+        // The templates also get the results hash.
         execution_annotations.insert("results_hash".to_string(), results_hash.clone());
-        let template_data = TemplateData {
-            execution_annotations,
-            reports: template_data.reports,
-        };
-
-        let mut template_vars = template_data
-            .to_map()
-            // TODO: Fix neededing to do a Map Err
-            .map_err(|err| Error::UnexpectedError(format!("serialization error: {err:?}")))?;
+        template_vars.insert(
+            TEMPLATE_DATA_EXECUTION_ANNOTATIONS.to_string(),
+            serde_json::to_value(&execution_annotations)?,
+        );
         if let Some(policy) = config.number_format_policy {
             template_vars.insert(NUMBER_FORMAT_POLICY_VARIABLE.to_string(), json!(policy));
         }
@@ -253,70 +312,56 @@ impl GenerateReports {
                 e
             ))
         };
-        let render_system = |rendered_user_template: &str| -> Result<String> {
-            let mut variables = Map::new();
-            variables.insert(
-                "rendered_user_template".to_string(),
-                serde_json::to_value(rendered_user_template)?,
-            );
+        let user_variables = TemplateVariables::new(template_vars);
+        let report_content = renderer
+            .user_templates
+            .render_variables(REPORT_CONTENT, &user_variables)
+            .map_err(render_error)?;
+        drop(user_variables);
+        let rendered_user_template = format!("{REPORT_BASE_PREFIX}{report_content}");
+        drop(report_content);
+
+        let render_system = |variables: Map<String, serde_json::Value>| -> Result<String> {
             renderer
                 .system_template
-                .render(
-                    SYSTEM_TEMPLATE,
-                    &ReportRenderer::system_variables(config, variables),
-                )
+                .render_variables(SYSTEM_TEMPLATE, &TemplateVariables::new(variables))
                 .map_err(render_error)
         };
-
-        let render_html_user = renderer
-            .user_templates
-            .render(REPORT_BASE_HTML, &template_vars)
-            .map_err(render_error)?;
-        let render_html = render_system(&render_html_user)?;
-
-        let bytes_pdf = if enable_pdfs {
-            let render_pdf_user = renderer
-                .user_templates
-                .render(REPORT_BASE_PDF, &template_vars)
-                .map_err(render_error)?;
+        let system_variables = |rendered_user_template: String| {
             let mut variables = Map::new();
             variables.insert(
-                "rendered_user_template".to_string(),
-                serde_json::to_value(&render_html_user)?,
+                RENDERED_USER_TEMPLATE.to_string(),
+                serde_json::Value::String(rendered_user_template),
             );
-            let mut variables = ReportRenderer::system_variables(config, variables);
+            ReportRenderer::system_variables(config, variables)
+        };
+
+        // The PDF is printed from the same HTML, unless the pipe's extra
+        // data names a user template of its own, which the HTML then shows.
+        let pdf_has_own_variables = config.extra_data.get(RENDERED_USER_TEMPLATE).is_some();
+        let pdf_html = if enable_pdfs && pdf_has_own_variables {
+            let mut variables = system_variables(rendered_user_template.clone());
             variables.insert(
-                "rendered_user_template".to_string(),
-                serde_json::to_value(&render_pdf_user)?,
+                RENDERED_USER_TEMPLATE.to_string(),
+                serde_json::Value::String(rendered_user_template.clone()),
             );
-            let render_pdf = renderer
-                .system_template
-                .render(SYSTEM_TEMPLATE, &variables)
-                .map_err(render_error)?;
-
-            let pdf_options = config
-                .pdf_options
-                .clone()
-                .map(|val| Some(val.to_print_to_pdf_options()))
-                .unwrap_or_default();
-
-            let bytes_pdf =
-                pdf::sync::PdfRenderer::render_pdf(render_pdf, pdf_options).map_err(|e| {
-                    Error::UnexpectedError(format!("Error during html_to_pdf conversion: {}", e))
-                })?;
-
-            Some(bytes_pdf)
+            Some(render_system(variables)?)
         } else {
             None
         };
-
-        let generated_report_bytes = GeneratedReportsBytes {
-            bytes_pdf: bytes_pdf,
-            bytes_html: render_html.into_bytes(),
-            bytes_json: bytes_json,
+        let html = render_system(system_variables(rendered_user_template))?;
+        let pdf_html = match (enable_pdfs, pdf_html) {
+            (false, _) => None,
+            (true, Some(pdf_html)) => Some(pdf_html),
+            (true, None) => Some(html.clone()),
         };
 
-        Ok((generated_report_bytes, results_hash))
+        Ok(RenderedReport {
+            json,
+            html,
+            pdf_html,
+            results_hash,
+        })
     }
 
     #[instrument(skip(self))]
@@ -835,10 +880,25 @@ struct ReportRenderer {
     no_contest_order: ContestOrder,
 }
 
-const REPORT_BASE_HTML: &str = "report_base_html";
-const REPORT_BASE_PDF: &str = "report_base_pdf";
 const REPORT_CONTENT: &str = "report_content";
 const SYSTEM_TEMPLATE: &str = "system_template";
+/// The variable of the system template that holds the rendered report.
+const RENDERED_USER_TEMPLATE: &str = "rendered_user_template";
+/// What precedes the rendered report content in the user template: reports
+/// have always started with the blank line that followed the license header
+/// of the template that included the content as a partial.
+const REPORT_BASE_PREFIX: &str = "\n";
+/// The fields of [`TemplateData`] as template variables.
+const TEMPLATE_DATA_EXECUTION_ANNOTATIONS: &str = "execution_annotations";
+const TEMPLATE_DATA_REPORTS: &str = "reports";
+
+/// The texts [`GenerateReports::render_report_text`] renders.
+struct RenderedReport {
+    json: Vec<u8>,
+    html: String,
+    pdf_html: Option<String>,
+    results_hash: String,
+}
 
 impl ReportRenderer {
     fn new(config: PipeConfigGenerateReports, elections: &[InputElectionConfig]) -> Result<Self> {
@@ -853,17 +913,7 @@ impl ReportRenderer {
             .as_deref()
             .unwrap_or(include_str!("../../resources/report_content.hbs"));
         let user_templates = CompiledTemplates::new(
-            [
-                (
-                    REPORT_BASE_HTML,
-                    include_str!("../../resources/report_base_html.hbs"),
-                ),
-                (
-                    REPORT_BASE_PDF,
-                    include_str!("../../resources/report_base_pdf.hbs"),
-                ),
-                (REPORT_CONTENT, report_content),
-            ],
+            [(REPORT_CONTENT, report_content)],
             config.number_format_policy.unwrap_or_default(),
         )
         .map_err(compile_error)?;
@@ -1162,6 +1212,8 @@ impl Pipe for GenerateReports {
                     TallyReportsPolicy::ALL => {}
                     TallyReportsPolicy::NO_AREA_REPORTS => return Ok(()),
                 }
+                // Only the consolidated report needs the contest reports again.
+                let contest_reports = is_consolidated_report.then_some(contest_reports);
 
                 // Per area: one report per area-contest, then the area report
                 // with all of them. Each area's reports are dropped once
@@ -1184,7 +1236,9 @@ impl Pipe for GenerateReports {
                         .flatten()
                         .collect();
 
-                if is_consolidated_report && !area_contests_reports.is_empty() {
+                if let Some(contest_reports) =
+                    contest_reports.filter(|_| !area_contests_reports.is_empty())
+                {
                     area_contests_reports.extend(contest_reports);
 
                     self.write_report(
@@ -2407,3 +2461,7 @@ mod synthetic_tally_tests;
 #[cfg(test)]
 #[path = "results_reader_tests.rs"]
 mod results_reader_tests;
+
+#[cfg(test)]
+#[path = "memory_tests.rs"]
+mod memory_tests;
