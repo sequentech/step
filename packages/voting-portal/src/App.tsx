@@ -309,6 +309,13 @@ const App = () => {
     }, [tenantId, eventId, electionEventConfigUrl, loadElectionEventConfig, dispatch])
 
     useEffect(() => {
+        // A voter's session is never a preview: drop what an earlier preview
+        // left in this tab, so nothing shows it as a demo.
+        if (isAuthenticated && !globalSettings.DISABLE_AUTH) {
+            for (const key of ["isDemo", "areaId", "documentId", "publicationId"]) {
+                sessionStorage.removeItem(key)
+            }
+        }
         if (isAuthenticated || isPublicPage) {
             return
         }
