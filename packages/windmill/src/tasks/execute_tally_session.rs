@@ -782,6 +782,7 @@ async fn map_plaintext_data(
         ElectionEvent,
         TallySession,
         Vec<Arc<TallyBallotStyle>>,
+        Vec<Area>,
     )>,
 > {
     let Some(execution_status) = get_execution_status(
@@ -1371,6 +1372,7 @@ async fn map_plaintext_data(
         election_event,
         tally_session,
         ballot_styles,
+        areas,
     )))
 }
 
@@ -1631,6 +1633,7 @@ pub async fn execute_tally_session_wrapped(
         election_event,
         tally_session,
         ballot_styles,
+        areas,
     )) = plaintexts_data_opt
     else {
         event!(Level::INFO, "map_plaintext_data is None, skipping");
@@ -1675,9 +1678,6 @@ pub async fn execute_tally_session_wrapped(
         )
         .await?;
     }
-
-    let areas: Vec<Area> =
-        get_event_areas(hasura_transaction, &tenant_id, &election_event_id).await?;
 
     let status = if compute_results && !plaintexts_data.is_empty() {
         match run_velvet_tally(

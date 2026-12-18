@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
-use crate::postgres::area::{get_areas_by_ids, get_event_areas};
+use crate::postgres::area::get_areas_by_ids;
 use crate::postgres::area_contest::{export_area_contests, get_area_contests_by_area_contest_ids};
 use crate::postgres::candidate::export_candidate_csv;
 use crate::postgres::contest::{export_contests, get_contest_by_election_ids};
@@ -921,6 +921,7 @@ async fn populate_sqlite_election_event_data(
     base_tempdir: &Path,
     hasura_transaction: &Transaction<'_>,
     tally_session: &TallySession,
+    event_areas: &[Area],
 ) -> Result<String> {
     let document_id = Uuid::new_v4().to_string();
     let velvet_input_dir = base_tempdir.join("input");
@@ -1015,9 +1016,8 @@ async fn populate_sqlite_election_event_data(
                         .await
                         .context("Failed to get event areas by IDs")?
                 }
-                None => get_event_areas(hasura_transaction, tenant_id, election_event_id)
-                    .await
-                    .context("Failed to get event areas")?,
+                // Every area of the event, which the run has already read.
+                None => event_areas.to_vec(),
             };
 
             create_area_sqlite(&sqlite_transaction, areas)
@@ -1093,6 +1093,7 @@ pub async fn run_velvet_tally(
         base_tally_path.as_path(),
         hasura_transaction,
         tally_session,
+        areas,
     )
     .await?;
 
