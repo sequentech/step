@@ -19,8 +19,7 @@ use crate::cli::CliRun;
 use crate::config::{self, Config};
 use crate::fixtures::contests::get_contest_1;
 use crate::pipes::decode_ballots::decode_mcballots;
-use crate::pipes::do_tally::OUTPUT_CONTEST_RESULT_FILE;
-use crate::pipes::pipe_inputs::{AreaConfig, ElectionConfig, BALLOTS_FILE, PREFIX_CONTEST};
+use crate::pipes::pipe_inputs::{AreaConfig, ElectionConfig, BALLOTS_FILE};
 use crate::pipes::pipe_name::{PipeName, PipeNameOutputDir};
 use anyhow::Result;
 use sequent_core::ballot::{
@@ -458,15 +457,10 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 
 /// The bytes of an output file as compared with the manifest.
 ///
-/// A few outputs differ from one run to the next on the same input, so they
-/// are compared in a canonical form and every other file byte for byte:
-/// - multi-contest ballot serial numbers depend on the hash map order areas
-///   are decoded in, so they are left out;
-/// - decoded ballots, of one or several contests, hold invalid-vote messages whose parameters are a hash
-///   map, so their keys are sorted;
-/// - the contest-wide result lists candidates in hash map order, so its
-///   candidates are sorted by id.
-fn comparable_bytes(output_dir: &Path, path: &Path) -> Result<Vec<u8>> {
+/// Decoded ballots, of one or several contests, hold invalid-vote messages
+/// whose parameters are a hash map, so they are compared with their keys
+/// sorted; every other file byte for byte.
+fn comparable_bytes(path: &Path) -> Result<Vec<u8>> {
     let bytes = fs::read(path)?;
     let name = path
         .file_name()
@@ -475,30 +469,9 @@ fn comparable_bytes(output_dir: &Path, path: &Path) -> Result<Vec<u8>> {
     let mc_ballots_stem = decode_mcballots::OUTPUT_DECODED_BALLOTS_FILE.trim_end_matches(".json");
     let contest_ballots_stem =
         decode_mcballots::OUTPUT_DECODED_CONTEST_BALLOTS_FILE.trim_end_matches(".json");
-    let is_contest_wide_result = name == OUTPUT_CONTEST_RESULT_FILE
-        && path
-            .parent()
-            .and_then(|parent| parent.file_name())
-            .is_some_and(|parent| parent.to_string_lossy().starts_with(PREFIX_CONTEST))
-        && path.starts_with(output_dir.join(PipeNameOutputDir::DoTally.as_ref()));
 
-    if name.starts_with(mc_ballots_stem) {
-        let mut ballots: Vec<serde_json::Value> = serde_json::from_slice(&bytes)?;
-        for ballot in ballots.iter_mut() {
-            ballot["serial_number"] = serde_json::Value::Null;
-        }
-        Ok(serde_json::to_vec(&ballots)?)
-    } else if name.starts_with(contest_ballots_stem) {
+    if name.starts_with(mc_ballots_stem) || name.starts_with(contest_ballots_stem) {
         let value: serde_json::Value = serde_json::from_slice(&bytes)?;
-        Ok(serde_json::to_vec(&value)?)
-    } else if is_contest_wide_result {
-        let mut value: serde_json::Value = serde_json::from_slice(&bytes)?;
-        if let Some(candidates) = value
-            .get_mut("candidate_result")
-            .and_then(|candidates| candidates.as_array_mut())
-        {
-            candidates.sort_by_key(|result| result["candidate"]["id"].to_string());
-        }
         Ok(serde_json::to_vec(&value)?)
     } else {
         Ok(bytes)
@@ -513,7 +486,7 @@ fn output_manifest(output_dir: &Path) -> Result<Vec<String>> {
         if !entry.file_type().is_file() {
             continue;
         }
-        let bytes = comparable_bytes(output_dir, entry.path())?;
+        let bytes = comparable_bytes(entry.path())?;
         let relative = entry.path().strip_prefix(output_dir)?;
         lines.push(format!(
             "{} {} {:016x}",
@@ -634,6 +607,81 @@ fn indexed_lookups_keep_every_output_file_identical() -> Result<()> {
         differing.len(),
         differing.join("\n")
     );
+    Ok(())
+}
+
+/// The files under `dir`, by path relative to it.
+fn files_under(dir: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>> {
+    let mut files = vec![];
+    for entry in WalkDir::new(dir).sort_by_file_name() {
+        let entry = entry?;
+        if entry.file_type().is_file() {
+            files.push((
+                entry.path().strip_prefix(dir)?.to_path_buf(),
+                fs::read(entry.path())?,
+            ));
+        }
+    }
+    Ok(files)
+}
+
+/// The serial numbers of the multi-contest ballots, by file.
+fn serial_numbers(output_dir: &Path) -> Result<Vec<(PathBuf, Vec<serde_json::Value>)>> {
+    let stem = decode_mcballots::OUTPUT_DECODED_BALLOTS_FILE.trim_end_matches(".json");
+    files_under(&output_dir.join(PipeNameOutputDir::DecodeMCBallots.as_ref()))?
+        .into_iter()
+        .filter(|(path, _)| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with(stem))
+        })
+        .map(|(path, bytes)| {
+            let ballots: Vec<serde_json::Value> = serde_json::from_slice(&bytes)?;
+            let serials = ballots
+                .iter()
+                .map(|ballot| ballot["serial_number"].clone())
+                .collect();
+            Ok((path, serials))
+        })
+        .collect()
+}
+
+#[test]
+fn tallying_the_same_input_again_writes_the_same_bytes() -> Result<()> {
+    let runs = (0..2)
+        .map(|_| {
+            let root = tempfile::tempdir()?;
+            write_input(&root.path().join("input-dir"), &equivalence_elections())?;
+            run_pipeline(root.path())?;
+            Ok(root)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let outputs = runs
+        .iter()
+        .map(|root| root.path().join("output-dir"))
+        .collect::<Vec<_>>();
+
+    for pipe in [PipeNameOutputDir::DoTally, PipeNameOutputDir::MarkWinners] {
+        let first = files_under(&outputs[0].join(pipe.as_ref()))?;
+        let second = files_under(&outputs[1].join(pipe.as_ref()))?;
+        assert!(!first.is_empty());
+        assert_eq!(
+            first.iter().map(|(path, _)| path).collect::<Vec<_>>(),
+            second.iter().map(|(path, _)| path).collect::<Vec<_>>()
+        );
+        let differing = first
+            .iter()
+            .zip(&second)
+            .filter(|((_, left), (_, right))| left != right)
+            .map(|((path, _), _)| path.display().to_string())
+            .collect::<Vec<_>>();
+        assert!(
+            differing.is_empty(),
+            "{} files differ between two runs:\n{}",
+            differing.len(),
+            differing.join("\n")
+        );
+    }
+    assert_eq!(serial_numbers(&outputs[0])?, serial_numbers(&outputs[1])?);
     Ok(())
 }
 

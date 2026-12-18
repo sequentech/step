@@ -10,7 +10,7 @@ use rayon::vec;
 use sequent_core::ballot::{Candidate, Contest, Weight};
 use sequent_core::plaintext::{DecodedVoteChoice, DecodedVoteContest};
 use sequent_core::types::ceremonies::CountingAlgType;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use velvet::pipes::do_tally::counting_algorithm::instant_runoff::*;
 use velvet::pipes::do_tally::tally::TallyBallot;
 /// Helper function to create a candidate UUID from an specific initial
@@ -50,8 +50,8 @@ fn create_name_references(total_candidates: u64) -> Vec<CandidateReference> {
         .collect()
 }
 
-/// Helper function to create a HashMap of candidate wins from a slice of (suffix, votes) pairs
-fn create_wins(candidates_votes: &[(&str, u64)]) -> HashMap<String, CandidateOutcome> {
+/// Helper function to create a map of candidate wins from a slice of (suffix, votes) pairs
+fn create_wins(candidates_votes: &[(&str, u64)]) -> BTreeMap<String, CandidateOutcome> {
     candidates_votes
         .iter()
         .map(|(start_char, votes)| {
@@ -69,7 +69,7 @@ fn create_wins(candidates_votes: &[(&str, u64)]) -> HashMap<String, CandidateOut
 }
 
 /// Helper function to create a Round with specific candidate wins
-fn create_round(candidates_wins: HashMap<String, CandidateOutcome>, active_count: u64) -> Round {
+fn create_round(candidates_wins: BTreeMap<String, CandidateOutcome>, active_count: u64) -> Round {
     Round {
         winner: None,
         candidates_wins,
