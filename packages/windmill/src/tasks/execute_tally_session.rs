@@ -770,6 +770,7 @@ async fn map_plaintext_data(
     tally_session_contest: Vec<TallySessionContest>,
     election_ids: Vec<String>,
     force_recount: bool,
+    explicit_rerun: bool,
 ) -> Result<
     Option<(
         Vec<AreaContestDataType>,
@@ -781,8 +782,9 @@ async fn map_plaintext_data(
         Vec<TallySheet>,
         ElectionEvent,
         TallySession,
-        Vec<Arc<TallyBallotStyle>>,
+        Option<Vec<Arc<TallyBallotStyle>>>,
         Vec<Area>,
+        bool,
     )>,
 > {
     let Some(execution_status) = get_execution_status(
@@ -1299,22 +1301,6 @@ async fn map_plaintext_data(
             .with_context(|| "error posting tally resumed to electoral log")?;
     }
 
-    // get ballot styles, from where we'll get the Contest(s)
-    // Shared by every area-contest of the style rather than copied into each.
-    let ballot_styles: Vec<Arc<TallyBallotStyle>> = match loaded_ballot_styles {
-        Some(ballot_styles) => ballot_styles,
-        None => {
-            load_tally_ballot_styles(
-                hasura_transaction,
-                &tenant_id,
-                &election_event_id,
-                &election_ids,
-            )
-            .await?
-        }
-    };
-    event!(Level::INFO, "Num ballot_styles {}", ballot_styles.len());
-
     // find all plaintexs (even with lower ids/timestamps) for this tally session/batch ids
     let relevant_plaintexts: Vec<&Message> = run_in_place_cpu_bound(|| {
         agreed_plaintexts
@@ -1336,6 +1322,63 @@ async fn map_plaintext_data(
     // we have all plaintexts
     let is_execution_completed = relevant_plaintexts.len() == batch_ids.len();
 
+    let compute_results = should_compute_results(
+        &tally_session
+            .configuration
+            .clone()
+            .unwrap_or_default()
+            .get_tally_partial_results_policy(),
+        is_execution_completed,
+        explicit_rerun,
+    );
+    let inputs = run_inputs(
+        compute_results,
+        uses_readiness_policy(tally_session.annotations.as_ref()),
+    );
+
+    // get ballot styles, from where we'll get the Contest(s)
+    // Shared by every area-contest of the style rather than copied into each.
+    let ballot_styles: Option<Vec<Arc<TallyBallotStyle>>> = match loaded_ballot_styles {
+        Some(ballot_styles) => Some(ballot_styles),
+        None if inputs.ballot_styles => Some(
+            load_tally_ballot_styles(
+                hasura_transaction,
+                &tenant_id,
+                &election_event_id,
+                &election_ids,
+            )
+            .await?,
+        ),
+        None => None,
+    };
+    if let Some(ballot_styles) = &ballot_styles {
+        event!(Level::INFO, "Num ballot_styles {}", ballot_styles.len());
+    }
+
+    if !inputs.tally {
+        event!(
+            Level::INFO,
+            "Results are deferred: not building the tally inputs in this run"
+        );
+        return Ok(Some((
+            Vec::new(),
+            newest_message_id,
+            is_execution_completed,
+            new_status,
+            Some(session_ids),
+            Vec::new(),
+            Vec::new(),
+            election_event,
+            tally_session,
+            ballot_styles,
+            Vec::new(),
+            compute_results,
+        )));
+    }
+    let ballot_styles_ref: &[Arc<TallyBallotStyle>] = ballot_styles
+        .as_deref()
+        .ok_or_else(|| anyhow!("The ballot styles were not read for the tally"))?;
+
     let areas = get_event_areas(hasura_transaction, &tenant_id, &election_event_id).await?;
 
     let tally_sheet_rows =
@@ -1349,7 +1392,7 @@ async fn map_plaintext_data(
         .get_contest_encryption_policy();
     let plaintexts_data: Vec<AreaContestDataType> = process_plaintexts(
         relevant_plaintexts,
-        &ballot_styles,
+        ballot_styles_ref,
         &tally_session_contest,
         &areas,
         contest_encryption_policy,
@@ -1357,7 +1400,7 @@ async fn map_plaintext_data(
     )
     .await?;
     event!(Level::INFO, "Num plaintexts_data {}", plaintexts_data.len());
-    let tally_sheets = clean_tally_sheets(&tally_sheet_rows, &ballot_styles)?;
+    let tally_sheets = clean_tally_sheets(&tally_sheet_rows, ballot_styles_ref)?;
 
     let cast_votes_count =
         count_cast_votes_election_with_census(&tally_session_contest, electorates.as_ref()).await?;
@@ -1373,6 +1416,7 @@ async fn map_plaintext_data(
         tally_session,
         ballot_styles,
         areas,
+        compute_results,
     )))
 }
 
@@ -1503,6 +1547,27 @@ fn board_read_decision(
     }
 }
 
+/// What a run reads and builds after the board, besides progress and logs.
+#[derive(Debug, PartialEq, Eq)]
+struct RunInputs {
+    /// The area-contests, the areas, the tally sheets and the cast votes
+    /// counts: everything the velvet tally reads.
+    tally: bool,
+    /// The published ballot styles.
+    ballot_styles: bool,
+}
+
+/// A run whose results are deferred builds no tally inputs: the velvet
+/// tally does not run, and the completing run builds them from the whole
+/// board. It still reads the ballot styles when the readiness policy needs
+/// them to know which area-contests to expect.
+fn run_inputs(compute_results: bool, uses_readiness: bool) -> RunInputs {
+    RunInputs {
+        tally: compute_results,
+        ballot_styles: compute_results || uses_readiness,
+    }
+}
+
 fn should_force_initial_results(
     is_execution_completed: bool,
     previous_results_event_id: Option<&str>,
@@ -1605,6 +1670,13 @@ pub async fn execute_tally_session_wrapped(
     };
     let has_resolved_tie_break = !tie_resolutions.is_empty();
 
+    // Same reasoning as the replay decision: a recount must produce a fresh
+    // results event even when the celery argument that requested it was
+    // lost, so the reason on the execution row counts too.
+    let explicit_rerun = force_new_results_id
+        || has_resolved_tie_break
+        || tally_session_execution.run_reason() == TallyRunReason::RECOUNT;
+
     // map plaintexts to contests
     let plaintexts_data_opt = map_plaintext_data(
         hasura_transaction,
@@ -1619,6 +1691,7 @@ pub async fn execute_tally_session_wrapped(
         tally_session_contests.clone(),
         election_ids.clone().unwrap_or(vec![]),
         force_new_results_id,
+        explicit_rerun,
     )
     .await?;
 
@@ -1634,6 +1707,7 @@ pub async fn execute_tally_session_wrapped(
         tally_session,
         ballot_styles,
         areas,
+        compute_results,
     )) = plaintexts_data_opt
     else {
         event!(Level::INFO, "map_plaintext_data is None, skipping");
@@ -1642,21 +1716,6 @@ pub async fn execute_tally_session_wrapped(
 
     event!(Level::INFO, "Num plaintexts_data {}", plaintexts_data.len());
 
-    // Same reasoning as the replay decision: a recount must produce a fresh
-    // results event even when the celery argument that requested it was
-    // lost, so the reason on the execution row counts too.
-    let explicit_rerun = force_new_results_id
-        || has_resolved_tie_break
-        || tally_session_execution.run_reason() == TallyRunReason::RECOUNT;
-    let compute_results = should_compute_results(
-        &tally_session
-            .configuration
-            .clone()
-            .unwrap_or_default()
-            .get_tally_partial_results_policy(),
-        is_execution_completed,
-        explicit_rerun,
-    );
     if !compute_results {
         event!(
             Level::INFO,
@@ -1743,8 +1802,11 @@ pub async fn execute_tally_session_wrapped(
     };
 
     let expected = if uses_readiness_policy(tally_session.annotations.as_ref()) {
+        let ballot_styles = ballot_styles
+            .as_deref()
+            .ok_or_else(|| anyhow!("The ballot styles were not read for the readiness policy"))?;
         let expected =
-            expected_area_contests(&tally_session, &tally_session_contests, &ballot_styles)?;
+            expected_area_contests(&tally_session, &tally_session_contests, ballot_styles)?;
         lock_active_tally(hasura_transaction, &tally_session).await?;
         expected
     } else {
@@ -2175,8 +2237,8 @@ mod tests {
     use crate::services::ceremonies::election_electorates::ElectionElectorates;
     use crate::tasks::execute_tally_session::{
         board_read_decision, count_cast_votes_election_with_census,
-        generate_acclaimed_area_contests, get_execution_status, should_compute_results,
-        should_force_initial_results, BoardReadDecision,
+        generate_acclaimed_area_contests, get_execution_status, run_inputs, should_compute_results,
+        should_force_initial_results, BoardReadDecision, RunInputs,
     };
     use anyhow::anyhow;
     use anyhow::Result;
@@ -2297,6 +2359,48 @@ mod tests {
             true,
             true
         ));
+    }
+
+    #[test]
+    fn a_deferred_run_builds_no_tally_inputs() {
+        let deferred =
+            should_compute_results(&TallyPartialResultsPolicy::WHEN_COMPLETE, false, false);
+        assert_eq!(
+            run_inputs(deferred, false),
+            RunInputs {
+                tally: false,
+                ballot_styles: false
+            }
+        );
+        // the readiness policy still needs the styles, not the rest
+        assert_eq!(
+            run_inputs(deferred, true),
+            RunInputs {
+                tally: false,
+                ballot_styles: true
+            }
+        );
+    }
+
+    /// Every run that computes results builds every input, so the run that
+    /// executes velvet builds them exactly as before.
+    #[test]
+    fn every_run_that_computes_results_builds_the_tally_inputs() {
+        for policy in [
+            TallyPartialResultsPolicy::EACH_RUN,
+            TallyPartialResultsPolicy::WHEN_COMPLETE,
+        ] {
+            for completed in [false, true] {
+                for explicit_rerun in [false, true] {
+                    for uses_readiness in [false, true] {
+                        let compute = should_compute_results(&policy, completed, explicit_rerun);
+                        let inputs = run_inputs(compute, uses_readiness);
+                        assert_eq!(inputs.tally, compute);
+                        assert_eq!(inputs.ballot_styles, compute || uses_readiness);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
