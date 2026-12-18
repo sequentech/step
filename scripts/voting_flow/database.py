@@ -19,6 +19,7 @@ STORAGE_MIGRATION = MIGRATIONS / "1788765000001_cast_vote_external_storage"
 SCHEDULE_MIGRATION = MIGRATIONS / "1788765000002_validate_voting_schedules"
 FINGERPRINT_MIGRATION = MIGRATIONS / "1795026900000_cast_vote_ciphertext_fingerprints"
 NOTIFICATION_MIGRATION = MIGRATIONS / "1796400000000_cast_vote_notification_columns"
+CIPHERTEXT_CHECK_MIGRATION = MIGRATIONS / "1797450000000_cast_vote_ciphertext_check_uses_index"
 OUTBOX_MIGRATION = MIGRATIONS / "1792000000000_electoral_log_outbox"
 SCHEDULE_INDEX = "sequent_backend.scheduled_event_active_scope_task_idx"
 INDEX_SCRIPT = ROOT / "scripts/postgres/cast_vote_covering_index.sql"
@@ -82,6 +83,7 @@ class LocalDatabase:
         self.apply(AREA_MIGRATION)
         self.apply(FINGERPRINT_MIGRATION)
         self.apply(NOTIFICATION_MIGRATION)
+        self.apply(CIPHERTEXT_CHECK_MIGRATION)
         self.connection.execute(
             """
             CREATE TRIGGER check_revote_limit_trigger
