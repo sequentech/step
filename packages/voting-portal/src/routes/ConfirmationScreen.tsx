@@ -451,7 +451,6 @@ const ConfirmationScreen: React.FC = () => {
     const [demoBallotIdHelp, setDemoBallotIdHelp] = useState<boolean>(false)
     const [isDemo, setIsDemo] = useState<boolean>(false)
     const [storedBallotId, setStoredBallotId] = useState<string | undefined>(undefined)
-    const {globalSettings} = useContext(SettingsContext)
     const electionEvent = useAppSelector(selectElectionEventById(eventId))
     // The published ballot carries the same presentation as the public page.
     const eventPresentation =
@@ -467,10 +466,9 @@ const ConfirmationScreen: React.FC = () => {
                       ballotId: storedBallotId,
                       isKiosk: isKiosk(),
                       presentation: eventPresentation,
-                      harvestUrl: globalSettings.HARVEST_URL,
                   })
                 : undefined,
-        [storedBallotId, tenantId, eventId, electionId, isKiosk, eventPresentation, globalSettings]
+        [storedBallotId, tenantId, eventId, electionId, isKiosk, eventPresentation]
     )
 
     if (

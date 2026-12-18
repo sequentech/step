@@ -7,12 +7,12 @@ import {
     EPublicBallotLookupStatus,
     lookUpPublicBallot,
     normalizeBallotId,
-    publicBallotLookupUrl,
+    PUBLIC_BALLOT_LOOKUP_QUERY,
 } from "./publicBallotLookup"
 
 const BALLOT_ID = "0123456789abcdef".repeat(4)
 const REQUEST = {
-    harvestUrl: "http://harvest.example",
+    hasuraUrl: "http://hasura.example/v1/graphql",
     tenantId: "tenant-1",
     electionEventId: "event-1",
     electionId: "election-1",
@@ -51,41 +51,31 @@ describe("normalizeBallotId", () => {
     })
 })
 
-describe("publicBallotLookupUrl", () => {
-    it.each(["http://harvest.example", "http://harvest.example/", " http://harvest.example// "])(
-        "joins %p with the endpoint path",
-        (base) => {
-            expect(publicBallotLookupUrl(base)).toBe(
-                "http://harvest.example/api/public/locate-ballot"
-            )
-        }
-    )
+const answer = (status: unknown) => ({data: {public_locate_ballot: {status}}})
 
-    it("keeps a base path", () => {
-        expect(publicBallotLookupUrl("https://host/harvest/")).toBe(
-            "https://host/harvest/api/public/locate-ballot"
-        )
-    })
-})
+const refusal = (code: string) => ({errors: [{message: "refused", extensions: {code}}]})
 
 describe("lookUpPublicBallot", () => {
-    it("posts the identifiers without credentials", async () => {
-        const fetchMock = respond(200, {status: "found"})
+    it("asks Hasura for the action without credentials", async () => {
+        const fetchMock = respond(200, answer("found"))
         global.fetch = fetchMock
 
         await lookUpPublicBallot(REQUEST)
 
         expect(fetchMock).toHaveBeenCalledTimes(1)
         const [url, init] = fetchMock.mock.calls[0]
-        expect(url).toBe("http://harvest.example/api/public/locate-ballot")
+        expect(url).toBe("http://hasura.example/v1/graphql")
         expect(init.method).toBe("POST")
         expect(init.credentials).toBe("omit")
         expect(init.headers).toEqual({"Content-Type": "application/json"})
         expect(JSON.parse(init.body)).toEqual({
-            tenant_id: "tenant-1",
-            election_event_id: "event-1",
-            election_id: "election-1",
-            ballot_id: BALLOT_ID,
+            query: PUBLIC_BALLOT_LOOKUP_QUERY,
+            variables: {
+                tenant_id: "tenant-1",
+                election_event_id: "event-1",
+                election_id: "election-1",
+                ballot_id: BALLOT_ID,
+            },
         })
     })
 
@@ -93,16 +83,26 @@ describe("lookUpPublicBallot", () => {
         ["found", EPublicBallotLookupStatus.FOUND],
         ["not-found", EPublicBallotLookupStatus.NOT_FOUND],
     ])("reads status %p", async (status, expected) => {
-        global.fetch = respond(200, {status})
+        global.fetch = respond(200, answer(status))
         await expect(lookUpPublicBallot(REQUEST)).resolves.toEqual({status: expected})
     })
 
     it("treats a malformed request as invalid", async () => {
-        global.fetch = respond(400, {error: "bad request"})
+        global.fetch = respond(200, refusal("invalid-request"))
         await expect(lookUpPublicBallot(REQUEST)).resolves.toEqual({
             error: EPublicBallotLookupError.INVALID_REQUEST,
         })
     })
+
+    it.each(["busy", "internal-error", "unexpected", "validation-failed"])(
+        "treats the error %p as unavailable",
+        async (code) => {
+            global.fetch = respond(200, refusal(code))
+            await expect(lookUpPublicBallot(REQUEST)).resolves.toEqual({
+                error: EPublicBallotLookupError.UNAVAILABLE,
+            })
+        }
+    )
 
     it.each([429, 500, 503, 404])("treats HTTP %p as unavailable", async (status) => {
         global.fetch = respond(status)
@@ -112,8 +112,10 @@ describe("lookUpPublicBallot", () => {
     })
 
     it.each([
-        ["an unknown status", {status: "in-the-tally"}],
-        ["no status", {}],
+        ["an unknown status", answer("in-the-tally")],
+        ["no status", {data: {public_locate_ballot: {}}}],
+        ["no data", {data: null}],
+        ["an error without a code", {errors: [{message: "refused"}]}],
         ["a non-object body", "found"],
         ["a body that is not JSON", new Error("Unexpected token")],
     ])("treats %s as unavailable", async (_name, body) => {

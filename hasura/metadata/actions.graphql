@@ -1,4 +1,13 @@
 type Query {
+    public_locate_ballot(
+        tenant_id: String!
+        election_event_id: String!
+        election_id: String!
+        ballot_id: String!
+    ): PublicLocateBallotOutput!
+}
+
+type Query {
     get_ballot_files_urls(election_event_id: String!): jsonb!
 }
 
@@ -2094,4 +2103,8 @@ type VoterInformationLetterOutput {
 
 type DocumentPasswordOutput {
     password: String!
+}
+
+type PublicLocateBallotOutput {
+    status: String!
 }

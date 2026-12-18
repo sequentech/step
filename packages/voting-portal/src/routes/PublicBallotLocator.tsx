@@ -105,8 +105,8 @@ const PublicBallotLocator: React.FC = () => {
     const electionEvent = useAppSelector(selectElectionEventById(eventId))
     useUpdateTranslation({electionEvent}, defaultLanguageTouched, setDefaultLanguageTouched)
 
-    const harvestUrl = globalSettings.HARVEST_URL
-    const available = isPublicBallotLookupAvailable(electionEvent?.presentation, harvestUrl)
+    const hasuraUrl = globalSettings.HASURA_URL
+    const available = isPublicBallotLookupAvailable(electionEvent?.presentation)
 
     const hashText = ballotIdFromHash(location.hash)
     // The fragment the page was opened with is taken as a Ballot ID, and a wrong
@@ -134,7 +134,7 @@ const PublicBallotLocator: React.FC = () => {
     const [lookup, setLookup] = useState<LookupState | undefined>(undefined)
 
     useEffect(() => {
-        if (!available || !hashBallotId || !harvestUrl || !tenantId || !eventId || !electionId) {
+        if (!available || !hashBallotId || !hasuraUrl || !tenantId || !eventId || !electionId) {
             setLookup(undefined)
             return
         }
@@ -145,7 +145,7 @@ const PublicBallotLocator: React.FC = () => {
         const check = async () => {
             const result = await lookUpPublicBallot(
                 {
-                    harvestUrl,
+                    hasuraUrl,
                     tenantId,
                     electionEventId: eventId,
                     electionId,
@@ -162,7 +162,7 @@ const PublicBallotLocator: React.FC = () => {
             active = false
             controller.abort()
         }
-    }, [available, hashBallotId, harvestUrl, tenantId, eventId, electionId, attempt])
+    }, [available, hashBallotId, hasuraUrl, tenantId, eventId, electionId, attempt])
 
     const onSubmit = (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault()

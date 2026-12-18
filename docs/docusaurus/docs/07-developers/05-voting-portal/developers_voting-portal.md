@@ -7,17 +7,15 @@ title: Developing the Voting Portal
 
 The page at
 `/tenant/<tenant>/event/<event>/election/<election>/public-ballot-locator#<ballot-id>`
-checks a Ballot ID without a login. It calls harvest's
-`POST /api/public/locate-ballot` at the `HARVEST_URL` set in the Voting Portal's
-`global-settings.json` (for example `https://harvest.example.com`). The Ballot ID
-stays in the URL fragment, so it is never sent in a request path or query.
+checks a Ballot ID without a login. It calls Hasura's `public_locate_ballot`
+action at the Voting Portal's `HASURA_URL`, with no token, so Hasura runs it as
+its unauthorized role (`HASURA_GRAPHQL_UNAUTHORIZED_ROLE`, which must be
+`unauthorized`). Hasura forwards the request to harvest inside the deployment;
+harvest needs no public address. The Ballot ID travels in the URL fragment and
+in the request body, so it is never part of a request path or query.
 
 The page and the receipt links to it are used only when the event's **Public
-ballot lookup** policy is enabled and `HARVEST_URL` is set. Without
-`HARVEST_URL`, the page says the check is not available and receipts keep
-linking to the Ballot Locator that needs a login. Windmill, which renders the
-printed receipt, reads the same address from its `HARVEST_PUBLIC_URL` setting,
-so set both or neither.
+ballot lookup** policy is enabled. No deployment setting is needed.
 
 The page reads the policy from the event's `election_event_config.json` in the
 public bucket, which is rewritten only when a ballot publication is generated.
@@ -30,21 +28,19 @@ public URL as soon as the policy is enabled. Publish right after enabling the
 policy; until then a receipt's link opens a page that says the check is not
 available.
 
-### Limits on the public route
+### Limits on the public lookup
 
-The route takes no credentials, so both harvest and the deployment bound it:
+The action takes no credentials, so harvest bounds what it may use. It runs at
+most `PUBLIC_BALLOT_LOOKUP_MAX_CONCURRENT` lookups at once in each process
+(default `4`). Each lookup waits at most 2 seconds for a database connection
+and its query is cancelled after 2 seconds. Further requests are refused with
+the error code `busy`, without touching the database, and the page asks the
+visitor to try again later. Keep the number well below harvest's database pool
+size, so lookups cannot take the connections that casting a vote needs.
 
-- **Harvest** runs at most `PUBLIC_BALLOT_LOOKUP_MAX_CONCURRENT` lookups at once
-  in each process (default `4`). Each lookup waits at most 2 seconds for a
-  database connection and its query is cancelled after 2 seconds. Further
-  requests are answered `503` with `Retry-After`, without touching the
-  database, and the page asks the visitor to try again later. Keep the number
-  well below harvest's database pool size, so lookups cannot take the
-  connections that casting a vote needs.
-- **The gateway** that publishes `/api/public/locate-ballot` must rate-limit
-  it per client address and cap its total rate. Harvest's own limit protects
-  the database, not harvest's request handling, and it does not tell clients
-  apart. Do not publish the route without these limits.
+Harvest's limit does not tell clients apart. Every lookup is a request to
+Hasura's GraphQL endpoint, like the rest of the Voting Portal's requests, so a
+limit per client address belongs to whatever already protects that endpoint.
 
 ## Dedicated kiosk URLs
 
