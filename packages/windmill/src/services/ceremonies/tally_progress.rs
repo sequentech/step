@@ -3,7 +3,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::services::weight_batches::{contest_weight_batches, session_weight_batches};
 use anyhow::Result;
-use b3::messages::{artifact::Plaintexts, message::Message, statement::StatementType};
+use b3::messages::{
+    artifact::Plaintexts, message::Message, statement::StatementType, trusted_board::BoardEntry,
+};
 use sequent_core::types::{
     ceremonies::{TallyElection, TallyElectionStatus},
     hasura::core::{TallySession, TallySessionContest},
@@ -12,12 +14,12 @@ use std::collections::{HashMap, HashSet};
 use tracing::{event, instrument, Level};
 
 #[instrument(skip_all)]
-fn get_session_ids_by_type(messages: &Vec<Message>, kind: StatementType) -> Vec<i64> {
+fn get_session_ids_by_type<M: BoardEntry>(messages: &[M], kind: StatementType) -> Vec<i64> {
     let mut plaintext_batch_ids: Vec<i64> = messages
         .iter()
         .map(|message| {
-            if kind == message.statement.get_kind() {
-                message.statement.get_batch_number() as i64
+            if kind == message.kind() {
+                message.batch() as i64
             } else {
                 -1i64
             }
@@ -30,10 +32,10 @@ fn get_session_ids_by_type(messages: &Vec<Message>, kind: StatementType) -> Vec<
 }
 
 #[instrument(skip_all, ret)]
-pub fn generate_tally_progress(
+pub fn generate_tally_progress<M: BoardEntry>(
     tally_session: &TallySession,
     tally_session_contest: &[TallySessionContest],
-    messages: &Vec<Message>,
+    messages: &[M],
     agreed_plaintexts: &[&Message],
 ) -> Result<Vec<TallyElection>> {
     // The batches of each election, each counted once.

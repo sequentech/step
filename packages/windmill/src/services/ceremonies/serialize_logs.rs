@@ -2,23 +2,23 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use anyhow::Result;
-use b3::messages::message::Message;
+use b3::messages::trusted_board::BoardEntry;
 use sequent_core::services::date::ISO8601;
 use sequent_core::types::ceremonies::Log;
 use std::collections::{BTreeMap, HashSet};
 use tracing::{event, instrument, Level};
 
-pub fn message_to_log(message: &Message) -> Log {
-    let batch_number = message.statement.get_batch_number();
-    let timestamp = message.statement.get_timestamp() * 1000;
+pub fn message_to_log<M: BoardEntry>(message: &M) -> Log {
+    let batch_number = message.batch();
+    let timestamp = message.timestamp() * 1000;
     let datetime = ISO8601::timestamp_ms_utc_to_date(timestamp as i64);
 
     Log {
         created_date: ISO8601::to_string(&datetime),
         log_text: format!(
             "{}: Added message {} for batch {}",
-            &message.sender.name,
-            message.statement.get_kind().to_string(),
+            message.sender_name(),
+            message.kind().to_string(),
             batch_number
         ),
     }
@@ -28,7 +28,7 @@ pub fn message_to_log(message: &Message) -> Log {
 /// millions, so each message is logged only at DEBUG, and only built when
 /// that level is on.
 #[instrument(skip(messages), err)]
-pub fn print_messages(messages: &Vec<Message>, board_name: &str) -> Result<()> {
+pub fn print_messages<M: BoardEntry>(messages: &[M], board_name: &str) -> Result<()> {
     event!(Level::INFO, "{}", messages_summary(messages, board_name));
 
     if tracing::enabled!(Level::DEBUG) {
@@ -45,12 +45,10 @@ pub fn print_messages(messages: &Vec<Message>, board_name: &str) -> Result<()> {
 }
 
 /// One line with the number of messages of each kind, in kind order.
-pub fn messages_summary(messages: &[Message], board_name: &str) -> String {
+pub fn messages_summary<M: BoardEntry>(messages: &[M], board_name: &str) -> String {
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for message in messages {
-        *counts
-            .entry(message.statement.get_kind().to_string())
-            .or_default() += 1;
+        *counts.entry(message.kind().to_string()).or_default() += 1;
     }
     let counts = counts
         .iter()
@@ -68,21 +66,20 @@ pub fn messages_summary(messages: &[Message], board_name: &str) -> String {
 /// The logs of the messages of the given batches posted at or after
 /// `next_timestamp`, oldest first.
 #[instrument(skip(messages, batch_ids), err)]
-pub fn generate_logs(
-    messages: &Vec<Message>,
+pub fn generate_logs<M: BoardEntry>(
+    messages: &[M],
     next_timestamp: u64,
     batch_ids: &HashSet<i64>,
 ) -> Result<Vec<Log>> {
-    let relevant_messages: Vec<&Message> = messages
+    let relevant_messages: Vec<&M> = messages
         .iter()
         .filter(|message| {
-            message.statement.get_timestamp() >= next_timestamp
-                && batch_ids.contains(&(message.statement.get_batch_number() as i64))
+            message.timestamp() >= next_timestamp && batch_ids.contains(&(message.batch() as i64))
         })
         .collect();
     let logs = relevant_messages
         .iter()
-        .map(|message| message_to_log(message))
+        .map(|message| message_to_log(*message))
         .collect();
     Ok(sort_logs(&logs))
 }
@@ -193,7 +190,7 @@ pub fn append_tally_recount_log(current_logs: &Vec<Log>, election_ids: &Vec<Stri
 mod tests {
     use super::*;
     use crate::services::weight_batches::test_messages::board_message;
-    use b3::messages::statement::StatementType;
+    use b3::messages::{message::Message, statement::StatementType};
 
     /// `generate_logs` as it was, with a list of batches.
     fn logs_with_list(

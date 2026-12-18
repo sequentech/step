@@ -25,6 +25,18 @@ members = [
     "plugins/*",
 ]
 
+# Debug builds verify bulletin board signatures and hashes too, a whole board
+# on every tally run: unoptimized, these crates make that orders of magnitude
+# slower (on x86_64 the AVX2 backend most of all). Release builds are unchanged.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+
+[profile.dev.package.ed25519-dalek]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3
+
 [patch.crates-io]
 celery = { git = "https://github.com/Findeton/rusty-celery.git", rev = "b4145925aaaf742b7ba54499fff45313bcadfca1" }
 
