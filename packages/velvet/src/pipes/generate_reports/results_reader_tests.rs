@@ -388,7 +388,7 @@ async fn chunked_results_tables_are_the_tables_written_at_once() {
 
 /// Counts the bytes allocated by the threads that opt in, so that a test can
 /// measure its own peak memory while other tests run.
-mod allocations {
+pub(super) mod allocations {
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::Cell;
     use std::sync::atomic::{AtomicIsize, Ordering};
