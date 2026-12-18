@@ -34,8 +34,8 @@ import org.keycloak.models.UserModel;
 import org.keycloak.models.UserProvider;
 import org.keycloak.models.credential.PasswordCredentialModel;
 import org.keycloak.services.managers.BruteForceProtector;
-import org.mockito.InOrder;
 import org.keycloak.sessions.AuthenticationSessionModel;
+import org.mockito.InOrder;
 
 class UsernamePasswordFormWithExpiryTest {
 
