@@ -11728,6 +11728,7 @@ dependencies = [
  "tar",
  "tempfile",
  "thiserror 2.0.17",
+ "tikv-jemallocator",
  "time",
  "tokio",
  "tokio-postgres",
