@@ -173,8 +173,13 @@ impl Fixture {
         });
         transaction
             .execute(
-                "INSERT INTO sequent_backend.tenant (id, settings) VALUES ($1, $2)",
-                &[&tenant, &json!({ SETTINGS_KEY: settings })],
+                "INSERT INTO sequent_backend.tenant (id, slug, settings) \
+                 VALUES ($1, $2, $3)",
+                &[
+                    &tenant,
+                    &tenant.to_string(),
+                    &json!({ SETTINGS_KEY: settings }),
+                ],
             )
             .await
             .unwrap();
