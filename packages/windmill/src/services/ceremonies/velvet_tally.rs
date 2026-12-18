@@ -76,7 +76,7 @@ use velvet::pipes::pipe_inputs::{
     DEFAULT_DIR_BALLOTS, DEFAULT_DIR_CONFIGS, DEFAULT_DIR_DATABASE, DEFAULT_DIR_TALLY_SHEETS,
 };
 use velvet::pipes::pipe_name::PipeName;
-use velvet::pipes::shared_ballot_styles::SharedBallotStyles;
+use velvet::pipes::shared_ballot_styles::{SharedBallotStyles, SortedKeys};
 
 #[derive(Debug, Clone)]
 pub struct AreaContestDataType {
@@ -401,35 +401,51 @@ pub fn collect_election_ballot_styles(
     elections
 }
 
-/// Serializes exactly as velvet's `ElectionConfig` (same fields, same
-/// order), but borrows the areas instead of holding a deep copy. The ballot
-/// styles are written in velvet's shared form, each distinct shared part
-/// once: with tens of thousands of areas a copy per area is gigabytes. A test
-/// compares the bytes with an owned `ElectionConfig`, so a field added there
-/// and not here fails it.
+/// Serializes as velvet's `ElectionConfig` (same fields, same order), but
+/// borrows the areas instead of holding a deep copy. The ballot styles are
+/// written in velvet's shared form, each distinct shared part once: with tens
+/// of thousands of areas a copy per area is gigabytes. The fields that hold
+/// hash maps are written with their keys sorted, so that the same input gives
+/// the same bytes. A test compares the content with an owned
+/// `ElectionConfig`, so a field added there and not here fails it.
 #[derive(Serialize)]
 struct ElectionConfigRef<'a> {
     id: Uuid,
     name: String,
     alias: String,
     description: String,
-    annotations: HashMap<String, String>,
-    election_event_annotations: &'a HashMap<String, String>,
+    annotations: SortedKeys<'a, HashMap<String, String>>,
+    election_event_annotations: SortedKeys<'a, HashMap<String, String>>,
     tenant_id: Uuid,
     election_event_id: Uuid,
     census: u64,
     total_votes: u64,
     ballot_styles: SharedBallotStyles,
     areas: &'a [TreeNodeArea],
-    dates: Option<StringifiedPeriodDates>,
-    presentation: Option<ElectionPresentation>,
+    dates: SortedKeys<'a, Option<StringifiedPeriodDates>>,
+    presentation: SortedKeys<'a, Option<ElectionPresentation>>,
+}
+
+/// The ballot styles of an election in the order the config lists them: by
+/// area id. The area-contests, and with them the styles, come in the order
+/// the database returns them, which changes between runs. The sort is stable,
+/// so an area with several styles keeps them in their relative order and
+/// velvet, which takes the first style of an area, finds the same one.
+fn config_ordered_ballot_styles(
+    ballot_styles: &[Arc<TallyBallotStyle>],
+) -> Vec<&Arc<TallyBallotStyle>> {
+    let mut ordered: Vec<&Arc<TallyBallotStyle>> = ballot_styles.iter().collect();
+    ordered.sort_by(|left, right| left.area_id.cmp(&right.area_id));
+    ordered
 }
 
 /// Velvet's shared form of the ballot styles, as it is built from the whole
-/// styles, built from their parts without copying a whole style.
+/// styles, built from their parts without copying a whole style. The styles
+/// are listed by area id, and the contests in the order the styles first
+/// name them.
 fn shared_ballot_styles(ballot_styles: &[Arc<TallyBallotStyle>]) -> SharedBallotStyles {
     let mut shared = SharedBallotStyles::new();
-    for ballot_style in ballot_styles {
+    for ballot_style in config_ordered_ballot_styles(ballot_styles) {
         ballot_style.push_to(&mut shared);
     }
     shared
@@ -503,9 +519,9 @@ pub fn create_election_configs_blocking(
             name: election_name_opt.unwrap_or("".to_string()),
             alias: election_alias_otp.unwrap_or("".to_string()),
             description: election_description,
-            annotations: election_annotations,
-            election_event_annotations: &election_event_annotations,
-            dates: election_dates,
+            annotations: SortedKeys(&election_annotations),
+            election_event_annotations: SortedKeys(&election_event_annotations),
+            dates: SortedKeys(&election_dates),
             tenant_id: parse_uuid_v4(&election_styles.tenant_id)?,
             election_event_id: parse_uuid_v4(&election_styles.election_event_id)?,
             census: election_cast_votes_count
@@ -516,7 +532,7 @@ pub fn create_election_configs_blocking(
                 .unwrap_or(0),
             ballot_styles: shared_ballot_styles(&election_styles.ballot_styles),
             areas,
-            presentation: election_presentation,
+            presentation: SortedKeys(&election_presentation),
         };
 
         let election_config_path: PathBuf = base_tempdir.join(format!(
@@ -1936,7 +1952,9 @@ mod tests {
             "the cloning implementation lists a style per area-contest"
         );
         for config in expected_configs.values_mut() {
-            config.ballot_styles = dedup_by_id(&config.ballot_styles.to_ballot_styles()).into();
+            let mut styles = dedup_by_id(&config.ballot_styles.to_ballot_styles());
+            styles.sort_by(|left, right| left.area_id.cmp(&right.area_id));
+            config.ballot_styles = styles.into();
         }
         let expected: HashMap<String, serde_json::Value> = expected_configs
             .iter()
@@ -1957,15 +1975,18 @@ mod tests {
 
         assert_eq!(actual, expected);
         // one style per area: every third area-contest is a second contest of
-        // the area before it, so 30 area-contests have 20 styles, in input
-        // order
+        // the area before it, so 30 area-contests have 20 styles, by area id
         let styles = actual[&election_ids[0].to_string()]["ballot_styles"]["styles"]
             .as_array()
             .unwrap();
         assert_eq!(styles.len(), 20);
-        assert_eq!(styles[0]["id"], area_contests[0].ballot_style.id);
-        assert_eq!(styles[1]["id"], area_contests[4].ballot_style.id);
-        assert_eq!(styles[2]["id"], area_contests[12].ballot_style.id);
+        let area_ids: Vec<&str> = styles
+            .iter()
+            .map(|style| style["area_id"].as_str().unwrap())
+            .collect();
+        let mut sorted = area_ids.clone();
+        sorted.sort();
+        assert_eq!(area_ids, sorted);
     }
 
     /// What `create_election_configs_blocking` wrote for one election before
@@ -2024,12 +2045,15 @@ mod tests {
             total_votes: election_cast_votes_count
                 .map(|data| data.cast_votes as u64)
                 .unwrap_or(0),
-            ballot_styles: election_styles
-                .ballot_styles
-                .iter()
-                .map(|ballot_style| ballot_style.to_ballot_style())
-                .collect::<Vec<_>>()
-                .into(),
+            ballot_styles: {
+                let mut styles: Vec<BallotStyle> = election_styles
+                    .ballot_styles
+                    .iter()
+                    .map(|ballot_style| ballot_style.to_ballot_style())
+                    .collect();
+                styles.sort_by(|left, right| left.area_id.cmp(&right.area_id));
+                styles.into()
+            },
             areas: areas.to_vec(),
             presentation: election_opt
                 .map(|election| election.get_presentation().unwrap_or_default()),
@@ -2040,10 +2064,10 @@ mod tests {
     }
 
     /// The election configs are written from borrowed ballot styles and
-    /// areas, byte for byte as the owned copies were. Annotations have a
-    /// single key: a map with more would serialize in hash order.
+    /// areas with the content the owned copies had. Only the order of the keys
+    /// of hash maps differs: the owned copies write them in hash order.
     #[test]
-    fn election_configs_are_written_byte_for_byte_as_from_owned_copies() {
+    fn election_configs_are_written_as_from_owned_copies() {
         let mut fixture = fixture(ContestEncryptionPolicy::MULTIPLE_CONTESTS);
         fixture.election_event.annotations = Some(serde_json::json!({"event-key": "value"}));
         let election_ids: Vec<Uuid> = (0..3).map(|_| Uuid::new_v4()).collect();
@@ -2112,9 +2136,128 @@ mod tests {
                 &Uuid::parse_str(&election_styles.election_id).unwrap(),
             ))
             .unwrap();
+            assert_eq!(actual.last(), Some(&b'\n'));
+            let mut actual: serde_json::Value = serde_json::from_slice(&actual).unwrap();
+            let mut expected: serde_json::Value = serde_json::from_slice(&expected).unwrap();
+            actual.sort_all_objects();
+            expected.sort_all_objects();
             assert_eq!(
-                String::from_utf8(actual).unwrap(),
-                String::from_utf8(expected).unwrap()
+                serde_json::to_string(&actual).unwrap(),
+                serde_json::to_string(&expected).unwrap()
+            );
+        }
+    }
+
+    /// The same input, with its area-contests in another order and its hash
+    /// maps built anew, writes the same `election-config.json` byte for byte.
+    /// The database returns the area-contests in an order that changes
+    /// between runs, and a hash map iterates in an order of its own.
+    #[test]
+    fn election_configs_are_byte_identical_for_the_same_input_in_any_order() {
+        let mut fixture = fixture(ContestEncryptionPolicy::MULTIPLE_CONTESTS);
+        let keys: Vec<String> = (0..12).map(|index| format!("key-{index}")).collect();
+        let annotations = serde_json::Value::Object(
+            keys.iter()
+                .map(|key| (key.clone(), serde_json::json!(format!("value {key}"))))
+                .collect(),
+        );
+        fixture.election_event.annotations = Some(annotations.clone());
+        let election_ids: Vec<Uuid> = (0..2).map(|_| Uuid::new_v4()).collect();
+        let elections: HashMap<String, Election> = election_ids
+            .iter()
+            .enumerate()
+            .map(|(index, id)| {
+                (
+                    id.to_string(),
+                    synthetic_election(
+                        &fixture,
+                        id,
+                        &format!("Election {index}"),
+                        Some(annotations.clone()),
+                    ),
+                )
+            })
+            .collect();
+        let cast_votes_count = vec![ElectionCastVotes {
+            election_id: election_ids[0].to_string(),
+            census: 120,
+            cast_votes: 45,
+        }];
+        let area_contests = synthetic_area_contests(&fixture, &election_ids, 30, true);
+        let areas: Vec<TreeNodeArea> = area_contests
+            .iter()
+            .map(|area_contest| (&*area_contest.area).into())
+            .collect();
+
+        // Each distinct style rebuilt with translations in a fresh map, still
+        // shared by the area-contests that shared it.
+        let with_translations = |area_contests: &[AreaContestDataType], reverse: bool| {
+            let mut keys = keys.clone();
+            if reverse {
+                keys.reverse();
+            }
+            let mut rebuilt: HashMap<String, Arc<TallyBallotStyle>> = HashMap::new();
+            area_contests
+                .iter()
+                .map(|area_contest| {
+                    let style = rebuilt
+                        .entry(area_contest.ballot_style.id.clone())
+                        .or_insert_with(|| {
+                            let mut style = area_contest.ballot_style.to_ballot_style();
+                            for contest in &mut style.contests {
+                                contest.name_i18n = Some(
+                                    keys.iter()
+                                        .map(|key| (key.clone(), Some(format!("name {key}"))))
+                                        .collect(),
+                                );
+                            }
+                            Arc::new(TallyBallotStyle::from(style))
+                        });
+                    AreaContestDataType {
+                        ballot_style: Arc::clone(style),
+                        ..area_contest.clone()
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let in_order = with_translations(&area_contests, false);
+        // reversed, then every other one moved to the back
+        let mut reversed = area_contests.clone();
+        reversed.reverse();
+        let (even, odd): (Vec<_>, Vec<_>) = reversed
+            .into_iter()
+            .enumerate()
+            .partition(|(index, _)| index % 2 == 0);
+        let shuffled: Vec<AreaContestDataType> = even
+            .into_iter()
+            .chain(odd)
+            .map(|(_, area_contest)| area_contest)
+            .collect();
+        let shuffled = with_translations(&shuffled, true);
+
+        let write = |area_contests: &Vec<AreaContestDataType>| -> Vec<Vec<u8>> {
+            let dir = tempfile::tempdir().unwrap();
+            write_election_configs(
+                dir.path(),
+                &election_ids,
+                area_contests,
+                &cast_votes_count,
+                elections.clone(),
+                areas.clone(),
+                &fixture.election_event,
+            );
+            election_ids
+                .iter()
+                .map(|election_id| fs::read(election_config_path(dir.path(), election_id)).unwrap())
+                .collect()
+        };
+        let first = write(&in_order);
+        let second = write(&shuffled);
+
+        for (first, second) in first.iter().zip(&second) {
+            assert_eq!(
+                String::from_utf8_lossy(first),
+                String::from_utf8_lossy(second)
             );
         }
     }
@@ -2244,25 +2387,37 @@ mod tests {
         assert_eq!(deduplicated.len(), 4);
         assert_eq!(deduplicated, dedup_by_id(&duplicated));
 
+        // the order the election config lists them in
+        let config_ordered: Vec<BallotStyle> =
+            config_ordered_ballot_styles(&collected[0].ballot_styles)
+                .into_iter()
+                .map(|ballot_style| ballot_style.to_ballot_style())
+                .collect();
+
         let deduplicated_shared = SharedBallotStyles::from(deduplicated.clone());
         let duplicated_shared = SharedBallotStyles::from(duplicated.clone());
+        let config_shared = shared_ballot_styles(&collected[0].ballot_styles);
+        assert_eq!(config_shared.to_ballot_styles(), config_ordered);
         let deduplicated_by_area = AreaBallotStyles::new(&deduplicated_shared);
         let duplicated_by_area = AreaBallotStyles::new(&duplicated_shared);
+        let config_by_area = AreaBallotStyles::new(&config_shared);
         // areas with one style, two styles, and none at all
         for area_id in &area_ids {
             let area_uuid = Uuid::parse_str(area_id).unwrap();
-            assert_eq!(
-                deduplicated_by_area.weight(&area_uuid),
-                duplicated_by_area.weight(&area_uuid),
-            );
-            for counting_alg in [
-                CountingAlgType::PluralityAtLarge,
-                CountingAlgType::InstantRunoff,
-            ] {
+            for by_area in [&deduplicated_by_area, &config_by_area] {
                 assert_eq!(
-                    deduplicated_by_area.tally_operation(counting_alg.clone(), &area_uuid),
-                    duplicated_by_area.tally_operation(counting_alg, &area_uuid),
+                    by_area.weight(&area_uuid),
+                    duplicated_by_area.weight(&area_uuid),
                 );
+                for counting_alg in [
+                    CountingAlgType::PluralityAtLarge,
+                    CountingAlgType::InstantRunoff,
+                ] {
+                    assert_eq!(
+                        by_area.tally_operation(counting_alg.clone(), &area_uuid),
+                        duplicated_by_area.tally_operation(counting_alg, &area_uuid),
+                    );
+                }
             }
             let first = |styles: &[BallotStyle]| {
                 styles
@@ -2271,6 +2426,7 @@ mod tests {
                     .map(|ballot_style| ballot_style.clone())
             };
             assert_eq!(first(&deduplicated), first(&duplicated));
+            assert_eq!(first(&config_ordered), first(&duplicated));
         }
         assert_eq!(
             *deduplicated_by_area.weight(&Uuid::parse_str(&area_ids[0]).unwrap()),
@@ -2348,11 +2504,12 @@ mod tests {
         let read: ElectionConfig =
             serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         let mut seen = HashSet::new();
-        let expected_styles: Vec<BallotStyle> = area_contests
+        let mut expected_styles: Vec<BallotStyle> = area_contests
             .iter()
             .filter(|area_contest| seen.insert(area_contest.ballot_style.id.clone()))
             .map(|area_contest| area_contest.ballot_style.to_ballot_style())
             .collect();
+        expected_styles.sort_by(|left, right| left.area_id.cmp(&right.area_id));
         assert_eq!(read.ballot_styles.to_ballot_styles(), expected_styles);
         assert_eq!(read.ballot_styles.contest_count(), 3);
         assert_eq!(read.ballot_styles.shared_count(), 1);
