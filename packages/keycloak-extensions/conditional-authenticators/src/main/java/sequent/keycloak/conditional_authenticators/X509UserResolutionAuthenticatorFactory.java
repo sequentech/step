@@ -39,6 +39,6 @@ public class X509UserResolutionAuthenticatorFactory
 
   @Override
   public Authenticator create(KeycloakSession session) {
-    return new X509UserResolutionAuthenticator();
+    return new X509UserResolutionAuthenticator(isLegacyCriticalBehavior());
   }
 }

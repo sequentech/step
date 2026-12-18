@@ -243,6 +243,7 @@ class EncryptedAttributeLoginTest {
 
   @Test
   void sharedTupleSecretOfLockedAccountFailsGenerically() {
+    BruteForceProtector bruteForceProtector = mock(BruteForceProtector.class);
     identifiers = List.of("group");
     var other = mock(UserModel.class);
     when(other.getId()).thenReturn("other");
@@ -251,6 +252,7 @@ class EncryptedAttributeLoginTest {
     when(users.searchForUserStream(eq(realm), anyMap(), eq(0), anyInt()))
         .thenAnswer(i -> Stream.of(voter, other));
     when(realm.isBruteForceProtected()).thenReturn(true);
+    when(session.getProvider(BruteForceProtector.class)).thenReturn(bruteForceProtector);
     lockTemporarily(voter);
     try (var ignored = master(vector.get("master"))) {
       for (var failurePolicy :
@@ -264,7 +266,7 @@ class EncryptedAttributeLoginTest {
           assertEquals(MultiAttributeCredentialResolver.LockoutState.NONE, result.lockoutState());
         }
       }
-      verify(session, never()).getProvider(BruteForceProtector.class);
+      verifyNoInteractions(bruteForceProtector);
     }
   }
 

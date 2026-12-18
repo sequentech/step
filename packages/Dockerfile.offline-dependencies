@@ -58,8 +58,8 @@
 # pinned snapshot also stops picking up security updates until it is bumped.
 ARG DEBIAN_SNAPSHOT=20260929T000000Z
 
-ARG OID4VP_VERSION=0.6.2
-ARG OID4VP_SHA256=f6cd968bc77fec4f8e1417d3caeefe4920941e01b119f152f1c9186bbd2b2e15
+ARG OID4VP_VERSION=0.19.0
+ARG OID4VP_SHA256=e22a30306bc5e418de4c4af5fdb6af228b64005ec79a66f62ec50d76bd1d080a
 
 # Cargo dependencies, including git dependencies and patched crates, which
 # cargo vendor resolves into the same directory.
@@ -124,7 +124,7 @@ RUN curl -fsSL -o /tmp/oid4vp.tar.gz \
  && mkdir -p /oid4vp && cp /tmp/oid4vp.tar.gz /oid4vp/oid4vp.tar.gz \
  && mkdir -p /build && tar -xzf /tmp/oid4vp.tar.gz -C /build \
  && cd /build/keycloak-extension-oid4vp-${OID4VP_VERSION} \
- && mvn -B -Dmaven.repo.local=/m2-repo clean package -DskipTests
+ && mvn -B -Dmaven.repo.local=/m2-repo -pl core -am clean package -DskipTests
 
 # Both caches at the image root, and nothing else. Consumers copy from / so the
 # same COPY works whether or not this image was supplied -- the default is
