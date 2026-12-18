@@ -364,8 +364,7 @@ function TreeMenuItem({
     const [open, setOpen] = useState(false)
 
     const location = useLocation()
-    const {setTallyId, setTaskId, setCustomFilter, setCreatedFlag, setCreatingFlag} =
-        useElectionEventTallyStore()
+    const {resetTallyView, setTaskId, setCustomFilter} = useElectionEventTallyStore()
 
     const onClick = (isLabel: boolean) => {
         if (isLabel && open) {
@@ -393,9 +392,7 @@ function TreeMenuItem({
     // loads after a sign-in returned to an open tally, leaves that tally open.
     usePathnameChange(() => {
         // set context tally to null to allow navigation to new election event tally
-        setTallyId(null)
-        setCreatedFlag(false)
-        setCreatingFlag(null)
+        resetTallyView()
         // set context task to null to allow navigation to new election event task
         setTaskId(null)
         // set context task to null to allow navigation to new election event task

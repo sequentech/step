@@ -68,7 +68,8 @@ function Fixture({view}: Scenario) {
 }
 
 // The tally list, ceremonies and transmission wizard have their own sections;
-// their reads stay loading here, except the session and latest execution that
+// their reads stay loading here, except the selected session, which the
+// ceremony waits for before showing its wizard, and the latest execution that
 // the trustee's ceremony waits for: the signed-in trustee still has to restore
 // their key.
 const meta = {
@@ -94,7 +95,9 @@ const meta = {
                           }),
                       ],
                   }
-                : {}
+                : args.view === "ceremony"
+                  ? {sequent_backend_tally_session: [tallySession(EStoryWorkflow.TALLY)]}
+                  : {}
         )
         graphql = graphqlBoundary(answerOrPending(), {schema: true})
         signingApi = fakeApi(await makePanel())
@@ -124,7 +127,10 @@ export const CeremonyOfTheSelectedTally: Story = {
     globals: {permissions: EStoryPermissions.ADMIN},
     play: async ({canvasElement}) => {
         const canvas = within(canvasElement)
-        await expect(await canvas.findByText("Start")).toBeVisible()
+        // A connected session opens on the ceremony page: its breadcrumb and its
+        // next button both read "Start".
+        const [startStep] = await canvas.findAllByText("Start")
+        await expect(startStep).toBeVisible()
         await expect(canvas.getByText("Results")).toBeVisible()
         expect(canvas.queryByText(listHeader)).toBeNull()
         await waitFor(() =>

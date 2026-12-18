@@ -16,6 +16,7 @@ interface ElectionEventTallyContextProps {
     isCreatingType: ETallyType | null
     setCreatedFlag: (isCreated: boolean) => void
     isCreated: boolean | undefined
+    resetTallyView: () => void
     electionEventId: string | null
     setElectionEventIdFlag: (electionEventId: string | null) => void
     electionId: string | null
@@ -44,6 +45,7 @@ const defaultElectionEventTallyContext: ElectionEventTallyContextProps = {
     isCreatingType: null,
     setCreatedFlag: () => undefined,
     isCreated: undefined,
+    resetTallyView: () => undefined,
     electionEventId: null,
     setElectionEventIdFlag: () => undefined,
     electionId: null,
@@ -63,6 +65,19 @@ const defaultElectionEventTallyContext: ElectionEventTallyContextProps = {
     customFilter: {},
     setCustomFilter: () => undefined,
 }
+
+/**
+ * A Tally tab click goes back to the tally list unless a tally session is open
+ * and the user is coming back from another tab. Clicking the tab while already
+ * on it always goes back to the list.
+ */
+export const shouldResetTallyView = ({
+    tallyId,
+    isTallyTabActive,
+}: {
+    tallyId: string | null
+    isTallyTabActive: boolean
+}): boolean => !tallyId || isTallyTabActive
 
 export const ElectionEventTallyContext = createContext<ElectionEventTallyContextProps>(
     defaultElectionEventTallyContext
@@ -101,6 +116,17 @@ export const ElectionEventTallyContextProvider = (
 
     const setCreatedFlag = (isCreated: boolean): void => {
         setIsCreated(isCreated)
+    }
+
+    /**
+     * Leave any open tally session or tally creation wizard so the Tally tab
+     * shows the tally list again.
+     */
+    const resetTallyView = (): void => {
+        setTallyId(null)
+        setCreatingFlag(null)
+        setCreatedFlag(false)
+        setSelectedTallySessionData(null)
     }
 
     const setTaskId = (value: string | Identifier | null): void => {
@@ -168,6 +194,7 @@ export const ElectionEventTallyContextProvider = (
                 setCreatingFlag,
                 isCreated,
                 setCreatedFlag,
+                resetTallyView,
                 electionEventId,
                 setElectionEventIdFlag,
                 electionId,
@@ -201,6 +228,7 @@ export const useElectionEventTallyStore: () => {
     setCreatingFlag: (isCreating: ETallyType | null) => void
     setCreatedFlag: (isCreated: boolean) => void
     isCreated: boolean | undefined
+    resetTallyView: () => void
     electionEventId: string | null
     setElectionEventIdFlag: (electionEventId: string | null) => void
     electionId: string | null
@@ -228,6 +256,7 @@ export const useElectionEventTallyStore: () => {
         setCreatingFlag,
         isCreated,
         setCreatedFlag,
+        resetTallyView,
         electionEventId,
         setElectionEventIdFlag,
         electionId,
@@ -255,6 +284,7 @@ export const useElectionEventTallyStore: () => {
         setCreatingFlag,
         isCreated,
         setCreatedFlag,
+        resetTallyView,
         electionEventId,
         setElectionEventIdFlag,
         electionId,
