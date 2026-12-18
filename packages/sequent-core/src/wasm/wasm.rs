@@ -1565,3 +1565,38 @@ pub fn canonicalize_slates_js(annotation: &str) -> Result<String, JsValue> {
             })
     })
 }
+
+/// A value from JavaScript, or nothing when it is null, undefined or cannot be
+/// read.
+fn lenient<T: serde::de::DeserializeOwned>(value: JsValue) -> Option<T> {
+    serde_wasm_bindgen::from_value::<Option<T>>(value)
+        .ok()
+        .flatten()
+}
+
+#[wasm_bindgen]
+/// Whether a new ballot can be started in an election now, as
+/// `services::voting_availability::is_election_open_for_voting` decides. Each
+/// argument may be null or partial, and one that cannot be read counts as
+/// missing: missing statuses are not started, missing channels are allowed
+/// and an area without its presentation does not allow early voting.
+pub fn is_election_open_for_voting_js(
+    election_status: JsValue,
+    event_status: JsValue,
+    channels: JsValue,
+    area_presentation: JsValue,
+    is_kiosk: bool,
+) -> bool {
+    use crate::services::voting_availability::is_election_open_for_voting;
+    let election: Option<ElectionStatus> = lenient(election_status);
+    let event: Option<ElectionEventStatus> = lenient(event_status);
+    let channels: Option<hasura::VotingChannels> = lenient(channels);
+    let area: Option<AreaPresentation> = lenient(area_presentation);
+    is_election_open_for_voting(
+        &election.unwrap_or_default(),
+        &event.unwrap_or_default(),
+        channels.as_ref(),
+        area.as_ref(),
+        is_kiosk,
+    )
+}

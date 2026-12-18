@@ -181,6 +181,8 @@ async fn rocket() -> _ {
                 routes::export_tally_results::export_tally_results_route,
                 routes::google_meet::generate_google_meeting,
                 routes::generate_preview_url::generate_preview_url,
+                routes::vote_notifications::import_vote_notification_key,
+                routes::vote_notifications::vote_notification_reconciliation,
                 routes::import_certificate_authority::import_certificate_authority,
                 routes::delete_certificate_authority::delete_certificate_authority_route,
                 routes::export_certificate_authority::export_certificate_authority_route,

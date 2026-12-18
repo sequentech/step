@@ -18,6 +18,7 @@ use windmill::tasks::review_boards::review_boards;
 use windmill::tasks::review_cast_votes::review_cast_votes;
 use windmill::tasks::scheduled_events::scheduled_events;
 use windmill::tasks::scheduled_reports::scheduled_reports;
+use windmill::tasks::vote_notifications::review_vote_notifications;
 
 #[derive(Debug, Parser)]
 #[command(name = "beat", about = "Windmill's periodic task scheduler.")]
@@ -32,6 +33,8 @@ struct CeleryOpt {
     review_cast_votes_interval: u64,
     #[arg(short = 'e', long, default_value = "5")]
     electoral_log_interval: u64,
+    #[arg(short = 'n', long, default_value = "60")]
+    review_vote_notifications_interval: u64,
 }
 
 #[tokio::main]
@@ -74,6 +77,11 @@ async fn main() -> Result<()> {
                 schedule = DeltaSchedule::new(Duration::from_secs(CeleryOpt::parse().electoral_log_interval)),
                 args = (),
             },
+            review_vote_notifications::NAME => {
+                review_vote_notifications,
+                schedule = DeltaSchedule::new(Duration::from_secs(CeleryOpt::parse().review_vote_notifications_interval)),
+                args = (),
+            },
         ],
         task_routes = [
             review_boards::NAME => &Queue::Beat.queue_name(&slug),
@@ -82,6 +90,7 @@ async fn main() -> Result<()> {
             review_cast_votes::NAME => &Queue::Beat.queue_name(&slug),
             electoral_log_batch_dispatcher::NAME => &Queue::ElectoralLogBeat.queue_name(&slug),
             relay_electoral_log_outbox::NAME => &Queue::ElectoralLogBeat.queue_name(&slug),
+            review_vote_notifications::NAME => &Queue::Beat.queue_name(&slug),
         ],
     ).await?;
 

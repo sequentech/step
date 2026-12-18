@@ -1183,6 +1183,20 @@ export type UserProfileConfiguration = {
     groups: Array<UserProfileAttributeGroup>
 }
 
+export type VoteNotificationPublicKey = {
+    __typename?: "VoteNotificationPublicKey"
+    active_from: Scalars["String"]["output"]
+    alg: Scalars["String"]["output"]
+    kid: Scalars["String"]["output"]
+    public_key: Scalars["String"]["output"]
+    public_key_sha256: Scalars["String"]["output"]
+}
+
+export type VoteNotificationReconciliationOutput = {
+    __typename?: "VoteNotificationReconciliationOutput"
+    document: Scalars["String"]["output"]
+}
+
 export type VoterInformationLetterOutput = {
     __typename?: "VoterInformationLetterOutput"
     document_id: Scalars["String"]["output"]
@@ -1586,6 +1600,7 @@ export type Mutation_Root = {
     import_templates?: Maybe<TemplateOutput>
     import_tenant_config?: Maybe<ImportTenantOutput>
     import_users?: Maybe<TaskOutput>
+    import_vote_notification_key?: Maybe<VoteNotificationPublicKey>
     insertElectionEvent?: Maybe<CreateElectionEventOutput>
     /** insertTenant */
     insertTenant?: Maybe<InsertTenantOutput>
@@ -3104,6 +3119,14 @@ export type Mutation_RootImport_UsersArgs = {
     election_event_id?: InputMaybe<Scalars["String"]["input"]>
     sha256?: InputMaybe<Scalars["String"]["input"]>
     tenant_id: Scalars["String"]["input"]
+}
+
+/** mutation root */
+export type Mutation_RootImport_Vote_Notification_KeyArgs = {
+    active_from: Scalars["String"]["input"]
+    alg: Scalars["String"]["input"]
+    kid: Scalars["String"]["input"]
+    private_key: Scalars["String"]["input"]
 }
 
 /** mutation root */
@@ -5380,6 +5403,7 @@ export type Query_Root = {
     sequent_backend_trustee_aggregate: Sequent_Backend_Trustee_Aggregate
     /** fetch data from the table: "sequent_backend.trustee" using primary key columns */
     sequent_backend_trustee_by_pk?: Maybe<Sequent_Backend_Trustee>
+    vote_notification_reconciliation?: Maybe<VoteNotificationReconciliationOutput>
 }
 
 export type Query_RootCount_UsersArgs = {
@@ -6439,6 +6463,10 @@ export type Query_RootSequent_Backend_Trustee_AggregateArgs = {
 
 export type Query_RootSequent_Backend_Trustee_By_PkArgs = {
     id: Scalars["uuid"]["input"]
+}
+
+export type Query_RootVote_Notification_ReconciliationArgs = {
+    election_event_id: Scalars["uuid"]["input"]
 }
 
 /** columns and relationships of "sequent_backend.applications" */
@@ -8449,6 +8477,8 @@ export type Sequent_Backend_Cast_Vote = {
     id: Scalars["uuid"]["output"]
     labels?: Maybe<Scalars["jsonb"]["output"]>
     last_updated_at?: Maybe<Scalars["timestamptz"]["output"]>
+    notification_next_attempt_at?: Maybe<Scalars["timestamptz"]["output"]>
+    notification_status?: Maybe<Scalars["String"]["output"]>
     status: Scalars["String"]["output"]
     tenant_id: Scalars["uuid"]["output"]
     voter_id_string?: Maybe<Scalars["String"]["output"]>
@@ -8510,6 +8540,8 @@ export type Sequent_Backend_Cast_Vote_Bool_Exp = {
     id?: InputMaybe<Uuid_Comparison_Exp>
     labels?: InputMaybe<Jsonb_Comparison_Exp>
     last_updated_at?: InputMaybe<Timestamptz_Comparison_Exp>
+    notification_next_attempt_at?: InputMaybe<Timestamptz_Comparison_Exp>
+    notification_status?: InputMaybe<String_Comparison_Exp>
     status?: InputMaybe<String_Comparison_Exp>
     tenant_id?: InputMaybe<Uuid_Comparison_Exp>
     voter_id_string?: InputMaybe<String_Comparison_Exp>
@@ -8555,6 +8587,8 @@ export type Sequent_Backend_Cast_Vote_Insert_Input = {
     id?: InputMaybe<Scalars["uuid"]["input"]>
     labels?: InputMaybe<Scalars["jsonb"]["input"]>
     last_updated_at?: InputMaybe<Scalars["timestamptz"]["input"]>
+    notification_next_attempt_at?: InputMaybe<Scalars["timestamptz"]["input"]>
+    notification_status?: InputMaybe<Scalars["String"]["input"]>
     status?: InputMaybe<Scalars["String"]["input"]>
     tenant_id?: InputMaybe<Scalars["uuid"]["input"]>
     voter_id_string?: InputMaybe<Scalars["String"]["input"]>
@@ -8572,6 +8606,8 @@ export type Sequent_Backend_Cast_Vote_Max_Fields = {
     election_id?: Maybe<Scalars["uuid"]["output"]>
     id?: Maybe<Scalars["uuid"]["output"]>
     last_updated_at?: Maybe<Scalars["timestamptz"]["output"]>
+    notification_next_attempt_at?: Maybe<Scalars["timestamptz"]["output"]>
+    notification_status?: Maybe<Scalars["String"]["output"]>
     status?: Maybe<Scalars["String"]["output"]>
     tenant_id?: Maybe<Scalars["uuid"]["output"]>
     voter_id_string?: Maybe<Scalars["String"]["output"]>
@@ -8589,6 +8625,8 @@ export type Sequent_Backend_Cast_Vote_Min_Fields = {
     election_id?: Maybe<Scalars["uuid"]["output"]>
     id?: Maybe<Scalars["uuid"]["output"]>
     last_updated_at?: Maybe<Scalars["timestamptz"]["output"]>
+    notification_next_attempt_at?: Maybe<Scalars["timestamptz"]["output"]>
+    notification_status?: Maybe<Scalars["String"]["output"]>
     status?: Maybe<Scalars["String"]["output"]>
     tenant_id?: Maybe<Scalars["uuid"]["output"]>
     voter_id_string?: Maybe<Scalars["String"]["output"]>
@@ -8626,6 +8664,8 @@ export type Sequent_Backend_Cast_Vote_Order_By = {
     id?: InputMaybe<Order_By>
     labels?: InputMaybe<Order_By>
     last_updated_at?: InputMaybe<Order_By>
+    notification_next_attempt_at?: InputMaybe<Order_By>
+    notification_status?: InputMaybe<Order_By>
     status?: InputMaybe<Order_By>
     tenant_id?: InputMaybe<Order_By>
     voter_id_string?: InputMaybe<Order_By>
@@ -8671,6 +8711,10 @@ export enum Sequent_Backend_Cast_Vote_Select_Column {
     /** column name */
     LastUpdatedAt = "last_updated_at",
     /** column name */
+    NotificationNextAttemptAt = "notification_next_attempt_at",
+    /** column name */
+    NotificationStatus = "notification_status",
+    /** column name */
     Status = "status",
     /** column name */
     TenantId = "tenant_id",
@@ -8692,6 +8736,8 @@ export type Sequent_Backend_Cast_Vote_Set_Input = {
     id?: InputMaybe<Scalars["uuid"]["input"]>
     labels?: InputMaybe<Scalars["jsonb"]["input"]>
     last_updated_at?: InputMaybe<Scalars["timestamptz"]["input"]>
+    notification_next_attempt_at?: InputMaybe<Scalars["timestamptz"]["input"]>
+    notification_status?: InputMaybe<Scalars["String"]["input"]>
     status?: InputMaybe<Scalars["String"]["input"]>
     tenant_id?: InputMaybe<Scalars["uuid"]["input"]>
     voter_id_string?: InputMaybe<Scalars["String"]["input"]>
@@ -8719,6 +8765,8 @@ export type Sequent_Backend_Cast_Vote_Stream_Cursor_Value_Input = {
     id?: InputMaybe<Scalars["uuid"]["input"]>
     labels?: InputMaybe<Scalars["jsonb"]["input"]>
     last_updated_at?: InputMaybe<Scalars["timestamptz"]["input"]>
+    notification_next_attempt_at?: InputMaybe<Scalars["timestamptz"]["input"]>
+    notification_status?: InputMaybe<Scalars["String"]["input"]>
     status?: InputMaybe<Scalars["String"]["input"]>
     tenant_id?: InputMaybe<Scalars["uuid"]["input"]>
     voter_id_string?: InputMaybe<Scalars["String"]["input"]>
@@ -8750,6 +8798,10 @@ export enum Sequent_Backend_Cast_Vote_Update_Column {
     Labels = "labels",
     /** column name */
     LastUpdatedAt = "last_updated_at",
+    /** column name */
+    NotificationNextAttemptAt = "notification_next_attempt_at",
+    /** column name */
+    NotificationStatus = "notification_status",
     /** column name */
     Status = "status",
     /** column name */
