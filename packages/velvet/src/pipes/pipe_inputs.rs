@@ -8,6 +8,7 @@ use crate::{
     cli::{state::Stage, CliRun},
     utils::parse_file,
 };
+use rayon::prelude::*;
 use sequent_core::{
     ballot::{Contest, ElectionPresentation, ReportDates, StringifiedPeriodDates},
     services::area_tree::TreeNodeArea,
@@ -337,14 +338,13 @@ impl PipeInputs {
 
         let election: ElectionConfig = parse_file(config_file)?;
 
-        let mut configs = vec![];
-        for entry in entries {
-            let path = entry?.path();
-            if path.is_dir() {
-                let config = Self::read_contest_list_config(&path, election_id)?;
-                configs.push(config);
-            }
-        }
+        // Each contest folder holds a config file per area, so they are
+        // read in parallel, in the order they are listed.
+        let contest_paths = Self::list_dirs(entries)?;
+        let configs = contest_paths
+            .par_iter()
+            .map(|path| Self::read_contest_list_config(path, election_id))
+            .collect::<Result<Vec<InputContestConfig>>>()?;
 
         Ok(InputElectionConfig {
             id: election_id,
@@ -376,11 +376,10 @@ impl PipeInputs {
             .map_err(|e| Error::FileAccess(config_path_contest.clone(), e))?;
         let contest: Contest = parse_file(config_file)?;
 
-        let entries = fs::read_dir(path)?;
-        let mut configs = vec![];
-        for entry in entries {
-            let path_area = entry?.path();
-            if path_area.is_dir() {
+        let area_paths = Self::list_dirs(fs::read_dir(path)?)?;
+        let configs = area_paths
+            .into_par_iter()
+            .map(|path_area| -> Result<InputAreaConfig> {
                 let area_id = Self::parse_path_components(&path_area, PREFIX_AREA)
                     .ok_or(Error::IDNotFound)?;
 
@@ -396,17 +395,17 @@ impl PipeInputs {
                     .map_err(|e| Error::FileAccess(config_path_area.clone(), e))?;
                 let area_config: AreaConfig = parse_file(config_file)?;
 
-                configs.push(InputAreaConfig {
+                Ok(InputAreaConfig {
                     id: area_id,
                     election_id,
                     contest_id,
                     census: area_config.census,
                     auditable_votes: area_config.auditable_votes,
                     path: path_area,
-                    area: area_config.clone(),
-                });
-            }
-        }
+                    area: area_config,
+                })
+            })
+            .collect::<Result<Vec<InputAreaConfig>>>()?;
 
         Ok(InputContestConfig {
             id: contest_id,
@@ -415,6 +414,18 @@ impl PipeInputs {
             area_list: configs,
             path: path.to_path_buf(),
         })
+    }
+
+    /// The folders among `entries`, in the order they are listed.
+    fn list_dirs(entries: fs::ReadDir) -> Result<Vec<PathBuf>> {
+        let mut dirs = vec![];
+        for entry in entries {
+            let path = entry?.path();
+            if path.is_dir() {
+                dirs.push(path);
+            }
+        }
+        Ok(dirs)
     }
 
     #[instrument]
