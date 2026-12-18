@@ -6,6 +6,7 @@ package sequent.keycloak.authenticator;
 
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import lombok.extern.jbosslog.JBossLog;
@@ -16,6 +17,7 @@ import org.keycloak.authentication.CredentialValidator;
 import org.keycloak.forms.login.LoginFormsProvider;
 import org.keycloak.models.AuthenticationExecutionModel;
 import org.keycloak.models.AuthenticatorConfigModel;
+import org.keycloak.models.KeycloakContext;
 import org.keycloak.models.KeycloakSession;
 import org.keycloak.models.RealmModel;
 import org.keycloak.models.UserModel;
@@ -73,9 +75,6 @@ public class MessageOTPAuthenticator
     String code = authSession.getAuthNote(Utils.CODE);
     String ttl = authSession.getAuthNote(Utils.CODE_TTL);
 
-    boolean isTestMode = "true".equals(configMap.get(Utils.TEST_MODE_ATTRIBUTE));
-    String testModeCode = configMap.get(Utils.TEST_MODE_CODE_ATTRIBUTE);
-
     try {
       if (code == null || ttl == null) {
         context.getEvent().error(INTERNAL_ERROR + " Missing ttl or code configurations");
@@ -110,7 +109,7 @@ public class MessageOTPAuthenticator
 
       String enteredCode = context.getHttpRequest().getDecodedFormParameters().getFirst(Utils.CODE);
       boolean isValid = Utils.constantTimeIsEqual(enteredCode.getBytes(), code.getBytes());
-      boolean isValidTestMode = isTestMode && testModeCode.equals(enteredCode);
+      boolean isValidTestMode = Utils.isTestCode(config, enteredCode);
       Utils.MessageCourier messageCourier =
           Utils.MessageCourier.fromString(configMap.get(Utils.MESSAGE_COURIER_ATTRIBUTE));
       if (isValidTestMode || isValid) {
@@ -362,7 +361,23 @@ public class MessageOTPAuthenticator
   @Override
   public boolean configuredFor(KeycloakSession session, RealmModel realm, UserModel user) {
     log.info("configuredFor() called");
-    Optional<AuthenticatorConfigModel> config = Utils.getConfig(realm);
+    // Keycloak doesn't say which step it is asking about, and the credential is shared by all of
+    // them, so being configured for any step of the flow in use is enough.
+    KeycloakContext context = session.getContext();
+    List<AuthenticatorConfigModel> flowConfigs =
+        Utils.getFlowConfigs(context == null ? null : context.getAuthenticationSession());
+    if (flowConfigs.isEmpty()) {
+      return isConfiguredFor(session, realm, user, Utils.getConfig(realm));
+    }
+    return flowConfigs.stream()
+        .anyMatch(config -> isConfiguredFor(session, realm, user, Optional.of(config)));
+  }
+
+  private boolean isConfiguredFor(
+      KeycloakSession session,
+      RealmModel realm,
+      UserModel user,
+      Optional<AuthenticatorConfigModel> config) {
     Map<String, String> configMap =
         MessageOTPAuthenticatorFactory.getConfigMap(config.orElse(null));
     boolean deferredUser = "true".equals(configMap.get(Utils.DEFERRED_USER_ATTRIBUTE));
