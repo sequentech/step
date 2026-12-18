@@ -11,7 +11,7 @@ use b3::messages::newtypes::PublicKeyHash;
 use b3::messages::newtypes::{TrusteeSet, MAX_TRUSTEES, NULL_TRUSTEE};
 use b3::messages::protocol_manager::{ProtocolManager, ProtocolManagerConfig};
 use b3::messages::statement::{Statement, StatementType};
-use b3::messages::trusted_board::{self, BoardConfigurationState};
+use b3::messages::trusted_board::{self, BoardConfigurationState, BoardReader, ReadBoard};
 use deadpool_postgres::Transaction;
 use strand::backend::ristretto::RistrettoCtx;
 use strand::context::Ctx;
@@ -471,6 +471,95 @@ pub fn convert_board_messages(board_messages: &Vec<B3MessageRow>) -> Result<Vec<
     Ok(messages)
 }
 
+/// A source of board rows a page at a time, in id order.
+pub trait BoardPages {
+    /// The next `limit` rows after `last_id`.
+    fn page_after(
+        &self,
+        last_id: i64,
+        limit: usize,
+    ) -> impl std::future::Future<Output = Result<Vec<B3MessageRow>>> + Send;
+}
+
+/// A board's rows from the bulletin board database.
+pub struct DatabaseBoardPages<'a> {
+    pub client: &'a PgsqlB3Client,
+    pub board_name: &'a str,
+}
+
+impl BoardPages for DatabaseBoardPages<'_> {
+    async fn page_after(&self, last_id: i64, limit: usize) -> Result<Vec<B3MessageRow>> {
+        self.client
+            .get_messages_page(self.board_name, last_id, limit)
+            .await
+    }
+}
+
+/// Whether a tally keeps a verified board message whole. Its later steps
+/// read the artifacts of the key, ballots and results messages and the
+/// statements of the results' signatures; of every other message only what
+/// its `MessageSummary` holds.
+pub fn tally_keeps_message(message: &Message) -> bool {
+    matches!(
+        message.statement,
+        Statement::Configuration(..)
+            | Statement::PublicKey(..)
+            | Statement::PublicKeySigned(..)
+            | Statement::Ballots(..)
+            | Statement::Plaintexts(..)
+            | Statement::PlaintextsSigned(..)
+    )
+}
+
+/// Reads every row of a board in id order and verifies it as
+/// `trusted_board::verify_board` does, with the same result and error, a
+/// page of `page_size` rows at a time: each page is deserialized and verified
+/// on `pool` while the next one is read, and dropped once verified, keeping
+/// whole only the messages `retain` selects. Returns the ids of all the rows,
+/// in order, with the read board.
+pub async fn read_verified_board<P, R>(
+    pages: &P,
+    manager: StrandSignaturePk,
+    retain: R,
+    page_size: usize,
+    pool: &'static rayon::ThreadPool,
+) -> Result<(Vec<i64>, ReadBoard<RistrettoCtx>)>
+where
+    P: BoardPages,
+    R: Fn(&Message) -> bool + Send + Sync + 'static,
+{
+    let mut reader = BoardReader::<RistrettoCtx, R>::new(manager, retain);
+    let mut ids: Vec<i64> = Vec::new();
+    let mut page = pages.page_after(-1, page_size).await?;
+    loop {
+        let last_id = page.last().map(|row| row.id);
+        let is_last_page = page.len() < page_size;
+        ids.extend(page.iter().map(|row| row.id));
+        let span = tracing::Span::current();
+        let verifying = tokio::task::spawn_blocking(move || {
+            span.in_scope(|| {
+                reader.push_page(
+                    page.iter().map(|row| row.message.as_slice()).collect(),
+                    pool,
+                );
+                reader
+            })
+        });
+        let next = match (is_last_page, last_id) {
+            (false, Some(last_id)) => Some(pages.page_after(last_id, page_size).await),
+            _ => None,
+        };
+        reader = verifying
+            .await
+            .map_err(|error| anyhow!("Board verification did not complete: {error}"))?;
+        match next {
+            Some(next) => page = next?,
+            None => break,
+        }
+    }
+    Ok((ids, reader.finish()?))
+}
+
 pub async fn get_board_messages<C: Ctx>(
     board_name: &str,
     b3_client: &PgsqlB3Client,
@@ -532,6 +621,181 @@ mod tests {
         )
         .unwrap();
         board.messages.push(message);
+    }
+
+    /// A board's rows, served a page at a time, failing at `fail_after` if set.
+    struct RowPages {
+        rows: Vec<B3MessageRow>,
+        fail_after: Option<i64>,
+    }
+
+    impl BoardPages for RowPages {
+        async fn page_after(&self, last_id: i64, limit: usize) -> Result<Vec<B3MessageRow>> {
+            if self
+                .fail_after
+                .is_some_and(|fail_after| last_id >= fail_after)
+            {
+                return Err(anyhow!("page after {last_id} could not be read"));
+            }
+            Ok(self
+                .rows
+                .iter()
+                .filter(|row| row.id > last_id)
+                .take(limit)
+                .map(|row| B3MessageRow {
+                    id: row.id,
+                    created: row.created,
+                    sender_pk: row.sender_pk.clone(),
+                    statement_timestamp: row.statement_timestamp,
+                    statement_kind: row.statement_kind.clone(),
+                    batch: row.batch,
+                    mix_number: row.mix_number,
+                    message: row.message.clone(),
+                    version: row.version.clone(),
+                })
+                .collect())
+        }
+    }
+
+    /// A configured board with the key ceremony's and a few results' messages.
+    fn rows_of(messages: &[Message]) -> Vec<B3MessageRow> {
+        messages
+            .iter()
+            .enumerate()
+            .map(|(index, message)| {
+                let mut row = B3MessageRow::try_from(message.try_clone().unwrap()).unwrap();
+                // Ids with gaps, as a board's can have.
+                row.id = 10 + 3 * index as i64;
+                row
+            })
+            .collect()
+    }
+
+    fn full_board() -> Board {
+        let mut board = board();
+        post_public_key(&mut board, 0, true);
+        post_public_key(&mut board, 1, false);
+        post_public_key(&mut board, 2, false);
+        for trustee in 0..3 {
+            board.messages.push(
+                Message::configuration_msg(&board.configuration, &board.trustees[trustee]).unwrap(),
+            );
+        }
+        board
+    }
+
+    async fn read(
+        pages: &RowPages,
+        manager: &StrandSignaturePk,
+        page_size: usize,
+    ) -> Result<(Vec<i64>, ReadBoard<RistrettoCtx>)> {
+        read_verified_board(
+            pages,
+            manager.clone(),
+            tally_keeps_message,
+            page_size,
+            crate::services::cpu_bound::board_verification_pool(),
+        )
+        .await
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_board_read_by_pages_is_the_board_read_whole() {
+        let board = full_board();
+        let rows = rows_of(&board.messages);
+        let manager = board.configuration.protocol_manager.clone();
+        let expected = trusted_board::verify_board::<RistrettoCtx>(&board.messages, &manager)
+            .unwrap()
+            .strand_serialize()
+            .unwrap();
+        let pages = RowPages {
+            rows,
+            fail_after: None,
+        };
+        for page_size in [1, 2, 3, 7, 100] {
+            let (ids, read) = read(&pages, &manager, page_size).await.unwrap();
+            assert_eq!(ids, pages.rows.iter().map(|row| row.id).collect::<Vec<_>>());
+            assert_eq!(read.configuration.strand_serialize().unwrap(), expected);
+            assert_eq!(
+                read.summaries,
+                board
+                    .messages
+                    .iter()
+                    .map(trusted_board::MessageSummary::from)
+                    .collect::<Vec<_>>()
+            );
+            let kept: Vec<Vec<u8>> = board
+                .messages
+                .iter()
+                .filter(|message| tally_keeps_message(message))
+                .map(|message| message.strand_serialize().unwrap())
+                .collect();
+            assert_eq!(
+                read.retained
+                    .iter()
+                    .map(|message| message.strand_serialize().unwrap())
+                    .collect::<Vec<_>>(),
+                kept
+            );
+            // The ballots dump and the results read the key from what is kept.
+            assert!(get_public_key_hash(&read.retained, &read.configuration).is_ok());
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_board_read_by_pages_fails_as_the_board_read_whole() {
+        let board = full_board();
+        let manager = board.configuration.protocol_manager.clone();
+        for position in 0..board.messages.len() {
+            let mut messages: Vec<Message> = board
+                .messages
+                .iter()
+                .map(|message| message.try_clone().unwrap())
+                .collect();
+            messages[position].sender.pk = board.configuration.trustees[position % 3].clone();
+            let expected = trusted_board::verify_board::<RistrettoCtx>(&messages, &manager);
+            let pages = RowPages {
+                rows: rows_of(&messages),
+                fail_after: None,
+            };
+            for page_size in [1, 2, 5] {
+                let actual = read(&pages, &manager, page_size).await;
+                match &expected {
+                    Ok(_) => assert!(actual.is_ok()),
+                    Err(expected) => assert_eq!(
+                        actual.err().unwrap().to_string(),
+                        expected.to_string(),
+                        "position {position}, page size {page_size}"
+                    ),
+                }
+            }
+        }
+        // A row that does not deserialize fails the read as it failed the
+        // conversion of the whole board.
+        let mut rows = rows_of(&board.messages);
+        rows[4].message = vec![1, 2, 3];
+        let expected = convert_board_messages(&rows).err().unwrap().to_string();
+        let pages = RowPages {
+            rows,
+            fail_after: None,
+        };
+        assert_eq!(
+            read(&pages, &manager, 2).await.err().unwrap().to_string(),
+            expected
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_page_that_cannot_be_read_fails_the_read() {
+        let board = full_board();
+        let manager = board.configuration.protocol_manager.clone();
+        let rows = rows_of(&board.messages);
+        let pages = RowPages {
+            fail_after: Some(rows[3].id),
+            rows,
+        };
+        let error = read(&pages, &manager, 2).await.err().unwrap();
+        assert!(error.to_string().contains("could not be read"), "{error}");
     }
 
     #[test]

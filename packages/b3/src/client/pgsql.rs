@@ -26,6 +26,8 @@ const INDEX_TABLE: &'static str = "INDEX";
 const PG_DEFAULT_ENTRIES_TX_LIMIT: usize = 50;
 const PG_DEFAULT_OFFSET: usize = 0;
 const PG_DEFAULT_LIMIT: usize = 2500;
+/// Rows per query when a board is read a page at a time.
+pub const MESSAGES_PAGE_SIZE: usize = PG_DEFAULT_LIMIT;
 
 ///////////////////////////////////////////////////////////////////////////
 // PostgreSql client
@@ -356,6 +358,18 @@ impl PgsqlB3Client {
 
     pub async fn get_messages(&self, board_name: &str, last_id: i64) -> Result<Vec<B3MessageRow>> {
         get_messages(&self.client, board_name, last_id).await
+    }
+
+    /// The board's next `limit` messages after `last_id`, in id order: one
+    /// page of `get_messages`, for a caller that processes a page before
+    /// reading the next.
+    pub async fn get_messages_page(
+        &self,
+        board_name: &str,
+        last_id: i64,
+        limit: usize,
+    ) -> Result<Vec<B3MessageRow>> {
+        get(&self.client, board_name, last_id, Some(limit), Some(0)).await
     }
 
     pub async fn get_with_kind(

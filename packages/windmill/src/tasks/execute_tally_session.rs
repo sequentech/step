@@ -968,10 +968,6 @@ async fn map_plaintext_data(
         return Ok(None);
     }
 
-    // get board messages
-    let board_messages = board_client.get_messages(&bulletin_board, -1).await?;
-    event!(Level::INFO, "Num board_messages {}", board_messages.len());
-
     let manager =
         protocol_manager::get_protocol_manager::<strand::backend::ristretto::RistrettoCtx>(
             hasura_transaction,
@@ -981,28 +977,32 @@ async fn map_plaintext_data(
         )
         .await?;
     let manager_pk = strand::signature::StrandSignaturePk::from_sk(&manager.signing_key)?;
-    // Converting and verifying every row takes time in proportion to the
-    // board, minutes on a large one, so it runs on blocking threads.
-    let board_name = bulletin_board.clone();
-    // Only the ids of the board rows are kept: the messages, converted one to
-    // one and in the same order, carry everything else that is read below,
-    // and holding the rows' serialized bytes as well would double the
-    // board's footprint for the rest of the run.
-    let (board_message_ids, messages, trusted_config) =
-        spawn_cpu_bound(move || -> AnyhowResult<_> {
-            let messages: Vec<Message> = protocol_manager::convert_board_messages(&board_messages)?;
-            let board_message_ids: Vec<i64> = board_messages
-                .iter()
-                .map(|board_message| board_message.id)
-                .collect();
-            drop(board_messages);
-            let trusted_config = b3::messages::trusted_board::verify_board_in_pool::<
-                strand::backend::ristretto::RistrettoCtx,
-            >(&messages, &manager_pk, board_verification_pool())?;
-            print_messages(&messages, &board_name)?;
-            Ok((board_message_ids, messages, trusted_config))
-        })
-        .await??;
+    // Every row is verified, a page at a time on blocking threads while the
+    // next page is read. Only the messages whose content is read below are
+    // kept whole; of the rest, only their ids and summaries, which is what the
+    // logs and the progress read.
+    let (board_message_ids, board) = protocol_manager::read_verified_board(
+        &protocol_manager::DatabaseBoardPages {
+            client: &board_client,
+            board_name: &bulletin_board,
+        },
+        manager_pk,
+        protocol_manager::tally_keeps_message,
+        b3::client::pgsql::MESSAGES_PAGE_SIZE,
+        board_verification_pool(),
+    )
+    .await?;
+    event!(
+        Level::INFO,
+        "Num board_messages {}",
+        board_message_ids.len()
+    );
+    let b3::messages::trusted_board::ReadBoard {
+        configuration: trusted_config,
+        summaries: board_summaries,
+        retained: messages,
+    } = board;
+    print_messages(&board_summaries, &bulletin_board)?;
     // Shared with the ballot dump below, which used to read and verify the
     // whole board a second time.
     let messages = Arc::new(messages);
@@ -1214,8 +1214,11 @@ async fn map_plaintext_data(
         }
     };
 
-    // The message at the row's position is that row, deserialized.
-    let mut next_timestamp = messages[board_message_to_process].statement.get_timestamp();
+    // The summary at the row's position is that row's.
+    let mut next_timestamp = board_summaries
+        .get(board_message_to_process)
+        .map(|summary| summary.timestamp)
+        .ok_or_else(|| anyhow!("Board message {board_message_to_process} has no summary"))?;
     next_timestamp = std::cmp::max(tally_session_created_at_timestamp_secs, next_timestamp);
 
     // get the batch ids that are linked to this tally session. Under weighting
@@ -1259,10 +1262,10 @@ async fn map_plaintext_data(
             let new_tally_progress = generate_tally_progress(
                 &tally_session,
                 &tally_session_contest,
-                &messages,
+                &board_summaries,
                 &agreed_plaintexts,
             )?;
-            let new_logs = generate_logs(&messages, next_timestamp, &batch_ids)?;
+            let new_logs = generate_logs(&board_summaries, next_timestamp, &batch_ids)?;
             Ok((agreed_plaintexts, new_tally_progress, new_logs))
         })?;
 
