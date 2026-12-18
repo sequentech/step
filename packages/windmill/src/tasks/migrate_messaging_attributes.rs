@@ -996,6 +996,8 @@ async fn first_release_user_ids(
                     None,
                     None,
                     None,
+                    None,
+                    None,
                     Some(true),
                     Some(offset),
                     None,

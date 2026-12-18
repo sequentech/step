@@ -1395,11 +1395,13 @@ impl KeycloakAdminClient {
                 .client
                 .realm_put(&board_name, realm)
                 .await
+                .map(|_| ())
                 .map_err(|err| anyhow!("Keycloak error: {:?}", err)),
             Err(KeycloakError::HttpFailure { status: 404, .. }) => self
                 .client
                 .post(realm)
                 .await
+                .map(|_| ())
                 .map_err(|err| anyhow!("Keycloak error: {:?}", err)),
             Err(error) => Err(error.into()),
         }
@@ -2324,5 +2326,31 @@ mod tests {
             DevcontainerService::realm_portal("master"),
             DevcontainerService::VotingPortal
         );
+    }
+
+    /// Settings that Keycloak added after version 24 must reach the realm
+    /// that `upsert_realm` creates or updates.
+    #[test]
+    fn realm_settings_of_recent_keycloak_versions_survive_parsing() {
+        let realm: RealmRepresentation = deserialize_str(
+            r#"{
+                "realm": "event",
+                "bruteForceStrategy": "LINEAR",
+                "maxSecondaryAuthFailures": 7,
+                "maxTemporaryLockouts": 3,
+                "organizationsEnabled": true,
+                "adminPermissionsEnabled": true,
+                "verifiableCredentialsEnabled": true
+            }"#,
+        )
+        .expect("realm");
+        let written = serde_json::to_value(&realm).expect("realm as JSON");
+
+        assert_eq!(written["bruteForceStrategy"], "LINEAR");
+        assert_eq!(written["maxSecondaryAuthFailures"], 7);
+        assert_eq!(written["maxTemporaryLockouts"], 3);
+        assert_eq!(written["organizationsEnabled"], true);
+        assert_eq!(written["adminPermissionsEnabled"], true);
+        assert_eq!(written["verifiableCredentialsEnabled"], true);
     }
 }

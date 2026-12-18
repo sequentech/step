@@ -98,6 +98,8 @@ async fn get_scheduled_report_executor(
             None,
             None,
             None,
+            None,
+            None,
             Some(true),
             None,
             None,

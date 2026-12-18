@@ -88,7 +88,7 @@ zeroize = { version = "1", optional = true }
 [dev-dependencies]
 tracing-subscriber = "0.3"
 tracing-log = "0.2"
-keycloak = "24.0"
+keycloak = { version = "26.8.100", default-features = false, features = ["tags-all", "reqwest12"] }
 # The test PKI of the signing certificate routes.
 openssl = "0.10"
 # The loopback provider messages are sent to in route tests.

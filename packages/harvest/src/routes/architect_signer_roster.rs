@@ -212,6 +212,16 @@ fn human_directory_search(username: &str) -> Option<String> {
     Some(format!("\"{username}\""))
 }
 
+/// The directory account is the subject's own, and a person's rather than a
+/// client's service account.
+fn is_own_human_account(
+    subject: &str,
+    id: Option<&str>,
+    service_account_client: Option<&str>,
+) -> bool {
+    id == Some(subject) && service_account_client.is_none()
+}
+
 async fn current_admin(subject: &str, tenant: &str) -> bool {
     // The standard Keycloak client's startup settings are mandatory for
     // directory access. Missing settings must fail closed on this route.
@@ -237,9 +247,12 @@ async fn current_admin(subject: &str, tenant: &str) -> bool {
     else {
         return false;
     };
-    if user.id.as_deref() != Some(subject)
-        || user.enabled != Some(true)
-        || user.service_account_client_id.is_some()
+    if user.enabled != Some(true)
+        || !is_own_human_account(
+            subject,
+            user.id.as_deref(),
+            user.service_account_client_id.as_deref(),
+        )
     {
         return false;
     }
@@ -276,6 +289,8 @@ async fn current_admin(subject: &str, tenant: &str) -> bool {
             Some(true), // brief representation; only id is required
             None,
             None,
+            None,
+            None,
             Some(true), // enabled
             None,
             None,
@@ -291,8 +306,11 @@ async fn current_admin(subject: &str, tenant: &str) -> bool {
         .await
         .is_ok_and(|people| {
             people.iter().any(|person| {
-                person.id.as_deref() == Some(subject)
-                    && person.service_account_client_id.is_none()
+                is_own_human_account(
+                    subject,
+                    person.id.as_deref(),
+                    person.service_account_client_id.as_deref(),
+                )
             })
         })
 }
