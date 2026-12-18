@@ -1,4 +1,17 @@
 actions:
+    - name: public_locate_ballot
+      definition:
+          type: query
+          handler: http://{{HARVEST_DOMAIN}}/api/public/locate-ballot
+          request_transform:
+              body:
+                  action: transform
+                  template: "{{$body.input}}"
+              template_engine: Kriti
+              version: 2
+      permissions:
+          - role: unauthorized
+      comment: Tells anyone whether a Ballot ID is in the ballot box, when the event allows it
     - name: get_ballot_files_urls
       definition:
           type: query
@@ -1891,6 +1904,7 @@ custom_types:
         - name: ImportOptions
         - name: CountUsersInput
     objects:
+        - name: PublicLocateBallotOutput
         - name: GetManualVerificationOutput
         - name: GetRealmAttributesOutput
         - name: UpdateRealmAttributesOutput

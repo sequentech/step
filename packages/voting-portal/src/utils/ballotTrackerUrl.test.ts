@@ -19,7 +19,6 @@ const build = (
     overrides: Partial<{
         isKiosk: boolean
         presentation: IElectionEventPresentation | undefined
-        harvestUrl: string | undefined
     }> = {}
 ) =>
     buildBallotTrackerUrl({
@@ -30,7 +29,6 @@ const build = (
         ballotId: BALLOT_ID,
         isKiosk: false,
         presentation: presentation(EPublicBallotLookupPolicy.ENABLED),
-        harvestUrl: "https://harvest.example",
         ...overrides,
     })
 
@@ -51,8 +49,6 @@ describe("buildBallotTrackerUrl", () => {
         ["the policy is missing", {presentation: presentation(undefined)}],
         ["the policy is unknown", {presentation: presentation("sometimes")}],
         ["the presentation is unknown", {presentation: undefined}],
-        ["HARVEST_URL is missing", {harvestUrl: undefined}],
-        ["HARVEST_URL is blank", {harvestUrl: " "}],
     ])("keeps the logged-in locator when %s", (_name, overrides) => {
         expect(build(overrides)).toBe(`${ELECTION_URL}/ballot-locator/${BALLOT_ID}`)
         expect(build({...overrides, isKiosk: true})).toBe(
@@ -62,11 +58,15 @@ describe("buildBallotTrackerUrl", () => {
 })
 
 describe("isPublicBallotLookupAvailable", () => {
-    it("needs both the policy and HARVEST_URL", () => {
-        const enabled = presentation(EPublicBallotLookupPolicy.ENABLED)
-        expect(isPublicBallotLookupAvailable(enabled, "http://h")).toBe(true)
-        expect(isPublicBallotLookupAvailable(enabled, undefined)).toBe(false)
-        expect(isPublicBallotLookupAvailable(presentation(null), "http://h")).toBe(false)
+    it("follows the event's policy", () => {
+        expect(isPublicBallotLookupAvailable(presentation(EPublicBallotLookupPolicy.ENABLED))).toBe(
+            true
+        )
+        expect(
+            isPublicBallotLookupAvailable(presentation(EPublicBallotLookupPolicy.DISABLED))
+        ).toBe(false)
+        expect(isPublicBallotLookupAvailable(presentation(null))).toBe(false)
+        expect(isPublicBallotLookupAvailable(undefined)).toBe(false)
     })
 })
 

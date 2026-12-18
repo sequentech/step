@@ -134,9 +134,6 @@ jest.mock("../providers/SettingsContextProvider", () => ({
             get DISABLE_AUTH() {
                 return mockDisableAuth
             },
-            get HARVEST_URL() {
-                return mockHarvestUrl
-            },
         },
     }),
 }))
@@ -187,7 +184,6 @@ const mockReauthWithGold = jest.fn()
 const mockInsertCastVote = jest.fn()
 let mockIsGoldUser = false
 let mockDisableAuth = true
-let mockHarvestUrl: string | undefined
 const mockDecodeBallot = jest.fn<BallotSelection | null | undefined, []>()
 const mockInterpretSelection = jest.fn<BallotSelection, []>()
 let mockDecodedContests: Array<IDecodedVoteContest> = []
@@ -311,7 +307,6 @@ beforeEach(() => {
     mockReauthWithGold.mockResolvedValue(undefined)
     mockIsGoldUser = false
     mockDisableAuth = true
-    mockHarvestUrl = undefined
     // The ballot holds the selections on the screen unless a test says otherwise.
     mockDecodeBallot.mockReset()
     mockInterpretSelection.mockReset()
@@ -471,7 +466,6 @@ describe("Confirmation ballot locator links", () => {
 
 describe("Confirmation public ballot locator links", () => {
     const enablePublicLookup = () => {
-        mockHarvestUrl = "http://harvest.example"
         mockState.electionEvent = {
             "event-1": {
                 id: "event-1",
@@ -512,11 +506,9 @@ describe("Confirmation public ballot locator links", () => {
         }
     )
 
-    it("keeps the logged-in locator without HARVEST_URL", () => {
+    it("keeps the logged-in locator while the policy is disabled", () => {
         setUpState({storedConfirmation: true})
         mockState.confirmationScreenData["election-1"] = {ballotId: BALLOT_ID, isDemo: false}
-        enablePublicLookup()
-        mockHarvestUrl = undefined
         renderRoute(<ConfirmationScreen />, "confirmation")
 
         for (const link of screen.getAllByTestId("ballot-id")) {

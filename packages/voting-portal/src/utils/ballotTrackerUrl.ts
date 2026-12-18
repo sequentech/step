@@ -18,13 +18,10 @@ const PUBLIC_BALLOT_LOCATOR_ROUTE = new RegExp(
 export const isPublicBallotLocatorPath = (pathname: string): boolean =>
     PUBLIC_BALLOT_LOCATOR_ROUTE.test(pathname)
 
-/** The public check needs both the event's consent and a harvest address. */
+/** The public check is offered when the election event allows it. */
 export const isPublicBallotLookupAvailable = (
-    presentation: IElectionEventPresentation | null | undefined,
-    harvestUrl: string | undefined
-): boolean =>
-    getPublicBallotLookupPolicy(presentation) === EPublicBallotLookupPolicy.ENABLED &&
-    !!harvestUrl?.trim()
+    presentation: IElectionEventPresentation | null | undefined
+): boolean => getPublicBallotLookupPolicy(presentation) === EPublicBallotLookupPolicy.ENABLED
 
 export interface BallotTrackerUrlParams {
     origin: string
@@ -34,7 +31,6 @@ export interface BallotTrackerUrlParams {
     ballotId: string
     isKiosk: boolean
     presentation: IElectionEventPresentation | null | undefined
-    harvestUrl: string | undefined
 }
 
 /**
@@ -51,10 +47,9 @@ export const buildBallotTrackerUrl = ({
     ballotId,
     isKiosk,
     presentation,
-    harvestUrl,
 }: BallotTrackerUrlParams): string => {
     const electionPath = `${origin}/tenant/${tenantId}/event/${eventId}/election/${electionId}`
-    if (isPublicBallotLookupAvailable(presentation, harvestUrl)) {
+    if (isPublicBallotLookupAvailable(presentation)) {
         return `${electionPath}/${PUBLIC_BALLOT_LOCATOR_SEGMENT}#${ballotId.toLowerCase()}`
     }
     return `${electionPath}/ballot-locator/${ballotId}${isKiosk ? "?kiosk" : ""}`

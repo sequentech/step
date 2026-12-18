@@ -9,15 +9,19 @@
 //! not found and nothing else: no ballot content, voter, area, time or cast
 //! order. An election event allows it with its `public_ballot_lookup_policy`.
 //!
+//! Browsers reach it through Hasura's `public_locate_ballot` action, which the
+//! `unauthorized` role may call; harvest itself is not published. Errors are
+//! answered in the shape Hasura passes on to the caller: a `4xx` status with
+//! a `message` and an `extensions.code`.
+//!
 //! The route takes no credentials, so it bounds its own use of the database:
 //! at most [`max_concurrent_lookups`] lookups run at once in a harvest
-//! process, each gives up after [`LOOKUP_TIMEOUT`], and the rest are answered
-//! `503` without touching the database. Lookups therefore cannot take the
-//! connections that casting a vote needs. Rate limiting per client belongs to
-//! the gateway that publishes the route.
+//! process, each gives up after [`LOOKUP_TIMEOUT`], and the rest are refused
+//! without touching the database. Lookups therefore cannot take the
+//! connections that casting a vote needs.
 
 use deadpool_postgres::Client as DbClient;
-use rocket::http::{Header, Status};
+use rocket::http::Status;
 use rocket::response::{self, Responder, Response};
 use rocket::serde::json::Json;
 use rocket::Request;
@@ -39,8 +43,6 @@ const DEFAULT_MAX_CONCURRENT_LOOKUPS: usize = 4;
 /// How long a lookup may wait for a connection, and how long its query may
 /// run. An indexed lookup takes a few milliseconds.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
-/// Seconds a refused caller is asked to wait.
-const RETRY_AFTER_SECS: &str = "2";
 
 fn parse_max_concurrent_lookups(value: Option<&str>) -> usize {
     value
@@ -78,16 +80,35 @@ pub enum PublicBallotStatus {
     NotFound,
 }
 
+/// Why a lookup was refused. The code reaches the caller as the
+/// `extensions.code` of the action's error.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublicBallotLookupErrorCode {
+    #[serde(rename = "invalid-request")]
+    InvalidRequest,
+    #[serde(rename = "busy")]
+    Busy,
+    #[serde(rename = "internal-error")]
+    InternalError,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+pub struct PublicBallotLookupErrorExtensions {
+    code: PublicBallotLookupErrorCode,
+}
+
 #[derive(Serialize, Debug, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum PublicBallotLookupBody {
-    Status { status: PublicBallotStatus },
-    Error { message: &'static str },
+    Status {
+        status: PublicBallotStatus,
+    },
+    Error {
+        message: &'static str,
+        extensions: PublicBallotLookupErrorExtensions,
+    },
 }
 
-/// A JSON answer any web page may read: the route takes no credentials and
-/// gives the same answer to everyone. It must not be cached, because a ballot
-/// that is not found now may be recorded a moment later.
 #[derive(Debug, PartialEq, Eq)]
 pub struct PublicBallotLookupResponse(Status, PublicBallotLookupBody);
 
@@ -96,47 +117,50 @@ impl PublicBallotLookupResponse {
         Self(Status::Ok, PublicBallotLookupBody::Status { status })
     }
 
-    fn error(status: Status, message: &'static str) -> Self {
-        Self(status, PublicBallotLookupBody::Error { message })
+    /// Hasura passes an action's error on only when the status is `4xx`.
+    fn error(
+        status: Status,
+        code: PublicBallotLookupErrorCode,
+        message: &'static str,
+    ) -> Self {
+        Self(
+            status,
+            PublicBallotLookupBody::Error {
+                message,
+                extensions: PublicBallotLookupErrorExtensions { code },
+            },
+        )
+    }
+
+    fn invalid() -> Self {
+        Self::error(
+            Status::BadRequest,
+            PublicBallotLookupErrorCode::InvalidRequest,
+            "Invalid request",
+        )
     }
 
     fn busy() -> Self {
-        Self::error(Status::ServiceUnavailable, "Busy, try again later")
+        Self::error(
+            Status::TooManyRequests,
+            PublicBallotLookupErrorCode::Busy,
+            "Busy, try again later",
+        )
+    }
+
+    fn internal_error() -> Self {
+        Self::error(
+            Status::InternalServerError,
+            PublicBallotLookupErrorCode::InternalError,
+            "Internal error",
+        )
     }
 }
 
 impl<'r> Responder<'r, 'static> for PublicBallotLookupResponse {
     fn respond_to(self, request: &'r Request<'_>) -> response::Result<'static> {
-        let mut response =
-            Response::build_from(Json(self.1).respond_to(request)?);
-        if self.0 == Status::ServiceUnavailable {
-            response.header(Header::new("Retry-After", RETRY_AFTER_SECS));
-        }
-        response
+        Response::build_from(Json(self.1).respond_to(request)?)
             .status(self.0)
-            .header(Header::new("Access-Control-Allow-Origin", "*"))
-            .header(Header::new("Cache-Control", "no-store"))
-            .ok()
-    }
-}
-
-/// The answer to a browser's preflight request for the lookup.
-pub struct PublicBallotLookupPreflight;
-
-impl<'r> Responder<'r, 'static> for PublicBallotLookupPreflight {
-    fn respond_to(
-        self,
-        _request: &'r Request<'_>,
-    ) -> response::Result<'static> {
-        Response::build()
-            .status(Status::NoContent)
-            .header(Header::new("Access-Control-Allow-Origin", "*"))
-            .header(Header::new(
-                "Access-Control-Allow-Methods",
-                "POST, OPTIONS",
-            ))
-            .header(Header::new("Access-Control-Allow-Headers", "Content-Type"))
-            .header(Header::new("Access-Control-Max-Age", "86400"))
             .ok()
     }
 }
@@ -192,11 +216,6 @@ async fn lookup(lookup: &PublicBallotLookup) -> anyhow::Result<bool> {
     .await
 }
 
-#[options("/locate-ballot")]
-pub fn public_locate_ballot_preflight() -> PublicBallotLookupPreflight {
-    PublicBallotLookupPreflight
-}
-
 /// Looks a Ballot ID up for anyone. The Ballot ID stays out of the logs and
 /// the traces, so they cannot tie it to the caller's address.
 #[instrument(skip_all)]
@@ -206,10 +225,7 @@ pub async fn public_locate_ballot(
 ) -> PublicBallotLookupResponse {
     let Some(input) = body.ok().and_then(|body| parse_input(&body)) else {
         info!("public_locate_ballot result=invalid");
-        return PublicBallotLookupResponse::error(
-            Status::BadRequest,
-            "Invalid request",
-        );
+        return PublicBallotLookupResponse::invalid();
     };
 
     // Refused before the database is touched: a flood of lookups must not
@@ -237,10 +253,7 @@ pub async fn public_locate_ballot(
         }
         Err(err) => {
             error!("public_locate_ballot result=error: {err:?}");
-            PublicBallotLookupResponse::error(
-                Status::InternalServerError,
-                "Internal error",
-            )
+            PublicBallotLookupResponse::internal_error()
         }
     }
 }
@@ -321,16 +334,36 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_lookup_is_a_503() {
-        assert_eq!(
-            PublicBallotLookupResponse::busy(),
-            PublicBallotLookupResponse(
-                Status::ServiceUnavailable,
-                PublicBallotLookupBody::Error {
-                    message: "Busy, try again later"
-                }
-            )
-        );
+    fn errors_have_the_shape_hasura_passes_on() {
+        for (response, status, body) in [
+            (
+                PublicBallotLookupResponse::invalid(),
+                Status::BadRequest,
+                json!({
+                    "message": "Invalid request",
+                    "extensions": {"code": "invalid-request"},
+                }),
+            ),
+            (
+                PublicBallotLookupResponse::busy(),
+                Status::TooManyRequests,
+                json!({
+                    "message": "Busy, try again later",
+                    "extensions": {"code": "busy"},
+                }),
+            ),
+            (
+                PublicBallotLookupResponse::internal_error(),
+                Status::InternalServerError,
+                json!({
+                    "message": "Internal error",
+                    "extensions": {"code": "internal-error"},
+                }),
+            ),
+        ] {
+            assert_eq!(response.0, status);
+            assert_eq!(serde_json::to_value(&response.1).unwrap(), body);
+        }
     }
 
     #[test]
@@ -348,13 +381,6 @@ mod tests {
             })
             .unwrap(),
             json!({"status": "not-found"})
-        );
-        assert_eq!(
-            serde_json::to_value(PublicBallotLookupBody::Error {
-                message: "Invalid request"
-            })
-            .unwrap(),
-            json!({"message": "Invalid request"})
         );
     }
 }

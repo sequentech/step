@@ -29,7 +29,7 @@ jest.mock(
 )
 jest.mock("../providers/SettingsContextProvider", () => {
     const settings = {
-        globalSettings: {HARVEST_URL: "http://harvest.example"} as {HARVEST_URL?: string},
+        globalSettings: {HASURA_URL: "http://hasura.example/v1/graphql"},
         defaultLanguageTouched: false,
         setDefaultLanguageTouched: () => {},
     }
@@ -57,12 +57,15 @@ const setPolicy = (policy?: string) => {
     }
 }
 
-const answer = (status: number, body?: unknown) =>
+const respond = (status: number, body?: unknown) =>
     fetchMock.mockResolvedValue({
         ok: status >= 200 && status < 300,
         status,
         json: () => Promise.resolve(body),
     })
+
+const answer = (ballotStatus: string) =>
+    respond(200, {data: {public_locate_ballot: {status: ballotStatus}}})
 
 const renderPage = (hash = "") => {
     const router = createMemoryRouter(
@@ -85,7 +88,6 @@ const renderPage = (hash = "") => {
 beforeEach(() => {
     fetchMock.mockReset()
     global.fetch = fetchMock
-    mockSettings.globalSettings.HARVEST_URL = "http://harvest.example"
     setPolicy(EPublicBallotLookupPolicy.ENABLED)
 })
 
@@ -98,7 +100,6 @@ describe("PublicBallotLocator", () => {
         ["the policy is disabled", () => setPolicy(EPublicBallotLookupPolicy.DISABLED)],
         ["the policy is missing", () => setPolicy(undefined)],
         ["the event config is unknown", () => (mockState = {electionEvent: {}})],
-        ["HARVEST_URL is missing", () => (mockSettings.globalSettings.HARVEST_URL = undefined)],
     ])("says the check is not available and sends nothing when %s", (_name, arrange) => {
         arrange()
         renderPage(`#${BALLOT_ID}`)
@@ -109,7 +110,7 @@ describe("PublicBallotLocator", () => {
     })
 
     it("checks the Ballot ID in the fragment without credentials", async () => {
-        answer(200, {status: "found"})
+        answer("found")
         renderPage(`#${BALLOT_ID.toUpperCase()}`)
 
         expect(
@@ -117,11 +118,11 @@ describe("PublicBallotLocator", () => {
         ).toBeInTheDocument()
         expect(fetchMock).toHaveBeenCalledTimes(1)
         const [url, init] = fetchMock.mock.calls[0]
-        expect(url).toBe("http://harvest.example/api/public/locate-ballot")
+        expect(url).toBe("http://hasura.example/v1/graphql")
         expect(init.credentials).toBe("omit")
         expect(init.headers).toEqual({"Content-Type": "application/json"})
         expect(init.headers).not.toHaveProperty("Authorization")
-        expect(JSON.parse(init.body)).toEqual({
+        expect(JSON.parse(init.body).variables).toEqual({
             tenant_id: "tenant-1",
             election_event_id: "event-1",
             election_id: "election-1",
@@ -130,7 +131,7 @@ describe("PublicBallotLocator", () => {
     })
 
     it("explains why a ballot may not be found", async () => {
-        answer(200, {status: "not-found"})
+        answer("not-found")
         const {view} = renderPage(`#${BALLOT_ID}`)
 
         expect(
@@ -141,9 +142,13 @@ describe("PublicBallotLocator", () => {
     })
 
     it.each([
-        ["a rate limit", () => answer(429)],
-        ["a server error", () => answer(500)],
-        ["an unknown status", () => answer(200, {status: "in-the-tally"})],
+        ["a rate limit", () => respond(429)],
+        ["a server error", () => respond(500)],
+        [
+            "a busy server",
+            () => respond(200, {errors: [{message: "Busy", extensions: {code: "busy"}}]}),
+        ],
+        ["an unknown status", () => answer("in-the-tally")],
         ["a network error", () => fetchMock.mockRejectedValue(new TypeError("offline"))],
     ])("asks to try later after %s", async (_name, arrange) => {
         arrange()
@@ -168,7 +173,7 @@ describe("PublicBallotLocator", () => {
     })
 
     it("keeps the result and the input when a page link changes the fragment", async () => {
-        answer(200, {status: "found"})
+        answer("found")
         const {router} = renderPage(`#${BALLOT_ID}`)
         await screen.findByText(`publicBallotLocator.found ${BALLOT_ID}`)
 
@@ -181,7 +186,7 @@ describe("PublicBallotLocator", () => {
     })
 
     it("still checks a Ballot ID typed after a page link changed the fragment", async () => {
-        answer(200, {status: "found"})
+        answer("found")
         const user = userEvent.setup()
         const {router} = renderPage()
         await act(() => router.navigate({pathname: PATH, hash: "#main-content"}))
@@ -213,12 +218,12 @@ describe("PublicBallotLocator", () => {
     })
 
     it("puts a typed Ballot ID in the fragment and checks it", async () => {
-        answer(200, {status: "not-found"})
+        answer("not-found")
         const user = userEvent.setup()
         const {router} = renderPage(`#${BALLOT_ID}`)
         await screen.findByText(`publicBallotLocator.notFound ${BALLOT_ID}`)
 
-        answer(200, {status: "found"})
+        answer("found")
         const input = screen.getByRole("textbox")
         await user.clear(input)
         await user.type(input, `  ${OTHER_BALLOT_ID}  `)
@@ -232,11 +237,13 @@ describe("PublicBallotLocator", () => {
         expect(router.state.location.hash).toBe(`#${OTHER_BALLOT_ID}`)
         expect(router.state.historyAction).toBe("REPLACE")
         expect(fetchMock).toHaveBeenCalledTimes(2)
-        expect(JSON.parse(fetchMock.mock.calls[1][1].body).ballot_id).toBe(OTHER_BALLOT_ID)
+        expect(JSON.parse(fetchMock.mock.calls[1][1].body).variables.ballot_id).toBe(
+            OTHER_BALLOT_ID
+        )
     })
 
     it("checks the same Ballot ID again on request", async () => {
-        answer(200, {status: "not-found"})
+        answer("not-found")
         const user = userEvent.setup()
         renderPage(`#${BALLOT_ID}`)
         await screen.findByText(`publicBallotLocator.notFound ${BALLOT_ID}`)
