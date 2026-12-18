@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::encrypter::{
-    encrypt_directory_contents_sql, encrypt_file_inner, encrypted_file_path,
-    find_report_for_encryption, get_file_report_type, traversal_find_secrets_for_files,
+    encrypt_file_inner, encrypt_file_to_temp, encrypted_file_path, find_report_for_encryption,
+    get_file_report_type, report_encryption_password, traversal_find_secrets_for_files,
     RenamedFileEncryption,
 };
 use super::renamer::FolderRenamer;
@@ -41,7 +41,6 @@ use crate::{
 };
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
-use futures::{StreamExt, TryStreamExt};
 use rusqlite::Transaction as SqliteTransaction;
 use sequent_core::ballot::Contest;
 use sequent_core::ballot::TallyReportsPolicy;
@@ -181,21 +180,30 @@ async fn process_and_upload_document(
     tenant_id: &str,
     election_event_id: &str,
 ) -> Result<Option<String>> {
-    if let Some(mut path) = path_option {
-        // Encrypt the file if necessary before uploading
-        if let Some(report_type) = report_type {
-            path = encrypt_directory_contents_sql(
+    if let Some(path) = path_option {
+        // Encrypt the file if necessary before uploading, into a copy: the
+        // tally folder is archived at the same time.
+        let password = match report_type {
+            Some(report_type) => report_encryption_password(
                 hasura_transaction,
                 tenant_id,
                 election_event_id,
                 None,
-                report_type,
-                &path,
+                &report_type,
                 all_reports,
             )
             .await
+            .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?,
+            None => None,
+        };
+        let encrypted = password
+            .map(|password| encrypt_file_to_temp(&path, &password))
+            .transpose()
             .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?;
-        }
+        let path = match &encrypted {
+            Some(encrypted) => encrypted.to_string_lossy().to_string(),
+            None => path,
+        };
 
         let file_size = get_file_size(&path)?;
 
@@ -271,174 +279,295 @@ impl GenerateResultDocuments for Vec<ElectionReportDataComputed> {
         tally_type_enum: TallyType,
         sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
     ) -> Result<ResultDocuments> {
-        let tenant_id_clone = tenant_id.to_string();
-        let election_event_id_clone = election_event_id.to_string();
-        let elections_ids_clone = self
-            .iter()
-            .map(|el| el.election_id.clone())
-            .collect::<Vec<_>>();
+        let Some(tar_gz_path) = document_paths.tar_gz.clone() else {
+            return Ok(ResultDocuments::default());
+        };
+        TallyArchives::start(
+            hasura_transaction,
+            self,
+            tenant_id,
+            election_event_id,
+            PathBuf::from(tar_gz_path),
+            rename_map.unwrap_or_default(),
+            tally_type_enum,
+        )
+        .await?
+        .finish(hasura_transaction, results_event_id, sqlite_transaction_opt)
+        .await
+    }
+}
 
-        let dir_report_type = get_file_report_type(&tally_type_enum.to_string())?
-            .context("Error getting file report type")?;
+/// Name and media type of both tally archives.
+const TALLY_ARCHIVE_NAME: &str = "tally.tar.gz";
+const TALLY_ARCHIVE_MEDIA_TYPE: &str = "application/gzip";
 
-        if let Some(tar_gz_path) = document_paths.clone().tar_gz {
-            // compressed file with the tally
-            // PART 1: original zip
-            // Spawn the task
-            let tar_gz_path_clone = tar_gz_path.clone();
-            let original_handle = tokio::task::spawn_blocking(move || {
-                let path = Path::new(&tar_gz_path_clone);
-                create_archive_from_folder(&path, true)
-            });
+/// A task that is aborted when its handle is dropped, so a failed tally
+/// doesn't leave it running.
+struct AbortOnDrop<T>(tokio::task::JoinHandle<T>);
 
-            // Await the result
-            let original_result = original_handle.await??;
-
-            let (_original_tarfile_temp_path, original_tarfile_path, original_tarfile_size) =
-                original_result;
-
-            let report_tenant_id = &self[0].reports[0].tenant_id;
-            let report_election_event_id = &self[0].reports[0].election_event_id;
-
-            let all_reports =
-                get_reports_by_election_event_id(hasura_transaction, tenant_id, election_event_id)
-                    .await?;
-            let all_reports_clone = all_reports.clone();
-
-            // Encrypt the tar.gz folder if necessary before uploading
-            let mut upload_path = original_tarfile_path.clone();
-            upload_path = encrypt_directory_contents_sql(
-                hasura_transaction,
-                &tenant_id,
-                &election_event_id,
-                Some(elections_ids_clone.clone()),
-                dir_report_type.clone(),
-                &original_tarfile_path,
-                &all_reports,
-            )
+impl<T> AbortOnDrop<T> {
+    async fn join(mut self) -> Result<T> {
+        (&mut self.0)
             .await
-            .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?;
-            let original_encrypted_copy =
-                RemoveFileOnDrop::unless_same(&upload_path, &original_tarfile_path);
+            .map_err(|err| anyhow!("Task failed: {err:?}"))
+    }
+}
 
-            // upload binary data into a document (s3 and hasura)
-            let original_document = upload_and_return_document(
-                hasura_transaction,
-                &upload_path,
-                original_tarfile_size,
-                "application/gzip",
-                &report_tenant_id,
-                Some(report_election_event_id.to_string()),
-                "tally.tar.gz",
-                None,
-                false,
-            )
-            .await?;
-            // Uploaded: free the disk before the renamed copy is made.
-            drop(original_encrypted_copy);
-            drop(_original_tarfile_temp_path);
+impl<T> Drop for AbortOnDrop<T> {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
 
-            // PART 2: renamed folders zip
-            // Spawn the task
-            let tgz_path = Path::new(&tar_gz_path);
-            let report_secrets_map = traversal_find_secrets_for_files(
-                hasura_transaction,
-                tgz_path,
-                &tenant_id_clone,
-                &election_event_id_clone,
-                &all_reports_clone,
-            )
-            .await
-            .map_err(|_| anyhow!("Error encrypting file"))?;
+/// What the tally archives are built from and where they are uploaded.
+struct TallyArchivesJob {
+    folder: PathBuf,
+    rename_map: HashMap<String, String>,
+    report_secrets_map: HashMap<String, String>,
+    all_reports: Vec<Report>,
+    /// Password both archives are encrypted with, if the tally's report
+    /// asks for it.
+    password: Option<String>,
+    original_key: String,
+    renamed_key: String,
+}
 
-            let handle = tokio::task::spawn_blocking(move || {
-                let renames = rename_map.unwrap_or_default();
-                create_renamed_archive(
-                    Path::new(&tar_gz_path),
-                    &renames,
-                    &report_secrets_map,
-                    &all_reports_clone,
-                )
-            });
+/// Sizes of the two archives before encryption, as recorded on their
+/// document rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TallyArchiveSizes {
+    original: u64,
+    renamed: u64,
+}
 
-            // Await the result
-            let result = handle.await??;
+/// Builds the tally archive (`tally.tar.gz` as the folder is) and the
+/// renamed one (folders named for people, report files encrypted when their
+/// report asks for it), encrypts each when the tally's report asks for it
+/// and hands it to `upload` with its S3 key. One archive is on disk at a
+/// time, and each is removed once uploaded. The folder is only read.
+async fn build_and_upload_tally_archives<U, F>(
+    job: TallyArchivesJob,
+    mut upload: U,
+) -> Result<TallyArchiveSizes>
+where
+    U: FnMut(String, String) -> F,
+    F: std::future::Future<Output = Result<()>>,
+{
+    let TallyArchivesJob {
+        folder,
+        rename_map,
+        report_secrets_map,
+        all_reports,
+        password,
+        original_key,
+        renamed_key,
+    } = job;
 
-            let (_tarfile_temp_path, tarfile_path, tarfile_size) = result;
+    let source = folder.clone();
+    let original =
+        tokio::task::spawn_blocking(move || create_archive_from_folder(&source, true)).await??;
+    let original = upload_tally_archive(original, password.clone(), original_key, &mut upload)
+        .await
+        .context("Error uploading the tally archive")?;
 
-            let mut upload_path = tarfile_path.clone();
+    let renamed = tokio::task::spawn_blocking(move || {
+        create_renamed_archive(&folder, &rename_map, &report_secrets_map, &all_reports)
+    })
+    .await??;
+    let renamed = upload_tally_archive(renamed, password, renamed_key, &mut upload)
+        .await
+        .context("Error uploading the renamed tally archive")?;
 
-            // Encrypt the tar.gz folder if necessary before uploading
-            upload_path = encrypt_directory_contents_sql(
-                hasura_transaction,
-                &tenant_id,
-                &election_event_id,
-                Some(elections_ids_clone),
-                dir_report_type,
-                &tarfile_path,
-                &all_reports,
-            )
-            .await
-            .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?;
-            let _encrypted_copy = RemoveFileOnDrop::unless_same(&upload_path, &tarfile_path);
+    Ok(TallyArchiveSizes { original, renamed })
+}
 
-            // upload binary data into a document (s3 and hasura)
-            let document = upload_and_return_document(
-                hasura_transaction,
-                &upload_path,
-                tarfile_size,
-                "application/gzip",
-                &report_tenant_id,
-                Some(report_election_event_id.to_string()),
-                "tally.tar.gz",
-                None,
-                false,
-            )
-            .await?;
-
-            let documents = ResultDocuments {
-                json: None,
-                pdf: None,
-                html: None,
-                tar_gz: Some(document.id),
-                tar_gz_original: Some(original_document.id),
-                tar_gz_pdfs: None,
-                all_areas_html: None,
-                all_areas_json: None,
-            };
-
-            update_results_event_documents(
-                hasura_transaction,
-                &report_tenant_id,
-                results_event_id,
-                &report_election_event_id,
-                &documents,
-            )
-            .await?;
-
-            if let Some(sqlite_transaction) = sqlite_transaction_opt {
-                update_results_event_documents_sqlite(
-                    sqlite_transaction,
-                    &report_tenant_id,
-                    results_event_id,
-                    &report_election_event_id,
-                    &documents,
-                )?;
-            }
-
-            Ok(documents)
-        } else {
-            Ok(ResultDocuments {
-                json: None,
-                pdf: None,
-                html: None,
-                tar_gz: None,
-                tar_gz_original: None,
-                tar_gz_pdfs: None,
-                all_areas_html: None,
-                all_areas_json: None,
-            })
+/// Encrypts the archive when there is a password, uploads it and removes
+/// it. Returns its size before encryption.
+async fn upload_tally_archive<U, F>(
+    archive: (tempfile::TempPath, String, u64),
+    password: Option<String>,
+    key: String,
+    upload: &mut U,
+) -> Result<u64>
+where
+    U: FnMut(String, String) -> F,
+    F: std::future::Future<Output = Result<()>>,
+{
+    let (archive_path, path, size) = archive;
+    let upload_path = match password {
+        Some(password) => {
+            let plain = path.clone();
+            tokio::task::spawn_blocking(move || encrypt_file_inner(&plain, &password))
+                .await?
+                .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?
         }
+        None => path.clone(),
+    };
+    let _encrypted = RemoveFileOnDrop::unless_same(&upload_path, &path);
+    upload(upload_path, key).await?;
+    drop(archive_path);
+    Ok(size)
+}
+
+/// The two tally archives, built and uploaded by a background task while
+/// the result documents are saved. The tally folder must not change until
+/// [`TallyArchives::finish`]: result documents are encrypted into copies and
+/// the SQLite results database is written after it.
+struct TallyArchives {
+    tenant_id: String,
+    election_event_id: String,
+    original_id: Uuid,
+    renamed_id: Uuid,
+    task: AbortOnDrop<Result<TallyArchiveSizes>>,
+}
+
+impl TallyArchives {
+    /// Reads what the archives need from the database and starts building
+    /// them.
+    async fn start(
+        hasura_transaction: &Transaction<'_>,
+        elections: &[ElectionReportDataComputed],
+        tenant_id: &str,
+        election_event_id: &str,
+        folder: PathBuf,
+        rename_map: HashMap<String, String>,
+        tally_type_enum: TallyType,
+    ) -> Result<Self> {
+        let election_ids = elections
+            .iter()
+            .map(|election| election.election_id.clone())
+            .collect::<Vec<_>>();
+        let report_type = get_file_report_type(&tally_type_enum.to_string())?
+            .context("Error getting file report type")?;
+        let first_report = elections
+            .first()
+            .and_then(|election| election.reports.first())
+            .context("Missing reports")?;
+        let report_tenant_id = first_report.tenant_id.clone();
+        let report_election_event_id = first_report.election_event_id.clone();
+
+        let all_reports =
+            get_reports_by_election_event_id(hasura_transaction, tenant_id, election_event_id)
+                .await?;
+        let password = report_encryption_password(
+            hasura_transaction,
+            tenant_id,
+            election_event_id,
+            Some(&election_ids),
+            &report_type,
+            &all_reports,
+        )
+        .await
+        .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?;
+        let report_secrets_map = traversal_find_secrets_for_files(
+            hasura_transaction,
+            &folder,
+            tenant_id,
+            election_event_id,
+            &all_reports,
+        )
+        .await
+        .map_err(|_| anyhow!("Error encrypting file"))?;
+
+        let original_id = Uuid::new_v4();
+        let renamed_id = Uuid::new_v4();
+        let key = |id: &Uuid| {
+            s3::get_document_key(
+                &report_tenant_id,
+                Some(&report_election_event_id),
+                &id.to_string(),
+                TALLY_ARCHIVE_NAME,
+            )
+        };
+        let job = TallyArchivesJob {
+            folder,
+            rename_map,
+            report_secrets_map,
+            all_reports,
+            password,
+            original_key: key(&original_id),
+            renamed_key: key(&renamed_id),
+        };
+        let bucket = s3::get_private_bucket()?;
+        let task = tokio::spawn(build_and_upload_tally_archives(job, move |path, key| {
+            let bucket = bucket.clone();
+            async move {
+                s3::upload_file_to_s3(
+                    key,
+                    false,
+                    bucket,
+                    TALLY_ARCHIVE_MEDIA_TYPE.to_string(),
+                    path,
+                    None,
+                    Some(TALLY_ARCHIVE_NAME.to_string()),
+                )
+                .await
+                .with_context(|| "Failed uploading file to s3")
+            }
+        }));
+
+        Ok(TallyArchives {
+            tenant_id: report_tenant_id,
+            election_event_id: report_election_event_id,
+            original_id,
+            renamed_id,
+            task: AbortOnDrop(task),
+        })
+    }
+
+    /// Waits for the archives and records them: their document rows and the
+    /// results event's documents, in Postgres and SQLite.
+    async fn finish(
+        self,
+        hasura_transaction: &Transaction<'_>,
+        results_event_id: &str,
+        sqlite_transaction_opt: Option<&SqliteTransaction<'_>>,
+    ) -> Result<ResultDocuments> {
+        let sizes = self.task.join().await??;
+        let tenant_uuid = parse_uuid_v4(&self.tenant_id)?;
+        let election_event_uuid = parse_uuid_v4(&self.election_event_id)?;
+        let document = |id: Uuid, size: u64| -> Result<NewDocument> {
+            Ok(NewDocument {
+                id,
+                tenant_id: tenant_uuid,
+                election_event_id: Some(election_event_uuid),
+                name: TALLY_ARCHIVE_NAME.to_string(),
+                media_type: TALLY_ARCHIVE_MEDIA_TYPE.to_string(),
+                size: size.try_into()?,
+            })
+        };
+        insert_documents(
+            hasura_transaction,
+            &[
+                document(self.original_id, sizes.original)?,
+                document(self.renamed_id, sizes.renamed)?,
+            ],
+        )
+        .await?;
+
+        let documents = ResultDocuments {
+            tar_gz: Some(self.renamed_id.to_string()),
+            tar_gz_original: Some(self.original_id.to_string()),
+            ..Default::default()
+        };
+        update_results_event_documents(
+            hasura_transaction,
+            &self.tenant_id,
+            results_event_id,
+            &self.election_event_id,
+            &documents,
+        )
+        .await?;
+        if let Some(sqlite_transaction) = sqlite_transaction_opt {
+            update_results_event_documents_sqlite(
+                sqlite_transaction,
+                &self.tenant_id,
+                results_event_id,
+                &self.election_event_id,
+                &documents,
+            )?;
+        }
+        Ok(documents)
     }
 }
 
@@ -528,14 +657,7 @@ impl GenerateResultDocuments for ElectionReportDataComputed {
             .election_id
             .clone();
 
-        // Read the json file and hash it
-        let file_path = document_paths
-            .json
-            .clone()
-            .context("Missing json file path")?;
-        let content = fs::read(file_path.clone())
-            .with_context(|| format!("Failed to read the file at {}", file_path))?;
-        let json_hash = hash_b64(&content).map_err(|err| anyhow!("Error hashing json: {err:?}"))?;
+        let json_hash = election_json_hash(document_paths)?;
 
         // Save election results documents to S3 and Hasura
         let documents = generic_save_documents(
@@ -573,6 +695,17 @@ impl GenerateResultDocuments for ElectionReportDataComputed {
 
         Ok(documents)
     }
+}
+
+/// Hash of an election's results JSON, recorded with its documents.
+fn election_json_hash(document_paths: &ResultDocumentPaths) -> Result<String> {
+    let file_path = document_paths
+        .json
+        .clone()
+        .context("Missing json file path")?;
+    let content = fs::read(file_path.clone())
+        .with_context(|| format!("Failed to read the file at {}", file_path))?;
+    hash_b64(&content).map_err(|err| anyhow!("Error hashing json: {err:?}"))
 }
 
 impl GenerateResultDocuments for ReportDataComputed {
@@ -862,19 +995,29 @@ pub async fn save_result_documents(
             Ok(election_report)
         })
         .collect::<Result<Vec<ElectionReportDataComputed>>>()?;
+    // Read before the archives start: the SQLite results database is in the
+    // tally folder, so it is only written once they are done.
+    let sqlite_area_contest_rowids = sqlite_transaction_opt
+        .map(|sqlite_transaction| {
+            get_results_area_contest_rowids_sqlite(sqlite_transaction, results_event_id)
+        })
+        .transpose()?;
     let event_document_paths = first_reports.get_document_paths(None, base_tally_path);
-    first_reports
-        .save_documents(
-            hasura_transaction,
-            tenant_id,
-            election_event_id,
-            &event_document_paths,
-            results_event_id,
-            Some(rename_map),
-            tally_type_enum.clone(),
-            sqlite_transaction_opt,
-        )
-        .await?;
+    let archives = match event_document_paths.tar_gz.clone() {
+        Some(folder) => Some(
+            TallyArchives::start(
+                hasura_transaction,
+                &first_reports,
+                tenant_id,
+                election_event_id,
+                PathBuf::from(folder),
+                rename_map,
+                tally_type_enum.clone(),
+            )
+            .await?,
+        ),
+        None => None,
+    };
 
     let all_reports =
         get_reports_by_election_event_id(hasura_transaction, tenant_id, election_event_id)
@@ -891,6 +1034,7 @@ pub async fn save_result_documents(
                 .ok()
                 .as_deref(),
         ),
+        sqlite_area_contest_rowids,
     );
 
     for (election_index, election) in elections.iter().enumerate() {
@@ -902,7 +1046,7 @@ pub async fn save_result_documents(
             election_report.area.clone().map(|value| value.id),
             base_tally_path,
         );
-        election_report
+        let election_documents = election_report
             .save_documents(
                 hasura_transaction,
                 tenant_id,
@@ -911,9 +1055,22 @@ pub async fn save_result_documents(
                 results_event_id,
                 None,
                 tally_type_enum.clone(),
-                sqlite_transaction_opt,
+                None,
             )
             .await?;
+        if sqlite_transaction_opt.is_some() {
+            let first_report = election_report.reports.first().context("Missing reports")?;
+            writer
+                .sqlite_writes
+                .elections
+                .push(SqliteElectionDocuments {
+                    tenant_id: first_report.tenant_id.clone(),
+                    election_event_id: first_report.election_event_id.clone(),
+                    election_id: first_report.election_id.clone(),
+                    documents: election_documents,
+                    json_hash: election_json_hash(&document_paths)?,
+                });
+        }
         let mut election_areas: HashMap<String, BasicArea> = HashMap::new();
         // The blank ballots and total votes of the first report of each
         // area, looked up below. Kept only when the blank ballots policy is
@@ -1004,7 +1161,14 @@ pub async fn save_result_documents(
                 .await?;
         }
     }
-    writer.flush().await
+    writer.flush().await?;
+    writer.uploads.join_all().await?;
+    if let Some(archives) = archives {
+        archives
+            .finish(hasura_transaction, results_event_id, sqlite_transaction_opt)
+            .await?;
+    }
+    writer.write_sqlite().await
 }
 
 /// The blank ballots and total votes a report's result counts.
@@ -1073,6 +1237,10 @@ impl ResultDocumentKind {
             ResultDocumentKind::AllAreasHtml => paths.all_areas_html.as_ref(),
             ResultDocumentKind::AllAreasJson => paths.all_areas_json.as_ref(),
         }
+    }
+
+    fn id(self, documents: &ResultDocuments) -> Option<&String> {
+        self.path(documents)
     }
 
     fn set(self, documents: &mut ResultDocuments, document_id: String) {
@@ -1176,6 +1344,193 @@ struct DocumentUpload {
     name: &'static str,
     media_type: &'static str,
     path: String,
+    /// The encrypted copy uploaded instead of the file, removed once
+    /// uploaded.
+    encrypted_copy: Option<tempfile::TempPath>,
+}
+
+/// Spawned tasks, at most `limit` of them running at a time. Dropping it
+/// aborts the tasks still running.
+struct BoundedTasks {
+    tasks: tokio::task::JoinSet<Result<()>>,
+    limit: usize,
+}
+
+impl BoundedTasks {
+    fn new(limit: usize) -> Self {
+        BoundedTasks {
+            tasks: tokio::task::JoinSet::new(),
+            limit: limit.max(1),
+        }
+    }
+
+    /// Spawns `task` once fewer than `limit` tasks are running, failing if
+    /// one that finished in the meantime failed.
+    async fn spawn<F>(&mut self, task: F) -> Result<()>
+    where
+        F: std::future::Future<Output = Result<()>> + Send + 'static,
+    {
+        while self.tasks.len() >= self.limit {
+            self.join_next().await?;
+        }
+        self.tasks.spawn(task);
+        Ok(())
+    }
+
+    async fn join_next(&mut self) -> Result<()> {
+        match self.tasks.join_next().await {
+            Some(result) => result.map_err(|err| anyhow!("Task failed: {err:?}"))?,
+            None => Ok(()),
+        }
+    }
+
+    /// Waits for every task, failing on the first one that fails.
+    async fn join_all(&mut self) -> Result<()> {
+        while !self.tasks.is_empty() {
+            self.join_next().await?;
+        }
+        Ok(())
+    }
+}
+
+/// Document ids of one results row, in [`ResultDocumentKind::ALL`] order: a
+/// compact [`ResultDocuments`] with only the kinds the writer saves.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct DocumentIds([Option<Uuid>; 5]);
+
+impl DocumentIds {
+    fn from_documents(documents: &ResultDocuments) -> Result<Self> {
+        let mut ids = DocumentIds::default();
+        for (index, kind) in ResultDocumentKind::ALL.iter().enumerate() {
+            ids.0[index] = kind
+                .id(documents)
+                .map(|id| Uuid::parse_str(id))
+                .transpose()?;
+        }
+        Ok(ids)
+    }
+
+    fn to_documents(self) -> ResultDocuments {
+        let mut documents = ResultDocuments::default();
+        for (kind, id) in ResultDocumentKind::ALL.iter().zip(self.0) {
+            if let Some(id) = id {
+                kind.set(&mut documents, id.to_string());
+            }
+        }
+        documents
+    }
+}
+
+/// An area row inserted in the SQLite results database.
+#[derive(Debug, Clone)]
+struct SqliteElectionArea {
+    tenant_id: String,
+    election_event_id: String,
+    election_id: String,
+    area: BasicArea,
+    documents: Option<DocumentIds>,
+    blank_ballots: Option<i64>,
+    blank_ballots_percent: Option<ordered_float::NotNan<f64>>,
+}
+
+/// A contest row's documents in the SQLite results database.
+#[derive(Debug, Clone)]
+struct SqliteContestDocuments {
+    tenant_id: String,
+    election_event_id: String,
+    election_id: String,
+    contest_id: String,
+    documents: ResultDocuments,
+}
+
+/// An election row's documents in the SQLite results database.
+#[derive(Debug, Clone)]
+struct SqliteElectionDocuments {
+    tenant_id: String,
+    election_event_id: String,
+    election_id: String,
+    documents: ResultDocuments,
+    json_hash: String,
+}
+
+/// Rows of area-contest documents written to SQLite by one statement.
+const SQLITE_DOCUMENTS_CHUNK_ROWS: usize = 5_000;
+
+/// The SQLite results database writes of the result documents, kept until
+/// the tally archives, which contain the database, are built.
+#[derive(Debug, Default)]
+struct SqliteDocumentWrites {
+    area_contests: Vec<(i64, DocumentIds)>,
+    contests: Vec<SqliteContestDocuments>,
+    election_areas: Vec<SqliteElectionArea>,
+    elections: Vec<SqliteElectionDocuments>,
+}
+
+impl SqliteDocumentWrites {
+    async fn write(
+        self,
+        sqlite_transaction: &SqliteTransaction<'_>,
+        results_event_id: &str,
+    ) -> Result<()> {
+        for chunk in self.area_contests.chunks(SQLITE_DOCUMENTS_CHUNK_ROWS) {
+            let documents: Vec<(i64, ResultDocuments)> = chunk
+                .iter()
+                .map(|(rowid, ids)| (*rowid, ids.to_documents()))
+                .collect();
+            let updates: Vec<(i64, &ResultDocuments)> = documents
+                .iter()
+                .map(|(rowid, documents)| (*rowid, documents))
+                .collect();
+            update_results_area_contest_documents_by_rowid_sqlite(sqlite_transaction, &updates)?;
+        }
+        for contest in &self.contests {
+            update_results_contest_documents_sqlite(
+                sqlite_transaction,
+                &contest.tenant_id,
+                results_event_id,
+                &contest.election_event_id,
+                &contest.election_id,
+                &contest.contest_id,
+                &contest.documents,
+            )
+            .await?;
+        }
+        for chunk in self.election_areas.chunks(SQLITE_DOCUMENTS_CHUNK_ROWS) {
+            let documents: Vec<Option<ResultDocuments>> = chunk
+                .iter()
+                .map(|area| area.documents.map(DocumentIds::to_documents))
+                .collect();
+            let rows = chunk
+                .iter()
+                .zip(&documents)
+                .map(|(area, documents)| ResultsElectionAreaSqliteRow {
+                    tenant_id: &area.tenant_id,
+                    results_event_id,
+                    election_event_id: &area.election_event_id,
+                    election_id: &area.election_id,
+                    area_id: &area.area.id,
+                    area_name: &area.area.name,
+                    documents: documents.as_ref(),
+                    blank_ballots: area.blank_ballots,
+                    blank_ballots_percent: area.blank_ballots_percent,
+                })
+                .collect::<Vec<_>>();
+            create_results_election_areas_sqlite(sqlite_transaction, &rows)?;
+        }
+        for election in &self.elections {
+            update_results_election_documents_sqlite(
+                sqlite_transaction,
+                &election.tenant_id,
+                results_event_id,
+                &election.election_event_id,
+                &election.election_id,
+                &election.documents,
+                &election.json_hash,
+            )
+            .await?;
+        }
+        Ok(())
+    }
 }
 
 /// The id of the one row with `key`, failing as the per-row UPDATEs did
@@ -1202,23 +1557,26 @@ where
 /// updates did (encrypt when the tally's report asks for it, insert a
 /// document, upload the file, record the document ids on the results row),
 /// in batches of [`RESULT_DOCUMENTS_FLUSH_ROWS`] rows: the document rows are
-/// inserted with one statement, the files uploaded
-/// [`RESULT_DOCUMENTS_UPLOAD_CONCURRENCY_ENV`] at a time, and the results
-/// rows updated by primary key in batches. Database writes stay sequential
-/// on the transaction.
+/// inserted with one statement and the results rows updated by primary key
+/// in batches. Database writes stay sequential on the transaction. Files are
+/// uploaded by spawned tasks, [`RESULT_DOCUMENTS_UPLOAD_CONCURRENCY_ENV`] at
+/// a time, while the following batches are written; [`BoundedTasks::join_all`]
+/// on `uploads` waits for them. The SQLite writes are kept in `sqlite_writes`
+/// and done by [`ResultDocumentsWriter::write_sqlite`].
 struct ResultDocumentsWriter<'a, 't, 's> {
     hasura_transaction: &'a Transaction<'t>,
     sqlite_transaction: Option<&'a SqliteTransaction<'s>>,
     results_event_id: &'a str,
     tally_type: TallyType,
     all_reports: Vec<Report>,
-    upload_concurrency: usize,
+    uploads: BoundedTasks,
     pending: Vec<PendingResultDocuments>,
     /// Encryption password by tenant and election event, read once.
     passwords: HashMap<(String, String), Option<String>>,
     area_contest_ids: Option<HashMap<AreaContestKey, Vec<Uuid>>>,
     contest_ids: Option<HashMap<ContestKey, Vec<Uuid>>>,
     sqlite_area_contest_rowids: Option<HashMap<AreaContestRowKey, Vec<i64>>>,
+    sqlite_writes: SqliteDocumentWrites,
 }
 
 impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
@@ -1229,6 +1587,7 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
         tally_type: TallyType,
         all_reports: Vec<Report>,
         upload_concurrency: usize,
+        sqlite_area_contest_rowids: Option<HashMap<AreaContestRowKey, Vec<i64>>>,
     ) -> Self {
         ResultDocumentsWriter {
             hasura_transaction,
@@ -1236,12 +1595,27 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
             results_event_id,
             tally_type,
             all_reports,
-            upload_concurrency,
+            uploads: BoundedTasks::new(upload_concurrency),
             pending: vec![],
             passwords: HashMap::new(),
             area_contest_ids: None,
             contest_ids: None,
-            sqlite_area_contest_rowids: None,
+            sqlite_area_contest_rowids,
+            sqlite_writes: SqliteDocumentWrites::default(),
+        }
+    }
+
+    /// Writes the documents' SQLite rows. Call it once the tally archives,
+    /// which hold the SQLite file, are built.
+    async fn write_sqlite(&mut self) -> Result<()> {
+        let writes = std::mem::take(&mut self.sqlite_writes);
+        match self.sqlite_transaction {
+            Some(sqlite_transaction) => {
+                writes
+                    .write(sqlite_transaction, self.results_event_id)
+                    .await
+            }
+            None => Ok(()),
         }
     }
 
@@ -1314,9 +1688,15 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
                 let Some(path) = item.path(kind) else {
                     continue;
                 };
-                let path = match &password {
-                    Some(password) => encrypt_file_inner(path, password)
-                        .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?,
+                // Encrypted into a copy: the tally folder is archived at the
+                // same time.
+                let encrypted_copy = password
+                    .as_ref()
+                    .map(|password| encrypt_file_to_temp(path, password))
+                    .transpose()
+                    .map_err(|err| anyhow!("Error encrypting file: {err:?}"))?;
+                let path = match &encrypted_copy {
+                    Some(encrypted_copy) => encrypted_copy.to_string_lossy().to_string(),
                     None => path.clone(),
                 };
                 let document_id = Uuid::new_v4();
@@ -1338,6 +1718,7 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
                     name: kind.name(),
                     media_type: kind.media_type(),
                     path,
+                    encrypted_copy,
                 });
                 kind.set(&mut documents, document_id.to_string());
             }
@@ -1347,7 +1728,15 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
         for chunk in new_documents.chunks(RESULTS_DOCUMENTS_BATCH_ROWS) {
             insert_documents(self.hasura_transaction, chunk).await?;
         }
-        upload_documents(uploads, self.upload_concurrency).await?;
+        let bucket = if uploads.is_empty() {
+            None
+        } else {
+            Some(s3::get_private_bucket()?)
+        };
+        for upload in uploads {
+            let bucket = bucket.clone().context("Missing bucket")?;
+            self.uploads.spawn(upload_document(upload, bucket)).await?;
+        }
         self.record_documents(&saved).await
     }
 
@@ -1479,45 +1868,35 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
 
         insert_results_election_areas_documents(self.hasura_transaction, &election_areas).await?;
 
-        let Some(sqlite_transaction) = self.sqlite_transaction else {
+        if self.sqlite_transaction.is_none() {
             return Ok(());
-        };
+        }
         if !area_contests.is_empty() {
-            if self.sqlite_area_contest_rowids.is_none() {
-                self.sqlite_area_contest_rowids = Some(get_results_area_contest_rowids_sqlite(
-                    sqlite_transaction,
-                    self.results_event_id,
-                )?);
-            }
             let rowids = self
                 .sqlite_area_contest_rowids
                 .as_ref()
                 .context("area contest rowids")?;
-            let updates = area_contests
-                .iter()
-                .map(|(item, _, documents)| {
-                    let Some(ResultsRow::AreaContest {
-                        election_id,
-                        contest_id,
-                        area_id,
-                    }) = &item.row
-                    else {
-                        return Err(anyhow!("Expected an area contest row"));
-                    };
-                    let key = (
-                        item.tenant_id.clone(),
-                        item.election_event_id.clone(),
-                        election_id.clone(),
-                        contest_id.clone(),
-                        area_id.clone(),
-                    );
-                    Ok((
-                        single_row_id(rowids, &key, "results_area_contest")?,
-                        *documents,
-                    ))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            update_results_area_contest_documents_by_rowid_sqlite(sqlite_transaction, &updates)?;
+            for (item, _, documents) in &area_contests {
+                let Some(ResultsRow::AreaContest {
+                    election_id,
+                    contest_id,
+                    area_id,
+                }) = &item.row
+                else {
+                    return Err(anyhow!("Expected an area contest row"));
+                };
+                let key = (
+                    item.tenant_id.clone(),
+                    item.election_event_id.clone(),
+                    election_id.clone(),
+                    contest_id.clone(),
+                    area_id.clone(),
+                );
+                self.sqlite_writes.area_contests.push((
+                    single_row_id(rowids, &key, "results_area_contest")?,
+                    DocumentIds::from_documents(documents)?,
+                ));
+            }
         }
         for (item, _, documents) in &contests {
             if let Some(ResultsRow::Contest {
@@ -1525,77 +1904,67 @@ impl<'a, 't, 's> ResultDocumentsWriter<'a, 't, 's> {
                 contest_id,
             }) = &item.row
             {
-                update_results_contest_documents_sqlite(
-                    sqlite_transaction,
-                    &item.tenant_id,
-                    self.results_event_id,
-                    &item.election_event_id,
-                    election_id,
-                    contest_id,
-                    documents,
-                )
-                .await?;
+                self.sqlite_writes.contests.push(SqliteContestDocuments {
+                    tenant_id: item.tenant_id.clone(),
+                    election_event_id: item.election_event_id.clone(),
+                    election_id: election_id.clone(),
+                    contest_id: contest_id.clone(),
+                    documents: (*documents).clone(),
+                });
             }
         }
-        let sqlite_rows = sqlite_election_areas
-            .iter()
-            .map(|(item, documents)| {
-                let Some(ResultsRow::ElectionArea {
-                    election_id,
-                    area,
-                    blank_ballots,
-                    blank_ballots_percent,
-                }) = &item.row
-                else {
-                    return Err(anyhow!("Expected an election area row"));
-                };
-                Ok(ResultsElectionAreaSqliteRow {
-                    tenant_id: &item.tenant_id,
-                    results_event_id: self.results_event_id,
-                    election_event_id: &item.election_event_id,
-                    election_id,
-                    area_id: &area.id,
-                    area_name: &area.name,
-                    documents: item.paths.is_some().then_some(*documents),
-                    blank_ballots: *blank_ballots,
-                    blank_ballots_percent: blank_ballots_percent
-                        .map(ordered_float::NotNan::new)
-                        .transpose()?,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        if !sqlite_rows.is_empty() {
-            create_results_election_areas_sqlite(sqlite_transaction, &sqlite_rows)?;
+        for (item, documents) in &sqlite_election_areas {
+            let Some(ResultsRow::ElectionArea {
+                election_id,
+                area,
+                blank_ballots,
+                blank_ballots_percent,
+            }) = &item.row
+            else {
+                return Err(anyhow!("Expected an election area row"));
+            };
+            self.sqlite_writes.election_areas.push(SqliteElectionArea {
+                tenant_id: item.tenant_id.clone(),
+                election_event_id: item.election_event_id.clone(),
+                election_id: election_id.clone(),
+                area: area.clone(),
+                documents: item
+                    .paths
+                    .is_some()
+                    .then(|| DocumentIds::from_documents(documents))
+                    .transpose()?,
+                blank_ballots: *blank_ballots,
+                blank_ballots_percent: blank_ballots_percent
+                    .map(ordered_float::NotNan::new)
+                    .transpose()?,
+            });
         }
         Ok(())
     }
 }
 
-/// Uploads files to the private bucket, `concurrency` at a time.
-async fn upload_documents(uploads: Vec<DocumentUpload>, concurrency: usize) -> Result<()> {
-    if uploads.is_empty() {
-        return Ok(());
-    }
-    let bucket = s3::get_private_bucket()?;
-    futures::stream::iter(uploads.into_iter().map(|upload| {
-        let bucket = bucket.clone();
-        async move {
-            s3::upload_file_to_s3(
-                upload.key,
-                false,
-                bucket,
-                upload.media_type.to_string(),
-                upload.path,
-                None,
-                Some(upload.name.to_string()),
-            )
-            .await
-            .with_context(|| "Failed uploading file to s3")
-        }
-    }))
-    .buffer_unordered(concurrency.max(1))
-    .try_collect::<Vec<()>>()
-    .await?;
+/// Uploads a file to the private bucket, then removes its encrypted copy if
+/// it has one.
+async fn upload_document(upload: DocumentUpload, bucket: String) -> Result<()> {
+    let DocumentUpload {
+        key,
+        name,
+        media_type,
+        path,
+        encrypted_copy,
+    } = upload;
+    s3::upload_file_to_s3(
+        key,
+        false,
+        bucket,
+        media_type.to_string(),
+        path,
+        None,
+        Some(name.to_string()),
+    )
+    .await
+    .with_context(|| "Failed uploading file to s3")?;
+    drop(encrypted_copy);
     Ok(())
 }
 
@@ -2441,6 +2810,467 @@ mod tests {
                 .path()
                 .join(format!("output/velvet-generate-reports/election__{ELECTION}/contest__{CONTEST}/area__{AREA_1}/ballot_images.html"))
                 .is_file());
+        }
+
+        /// Every file of a folder with its content.
+        fn snapshot(folder: &Path) -> BTreeMap<String, Vec<u8>> {
+            WalkDir::new(folder)
+                .into_iter()
+                .map(|entry| entry.unwrap())
+                .filter(|entry| entry.file_type().is_file())
+                .map(|entry| {
+                    (
+                        entry
+                            .path()
+                            .strip_prefix(folder)
+                            .unwrap()
+                            .display()
+                            .to_string(),
+                        fs::read(entry.path()).unwrap(),
+                    )
+                })
+                .collect()
+        }
+
+        type Uploaded = std::sync::Arc<std::sync::Mutex<Vec<(String, String, Vec<u8>)>>>;
+
+        /// An uploader that keeps the path, key and content of each upload.
+        fn recording_uploader(
+            uploaded: Uploaded,
+        ) -> impl FnMut(String, String) -> std::future::Ready<Result<()>> {
+            move |path, key| {
+                let content = fs::read(&path).unwrap();
+                uploaded.lock().unwrap().push((path, key, content));
+                std::future::ready(Ok(()))
+            }
+        }
+
+        fn job(folder: &Path, password: Option<&str>) -> TallyArchivesJob {
+            TallyArchivesJob {
+                folder: folder.to_path_buf(),
+                rename_map: rename_map(),
+                report_secrets_map: HashMap::from([("report-1".to_string(), PASSWORD.to_string())]),
+                all_reports: reports(),
+                password: password.map(str::to_string),
+                original_key: "original-key".to_string(),
+                renamed_key: "renamed-key".to_string(),
+            }
+        }
+
+        /// The archives the background task uploads are those the
+        /// sequential code uploaded: the folder archived as it is, then
+        /// renamed, each encrypted when the tally's report asks for it. The
+        /// folder is left as it was and no archive is left on disk.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn background_archives_are_the_archives_of_the_folder() {
+            let folder = tally_folder();
+            let before = snapshot(folder.path());
+            let (reference_original, _, _) =
+                create_archive_from_folder(folder.path(), false).unwrap();
+            let (reference_renamed, _, _) = create_renamed_archive(
+                folder.path(),
+                &rename_map(),
+                &HashMap::from([("report-1".to_string(), PASSWORD.to_string())]),
+                &reports(),
+            )
+            .unwrap();
+            let (_, expected_original) = read_archive(&reference_original);
+            let (_, expected_renamed) = read_archive(&reference_renamed);
+
+            for password in [None, Some(PASSWORD)] {
+                let uploaded: Uploaded = Default::default();
+                let sizes = build_and_upload_tally_archives(
+                    job(folder.path(), password),
+                    recording_uploader(uploaded.clone()),
+                )
+                .await
+                .unwrap();
+
+                let uploaded = uploaded.lock().unwrap().clone();
+                let keys: Vec<&str> = uploaded.iter().map(|(_, key, _)| key.as_str()).collect();
+                assert_eq!(keys, vec!["original-key", "renamed-key"]);
+                let scratch = tempfile::tempdir().unwrap();
+                let mut contents = vec![];
+                for (index, (path, _, content)) in uploaded.iter().enumerate() {
+                    assert!(!Path::new(path).exists(), "{path} was left on disk");
+                    let archive = scratch.path().join(format!("archive-{index}"));
+                    match password {
+                        Some(password) => {
+                            assert!(path.ends_with(".enc"));
+                            let encrypted = scratch.path().join(format!("encrypted-{index}"));
+                            fs::write(&encrypted, content).unwrap();
+                            decrypt_file_aes_256_cbc(
+                                &encrypted.to_string_lossy(),
+                                &archive.to_string_lossy(),
+                                password,
+                            )
+                            .unwrap();
+                        }
+                        None => fs::write(&archive, content).unwrap(),
+                    }
+                    contents.push(archive);
+                }
+                assert_eq!(read_archive(&contents[0]).1, expected_original);
+                assert_eq!(read_archive(&contents[1]).1, expected_renamed);
+                // The recorded sizes are those of the archives before
+                // encryption, as before.
+                assert_eq!(
+                    sizes,
+                    TallyArchiveSizes {
+                        original: fs::metadata(&contents[0]).unwrap().len(),
+                        renamed: fs::metadata(&contents[1]).unwrap().len(),
+                    }
+                );
+                assert_eq!(snapshot(folder.path()), before);
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_failed_archive_upload_fails_and_leaves_no_archive() {
+            let folder = tally_folder();
+            let attempts: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+            let recorded = attempts.clone();
+            let result = build_and_upload_tally_archives(
+                job(folder.path(), None),
+                move |path: String, _key: String| {
+                    recorded.lock().unwrap().push(path);
+                    std::future::ready(Err(anyhow!("upload refused")))
+                },
+            )
+            .await;
+
+            assert!(result.is_err());
+            let attempts = attempts.lock().unwrap().clone();
+            assert_eq!(attempts.len(), 1, "the renamed archive is not built");
+            assert!(!Path::new(&attempts[0]).exists());
+        }
+
+        /// Result documents are encrypted into copies, so the folder the
+        /// archives read doesn't change under them.
+        #[test]
+        fn a_document_is_encrypted_into_a_copy() {
+            let folder = tally_folder();
+            let path = folder.path().join(format!(
+                "output/velvet-generate-reports/election__{ELECTION}/report.html"
+            ));
+            let before = snapshot(folder.path());
+            let copy = encrypt_file_to_temp(&path.to_string_lossy(), PASSWORD).unwrap();
+            assert_eq!(snapshot(folder.path()), before);
+
+            let scratch = tempfile::tempdir().unwrap();
+            let decrypted = scratch.path().join("decrypted");
+            decrypt_file_aes_256_cbc(
+                &copy.to_string_lossy(),
+                &decrypted.to_string_lossy(),
+                PASSWORD,
+            )
+            .unwrap();
+            assert_eq!(fs::read(&decrypted).unwrap(), fs::read(&path).unwrap());
+            let copy_path = copy.to_path_buf();
+            drop(copy);
+            assert!(!copy_path.exists());
+        }
+    }
+
+    mod deferred_writes {
+        use super::super::*;
+        use rusqlite::Connection;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        #[test]
+        fn document_ids_hold_the_documents_the_writer_saves() {
+            let mut documents = ResultDocuments::default();
+            for kind in [ResultDocumentKind::Json, ResultDocumentKind::AllAreasJson] {
+                kind.set(&mut documents, Uuid::new_v4().to_string());
+            }
+            let ids = DocumentIds::from_documents(&documents).unwrap();
+            assert_eq!(ids.to_documents(), documents);
+            assert_eq!(
+                DocumentIds::default().to_documents(),
+                ResultDocuments::default()
+            );
+            assert!(DocumentIds::from_documents(&ResultDocuments {
+                pdf: Some("not a uuid".to_string()),
+                ..Default::default()
+            })
+            .is_err());
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn bounded_tasks_run_at_most_the_limit_at_once() {
+            let running = Arc::new(AtomicUsize::new(0));
+            let most = Arc::new(AtomicUsize::new(0));
+            let done = Arc::new(AtomicUsize::new(0));
+            let mut tasks = BoundedTasks::new(3);
+            for _ in 0..20 {
+                let (running, most, done) = (running.clone(), most.clone(), done.clone());
+                tasks
+                    .spawn(async move {
+                        let now = running.fetch_add(1, Ordering::SeqCst) + 1;
+                        most.fetch_max(now, Ordering::SeqCst);
+                        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                        running.fetch_sub(1, Ordering::SeqCst);
+                        done.fetch_add(1, Ordering::SeqCst);
+                        Ok(())
+                    })
+                    .await
+                    .unwrap();
+                assert!(tasks.tasks.len() <= 3);
+            }
+            tasks.join_all().await.unwrap();
+            assert_eq!(done.load(Ordering::SeqCst), 20);
+            assert!(most.load(Ordering::SeqCst) <= 3);
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn a_failed_task_fails_the_bounded_tasks() {
+            let mut tasks = BoundedTasks::new(2);
+            tasks.spawn(async { Ok(()) }).await.unwrap();
+            tasks
+                .spawn(async { Err(anyhow!("upload refused")) })
+                .await
+                .unwrap();
+            let mut failed = false;
+            for _ in 0..5 {
+                failed |= tasks.spawn(async { Ok(()) }).await.is_err();
+            }
+            failed |= tasks.join_all().await.is_err();
+            assert!(failed);
+
+            let mut panicking = BoundedTasks::new(2);
+            panicking
+                .spawn(async { panic!("task panicked") })
+                .await
+                .unwrap();
+            assert!(panicking.join_all().await.is_err());
+        }
+
+        const TENANT: &str = "tenant";
+        const EVENT: &str = "event";
+        const RESULTS: &str = "results";
+
+        fn database(area_contests: usize, contests: usize, elections: usize) -> Connection {
+            let connection = Connection::open_in_memory().unwrap();
+            connection
+                .execute_batch(
+                    "CREATE TABLE results_area_contest (
+                        tenant_id TEXT, election_event_id TEXT, election_id TEXT,
+                        contest_id TEXT, area_id TEXT, results_event_id TEXT, documents TEXT);
+                     CREATE TABLE results_contest (
+                        tenant_id TEXT, election_event_id TEXT, election_id TEXT,
+                        contest_id TEXT, results_event_id TEXT, documents TEXT);
+                     CREATE TABLE results_election (
+                        tenant_id TEXT, election_event_id TEXT, election_id TEXT,
+                        results_event_id TEXT, documents TEXT, annotations TEXT);",
+                )
+                .unwrap();
+            for index in 0..area_contests {
+                connection
+                    .execute(
+                        "INSERT INTO results_area_contest VALUES (?1, ?2, 'election', ?3, ?4, ?5, NULL)",
+                        rusqlite::params![
+                            TENANT,
+                            EVENT,
+                            format!("contest-{}", index % 7),
+                            format!("area-{index}"),
+                            RESULTS
+                        ],
+                    )
+                    .unwrap();
+            }
+            for index in 0..contests {
+                connection
+                    .execute(
+                        "INSERT INTO results_contest VALUES (?1, ?2, 'election', ?3, ?4, NULL)",
+                        rusqlite::params![TENANT, EVENT, format!("contest-{index}"), RESULTS],
+                    )
+                    .unwrap();
+            }
+            for index in 0..elections {
+                connection
+                    .execute(
+                        "INSERT INTO results_election VALUES (?1, ?2, ?3, ?4, NULL, NULL)",
+                        rusqlite::params![TENANT, EVENT, format!("election-{index}"), RESULTS],
+                    )
+                    .unwrap();
+            }
+            connection
+        }
+
+        fn documents(index: usize) -> ResultDocuments {
+            let mut documents = ResultDocuments::default();
+            ResultDocumentKind::Json.set(&mut documents, Uuid::new_v4().to_string());
+            if index % 2 == 0 {
+                ResultDocumentKind::Html.set(&mut documents, Uuid::new_v4().to_string());
+            }
+            documents
+        }
+
+        fn dump(connection: &Connection) -> Vec<String> {
+            let mut rows = vec![];
+            for query in [
+                "SELECT rowid, contest_id, area_id, documents FROM results_area_contest ORDER BY rowid",
+                "SELECT contest_id, documents FROM results_contest ORDER BY contest_id",
+                "SELECT election_id, documents, annotations FROM results_election ORDER BY election_id",
+                "SELECT tenant_id, election_event_id, election_id, area_id, results_event_id,
+                        documents, name, blank_ballots, blank_ballots_percent
+                 FROM results_election_area ORDER BY area_id",
+            ] {
+                let mut statement = connection.prepare(query).unwrap();
+                let columns = statement.column_count();
+                let found = statement
+                    .query_map([], |row| {
+                        Ok((0..columns)
+                            .map(|column| {
+                                format!("{:?}", row.get::<_, rusqlite::types::Value>(column).unwrap())
+                            })
+                            .collect::<Vec<_>>()
+                            .join("|"))
+                    })
+                    .unwrap()
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .unwrap();
+                rows.extend(found);
+            }
+            rows
+        }
+
+        /// The SQLite writes kept until the archives are built leave the
+        /// database as the writes the writer did at once did.
+        #[tokio::test]
+        async fn kept_sqlite_writes_write_what_the_direct_writes_wrote() {
+            let area_contests = SQLITE_DOCUMENTS_CHUNK_ROWS + 1_234;
+            let (contests, elections, areas) = (9, 2, 2 * SQLITE_DOCUMENTS_CHUNK_ROWS / 3 + 5);
+            let area_contest_documents: Vec<ResultDocuments> =
+                (0..area_contests).map(documents).collect();
+            let contest_documents: Vec<ResultDocuments> = (0..contests).map(documents).collect();
+            let election_documents: Vec<ResultDocuments> = (0..elections).map(documents).collect();
+            let area_documents: Vec<Option<ResultDocuments>> = (0..areas)
+                .map(|index| (index % 5 != 0).then(|| documents(index)))
+                .collect();
+            let area = |index: usize| BasicArea {
+                id: format!("area-{index:06}"),
+                name: format!("Area {index}"),
+            };
+            let blank_ballots = |index: usize| (index % 3 == 0).then_some(index as i64);
+            let blank_ballots_percent = |index: usize| {
+                (index % 4 == 0).then(|| ordered_float::NotNan::new(index as f64 / 9.0).unwrap())
+            };
+
+            let mut direct = database(area_contests, contests, elections);
+            {
+                let transaction = direct.transaction().unwrap();
+                let rowids = get_results_area_contest_rowids_sqlite(&transaction, RESULTS).unwrap();
+                let mut sorted: Vec<i64> = rowids.values().flatten().copied().collect();
+                sorted.sort();
+                let updates: Vec<(i64, &ResultDocuments)> =
+                    sorted.into_iter().zip(&area_contest_documents).collect();
+                update_results_area_contest_documents_by_rowid_sqlite(&transaction, &updates)
+                    .unwrap();
+                for (index, documents) in contest_documents.iter().enumerate() {
+                    update_results_contest_documents_sqlite(
+                        &transaction,
+                        TENANT,
+                        RESULTS,
+                        EVENT,
+                        "election",
+                        &format!("contest-{index}"),
+                        documents,
+                    )
+                    .await
+                    .unwrap();
+                }
+                let areas_of: Vec<BasicArea> = (0..areas).map(area).collect();
+                let rows: Vec<ResultsElectionAreaSqliteRow> = (0..areas)
+                    .map(|index| ResultsElectionAreaSqliteRow {
+                        tenant_id: TENANT,
+                        results_event_id: RESULTS,
+                        election_event_id: EVENT,
+                        election_id: "election",
+                        area_id: &areas_of[index].id,
+                        area_name: &areas_of[index].name,
+                        documents: area_documents[index].as_ref(),
+                        blank_ballots: blank_ballots(index),
+                        blank_ballots_percent: blank_ballots_percent(index),
+                    })
+                    .collect();
+                for chunk in rows.chunks(RESULT_DOCUMENTS_FLUSH_ROWS) {
+                    create_results_election_areas_sqlite(&transaction, chunk).unwrap();
+                }
+                for (index, documents) in election_documents.iter().enumerate() {
+                    update_results_election_documents_sqlite(
+                        &transaction,
+                        TENANT,
+                        RESULTS,
+                        EVENT,
+                        &format!("election-{index}"),
+                        documents,
+                        &format!("hash-{index}"),
+                    )
+                    .await
+                    .unwrap();
+                }
+                transaction.commit().unwrap();
+            }
+
+            let mut kept = database(area_contests, contests, elections);
+            {
+                let transaction = kept.transaction().unwrap();
+                let rowids = get_results_area_contest_rowids_sqlite(&transaction, RESULTS).unwrap();
+                let mut sorted: Vec<i64> = rowids.values().flatten().copied().collect();
+                sorted.sort();
+                let writes = SqliteDocumentWrites {
+                    area_contests: sorted
+                        .into_iter()
+                        .zip(&area_contest_documents)
+                        .map(|(rowid, documents)| {
+                            (rowid, DocumentIds::from_documents(documents).unwrap())
+                        })
+                        .collect(),
+                    contests: contest_documents
+                        .iter()
+                        .enumerate()
+                        .map(|(index, documents)| SqliteContestDocuments {
+                            tenant_id: TENANT.to_string(),
+                            election_event_id: EVENT.to_string(),
+                            election_id: "election".to_string(),
+                            contest_id: format!("contest-{index}"),
+                            documents: documents.clone(),
+                        })
+                        .collect(),
+                    election_areas: (0..areas)
+                        .map(|index| SqliteElectionArea {
+                            tenant_id: TENANT.to_string(),
+                            election_event_id: EVENT.to_string(),
+                            election_id: "election".to_string(),
+                            area: area(index),
+                            documents: area_documents[index]
+                                .as_ref()
+                                .map(|documents| DocumentIds::from_documents(documents).unwrap()),
+                            blank_ballots: blank_ballots(index),
+                            blank_ballots_percent: blank_ballots_percent(index),
+                        })
+                        .collect(),
+                    elections: election_documents
+                        .iter()
+                        .enumerate()
+                        .map(|(index, documents)| SqliteElectionDocuments {
+                            tenant_id: TENANT.to_string(),
+                            election_event_id: EVENT.to_string(),
+                            election_id: format!("election-{index}"),
+                            documents: documents.clone(),
+                            json_hash: format!("hash-{index}"),
+                        })
+                        .collect(),
+                };
+                writes.write(&transaction, RESULTS).await.unwrap();
+                transaction.commit().unwrap();
+            }
+
+            let (direct, kept) = (dump(&direct), dump(&kept));
+            assert_eq!(direct.len(), area_contests + contests + elections + areas);
+            assert_eq!(direct, kept);
         }
     }
 
