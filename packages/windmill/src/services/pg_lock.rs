@@ -53,8 +53,22 @@ impl PgLock {
         Ok(())
     }
 
-    #[instrument(err)]
+    /// Fails with [`lock::LockHeldError`] when another holder has the lock,
+    /// which is logged at DEBUG; any other failure is logged at ERROR.
+    #[instrument]
     pub async fn acquire(
+        key: String,
+        value: String,
+        expiry_date: DateTime<Local>,
+    ) -> Result<PgLock> {
+        let result = Self::try_acquire(key, value, expiry_date).await;
+        if let Err(err) = &result {
+            lock::log_lock_failure(err);
+        }
+        result
+    }
+
+    async fn try_acquire(
         key: String,
         value: String,
         expiry_date: DateTime<Local>,

@@ -6,8 +6,9 @@ pub use crate::types::hasura_types::*;
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Local};
 use deadpool_postgres::Transaction;
+use std::fmt;
 use tokio_postgres::row::Row;
-use tracing::instrument;
+use tracing::{event, instrument, Level};
 
 impl TryFrom<Row> for PgLock {
     type Error = anyhow::Error;
@@ -20,8 +21,50 @@ impl TryFrom<Row> for PgLock {
     }
 }
 
-#[instrument(skip(hasura_transaction), err)]
+/// Another holder has the lock and it has not expired. When several tasks
+/// race for the same lock this is the expected outcome for all but one, not
+/// a failure of the lock.
+#[derive(Debug)]
+pub struct LockHeldError;
+
+impl fmt::Display for LockHeldError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Couldn't upsert lock")
+    }
+}
+
+impl std::error::Error for LockHeldError {}
+
+/// Whether taking a lock failed only because another holder has it.
+pub fn is_lock_held(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<LockHeldError>().is_some()
+}
+
+/// Logs a failure to take a lock: at DEBUG when another holder has it, which
+/// its caller reports in its own terms, and at ERROR otherwise.
+pub fn log_lock_failure(err: &anyhow::Error) {
+    if is_lock_held(err) {
+        event!(Level::DEBUG, error = %err);
+    } else {
+        event!(Level::ERROR, error = %err);
+    }
+}
+
+#[instrument(skip(hasura_transaction))]
 pub async fn upsert_lock(
+    hasura_transaction: &Transaction<'_>,
+    key: &str,
+    value: &str,
+    expiry_date: DateTime<Local>,
+) -> Result<PgLock> {
+    let result = try_upsert_lock(hasura_transaction, key, value, expiry_date).await;
+    if let Err(err) = &result {
+        log_lock_failure(err);
+    }
+    result
+}
+
+async fn try_upsert_lock(
     hasura_transaction: &Transaction<'_>,
     key: &str,
     value: &str,
@@ -68,7 +111,7 @@ pub async fn upsert_lock(
             .collect::<Result<Vec<PgLock>>>()?;
         Ok(locks.remove(0))
     } else {
-        Err(anyhow!("Couldn't upsert lock"))
+        Err(LockHeldError.into())
     }
 }
 
@@ -165,7 +208,50 @@ mod tests {
     use chrono::Duration;
     use deadpool_postgres::Pool;
     use sequent_core::services::date::ISO8601;
+    use std::sync::{Arc, Mutex};
     use tokio::sync::OnceCell;
+    use tracing::{Event, Level, Subscriber};
+    use tracing_subscriber::layer::{Context as LayerContext, SubscriberExt};
+    use tracing_subscriber::Layer;
+
+    /// The levels of the events logged while `f` runs.
+    fn logged_levels(f: impl FnOnce()) -> Vec<Level> {
+        struct Levels(Arc<Mutex<Vec<Level>>>);
+        impl<S: Subscriber> Layer<S> for Levels {
+            fn on_event(&self, event: &Event<'_>, _: LayerContext<'_, S>) {
+                self.0.lock().unwrap().push(*event.metadata().level());
+            }
+        }
+        let levels = Arc::new(Mutex::new(vec![]));
+        let subscriber = tracing_subscriber::registry().with(Levels(Arc::clone(&levels)));
+        tracing::subscriber::with_default(subscriber, f);
+        let levels = levels.lock().unwrap().clone();
+        levels
+    }
+
+    /// A lock held by another holder is the expected outcome of a race, logged
+    /// below ERROR; any other failure to take a lock stays at ERROR. The error
+    /// itself, and its message, are what they were.
+    #[test]
+    fn a_lock_held_elsewhere_is_not_logged_as_an_error() {
+        let held: anyhow::Error = LockHeldError.into();
+        assert!(is_lock_held(&held));
+        assert_eq!(held.to_string(), "Couldn't upsert lock");
+        assert_eq!(
+            logged_levels(|| log_lock_failure(&held)),
+            vec![Level::DEBUG]
+        );
+
+        let failed = anyhow!("Error running query: connection closed");
+        assert!(!is_lock_held(&failed));
+        assert_eq!(
+            logged_levels(|| log_lock_failure(&failed)),
+            vec![Level::ERROR]
+        );
+        // with context added by a caller, still told apart
+        let held_with_context = anyhow::Error::from(LockHeldError).context("acquiring");
+        assert!(is_lock_held(&held_with_context));
+    }
 
     async fn pool() -> &'static Pool {
         static POOL: OnceCell<Pool> = OnceCell::const_new();

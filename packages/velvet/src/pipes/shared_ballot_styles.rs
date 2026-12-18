@@ -44,12 +44,19 @@
 //!   `shared` entry's fields and the listed contests, in that order.
 //!
 //! Both are read. Only format 2 is written.
+//!
+//! The entries of `shared` and `contests` are written with the keys of
+//! every JSON object in them sorted. Some of their fields are hash maps
+//! (translations, annotations), whose order changes from one map to the
+//! next, and the file has to be the same, byte for byte, every time it is
+//! written from the same styles.
 
 use sequent_core::ballot::{
     AreaAnnotations, AreaPresentation, BallotStyle, Contest, ElectionEventPresentation,
     ElectionPresentation, MultiContestEncodingMode, PublicKeyConfig, StringifiedPeriodDates,
 };
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
+use serde::ser;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashMap;
 use std::fmt;
@@ -483,11 +490,32 @@ impl<'a> BallotStyleRef<'a> {
     }
 }
 
+/// Serializes a value with the keys of every JSON object in it sorted, so
+/// that a value holding hash maps is written the same way every time.
+pub struct SortedKeys<'a, T: ?Sized>(pub &'a T);
+
+impl<T: Serialize + ?Sized> Serialize for SortedKeys<'_, T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut value = serde_json::to_value(self.0).map_err(ser::Error::custom)?;
+        value.sort_all_objects();
+        value.serialize(serializer)
+    }
+}
+
+/// A list written as [`SortedKeys`] entries, one entry converted at a time.
+struct SortedKeysList<'a, T>(&'a [T]);
+
+impl<T: Serialize> Serialize for SortedKeysList<'_, T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().map(SortedKeys))
+    }
+}
+
 #[derive(Serialize)]
 struct SharedBallotStylesFileRef<'a> {
     version: u32,
-    shared: &'a [BallotStyleShared],
-    contests: &'a [Contest],
+    shared: SortedKeysList<'a, BallotStyleShared>,
+    contests: SortedKeysList<'a, Contest>,
     styles: &'a [OwnFields],
 }
 
@@ -503,8 +531,8 @@ impl Serialize for SharedBallotStyles {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         SharedBallotStylesFileRef {
             version: SHARED_BALLOT_STYLES_VERSION,
-            shared: &self.shared,
-            contests: &self.contests,
+            shared: SortedKeysList(&self.shared),
+            contests: SortedKeysList(&self.contests),
             styles: &self.styles,
         }
         .serialize(serializer)
@@ -674,6 +702,48 @@ mod tests {
             serde_json::to_vec(&whole).unwrap()
         );
         assert_eq!(parts.to_ballot_styles(), styles);
+    }
+
+    /// The same styles write the same bytes, however the maps inside them
+    /// (translations, annotations) happen to iterate: a `HashMap` built anew
+    /// iterates in another order.
+    #[test]
+    fn equal_styles_write_the_same_bytes_whatever_their_map_order() {
+        let languages: Vec<String> = (0..12).map(|index| format!("lang-{index}")).collect();
+        let styles = realistic_ballot_styles(6, 3, 2);
+        let with_maps = |reverse: bool| -> Vec<BallotStyle> {
+            let mut styles = styles.clone();
+            let mut keys = languages.clone();
+            if reverse {
+                keys.reverse();
+            }
+            for style in &mut styles {
+                style.election_annotations = Some(
+                    keys.iter()
+                        .map(|key| (key.clone(), format!("annotation {key}")))
+                        .collect(),
+                );
+                for contest in &mut style.contests {
+                    contest.name_i18n = Some(
+                        keys.iter()
+                            .map(|key| (key.clone(), Some(format!("name {key}"))))
+                            .collect(),
+                    );
+                }
+            }
+            styles
+        };
+        let first = with_maps(false);
+        let second = with_maps(true);
+        assert_eq!(first, second);
+
+        let first_bytes = serde_json::to_vec(&SharedBallotStyles::from(first)).unwrap();
+        let second_bytes = serde_json::to_vec(&SharedBallotStyles::from(second)).unwrap();
+
+        assert_eq!(
+            String::from_utf8(first_bytes).unwrap(),
+            String::from_utf8(second_bytes).unwrap()
+        );
     }
 
     #[test]
