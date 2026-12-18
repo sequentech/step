@@ -334,6 +334,104 @@ const basqueTranslation: TranslationType = {
             errors: {
                 invalidGapiKey: "Google Calendar Zerbitzu Kontu Giltza formatu baliogabea",
             },
+            voteNotifications: {
+                title: "Boto jakinarazpenak",
+                subtitle:
+                    "Bidali jakinarazpen sinatu bat kanpoko hartzaile bati hautesleek beren boto-txartelak ematen dituztenean, hauteskunde gertaera bakoitzaren boto jakinarazpen politikak dioen moduan.",
+                loadError: "Ezin izan dira boto jakinarazpenen ezarpenak kargatu: {{error}}",
+                noAnswer: "Zerbitzariak ez du erantzunik eman",
+                save: "Gorde boto jakinarazpenen ezarpenak",
+                saved: "Boto jakinarazpenen ezarpenak gorde dira",
+                saveError: "Ezin izan dira boto jakinarazpenen ezarpenak gorde: {{error}}",
+                errors: {
+                    missingReceiver: "Endpointa, igorlea eta audientzia derrigorrezkoak dira.",
+                    invalidRetryWindow:
+                        "Berriro saiatzeko leihoak segundo kopuru oso bat izan behar du.",
+                },
+                policy: {
+                    label: "Maizterraren politika",
+                    helperText:
+                        "Desgaituta dagoen bitartean, maizterraren hauteskunde gertaerek ez dute jakinarazpenik bidaltzen eta ezarpenak gordetzen dira. Gaituta dagoen bitartean, hauteskunde gertaera bakoitzak bere boto jakinarazpen politikak dioen moduan jakinarazten du.",
+                    options: {
+                        disabled: "Desgaituta",
+                        enabled: "Gaituta",
+                    },
+                },
+                receiver: {
+                    title: "Hartzailea",
+                    endpoint: "Endpointa",
+                    endpointHelp: "Jakinarazpenak bidaltzen diren HTTPS helbidea.",
+                    issuer: "Igorlea",
+                    issuerHelp: "Jakinarazpen bakoitzaren iss claim-a, hartzailearekin adostua.",
+                    audience: "Audientzia",
+                    audienceHelp: "Jakinarazpen bakoitzaren aud claim-a, hartzailearekin adostua.",
+                    retryWindow: "Berriro saiatzeko leihoa (segundoak)",
+                    retryWindowHelp:
+                        "Zenbat denboran saiatzen den berriro jakinarazpen bat, bere bototik kontatuta. Hutsik uzteak {{seconds}} segundo (egun bat) esan nahi du.",
+                    retryableCodes: "Berriro saiatzeko 401 kodeak",
+                    retryableCodesHelp:
+                        "Berriro saiatzen diren 401 erantzunen kodeak, komaz edo lerro-jauziz bereizita. Hutsik uzteak edozein 401 berriro saiatzen dela esan nahi du.",
+                    trustedCertificates: "Ziurtagiri fidagarriak (PEM)",
+                    trustedCertificatesHelp:
+                        "Ziurtagiri-agintaritza publikoez gain endpointa fidagarritzat hartzeko ziurtagiriak, ziurtagiri autosinatua edo agintaritza pribatu batek emandakoa duen endpoint baterako. Bestela, utzi hutsik.",
+                },
+                keys: {
+                    title: "Sinadura giltzak",
+                    helperText:
+                        "Jakinarazpenak dagoeneko aktibo dagoen giltza berrienarekin sinatzen dira. Eman hartzaileari giltza bakoitzaren giltza publikoa. Giltza pribatuak ez dira inoiz erakusten.",
+                    empty: "Oraindik ez dago sinadura giltzarik.",
+                    kid: "Giltzaren IDa",
+                    alg: "Algoritmoa",
+                    activeFrom: "Aktibo noiztik",
+                    fingerprint: "SHA-256 hatz-marka",
+                    actions: "Ekintzak",
+                    copy: "Kopiatu giltza publikoa",
+                    download: "Deskargatu giltza publikoa",
+                    copied: "Giltza publikoa kopiatu da",
+                    copyError: "Ezin izan da giltza publikoa kopiatu",
+                    importButton: "Inportatu giltza",
+                },
+                importDialog: {
+                    title: "Inportatu sinadura giltza",
+                    generateHelp: "Sortu giltza zure ordenagailuan, adibidez honela:",
+                    secretNotice:
+                        "Giltza pribatua behin bakarrik bidaltzen da eta plataformaren sekretuetan gordetzen da. Ezin da berriro irakurri ezta ordeztu ere.",
+                    kidHelp:
+                        "1etik 64ra letra, digitu, '-', '_' edo '.'. Giltza ID bat ezin da berrerabili.",
+                    activeFromHelp:
+                        "Giltzak jakinarazpenak sinatzen noiz hasten den, zure tokiko orduan.",
+                    privateKey: "Giltza pribatua (PEM)",
+                    chooseFile: "Kargatu fitxategitik",
+                    fileReadError: "Ezin izan da fitxategia irakurri",
+                    invalidKid:
+                        "Giltzaren IDak 1etik 64ra letra, digitu, '-', '_' edo '.' izan behar ditu.",
+                    invalidActiveFrom: "Aukeratu giltza noiz aktibatzen den.",
+                    missingPrivateKey: "Itsatsi edo kargatu giltza pribatua.",
+                    submit: "Inportatu",
+                    error: "Ezin izan da giltza inportatu: {{error}}",
+                    success:
+                        "{{kid}} giltza inportatu da. Boto jakinarazpenen ezarpenak gordetzean hartzen du eragina.",
+                },
+                status: {
+                    title: "Entregaren egoera",
+                    electionEvent: "Hauteskunde gertaera",
+                    pending: "Zain",
+                    delivered: "Entregatuak",
+                    failed: "Hutsegiteak",
+                    expired: "Iraungiak",
+                    notDue: "Ez dagokio",
+                    oldestPending: "Zain dagoen boto zaharrena",
+                    none: "Bat ere ez",
+                    refresh: "Freskatu",
+                    loadError: "Ezin izan da egoera kargatu: {{error}}",
+                },
+                reconciliation: {
+                    download: "Deskargatu adiskidetzea",
+                    helperText:
+                        "Adiskidetzea giltza aktiboarekin sinatutako dokumentu bat da, hauteskunde gertaerako botoei dagozkien jakinarazpenak zerrendatzen dituena, hartzaileak jasotakoarekin alderatzeko.",
+                    error: "Ezin izan da adiskidetzea deskargatu: {{error}}",
+                },
+            },
         },
         lookAndFeelScreen: {
             common: {
@@ -599,6 +697,25 @@ const basqueTranslation: TranslationType = {
                     options: {
                         disabled: "Desgaituta",
                         enabled: "Gaituta",
+                    },
+                },
+                voteNotificationPolicy: {
+                    policyLabel: "Boto jakinarazpenak",
+                    helperText:
+                        "Hauteskunde gertaera honetako botoak maizterraren hartzaileari jakinarazpen sinatu batekin jakinarazten zaizkion ala ez. Boto-txartel guztiak emanda: jakinarazpen bat hautesle bakoitzeko, gertaeran eskura dituen boto-txartel guztiak eman dituenean. Hauteskunde bakoitza: jakinarazpen bat hautesle eta hauteskunde bakoitzeko, hartan boto-txartel bat ematen duenean. Botoak maizterraren boto jakinarazpenak ere gaituta daudenean bakarrik jakinarazten dira (Ezarpenak → Integrazioak).",
+                    options: {
+                        "disabled": "Desgaituta",
+                        "all-ballots-cast": "Boto-txartel guztiak emanda",
+                        "each-election": "Hauteskunde bakoitza",
+                    },
+                },
+                voteNotificationRevotePolicy: {
+                    policyLabel: "Boto jakinarazpenak berriro bozkatzean",
+                    helperText:
+                        "Lehen botoa: berriro bozkatzen duen hautesleari ez zaio berriro jakinarazten. Boto bakoitza: ondorengo boto baliodun bakoitzak ere bere jakinarazpena bidaltzen du. Boto jakinarazpenak aktibo daudenean bakarrik aplikatzen da.",
+                    options: {
+                        "first-vote": "Lehen botoa",
+                        "every-vote": "Boto bakoitza",
                     },
                 },
                 showCastVoteLogs: {
@@ -1365,6 +1482,7 @@ const basqueTranslation: TranslationType = {
                 "tenant-create": "Sortu Maizterra",
                 "tenant-read": "Irakurri Maizterra",
                 "tenant-write": "Editatu Maizterra",
+                "vote-notification-write": "Boto Jakinarazpenak Konfiguratu",
                 "tenant-delete": "Ezabatu Maizterra",
                 "election-event-create": "Sortu Hauteskunde Gertaera",
                 "election-event-read": "Irakurri Hauteskunde Gertaera",

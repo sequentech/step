@@ -1197,6 +1197,22 @@ export type VoteNotificationReconciliationOutput = {
     document: Scalars["String"]["output"]
 }
 
+export type VoteNotificationSettingsOutput = {
+    __typename?: "VoteNotificationSettingsOutput"
+    keys: Array<VoteNotificationPublicKey>
+    settings?: Maybe<Scalars["jsonb"]["output"]>
+}
+
+export type VoteNotificationStatusOutput = {
+    __typename?: "VoteNotificationStatusOutput"
+    delivered: Scalars["Int"]["output"]
+    expired: Scalars["Int"]["output"]
+    failed: Scalars["Int"]["output"]
+    not_due: Scalars["Int"]["output"]
+    oldest_pending?: Maybe<Scalars["String"]["output"]>
+    pending: Scalars["Int"]["output"]
+}
+
 export type VoterInformationLetterOutput = {
     __typename?: "VoterInformationLetterOutput"
     document_id: Scalars["String"]["output"]
@@ -1802,6 +1818,7 @@ export type Mutation_Root = {
     review_tally_sheet_import?: Maybe<TallySheetImportActionOutput>
     /** Revoke an active results website publication */
     revokeResultsPublication: RevokeResultsPublicationOutput
+    save_vote_notification_settings?: Maybe<VoteNotificationSettingsOutput>
     send_transmission_package?: Maybe<OptionalId>
     set_custom_urls?: Maybe<SetCustomUrlsOutput>
     set_role_permission?: Maybe<SetRolePermissionOutput>
@@ -3769,6 +3786,11 @@ export type Mutation_RootRevokeResultsPublicationArgs = {
 }
 
 /** mutation root */
+export type Mutation_RootSave_Vote_Notification_SettingsArgs = {
+    settings: Scalars["jsonb"]["input"]
+}
+
+/** mutation root */
 export type Mutation_RootSend_Transmission_PackageArgs = {
     area_id: Scalars["uuid"]["input"]
     election_id: Scalars["uuid"]["input"]
@@ -5404,6 +5426,8 @@ export type Query_Root = {
     /** fetch data from the table: "sequent_backend.trustee" using primary key columns */
     sequent_backend_trustee_by_pk?: Maybe<Sequent_Backend_Trustee>
     vote_notification_reconciliation?: Maybe<VoteNotificationReconciliationOutput>
+    vote_notification_settings?: Maybe<VoteNotificationSettingsOutput>
+    vote_notification_status?: Maybe<VoteNotificationStatusOutput>
 }
 
 export type Query_RootCount_UsersArgs = {
@@ -6466,6 +6490,10 @@ export type Query_RootSequent_Backend_Trustee_By_PkArgs = {
 }
 
 export type Query_RootVote_Notification_ReconciliationArgs = {
+    election_event_id: Scalars["uuid"]["input"]
+}
+
+export type Query_RootVote_Notification_StatusArgs = {
     election_event_id: Scalars["uuid"]["input"]
 }
 

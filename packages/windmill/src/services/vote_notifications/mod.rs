@@ -5,8 +5,10 @@
 //! Vote notifications: a signed HTTP notification to a service outside the
 //! platform when a voter has cast all their ballots.
 //!
-//! A tenant enables them for all its election events with `vote_notification`
-//! in its settings ([`settings`]). A vote of such a tenant is stored with a
+//! A tenant configures them for all its election events with
+//! `vote_notification` in its settings ([`settings`]), and turns them on
+//! with the policy there and the one of each election event. A vote of an
+//! election event that has both enabled is stored with a
 //! pending [`marker`] in its own annotations, and sends the
 //! `notify_vote_cast` task once it is committed. The task reads from the
 //! committed votes whether the voter has cast all their ballots ([`event`]),
@@ -19,7 +21,11 @@
 //! `review_vote_notifications` task sends it again. The [`reconcile`]
 //! document, built from the votes, lists every voter who cast all their
 //! ballots.
+//!
+//! An administrator saves the settings and reads how the notifications of an
+//! election event went through [`admin`].
 
+pub mod admin;
 mod backoff;
 pub(crate) mod event;
 pub mod keys;
@@ -29,6 +35,8 @@ pub mod reconcile;
 pub mod settings;
 pub mod webhook;
 
+#[cfg(test)]
+mod admin_tests;
 #[cfg(test)]
 mod event_tests;
 #[cfg(test)]

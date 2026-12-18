@@ -26,6 +26,11 @@ use crate::types::platform_branding::{
 use crate::types::public_ballot_lookup::{
     deserialize_lenient_public_ballot_lookup_policy, PublicBallotLookupPolicy,
 };
+use crate::types::vote_notification::{
+    deserialize_lenient_vote_notification_policy,
+    deserialize_lenient_vote_notification_revote_policy,
+    VoteNotificationPolicy, VoteNotificationRevotePolicy,
+};
 use ::core::convert::TryInto;
 use anyhow::anyhow;
 use borsh::{BorshDeserialize, BorshSerialize};
@@ -1238,6 +1243,21 @@ pub struct ElectionEventPresentation {
         deserialize_with = "deserialize_lenient_public_ballot_lookup_policy"
     )]
     pub public_ballot_lookup_policy: Option<PublicBallotLookupPolicy>,
+    /// What the votes of the event are notified of, when the tenant's
+    /// vote notification settings enable it too.
+    #[borsh(skip)]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_lenient_vote_notification_policy"
+    )]
+    pub vote_notification_policy: Option<VoteNotificationPolicy>,
+    /// Whether a voter who votes again is notified of again.
+    #[borsh(skip)]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_lenient_vote_notification_revote_policy"
+    )]
+    pub vote_notification_revote_policy: Option<VoteNotificationRevotePolicy>,
 }
 
 impl ElectionEvent {
@@ -3245,6 +3265,19 @@ mod presentation_borsh_compat_tests {
             borsh::to_vec(&event_with_public_lookup).unwrap(),
             event_bytes
         );
+        let event_with_vote_notifications = ElectionEventPresentation {
+            vote_notification_policy: Some(
+                VoteNotificationPolicy::EachElection,
+            ),
+            vote_notification_revote_policy: Some(
+                VoteNotificationRevotePolicy::EveryVote,
+            ),
+            ..event_presentation.clone()
+        };
+        assert_eq!(
+            borsh::to_vec(&event_with_vote_notifications).unwrap(),
+            event_bytes
+        );
 
         let election_presentation = ElectionPresentation::default();
         let election_bytes = borsh::to_vec(&election_presentation).unwrap();
@@ -3300,6 +3333,57 @@ mod page_branding_tests {
             .unwrap();
         assert_eq!(presentation.platform_branding_policy, None);
         assert_eq!(presentation.page_title.as_deref(), Some("Members' vote"));
+    }
+}
+
+#[cfg(test)]
+mod vote_notification_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_presentation_reads_its_vote_notification_policies() {
+        for (code, policy) in [
+            ("all-ballots-cast", VoteNotificationPolicy::AllBallotsCast),
+            ("each-election", VoteNotificationPolicy::EachElection),
+            ("disabled", VoteNotificationPolicy::Disabled),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(json!({
+                    "vote_notification_policy": code,
+                }))
+                .unwrap();
+            assert_eq!(presentation.vote_notification_policy, Some(policy));
+        }
+        for (code, policy) in [
+            ("first-vote", VoteNotificationRevotePolicy::FirstVote),
+            ("every-vote", VoteNotificationRevotePolicy::EveryVote),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(json!({
+                    "vote_notification_revote_policy": code,
+                }))
+                .unwrap();
+            assert_eq!(
+                presentation.vote_notification_revote_policy,
+                Some(policy)
+            );
+        }
+    }
+
+    #[test]
+    fn an_older_or_unknown_policy_reads_as_none() {
+        for presentation in [
+            json!({"logo_url": null}),
+            json!({"vote_notification_policy": null}),
+            json!({"vote_notification_policy": "a-newer-policy"}),
+            json!({"vote_notification_revote_policy": "a-newer-policy"}),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(presentation).unwrap();
+            assert_eq!(presentation.vote_notification_policy, None);
+            assert_eq!(presentation.vote_notification_revote_policy, None);
+        }
     }
 }
 

@@ -27,6 +27,10 @@ use crate::services::vault::ENV_LOCK;
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use deadpool_postgres::Pool;
 use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
+use sequent_core::types::vote_notification::{
+    TenantVoteNotificationPolicy, VoteNotificationPolicy, VoteNotificationRevotePolicy,
+    VOTE_NOTIFICATION_POLICY_KEY, VOTE_NOTIFICATION_REVOTE_POLICY_KEY,
+};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
@@ -163,6 +167,7 @@ impl Fixture {
             );
         }
         let settings = json!({
+            "policy": TenantVoteNotificationPolicy::Enabled,
             "retry_window_secs": retry_window_secs,
             "keys": keys,
             "webhook": {"endpoint": url, "issuer": "voting", "audience": "receiver"},
@@ -210,8 +215,13 @@ impl Fixture {
             .client
             .execute(
                 "INSERT INTO sequent_backend.election_event \
-                 (id, tenant_id, encryption_protocol) VALUES ($1, $2, 'synthetic')",
-                &[&fixture.event, &fixture.tenant],
+                 (id, tenant_id, encryption_protocol, presentation) \
+                 VALUES ($1, $2, 'synthetic', $3)",
+                &[
+                    &fixture.event,
+                    &fixture.tenant,
+                    &json!({ VOTE_NOTIFICATION_POLICY_KEY: VoteNotificationPolicy::AllBallotsCast }),
+                ],
             )
             .await
             .unwrap();
@@ -412,7 +422,18 @@ impl Fixture {
     /// The ID of the notification of `voter`, whom the webhook keys
     /// notifications by.
     pub(super) fn notification_id(&self, voter: &str) -> String {
-        notification_id(&self.event, voter).to_string()
+        notification_id(&self.event, voter, None, None).to_string()
+    }
+
+    /// The ID of the notification of `voter` in `election`, of the vote
+    /// `again` when it is one cast after they had been notified of.
+    pub(super) fn election_notification_id(
+        &self,
+        voter: &str,
+        election: Option<Uuid>,
+        again: Option<Uuid>,
+    ) -> String {
+        notification_id(&self.event, voter, election.as_ref(), again.as_ref()).to_string()
     }
 
     /// The settings of the fixture's tenant.
@@ -444,14 +465,42 @@ impl Fixture {
         self.set_tenant_settings(tenant_settings).await;
     }
 
-    /// Whether `tenant` has vote notifications, read in a transaction of
-    /// its own.
+    /// Whether `tenant` enables vote notifications, read in a transaction
+    /// of its own.
     pub(super) async fn is_enabled(&self, tenant: &Uuid) -> bool {
         let mut client = self.pool.get().await.unwrap();
         let transaction = client.transaction().await.unwrap();
-        let enabled = settings::is_enabled(&transaction, tenant).await.unwrap();
+        let enabled = settings::tenant_is_enabled(&transaction, tenant)
+            .await
+            .unwrap();
         transaction.commit().await.unwrap();
         enabled
+    }
+
+    /// Sets the vote notification policy of the fixture's election event.
+    pub(super) async fn set_event_policy(&self, policy: VoteNotificationPolicy) {
+        self.set_event_policies(policy, VoteNotificationRevotePolicy::default())
+            .await;
+    }
+
+    pub(super) async fn set_event_policies(
+        &self,
+        policy: VoteNotificationPolicy,
+        revote: VoteNotificationRevotePolicy,
+    ) {
+        self.client
+            .execute(
+                "UPDATE sequent_backend.election_event SET presentation = $2 WHERE id = $1",
+                &[
+                    &self.event,
+                    &json!({
+                        VOTE_NOTIFICATION_POLICY_KEY: policy,
+                        VOTE_NOTIFICATION_REVOTE_POLICY_KEY: revote,
+                    }),
+                ],
+            )
+            .await
+            .unwrap();
     }
 
     /// The settings of `tenant`, read in a transaction of its own.
@@ -482,7 +531,12 @@ impl Fixture {
     ) -> Vec<Notification> {
         let mut client = self.pool.get().await.unwrap();
         let transaction = client.transaction().await.unwrap();
-        let notifications = notifications(&transaction, votes, usernames).await.unwrap();
+        let policies = settings::event_policies(&transaction, &self.tenant, &self.event)
+            .await
+            .unwrap();
+        let notifications = notifications(&transaction, votes, usernames, &policies)
+            .await
+            .unwrap();
         transaction.commit().await.unwrap();
         notifications
     }

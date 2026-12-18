@@ -470,13 +470,16 @@ pub async fn try_insert_cast_vote(
     // when the task below cannot be sent.
     let tenant_uuid = parse_uuid_v4(tenant_id)
         .map_err(|e| CastVoteError::UuidParseFailed(e.to_string(), "tenant_id".to_string()))?;
-    let vote_notification =
-        vote_notification_settings::is_enabled(&hasura_transaction, &tenant_uuid)
-            .await
-            .map_err(|err| CastVoteError::InsertFailed(format!("{err:#}")))?
-            .then(|| serde_json::to_value(Marker::pending(authorized_election_ids)))
-            .transpose()
-            .map_err(|err| CastVoteError::InsertFailed(err.to_string()))?;
+    let notifies =
+        vote_notification_settings::EventPolicies::of(election_event.presentation.as_ref())
+            .is_enabled()
+            && vote_notification_settings::tenant_is_enabled(&hasura_transaction, &tenant_uuid)
+                .await
+                .map_err(|err| CastVoteError::InsertFailed(format!("{err:#}")))?;
+    let vote_notification = notifies
+        .then(|| serde_json::to_value(Marker::pending(authorized_election_ids)))
+        .transpose()
+        .map_err(|err| CastVoteError::InsertFailed(err.to_string()))?;
     let ids = CastVoteIds {
         election_event_id,
         tenant_id,

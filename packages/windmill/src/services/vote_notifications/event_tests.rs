@@ -6,7 +6,7 @@
 //! says it, against the database of [`super::test_fixture`].
 
 use super::event::tests::style_eml;
-use super::event::{finishing_vote, required_elections, Finishing, Vote};
+use super::event::{finishing, required_elections, voter_votes, Finishing, Vote};
 use super::notify::Notified;
 use super::test_fixture::{one_key, Fixture, MockEndpoint, DAY};
 use crate::postgres::cast_vote::get_cast_vote_for_notification;
@@ -47,9 +47,8 @@ impl Fixture {
         let required = self.required(&vote, authorized).await;
         let mut client = self.pool.get().await.unwrap();
         let transaction = client.transaction().await.unwrap();
-        let finishing = finishing_vote(&transaction, &vote, &required)
-            .await
-            .unwrap();
+        let votes = voter_votes(&transaction, &vote).await.unwrap();
+        let finishing = finishing(&required, &votes, &vote.id);
         transaction.commit().await.unwrap();
         (
             finishing != Finishing::None,

@@ -2,19 +2,24 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The votes as vote notifications read them, and whether a voter has cast
-//! all their ballots: the event a notification is sent for. It is read from
-//! the committed votes when it is needed, so it is not stored.
+//! The votes as vote notifications read them, and what a vote gives under
+//! the election event's policies: whether its voter has cast all their
+//! ballots, or their first in an election. It is read from the committed
+//! votes when it is needed, so it is not stored.
 
 use crate::postgres::ballot_style::get_published_area_ballot_emls;
 use crate::postgres::cast_vote::get_voter_valid_cast_vote_annotations;
 use crate::services::cast_votes::CastVoteStatus;
 use crate::services::vote_notifications::marker::{Marker, Status};
+use crate::services::vote_notifications::settings::EventPolicies;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use deadpool_postgres::Transaction;
 use sequent_core::ballot::BallotStyle;
 use sequent_core::serialization::deserialize_with_path::deserialize_str;
+use sequent_core::types::vote_notification::{
+    VoteNotificationPolicy, VoteNotificationRevotePolicy,
+};
 use serde_json::Value;
 use std::collections::HashSet;
 use tokio_postgres::Row;
@@ -169,7 +174,11 @@ impl Finishing {
 
 /// Which of `votes`, a voter's valid votes in the order they were cast as
 /// (vote, election, marker status), finishes the voter for the vote `this`.
-fn finishing(required: &[Uuid], votes: &[(Uuid, Uuid, Option<Status>)], this: &Uuid) -> Finishing {
+pub(super) fn finishing(
+    required: &[Uuid],
+    votes: &[(Uuid, Uuid, Option<Status>)],
+    this: &Uuid,
+) -> Finishing {
     let mut voted = HashSet::new();
     let mut after_this = false;
     for (vote, election, status) in votes {
@@ -186,15 +195,77 @@ fn finishing(required: &[Uuid], votes: &[(Uuid, Uuid, Option<Status>)], this: &U
     Finishing::None
 }
 
-/// Which of the valid votes of the voter of `vote` finishes them, with a
-/// vote in every one of `required`.
-#[instrument(skip(hasura_transaction, vote, required), fields(cast_vote_id = %vote.id), err)]
-pub(super) async fn finishing_vote(
+/// What a vote gives under the policies of its election event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Due {
+    /// Nothing so far: the voter has ballots left to cast.
+    Nothing,
+    /// Nothing: another vote of the voter is the one notified of.
+    Duplicate,
+    /// The notification of the voter, or of the voter in the vote's
+    /// election.
+    First,
+    /// A notification of its own, of a voter already notified of.
+    Again,
+}
+
+impl Due {
+    /// What a vote cast after the one notified of gives.
+    fn later(revote: VoteNotificationRevotePolicy) -> Self {
+        match revote {
+            VoteNotificationRevotePolicy::FirstVote => Due::Duplicate,
+            VoteNotificationRevotePolicy::EveryVote => Due::Again,
+        }
+    }
+
+    pub(super) fn notifies(self) -> bool {
+        matches!(self, Due::First | Due::Again)
+    }
+}
+
+/// What the vote `this` gives, among `votes`: its voter's valid votes in
+/// the order they were cast, as (vote, election, marker status). `required`
+/// are the elections the voter has a ballot in, read only when the voter
+/// must cast them all.
+fn due(
+    policies: &EventPolicies,
+    required: &[Uuid],
+    votes: &[(Uuid, Uuid, Option<Status>)],
+    this: &Uuid,
+) -> Due {
+    match policies.notify {
+        VoteNotificationPolicy::Disabled => Due::Nothing,
+        VoteNotificationPolicy::AllBallotsCast => match finishing(required, votes, this) {
+            Finishing::None => Due::Nothing,
+            finishing if finishing.notifies() => Due::First,
+            Finishing::Earlier => Due::later(policies.revote),
+            _ => Due::Duplicate,
+        },
+        VoteNotificationPolicy::EachElection => {
+            let Some((_, election, _)) = votes.iter().find(|(vote, _, _)| vote == this) else {
+                return Due::Nothing;
+            };
+            let first = votes
+                .iter()
+                .find(|(_, of, _)| of == election)
+                .map(|(vote, _, _)| vote);
+            if first == Some(this) {
+                Due::First
+            } else {
+                Due::later(policies.revote)
+            }
+        }
+    }
+}
+
+/// The valid votes of the voter of `vote`, in the order they were cast, as
+/// (vote, election, marker status).
+#[instrument(skip_all, fields(cast_vote_id = %vote.id), err)]
+pub(super) async fn voter_votes(
     hasura_transaction: &Transaction<'_>,
     vote: &Vote,
-    required: &[Uuid],
-) -> Result<Finishing> {
-    let votes: Vec<(Uuid, Uuid, Option<Status>)> = get_voter_valid_cast_vote_annotations(
+) -> Result<Vec<(Uuid, Uuid, Option<Status>)>> {
+    Ok(get_voter_valid_cast_vote_annotations(
         hasura_transaction,
         &vote.tenant_id,
         &vote.election_event_id,
@@ -206,8 +277,31 @@ pub(super) async fn finishing_vote(
         let marker = Marker::of(annotations.as_ref());
         (id, election_id, marker.map(|marker| marker.status))
     })
-    .collect();
-    Ok(finishing(required, &votes, &vote.id))
+    .collect())
+}
+
+/// What `vote` gives under `policies`, read from its voter's valid votes.
+/// `authorized_election_ids` are the elections the voter's session was
+/// authorized for, when known.
+#[instrument(
+    skip(hasura_transaction, vote, authorized_election_ids),
+    fields(cast_vote_id = %vote.id),
+    err
+)]
+pub(super) async fn notification_due(
+    hasura_transaction: &Transaction<'_>,
+    vote: &Vote,
+    policies: &EventPolicies,
+    authorized_election_ids: Option<&[String]>,
+) -> Result<Due> {
+    let required = match policies.notify {
+        VoteNotificationPolicy::AllBallotsCast => {
+            required_elections(hasura_transaction, vote, authorized_election_ids).await?
+        }
+        _ => Vec::new(),
+    };
+    let votes = voter_votes(hasura_transaction, vote).await?;
+    Ok(due(policies, &required, &votes, &vote.id))
 }
 
 #[cfg(test)]
@@ -305,5 +399,68 @@ pub(super) mod tests {
         ] {
             assert_eq!(Finishing::Later(status).notifies(), notifies);
         }
+    }
+
+    #[test]
+    fn what_a_vote_gives_follows_the_policies_of_its_event() {
+        let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+        let [a, b, c, d] = [
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+        ];
+        let required = [first, second];
+        let pending = Some(Status::Pending);
+        // The voter casts both ballots, then votes again in each election.
+        let votes = [
+            (a, first, pending),
+            (b, second, pending),
+            (c, first, pending),
+            (d, second, pending),
+        ];
+        let given = |notify, revote| -> Vec<Due> {
+            let policies = EventPolicies { notify, revote };
+            [a, b, c, d]
+                .iter()
+                .map(|vote| due(&policies, &required, &votes, vote))
+                .collect()
+        };
+        use VoteNotificationPolicy::{AllBallotsCast, Disabled, EachElection};
+        use VoteNotificationRevotePolicy::{EveryVote, FirstVote};
+        assert_eq!(
+            given(AllBallotsCast, FirstVote),
+            [Due::Duplicate, Due::First, Due::Duplicate, Due::Duplicate]
+        );
+        assert_eq!(
+            given(AllBallotsCast, EveryVote),
+            [Due::Duplicate, Due::First, Due::Again, Due::Again]
+        );
+        assert_eq!(
+            given(EachElection, FirstVote),
+            [Due::First, Due::First, Due::Duplicate, Due::Duplicate]
+        );
+        assert_eq!(
+            given(EachElection, EveryVote),
+            [Due::First, Due::First, Due::Again, Due::Again]
+        );
+        assert_eq!(given(Disabled, EveryVote), [Due::Nothing; 4]);
+
+        // A voter with a ballot left gives nothing until it is cast, unless
+        // each election is notified of on its own.
+        let all = EventPolicies {
+            notify: AllBallotsCast,
+            revote: EveryVote,
+        };
+        let each = EventPolicies {
+            notify: EachElection,
+            revote: FirstVote,
+        };
+        assert_eq!(due(&all, &required, &votes[..1], &a), Due::Nothing);
+        assert_eq!(due(&each, &required, &votes[..1], &a), Due::First);
+        // A vote that is not among the voter's valid ones gives nothing.
+        assert_eq!(due(&each, &required, &votes[..1], &b), Due::Nothing);
+        assert!(Due::First.notifies() && Due::Again.notifies());
+        assert!(!Due::Nothing.notifies() && !Due::Duplicate.notifies());
     }
 }

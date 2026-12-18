@@ -7,12 +7,22 @@
 //! of the tenant. Voters cannot read a tenant's settings; the annotations of
 //! an election event are not used because they are copied into the ballot
 //! styles it publishes.
+//!
+//! Votes are notified of only when the tenant's policy, in these settings,
+//! is enabled and the election event's own, in its presentation, says what
+//! its votes are notified of.
 
+use crate::postgres::election_event::get_election_event_presentation_values;
 use crate::postgres::tenant::get_tenant_setting;
 use crate::services::vote_notifications::keys::KeyConfig;
 use crate::services::vote_notifications::webhook::WebhookConfig;
 use anyhow::{bail, Context, Result};
 use deadpool_postgres::Transaction;
+use sequent_core::types::vote_notification::{
+    stored_policy, TenantVoteNotificationPolicy, VoteNotificationPolicy,
+    VoteNotificationRevotePolicy, VOTE_NOTIFICATION_POLICY_KEY,
+    VOTE_NOTIFICATION_REVOTE_POLICY_KEY,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;
@@ -21,6 +31,9 @@ use uuid::Uuid;
 
 /// The key of the tenant's settings that holds the vote notification settings.
 pub(super) const SETTINGS_KEY: &str = "vote_notification";
+
+/// The key of the settings that holds the tenant's policy.
+pub const POLICY_KEY: &str = "policy";
 
 /// Retry window of settings that set none.
 pub(super) const DEFAULT_RETRY_WINDOW_SECS: u64 = 24 * 60 * 60;
@@ -36,6 +49,11 @@ fn default_retry_window_secs() -> u64 {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
+    /// Whether the tenant's votes are notified of. While it is disabled no
+    /// election event of the tenant notifies, and the rest of the settings
+    /// are kept.
+    #[serde(default)]
+    pub policy: TenantVoteNotificationPolicy,
     /// How long a notification is retried, counted from its vote.
     #[serde(default = "default_retry_window_secs")]
     pub retry_window_secs: u64,
@@ -71,19 +89,82 @@ impl Settings {
     pub fn retry_window(&self) -> Duration {
         Duration::from_secs(self.retry_window_secs)
     }
+
+    pub fn is_enabled(&self) -> bool {
+        self.policy == TenantVoteNotificationPolicy::Enabled
+    }
 }
 
-/// Whether the tenant has vote notifications: the votes of its election
-/// events send the notification task. Settings that cannot be read still
-/// count, so that no vote goes without its task while they are being
-/// corrected.
+/// Whether stored settings enable the tenant's vote notifications. It reads
+/// only the policy, so settings that cannot be read in full still count and
+/// no vote goes without its task while they are being corrected.
+fn tenant_enables(value: &Value) -> bool {
+    let policy: TenantVoteNotificationPolicy = match value {
+        Value::String(text) => stored_policy(serde_json::from_str(text).ok().as_ref(), POLICY_KEY),
+        other => stored_policy(Some(other), POLICY_KEY),
+    };
+    policy == TenantVoteNotificationPolicy::Enabled
+}
+
+/// The vote notification policies of an election event.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EventPolicies {
+    /// What the votes of the election event are notified of.
+    pub notify: VoteNotificationPolicy,
+    /// What a voter's later votes give.
+    pub revote: VoteNotificationRevotePolicy,
+}
+
+impl EventPolicies {
+    /// The policies in the presentation of an election event. A policy it
+    /// does not have, or this version does not know, is the default.
+    pub fn of(presentation: Option<&Value>) -> Self {
+        Self {
+            notify: stored_policy(presentation, VOTE_NOTIFICATION_POLICY_KEY),
+            revote: stored_policy(presentation, VOTE_NOTIFICATION_REVOTE_POLICY_KEY),
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        self.notify != VoteNotificationPolicy::Disabled
+    }
+}
+
+/// Whether the tenant enables vote notifications: the votes of its election
+/// events that enable them too send the notification task.
 #[instrument(skip(hasura_transaction), err)]
-pub async fn is_enabled(hasura_transaction: &Transaction<'_>, tenant_id: &Uuid) -> Result<bool> {
+pub async fn tenant_is_enabled(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+) -> Result<bool> {
     Ok(
         get_tenant_setting(hasura_transaction, tenant_id, SETTINGS_KEY)
             .await?
-            .is_some(),
+            .as_ref()
+            .is_some_and(tenant_enables),
     )
+}
+
+/// The vote notification policies of an election event, read from its
+/// stored presentation. An election event that does not exist has the
+/// default ones.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn event_policies(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+) -> Result<EventPolicies> {
+    let policies = get_election_event_presentation_values(
+        hasura_transaction,
+        tenant_id,
+        election_event_id,
+        &[
+            VOTE_NOTIFICATION_POLICY_KEY,
+            VOTE_NOTIFICATION_REVOTE_POLICY_KEY,
+        ],
+    )
+    .await?;
+    Ok(EventPolicies::of(policies.as_ref()))
 }
 
 /// The settings of a tenant, or nothing when it has none or does not exist.
@@ -117,6 +198,7 @@ mod tests {
         let from_string = Settings::parse(&json!(text)).unwrap();
         assert_eq!(from_string.retry_window_secs, DEFAULT_RETRY_WINDOW_SECS);
         assert_eq!(from_string.keys[0].kid, "k");
+        assert!(!from_string.is_enabled());
         let object: Value = serde_json::from_str(&text).unwrap();
         assert_eq!(Settings::parse(&object).unwrap().webhook.issuer, "i");
     }
@@ -128,5 +210,51 @@ mod tests {
         assert!(Settings::parse(&window(MAX_RETRY_WINDOW_SECS + 1)).is_err());
         assert!(Settings::parse(&json!(format!(r#"{{{WEBHOOK}, "extra": 1}}"#))).is_err());
         assert!(Settings::parse(&json!("{}")).is_err());
+    }
+
+    #[test]
+    fn only_an_enabled_policy_enables_the_tenant() {
+        let with_policy = |policy: &str| format!(r#"{{{WEBHOOK}, "policy": "{policy}"}}"#);
+        let enabled = with_policy("enabled");
+        assert!(Settings::parse(&json!(enabled)).unwrap().is_enabled());
+        assert!(tenant_enables(&json!(enabled)));
+        assert!(tenant_enables(&serde_json::from_str(&enabled).unwrap()));
+        // Settings that cannot be read in full.
+        assert!(tenant_enables(&json!({"policy": "enabled", "extra": 1})));
+        let disabled = with_policy("disabled");
+        assert!(!Settings::parse(&json!(disabled)).unwrap().is_enabled());
+        for settings in [
+            json!(disabled),
+            json!(format!("{{{WEBHOOK}}}")),
+            json!({"policy": "a-newer-policy"}),
+            json!("not json"),
+            json!(null),
+        ] {
+            assert!(!tenant_enables(&settings), "enabled by {settings}");
+        }
+    }
+
+    #[test]
+    fn the_policies_of_an_event_are_read_from_its_presentation() {
+        let of = |presentation: Value| EventPolicies::of(Some(&presentation));
+        let each = of(json!({
+            "vote_notification_policy": "each-election",
+            "vote_notification_revote_policy": "every-vote",
+        }));
+        assert_eq!(each.notify, VoteNotificationPolicy::EachElection);
+        assert_eq!(each.revote, VoteNotificationRevotePolicy::EveryVote);
+        assert!(each.is_enabled());
+        let all = of(json!({"vote_notification_policy": "all-ballots-cast"}));
+        assert_eq!(all.notify, VoteNotificationPolicy::AllBallotsCast);
+        assert_eq!(all.revote, VoteNotificationRevotePolicy::FirstVote);
+        assert!(all.is_enabled());
+        for presentation in [
+            json!({"vote_notification_policy": "disabled"}),
+            json!({"vote_notification_policy": null, "vote_notification_revote_policy": null}),
+            json!({}),
+        ] {
+            assert!(!of(presentation).is_enabled());
+        }
+        assert_eq!(EventPolicies::of(None), EventPolicies::default());
     }
 }

@@ -25,6 +25,15 @@ Tenants created before this change keep the roles they were created with. After 
 remove the `admin-user` permission from them. Add `document-read` and `document-download` to
 `admin-lockdown`. Users must log in again for the change to apply.
 
+## Vote Notification Permission
+
+The `vote-notification-write` permission allows configuring the tenant's
+[vote notifications](../settings/settings_integrations.md#vote-notifications)
+under **Settings** > **Integrations**: the receiver, the signing keys and
+the tenant's policy, and reading the status and the reconciliation of an
+election event. The policy of an election event is edited with the
+election event's other data.
+
 ## Secret Voter Field Permissions
 
 Secret voter fields have independent read and write permissions so an operator can manage a value

@@ -10,6 +10,7 @@ export enum IPermissions {
     TENANT_READ = "tenant-read",
     TENANT_WRITE = "tenant-write",
     TENANT_DELETE = "tenant-delete",
+    VOTE_NOTIFICATION_WRITE = "vote-notification-write",
     ELECTION_EVENT_CREATE = "election-event-create",
     ELECTION_EVENT_READ = "election-event-read",
     ELECTION_EVENT_WRITE = "election-event-write",

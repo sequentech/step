@@ -2,8 +2,8 @@
 //
 // SPDX-License-Identifier: AGPL-3.0-only
 
-//! The vote completion webhook: one notification per voter, when the voter
-//! has cast all their ballots, posted as a signed JWT. What is sent, and how
+//! The vote completion webhook: a notification when a voter has cast all
+//! their ballots, or one in an election, posted as a signed JWT. What is sent, and how
 //! the answer is read.
 
 use anyhow::{anyhow, bail, Result};
@@ -11,6 +11,7 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use sequent_core::services::keycloak::get_event_realm;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -61,15 +62,29 @@ impl WebhookConfig {
     }
 }
 
-/// The notification of a voter who has cast all their ballots. It names the
-/// voter by their username, as the receiver knows them, and nothing about
-/// the area, the elections, the ballots or their trackers.
+/// The notification of a voter who has cast all their ballots, or one in an
+/// election. It names the voter by their username, as the receiver knows
+/// them, and nothing about the area, the ballots or their trackers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Notification {
     pub id: Uuid,
     pub username: String,
-    /// When the vote that finished the voter was cast.
+    /// The election the vote was cast in, when each election is notified of
+    /// on its own.
+    pub election_id: Option<Uuid>,
+    /// When the vote that is notified of was cast.
     pub voted_at: DateTime<Utc>,
+}
+
+/// The claim that names the election of a notification.
+const ELECTION_ID_CLAIM: &str = "election_id";
+
+/// `claims` with the election of `notification`, when it names one.
+fn with_election(mut claims: Value, notification: &Notification) -> Value {
+    if let (Some(election_id), Some(claims)) = (notification.election_id, claims.as_object_mut()) {
+        claims.insert(ELECTION_ID_CLAIM.to_string(), json!(election_id));
+    }
+    claims
 }
 
 /// The endpoint's answer to an attempt.
@@ -103,7 +118,7 @@ pub(super) fn notification_claims(
     config: &WebhookConfig,
     now: DateTime<Utc>,
 ) -> Value {
-    json!({
+    let claims = json!({
         "iss": config.issuer,
         "aud": config.audience,
         "iat": now.timestamp(),
@@ -114,7 +129,8 @@ pub(super) fn notification_claims(
         "realm": get_event_realm(&tenant_id.to_string(), &election_event_id.to_string()),
         "voter_id": notification.username,
         "voted_at": claim_timestamp(&notification.voted_at),
-    })
+    });
+    with_election(claims, notification)
 }
 
 /// Reads a response: 2xx is delivered; `429`, `5xx` and `401` are tried
@@ -150,8 +166,8 @@ fn retries_unauthorized(config: &WebhookConfig, code: Option<&str>) -> bool {
     }
 }
 
-/// The claims of the reconciliation: every voter who cast all their ballots,
-/// whether or not their notification was delivered.
+/// The claims of the reconciliation: every notification the votes give,
+/// whether or not it was delivered.
 pub(super) fn reconciliation_claims(
     tenant_id: &Uuid,
     election_event_id: &Uuid,
@@ -163,12 +179,17 @@ pub(super) fn reconciliation_claims(
     let votes: Vec<Value> = notifications
         .iter()
         .map(|notification| {
-            json!({
+            let entry = json!({
                 "notification_id": notification.id,
                 "voter_id": notification.username,
                 "voted_at": claim_timestamp(&notification.voted_at),
-            })
+            });
+            with_election(entry, notification)
         })
+        .collect();
+    let voters: HashSet<&str> = notifications
+        .iter()
+        .map(|notification| notification.username.as_str())
         .collect();
     json!({
         "iss": config.issuer,
@@ -178,7 +199,7 @@ pub(super) fn reconciliation_claims(
         "election_event_id": election_event_id,
         "realm": get_event_realm(&tenant_id.to_string(), &election_event_id.to_string()),
         "generated_at": claim_timestamp(&now),
-        "total_voters": votes.len(),
+        "total_voters": voters.len(),
         "votes": votes,
     })
 }
@@ -208,8 +229,41 @@ mod tests {
         Notification {
             id,
             username: username.to_string(),
+            election_id: None,
             voted_at: "2026-01-02T03:04:05.678901Z".parse().unwrap(),
         }
+    }
+
+    #[test]
+    fn a_notification_of_an_election_names_it() {
+        let election = Uuid::from_u128(7);
+        let of_election = Notification {
+            election_id: Some(election),
+            ..notification(Uuid::from_u128(1), "voter-username-1")
+        };
+        let (tenant, election_event) = ids();
+        let claims = notification_claims(&tenant, &election_event, &of_election, &config(), now());
+        assert_eq!(claims["election_id"], json!(election));
+        let whole = notification(Uuid::from_u128(1), "voter-username-1");
+        let claims = notification_claims(&tenant, &election_event, &whole, &config(), now());
+        assert!(claims.get("election_id").is_none());
+
+        // The reconciliation names it too, and counts each voter once.
+        let other = Notification {
+            election_id: Some(Uuid::from_u128(8)),
+            ..of_election.clone()
+        };
+        let claims = reconciliation_claims(
+            &tenant,
+            &election_event,
+            &[of_election, other],
+            &config(),
+            &Uuid::from_u128(9),
+            now(),
+        );
+        assert_eq!(claims["total_voters"], json!(1));
+        assert_eq!(claims["votes"][0]["election_id"], json!(election));
+        assert_eq!(claims["votes"][1]["election_id"], json!(Uuid::from_u128(8)));
     }
 
     fn now() -> DateTime<Utc> {

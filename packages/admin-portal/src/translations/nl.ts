@@ -334,6 +334,107 @@ const dutchTranslation: TranslationType = {
             errors: {
                 invalidGapiKey: "Ongeldig formaat voor Google Calendar Service Account Sleutel",
             },
+            voteNotifications: {
+                title: "Stemmeldingen",
+                subtitle:
+                    "Stuur een ondertekende melding naar een externe ontvanger wanneer kiezers hun stembiljetten uitbrengen, volgens het beleid voor stemmeldingen van elk verkiezingsevenement.",
+                loadError:
+                    "De instellingen voor stemmeldingen konden niet worden geladen: {{error}}",
+                noAnswer: "De server gaf geen antwoord",
+                save: "Instellingen voor stemmeldingen opslaan",
+                saved: "Instellingen voor stemmeldingen opgeslagen",
+                saveError:
+                    "De instellingen voor stemmeldingen konden niet worden opgeslagen: {{error}}",
+                errors: {
+                    missingReceiver: "Endpoint, uitgever en doelgroep zijn verplicht.",
+                    invalidRetryWindow: "Het herhaalvenster moet een geheel aantal seconden zijn.",
+                },
+                policy: {
+                    label: "Beleid van de tenant",
+                    helperText:
+                        "Zolang het is uitgeschakeld, stuurt geen enkel verkiezingsevenement van de tenant meldingen en blijven de instellingen bewaard. Zolang het is ingeschakeld, meldt elk verkiezingsevenement volgens zijn eigen beleid voor stemmeldingen.",
+                    options: {
+                        disabled: "Uitgeschakeld",
+                        enabled: "Ingeschakeld",
+                    },
+                },
+                receiver: {
+                    title: "Ontvanger",
+                    endpoint: "Endpoint",
+                    endpointHelp: "HTTPS-adres waarnaar de meldingen worden gestuurd.",
+                    issuer: "Uitgever",
+                    issuerHelp:
+                        "De iss-claim van elke melding, zoals afgesproken met de ontvanger.",
+                    audience: "Doelgroep",
+                    audienceHelp:
+                        "De aud-claim van elke melding, zoals afgesproken met de ontvanger.",
+                    retryWindow: "Herhaalvenster (seconden)",
+                    retryWindowHelp:
+                        "Hoe lang een melding opnieuw wordt geprobeerd, gerekend vanaf de stem. Leeg betekent {{seconds}} seconden (één dag).",
+                    retryableCodes: "401-codes om opnieuw te proberen",
+                    retryableCodesHelp:
+                        "Codes van de 401-antwoorden die opnieuw worden geprobeerd, gescheiden door komma's of nieuwe regels. Leeg betekent dat elke 401 opnieuw wordt geprobeerd.",
+                    trustedCertificates: "Vertrouwde certificaten (PEM)",
+                    trustedCertificatesHelp:
+                        "Certificaten waarmee het endpoint wordt vertrouwd naast de publieke certificaatautoriteiten, voor een endpoint met een zelfondertekend certificaat of een certificaat van een private autoriteit. Laat anders leeg.",
+                },
+                keys: {
+                    title: "Ondertekeningssleutels",
+                    helperText:
+                        "Meldingen worden ondertekend met de nieuwste sleutel die al actief is. Geef de ontvanger de publieke sleutel van elke sleutel. Privésleutels worden nooit getoond.",
+                    empty: "Nog geen ondertekeningssleutels.",
+                    kid: "Sleutel-ID",
+                    alg: "Algoritme",
+                    activeFrom: "Actief vanaf",
+                    fingerprint: "SHA-256-vingerafdruk",
+                    actions: "Acties",
+                    copy: "Publieke sleutel kopiëren",
+                    download: "Publieke sleutel downloaden",
+                    copied: "Publieke sleutel gekopieerd",
+                    copyError: "De publieke sleutel kon niet worden gekopieerd",
+                    importButton: "Sleutel importeren",
+                },
+                importDialog: {
+                    title: "Ondertekeningssleutel importeren",
+                    generateHelp: "Genereer de sleutel op uw eigen computer, bijvoorbeeld met:",
+                    secretNotice:
+                        "De privésleutel wordt één keer verzonden en in de geheimen van het platform bewaard. Hij kan niet worden teruggelezen of vervangen.",
+                    kidHelp:
+                        "1 tot 64 letters, cijfers, '-', '_' of '.'. Een sleutel-ID kan niet opnieuw worden gebruikt.",
+                    activeFromHelp:
+                        "Wanneer de sleutel meldingen begint te ondertekenen, in uw lokale tijd.",
+                    privateKey: "Privésleutel (PEM)",
+                    chooseFile: "Laden uit bestand",
+                    fileReadError: "Het bestand kon niet worden gelezen",
+                    invalidKid:
+                        "De sleutel-ID moet 1 tot 64 letters, cijfers, '-', '_' of '.' bevatten.",
+                    invalidActiveFrom: "Kies wanneer de sleutel actief wordt.",
+                    missingPrivateKey: "Plak of laad de privésleutel.",
+                    submit: "Importeren",
+                    error: "De sleutel kon niet worden geïmporteerd: {{error}}",
+                    success:
+                        "Sleutel {{kid}} geïmporteerd. Hij wordt van kracht wanneer de instellingen voor stemmeldingen worden opgeslagen.",
+                },
+                status: {
+                    title: "Bezorgstatus",
+                    electionEvent: "Verkiezingsevenement",
+                    pending: "In afwachting",
+                    delivered: "Bezorgd",
+                    failed: "Mislukt",
+                    expired: "Verlopen",
+                    notDue: "Niet van toepassing",
+                    oldestPending: "Oudste stem in afwachting",
+                    none: "Geen",
+                    refresh: "Vernieuwen",
+                    loadError: "De status kon niet worden geladen: {{error}}",
+                },
+                reconciliation: {
+                    download: "Afstemming downloaden",
+                    helperText:
+                        "De afstemming is een met de actieve sleutel ondertekend document dat de meldingen opsomt die bij de stemmen van het verkiezingsevenement horen, om te vergelijken met wat de ontvanger heeft ontvangen.",
+                    error: "De afstemming kon niet worden gedownload: {{error}}",
+                },
+            },
         },
         lookAndFeelScreen: {
             common: {
@@ -606,6 +707,25 @@ const dutchTranslation: TranslationType = {
                     options: {
                         disabled: "Uitgeschakeld",
                         enabled: "Ingeschakeld",
+                    },
+                },
+                voteNotificationPolicy: {
+                    policyLabel: "Stemmeldingen",
+                    helperText:
+                        "Of de stemmen van dit verkiezingsevenement met een ondertekende melding aan de ontvanger van de tenant worden gemeld. Alle stembiljetten uitgebracht: één melding per kiezer, zodra die alle stembiljetten heeft uitgebracht die in het evenement voor hem beschikbaar zijn. Elke verkiezing: één melding per kiezer en verkiezing, wanneer die daarin een stembiljet uitbrengt. Stemmen worden alleen gemeld als de stemmeldingen van de tenant ook zijn ingeschakeld (Instellingen → Integraties).",
+                    options: {
+                        "disabled": "Uitgeschakeld",
+                        "all-ballots-cast": "Alle stembiljetten uitgebracht",
+                        "each-election": "Elke verkiezing",
+                    },
+                },
+                voteNotificationRevotePolicy: {
+                    policyLabel: "Stemmeldingen bij opnieuw stemmen",
+                    helperText:
+                        "Eerste stem: een kiezer die opnieuw stemt, wordt niet opnieuw gemeld. Elke stem: elke latere geldige stem stuurt ook een eigen melding. Geldt alleen als stemmeldingen aan staan.",
+                    options: {
+                        "first-vote": "Eerste stem",
+                        "every-vote": "Elke stem",
                     },
                 },
                 showCastVoteLogs: {
@@ -1371,6 +1491,7 @@ const dutchTranslation: TranslationType = {
                 "tenant-create": "Tenant Aanmaken",
                 "tenant-read": "Tenant Lezen",
                 "tenant-write": "Tenant Bewerken",
+                "vote-notification-write": "Stemmeldingen Configureren",
                 "tenant-delete": "Tenant Verwijderen",
                 "election-event-create": "Verkiezingsevenement Aanmaken",
                 "election-event-read": "Verkiezingsevenement Lezen",

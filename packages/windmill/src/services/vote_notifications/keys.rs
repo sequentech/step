@@ -271,6 +271,19 @@ impl PrivateKey {
     }
 }
 
+/// The public key of every key of `configs`, read from the tenant's
+/// secrets. A key that is not there, or cannot be read, is an error.
+#[instrument(skip(transaction, configs), err)]
+pub async fn public_keys(
+    transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    configs: &[KeyConfig],
+) -> Result<Vec<PublicKey>> {
+    Ok(KeyRing::load(transaction, tenant_id, configs)
+        .await?
+        .public_keys())
+}
+
 /// Whether the tenant already has a private key called `kid`.
 #[instrument(skip(transaction), err)]
 pub async fn exists(transaction: &Transaction<'_>, tenant_id: &Uuid, kid: &str) -> Result<bool> {
