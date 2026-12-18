@@ -397,14 +397,16 @@ async fn an_unreachable_endpoint_is_retried_until_the_window_ends() {
         is_backoff(&outcome, Duration::from_secs(100)),
         "{outcome:?}"
     );
-    fixture.age(vote, 2900.0).await;
+    // 1100 s old: the longest delay, and the window still has 2500 s.
+    fixture.age(vote, 1000.0).await;
     fixture.come_due(vote).await;
     let outcome = fixture.notify("voter-1").await;
     assert!(is_backoff(&outcome, MAX_DELAY), "{outcome:?}");
 
     // The window is counted from the vote. A retry that would come after it
-    // is not made: the attempt is the last.
-    fixture.age(vote, 590.0).await;
+    // is not made: the attempt is the last. 3300 s old, the window has 300 s
+    // left, less than the shortest delay with jitter.
+    fixture.age(vote, 2200.0).await;
     fixture.come_due(vote).await;
     assert_eq!(fixture.notify("voter-1").await, Notified::Expired);
     assert_eq!(fixture.state(vote).await, (Some(Status::Failed), None));
@@ -415,7 +417,7 @@ async fn an_unreachable_endpoint_is_retried_until_the_window_ends() {
         .change_settings(|settings| settings["webhook"]["endpoint"] = json!(endpoint.url))
         .await;
     fixture.reopen(vote).await;
-    fixture.age(vote, 20.0).await;
+    fixture.age(vote, 320.0).await;
     assert_eq!(fixture.notify("voter-1").await, Notified::Expired);
     assert_eq!(fixture.state(vote).await, (Some(Status::Failed), None));
     assert!(endpoint.bodies().is_empty());
