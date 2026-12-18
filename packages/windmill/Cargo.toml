@@ -120,6 +120,10 @@ regex = { version = "1.10" }
 futures = "0.3"
 # for hashing passwords in import users
 sha2 = "0.10"
+# for encrypting result documents in the format of `openssl enc -aes-256-cbc -md md5`
+aes = "0.8"
+cbc = "0.1"
+md-5 = "0.10"
 ring = "0.17"
 # serializing
 hex = "0.4"

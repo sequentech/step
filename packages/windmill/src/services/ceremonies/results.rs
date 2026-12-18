@@ -14,7 +14,9 @@ use crate::postgres::results_contest::insert_results_contests;
 use crate::postgres::results_contest_candidate::insert_results_contest_candidates;
 use crate::postgres::results_election::insert_results_elections;
 use crate::postgres::results_event::insert_results_event;
-use crate::services::ceremonies::result_documents::save_result_documents;
+use crate::services::ceremonies::result_documents::{
+    start_result_documents, ElectionDocumentsPlan,
+};
 use crate::services::documents::upload_and_return_document;
 use anyhow::{anyhow, Context, Result};
 use deadpool_postgres::Transaction;
@@ -30,6 +32,7 @@ use sequent_core::util::temp_path::get_file_size;
 use serde_json::json;
 use std::cmp;
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use tempfile::{NamedTempFile, TempPath};
 use tracing::info;
 use tracing::{event, instrument, Level};
@@ -395,7 +398,8 @@ impl ResultsReportRows {
 }
 
 /// Inserts the results rows of the elections' reports, one chunk of reports
-/// at a time, in the transaction.
+/// at a time, in the transaction. Returns what each election's result
+/// documents are saved from, so the reports are read once.
 #[instrument(skip_all)]
 pub async fn save_results(
     hasura_transaction: &Transaction<'_>,
@@ -403,7 +407,10 @@ pub async fn save_results(
     tenant_id: &str,
     election_event_id: &str,
     results_event_id: &str,
-) -> Result<()> {
+) -> Result<Vec<ElectionDocumentsPlan>> {
+    let started = Instant::now();
+    let mut read_time = Duration::ZERO;
+    let mut reports_read = 0usize;
     let results_elections = elections
         .iter()
         .map(|election| {
@@ -424,13 +431,24 @@ pub async fn save_results(
     )
     .await?;
 
+    let mut plans = Vec::with_capacity(elections.len());
     for election in elections {
         let election_id = election.election().id.to_string();
-        for chunk in election.chunks() {
+        let mut plan = ElectionDocumentsPlan::new(election.summary().blank_ballots);
+        let mut chunks = election.chunks();
+        loop {
+            let read_started = Instant::now();
+            let Some(chunk) = chunks.next() else {
+                break;
+            };
+            let chunk = chunk?;
+            read_time += read_started.elapsed();
+            reports_read += chunk.len();
+            plan.add_reports(&chunk)?;
             let mut rows = ResultsReportRows::default();
             rows.add_reports(
                 &election_id,
-                &chunk?,
+                &chunk,
                 tenant_id,
                 election_event_id,
                 results_event_id,
@@ -443,9 +461,14 @@ pub async fn save_results(
             )
             .await?;
         }
+        plans.push(plan);
     }
 
-    Ok(())
+    info!(
+        "Results tables saved in {:?}: {reports_read} reports, read in {read_time:?}",
+        started.elapsed()
+    );
+    Ok(plans)
 }
 
 #[instrument(skip_all)]
@@ -524,15 +547,9 @@ pub async fn process_results_tables(
             .as_ref()
             .and_then(|reader| reader.election_results().ok());
         if let Some(elections) = elections {
-            save_results(
-                hasura_transaction,
-                &elections,
-                tenant_id,
-                election_event_id,
-                &results_event_id,
-            )
-            .await?;
-            save_result_documents(
+            // The archives only read the tally folder, so they are built
+            // while the results tables are written.
+            let documents = start_result_documents(
                 hasura_transaction,
                 &elections,
                 tenant_id,
@@ -541,11 +558,31 @@ pub async fn process_results_tables(
                 base_tally_path,
                 areas,
                 default_language,
-                tally_type_enum,
+                tally_type_enum.clone(),
                 sqlite_transaction_opt,
-                tally_reports_policy,
             )
             .await?;
+            let plans = save_results(
+                hasura_transaction,
+                &elections,
+                tenant_id,
+                election_event_id,
+                &results_event_id,
+            )
+            .await?;
+            documents
+                .save(
+                    hasura_transaction,
+                    &plans,
+                    tenant_id,
+                    election_event_id,
+                    &results_event_id,
+                    base_tally_path,
+                    tally_type_enum,
+                    sqlite_transaction_opt,
+                    tally_reports_policy,
+                )
+                .await?;
         }
 
         Ok(results_event_id_opt)
@@ -633,6 +670,7 @@ pub async fn populate_results_tables(
     };
 
     if let Some(ref results_event_id) = results_event_id_opt {
+        let started = Instant::now();
         let file_name = format!("results-{}.db", results_event_id);
         let file_path = database_path.to_str().ok_or(anyhow!("Empty upload path"))?;
         let file_size = get_file_size(file_path)?;
@@ -650,6 +688,7 @@ pub async fn populate_results_tables(
         )
         .await?;
 
+        info!("Results database uploaded in {:?}", started.elapsed());
         let documents = TallySessionDocuments {
             sqlite: Some(document_id.to_string()),
             xlsx: None,
