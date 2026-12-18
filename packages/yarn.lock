@@ -18082,15 +18082,15 @@ sentence-case@^3.0.4:
 
 "sequent-core@file:./admin-portal/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./admin-portal/rust/sequent-core-0.1.0.tgz#45e87589121a5c84de412cf2fb06b1c0951b4552"
+  resolved "file:./admin-portal/rust/sequent-core-0.1.0.tgz#3daa6f97df177bc20a6f7e46942c48e09dd72399"
 
 "sequent-core@file:./ballot-verifier/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./ballot-verifier/rust/sequent-core-0.1.0.tgz#45e87589121a5c84de412cf2fb06b1c0951b4552"
+  resolved "file:./ballot-verifier/rust/sequent-core-0.1.0.tgz#3daa6f97df177bc20a6f7e46942c48e09dd72399"
 
 "sequent-core@file:./voting-portal/rust/sequent-core-0.1.0.tgz":
   version "0.1.0"
-  resolved "file:./voting-portal/rust/sequent-core-0.1.0.tgz#45e87589121a5c84de412cf2fb06b1c0951b4552"
+  resolved "file:./voting-portal/rust/sequent-core-0.1.0.tgz#3daa6f97df177bc20a6f7e46942c48e09dd72399"
 
 serialize-javascript@^6.0.0, serialize-javascript@^6.0.2, serialize-javascript@^7.0.5:
   version "7.1.1"
