@@ -1599,7 +1599,18 @@ impl ContestResult {
             }
         }
 
-        aggregate.candidate_result = candidate_map.into_values().collect();
+        // In the contest's candidate order, as an area's result, then any
+        // candidate the contest doesn't list, by id.
+        let mut candidate_result: Vec<CandidateResult> = aggregate
+            .contest
+            .candidates
+            .iter()
+            .filter_map(|candidate| candidate_map.remove(&candidate.id))
+            .collect();
+        let mut unlisted: Vec<CandidateResult> = candidate_map.into_values().collect();
+        unlisted.sort_by(|a, b| a.candidate.id.cmp(&b.candidate.id));
+        candidate_result.extend(unlisted);
+        aggregate.candidate_result = candidate_result;
 
         Ok(aggregate.calculate_percentages())
     }
@@ -2243,6 +2254,54 @@ mod tests {
                 areas.add(vec![], 1, 0, vec![], area_result(index, None));
             }
             assert_eq!(areas.tally_results.into_tally_results().len(), kept);
+        }
+    }
+
+    fn result_with_candidates(contest: &Contest, ids: &[&str]) -> ContestResult {
+        ContestResult {
+            contest: contest.clone(),
+            candidate_result: ids
+                .iter()
+                .enumerate()
+                .map(|(index, id)| CandidateResult {
+                    candidate: Candidate {
+                        id: id.to_string(),
+                        name: Some("Same name".to_string()),
+                        ..Candidate::default()
+                    },
+                    percentage_votes: 0.0,
+                    total_count: index as u64 + 1,
+                })
+                .collect(),
+            ..ContestResult::default()
+        }
+    }
+
+    #[test]
+    fn aggregate_lists_candidates_in_the_contest_order() {
+        let configured = ["h", "c", "a", "g", "b", "f", "e", "d"];
+        let contest = Contest {
+            candidates: configured
+                .iter()
+                .map(|id| Candidate {
+                    id: id.to_string(),
+                    ..Candidate::default()
+                })
+                .collect(),
+            ..Contest::default()
+        };
+        let left = result_with_candidates(&contest, &["a", "b", "c", "d", "y"]);
+        let right = result_with_candidates(&contest, &["x", "e", "f", "g", "h", "a"]);
+
+        for _ in 0..20 {
+            let ids: Vec<String> = left
+                .aggregate(&right, true)
+                .expect("aggregate")
+                .candidate_result
+                .into_iter()
+                .map(|result| result.candidate.id)
+                .collect();
+            assert_eq!(ids, ["h", "c", "a", "g", "b", "f", "e", "d", "x", "y"]);
         }
     }
 }

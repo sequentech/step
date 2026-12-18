@@ -143,7 +143,10 @@ impl Pipe for DecodeMCBallots {
     fn exec(&self) -> Result<()> {
         let mut serial_number_counter = 1;
         for election_input in &self.pipe_inputs.election_list {
-            let area_contest_map = election_input.get_area_contest_map();
+            // In area id order, so that serial numbers are the same on every run.
+            let mut area_contest_map: Vec<_> =
+                election_input.get_area_contest_map().into_iter().collect();
+            area_contest_map.sort_by_key(|(area_id, _)| *area_id);
             let ballot_styles = AreaBallotStyles::new(&election_input.ballot_styles);
             let mut areas_without_ballots = 0usize;
             // contest_id -> (area_id -> dvc)

@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use rayon::prelude::*;
+use std::fs;
 use std::path::PathBuf;
-use std::{cmp::Ordering, fs};
 
 use sequent_core::ballot::Candidate;
 use sequent_core::util::path::list_subfolders;
@@ -63,12 +63,13 @@ impl MarkWinners {
                 && !w.candidate.is_disabled()
         });
 
+        // Ties are resolved by name, then by id so that the order is the same
+        // whatever order the results list the candidates in.
         winners.sort_by(|a, b| {
-            match b.total_count.cmp(&a.total_count) {
-                // ties resolution
-                Ordering::Equal => a.candidate.name.cmp(&b.candidate.name),
-                other => other,
-            }
+            b.total_count
+                .cmp(&a.total_count)
+                .then_with(|| a.candidate.name.cmp(&b.candidate.name))
+                .then_with(|| a.candidate.id.cmp(&b.candidate.id))
         });
 
         winners
@@ -385,5 +386,43 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![("enabled", 1)]
         );
+    }
+
+    #[test]
+    fn tied_candidates_are_ordered_by_name_then_id_whatever_the_result_order() {
+        let candidates = [
+            with_votes(candidate_result("id-3", "Same", |_| {}), 5),
+            with_votes(candidate_result("id-1", "Same", |_| {}), 5),
+            with_votes(candidate_result("id-4", "Other", |_| {}), 5),
+            with_votes(candidate_result("id-2", "Same", |_| {}), 5),
+            with_votes(candidate_result("id-0", "Same", |_| {}), 9),
+        ];
+        let winners_of = |order: &[usize]| {
+            let contest_result = ContestResult {
+                contest: Contest {
+                    winning_candidates_num: 4,
+                    ..Contest::default()
+                },
+                candidate_result: order
+                    .iter()
+                    .map(|index| candidates[*index].clone())
+                    .collect(),
+                ..ContestResult::default()
+            };
+            MarkWinners::get_winners(&contest_result)
+                .into_iter()
+                .map(|winner| (winner.candidate.id, winner.winning_position))
+                .collect::<Vec<_>>()
+        };
+
+        let expected = vec![
+            ("id-0".to_string(), 1),
+            ("id-4".to_string(), 2),
+            ("id-1".to_string(), 3),
+            ("id-2".to_string(), 4),
+        ];
+        assert_eq!(winners_of(&[0, 1, 2, 3, 4]), expected);
+        assert_eq!(winners_of(&[3, 1, 4, 2, 0]), expected);
+        assert_eq!(winners_of(&[4, 3, 2, 1, 0]), expected);
     }
 }
