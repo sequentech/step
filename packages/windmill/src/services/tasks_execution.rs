@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 use crate::postgres::tasks_execution::{
-    insert_tasks_execution, update_task_execution_status_if_in_progress,
-    update_task_execution_status,
+    insert_tasks_execution, update_task_execution_status,
+    update_task_execution_status_if_in_progress,
 };
 use crate::services::export::integration_secrets::IntegrationSecretsExport;
 use crate::services::serialize_tasks_logs::*;
@@ -709,14 +709,8 @@ pub async fn update_fail_preserving_annotations(
 
 /// Record a dispatch failure without replacing a worker's terminal result
 /// or attaching export-specific metadata to an import task.
-pub async fn update_import_dispatch_fail(
-    task: &TasksExecution,
-    message: &str,
-) -> Result<bool> {
-    let logs = serde_json::to_value(append_general_log(
-        &task.logs,
-        &format!("Error: {message}"),
-    ))?;
+pub async fn update_import_dispatch_fail(task: &TasksExecution, message: &str) -> Result<bool> {
+    let logs = serde_json::to_value(append_general_log(&task.logs, &format!("Error: {message}")))?;
     update_task_execution_status_if_in_progress(
         &task.tenant_id,
         &task.id,

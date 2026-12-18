@@ -147,7 +147,9 @@ impl UserTaskLedger for InMemoryUserTasks {
         let stored = state
             .tasks
             .iter_mut()
-            .find(|stored| stored.id == task.id && stored.tenant_id == task.tenant_id)
+            .find(|stored| {
+                stored.id == task.id && stored.tenant_id == task.tenant_id
+            })
             .ok_or_else(|| anyhow!("Task missing"))?;
         if stored.execution_status != "IN_PROGRESS" {
             return Ok(false);
@@ -229,7 +231,9 @@ impl UserTaskDispatch for InMemoryUserTasks {
         let mut state = self.state();
         let result = state.check_send(UserTaskCall::SendImport);
         if result.is_err() && state.import_completed_before_send_error {
-            if let Some(stored) = state.tasks.iter_mut().find(|stored| stored.id == task.id) {
+            if let Some(stored) =
+                state.tasks.iter_mut().find(|stored| stored.id == task.id)
+            {
                 stored.execution_status = "SUCCESS".into();
             }
         }
