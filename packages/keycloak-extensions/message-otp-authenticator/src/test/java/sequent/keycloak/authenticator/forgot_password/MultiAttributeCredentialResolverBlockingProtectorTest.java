@@ -23,11 +23,13 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.keycloak.Config;
 import org.keycloak.common.ClientConnection;
+import org.keycloak.common.Profile;
 import org.keycloak.credential.CredentialInput;
 import org.keycloak.credential.hash.PasswordHashProvider;
 import org.keycloak.executors.ExecutorsProvider;
@@ -52,12 +54,12 @@ import org.keycloak.sessions.AuthenticationSessionModel;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 /**
- * Charging a failure the request did not reserve, against Keycloak's real default protector.
+ * Charging a failure the request did not reserve, against Keycloak's real blocking protector.
  *
- * <p>The blocking default tracks which request holds each account and, once a failure is processed
- * off-thread, cuts the {@code #brute_force_started} suffix off whatever entry is then stored for
- * that account. A failure charged for an account this request never reserved must not do that to a
- * request that reserved it in between.
+ * <p>That protector ({@code login-failures:v1}) tracks which request holds each account and, once a
+ * failure is processed off-thread, cuts the {@code #brute_force_started} suffix off whatever entry
+ * is then stored for that account. A failure charged for an account this request never reserved
+ * must not do that to a request that reserved it in between.
  */
 @ExtendWith(MockitoExtension.class)
 class MultiAttributeCredentialResolverBlockingProtectorTest {
@@ -85,11 +87,12 @@ class MultiAttributeCredentialResolverBlockingProtectorTest {
     lenient().when(config.getBoolean(eq("allowConcurrentRequests"), any())).thenReturn(false);
     factory.init(config);
     lenient().when(sessionFactory.create()).thenAnswer(invocation -> jobSession());
+    Profile.init(
+        Profile.ProfileName.DEFAULT,
+        Map.of(Profile.Feature.LOGIN_FAILURES_V1, true, Profile.Feature.LOGIN_FAILURES_V2, false));
     factory.postInit(sessionFactory);
     protector = factory.create(session);
-    assertTrue(
-        protector instanceof DefaultBlockingBruteForceProtector,
-        "Keycloak 26.7's default protector blocks concurrent requests unless configured otherwise");
+    assertTrue(protector instanceof DefaultBlockingBruteForceProtector);
 
     lenient().when(realm.getId()).thenReturn("realm");
     lenient().when(realm.isBruteForceProtected()).thenReturn(true);
@@ -113,6 +116,11 @@ class MultiAttributeCredentialResolverBlockingProtectorTest {
     lenient()
         .when(users.searchForUserStream(eq(realm), anyMap(), eq(0), anyInt()))
         .thenAnswer(invocation -> Stream.of(alice, bob));
+  }
+
+  @AfterEach
+  void resetProfile() {
+    Profile.reset();
   }
 
   private UserModel user(String id) {
