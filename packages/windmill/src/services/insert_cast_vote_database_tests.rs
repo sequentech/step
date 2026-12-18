@@ -87,6 +87,7 @@ impl ElectionFixture {
             CastVoteStatus::Valid,
             ciphertext_fingerprints,
             None,
+            false,
         )
         .await
     }
@@ -400,11 +401,11 @@ async fn insert_preserves_response_and_maps_trigger_error_without_retrying() {
 
 #[tokio::test]
 #[ignore = "requires the disposable devenv database fixture"]
-async fn a_vote_is_inserted_with_its_vote_notification_marker() {
+async fn a_vote_is_inserted_with_its_pending_vote_notification() {
     let mut client = test_client().await;
     let transaction = client.transaction().await.unwrap();
     let fixture = ElectionFixture::create(&transaction).await;
-    let marker = json!({"status": "pending", "attempts": 0});
+    let marker = json!({"authorized_election_ids": [fixture.election]});
     let cast_vote = postgres::cast_vote::insert_cast_vote(
         &transaction,
         &fixture.tenant,
@@ -421,17 +422,23 @@ async fn a_vote_is_inserted_with_its_vote_notification_marker() {
         CastVoteStatus::Valid,
         &[],
         Some(&marker),
+        true,
     )
     .await
     .unwrap();
-    let annotations: serde_json::Value = transaction
+    let row = transaction
         .query_one(
-            "SELECT annotations FROM sequent_backend.cast_vote WHERE id = $1::text::uuid",
+            "SELECT annotations, notification_status, notification_next_attempt_at \
+             FROM sequent_backend.cast_vote WHERE id = $1::text::uuid",
             &[&cast_vote.id],
         )
         .await
-        .unwrap()
-        .get(0);
+        .unwrap();
+    let annotations: serde_json::Value = row.get(0);
+    let status: Option<String> = row.get(1);
+    let next_attempt_at: Option<chrono::DateTime<chrono::Utc>> = row.get(2);
+    assert_eq!(status.as_deref(), Some("pending"));
+    assert_eq!(next_attempt_at, None);
     assert_eq!(annotations["vote_notification"], marker);
     assert_eq!(annotations["ip"], "203.0.113.1");
     assert_eq!(annotations["voting_channel"], "ONLINE");
