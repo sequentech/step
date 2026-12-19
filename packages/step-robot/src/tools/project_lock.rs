@@ -4,8 +4,8 @@
 //! `step-robot project-lock`: holds a Compose project's claim across the run
 //! script's re-execution and every process it starts. Ported from
 //! `scripts/e2e/project_lock.py`, whose lock it is: the same file, the same
-//! `flock`, the same inherited descriptor, so the battery and the journeys'
-//! launchers that still use the Python one exclude each other.
+//! `flock`, the same inherited descriptor, so the battery and any launcher
+//! still on the Python lock (OVCS's journeys) exclude each other.
 //!
 //! - `step-robot project-lock --check NAME`: exit 0 when this process inherited
 //!   the claim of `NAME` (`STEP_E2E_PROJECT_LOCK_FD` names a descriptor of its
