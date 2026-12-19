@@ -898,6 +898,19 @@ fn locate(
     Ok(places)
 }
 
+/// What follows a citation when it goes on as a chain the citation syntax does
+/// not read (`` `a` >`b` ``, `` `a` → `b` ``, `` `a`  >  `b` ``): the joiner, or
+/// `None`. A chain that stopped there would cite its anchor alone.
+fn malformed_chain(after: &str) -> Option<&str> {
+    let trimmed = after.trim_start_matches([' ', '\t']);
+    let arrow = ['>', '→']
+        .into_iter()
+        .find(|arrow| trimmed.starts_with(*arrow))?;
+    let rest = trimmed[arrow.len_utf8()..].trim_start_matches([' ', '\t']);
+    rest.starts_with('`')
+        .then(|| &after[..after.len() - rest.len()])
+}
+
 /// Why `path` cannot be cited, or `None`: a citation names a source file under
 /// `packages/` by its repository path (code, of [`CITED_SOURCES`]), never
 /// documentation, a README or the coverage files, nor the harness's own
@@ -941,6 +954,13 @@ pub fn quoted_citations(place: &str, rationale: &str, root: &Path) -> Quoted {
             .captures_iter(&captures[2])
             .filter_map(|quote| quote.get(1).or_else(|| quote.get(2)).map(|m| m.as_str()))
             .collect();
+        if let Some(joiner) = malformed_chain(&rationale[captures.get(0).map_or(0, |m| m.end())..])
+        {
+            quoted.errors.push(format!(
+                "{place}: {path} chains a quote with `{joiner}`, which is not ` > `: write `anchor` > `quote`, with one space on each side of >"
+            ));
+            continue;
+        }
         if let Some(refused) = uncitable(path) {
             quoted
                 .errors

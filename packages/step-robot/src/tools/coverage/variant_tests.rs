@@ -408,6 +408,76 @@ fn a_mention_is_in_the_quotes_code() {
     }
 }
 
+/// Review round 9: a word's bytes include `-`, so `weighted-voting` is not named by
+/// `not-weighted-voting`.
+#[test]
+fn a_hyphenated_mention_is_a_whole_word() {
+    let repo = repository();
+    let source = repo.path().join("packages/sequent-core/src/kind.rs");
+    std::fs::write(
+        &source,
+        "#[serde(rename = \"not-weighted-voting\")]\nNotWeighted,\n#[serde(rename = \"weighted-voting\")]\nWeighted,\n",
+    )
+    .unwrap();
+    let rows = [row("event.presentation", "order", &["random", "custom"])];
+    let cite = |quote: &str| {
+        json!({"version": 1, "unreachable": [{"enum": "Order", "variant": "weighted-voting",
+            "rationale": format!("No writer (packages/sequent-core/src/kind.rs `{quote}`).")}]})
+    };
+    let problems = compare(
+        repo.path(),
+        &cite("#[serde(rename = \"not-weighted-voting\")]"),
+        &rows,
+    )
+    .problems;
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains("never names weighted-voting")),
+        "{problems:?}"
+    );
+    let problems = compare(
+        repo.path(),
+        &cite("#[serde(rename = \"weighted-voting\")]"),
+        &rows,
+    )
+    .problems;
+    assert!(
+        !problems.iter().any(|p| p.contains("never names")),
+        "{problems:?}"
+    );
+}
+
+/// Review round 9: a chain joined by anything but ` > ` (`>` without spaces, `→`) was read
+/// as its anchor alone.
+#[test]
+fn a_chain_is_joined_by_space_greater_than_space() {
+    let repo = repository();
+    let source = repo.path().join("packages/sequent-core/src/chain.rs");
+    std::fs::write(&source, "impl Order {\n    fn alphabetical() {}\n}\n").unwrap();
+    for rationale in [
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` >`fn alphabetical()`).",
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` → `fn alphabetical()`).",
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {`  >  `fn alphabetical()`).",
+    ] {
+        let quoted = super::quoted_citations("place", rationale, repo.path());
+        assert!(
+            quoted
+                .errors
+                .iter()
+                .any(|error| error.contains("which is not ` > `")),
+            "{rationale}: {:?}",
+            quoted.errors
+        );
+    }
+    let quoted = super::quoted_citations(
+        "place",
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` > `fn alphabetical()`).",
+        repo.path(),
+    );
+    assert!(quoted.errors.is_empty(), "{:?}", quoted.errors);
+}
+
 /// Review round 5: a rationale could cite documentation, a README or the
 /// enum map itself, which say whatever their author wrote. A citation names
 /// a source file under packages/ by its repository path.
