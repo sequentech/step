@@ -2239,6 +2239,44 @@ fn a_kept_run_records_the_step_robot_its_down_uses() {
     t.assert_no_python();
 }
 
+/// Review round 9: a step-robot recorded in the run's own output directory is never run, even
+/// when that directory is also a bin directory (a project named `bin`).
+#[test]
+fn down_runs_no_step_robot_from_the_output_directory() {
+    let Some(t) = Battery::new() else { return };
+    let cargo = t.failing_cargo();
+    let project = t.project("battery-kept-output");
+    t.keep(&project);
+    let output = t.root.join(".cache/backend-e2e").join(&project);
+    let ran = t.root.join("planted-ran");
+    let planted = output.join("tool");
+    support::executable(
+        &planted,
+        &format!("#!/bin/sh\ntouch '{}'\nexit 2\n", ran.display()),
+    );
+    std::fs::write(
+        output.join(".battery-step-robot"),
+        format!("{}\n", planted.display()),
+    )
+    .unwrap();
+    let result = t.run_in(
+        &t.unnamed(),
+        "run-battery.sh",
+        &["--down"],
+        &[
+            ("STEP_E2E_PROJECT", &project),
+            ("STEP_E2E_BIN_DIR", output.to_str().unwrap()),
+        ],
+    );
+    assert!(!ran.exists(), "the step-robot in the output directory ran");
+    assert!(
+        stderr(&result).contains("is in the run's output directory"),
+        "{}",
+        stderr(&result)
+    );
+    assert!(!cargo.exists(), "--down built step-robot");
+}
+
 /// Review round 8: a --down given a step-robot with project-lock uses it and leaves the kept
 /// run's record alone: it neither runs nor reports it.
 #[test]
