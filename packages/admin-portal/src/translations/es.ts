@@ -2482,6 +2482,9 @@ const spanishTranslation: TranslationType = {
                 supersededTitle: "Decisión sustituida",
                 supersededBody:
                     "Cambió una decisión anterior de esta contienda, así que esta decisión entre {{candidates}} quedó sin efecto. Se conserva como registro y ya no se aplica; el recuento vuelve a pedir este puesto.",
+                revisionSetsAsideTitle: "Revisar esta decisión deja de lado las posteriores",
+                revisionSetsAsideBody:
+                    "Este concurso tiene {{count}} decisión(es) o puesto(s) en espera posteriores que dependen de esta decisión. Al cambiarla se dejan todos de lado, aunque los últimos resultados ya no usen esta decisión, y el recuento vuelve a pedir esos puestos.",
                 resolutionTitle: "Resolución",
                 selectContest: "Seleccione un elemento a la izquierda para ver los detalles",
                 selectCandidateToAdvance: "Seleccione el candidato a avanzar",

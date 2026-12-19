@@ -2488,6 +2488,10 @@ const tagalogTranslation: TranslationType = {
                 supersededTitle: "Napalitan ang pasya",
                 supersededBody:
                     "Nagbago ang naunang pasya sa paligsahang ito, kaya isinantabi ang pasyang ito sa pagitan ng {{candidates}}. Itinatago ito bilang tala at hindi na ipinapatupad; muling hinihingi ng bilangan ang puwestong ito.",
+                revisionSetsAsideTitle:
+                    "Ang pagbago sa desisyong ito ay nagsasantabi sa mga kasunod",
+                revisionSetsAsideBody:
+                    "May {{count}} kasunod na desisyon o naghihintay na puwesto ang contest na ito na nakadepende sa desisyong ito. Kapag binago ito, isasantabi silang lahat, kahit hindi na ginagamit ng pinakahuling resulta ang desisyong ito, at hihingin muli ng tally ang mga puwestong iyon.",
                 resolutionTitle: "Resolusyon",
                 selectContest: "Pumili ng aytem sa kaliwa upang tingnan ang mga detalye",
                 selectCandidateToAdvance: "Piliin ang kandidatong itataguyod",

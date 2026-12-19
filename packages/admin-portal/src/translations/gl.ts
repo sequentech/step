@@ -2477,6 +2477,9 @@ const galegoTranslation: TranslationType = {
                 supersededTitle: "Decisión substituída",
                 supersededBody:
                     "Cambiou unha decisión anterior desta contenda, así que esta decisión entre {{candidates}} quedou sen efecto. Consérvase como rexistro e xa non se aplica; o reconto volve pedir este posto.",
+                revisionSetsAsideTitle: "Revisar esta decisión deixa de lado as posteriores",
+                revisionSetsAsideBody:
+                    "Este concurso ten {{count}} decisión(s) ou posto(s) en espera posteriores que dependen desta decisión. Ao cambiala déixanse todos de lado, aínda que os últimos resultados xa non usen esta decisión, e o reconto volve pedir eses postos.",
                 resolutionTitle: "Resolución",
                 selectContest: "Seleccione un elemento á esquerda para ver os detalles",
                 selectCandidateToAdvance: "Seleccione o candidato a avanzar",

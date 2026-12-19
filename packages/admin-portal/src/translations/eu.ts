@@ -2470,6 +2470,9 @@ const basqueTranslation: TranslationType = {
                 supersededTitle: "Erabakia ordeztua",
                 supersededBody:
                     "Lehiaketa honetako aurreko erabaki bat aldatu da, eta {{candidates}} artean hartutako erabaki hau baliorik gabe geratu da. Erregistro gisa gordetzen da eta ez da aplikatzen; zenbaketak eserleku hau berriro eskatzen du.",
+                revisionSetsAsideTitle: "Erabaki hau berrikusteak ondorengoak baztertzen ditu",
+                revisionSetsAsideBody:
+                    "Lehiaketa honek erabaki honen mendeko {{count}} erabaki edo zain dagoen eserleku ditu. Aldatzean guztiak baztertzen dira, azken emaitzek erabaki hau jada erabiltzen ez badute ere, eta zenbaketak eserleku horiek berriro eskatzen ditu.",
                 resolutionTitle: "Ebazpena",
                 selectContest: "Hautatu elementu bat ezkerraldean xehetasunak ikusteko",
                 selectCandidateToAdvance: "Hautatu aurreratzeko hautagaia",

@@ -53,13 +53,15 @@ export const SUPERSEDED_RESOLUTION_STATUS = "superseded"
 /** A tie-break record as the resolution panel lists it. */
 export interface ListedTieBreakRecord extends TieBreakRecord {
     created_at: string
+    resolution_data?: unknown
 }
 
 /**
  * The tie-break records of a tally session as the resolution panel lists
- * them: the latest pending record of each contest; the resolved records,
- * newest first, but for contests with a pending record (the tally waits on
- * them again); and the superseded records, newest first, shown as such.
+ * them: the latest pending record of each contest; every resolved record,
+ * newest first, each revisable, even while a later seat or round of its
+ * contest waits (revising it sets that one aside, see `laterRecordsOf`); and
+ * the superseded records, newest first, shown as such.
  */
 export const resolutionPanelLists = <T extends ListedTieBreakRecord>(
     records: readonly T[]
@@ -74,18 +76,68 @@ export const resolutionPanelLists = <T extends ListedTieBreakRecord>(
     }
     const pending = Array.from(byContest.values())
     const newestFirst = (a: T, b: T) => b.created_at.localeCompare(a.created_at)
-    const resolved = records
-        .filter(
-            (record) =>
-                record.status === "resolved" &&
-                !(record.contest_id && byContest.has(record.contest_id))
-        )
-        .sort(newestFirst)
+    const resolved = records.filter((record) => record.status === "resolved").sort(newestFirst)
     const superseded = records
         .filter((record) => record.status === SUPERSEDED_RESOLUTION_STATUS)
         .sort(newestFirst)
     return {pending, resolved, superseded}
 }
+
+/** The place of a record's tie in the count: see `laterRecordsOf`. */
+const countOrder = (record: ListedTieBreakRecord): [number, number, number, string] => {
+    const data = record.resolution_data as
+        | {round_number?: number | null; tied_candidate_ids?: readonly string[] | null}
+        | null
+        | undefined
+    const round = data?.round_number
+    return [
+        round === null || round === undefined ? 1 : 0,
+        round ?? 0,
+        -(data?.tied_candidate_ids?.length ?? 0),
+        record.id,
+    ]
+}
+
+/**
+ * Whether `record` comes after `earlier` in its contest, as the tally
+ * service decides it (windmill's `created_after`): created later; at the same
+ * instant, or without a time, as their ties come in the count (a later round,
+ * the last seats after every round, and of one tie the seat with fewer tied
+ * candidates), then by id.
+ */
+export const comesAfter = (
+    record: ListedTieBreakRecord,
+    earlier: ListedTieBreakRecord
+): boolean => {
+    const at = Date.parse(record.created_at)
+    const before = Date.parse(earlier.created_at)
+    if (!Number.isNaN(at) && !Number.isNaN(before) && at !== before) return at > before
+    const a = countOrder(record)
+    const b = countOrder(earlier)
+    for (let i = 0; i < a.length; i++) {
+        if (a[i] !== b[i]) return a[i] > b[i]
+    }
+    return false
+}
+
+/**
+ * The records a change of `target`'s decision sets aside, as the tally
+ * service does: the pending and resolved records of its contest that come
+ * after it (`comesAfter`), the later seats or rounds it shaped. Every one of
+ * them goes, whether or not the latest results still apply `target`.
+ */
+export const laterRecordsOf = <T extends ListedTieBreakRecord>(
+    records: readonly T[],
+    target: ListedTieBreakRecord
+): T[] =>
+    records.filter(
+        (record) =>
+            record.id !== target.id &&
+            !!target.contest_id &&
+            record.contest_id === target.contest_id &&
+            (record.status === "pending" || record.status === "resolved") &&
+            comesAfter(record, target)
+    )
 
 /**
  * The decisions to submit: one per record in `records` the administrator

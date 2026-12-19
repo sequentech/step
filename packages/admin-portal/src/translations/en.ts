@@ -2449,6 +2449,9 @@ const englishTranslation = {
                 supersededTitle: "Decision superseded",
                 supersededBody:
                     "An earlier decision in this contest changed, so this decision among {{candidates}} was set aside. It is kept for the record and no longer applies; the tally asks for this seat again.",
+                revisionSetsAsideTitle: "Revising this decision sets later ones aside",
+                revisionSetsAsideBody:
+                    "This contest has {{count}} later decision(s) or waiting seat(s) that this decision shaped. Changing it sets them all aside, even if the latest results no longer use this decision, and the tally asks for those seats again.",
                 resolutionTitle: "Resolution",
                 selectContest: "Select an item from the left to view details",
                 selectCandidateToAdvance: "Select candidate to advance",
