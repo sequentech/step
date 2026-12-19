@@ -56,9 +56,9 @@ const SAMPLER_LAG_INTERVALS: f64 = 3.0;
 /// no drift shows it, and the all-core rate it lowers is a share of the
 /// runner's cores: the bound is that share. On CI's four-core runners the
 /// idle stack took 0.04 to 0.97 of a core (1% to 24% of the runner) in the
-/// 19 calibrations of three plurality lanes (OVCS run 50506344732, release
-/// 10.1 runs 50506348854 and 50515902206), Windmill's post-tally work most of
-/// the top of it: the bound is 1.2 cores there. The top of the idle level sits
+/// 25 calibrations of four plurality lanes (OVCS runs 50506344732 and
+/// 50520899163, release 10.1 runs 50506348854 and 50515902206), Windmill's
+/// post-tally work most of the top of it: the bound is 1.2 cores there. The top of the idle level sits
 /// near it, so CI fails a busy calibration only on the pushes that record
 /// runs and warns on pull requests ([`BUSY_VARIABLE`]).
 pub const IDLE_SHARE: f64 = 0.30;

@@ -548,8 +548,8 @@ read from the spacing of its samples, and at least 5 seconds, so a sampler slowe
 host still says whether the stack is idle. The bound is 30% of the runner's cores (1.2 cores on
 CI's four-core runners): a load the stack keeps up through a case lowers both of its calibrations
 alike, so no drift shows it, and the share of the all-core rate it takes is its share of the
-runner's cores. It was set from CI's real runners: in the 19 calibrations of three plurality lanes
-on four-core runners (OVCS run 50506344732, release 10.1 runs 50506348854 and 50515902206, Intel
+runner's cores. It was set from CI's real runners: in the 25 calibrations of four plurality lanes
+on four-core runners (OVCS runs 50506344732 and 50520899163, release 10.1 runs 50506348854 and 50515902206, Intel
 Xeon 6975P-C and 6973P-C and AMD EPYC 9V74) the idle stack used 0.04 to 0.97 of a core, Windmill's
 post-tally work most of the top of it. On release 10.1 the benchmark overlay checks RabbitMQ's
 health by connecting to its AMQP port: the base file's `rabbitmq-diagnostics` healthcheck took 0.55
