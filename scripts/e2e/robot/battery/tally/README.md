@@ -217,6 +217,13 @@ rules. See "Random elections" in the battery run guide
   tie-break record per seat. The case gives the first seat to Ada and, once the rerun waits for
   the seat Bo and Cy tie for, the second to Bo; the rerun elects Ada and Bo. It then revises the
   first seat for Cy by naming its record (`step-cli step submit-tally-resolution
-  --resolution-id`): the first record must give the seat to Cy and the second still to Bo. The
-  rerun waits for the seat Ada and Bo now tie for (no record decides that tie); giving it to Ada
-  elects Cy and Ada.
+  --resolution-id`): the first record must give the seat to Cy, and the changed decision sets the
+  second seat's record aside (status `superseded`: kept for the audit trail, never applied). The
+  rerun waits for the seat Ada and Bo now tie for in a new record. While it waits, the case
+  revises the first seat back for Ada: the waiting record is set aside as well, and the rerun must
+  wait for the seat Bo and Cy tie for in another new record, neither reusing the waiting one nor
+  applying the set-aside decision for Bo. Giving that seat to Cy elects Ada and Cy. At every stop
+  the case checks the session's records (as many as expected, each with its tied candidates, the
+  candidate given and its status) and compares the stored results with the reference count as
+  the other cases do (`check::differences`, one stored row per area, the run's lot record), the
+  tie filled by the seats decided so far and still waiting while a seat is left.
