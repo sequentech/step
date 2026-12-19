@@ -181,6 +181,10 @@ pub fn draws_of(record: &Json, names: &dyn Fn(&str) -> String) -> Vec<Draw> {
         .collect()
 }
 
+/// Where an earlier run of the tally session drew its lots: its seed and its
+/// results event.
+pub type Origin = (String, String);
+
 /// What velvet must have given a count's lots.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Expected<'a> {
@@ -188,12 +192,19 @@ pub struct Expected<'a> {
     pub seed: Option<&'a str>,
     /// The contest's lot scope ([`scope_of`]).
     pub scope: Option<&'a str>,
+    /// The earlier runs a draw may be carried from: none for a count that is
+    /// no rerun (the core lane, a tally session's first run). A draw carried
+    /// from anywhere else fails, even one its own seed would make: the record
+    /// under test names that seed, so redoing the draw from it alone would
+    /// let any draw pass as carried.
+    pub carried_from: &'a [Origin],
 }
 
 /// What is wrong with the lot record `record` (`LotRecord`): drawn by
 /// another procedure, from another seed or in another scope than `expected`
-/// says, or a draw this module does not redo: each draw from the record's
-/// seed and scope, a carried draw from the seed it was carried from.
+/// says, carried from a run `expected` does not name, or a draw this module
+/// does not redo: each draw from the record's seed and scope, a carried
+/// draw from the seed it was carried from.
 pub fn check_record(record: &Json, at: &str, expected: Expected<'_>) -> Vec<String> {
     let mut found = Vec::new();
     if record["algorithm"] != ALGORITHM {
@@ -251,7 +262,16 @@ pub fn check_record(record: &Json, at: &str, expected: Expected<'_>) -> Vec<Stri
                 ));
                 continue;
             }
-            text(&origin["seed"])
+            let named = (text(&origin["seed"]), text(&origin["results"]));
+            if !expected.carried_from.contains(&named) {
+                found.push(format!(
+                    "{at}: lot draw {number} is carried from seed {} of results {:?}, \
+                     which no earlier run of the tally session drew from (expected {:?})",
+                    named.0, named.1, expected.carried_from
+                ));
+                continue;
+            }
+            named.0
         };
         let round = draw["round"].as_u64();
         let votes = draw["vote_count"].as_u64().unwrap_or(0);
@@ -456,6 +476,7 @@ mod tests {
         Expected {
             seed: Some(seed),
             scope: Some("s"),
+            carried_from: &[],
         }
     }
 
@@ -498,6 +519,7 @@ mod tests {
         let other_scope = Expected {
             seed: Some(&seed),
             scope: Some("t"),
+            carried_from: &[],
         };
         let found = check_result(&result, "x", other_scope);
         assert_eq!(found.len(), 1, "{found:?}");
@@ -507,7 +529,13 @@ mod tests {
         let mut carried = seat_result(&seed_for(9), chosen);
         carried["tie_break"]["lot"]["draws"][0]["carried_from"] =
             serde_json::json!({"algorithm": ALGORITHM, "seed": seed, "results": "r1"});
-        assert!(check_result(&carried, "x", given(&seed_for(9))).is_empty());
+        let first_run = [(seed.clone(), "r1".to_string())];
+        let own = seed_for(9);
+        let rerun = Expected {
+            carried_from: &first_run,
+            ..given(&own)
+        };
+        assert!(check_result(&carried, "x", rerun).is_empty());
         // A seed whose draw is another candidate.
         let other = (10..)
             .map(seed_for)
@@ -517,10 +545,54 @@ mod tests {
             })
             .unwrap();
         carried["tie_break"]["lot"]["draws"][0]["carried_from"]["seed"] = serde_json::json!(other);
-        assert_eq!(check_result(&carried, "x", given(&seed_for(9))).len(), 1);
+        assert_eq!(check_result(&carried, "x", rerun).len(), 1);
         let (own, from) = seeds_of(&carried);
         assert_eq!(own, vec![seed_for(9)]);
         assert_eq!(from, vec![(other, Some("r1".to_string()))]);
+    }
+
+    /// A forged draw labelled as carried names a seed that makes it: the
+    /// check redoes the draw from that seed, so it passes only if the seed
+    /// and results are an earlier run's the test knows of.
+    #[test]
+    fn a_draw_carried_from_no_earlier_run_is_reported() {
+        let tied = ["a", "b", "c"].map(String::from);
+        let own = seed_for(9);
+        // The candidate the forger wants, and a seed whose draw it is.
+        let wanted = &tied[(index(&own, "s", None, 4, &tied).unwrap() + 1) % 3];
+        let forged_seed = (10..)
+            .map(seed_for)
+            .find(|seed| tied[index(seed, "s", None, 4, &tied).unwrap()] == *wanted)
+            .unwrap();
+        let mut forged = seat_result(&own, wanted);
+        forged["tie_break"]["lot"]["draws"][0]["chosen_index"] =
+            serde_json::json!(tied.iter().position(|id| id == wanted));
+        forged["tie_break"]["lot"]["draws"][0]["carried_from"] =
+            serde_json::json!({"algorithm": ALGORITHM, "seed": forged_seed, "results": "r0"});
+        // A first run, or the core lane: no draw may be carried.
+        let found = check_result(&forged, "x", given(&own));
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].contains("no earlier run"), "{found:?}");
+        // A rerun of a first run that drew from another seed or results.
+        let first_run = [(seed_for(8), "r1".to_string())];
+        let rerun = Expected {
+            carried_from: &first_run,
+            ..given(&own)
+        };
+        assert_eq!(check_result(&forged, "x", rerun).len(), 1);
+        let same_seed = [(forged_seed.clone(), "r1".to_string())];
+        let rerun = Expected {
+            carried_from: &same_seed,
+            ..given(&own)
+        };
+        assert_eq!(check_result(&forged, "x", rerun).len(), 1);
+        // The run it names.
+        let named = [(forged_seed.clone(), "r0".to_string())];
+        let rerun = Expected {
+            carried_from: &named,
+            ..given(&own)
+        };
+        assert!(check_result(&forged, "x", rerun).is_empty());
     }
 
     #[test]

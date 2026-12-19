@@ -7,6 +7,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -799,6 +800,9 @@ elif args[0] == "run":
         Path(out, name).chmod(0o755)
 elif args[0] == "image" and mode == "no-images":
     sys.exit(1)
+elif args[0] == "kill" and mode == "overrun":
+    # The watchdog's SIGINT reaches the lane's runner, which stops after its running case.
+    Path(os.environ["FAKE_DOCKER_ROOT"], "interrupted").write_text(" ".join(args))
 elif args[0] in ("ps", "network", "volume") and mode == "collision":
     print("owned-by-another-run")
 elif args[0] == "compose" and "config" in args:
@@ -819,6 +823,14 @@ elif args[0] == "compose" and "run" in args and "--outputdir" in args and mode =
     sys.exit(0)
 elif args[0] == "compose" and "run" in args and "--outputdir" in args:
     lane = args[args.index("--outputdir") + 1].rsplit("/", 1)[1]
+    if mode == "overrun":
+        # A lane that runs until the watchdog interrupts it, then passes every case it ran.
+        import time
+        interrupted = Path(os.environ["FAKE_DOCKER_ROOT"], "interrupted")
+        Path(os.environ["FAKE_DOCKER_ROOT"], "lane-started").write_text(str(os.getpid()))
+        deadline = time.monotonic() + 25
+        while not interrupted.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
     output = Path(os.environ["STEP_E2E_OUTPUT_DIR"], "robot", lane, "output.xml")
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text('<robot><statistics><total><stat pass="%s" fail="0" skip="0">All Tests'
@@ -869,6 +881,18 @@ def real_step_robot():
     return None
 
 
+def lacking(case, what):
+    """Skips `case` for want of `what`, or fails it when STEP_E2E_REQUIRE_TOOLS=1.
+
+    The robot-election workflow sets it in the steps that build every tool these tests need:
+    a skip there would hide that they never ran. Other workflows that run these tests without
+    a step-robot (journeys, the tooling suites) leave it unset and skip.
+    """
+    if os.environ.get("STEP_E2E_REQUIRE_TOOLS") == "1":
+        case.fail(f"needs {what}, which STEP_E2E_REQUIRE_TOOLS=1 requires")
+    case.skipTest(f"needs {what}")
+
+
 class BatteryRunSafety(unittest.TestCase):
     """scripts/e2e/run-battery.sh over OVCS's run.sh, with fake Docker, Python and step-robot.
 
@@ -885,7 +909,7 @@ class BatteryRunSafety(unittest.TestCase):
     def setUp(self):
         real = real_step_robot()
         if real is None:
-            self.skipTest("needs a built step-robot: STEP_E2E_STEP_ROBOT or packages/target/debug/step-robot")
+            lacking(self, "a built step-robot: STEP_E2E_STEP_ROBOT or packages/target/debug/step-robot")
         temporary = tempfile.TemporaryDirectory(prefix="step-e2e-battery-test-")
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
@@ -921,9 +945,12 @@ class BatteryRunSafety(unittest.TestCase):
         self.docker.chmod(0o755)
         self.log = self.root / "docker.jsonl"
         self.python_log = self.root / "python.log"
+        # The host's Cargo settings stay out: with CARGO_TARGET_DIR exported (as a parallel
+        # cargo build or a verification script has it) the script would run the host's real
+        # step-robot from that directory instead of the fake cargo's.
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith("STEP_E2E_") and not k.startswith("STEP_ROBOT_")
-                    and k != "AWS_S3_JWKS_CACHE_POLICY"}  # fmt: skip
+                    and k not in ("AWS_S3_JWKS_CACHE_POLICY", "CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR")}  # fmt: skip
         services = re.search(r"^SERVICES=\(\n(.*?)\n\)", (ROOT / "scripts/e2e/run.sh").read_text(),
                              re.MULTILINE | re.DOTALL).group(1).split()  # fmt: skip
         self.env.update(
@@ -1088,6 +1115,61 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertIn("Failed: core", result.stderr)
         self.assertEqual(len(self.compose("down")), 1)
 
+    def test_a_lane_the_watchdog_interrupts_fails_even_when_its_cases_passed(self):
+        # Review round 5: past its budget a lane was interrupted, and its cases' outcome alone
+        # decided the run: a lane stopped after a passing case passed.
+        for tool in self.TOOLS:
+            (self.root / ".cache/backend-e2e/bin" / tool).write_text(tool)
+            (self.root / ".cache/backend-e2e/bin" / tool).chmod(0o755)
+        result = self.run_battery("--lanes", "core", "--skip-images", "--skip-build",
+                                  STEP_E2E_PROJECT=self.project("battery-overrun"), FAKE_DOCKER_MODE="overrun",
+                                  STEP_E2E_LANE_SECONDS="1")  # fmt: skip
+        container = self.project("battery-overrun") + "-robot-core"
+        self.assertEqual((self.root / "interrupted").read_text(), f"kill --signal INT {container}")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Lane core used its budget of 1 seconds", result.stderr)
+        self.assertIn("Lane core ran past its budget: it fails", result.stderr)
+        self.assertIn("Failed: core", result.stderr)
+        self.assertEqual(list(self.root.rglob(".lane-overran-*")), [])
+        # Within its budget the same lane passes.
+        (self.root / "interrupted").write_text("")
+        result = self.run_battery("--lanes", "core", "--skip-images", "--skip-build",
+                                  STEP_E2E_PROJECT=self.project("battery-overrun"), FAKE_DOCKER_MODE="overrun",
+                                  STEP_E2E_LANE_SECONDS="60")  # fmt: skip
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Failed", result.stderr)
+
+    def test_a_run_interrupted_mid_lane_leaves_no_watchdog_behind(self):
+        # Review round 4: a run interrupted mid-lane left the watchdog to kill a container
+        # later; finish stops it. The lane's budget passes after the run has ended.
+        for tool in self.TOOLS:
+            (self.root / ".cache/backend-e2e/bin" / tool).write_text(tool)
+            (self.root / ".cache/backend-e2e/bin" / tool).chmod(0o755)
+        run = subprocess.Popen([str(self.root / "scripts/e2e/run-battery.sh"), "--lanes", "core", "--skip-images",
+                                "--skip-build"], env={**self.env, "STEP_E2E_PROJECT": self.project("battery-stopped"),
+                                "FAKE_DOCKER_MODE": "overrun", "STEP_E2E_LANE_SECONDS": "8"},
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)  # fmt: skip
+        started = self.root / "lane-started"
+        try:
+            deadline = time.monotonic() + 30
+            while not started.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(started.exists(), "the lane never started")
+            time.sleep(0.2)
+            # The run is stopped, and its lane's runner dies with it: the watchdog is left.
+            run.terminate()
+            os.kill(int(started.read_text()), signal.SIGKILL)
+            run.communicate(timeout=30)
+        finally:
+            if run.poll() is None:
+                run.kill()
+                run.communicate()
+        self.assertEqual(run.returncode, 143)
+        # Past the budget, a watchdog still alive would have sent the lane its SIGINT.
+        time.sleep(10)
+        self.assertFalse((self.root / "interrupted").exists())
+        self.assertEqual([c["args"][:2] for c in self.calls() if c["args"][0] == "kill"], [])
+
     def test_a_lane_that_writes_no_output_fails_the_run(self):
         # Another lane's cases must not hide a selected lane that ran nothing.
         result = self.run_battery("--lanes", "core", "--skip-images",
@@ -1250,10 +1332,18 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_a_lane_list_of_only_commas_runs_nothing_and_fails(self):
-        for lanes in (",", ",,", " , "):
+        for lanes in (",", ",,"):
             result = self.run_battery("--dry-run-only", "--lanes", lanes)
             self.assertEqual(result.returncode, 2, lanes)
             self.assertIn("names no lane", result.stderr)
+        self.assertEqual(self.calls(), [])
+
+    def test_a_lane_list_with_spaces_is_refused_rather_than_dropping_a_lane(self):
+        # Review round 5: "core, stack" ran core alone, since " stack" matched no lane.
+        for lanes in ("core, stack", " core", "core ,stack", " , ", "core,stack "):
+            result = self.run_battery("--dry-run-only", "--lanes", lanes)
+            self.assertEqual(result.returncode, 2, (lanes, result.stderr))
+            self.assertIn("without spaces", result.stderr)
         self.assertEqual(self.calls(), [])
 
     def test_a_shard_that_selects_nothing_fails_even_unfiltered(self):
@@ -1399,7 +1489,7 @@ class BatteryRunSafety(unittest.TestCase):
         result = self.run_battery("--lanes", "stack,browser", "--build-only", "--skip-build",
                                   "--save-images", str(archives), STEP_E2E_PROJECT=self.project("battery-save"))  # fmt: skip
         if result.returncode and "zstd" in result.stderr:
-            self.skipTest("needs zstd")
+            lacking(self, "zstd")
         self.assertEqual(result.returncode, 0, result.stderr)
         saves = [c["args"] for c in self.calls() if c["args"][0] == "save"]
         self.assertEqual(saves[0][1:], ["runtime:local"])
@@ -1413,18 +1503,21 @@ class BatteryRunSafety(unittest.TestCase):
         reused.write_text(f'#!/bin/sh\necho "reused $*" >> "$FAKE_PYTHON_LOG"\nexec "{self.step_robot}" "$@"\n')
         reused.chmod(0o755)
         fake_cargo = self.root / "fakebin/cargo"
+        # Like cargo, it builds into CARGO_TARGET_DIR (relative to packages/), else target.
         fake_cargo.write_text(
-            '#!/bin/sh\necho "cargo $* in $(pwd)" >> "$FAKE_PYTHON_LOG"\n'
-            'mkdir -p target/debug && cp "$FAKE_STEP_ROBOT_SOURCE" target/debug/step-robot\n'
+            '#!/bin/sh\necho "cargo $* in $(pwd) into ${CARGO_TARGET_DIR:-target}" >> "$FAKE_PYTHON_LOG"\n'
+            'target=${CARGO_TARGET_DIR:-target}\n'
+            'mkdir -p "$target/debug" && cp "$FAKE_STEP_ROBOT_SOURCE" "$target/debug/step-robot"\n'
         )  # fmt: skip
         fake_cargo.chmod(0o755)
         (self.root / "packages").mkdir()
         unnamed = {**self.env, "FAKE_STEP_ROBOT_SOURCE": str(self.step_robot)}
         unnamed.pop("STEP_E2E_STEP_ROBOT")
 
-        def run(*args):
+        def run(*args, **environment):
             self.python_log.unlink(missing_ok=True)
-            result = subprocess.run([str(self.root / "scripts/e2e/run-battery.sh"), *args], env=unnamed,
+            result = subprocess.run([str(self.root / "scripts/e2e/run-battery.sh"), *args],
+                                    env={**unnamed, **environment},
                                     capture_output=True, text=True, timeout=30, check=False)  # fmt: skip
             self.assertEqual(result.returncode, 0, result.stderr)
             return self.python_log.read_text()
@@ -1435,9 +1528,17 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertNotIn("cargo ", logged)
         # Otherwise this checkout's, built with cargo in packages/.
         logged = run("--dry-run-only", "--lanes", "core")
-        self.assertIn(f"cargo build --locked --quiet -p step-robot in {self.root / 'packages'}", logged)
+        self.assertIn(f"cargo build --locked --quiet -p step-robot in {self.root / 'packages'} into target", logged)
         self.assertNotIn("reused ", logged)
         self.assertIn("check-harness", logged)
+        # Review round 5: the build honours CARGO_TARGET_DIR, absolute or relative to packages/,
+        # and runs the step-robot it built there.
+        for target, built in ((str(self.root / "elsewhere"), self.root / "elsewhere"),
+                              ("relative", self.root / "packages/relative")):  # fmt: skip
+            logged = run("--dry-run-only", "--lanes", "core", CARGO_TARGET_DIR=target)
+            self.assertIn(f"into {target}", logged)
+            self.assertTrue((built / "debug/step-robot").is_file(), built)
+            self.assertIn("check-harness", logged)
         # A reused step-robot that cannot run here (another platform) is built instead.
         reused.write_text("#!/bin/sh\nexit 126\n")
         logged = run("--dry-run-only", "--skip-build", "--lanes", "core")
@@ -1462,6 +1563,28 @@ class BatteryRunSafety(unittest.TestCase):
                                   STEP_E2E_PROJECT=self.project("battery-issuer-tool"))  # fmt: skip
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(f"Missing battery tool(s): {missing}", result.stderr)
+
+
+class MissingTools(unittest.TestCase):
+    """Review round 5: without a built step-robot the battery tests skipped, under CI too."""
+
+    def test_a_missing_tool_skips_locally_and_fails_under_ci(self):
+        from unittest.mock import patch
+
+        case = BatteryRunSafety("test_saved_images_split_the_stack_from_the_portals")
+        with patch(f"{__name__}.real_step_robot", return_value=None):
+            with patch.dict(os.environ, {"STEP_E2E_REQUIRE_TOOLS": "1"}):
+                try:
+                    case.setUp()
+                except unittest.SkipTest as skipped:
+                    self.fail(f"skipped under CI: {skipped}")
+                except case.failureException as failure:
+                    self.assertIn("which STEP_E2E_REQUIRE_TOOLS=1 requires", str(failure))
+                else:
+                    self.fail("set up without a step-robot")
+            with patch.dict(os.environ, {"STEP_E2E_REQUIRE_TOOLS": ""}):
+                with self.assertRaises(unittest.SkipTest):
+                    case.setUp()
 
 
 if __name__ == "__main__":

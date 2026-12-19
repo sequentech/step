@@ -24,7 +24,8 @@ services:
   # (packages/step-robot/tests/harness_tools.rs checks the sum).
   windmill:
     # Two CPUs: with one, a long import starves the task-queue lease renewal and
-    # Windmill stops its own worker mid-task. Peaks of 807 to 998 MiB.
+    # Windmill stops its own worker mid-task. Peaks of 807 to 998 MiB, judged
+    # against this limit only.
     cpus: 2.0
     mem_limit: 2560m
     environment:
@@ -101,8 +102,6 @@ services:
       ELECTORAL_LOG_PG_DATABASE: ${ELECTORAL_LOG_PG_DATABASE}
       ELECTORAL_LOG_PG_SSLMODE: ${ELECTORAL_LOG_PG_SSLMODE}
       STEP_ROBOT_BENCHMARK_HISTORY: ${STEP_ROBOT_BENCHMARK_HISTORY:-}
-      # true when this run records the history: an unjudged value then fails.
-      STEP_ROBOT_BENCHMARK_RECORD: ${STEP_ROBOT_BENCHMARK_RECORD:-false}
       # The stores the benchmarks size (step-robot's benchmark_storage): the ballot box and
       # the electoral log share each event's electoral-log database, which the base
       # database's electoral_log_events names; the bulletin board keeps its

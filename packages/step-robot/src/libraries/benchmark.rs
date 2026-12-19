@@ -14,14 +14,18 @@
 //! (lower is better) scales inversely with that rate, a rate (higher is better)
 //! proportionally. An *absolute* metric (bytes, MiB) is compared as measured.
 //!
-//! A case calibrates before and after its measured work, and its *drift* is
-//! how far the farther of the two rates moved. Up to [`MAX_CALIBRATION_DRIFT`]
-//! the case is judged as it is; beyond, each normalised value is judged with
-//! its tolerance widened by the drift; beyond [`MAX_JUDGED_DRIFT`] the
-//! runner's speed changed too much to judge anything by it, and the case's
-//! normalised values are `unjudged`: reported, never recorded, and failing a
-//! run that records (the history must not stop silently). Absolute values are
-//! judged whatever the drift.
+//! A case calibrates on a quiet host: before its work, once the stack has
+//! gone idle, and after it, once the stack has gone idle again (the run
+//! script samples the services' CPU; see `benchmark_case`). A normalised value
+//! is scaled once, by the mean of its own calibration's two rates, and its
+//! *drift* is how far that rate moved between them. The mean is within half
+//! the drift of either rate, so the value's tolerance is widened by half its
+//! drift, the total never past the metric's largest tolerance. Beyond
+//! [`MAX_DRIFT`] the runner's speed changed too much to judge by it: the case
+//! calibrates once more, and when the drift is still beyond the bound the
+//! value is `unjudged`, which fails its case on every run ("the runner is too
+//! noisy to judge"), report-only values included, and nothing of the case is
+//! recorded. Absolute values are judged whatever the drift.
 //!
 //! [`judge`] compares a value with the median of the recorded values of its
 //! key (the last [`KEPT_RUNS`]), after scaling them to this runner, by the
@@ -42,6 +46,14 @@
 //!   "calibration": {"before": 1.0, "after": 1.0, "multi_before": 1.0, "multi_after": 1.0},
 //!   "drift": 0.03,
 //!   "unjudged": false,
+//!   "cases": [{
+//!     "case": "<Robot test name>",
+//!     "calibration": {"before": {"single": 1.0, "multi": 1.0}, "after": {"single": 1.0, "multi": 1.0}},
+//!     "drift": {"single": 0.01, "multi": 0.03},
+//!     "remeasured": false,
+//!     "idle": {"before": {"waited_seconds": 4.0, "idle": true, "cores": 0.08},
+//!              "after": {"waited_seconds": 31.0, "idle": true, "cores": 0.11}}
+//!   }],
 //!   "metrics": [{
 //!     "key": "<product>/<shape>/<metric>",
 //!     "case": "<Robot test name>",
@@ -60,8 +72,16 @@
 //! ```
 //!
 //! `calibration` holds the first case's rates before its work and the last
-//! case's after it; `drift` is the largest drift of any case, and `unjudged`
-//! is true when any case's values were unjudged. A metric's `allowed` and
+//! case's after it; `drift` is the largest drift of any case (of the
+//! calibrations its normalised values use), and `unjudged` is true when any
+//! case's values were unjudged. Each of `cases` holds a case's rates, the
+//! drift of each, whether it calibrated after its work a second time, and how
+//! long it waited for the stack to go idle before each calibration: `idle` is
+//! false when the stack was still busy at the end of the wait (it calibrated
+//! anyway) and null when no CPU samples said (`cores` is the sampled
+//! services' CPU, in cores, at the end of the wait). A case that calibrated
+//! again after its work also keeps the first of the two as `first_after`, in
+//! `calibration` and `idle`; `after` is the one it was judged with. A metric's `allowed` and
 //! `tolerance` are null when nothing bounds the value (`no-baseline`,
 //! `report-only`, `unjudged`, `missing`); its `drift` is the widening its
 //! tolerance got, or null; `recorded` holds the values the run was judged
@@ -81,11 +101,11 @@ pub const VERSION: u64 = 1;
 pub const KEPT_RUNS: usize = 5;
 /// How many recorded values a key needs before a value can fail against them.
 pub const MIN_RECORDED: usize = 3;
-/// The most a calibration may move during a case for it to be judged as is.
-pub const MAX_CALIBRATION_DRIFT: f64 = 0.05;
 /// The most a calibration may move during a case for its normalised values
-/// to be judged at all (with their tolerance widened by the drift).
-pub const MAX_JUDGED_DRIFT: f64 = 0.25;
+/// to be judged at all (with their tolerance widened by half the drift). Both
+/// calibrations are taken with the stack idle, so a larger move is the runner
+/// itself changing speed: other work on it, or throttling.
+pub const MAX_DRIFT: f64 = 0.10;
 /// The least growth of a peak that fails a memory benchmark.
 pub const MEMORY_TOLERANCE: f64 = 0.10;
 /// The most the recorded peaks' spread widens [`MEMORY_TOLERANCE`] to.
@@ -358,8 +378,9 @@ pub enum Verdict {
     Worse,
     /// Reported, not judged.
     ReportOnly,
-    /// Measured while the runner's speed moved by more than
-    /// [`MAX_JUDGED_DRIFT`]: neither judged nor recorded.
+    /// A normalised value measured while its calibration moved by more than
+    /// [`MAX_DRIFT`], twice: neither judged nor recorded, and failing its
+    /// case (the runner is too noisy to judge).
     Unjudged,
     /// Required by the case and not measured.
     Missing,
@@ -381,7 +402,10 @@ impl Verdict {
 
     /// Whether the verdict fails the case.
     pub fn fails(self) -> bool {
-        matches!(self, Verdict::Slower | Verdict::Worse | Verdict::Missing)
+        matches!(
+            self,
+            Verdict::Slower | Verdict::Worse | Verdict::Missing | Verdict::Unjudged
+        )
     }
 
     /// Whether the value may join the recorded history.
@@ -406,7 +430,8 @@ pub struct Judgement {
     pub allowed: Option<f64>,
     /// The share of the median the bound allows.
     pub tolerance: Option<f64>,
-    /// How much the case's drift widened the tolerance.
+    /// How much the drift of the value's calibration widened the tolerance
+    /// (half the drift, less what the metric's largest tolerance cut off).
     pub drift: Option<f64>,
     /// The recorded values, scaled to this runner.
     pub recorded: Vec<f64>,
@@ -436,11 +461,9 @@ impl Rates {
         }
     }
 
-    /// How far the farther rate moved by `after`. It counts for every
-    /// normalised value: other work that takes the host's cores also slows
-    /// the CPU-capped services, though one core's rate does not show it.
-    pub fn drift(&self, after: &Self) -> f64 {
-        drift(self.single, after.single).max(drift(self.multi, after.multi))
+    /// How far the rate `calibration` names moved by `after`.
+    pub fn drift(&self, after: &Self, calibration: Calibration) -> f64 {
+        drift(self.of(calibration), after.of(calibration))
     }
 }
 
@@ -536,9 +559,14 @@ pub fn scaled(metric: &Metric, recorded: &Recorded, calibration: Option<f64>) ->
 }
 
 /// Judges `value`, measured with `calibration` (the mean before and after the
-/// case of the metric's own calibration rate) during a case whose rates
-/// drifted by `drift` (see [`Rates::drift`]), against the `recorded` values of
-/// its key.
+/// case of the metric's own calibration rate, taken on a quiet host) while
+/// that rate drifted by `drift` (see [`Rates::drift`]), against the
+/// `recorded` values of its key.
+///
+/// A normalised value is scaled once, by `calibration`, and its tolerance
+/// widened by half the drift (the mean is that close to either rate), the
+/// total no more than the rule's `max_tolerance`. Beyond [`MAX_DRIFT`] it is
+/// `unjudged`, report-only values included.
 pub fn judge(
     metric: &Metric,
     value: f64,
@@ -554,38 +582,37 @@ pub fn judge(
     let normalised = matches!(metric.kind, Kind::Normalised(_));
     // NaN (no calibration) is as far as a drift goes.
     let drift = if drift.is_nan() { f64::INFINITY } else { drift };
-    let widened = (normalised && drift > MAX_CALIBRATION_DRIFT).then_some(drift);
-    let judged = |verdict, allowed: Option<f64>, tolerance: Option<f64>| Judgement {
-        verdict,
-        allowed,
-        tolerance,
-        drift: if allowed.is_some() { widened } else { None },
-        recorded: shown.clone(),
-    };
+    let judged =
+        |verdict, allowed: Option<f64>, tolerance: Option<f64>, widened: Option<f64>| Judgement {
+            verdict,
+            allowed,
+            tolerance,
+            drift: widened.filter(|widened| allowed.is_some() && *widened > 0.0),
+            recorded: shown.clone(),
+        };
     let beyond = |allowed: f64| match metric.direction {
         Direction::Lower if value > allowed => Verdict::Slower,
         Direction::Higher if value < allowed => Verdict::Worse,
         _ => Verdict::Within,
     };
-    if metric.rule == Rule::ReportOnly {
-        return judged(Verdict::ReportOnly, None, None);
-    }
-    if normalised && drift > MAX_JUDGED_DRIFT {
-        return judged(Verdict::Unjudged, None, None);
+    if normalised && drift > MAX_DRIFT {
+        return judged(Verdict::Unjudged, None, None, None);
     }
     match metric.rule {
-        Rule::ReportOnly => judged(Verdict::ReportOnly, None, None),
+        Rule::ReportOnly => judged(Verdict::ReportOnly, None, None, None),
         Rule::Recorded {
             tolerance,
             max_tolerance,
             slack,
         } => {
             if scaled_values.len() < MIN_RECORDED {
-                return judged(Verdict::NoBaseline, None, None);
+                return judged(Verdict::NoBaseline, None, None, None);
             }
             let typical = median(&mut scaled_values);
-            let tolerance =
-                tolerance.max(spread(&scaled_values).min(max_tolerance)) + widened.unwrap_or(0.0);
+            let steady = tolerance.max(spread(&scaled_values).min(max_tolerance));
+            let widening = if normalised { drift / 2.0 } else { 0.0 };
+            let tolerance = (steady + widening).min(max_tolerance.max(steady));
+            let widened = tolerance - steady;
             let allowed = match metric.direction {
                 Direction::Lower => (typical * (1.0 + tolerance)).max(typical + slack),
                 Direction::Higher => (typical * (1.0 - tolerance)).min(typical - slack),
@@ -595,7 +622,12 @@ pub fn judge(
             } else {
                 tolerance
             };
-            judged(beyond(allowed), Some(allowed), Some(tolerance))
+            judged(
+                beyond(allowed),
+                Some(allowed),
+                Some(tolerance),
+                Some(widened),
+            )
         }
         Rule::Memory {
             limit_mib,
@@ -620,10 +652,7 @@ pub fn judge(
                 (Verdict::Within, None, Footprint::Process) => Verdict::NoBaseline,
                 (verdict, _, _) => verdict,
             };
-            Judgement {
-                drift: None,
-                ..judged(verdict, Some(allowed), tolerance)
-            }
+            judged(verdict, Some(allowed), tolerance, None)
         }
     }
 }
@@ -655,10 +684,25 @@ pub fn recorded(history: &Json, key: &str) -> Vec<Recorded> {
         .collect()
 }
 
-/// `history` with `entries` appended, keeping the last [`KEPT_RUNS`] of each key.
+/// `history` with `entries` appended, keeping the last [`KEPT_RUNS`] of each
+/// key. An entry of a commit the history already holds a value of the same
+/// key from is left out: a re-run of a recording run (a push's second attempt)
+/// must not count one commit twice.
 pub fn with_entries(history: &Json, entries: &[Json]) -> Json {
     let mut all: Vec<Json> = history["entries"].as_array().cloned().unwrap_or_default();
-    all.extend(entries.iter().cloned());
+    let recorded = |entry: &Json| {
+        let commit = entry["commit"].as_str().unwrap_or_default();
+        !commit.is_empty()
+            && all
+                .iter()
+                .any(|known| known["key"] == entry["key"] && known["commit"] == commit)
+    };
+    let new: Vec<Json> = entries
+        .iter()
+        .filter(|entry| !recorded(entry))
+        .cloned()
+        .collect();
+    all.extend(new);
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for entry in &all {
         *counts.entry(entry["key"].to_string()).or_default() += 1;
@@ -715,16 +759,24 @@ pub fn history_problems(history: &Json) -> Vec<String> {
     problems
 }
 
-/// The history document at `path`; an empty history when there is none.
+/// The history document at `path`; an empty history when no path is named.
 ///
 /// # Errors
-/// When the file exists but is not a valid history document (see
-/// [`history_problems`]): it fails closed, and is replaced deliberately (see
-/// "Benchmarks" in the battery's run guide), never by a run's own values.
+/// When the path names no file, or a file that is not a valid history
+/// document (see [`history_problems`]): it fails closed, and is replaced
+/// deliberately (see "Benchmarks" in the battery's run guide), never by a
+/// run's own values. A run with no history yet names none.
 pub fn read_history(path: Option<&Path>) -> anyhow::Result<Json> {
-    let Some(path) = path.filter(|path| path.is_file()) else {
+    let Some(path) = path else {
         return Ok(empty_history());
     };
+    if !path.is_file() {
+        anyhow::bail!(
+            "{} names no file: a run without a recorded history leaves {} unset",
+            path.display(),
+            "STEP_ROBOT_BENCHMARK_HISTORY"
+        );
+    }
     let history: Json = serde_json::from_str(&std::fs::read_to_string(path)?)
         .map_err(|error| anyhow::anyhow!("{} is not JSON: {error}", path.display()))?;
     let problems = history_problems(&history);
@@ -822,8 +874,8 @@ pub fn summary(run: &Json) -> String {
     let mut text = String::new();
     if run["unjudged"] == json!(true) || has(Verdict::Unjudged) {
         text.push_str(&format!(
-            "**Unjudged:** the runner's speed moved by more than {:.0}% during a case, so its normalised values were neither judged nor recorded (`unjudged` below). A run that records the history fails on it.\n\n",
-            MAX_JUDGED_DRIFT * 100.0
+            "**Runner too noisy to judge:** a case's calibration moved by more than {:.0}% between its calibrations on the idle stack, and again when measured once more, so its normalised values were neither judged nor recorded (`unjudged` below) and the case failed. Run it again on a quieter runner.\n\n",
+            MAX_DRIFT * 100.0
         ));
     }
     if has(Verdict::Missing) {
@@ -850,7 +902,7 @@ pub fn summary(run: &Json) -> String {
         };
         if let Some(drift) = metric["drift"].as_f64() {
             marked.push_str(&format!(
-                " (tolerance widened by the drift, {:.1}%)",
+                " (tolerance widened by {:.1} points for the runner's drift)",
                 drift * 100.0
             ));
         }
@@ -871,6 +923,40 @@ pub fn summary(run: &Json) -> String {
             "| `{}` | {value} | {allowed} | {marked} |\n",
             metric["key"].as_str().unwrap_or_default(),
         ));
+    }
+    let cases: Vec<&Json> = run["cases"].as_array().into_iter().flatten().collect();
+    if !cases.is_empty() {
+        let percent = |value: &Json| {
+            value
+                .as_f64()
+                .map_or("–".to_string(), |value| format!("{:.1}%", value * 100.0))
+        };
+        let wait = |idle: &Json| {
+            let seconds = idle["waited_seconds"].as_f64().unwrap_or_default();
+            match idle["idle"].as_bool() {
+                Some(true) => format!("{seconds:.0} s"),
+                Some(false) => format!("**{seconds:.0} s, still busy**"),
+                None => "not sampled".to_string(),
+            }
+        };
+        text.push_str(
+            "\n| Case | Wait for the idle stack, before | after | Drift, one core | all cores |\n| --- | ---: | ---: | ---: | ---: |\n",
+        );
+        for case in cases {
+            let remeasured = if case["remeasured"] == json!(true) {
+                " (calibrated again)"
+            } else {
+                ""
+            };
+            text.push_str(&format!(
+                "| {}{remeasured} | {} | {} | {} | {} |\n",
+                case["case"].as_str().unwrap_or_default(),
+                wait(&case["idle"]["before"]),
+                wait(&case["idle"]["after"]),
+                percent(&case["drift"]["single"]),
+                percent(&case["drift"]["multi"]),
+            ));
+        }
     }
     if has(Verdict::NoBaseline) {
         text.push_str(&format!(
@@ -902,46 +988,139 @@ pub struct MemoryPeak {
     pub oom_kills: u64,
 }
 
+/// One sample line of a service:
+/// `<unix ms>\t<service>\t<working set bytes>\t<limit bytes, 0 for none>\t<OOM kills so far>\t<CPU microseconds so far, - when unknown>`
+/// (older samplers wrote no CPU column).
+#[derive(Clone, Debug, PartialEq)]
+struct Sample<'a> {
+    at: u64,
+    service: &'a str,
+    bytes: u64,
+    limit: u64,
+    kills: u64,
+    cpu_us: Option<u64>,
+}
+
+fn samples(text: &str) -> impl Iterator<Item = Sample<'_>> {
+    text.lines().filter_map(|line| {
+        let fields: Vec<&str> = line.split('\t').collect();
+        let (at, service, bytes, limit, kills, cpu) = match fields[..] {
+            [at, service, bytes, limit, kills] => (at, service, bytes, limit, kills, None),
+            [at, service, bytes, limit, kills, cpu] => {
+                (at, service, bytes, limit, kills, Some(cpu))
+            }
+            _ => return None,
+        };
+        Some(Sample {
+            at: at.parse().ok()?,
+            service,
+            bytes: bytes.parse().ok()?,
+            limit: limit.parse().ok()?,
+            kills: kills.parse().ok()?,
+            cpu_us: cpu.and_then(|cpu| cpu.parse().ok()),
+        })
+    })
+}
+
 /// Each service's memory between `start_ms` and `end_ms` (Unix milliseconds)
-/// in the samples the run script writes, one line per service and sample:
-/// `<unix ms>\t<service>\t<working set bytes>\t<limit bytes, 0 for none>\t<OOM kills so far>`.
-/// The working set is the cgroup's `memory.current` less its inactive file
-/// cache, as `docker stats` shows it. OOM kills count from the last sample
-/// before the window.
-pub fn memory_peaks(samples: &str, start_ms: u64, end_ms: u64) -> BTreeMap<String, MemoryPeak> {
+/// in the samples the run script writes, one line per service and sample (see
+/// [`Sample`]). The working set is the cgroup's `memory.current` less its
+/// inactive file cache, as `docker stats` shows it. OOM kills count from the
+/// last sample before the window.
+pub fn memory_peaks(
+    samples_text: &str,
+    start_ms: u64,
+    end_ms: u64,
+) -> BTreeMap<String, MemoryPeak> {
     let mut peaks: BTreeMap<String, MemoryPeak> = BTreeMap::new();
     let mut before: BTreeMap<String, u64> = BTreeMap::new();
-    for line in samples.lines() {
-        let fields: Vec<&str> = line.split('\t').collect();
-        let [at, service, bytes, limit, kills] = fields[..] else {
-            continue;
-        };
-        let (Ok(at), Ok(bytes), Ok(limit), Ok(kills)) = (
-            at.parse::<u64>(),
-            bytes.parse::<u64>(),
-            limit.parse::<u64>(),
-            kills.parse::<u64>(),
-        ) else {
-            continue;
-        };
-        if at < start_ms {
-            before.insert(service.to_string(), kills);
+    for sample in samples(samples_text) {
+        if sample.at < start_ms {
+            before.insert(sample.service.to_string(), sample.kills);
             continue;
         }
-        if at > end_ms {
+        if sample.at > end_ms {
             continue;
         }
-        let base = before.get(service).copied().unwrap_or(0);
-        let peak = peaks.entry(service.to_string()).or_insert(MemoryPeak {
-            peak: 0,
-            limit: None,
-            oom_kills: 0,
-        });
-        peak.peak = peak.peak.max(bytes);
-        peak.limit = (limit > 0).then_some(limit);
-        peak.oom_kills = peak.oom_kills.max(kills.saturating_sub(base));
+        let base = before.get(sample.service).copied().unwrap_or(0);
+        let peak = peaks
+            .entry(sample.service.to_string())
+            .or_insert(MemoryPeak {
+                peak: 0,
+                limit: None,
+                oom_kills: 0,
+            });
+        peak.peak = peak.peak.max(sample.bytes);
+        peak.limit = (sample.limit > 0).then_some(sample.limit);
+        peak.oom_kills = peak.oom_kills.max(sample.kills.saturating_sub(base));
     }
     peaks
+}
+
+/// The time of the last sample, in Unix milliseconds.
+pub fn last_sample_ms(samples_text: &str) -> Option<u64> {
+    samples(samples_text).map(|sample| sample.at).max()
+}
+
+/// The sampler's interval in seconds, from its `#\tinterval\t<seconds>` line;
+/// one second when it names none.
+pub fn sample_interval(samples_text: &str) -> f64 {
+    samples_text
+        .lines()
+        .find_map(|line| {
+            line.strip_prefix("#\tinterval\t")?
+                .trim()
+                .parse::<f64>()
+                .ok()
+        })
+        .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+        .unwrap_or(1.0)
+}
+
+/// Whether any sample says how much CPU its service used.
+pub fn has_cpu_samples(samples_text: &str) -> bool {
+    samples(samples_text).any(|sample| sample.cpu_us.is_some())
+}
+
+/// The CPU the sampled services used together between `start_ms` and
+/// `end_ms`, in cores: each service's CPU time between its first and last
+/// sample of the window over the time between them. Only services sampled
+/// over at least `min_span_ms` of the window count; `None` when none was. A
+/// service whose CPU time went down restarted during the window, which is not
+/// idle: its share is infinite.
+pub fn busy_cores(samples_text: &str, start_ms: u64, end_ms: u64, min_span_ms: u64) -> Option<f64> {
+    // Each service's first and last (time, CPU time) of the window.
+    type Span = ((u64, u64), (u64, u64));
+    let mut spans: BTreeMap<&str, Span> = BTreeMap::new();
+    for sample in samples(samples_text) {
+        let Some(cpu) = sample.cpu_us else { continue };
+        if sample.at < start_ms || sample.at > end_ms {
+            continue;
+        }
+        spans
+            .entry(sample.service)
+            .and_modify(|(first, last)| {
+                if sample.at < first.0 {
+                    *first = (sample.at, cpu);
+                }
+                if sample.at >= last.0 {
+                    *last = (sample.at, cpu);
+                }
+            })
+            .or_insert(((sample.at, cpu), (sample.at, cpu)));
+    }
+    let shares: Vec<f64> = spans
+        .values()
+        .filter(|(first, last)| last.0.saturating_sub(first.0) >= min_span_ms.max(1))
+        .map(|(first, last)| {
+            if last.1 < first.1 {
+                f64::INFINITY
+            } else {
+                (last.1 - first.1) as f64 / 1000.0 / (last.0 - first.0) as f64
+            }
+        })
+        .collect();
+    (!shares.is_empty()).then(|| shares.iter().sum())
 }
 
 /// The services the sampler watches and each one's memory limit in bytes (0
@@ -1093,63 +1272,131 @@ mod tests {
         assert!((judged.allowed.unwrap() - 132.0).abs() < 1e-9);
     }
 
-    /// Review round 4: a drift over 5% discarded every normalised value and
-    /// the case passed. A drift up to 25% is judged, its tolerance widened by
-    /// the drift; past it the value is unjudged, and never recorded.
+    /// The measured OVCS 100,000-ballot tallies (run guide, "Measured"): 245,
+    /// 249 and 233 s, on a runner signing about 9,500 times a second on one core.
+    fn measured_tallies() -> Vec<Recorded> {
+        vec![at(245.0, 9_500.0), at(249.0, 9_500.0), at(233.0, 9_500.0)]
+    }
+
+    /// Review round 5: the drift both rescaled the baseline and widened the
+    /// tolerance by all of it, so at 10% drift a tally 20% slower than the
+    /// runner's own baseline passed. The value is scaled once, by the mean
+    /// rate, and its tolerance widened by half the drift.
     #[test]
-    fn a_drifting_calibration_widens_the_tolerance_and_past_a_bound_leaves_the_value_unjudged() {
-        let recorded = runs(100.0, 1000.0, 3);
-        // 4%: as is.
-        let steady = judge(&time(), 111.0, Some(1000.0), &recorded, 0.04);
-        assert_eq!(steady.verdict, Verdict::Slower);
-        assert_eq!(steady.drift, None);
-        // 12%: 10% + 12% = 22% allowed, and a 30% slower tally still fails.
-        let drifting = judge(&time(), 121.0, Some(1000.0), &recorded, 0.12);
-        assert_eq!(drifting.verdict, Verdict::Within);
-        assert_eq!(drifting.drift, Some(0.12));
-        assert!((drifting.allowed.unwrap() - 122.0).abs() < 1e-9);
-        assert_eq!(
-            judge(&time(), 130.0, Some(1000.0), &recorded, 0.12).verdict,
-            Verdict::Slower
+    fn a_twenty_percent_tally_regression_at_ten_percent_drift_fails() {
+        let tally = time();
+        // Before the case 9,500 signatures a second, after it 8,550: 10%.
+        let (before, after) = (9_500.0, 8_550.0);
+        let drift = super::drift(before, after);
+        assert!((drift - 0.10).abs() < 1e-9);
+        let mean = (before + after) / 2.0;
+        let judged = judge(&tally, 0.0, Some(mean), &measured_tallies(), drift);
+        // The median, 245 s, scaled to the mean rate once.
+        let baseline = 245.0 * 9_500.0 / mean;
+        // The tallies' spread (249 / 233, 6.9%) is under 10%: 10% + 5% = 15%.
+        assert!(
+            (judged.tolerance.unwrap() - 0.15).abs() < 1e-9,
+            "{judged:?}"
         );
-        // Past 25%: unjudged, not failing by itself, never recorded.
-        let unjudged = judge(&time(), 500.0, Some(1000.0), &recorded, 0.26);
-        assert_eq!(unjudged.verdict, Verdict::Unjudged);
-        assert!(!unjudged.verdict.fails());
-        assert!(!unjudged.verdict.records());
+        assert!((judged.drift.unwrap() - 0.05).abs() < 1e-9);
+        assert!((judged.allowed.unwrap() - baseline * 1.15).abs() < 1e-9);
+        let verdict =
+            |seconds: f64| judge(&tally, seconds, Some(mean), &measured_tallies(), drift).verdict;
+        assert_eq!(verdict(baseline), Verdict::Within);
+        assert_eq!(verdict(baseline * 1.14), Verdict::Within);
+        assert_eq!(verdict(baseline * 1.20), Verdict::Slower);
+        // The old rule allowed it: 10% + the whole 10% drift over the same baseline.
+        let old_allowed = baseline * (1.0 + 0.10 + drift);
+        assert!(baseline * 1.20 <= std::hint::black_box(old_allowed) + 1e-9);
+    }
+
+    /// Review round 5: the widening never takes a tolerance past the metric's
+    /// largest, and casts per second can no longer drop 41%.
+    #[test]
+    fn the_widened_tolerance_stops_at_the_metric_s_largest() {
+        let rate = Metric::new(
+            "casts_per_second",
+            Unit::BallotsPerSecond,
+            Direction::Higher,
+            Kind::Normalised(Calibration::MultiCore),
+            LOAD_RULE,
+        );
+        // The measured loads: 39.5 and 41.6 casts a second, and a slow third.
+        let recorded = [at(39.5, 92_000.0), at(41.6, 92_000.0), at(30.0, 92_000.0)];
+        // Their spread (41.6 / 30, 39%) already takes the tolerance to 30%: a
+        // 9% drift widens it no further.
+        let judged = judge(&rate, 30.0, Some(92_000.0), &recorded, 0.09);
+        assert!(
+            (judged.tolerance.unwrap() - 0.30).abs() < 1e-9,
+            "{judged:?}"
+        );
+        assert_eq!(judged.drift, None);
+        assert!((judged.allowed.unwrap() - 39.5 * 0.70).abs() < 1e-9);
         assert_eq!(
-            judge(&time(), 100.0, Some(1000.0), &recorded, f64::NAN).verdict,
+            judge(&rate, 39.5 * 0.69, Some(92_000.0), &recorded, 0.09).verdict,
+            Verdict::Worse
+        );
+        // A steady history: 15% + 4.5% at a 9% drift.
+        let steady = [at(39.5, 92_000.0), at(41.6, 92_000.0), at(40.0, 92_000.0)];
+        let judged = judge(&rate, 30.0, Some(92_000.0), &steady, 0.09);
+        assert!(
+            (judged.tolerance.unwrap() - 0.195).abs() < 1e-9,
+            "{judged:?}"
+        );
+        assert_eq!(judged.verdict, Verdict::Worse);
+    }
+
+    /// Review round 5: past the bound a value is unjudged, which fails its
+    /// case on every run and is never recorded; report-only values too.
+    #[test]
+    fn past_the_drift_bound_every_normalised_value_is_unjudged_and_fails() {
+        let recorded = measured_tallies();
+        let judged = judge(&time(), 245.0, Some(9_500.0), &recorded, MAX_DRIFT);
+        assert_eq!(judged.verdict, Verdict::Within);
+        assert!((judged.drift.unwrap() - MAX_DRIFT / 2.0).abs() < 1e-9);
+        for metric in [time(), time().report_only()] {
+            let judged = judge(&metric, 245.0, Some(9_500.0), &recorded, 0.101);
+            assert_eq!(judged.verdict, Verdict::Unjudged, "{metric:?}");
+            assert!(judged.verdict.fails());
+            assert!(!judged.verdict.records());
+            assert_eq!(judged.allowed, None);
+        }
+        assert_eq!(
+            judge(&time(), 245.0, Some(9_500.0), &recorded, f64::NAN).verdict,
             Verdict::Unjudged
+        );
+        // Below the bound a report-only value is reported, whatever its value.
+        assert_eq!(
+            judge(&time().report_only(), 1e9, Some(9_500.0), &recorded, 0.09).verdict,
+            Verdict::ReportOnly
         );
         // Absolute values are judged whatever the drift.
         let storage = Metric::storage("ballot_box_bytes_per_ballot");
-        let bytes = vec![absolute(1000.0); 3];
-        let judged = judge(&storage, 1030.0, None, &bytes, 0.9);
+        let bytes = vec![absolute(2_159.0); 3];
+        let judged = judge(&storage, 2_159.0 * 1.03, None, &bytes, 0.9);
         assert_eq!(judged.verdict, Verdict::Slower);
         assert_eq!(judged.drift, None);
         assert_eq!(
-            judge(&storage, 1020.0, None, &bytes, 0.9).verdict,
+            judge(&storage, 2_152.0, None, &bytes, 0.9).verdict,
             Verdict::Within
         );
     }
 
+    /// Review round 5: a metric is judged by the drift of its own
+    /// calibration: a single-core time by the one-core rate only.
     #[test]
-    fn the_farther_rate_is_the_drift() {
+    fn each_calibration_has_its_own_drift() {
         let before = Rates {
-            single: 10_000.0,
-            multi: 90_000.0,
+            single: 9_500.0,
+            multi: 92_000.0,
         };
-        // A build on the host took the cores; one core still signed as fast.
+        // Other work on the host took cores; one core still signed as fast.
         let busy = Rates {
-            single: 10_100.0,
-            multi: 81_000.0,
-        };
-        assert!((before.drift(&busy) - 0.1).abs() < 1e-9);
-        let slower_core = Rates {
             single: 9_400.0,
-            multi: 89_000.0,
+            multi: 69_000.0,
         };
-        assert!((before.drift(&slower_core) - 0.06).abs() < 1e-9);
+        assert!((before.drift(&busy, Calibration::SingleCore) - 0.0105).abs() < 1e-4);
+        assert!((before.drift(&busy, Calibration::MultiCore) - 0.25).abs() < 1e-9);
         assert!(drift(0.0, 1.0).is_infinite());
     }
 
@@ -1264,7 +1511,7 @@ mod tests {
                 1e9,
                 Some(1.0),
                 &runs(1.0, 1.0, 3),
-                0.9
+                0.09
             )
             .verdict,
             Verdict::ReportOnly
@@ -1310,13 +1557,42 @@ mod tests {
         assert_eq!(recorded(&history, &other).len(), 1);
     }
 
+    /// Review round 5: a re-run of a recording push recorded its commit twice.
+    #[test]
+    fn a_commit_already_recorded_is_not_recorded_again() {
+        let ours = key("ovcs", "100000x10", "tally_seconds");
+        let theirs = key("ovcs", "10000x10", "tally_seconds");
+        let entry = |key: &str, value: f64, commit: &str| json!({"key": key, "value": value, "calibration": 9_500.0, "commit": commit});
+        let history = with_entries(&empty_history(), &[entry(&ours, 245.0, "abc")]);
+        let again = with_entries(
+            &history,
+            &[
+                entry(&ours, 249.0, "abc"),
+                entry(&theirs, 56.4, "abc"),
+                entry(&ours, 233.0, "def"),
+                entry(&ours, 240.0, ""),
+            ],
+        );
+        let values = |key: &str| -> Vec<f64> {
+            recorded(&again, key)
+                .iter()
+                .map(|entry| entry.value)
+                .collect()
+        };
+        assert_eq!(values(&ours), [245.0, 233.0, 240.0]);
+        assert_eq!(values(&theirs), [56.4]);
+    }
+
     /// Review round 4: the history's version was never checked, and a
     /// corrupt entry was skipped. It fails closed instead.
     #[test]
     fn a_history_of_another_version_or_with_a_corrupt_entry_is_refused() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("none.json");
-        assert_eq!(read_history(Some(&path)).unwrap(), empty_history());
+        // Review round 5: a named history that is not there is an error, not
+        // an empty history.
+        let error = read_history(Some(&path)).unwrap_err().to_string();
+        assert!(error.contains("names no file"), "{error}");
         assert_eq!(read_history(None).unwrap(), empty_history());
         let good = json!({"version": 1, "entries": [
             {"key": "ovcs/10000x10/tally_seconds", "value": 56.4, "calibration": 9400.0},
@@ -1345,7 +1621,7 @@ mod tests {
 #\tservice\ttrustee1\t0
 1000\twindmill\t500\t6000\t0
 1000\ttrustee1\t300\t0\t2
-2000\twindmill\t900\t6000\t0
+2000\twindmill\t900\t6000\t0\t5000
 2000\ttrustee1\t200\t0\t2
 3000\twindmill\t700\t6000\t1
 3000\ttrustee1\t250\t0\t2
@@ -1376,6 +1652,40 @@ broken line
         );
     }
 
+    /// Review round 5: the sampler writes its interval and each service's CPU
+    /// time, which say when the stack has gone idle and when it stopped.
+    #[test]
+    fn the_samples_say_how_busy_the_services_were_and_when_the_sampler_last_wrote() {
+        let samples = "\
+#\tinterval\t2
+#\tservice\twindmill\t6000
+#\tservice\tpostgres\t0
+1000\twindmill\t500\t6000\t0\t1000000
+1000\tpostgres\t500\t0\t0\t-
+3000\twindmill\t500\t6000\t0\t2000000
+3000\tpostgres\t500\t0\t0\t300000
+5000\twindmill\t500\t6000\t0\t2100000
+5000\tpostgres\t500\t0\t0\t400000
+7000\twindmill\t500\t6000\t0\t50000
+";
+        assert_eq!(sample_interval(samples), 2.0);
+        assert_eq!(sample_interval("1000\tw\t1\t0\t0"), 1.0);
+        assert_eq!(last_sample_ms(samples), Some(7000));
+        assert_eq!(last_sample_ms(""), None);
+        assert!(has_cpu_samples(samples));
+        assert!(!has_cpu_samples("1000\tw\t1\t0\t0\n1000\tw\t1\t0\t0\t-"));
+        // Windmill used 1 s of CPU in the 2 s to 3,000 ms: half a core.
+        assert!((busy_cores(samples, 0, 3000, 1000).unwrap() - 0.5).abs() < 1e-9);
+        // From 3,000 to 5,000 ms: 0.05 cores of Windmill and 0.05 of PostgreSQL.
+        assert!((busy_cores(samples, 3000, 5000, 1000).unwrap() - 0.1).abs() < 1e-9);
+        // Windmill's CPU time went down: it restarted, which is not idle.
+        assert!(busy_cores(samples, 5000, 7000, 1000).unwrap().is_infinite());
+        // A window no service was sampled over long enough says nothing.
+        assert_eq!(busy_cores(samples, 3000, 3500, 1000), None);
+        // The CPU column does not change the memory read.
+        assert_eq!(memory_peaks(samples, 0, 9000)["windmill"].peak, 500);
+    }
+
     #[test]
     fn the_summary_is_a_table_of_value_allowed_and_verdict() {
         let metric = time();
@@ -1403,7 +1713,7 @@ broken line
     fn the_summary_shows_unjudged_missing_and_widened_values() {
         let metric = time();
         let unjudged = judge(&metric, 120.0, Some(1.0), &runs(100.0, 1.0, 3), 0.3);
-        let widened = judge(&metric, 120.0, Some(1.0), &runs(100.0, 1.0, 3), 0.12);
+        let widened = judge(&metric, 115.0, Some(1.0), &runs(100.0, 1.0, 3), 0.08);
         let entries = [
             metric_entry(
                 "ovcs/10000x10/tally_seconds",
@@ -1416,7 +1726,7 @@ broken line
                 "ovcs/100000x10/tally_seconds",
                 "B",
                 &metric,
-                120.0,
+                115.0,
                 &widened,
             ),
             missing_entry(
@@ -1426,12 +1736,30 @@ broken line
                 "STEP_ROBOT_BALLOT_BOX_PG_URL is not set",
             ),
         ];
-        let text = summary(&json!({"metrics": entries, "unjudged": true}));
-        assert!(text.starts_with("**Unjudged:**"), "{text}");
+        let cases = json!([
+            {"case": "A", "remeasured": true, "drift": {"single": 0.3, "multi": 0.02},
+             "idle": {"before": {"waited_seconds": 3.0, "idle": true},
+                      "after": {"waited_seconds": 180.0, "idle": false}}},
+            {"case": "B", "remeasured": false, "drift": {"single": 0.08, "multi": null},
+             "idle": {"before": {"waited_seconds": 0.0, "idle": null},
+                      "after": {"waited_seconds": 12.4, "idle": true}}},
+        ]);
+        let text = summary(&json!({"metrics": entries, "unjudged": true, "cases": cases}));
+        assert!(text.starts_with("**Runner too noisy to judge:**"), "{text}");
         assert!(text.contains("**Missing:**"), "{text}");
         assert!(text.contains("| 120 s | – | **unjudged** |"), "{text}");
         assert!(
-            text.contains("| 120 s | 122 s | within (tolerance widened by the drift, 12.0%) |"),
+            text.contains(
+                "| 115 s | 114 s | **slower** (tolerance widened by 4.0 points for the runner's drift) |"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("| A (calibrated again) | 3 s | **180 s, still busy** | 30.0% | 2.0% |"),
+            "{text}"
+        );
+        assert!(
+            text.contains("| B | not sampled | 12 s | 8.0% | – |"),
             "{text}"
         );
         assert!(

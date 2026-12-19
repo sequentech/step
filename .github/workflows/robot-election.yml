@@ -73,6 +73,8 @@ on:
         description: Seed of the seeded background suites (blank = this run's id)
         type: string
         required: false
+      # Usable once the workflow is on the default branch (a dispatch needs it there); until
+      # then delete the benchmarks' caches instead (the run guide's "Benchmarks").
       reset_benchmark_history:
         description: >-
           On the base branch: run the plurality benchmarks without the recorded runs and record
@@ -206,16 +208,23 @@ jobs:
           "$robot" --dryrun --require-ported --console dotted --output NONE --exclude "$exclusion" \
             --variable ELECTORATE:5 scripts/e2e/robot/plurality.robot
 
-      # After the build: the replay and pattern tests run the step-robot just built, and
-      # under CI (CI=true) a missing one fails them instead of skipping them.
+      # After the build: the replay and pattern tests run the step-robot just built, and the
+      # Actions reader's tests zip and unzip artifacts. With STEP_E2E_REQUIRE_TOOLS=1 a missing tool fails
+      # them instead of skipping them, so the step installs zip and unzip when the runner lacks them.
       - name: Test the Election Test Explorer
         env:
           STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot
-        run: node --test packages/election-test-explorer/*.test.mjs
+          STEP_E2E_REQUIRE_TOOLS: "1"
+        run: |
+          if ! command -v zip > /dev/null || ! command -v unzip > /dev/null; then
+            sudo apt-get update && sudo apt-get install --yes zip unzip
+          fi
+          node --test packages/election-test-explorer/*.test.mjs
 
       - name: Check the runner's safety around its project and ownership
         env:
           STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot
+          STEP_E2E_REQUIRE_TOOLS: "1"
         run: python3 -m unittest scripts.e2e.test_run_safety scripts.e2e.test_sample_memory -v
 
       - name: Dry-run every lane, check the harness and the shard partition, and report coverage
@@ -316,9 +325,12 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
       STEP_E2E_PROJECT: step-e2e-battery-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
-      # A full run's shards partition the battery: the Explorer's diff reads a shard's suite
-      # files as their directory, which the other shards hold.
+      # A full run's shards partition the battery: each records its name and the plan, and
+      # the Explorer's diff reads a lane as whole only when a report holds every shard the
+      # plan gave it (a shard's report that is missing leaves its paths not run).
       STEP_E2E_SCOPE: ${{ needs.plan.outputs.full == 'true' && 'full' || '' }}
+      STEP_E2E_SHARD: ${{ matrix.shard }}
+      STEP_E2E_PLAN: ${{ needs.plan.outputs.full == 'true' && needs.plan.outputs.shards || '' }}
       # Past a lane's budget Robot is interrupted, fails the cases left and writes its output.
       STEP_E2E_LANE_MINUTES: "200"
       STEP_E2E_MIN_FREE_GB: "3"
@@ -336,8 +348,8 @@ jobs:
       # glibc like the step-record-pc08 below.
       STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/.cache/robot-election/bin/step-robot
       # Whether this run records the benchmarks' history: a push to the base branch, or a
-      # dispatch on it that resets the history. Such a run fails on a value it could not
-      # judge (the runner's speed moved too much), so the history never stops silently.
+      # dispatch on it that resets the history. Every run fails on a value it could not judge
+      # (the runner too noisy), so a history never stops silently.
       STEP_ROBOT_BENCHMARK_RECORD: ${{ (github.event_name == 'push' || (inputs.reset_benchmark_history && github.ref == 'refs/heads/ovcs')) && 'true' || 'false' }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -361,16 +373,18 @@ jobs:
         run: find "$STEP_E2E_BIN_DIR" -maxdepth 1 -type f -exec chmod +x {} +
 
       # The benchmarks compare their values with the runs pushes to the base branch
-      # recorded (the newest cache of this product); without one they record a first run. A
-      # corrupt history fails the benchmarks (it is never judged against nor overwritten by a
-      # run's own values); a dispatch with reset_benchmark_history replaces it.
+      # recorded (the newest cache of this product and history format, v1 being
+      # step-robot's benchmark::VERSION); without one they record a first run. A corrupt
+      # history fails the benchmarks (it is never judged against nor overwritten by a run's
+      # own values); deleting the caches resets it (a dispatch with reset_benchmark_history
+      # does once the workflow is on the default branch).
       - name: Restore the benchmarks' recorded runs
         if: contains(matrix.lanes, 'plurality') && !inputs.reset_benchmark_history
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/benchmarks/history.json
-          key: benchmarks-ovcs-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: benchmarks-ovcs-
+          key: benchmarks-v1-ovcs-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: benchmarks-v1-ovcs-
 
       - name: Run the ${{ matrix.shard }} shard
         env:
@@ -397,8 +411,9 @@ jobs:
       # Every push to the base branch that reached a benchmark adds its values to the
       # recorded runs, worse ones too: a merged slowdown becomes the new baseline
       # within three pushes instead of failing every later pull request. Values the
-      # runner's drift left unjudged, and those of a case that failed besides its
-      # values (a refused cast, an OOM kill), are never recorded.
+      # runner's noise left unjudged, and those of a case that failed (a refused
+      # cast, an OOM kill, a missing value), are never recorded, nor a commit the
+      # history already holds (a re-run attempt).
       - name: Keep this run among the benchmarks' recorded runs
         id: benchmark-history
         if: ${{ !cancelled() && env.STEP_ROBOT_BENCHMARK_RECORD == 'true' && contains(matrix.lanes, 'plurality') }}
@@ -417,7 +432,7 @@ jobs:
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/benchmarks/history.json
-          key: benchmarks-ovcs-${{ github.run_id }}-${{ github.run_attempt }}
+          key: benchmarks-v1-ovcs-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Record the background seed and its replay commands in the summary
         if: always()
