@@ -1258,6 +1258,7 @@ const catalanTranslation: TranslationType = {
                 TallyPausedPendingResolution: "Recompte en pausa pendent de resolució",
                 TallyTieResolved: "Empat resolt",
                 TallyTieResolutionUpdated: "Resolució d'empat actualitzada",
+                TallyTieResolutionsSuperseded: "Resolucions d'empat substituïdes",
                 SendTemplate: "Plantilla enviada",
                 SendCommunications: "Missatges enviats",
                 KeycloakUserEvent: "Esdeveniment de compte d'usuari",
@@ -4075,6 +4076,9 @@ const catalanTranslation: TranslationType = {
                 supersededTitle: "Decisió substituïda",
                 supersededBody:
                     "Ha canviat una decisió anterior d'aquesta contesa, així que aquesta decisió entre {{candidates}} ha quedat sense efecte. Es conserva com a registre i ja no s'aplica; el recompte torna a demanar aquest lloc.",
+                revisionSetsAsideTitle: "Revisar aquesta decisió deixa de banda les posteriors",
+                revisionSetsAsideBody:
+                    "Aquest concurs té {{count}} decisió(ns) o lloc(s) en espera posteriors que depenen d'aquesta decisió. En canviar-la es deixen tots de banda, encara que els darrers resultats ja no facin servir aquesta decisió, i el recompte torna a demanar aquests llocs.",
                 resolutionTitle: "Resolució",
                 selectContest: "Seleccioneu un element a l'esquerra per veure els detalls",
                 selectCandidateToAdvance: "Seleccioneu el candidat a avançar",

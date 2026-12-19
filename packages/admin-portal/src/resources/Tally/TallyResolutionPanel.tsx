@@ -41,6 +41,7 @@ import {SettingsContext} from "@/providers/SettingsContextProvider"
 import {ITieBreakingPolicy} from "@sequentech/ui-core"
 import {
     contestsWithSeveralRecords,
+    laterRecordsOf,
     resolutionPanelLists,
     SUPERSEDED_RESOLUTION_STATUS,
     tallyResolutionInputs,
@@ -139,9 +140,10 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
 
     const areas = tallyData?.sequent_backend_area ?? []
 
-    // The latest pending record per contest; the resolved records but for
-    // contests the tally waits on again; and the superseded records, which an
-    // earlier decision's change set aside: listed as such, never decided again.
+    // The latest pending record per contest; every resolved record, revisable
+    // even while a later seat of its contest waits; and the superseded records,
+    // which an earlier decision's change set aside: listed as such, never
+    // decided again.
     const {
         pending: latestPendingResolutions,
         resolved: resolvedResolutions,
@@ -583,6 +585,12 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
         !isPendingSelected && !!(selectedResolution && resolvedEditingIds[selectedResolution.id])
     const isResolvedRedecided =
         !isPendingSelected && !!(selectedResolution && pendingSelections[selectedResolution.id])
+    // What revising the selected decision sets aside: its contest's later
+    // seats or rounds, decided or waiting, as the tally service does.
+    const laterOfSelected =
+        selectedResolution?.status === "resolved"
+            ? laterRecordsOf(allResolutions ?? [], selectedResolution)
+            : []
     const tiedVoteCount: number =
         (selectedResolution?.resolution_data as TallySessionResolutionData)?.vote_count ?? 0
     const tiedVotePercent: string | undefined =
@@ -861,6 +869,17 @@ export const TallyResolutionPanel: React.FC<TallyResolutionPanelProps> = ({
                                     })}
                                 </Alert>
                             )}
+                            {(isResolvedEditing || isResolvedRedecided) &&
+                                laterOfSelected.length > 0 && (
+                                    <Alert severity="warning">
+                                        <AlertTitle>
+                                            {t("tally.pendingResolutions.revisionSetsAsideTitle")}
+                                        </AlertTitle>
+                                        {t("tally.pendingResolutions.revisionSetsAsideBody", {
+                                            count: laterOfSelected.length,
+                                        })}
+                                    </Alert>
+                                )}
 
                             <Box
                                 sx={{

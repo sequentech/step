@@ -440,7 +440,9 @@ export const ASupersededSeatDecision: Story = {
         await expect(await item(canvasElement, NEXT_SECOND_SEAT_TITLE)).toBeVisible()
         await expect(await item(canvasElement, SUPERSEDED_SEAT_TITLE)).toBeVisible()
         await expect(canvas.getByText("Superseded")).toBeVisible()
-        await expect(canvas.queryByText("Resolved")).toBeNull()
+        // The revised first seat stays listed, revisable, while the second waits.
+        await expect(await item(canvasElement, FIRST_SEAT_TITLE)).toBeVisible()
+        await expect(canvas.getAllByText("Resolved")).toHaveLength(1)
         await userEvent.click(await item(canvasElement, SUPERSEDED_SEAT_TITLE))
         await expect(canvas.getByText("Decision superseded")).toBeVisible()
         await expect(canvas.getByText(/among Bob, Erin was set aside/)).toBeVisible()
@@ -450,6 +452,35 @@ export const ASupersededSeatDecision: Story = {
         expect(canvas.queryByRole("button", {name: "Undo Resolution"})).toBeNull()
         expect(canvas.queryByRole("button", {name: "Save"})).toBeNull()
         await expect(applyButton(canvasElement)).toBeDisabled()
+    },
+}
+
+export const ReviseAnEarlierSeatWhileALaterOneWaits: Story = {
+    args: {seats: true, superseded: true},
+    play: async ({canvasElement}) => {
+        const canvas = within(canvasElement)
+        // The first seat, now Erin's, is revised while the seat Alice and Bob
+        // tie for waits: the panel warns that the change sets that one aside.
+        await userEvent.click(await item(canvasElement, FIRST_SEAT_TITLE))
+        await expect(canvas.getByRole("combobox")).toHaveValue("Erin")
+        expect(canvas.queryByText("Revising this decision sets later ones aside")).toBeNull()
+        await userEvent.click(canvas.getByRole("button", {name: "Undo Resolution"}))
+        await expect(canvas.getByText("Revising this decision sets later ones aside")).toBeVisible()
+        await expect(canvas.getByText(/This contest has 1 later decision/)).toBeVisible()
+        await chooseCandidate(canvasElement, "Alice")
+        await userEvent.click(canvas.getByRole("button", {name: "Save"}))
+        await userEvent.click(applyButton(canvasElement))
+        await waitFor(() =>
+            expect(graphql.calls.map(({variables}) => variables.resolutions)).toEqual([
+                [
+                    {
+                        contest_id: STORY_IDS.contest,
+                        selected_candidate_id: STORY_IDS.candidate,
+                        resolution_id: FIRST_SEAT_ID,
+                    },
+                ],
+            ])
+        )
     },
 }
 
