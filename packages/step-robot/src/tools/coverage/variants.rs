@@ -671,7 +671,7 @@ fn unmentioned(entry: &MapEntry, cited: &[(String, String)]) -> Vec<String> {
 
 /// Whether any text names `term`, in one of its spellings, as a whole word
 /// and with its case.
-fn mentions<'a>(term: &str, texts: impl IntoIterator<Item = &'a str>) -> bool {
+pub(super) fn mentions<'a>(term: &str, texts: impl IntoIterator<Item = &'a str>) -> bool {
     let alternatives: Vec<String> = spellings(term)
         .iter()
         .map(|spelling| regex::escape(spelling))
