@@ -25,10 +25,12 @@
 #   --load-images   load archives written by --save-images; implies --skip-images
 #   --dry-run-only  Robot dry run, harness check and coverage report; no Docker
 #
-# The stack is OVCS's own: scripts/e2e/run.sh --keep --bootstrap-only starts and
-# bootstraps it under this run's project lock and ownership token, and
-# scripts/e2e/run.sh --down removes it. The browser lane adds
-# .devcontainer/docker-compose-robot-portal.yml.
+# The stack is OVCS's own: scripts/e2e/run.sh --keep --bootstrap-only starts it (its
+# services, native trustees and B4) under this run's project lock and ownership token, and
+# scripts/e2e/run.sh --down removes it. No Python runs: step-robot project-lock holds the
+# lock (run.sh checks it with the same step-robot, STEP_E2E_BATTERY_STEP_ROBOT) and the
+# driver's step-robot bootstrap prepares the tenant, the administrator and the trustees.
+# The browser lane adds .devcontainer/docker-compose-robot-portal.yml.
 #
 # Signing-key freshness: the published keys' Cache-Control is AWS_S3_JWKS_CACHE_POLICY
 # (.devcontainer/.env.development, max-age=1); an operator's exported value wins.
@@ -37,7 +39,8 @@
 #   STEP_E2E_PRODUCT           ovcs or release-10.1 (default: scripts/e2e/product); every lane
 #                              excludes the cases tagged product:<the other product>
 #   STEP_E2E_STEP_ROBOT        the host's step-robot, which runs the harness tools (selection,
-#                              dry runs, checks, image plans, reports). Default: with --skip-build,
+#                              dry runs, checks, image plans, reports) and holds the project
+#                              lock. Default: with --skip-build or --down,
 #                              STEP_E2E_BIN_DIR/step-robot if it runs on this host; else this
 #                              checkout's, built with cargo
 #   STEP_E2E_BATTERY_COVERAGE  report (default) or strict
@@ -133,7 +136,7 @@ step_robot_tools() {
     local reused=${STEP_E2E_BIN_DIR:-$ROOT/.cache/backend-e2e/bin}/step-robot target
     if [[ -n ${STEP_E2E_STEP_ROBOT:-} ]]; then
         STEP_ROBOT=$STEP_E2E_STEP_ROBOT
-    elif ! $build && [[ -x $reused ]] && "$reused" --version > /dev/null 2>&1; then
+    elif { ! $build || $down; } && [[ -x $reused ]] && "$reused" --version > /dev/null 2>&1; then
         STEP_ROBOT=$reused
     else
         echo 'Building step-robot for the harness tools (STEP_E2E_STEP_ROBOT names a built one)' >&2
@@ -145,7 +148,8 @@ step_robot_tools() {
     fi
     [[ -x $STEP_ROBOT ]] || { echo "No step-robot at $STEP_ROBOT" >&2; exit 2; }
 }
-if ! $down; then step_robot_tools; fi
+# --down needs it too: it holds the project lock.
+step_robot_tools
 # The product line this branch tests: scripts/e2e/product (ovcs or release-10.1), unless
 # STEP_E2E_PRODUCT names it. Every lane leaves out the cases only the other product supports
 # (tag product:<other>), and the driver's libraries read the same value.
@@ -230,11 +234,13 @@ if $down && [[ -z ${STEP_E2E_PROJECT:-} ]]; then
 fi
 export STEP_E2E_PROJECT=${STEP_E2E_PROJECT:-step-e2e-battery-$(id -u)-$$-$RANDOM}
 [[ $STEP_E2E_PROJECT =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "Invalid Compose project: $STEP_E2E_PROJECT" >&2; exit 2; }
-# Hold the claim through the stack start, every lane and the cleanup; run.sh inherits it.
-if ! python3 scripts/e2e/project_lock.py --check "$STEP_E2E_PROJECT"; then
-    exec python3 scripts/e2e/project_lock.py "$STEP_E2E_PROJECT" "$ROOT/scripts/e2e/run-battery.sh" \
+# Hold the claim through the stack start, every lane and the cleanup; run.sh inherits it and
+# checks it with the same step-robot.
+if ! "$STEP_ROBOT" project-lock --check "$STEP_E2E_PROJECT"; then
+    exec "$STEP_ROBOT" project-lock "$STEP_E2E_PROJECT" -- "$ROOT/scripts/e2e/run-battery.sh" \
         ${original[@]+"${original[@]}"}
 fi
+export STEP_E2E_BATTERY_STEP_ROBOT=$STEP_ROBOT
 PROJECT=$STEP_E2E_PROJECT
 # The base Compose file reads .devcontainer/.env; never replace a developer's own.
 [[ -f .devcontainer/.env ]] || cp .devcontainer/.env.development .devcontainer/.env
@@ -623,7 +629,8 @@ if $stack_lanes; then
     lines_of image_plan pulled "${started[@]}"
     pulled=(${lines[@]+"${lines[@]}"})
     if ((${#pulled[@]})); then pulling --quiet "${pulled[@]}"; fi
-    # Services, native trustees and B4, bootstrapped; run.sh claims the project with this token.
+    # Services, native trustees and B4, bootstrapped by the driver's step-robot; run.sh claims
+    # the project with this token.
     # Raw startup logs can contain service credentials. finish records only the service
     # name, state, health and exit code and scans the complete results directory.
     STEP_E2E_RUN_TOKEN=$RUN_TOKEN DOCKER=$DOCKER scripts/e2e/run.sh \
