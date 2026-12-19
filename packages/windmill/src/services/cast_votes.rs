@@ -94,7 +94,7 @@ pub async fn find_area_ballots(
     if unrecorded > 0 {
         return Err(anyhow!(
             "Refusing to extract ballots for election {election_id} area {area_id}: \
-             {unrecorded} ballot(s) have no cast-vote record in the electoral log"
+             {unrecorded} ballot(s) don't match a cast-vote record in the electoral log"
         ));
     }
     // An event that requires sealed cast votes has each opened through the

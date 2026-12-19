@@ -307,6 +307,99 @@ BEGIN
     END IF;
 END;
 $$;
+-- Stored ballots are append-only, sealed or not: a ballot is never deleted, and of
+-- its fields only its status changes, along Datafix's outcomes and the rejection of a
+-- disabled voter's ballots. A received ballot keeps what was received; it is cast or
+-- audited once. An event's ballot box goes only with the event, its partitions
+-- dropped whole. The triggers are named so that they fire after the seal guard, which
+-- names a sealed box in its refusal. Inserts fire none of them.
+CREATE OR REPLACE FUNCTION ballot_box_ballot_write_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'ballot_box_append_only'
+            USING ERRCODE = '42501',
+                  DETAIL = 'A ballot of the ballot box is never deleted.';
+    END IF;
+    IF (to_jsonb(NEW) - 'status') IS DISTINCT FROM (to_jsonb(OLD) - 'status') THEN
+        RAISE EXCEPTION 'ballot_box_append_only'
+            USING ERRCODE = '42501',
+                  DETAIL = 'Of a stored ballot, only the status changes.';
+    END IF;
+    IF NEW.status <> OLD.status
+       AND NOT (OLD.status = 'pending' AND NEW.status IN ('valid', 'rejected'))
+       AND NOT (OLD.status = 'valid' AND NEW.status = 'rejected') THEN
+        RAISE EXCEPTION 'ballot_box_append_only'
+            USING ERRCODE = '42501',
+                  DETAIL = format('A ballot''s status does not go from %s to %s.',
+                                  OLD.status, NEW.status);
+    END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE OR REPLACE FUNCTION ballot_box_received_write_guard() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF TG_OP = 'DELETE' THEN
+        RAISE EXCEPTION 'ballot_box_append_only'
+            USING ERRCODE = '42501',
+                  DETAIL = 'A received ballot is never deleted.';
+    END IF;
+    IF (to_jsonb(NEW) - ARRAY['status', 'cast_at', 'cast_signature', 'cast_receipt_signature'])
+       IS DISTINCT FROM
+       (to_jsonb(OLD) - ARRAY['status', 'cast_at', 'cast_signature', 'cast_receipt_signature']) THEN
+        RAISE EXCEPTION 'ballot_box_append_only'
+            USING ERRCODE = '42501',
+                  DETAIL = 'A received ballot keeps what was received.';
+    END IF;
+    IF NEW.status <> OLD.status
+       AND NOT (OLD.status = 'received' AND NEW.status IN ('cast', 'audited')) THEN
+        RAISE EXCEPTION 'ballot_box_append_only'
+            USING ERRCODE = '42501',
+                  DETAIL = format('A received ballot''s status does not go from %s to %s.',
+                                  OLD.status, NEW.status);
+    END IF;
+    IF OLD.status <> 'received'
+       AND (NEW.cast_at, NEW.cast_signature, NEW.cast_receipt_signature)
+           IS DISTINCT FROM (OLD.cast_at, OLD.cast_signature, OLD.cast_receipt_signature) THEN
+        RAISE EXCEPTION 'ballot_box_append_only'
+            USING ERRCODE = '42501',
+                  DETAIL = 'A cast received ballot keeps its cast and its receipt.';
+    END IF;
+    RETURN NEW;
+END;
+$$;
+-- TRUNCATE skips row triggers. The guard of the partitioned tables refuses it; that of
+-- an event's partitions, created with them, too.
+CREATE OR REPLACE FUNCTION ballot_box_write_guard_truncate() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'ballot_box_append_only'
+        USING ERRCODE = '42501',
+              DETAIL = format('%s is append-only and can''t be truncated.', TG_TABLE_NAME);
+END;
+$$;
+DO $$
+DECLARE
+    stored TEXT;
+BEGIN
+    FOREACH stored IN ARRAY ARRAY['ballot_box_ballot', 'ballot_box_received'] LOOP
+        -- A row trigger of the partitioned table is cloned to its partitions.
+        IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = stored::regclass
+                       AND tgname = 'ballot_box_write_guard') THEN
+            EXECUTE format('CREATE TRIGGER ballot_box_write_guard BEFORE UPDATE OR DELETE '
+                           'ON %I FOR EACH ROW EXECUTE FUNCTION %I()',
+                           stored, stored || '_write_guard');
+        END IF;
+        IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgrelid = stored::regclass
+                       AND tgname = 'ballot_box_write_guard_truncate') THEN
+            EXECUTE format('CREATE TRIGGER ballot_box_write_guard_truncate BEFORE TRUNCATE '
+                           'ON %I FOR EACH STATEMENT '
+                           'EXECUTE FUNCTION ballot_box_write_guard_truncate()', stored);
+        END IF;
+    END LOOP;
+END;
+$$;
 
 -- Privacy data deliberately lives outside public: console readers are granted
 -- all public tables, including future ones, but must never resolve identities.

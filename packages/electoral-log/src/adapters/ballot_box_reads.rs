@@ -208,6 +208,42 @@ const STORED_BALLOT: &str = "id::text, ballot_id, election_id::text, area_id::te
      status, voting_channel, (extract(epoch FROM accepted_at) * 1000000)::bigint";
 
 const VALID: &str = "valid";
+
+/// The statement kind of every cast-vote record, voter-ID or pseudonymous:
+/// `StatementType::CastVote`.
+const CAST_VOTE: &str = "CastVote";
+
+/// [`PostgresStore::unrecorded_count`]: `$1` board, `$2` event, `$3` election, `$4`
+/// area, `$5` the cast-vote statement kind. Each ballot is looked up by its delivery
+/// ID, as the sequencer wrote it, through the board's unique index.
+const UNRECORDED: &str = "SELECT count(*) FROM ballot_box_ballot b \
+     LEFT JOIN ballot_box_received r \
+       ON r.election_event_id = b.election_event_id AND r.election_id = b.election_id \
+      AND r.voter_id = b.voter_id AND r.ballot_hash = b.ballot_id AND r.status = 'cast' \
+     WHERE b.election_event_id = $2::text::uuid AND b.election_id = $3::text::uuid \
+       AND b.area_id = $4::text::uuid \
+       AND NOT EXISTS (SELECT 1 FROM ballot_box_pending p \
+                       WHERE p.election_event_id = b.election_event_id AND p.seq = b.seq) \
+       AND NOT EXISTS (SELECT 1 FROM electoral_log_messages m \
+                       WHERE m.board_name = $1 \
+                         AND m.delivery_id = 'ballot-box:' || b.election_event_id::text \
+                                             || ':' || b.seq::text \
+                         AND m.statement_kind = $5 \
+                         AND m.election_id = b.election_id::text \
+                         AND ((m.area_id = b.area_id::text AND m.ballot_id = b.ballot_id) \
+                              OR (m.area_id IS NULL AND m.ballot_id = r.ballot_id)))";
+
+/// [`PostgresStore::orphaned_records_count`]: `$1` board, `$2` event, `$3` the cast-vote
+/// statement kind. One pass over the board's cast-vote records, by the index of cast
+/// votes, each looked up by its sequence number in the ballot box.
+const ORPHANED: &str = "SELECT count(*) FROM electoral_log_messages m \
+     WHERE m.board_name = $1 AND m.statement_kind = $3 \
+       AND m.delivery_id LIKE 'ballot-box:%' \
+       AND split_part(m.delivery_id, ':', 2) = $2 \
+       AND NOT EXISTS (SELECT 1 FROM ballot_box_ballot b \
+                       WHERE b.election_event_id = $2::text::uuid \
+                         AND b.seq = CASE WHEN split_part(m.delivery_id, ':', 3) ~ '^[0-9]{1,18}$' \
+                                          THEN split_part(m.delivery_id, ':', 3)::bigint END)";
 const PENDING: &str = "pending";
 const REJECTED: &str = "rejected";
 
@@ -806,8 +842,16 @@ impl PostgresStore {
         Ok(row.try_get(0)?)
     }
 
-    /// Valid ballots of an election's area that the sequencer appended, by its queue,
-    /// but whose cast-vote record is not on the board: deleted or never written.
+    /// Ballots of an election's area, in any status, that the sequencer appended, by
+    /// its queue, but that don't match a cast-vote record on the board: none is stored
+    /// under the ballot's delivery ID, or it names another election, area or Ballot ID.
+    /// A ballot deleted from the board, never written to it, or changed, moved or
+    /// replaced in the ballot box since is one.
+    ///
+    /// The record's election, area and Ballot ID are fields of its leaf commitment, so
+    /// changing them breaks the board's Merkle root. A voter-ID record names the
+    /// ballot's area and its Ballot ID. A pseudonymous record names no area, and its
+    /// Ballot ID is the short one of the receipt of the received ballot the vote cast.
     pub async fn unrecorded_count(
         &self,
         board: &str,
@@ -819,19 +863,36 @@ impl PostgresStore {
             .client()
             .await?
             .query_one(
-                "SELECT count(*) FROM ballot_box_ballot b \
-                 WHERE b.election_event_id = $2::text::uuid AND b.election_id = $3::text::uuid \
-                   AND b.area_id = $4::text::uuid AND b.status = $5 \
-                   AND NOT EXISTS (SELECT 1 FROM ballot_box_pending p \
-                                   WHERE p.election_event_id = b.election_event_id AND p.seq = b.seq) \
-                   AND NOT EXISTS (SELECT 1 FROM electoral_log_messages m \
-                                   WHERE m.board_name = $1 \
-                                     AND m.delivery_id = 'ballot-box:' || b.election_event_id::text \
-                                                         || ':' || b.seq::text)",
-                &[&board, &election_event_id, &election_id, &area_id, &VALID],
+                UNRECORDED,
+                &[
+                    &board,
+                    &election_event_id,
+                    &election_id,
+                    &area_id,
+                    &CAST_VOTE,
+                ],
             )
             .await
             .context("Error checking the ballots' cast-vote records")?;
+        Ok(row.try_get(0)?)
+    }
+
+    /// Cast-vote records of an election event's ballots on its board whose ballot is
+    /// not in the event's ballot box: deleted from it, or never stored. With
+    /// [`Self::unrecorded_count`] of every box, the board's cast-vote records and the
+    /// stored ballots are then the same ballots.
+    pub async fn orphaned_records_count(
+        &self,
+        board: &str,
+        election_event_id: &str,
+    ) -> Result<i64> {
+        let event = canonical_uuid(election_event_id)?;
+        let row = self
+            .client()
+            .await?
+            .query_one(ORPHANED, &[&board, &event, &CAST_VOTE])
+            .await
+            .context("Error checking the cast-vote records' ballots")?;
         Ok(row.try_get(0)?)
     }
 }
@@ -839,6 +900,14 @@ impl PostgresStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cast_vote_kind_is_the_statement_type_s() {
+        assert_eq!(
+            CAST_VOTE,
+            crate::messages::statement::StatementType::CastVote.to_string()
+        );
+    }
 
     #[test]
     fn direct_cast_evidence_never_reads_the_voter_or_where_they_voted_from() {

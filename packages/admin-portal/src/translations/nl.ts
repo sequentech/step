@@ -1649,7 +1649,8 @@ const dutchTranslation: TranslationType = {
                     alreadyOnBoard: "Er staat al een zegel voor deze stembus op het prikbord.",
                     noBoard: "Het verkiezingsevenement heeft geen prikbord.",
                     unknownChannel: "Een stembiljet heeft een onbekend stemkanaal.",
-                    unrecorded: "Een stembiljet heeft geen stemregistratie op het prikbord.",
+                    unrecorded:
+                        "Een stembiljet heeft geen overeenkomende stemregistratie op het prikbord.",
                 },
                 incident: {
                     title_one: "{{count}} stembus kon niet worden verzegeld",

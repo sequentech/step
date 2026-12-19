@@ -865,7 +865,7 @@ async fn the_tally_reads_each_voters_latest_valid_recorded_ballot() -> Result<()
     store.create_board(&board).await?;
 
     let mut sequenced = Vec::new();
-    for vote in [
+    let votes = [
         Vote::new(&event, &election, &area, "v1", 0).with_content("first"),
         Vote::new(&event, &election, &area, "v1", 0)
             .with_content("second")
@@ -876,7 +876,8 @@ async fn the_tally_reads_each_voters_latest_valid_recorded_ballot() -> Result<()
             .with_status(BallotStatus::Rejected),
         Vote::new(&event, &election, &area, "v3", 0).with_status(BallotStatus::Pending),
         Vote::new(&event, &election, &other_area, "v4", 0),
-    ] {
+    ];
+    for vote in &votes {
         sequenced.push(vote.accept(&store).await?);
     }
     let waiting = Vote::new(&event, &election, &area, "v5", 0)
@@ -887,7 +888,8 @@ async fn the_tally_reads_each_voters_latest_valid_recorded_ballot() -> Result<()
             &board,
             &mut sequenced
                 .iter()
-                .map(|seq| anyhow::Ok(cast_vote_record(&event, *seq))),
+                .zip(&votes)
+                .map(|(seq, vote)| anyhow::Ok(voter_id_record(&event, *seq, vote))),
         )
         .await?;
     store.remove_pending(&event, &sequenced).await?;
@@ -945,6 +947,345 @@ async fn the_tally_reads_each_voters_latest_valid_recorded_ballot() -> Result<()
     );
 
     store.remove_pending(&event, &[waiting]).await?;
+    store.delete_board(&board).await?;
+    drop_ballot_box(&store, &event).await
+}
+
+/// The record the sequencer appends for a voter-ID ballot: under the ballot's
+/// delivery ID, naming its election, area and Ballot ID.
+fn voter_id_record(event: &str, seq: i64, vote: &Vote) -> LogEntry {
+    let mut record = cast_vote_record(event, seq);
+    record.message.election_id = Some(vote.election.clone());
+    record.message.area_id = Some(vote.area.clone());
+    record.message.ballot_id = Some(vote.ballot.clone());
+    record
+}
+
+/// The message of the database error a statement ended with, if any.
+async fn refusal(store: &PostgresStore, sql: &str) -> Result<Option<String>> {
+    Ok(match store.client().await?.batch_execute(sql).await {
+        Ok(()) => None,
+        Err(error) => Some(
+            error
+                .as_db_error()
+                .map(|db| db.message().to_string())
+                .unwrap_or_else(|| error.to_string()),
+        ),
+    })
+}
+
+/// Runs `sql` with the append-only guards of the event's partitions disabled, as the
+/// tables' owner could.
+async fn bypassing_the_guards(store: &PostgresStore, event: &str, sql: &str) -> Result<()> {
+    let suffix = Uuid::parse_str(event)?.simple();
+    store
+        .client()
+        .await?
+        .batch_execute(&format!(
+            "BEGIN;
+             ALTER TABLE ballot_box_ballot_{suffix} DISABLE TRIGGER ballot_box_write_guard;
+             {sql};
+             ALTER TABLE ballot_box_ballot_{suffix} ENABLE TRIGGER ballot_box_write_guard;
+             COMMIT;"
+        ))
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn stored_ballots_are_append_only() -> Result<()> {
+    let store = store().await?;
+    let (event, election, area, other_area) = ids();
+    store.create_ballot_box(&event).await?;
+    let (_, valid) = Vote::new(&event, &election, &area, "voter-a", 0)
+        .accept_with_id(&store)
+        .await?;
+    let (_, pending) = Vote::new(&event, &election, &area, "voter-b", 0)
+        .with_status(BallotStatus::Pending)
+        .accept_with_id(&store)
+        .await?;
+    let suffix = Uuid::parse_str(&event)?.simple();
+    let refused = Some("ballot_box_append_only".to_string());
+
+    // No field of a stored ballot but its status changes, and none is deleted.
+    for change in [
+        format!("content = 'replaced'"),
+        format!("ballot_id = 'replaced'"),
+        format!("area_id = '{other_area}'"),
+        format!("voter_id = 'voter-z'"),
+        format!("ballot_hash = '\\x{}'::bytea", "07".repeat(64)),
+        format!("accepted_at = accepted_at - interval '1 hour'"),
+        format!("voter_ip = NULL"),
+        format!("status = 'rejected', content = 'replaced'"),
+    ] {
+        assert_eq!(
+            refusal(
+                &store,
+                &format!(
+                    "UPDATE ballot_box_ballot SET {change} \
+                     WHERE election_event_id = '{event}' AND id = '{valid}'"
+                )
+            )
+            .await?,
+            refused,
+            "{change}"
+        );
+    }
+    for delete in [
+        format!(
+            "DELETE FROM ballot_box_ballot WHERE election_event_id = '{event}' AND id = '{valid}'"
+        ),
+        format!("DELETE FROM ballot_box_ballot_{suffix} WHERE id = '{pending}'"),
+        format!("TRUNCATE ballot_box_ballot_{suffix}"),
+        format!("TRUNCATE ballot_box_received_{suffix}"),
+        format!("TRUNCATE ballot_box_received"),
+    ] {
+        assert_eq!(refusal(&store, &delete).await?, refused, "{delete}");
+    }
+    // The seal guard refuses it first while another test's box is sealed.
+    assert!(matches!(
+        refusal(&store, "TRUNCATE ballot_box_ballot")
+            .await?
+            .as_deref(),
+        Some("ballot_box_append_only" | "ballot_box_sealed")
+    ));
+    assert_eq!(store.voter_ballots(&event, "voter-a").await?.len(), 1);
+
+    // Statuses go only from pending to valid or rejected, and from valid to rejected.
+    assert_eq!(
+        refusal(
+            &store,
+            &format!(
+                "UPDATE ballot_box_ballot SET status = 'pending' \
+                 WHERE election_event_id = '{event}' AND id = '{valid}'"
+            )
+        )
+        .await?,
+        refused
+    );
+    assert_eq!(
+        refusal(
+            &store,
+            &format!(
+                "UPDATE ballot_box_ballot SET status = status \
+                 WHERE election_event_id = '{event}'"
+            )
+        )
+        .await?,
+        None
+    );
+    assert!(
+        store
+            .set_ballot_status(
+                &event,
+                "voter-b",
+                &pending,
+                BallotStatus::Pending,
+                BallotStatus::Valid
+            )
+            .await?
+    );
+    assert!(
+        store
+            .set_ballot_status(
+                &event,
+                "voter-b",
+                &pending,
+                BallotStatus::Valid,
+                BallotStatus::Rejected
+            )
+            .await?
+    );
+    for status in ["valid", "pending"] {
+        assert_eq!(
+            refusal(
+                &store,
+                &format!(
+                    "UPDATE ballot_box_ballot SET status = '{status}' \
+                     WHERE election_event_id = '{event}' AND id = '{pending}'"
+                )
+            )
+            .await?,
+            refused,
+            "rejected to {status}"
+        );
+    }
+
+    // A received ballot keeps what was received, and is cast or audited once.
+    let received = Received::new(&event, &election, &area, "voter-c");
+    let receipt_id = received.receive(&store, &short_ballot_id()).await?;
+    let audited = Received::new(&event, &election, &area, "voter-d");
+    let audited_id = audited.receive(&store, &short_ballot_id()).await?;
+    for change in [
+        "content = 'replaced'",
+        "ballot_hash = 'replaced'",
+        "area_id = election_id",
+        "received_signature = 'forged'",
+    ] {
+        assert_eq!(
+            refusal(
+                &store,
+                &format!(
+                    "UPDATE ballot_box_received SET {change} \
+                     WHERE election_event_id = '{event}' AND ballot_id = '{receipt_id}'"
+                )
+            )
+            .await?,
+            refused,
+            "{change}"
+        );
+    }
+    assert!(matches!(
+        store
+            .accept_received_ballot(&received.vote(0).request(), &cast(&receipt_id))
+            .await?,
+        AcceptOutcome::Accepted { .. }
+    ));
+    assert_eq!(
+        refusal(
+            &store,
+            &format!(
+                "UPDATE ballot_box_received SET status = 'audited' \
+                 WHERE election_event_id = '{event}' AND ballot_id = '{audited_id}'"
+            )
+        )
+        .await?,
+        None
+    );
+    for (ballot_id, change) in [
+        (&receipt_id, "cast_signature = 'forged', cast_receipt_signature = 'forged'"),
+        (&receipt_id, "cast_at = cast_at + interval '1 hour'"),
+        (&receipt_id, "status = 'audited', cast_at = NULL, cast_signature = NULL, cast_receipt_signature = NULL"),
+        (&audited_id, "status = 'received'"),
+    ] {
+        assert_eq!(
+            refusal(
+                &store,
+                &format!(
+                    "UPDATE ballot_box_received SET {change} \
+                     WHERE election_event_id = '{event}' AND ballot_id = '{ballot_id}'"
+                )
+            )
+            .await?,
+            refused,
+            "{change}"
+        );
+    }
+    assert_eq!(
+        refusal(
+            &store,
+            &format!(
+                "DELETE FROM ballot_box_received WHERE election_event_id = '{event}' \
+                 AND ballot_id = '{audited_id}'"
+            )
+        )
+        .await?,
+        refused
+    );
+
+    // The event's ballot box still goes with the event, whole.
+    store
+        .remove_pending(
+            &event,
+            &store
+                .pending_ballots(&event, 100)
+                .await?
+                .iter()
+                .map(|b| b.seq)
+                .collect::<Vec<_>>(),
+        )
+        .await?;
+    drop_ballot_box(&store, &event).await
+}
+
+#[tokio::test]
+#[ignore = "requires ELECTORAL_LOG_TEST_DATABASE_URL"]
+async fn each_stored_ballot_matches_its_record_and_each_record_its_ballot() -> Result<()> {
+    let store = store().await?;
+    let (event, election, area, other_area) = ids();
+    store.create_ballot_box(&event).await?;
+    let board = format!("bindtest{}", Uuid::new_v4().simple());
+    store.create_board(&board).await?;
+
+    let votes = [
+        Vote::new(&event, &election, &area, "v1", 0).with_content("one"),
+        Vote::new(&event, &election, &area, "v2", 0).with_content("two"),
+        Vote::new(&event, &election, &area, "v3", 0)
+            .with_content("rejected")
+            .with_status(BallotStatus::Rejected),
+        Vote::new(&event, &election, &other_area, "v4", 0).with_content("four"),
+    ];
+    let mut seqs = Vec::new();
+    for vote in &votes {
+        seqs.push(vote.accept(&store).await?);
+    }
+    store
+        .append(
+            &board,
+            &mut seqs
+                .iter()
+                .zip(&votes)
+                .map(|(seq, vote)| anyhow::Ok(voter_id_record(&event, *seq, vote))),
+        )
+        .await?;
+    store.remove_pending(&event, &seqs).await?;
+    let unrecorded = |area: String| {
+        let (store, board, event, election) = (&store, &board, &event, &election);
+        async move { store.unrecorded_count(board, event, election, &area).await }
+    };
+    assert_eq!(unrecorded(area.clone()).await?, 0);
+    assert_eq!(unrecorded(other_area.clone()).await?, 0);
+    assert_eq!(store.orphaned_records_count(&board, &event).await?, 0);
+
+    // Whoever can disable the guards can still change the rows, but the records
+    // on the board say otherwise. A ballot replaced by another whose content
+    // matches its new Ballot ID:
+    bypassing_the_guards(
+        &store,
+        &event,
+        &format!(
+            "UPDATE ballot_box_ballot SET ballot_id = 'replaced', content = 'replaced' \
+             WHERE election_event_id = '{event}' AND seq = {}",
+            seqs[0]
+        ),
+    )
+    .await?;
+    assert_eq!(unrecorded(area.clone()).await?, 1);
+    // A ballot moved to another area: missing from neither box's check.
+    bypassing_the_guards(
+        &store,
+        &event,
+        &format!(
+            "UPDATE ballot_box_ballot SET area_id = '{area}' \
+             WHERE election_event_id = '{event}' AND seq = {}",
+            seqs[3]
+        ),
+    )
+    .await?;
+    assert_eq!(unrecorded(area.clone()).await?, 2);
+    // A ballot deleted, a rejected one included: its record has no ballot.
+    bypassing_the_guards(
+        &store,
+        &event,
+        &format!(
+            "DELETE FROM ballot_box_ballot WHERE election_event_id = '{event}' \
+             AND seq IN ({}, {})",
+            seqs[1], seqs[2]
+        ),
+    )
+    .await?;
+    assert_eq!(store.orphaned_records_count(&board, &event).await?, 2);
+    // Another event's records on the board are not this event's.
+    let (other_event, ..) = ids();
+    store
+        .append(
+            &board,
+            &mut std::iter::once(anyhow::Ok(cast_vote_record(&other_event, seqs[1]))),
+        )
+        .await?;
+    assert_eq!(store.orphaned_records_count(&board, &event).await?, 2);
+
     store.delete_board(&board).await?;
     drop_ballot_box(&store, &event).await
 }
@@ -2247,17 +2588,19 @@ async fn first_valid_votes_are_read_up_to_the_sequencer() -> Result<()> {
 
 /// Moves the event's ballots back in time, as if they had been accepted
 /// [`SEQUENCE_SETTLED_SECS`] ago and more.
+/// Stored ballots are append-only, so this goes past their guard, as only a test may.
 async fn settle(store: &PostgresStore, event: &str) -> Result<()> {
-    store
-        .client()
-        .await?
-        .execute(
-            "UPDATE ballot_box_ballot SET accepted_at = accepted_at - make_interval(secs => $2) \
-             WHERE election_event_id = $1::text::uuid",
-            &[&event, &(SEQUENCE_SETTLED_SECS + 1.0)],
-        )
-        .await?;
-    Ok(())
+    bypassing_the_guards(
+        store,
+        event,
+        &format!(
+            "UPDATE ballot_box_ballot \
+             SET accepted_at = accepted_at - make_interval(secs => {}) \
+             WHERE election_event_id = '{event}'",
+            SEQUENCE_SETTLED_SECS + 1.0
+        ),
+    )
+    .await
 }
 
 #[tokio::test]

@@ -531,6 +531,9 @@ package = "electoral-log"
 features = []
 database_tests = ["postgres", "ballot_box", "events", "provisioning", "console", "privacy", "privacy_receipts"]
 database_test_skips = ["matched_receipt_and_cast_storage_cost"]
+# Each revision's suites get an empty database: a schema the head installs
+# (its triggers, say) must not reach the base's run.
+fresh_database = "ELECTORAL_LOG_TEST_DATABASE_URL"
 limitations = [
     "Default-feature profile; inline tests remain counted.",
     "Includes PostgreSQL storage, ballot box, event database, provisioning, console and privacy contracts on a disposable local server; storage-cost and scale benchmarks are not coverage tests.",

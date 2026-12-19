@@ -291,7 +291,7 @@ nothing to retry by hand.
 | A ballot does not match its Ballot ID. | A stored ballot's content no longer produces the Ballot ID stored with it (the same check the cast runs). The stored data was altered or corrupted. The log entry gives both IDs: "stored *X*, content hashes to *Y*". |
 | A ballot has no content or no Ballot ID. | A stored ballot is incomplete. |
 | A ballot has an unknown voting channel. | A stored ballot names a channel that is none of Online, Kiosk, Early Voting or Telephone. The stored data was altered or corrupted. The log entry names the channel. |
-| A ballot has no cast-vote record on the bulletin board. | The sequencer is done with a ballot of the box, but its `CastVote` entry is not on the event's board. The log lost an entry or was altered. The log entry gives the number of such ballots. |
+| A ballot has no matching cast-vote record on the bulletin board. | The sequencer is done with a ballot of the box, but its `CastVote` entry is not on the event's board, or names another election, area or Ballot ID than the stored ballot. The log lost an entry, or the log or the stored ballot was altered. The log entry gives the number of such ballots. |
 | The election event has no bulletin board. | There is nowhere to post the seal. Without a board the event takes no ballots, and this failure is recorded on the seal row only. |
 | A seal for this ballot box is already on the bulletin board. | The event's board already has the box's `BallotBoxSealed` entry, but its database has no seal for the box. The seal and its entry are written in one transaction, so the seal was removed past the database's guards. The system never posts a second seal. |
 

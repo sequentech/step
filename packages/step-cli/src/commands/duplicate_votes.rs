@@ -194,7 +194,7 @@ async fn cast_copies(
     let mut accepted = 0;
     for voter_id in voter_ids {
         let pseudonym_hash = hash_voter_id(voter_id)?;
-        let ballot_id = Uuid::new_v4().simple().to_string();
+        let (ballot_id, ballot_hash) = copy_ids(&source.ballot_hash);
         let outcome = store
             .accept_ballot(&AcceptBallot {
                 election_event_id,
@@ -206,7 +206,7 @@ async fn cast_copies(
                 content: &source.content,
                 voter_signature: source.voter_signature.as_deref(),
                 pseudonym_hash: &pseudonym_hash,
-                ballot_hash: &source.ballot_hash,
+                ballot_hash: &ballot_hash,
                 voting_channel: &source.voting_channel,
                 status: BallotStatus::Valid,
                 voter_ip: None,
@@ -223,6 +223,26 @@ async fn cast_copies(
     Ok(accepted)
 }
 
+/// The Ballot ID and cast-vote hash of a copy of a ballot with
+/// `source_hash`. A cast's Ballot ID is the first half of its cast-vote hash,
+/// in hexadecimal, and the sequencer's cast-vote record carries the hash,
+/// which the seal and the tally check against the stored Ballot ID. Every
+/// copy has the same content, so its Ballot ID can't be the content's: it is
+/// a random half, followed by the second half of the source's hash.
+fn copy_ids(source_hash: &[u8]) -> (String, Vec<u8>) {
+    let half = source_hash.len() / 2;
+    let random: Vec<u8> = std::iter::repeat_with(|| *Uuid::new_v4().as_bytes())
+        .flatten()
+        .take(half)
+        .collect();
+    let ballot_id = hex::encode(&random);
+    let ballot_hash = random
+        .into_iter()
+        .chain(source_hash[half..].iter().copied())
+        .collect();
+    (ballot_id, ballot_hash)
+}
+
 /// A sealed ballot is bound to its own row (election, area, Ballot ID): a
 /// copy under another Ballot ID would never open at the tally.
 fn refuse_sealed_source(format: &str) -> Result<()> {
@@ -232,6 +252,21 @@ fn refuse_sealed_source(format: &str) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod copy_ids_tests {
+    use super::copy_ids;
+
+    #[test]
+    fn a_copys_ballot_id_is_the_first_half_of_its_hash_and_unique() {
+        let source: Vec<u8> = (0..64).collect();
+        let (ballot_id, ballot_hash) = copy_ids(&source);
+        assert_eq!(ballot_hash.len(), 64);
+        assert_eq!(ballot_id, hex::encode(&ballot_hash[..32]));
+        assert_eq!(&ballot_hash[32..], &source[32..]);
+        assert_ne!(copy_ids(&source).0, ballot_id);
+    }
 }
 
 #[cfg(test)]
