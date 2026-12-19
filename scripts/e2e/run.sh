@@ -495,16 +495,22 @@ robot_in() {
             [[ -z $stopping ]] || exit 0
             echo "Lane $lane used its budget of $budget seconds; stopping after the running case" >&2
             # The mark only once the interrupt landed: a lane that ended meanwhile did not overrun.
-            # A Docker call that failed while the container still runs is tried again; one that
-            # keeps failing kills the container outright, and the lane fails.
+            # An interrupt that failed while the container still runs (or while Docker cannot say)
+            # is retried, three attempts in all; when every attempt fails the container is killed
+            # outright, and the lane fails.
             interrupted=''
             for attempt in 1 2 3; do
                 if docker kill --signal INT "$container" > /dev/null 2>&1; then
                     interrupted=1
                     break
                 fi
-                running=$(docker inspect --format '{{.State.Running}}' "$container" 2> /dev/null)
-                [[ $running == true ]] || exit 0
+                # Only a container Docker says is gone (stopped, or removed with the lane) ends the
+                # watchdog quietly; an inspect that failed otherwise leaves it unknown, retried.
+                if running=$(docker inspect --format '{{.State.Running}}' "$container" 2>&1); then
+                    [[ $running == true ]] || exit 0
+                elif [[ $running == *'No such'* ]]; then
+                    exit 0
+                fi
                 echo "Lane $lane: interrupting its container failed (attempt $attempt)" >&2
                 sleep 2
             done

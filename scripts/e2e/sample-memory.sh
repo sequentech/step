@@ -55,8 +55,9 @@
 # it is not (the run script was killed with SIGKILL and never stopped it), so an orphaned
 # sampler never holds the lock.
 #
-# SAMPLE_MEMORY_PROC and SAMPLE_MEMORY_CGROUP (default /proc and /sys/fs/cgroup) are
-# for the script's tests.
+# SAMPLE_MEMORY_PROC and SAMPLE_MEMORY_CGROUP (default /proc and /sys/fs/cgroup), and
+# SAMPLE_MEMORY_SELF_PROC (default /proc, where it reads its own parent) are for the
+# script's tests.
 set -uo pipefail
 
 DOCKER=${DOCKER:-docker}
@@ -102,16 +103,21 @@ stop() {
 }
 trap stop TERM INT
 
-# The process that started the sampler; the sampler's parent, read from the real /proc
-# (an orphan's parent is init or a subreaper).
+# The process that started the sampler. Each round the sampler checks it is still its parent
+# (read from /proc; an orphan's parent is init or a subreaper); without /proc it checks that
+# the process still exists (kill -0), which a parent that is a zombie not yet reaped passes.
 starter=$PPID
-parent() {
+self_proc=${SAMPLE_MEMORY_SELF_PROC:-/proc}
+started_by_parent() {
     local stat
-    read -r stat < /proc/$$/stat || return 1
-    stat=${stat##*) }
-    # shellcheck disable=SC2086 # the fields after the name: state, then the parent's PID.
-    set -- $stat
-    printf '%s\n' "$2"
+    if read -r stat 2> /dev/null < "$self_proc/$$/stat"; then
+        stat=${stat##*) }
+        # shellcheck disable=SC2086 # the fields after the name: state, then the parent's PID.
+        set -- $stat
+        [[ $2 == "$starter" ]]
+    else
+        kill -0 "$starter" 2> /dev/null
+    fi
 }
 
 # The cgroup directory of service i's main process, or nothing.
@@ -180,7 +186,7 @@ for i in ${services[@]+"${!services[@]}"}; do
 done
 
 while true; do
-    [[ $(parent) == "$starter" ]] || stop
+    started_by_parent || stop
     now=$(now_ms)
     for i in ${services[@]+"${!services[@]}"}; do
         if [[ ${kinds[i]} == cpu ]]; then
