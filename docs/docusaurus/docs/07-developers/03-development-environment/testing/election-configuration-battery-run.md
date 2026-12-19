@@ -613,8 +613,9 @@ fast, about 33.5% lower (0.70 × 0.95). Without drift and with a steady history,
 than its recorded runs fails.
 
 The all-core rate is taken on the cores the stack left free: each calibration's all-core rate is
-multiplied by `cores / (cores − stack)`, the stack's cores being the larger of its level when the
-wait ended and its level while the rates were measured, never more than the idle bound. The values
+multiplied by `cores / (cores − stack)`, the stack's cores being its level while the rates were
+measured (its level when the wait ended without samples of that time: a level still falling then
+would correct for a load that was gone), never more than the idle bound. The values
 recorded with it say so (`stack_corrected` in `history.json`); all-core values recorded before the
 correction are not compared with it, so the load's two judged values have no baseline until three
 pushes recorded corrected ones. Without the correction a load the stack keeps up at both
