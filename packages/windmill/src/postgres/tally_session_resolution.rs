@@ -9,14 +9,30 @@ use sequent_core::types::ceremonies::{
     TallySessionResolutionType,
 };
 use tokio_postgres::Row;
-use tracing::{info, instrument};
+use tracing::{info, instrument, warn};
 use uuid::Uuid;
 
-fn map_row_to_resolution(row: &Row) -> Result<TallySessionResolution> {
+/// The status stored as `status`, or `None` for one this version does not
+/// know: a status a later version added, which an instance not yet upgraded
+/// reads while both run during a rollout.
+pub fn known_status(status: &str) -> Option<TallySessionResolutionStatus> {
+    status.parse().ok()
+}
+
+/// The record a row holds, or `None` when its status is one this version
+/// does not know ([`known_status`]): such a record does not apply here,
+/// is neither waited for nor decided, and is skipped rather than failing the
+/// whole listing.
+fn map_row_to_resolution(row: &Row) -> Result<Option<TallySessionResolution>> {
     let resolution_type_str: String = row.get(7);
     let status_str: String = row.get(8);
-    Ok(TallySessionResolution {
-        id: row.get::<_, Uuid>(0).to_string(),
+    let id = row.get::<_, Uuid>(0).to_string();
+    let Some(status) = known_status(&status_str) else {
+        warn!("Skipping tally session resolution {id}: unknown status {status_str:?}");
+        return Ok(None);
+    };
+    Ok(Some(TallySessionResolution {
+        id,
         tenant_id: row.get::<_, Uuid>(1).to_string(),
         election_event_id: row.get::<_, Uuid>(2).to_string(),
         tally_session_id: row.get::<_, Uuid>(3).to_string(),
@@ -24,7 +40,7 @@ fn map_row_to_resolution(row: &Row) -> Result<TallySessionResolution> {
         created_at: row.get(5),
         last_updated_at: row.get(6),
         resolution_type: serde_json::from_value(serde_json::Value::String(resolution_type_str))?,
-        status: serde_json::from_value(serde_json::Value::String(status_str))?,
+        status,
         resolution_data: row
             .get::<_, Option<serde_json::Value>>(9)
             .map(serde_json::from_value)
@@ -33,7 +49,7 @@ fn map_row_to_resolution(row: &Row) -> Result<TallySessionResolution> {
         resolved_at: row.get(11),
         labels: row.get(12),
         annotations: row.get(13),
-    })
+    }))
 }
 
 /// Create a new pending resolution
@@ -113,7 +129,7 @@ pub async fn get_pending_resolutions(
 
     let mut resolutions = Vec::new();
     for row in rows {
-        resolutions.push(map_row_to_resolution(&row)?);
+        resolutions.extend(map_row_to_resolution(&row)?);
     }
 
     Ok(resolutions)
@@ -154,7 +170,7 @@ pub async fn get_resolution_by_tally_session(
 
     let mut resolutions = Vec::new();
     for row in rows {
-        resolutions.push(map_row_to_resolution(&row)?);
+        resolutions.extend(map_row_to_resolution(&row)?);
     }
 
     Ok(resolutions)
@@ -251,7 +267,8 @@ pub async fn update_resolution(
 
 /// Sets the tie-break records `resolution_ids` aside ('superseded'), with
 /// `note` (why, and what set them aside) merged into their annotations under
-/// `superseded`. Only pending or resolved records change: a record already
+/// `superseded` (annotations that are not an object, a JSON null or an array,
+/// are replaced). Only pending or resolved records change: a record already
 /// set aside keeps its first note. Returns how many records changed.
 #[instrument(skip(hasura_transaction))]
 pub async fn supersede_resolutions(
@@ -272,7 +289,10 @@ pub async fn supersede_resolutions(
         UPDATE sequent_backend.tally_session_resolution
         SET status = 'superseded',
             last_updated_at = NOW(),
-            annotations = COALESCE(annotations, '{}'::jsonb)
+            annotations = CASE
+                    WHEN jsonb_typeof(annotations) = 'object' THEN annotations
+                    ELSE '{}'::jsonb
+                END
                 || jsonb_build_object('superseded', $1::jsonb)
         WHERE id = ANY($2)
           AND tenant_id = $3
@@ -292,4 +312,24 @@ pub async fn supersede_resolutions(
         .await?;
     info!("Superseded {affected} tie-break resolution(s): {resolution_ids:?}");
     Ok(affected)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Review round 7, item 6: every stored status reads back, and one this
+    /// version does not know is not applicable rather than an error.
+    #[test]
+    fn an_unknown_status_is_not_applicable() {
+        for status in [
+            TallySessionResolutionStatus::Pending,
+            TallySessionResolutionStatus::Resolved,
+            TallySessionResolutionStatus::Superseded,
+        ] {
+            assert_eq!(known_status(&status.to_string()), Some(status));
+        }
+        assert_eq!(known_status("archived"), None);
+        assert_eq!(known_status(""), None);
+    }
 }

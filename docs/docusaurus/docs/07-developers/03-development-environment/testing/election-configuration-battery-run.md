@@ -322,6 +322,14 @@ reference count to a product result. Each rule in it cites the product code it r
   it to Cy elects Ada and Cy. Every stop checks the session's records and their statuses, and
   compares the stored results with the reference count as the other cases do, with the seats
   decided so far.
+- A revision sets aside every later tie-break record of its contest, decided or waiting, even
+  one the latest results would not need: the stored results do not say which decisions a count
+  applied, so the tie lineage is not known when the revision is submitted. With the same ballots
+  every live record is one the latest results apply, so this only matters for records left from
+  before records were set aside. The admin portal lists the earlier seats as revisable while a
+  later seat waits and warns how many later records a revision sets aside; each set-aside is in
+  the electoral log (`TallyTieResolutionsSuperseded`). See `do_tally` in the velvet pipes
+  documentation.
 
 The regression elections `seed-527653222699-tie-by-lot.json` and
 `seed-161-pending-external-tie.json` hold a full tie by lot and a full tie left to an external
