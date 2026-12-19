@@ -5,6 +5,8 @@
 //!
 //! The options mirror the Robot Framework options STEP's scripts use.
 
+#![deny(unsafe_code)]
+
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::process::ExitCode;
