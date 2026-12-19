@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4999/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4999/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.d1978c4b.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.c6adedf1.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4999/assets/js/main.405d730c.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -158,8 +158,10 @@ intersection. <code>--keep</code> leaves the stack running. Remove it later
 with <code>STEP_E2E_PROJECT=&lt;name&gt; scripts/e2e/run.sh --down</code>.</p>
 <p><code>run.sh</code> and <code>build.sh</code> need Bash 3.2 or newer, so the Bash that ships with macOS works. CI rejects
 Bash 4 syntax in either script with <code>step-robot check-harness</code>. The scripts also need Docker with
-Compose v2, git, and Python 3 for the project lock (<code>scripts/e2e/project_lock.py</code>); the stack&#x27;s
-bootstrap runs in the driver image.</p>
+Compose v2 and git; no Python. step-robot holds the run&#x27;s project lock (<code>step-robot project-lock</code>,
+a private lock file per Compose project that <code>build.sh</code> and every process of the run inherit), and
+the driver&#x27;s step-robot bootstraps the stack (<code>step-robot bootstrap</code>: the super tenant, the
+administrator&#x27;s password and enrolment, the Braid trustees), writing <code>bootstrap.json</code>.</p>
 <p>Images and staged binaries are tagged with the HEAD commit. With uncommitted changes the tag also
 carries a digest of them (<code>&lt;commit&gt;-dirty-&lt;digest&gt;</code>), so two worktrees with different edits never
 share an image.</p>
@@ -551,9 +553,11 @@ coverage then requires a passing verdict for every in-scope case.</p>
 harness tools, the planning model and what <code>run.sh</code>, the Compose overlays and this workflow promise
 (<code>packages/step-robot/tests/</code>). No Python or Robot Framework is installed, and
 <code>step-robot check-harness</code> fails when a Python file or a pip requirements file appears under
-<code>scripts/e2e/robot</code>. After building step-robot, the job also runs <code>scripts/e2e/test_run_robot.py</code>,
-which checks with a fake Docker that every selected lane of <code>run.sh</code> runs and that a selection of no
-case fails (locally: <code>STEP_E2E_STEP_ROBOT=&lt;a built step-robot&gt; python3 -m unittest scripts.e2e.test_run_robot</code>).</p>
+<code>scripts/e2e/robot</code>. The job then runs <code>run.sh</code>&#x27;s, the project lock&#x27;s and the memory sampler&#x27;s
+tests again with <code>STEP_E2E_REQUIRE_TOOLS=1</code>, so a host tool they need fails them instead of
+skipping them: with a shell fake for Docker they check that every selected lane of <code>run.sh</code> runs,
+that a selection of no case fails and that no Python runs (locally, from <code>packages</code>:
+<code>cargo test -p step-robot --test run_robot --test project_lock --test sample_memory</code>).</p>
 <p>The coverage job adds every run with every browser combination to the Explorer&#x27;s history of full
 runs, one entry per attempt, so a test that fails and then passes on a re-run shows as flaky. Pull
 requests only read the history; a dispatch (or, once the workflow is on <code>main</code>, the schedule) on
