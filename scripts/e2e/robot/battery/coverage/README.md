@@ -90,30 +90,41 @@ variant added in Rust is noticed even when nobody edits the index.
   say whatever their author wrote, and so are the harness's own sources (`packages/step-robot`,
   `packages/election-test-explorer`), tests, test helpers and stories (a `tests`, `test`,
   `testing`, `test_utils`, `test-utils`, `testutils`, `fixtures`, `__fixtures__`, `__tests__`,
-  `__mocks__`, `mocks`, `__stories__`, `e2e`, `nightwatch` or `.storybook` directory,
+  `__mocks__`, `mocks`, `mock`, `__stories__`, `e2e`, `nightwatch` or `.storybook` directory,
   `*_test.rs`, `*_tests.rs`, `tests.rs`, `test.rs`, `test_utils.rs`, `fixtures.rs`, `test_*.py`,
-  `*_test.py`, `setupTests.*`, `*.test.*`, `*.spec.*`, `*.stories.*`, `*.fixture.*`), examples and
-  benchmarks (an `examples`, `benches` or `bench` directory, the battery's own `examples/battery_*`
+  `*_test.py`, `setupTests.*`, `*.test.*`, `*.spec.*`, `*.stories.*`, `*.fixture.*`, a file whose name starts with `mock`), examples and
+  benchmarks (an `examples`, `benches` or `bench` directory or a `bench.rs`, the battery's own `examples/battery_*`
   included), test and load-testing tooling (`packages/test-support`, `ui-test-kit`, `ui-e2e`,
   `loadtesting`, `voting-load`, `workbench`), type declarations (`*.d.ts`), generated code (a `gql`,
   `generated` or `__generated__` directory, `*.generated.*`) and translation tables (a
   `translations`, `locales` or `i18n` directory: they say what a text reads, not what the product
   does), and so is a Rust file that only a test-only `mod name;` declares (under `#[cfg(test)]`,
-  `#[cfg(all(test, …))]` or `#[cfg(any(test, …))]`), itself or through a parent module.
+  `#[cfg(all(test, …))]` or `#[cfg(any(test, …))]`), itself or through a parent module, and a
+  Rust file its parent module (`mod.rs`, `lib.rs`, `main.rs` or the `name.rs` beside its directory)
+  does not declare with `mod name;`, which no build compiles (a crate root, `lib.rs`, `main.rs`,
+  `build.rs` or a `src/bin/` file, needs no declaration).
   Every quote of a citation, a chain's anchors too, must, past its leading whitespace, start in
   code (not in a comment, nor inside a string literal or JSX text; it may start at a literal's
   opening quote), hold no comment at all (quote the code without its trailing comment; Rust's
-  `#[doc = …]` is a comment), name something but keywords and common type names (`bool`,
-  `String`, `Vec`, `Option`, `string`, `Promise`, …) outside comments and string literals
+  `#[doc = …]` and `#[cfg_attr(…, doc = …)]` are comments), name something but keywords, common
+  type names (`bool`, `String`, `Vec`, `Option`, `string`, `Promise`, …) and common library names
+  (`Default`, `Clone`, `clone`, `Error`, `new`, `vec`, `unwrap`, `map`, `forEach`, `length`, …)
+  outside comments and string literals (a raw identifier, `r#type`, is a name; SQL's type names,
+  such as `text` or `date`, and `set` are not keywords, since columns are often named after them)
   (`} else {`, `return None;`, `Option<String>` or `import {` is found once by chance, not because
   it is the code meant; a string's text alone, such as a message or an SQL statement, is cited
   through the code that holds it; a serialized value as below, such as a union type's line
   `| "PAUSED"`, names something), and lie outside a Rust test-only item (a module, a function, an
   impl or a `mod name;` under a `cfg` that needs or allows `test` outside a `not(…)`, a function
-  under `#[test]` or `#[tokio::test]`, or a module an inner `#![cfg(test)]` makes a test's; a
-  field, a variant or a match arm under such a `cfg` ends at its `,` or where its list closes).
+  under `#[test]`, `#[tokio::test]`, `#[rstest]`, `#[test_case(…)]`, `#[wasm_bindgen_test]` or
+  `#[bench]`, or a module an inner `#![cfg(test)]` makes a test's; `feature = "test"` is a
+  feature, not `test`; a field, a variant or a match arm under such a `cfg` ends at its `,`, where
+  its list closes, or, for a block arm with no `,`, at its block's end; a macro's call ends at its
+  closing bracket, and a `let`, `const`, `static`, `use` or `type` at its `;`).
   The lexer knows each cited language's comments and literals: Rust's raw and byte strings
-  (`br#"…"#`), a JavaScript `'` or `"` string ends at its line's end, a template literal's `${…}`
+  (`br#"…"#`) and character literals (`'\''`, never a loop label such as `'outer`), PostgreSQL's
+  `E'…'` strings with backslash escapes, a JavaScript string continued by a backslash at its
+  line's end, a JavaScript `'` or `"` string ends at its line's end, a template literal's `${…}`
   is code, a regular expression literal is a literal (a backtick in it opens no template; a `/`
   after `value!` or `i++` divides), and JSX text is text, its tags and `{…}` code (an apostrophe
   in it opens no string, even in text that starts with a bracket: `<b>(it's)</b>`).
@@ -123,7 +134,8 @@ variant added in Rust is noticed even when nobody edits the index.
   holds a backtick is quoted as Markdown does, in two backticks and a space:
   ``` `` source={`presentation.audit_button_cfg`} `` ```. The text must be in the file exactly
   once; text found more than once is narrowed by text before it, joined by exactly ` > ` (a
-  space, `>` and a space; any other joiner, `→` or `>` without spaces, is an error),
+  space, `>` and a space; any other joiner, `→`, `->`, `=>`, `>>` or `>` without spaces, is an
+  error, and so is a colon between the path and its quote, `` ballot.rs: `text` ``),
   `` ballot.rs `impl ElectionStatus {` > `self.early_voting_status = new_status.clone();` ``: the
   narrowed text must be there exactly once within the bracket the anchor's line leaves open (the
   `impl`'s body; a signature's or a condition's body after it, which in JavaScript starts on the
@@ -140,18 +152,30 @@ variant added in Rust is noticed even when nobody edits the index.
   the field, the enum or variant, as serialized or as a Rust or TypeScript identifier
   (`allowed-with-msg`: `AllowedWithMsg`, `allowedWithMsg`, `allowed_with_msg`,
   `ALLOWED_WITH_MSG`); `voting_status` is not mentioned by `kiosk_voting_status`, nor
-  `weighted-voting` by `not-weighted-voting` (a word's bytes are letters, digits, `_` and `-`),
+  `weighted-voting` by `not-weighted-voting` (a word's bytes are letters, digits, `_` and `-`, so
+  `a-PAUSED`, another kebab-case value, does not name `PAUSED`; `(PAUSED)` and `Status::PAUSED` do),
   nor `alphabetical` by `alphaBetical`. The name counts in code only, not in a comment or a
   string literal, but for a literal whose whole text is one word and that is a serialized value:
-  in SQL, a value of an `IN (…)` list, after `=` or after `DEFAULT`
-  (`CHECK (status IN ('PAUSED'))`); elsewhere, the value of a serde or strum attribute named
-  `rename`, `alias`, `serialize`, `deserialize`, `to_string` or `rename_all`
-  (`#[serde(rename = "PAUSED")]`), a match pattern (`"PAUSED" =>`, `Some("PAUSED") =>`,
-  `matches!(s, "PAUSED")`, `case "PAUSED":`), an alternative (`| "PAUSED"`, a TypeScript union's
-  line) or a comparison's side (`=== "PAUSED"`, `"PAUSED" == s`). A plain assignment
-  (`let s = "PAUSED"`), a JSX prop (`label="PAUSED"`), a call's argument (`log("PAUSED")`), a
+  in SQL, a value of an `IN (…)`, `AS ENUM (…)` or `ARRAY[…]` list (pg_dump's
+  `ARRAY['PAUSED'::text, …]` too), after `=`, `<>` or `!=`, after `DEFAULT` or after `ADD VALUE`
+  (`CHECK (status IN ('PAUSED'))`); elsewhere, the value of an attribute named `rename`, `alias`,
+  `serialize`, `deserialize`, `to_string` or `rename_all` inside a `#[serde(…)]`, `#[strum(…)]` or
+  `#[sqlx(…)]` (`#[serde(rename = "PAUSED")]`; `f(alias = "PAUSED")` is an argument), a
+  TypeScript enum member's (`FIFTEEN_MINUTES = "15m"`), a Rust `&str` constant's
+  (`const OPEN: &str = "open"`), a match pattern (`"PAUSED" =>`, `Some("PAUSED") =>`, `Ok(…)` and
+  `Err(…)` too, `matches!(s, "PAUSED")`, `case "PAUSED":`), an alternative after another literal, a
+  `(`, a `=` or first on its line (`| "PAUSED"`, a TypeScript union's line) or a comparison's side
+  (`=== "PAUSED"`, `"PAUSED" == s`). A plain assignment (`let s = "PAUSED"`), a JSX prop
+  (`label="PAUSED"`), a call's argument (`log("PAUSED")`, also when the call is compared:
+  `getItem("isDemo") === "true"` names `true` alone), a closure's result (`|_| "PAUSED"`), a
   message (`bail!("PAUSED is never set")`, `RAISE NOTICE 'PAUSED'`), `#[doc = …]` and JSX text
   name nothing. A citation of unrelated code fails as a problem.
+- In an `evidence.json`, a citation whose last quote names the entry's `value` (a single word, as
+  above) must name it in its code: a quote that names the value only in a comment, a message or a
+  call's argument (`log("PAUSED")`) fails. A quote need not name the value at all: evidence cites
+  the code that handles the field (`pub fn normalize_vote_contest(`), which seldom spells each
+  value, so the enum map's rule (the quote names what it justifies) would refuse about 360 rows
+  per line that cite the right code.
 - A variant that is declared but not implemented is documented as a level whose expected behaviour
   is a refusal, with a case that shows where the product refuses it. `contest.counting_algorithm`
   lists all ten `CountingAlgType` variants; velvet counts only `plurality-at-large` and

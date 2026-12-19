@@ -788,12 +788,22 @@ impl Gate {
                     ));
                 }
             } else {
-                errors.extend(quoted_citations(&place, rationale, &self.root).errors);
+                errors.extend(evidence_citations(
+                    &place,
+                    rationale,
+                    entry.text("value"),
+                    &self.root,
+                ));
             }
-        } else {
+        } else if SOURCE_LINE.is_match(rationale) || QUOTED_CITATION.is_match(rationale) {
             // Any rationale's citations quote the code they point at, as an
             // unreachable entry's must.
-            errors.extend(cited_where_present(&place, rationale, &self.root));
+            errors.extend(evidence_citations(
+                &place,
+                rationale,
+                entry.text("value"),
+                &self.root,
+            ));
         }
         if state != "unreachable"
             && !(entry.get("suite").is_some_and(truthy) && entry.get("case").is_some_and(truthy))
@@ -804,14 +814,40 @@ impl Gate {
     }
 }
 
-/// The problems of the citations a rationale that needs none holds: a
-/// `file:line` citation, or a quoted one that does not hold
-/// ([`quoted_citations`]).
-pub fn cited_where_present(place: &str, rationale: &str, root: &Path) -> Vec<String> {
-    if !SOURCE_LINE.is_match(rationale) && !QUOTED_CITATION.is_match(rationale) {
+/// The problems of an evidence rationale's citations ([`quoted_citations`]),
+/// and a quote that names the entry's `value` only outside its code: in a
+/// comment, a message or a call's argument (`log("PAUSED")`), which says
+/// nothing of what the product does with the value. A quote that does not
+/// name the value at all is not one: evidence cites the code that handles
+/// the field, which need not spell each value.
+fn evidence_citations(place: &str, rationale: &str, value: &str, root: &Path) -> Vec<String> {
+    let quoted = quoted_citations(place, rationale, root);
+    if !quoted.errors.is_empty() {
+        return quoted.errors;
+    }
+    let token = value
+        .chars()
+        .next()
+        .is_some_and(|first| first.is_ascii_alphanumeric())
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'));
+    if !token {
         return Vec::new();
     }
-    quoted_citations(place, rationale, root).errors
+    quoted
+        .cited
+        .iter()
+        .zip(&quoted.quotes)
+        .filter(|((_, code), quote)| {
+            variants::mentions(value, [quote.as_str()]) && !variants::mentions(value, [code.as_str()])
+        })
+        .map(|((citation, _), _)| {
+            format!(
+                "{place}: {citation} names {value} only outside its code (in a comment, a message or a call's argument); quote the code that handles it"
+            )
+        })
+        .collect()
 }
 
 /// The extensions of the source files a quoted citation may cite: code, not
@@ -840,6 +876,8 @@ pub struct Quoted {
     /// the quote with its comments and string literals blanked
     /// ([`cited_code::Cited::code_view`]).
     pub cited: Vec<(String, String)>,
+    /// The last quote of each citation in [`Self::cited`], as written.
+    pub quotes: Vec<String>,
     /// One line for each citation that names no file or text found there.
     pub errors: Vec<String>,
 }
@@ -899,17 +937,27 @@ fn locate(
 }
 
 /// What follows a citation when it goes on as a chain the citation syntax does
-/// not read (`` `a` >`b` ``, `` `a` → `b` ``, `` `a`  >  `b` ``): the joiner, or
-/// `None`. A chain that stopped there would cite its anchor alone.
+/// not read (`` `a` >`b` ``, `` `a` → `b` ``, `` `a` -> `b` ``, `` `a` => `b` ``,
+/// `` `a` >> `b` ``, `` `a`  >  `b` ``): the joiner, or `None`. A chain that
+/// stopped there would cite its anchor alone.
 fn malformed_chain(after: &str) -> Option<&str> {
     let trimmed = after.trim_start_matches([' ', '\t']);
-    let arrow = ['>', '→']
-        .into_iter()
-        .find(|arrow| trimmed.starts_with(*arrow))?;
-    let rest = trimmed[arrow.len_utf8()..].trim_start_matches([' ', '\t']);
+    let joiner_end = trimmed
+        .find(|c: char| !matches!(c, '>' | '-' | '=' | '→'))
+        .unwrap_or(trimmed.len());
+    let joiner = &trimmed[..joiner_end];
+    if !joiner.contains(['>', '→']) {
+        return None;
+    }
+    let rest = trimmed[joiner_end..].trim_start_matches([' ', '\t']);
     rest.starts_with('`')
         .then(|| &after[..after.len() - rest.len()])
 }
+
+/// A source file followed by a colon and a quote (`` a.rs: `text` ``): read as
+/// no citation at all, so the rationale would cite nothing there.
+static COLON_CITATION: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"([\w./-]+\.(?:rs|ts|tsx|js|jsx|mjs|cjs|py|sql|graphql)):[ \t]*`"));
 
 /// Why `path` cannot be cited, or `None`: a citation names a source file under
 /// `packages/` by its repository path (code, of [`CITED_SOURCES`]), never
@@ -946,6 +994,12 @@ pub fn quoted_citations(place: &str, rationale: &str, root: &Path) -> Quoted {
             found.as_str()
         ));
     }
+    for found in COLON_CITATION.captures_iter(rationale) {
+        quoted.errors.push(format!(
+            "{place}: {} is followed by a colon before its quote, which no citation reads: write the path, a space and the quote (path `text`)",
+            &found[1]
+        ));
+    }
     let mut any = false;
     for captures in QUOTED_CITATION.captures_iter(rationale) {
         any = true;
@@ -977,11 +1031,17 @@ pub fn quoted_citations(place: &str, rationale: &str, root: &Path) -> Quoted {
         let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap_or_default()).into_owned();
         let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
         if extension == "rs" {
-            match cited_code::test_only_module(root, path) {
-                Ok(false) => {}
-                Ok(true) => {
+            match cited_code::rust_module(root, path) {
+                Ok(cited_code::Module::Product) => {}
+                Ok(cited_code::Module::TestOnly) => {
                     quoted.errors.push(format!(
                         "{place}: cites {path}, which only a #[cfg(test)] mod declares: a test's code, not the product's"
+                    ));
+                    continue;
+                }
+                Ok(cited_code::Module::Undeclared) => {
+                    quoted.errors.push(format!(
+                        "{place}: cites {path}, which no mod declares: no build compiles it"
                     ));
                     continue;
                 }
@@ -1019,6 +1079,7 @@ pub fn quoted_citations(place: &str, rationale: &str, root: &Path) -> Quoted {
         quoted
             .cited
             .push((captures[0].to_string(), source.code_view(at, quote.len())));
+        quoted.quotes.push(quote.to_string());
     }
     if !any {
         quoted.errors.push(format!(

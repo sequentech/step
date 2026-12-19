@@ -9,8 +9,8 @@
 //! does, generated GraphQL types mirror a schema, and the harness's own
 //! sources (step-robot, the Election Test Explorer) are the thing being
 //! checked. [`refused_path`] refuses such files by their path,
-//! [`test_only_module`] a Rust file that only a `#[cfg(test)] mod name;`
-//! declares, and [`Cited::refused`] a quote that starts inside a comment or a
+//! [`rust_module`] a Rust file that only a `#[cfg(test)] mod name;`
+//! declares or that no `mod` declares, and [`Cited::refused`] a quote that starts inside a comment or a
 //! string literal, holds any comment, holds no identifier but keywords
 //! outside comments and strings, or lies in a Rust `#[cfg(test)]` item, found
 //! by a small lexer of each cited language ([`classify`]).
@@ -94,6 +94,7 @@ pub fn refused_path(path: &str) -> Option<&'static str> {
     if directories
         .iter()
         .any(|part| ["examples", "benches", "bench"].contains(part))
+        || file == "bench.rs"
     {
         return Some("which is an example or a benchmark, not the product's code");
     }
@@ -104,6 +105,8 @@ pub fn refused_path(path: &str) -> Option<&'static str> {
         || file.ends_with("_tests.rs")
         || ["tests.rs", "test.rs", "test_utils.rs", "fixtures.rs"].contains(&file)
         || file.starts_with("setupTests.")
+        || file.to_ascii_lowercase().starts_with("mock")
+        || directories.contains(&"mock")
         || file.starts_with("test_") && file.ends_with(".py")
         || file.ends_with("_test.py")
         || [".test.", ".spec.", ".stories.", ".fixture.", ".fixtures."]
@@ -135,29 +138,43 @@ pub fn refused_path(path: &str) -> Option<&'static str> {
     None
 }
 
-/// Whether the Rust file `path` (a repository path under `root`) is a module
-/// that only a `#[cfg(test)] mod name;` (or `#[cfg(any(test, …))]`, …)
-/// declares, itself or through a parent module: its code is a test's.
-pub fn test_only_module(root: &Path, path: &str) -> Result<bool, String> {
-    test_only_module_at(root, path, 0)
+/// What a Rust file is to its crate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Module {
+    /// A crate root (`lib.rs`, `main.rs`, `build.rs`, a `src/bin/` file) or a
+    /// module a product module declares.
+    Product,
+    /// A module that only a `#[cfg(test)] mod name;` (or `#[cfg(any(test,
+    /// …))]`, …) declares, itself or through a parent module: a test's code.
+    TestOnly,
+    /// A file its parent module (`mod.rs`, `lib.rs`, `main.rs` or `name.rs`
+    /// beside its directory) does not declare with `mod name;`: no build
+    /// compiles it.
+    Undeclared,
 }
 
-fn test_only_module_at(root: &Path, path: &str, depth: usize) -> Result<bool, String> {
+/// What the Rust file `path` (a repository path under `root`) is to its
+/// crate ([`Module`]).
+pub fn rust_module(root: &Path, path: &str) -> Result<Module, String> {
+    rust_module_at(root, path, 0)
+}
+
+fn rust_module_at(root: &Path, path: &str, depth: usize) -> Result<Module, String> {
     if depth > 12 || !path.ends_with(".rs") {
-        return Ok(false);
+        return Ok(Module::Product);
     }
     let Some((directory, file)) = path.rsplit_once('/') else {
-        return Ok(false);
+        return Ok(Module::Product);
     };
     let stem = file.trim_end_matches(".rs");
-    if ["lib", "main", "build"].contains(&stem) {
-        return Ok(false);
+    if ["lib", "main", "build"].contains(&stem) || directory.ends_with("/src/bin") {
+        return Ok(Module::Product);
     }
     // The module's name and the directory its declaring file owns.
     let (name, owner) = if stem == "mod" {
         match directory.rsplit_once('/') {
             Some((parent, name)) => (name, parent),
-            None => return Ok(false),
+            None => return Ok(Module::Undeclared),
         }
     } else {
         (stem, directory)
@@ -172,10 +189,12 @@ fn test_only_module_at(root: &Path, path: &str, depth: usize) -> Result<bool, St
     }
     let declaration = regex::Regex::new(&format!(r"\bmod\s+{}\s*;", regex::escape(name)))
         .map_err(|error| format!("cannot look for the declaration of module {name}: {error}"))?;
+    let mut parents = 0;
     for candidate in candidates {
         let Ok(text) = std::fs::read_to_string(root.join(&candidate)) else {
             continue;
         };
+        parents += 1;
         let kinds = classify(&text, "rs");
         let tested = test_items(&text, &kinds);
         for found in declaration.find_iter(&text) {
@@ -186,12 +205,17 @@ fn test_only_module_at(root: &Path, path: &str, depth: usize) -> Result<bool, St
                 .iter()
                 .any(|(start, end)| (*start..*end).contains(&found.start()))
             {
-                return Ok(true);
+                return Ok(Module::TestOnly);
             }
-            return test_only_module_at(root, &candidate, depth + 1);
+            return rust_module_at(root, &candidate, depth + 1);
         }
     }
-    Ok(false)
+    // With no parent module at all there is nothing to tell it by.
+    Ok(if parents == 0 {
+        Module::Product
+    } else {
+        Module::Undeclared
+    })
 }
 
 /// What a byte of a source file is part of.
@@ -233,20 +257,20 @@ fn keyword(syntax: Syntax, word: &str) -> bool {
         if impl in let loop match mod move mut pub ref return self Self static struct super trait \
         true type unsafe use where while Some None Ok Err \
         bool char str String Vec Option Result Box u8 u16 u32 u64 u128 usize i8 i16 i32 i64 \
-        i128 isize f32 f64 HashMap HashSet BTreeMap BTreeSet Value";
+        i128 isize f32 f64 HashMap HashSet BTreeMap BTreeSet Value \
+        Default Clone clone Debug Error new vec unwrap expect iter collect map";
     const SCRIPT: &str = "as async await break case catch class const continue default delete do \
         else enum export extends false finally for from function if implements import in \
         instanceof interface let new null of return super switch this throw true try type typeof \
         undefined var void while yield string number boolean bigint any unknown never object \
-        Array Promise Record Partial";
+        Array Promise Record Partial map filter forEach length push toString Error";
     const PYTHON: &str = "False None True and as assert async await break class continue def del \
         elif else except finally for from global if import in is lambda nonlocal not or pass \
         raise return self try while with yield str int float bool dict list tuple set bytes \
         Optional List Dict Any";
     const SQL: &str = "add alter and as begin by case check column constraint create default \
         delete drop else end exists from if in insert into is join key not null on or primary \
-        references select set table then update values when where text varchar integer int \
-        bigint boolean bool uuid jsonb json timestamp timestamptz date numeric serial";
+        references select table then update values when where";
     const GRAPHQL: &str = "enum extend false fragment input interface mutation null on query \
         scalar schema subscription true type union";
     let (words, word) = match syntax {
@@ -303,8 +327,9 @@ fn lex(text: &str, extension: &str) -> (Vec<Lexeme>, Vec<(usize, usize, usize)>)
             _ => starts(at, b"//"),
         };
         if line_comment {
-            let end = text[at..]
-                .find('\n')
+            let end = bytes[at..]
+                .iter()
+                .position(|byte| *byte == b'\n')
                 .map_or(bytes.len(), |offset| at + offset);
             kinds[at..end].fill(Lexeme::Comment);
             at = end;
@@ -336,10 +361,15 @@ fn lex(text: &str, extension: &str) -> (Vec<Lexeme>, Vec<(usize, usize, usize)>)
                 Some(quoted(bytes, at, byte, true))
             }
             (Syntax::Sql, b'\'') => Some(quoted(bytes, at, b'\'', false)),
+            // PostgreSQL's escape string, whose backslash escapes (`E'it\'s'`).
+            (Syntax::Sql, b'E' | b'e') if bytes.get(at + 1) == Some(&b'\'') => {
+                Some(quoted(bytes, at + 1, b'\'', true))
+            }
             _ => None,
         };
         // An identifier ending in `r` or `b` is not a string's prefix.
-        let prefixed = matches!(byte, b'r' | b'b') && at > 0 && identifier_byte(bytes[at - 1]);
+        let prefixed =
+            matches!(byte, b'r' | b'b' | b'E' | b'e') && at > 0 && identifier_byte(bytes[at - 1]);
         match end {
             Some(end) if !prefixed => {
                 let end = end.min(bytes.len());
@@ -355,20 +385,33 @@ fn lex(text: &str, extension: &str) -> (Vec<Lexeme>, Vec<(usize, usize, usize)>)
     (kinds, Vec::new())
 }
 
-/// Marks Rust's `#[doc = …]` and `#![doc = …]` attributes as comments: they
-/// are documentation written another way.
+/// Marks Rust's `#[doc = …]`, `#![doc = …]` and `#[cfg_attr(…, doc = …)]`
+/// attributes as comments: they are documentation written another way.
 fn doc_attributes(text: &str, kinds: &mut [Lexeme]) {
     let bytes = text.as_bytes();
-    let Ok(attribute) = regex::Regex::new(r"#!?\[\s*doc\s*=") else {
+    let (Ok(attribute), Ok(doc)) = (
+        regex::Regex::new(r"#!?\[\s*(?:doc\s*=|cfg_attr\s*\()"),
+        regex::Regex::new(r"\bdoc\s*="),
+    ) else {
         return;
     };
     for found in attribute.find_iter(text) {
         if kinds[found.start()] != Lexeme::Code {
             continue;
         }
-        let open = found.start() + text[found.start()..].find('[').unwrap_or(0);
+        let open = found.start()
+            + if bytes[found.start() + 1] == b'!' {
+                2
+            } else {
+                1
+            };
         let end = matching(bytes, kinds, open);
-        kinds[found.start()..end].fill(Lexeme::Comment);
+        let documents = text
+            .get(found.start()..end)
+            .is_some_and(|attribute| doc.is_match(attribute));
+        if documents {
+            kinds[found.start()..end].fill(Lexeme::Comment);
+        }
     }
 }
 
@@ -748,7 +791,8 @@ fn quoted_line(bytes: &[u8], at: usize, quote: u8) -> usize {
     let mut end = at + 1;
     while end < bytes.len() {
         match bytes[end] {
-            b'\\' if bytes.get(end + 1) != Some(&b'\n') => end += 2,
+            // A backslash escapes the next character, a newline too (a continued line).
+            b'\\' => end += 2,
             b'\n' => return end,
             byte if byte == quote => return end + 1,
             _ => end += 1,
@@ -803,7 +847,8 @@ fn raw_string(bytes: &[u8], at: usize) -> Option<usize> {
 fn char_literal(text: &str, at: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     if bytes.get(at + 1) == Some(&b'\\') {
-        let close = (at + 2..bytes.len().min(at + 12)).find(|end| bytes[*end] == b'\'')?;
+        // Past the escaped character, which may be a quote (`'\''`).
+        let close = (at + 3..bytes.len().min(at + 12)).find(|end| bytes[*end] == b'\'')?;
         return Some(close + 1);
     }
     // One character, then the closing quote.
@@ -819,10 +864,17 @@ fn test_predicate(predicate: &str) -> bool {
     let mut outside = String::new();
     let mut at = 0;
     while at < bytes.len() {
+        // A string's text (`feature = "test"`) is a name, not the `test` predicate.
+        if bytes[at] == b'"' {
+            at = quoted(bytes, at, b'"', true);
+            outside.push(' ');
+            continue;
+        }
         let word_start = at == 0 || !identifier_byte(bytes[at - 1]);
-        if word_start && predicate[at..].starts_with("not") {
-            let open = predicate[at + 3..]
-                .find(|c: char| !c.is_whitespace())
+        if word_start && bytes[at..].starts_with(b"not") {
+            let open = bytes[at + 3..]
+                .iter()
+                .position(|byte| !byte.is_ascii_whitespace())
                 .map(|offset| at + 3 + offset);
             if let Some(open) = open.filter(|open| bytes[*open] == b'(') {
                 let mut depth = 0usize;
@@ -855,13 +907,16 @@ fn test_predicate(predicate: &str) -> bool {
 
 /// The byte ranges of Rust's test-only items in `text`: an item under
 /// `#[cfg(test)]` (or `cfg(all(test, …))`, `cfg(any(test, …))`) or a test
-/// function's attribute (`#[test]`, `#[tokio::test]`), from the attribute to
+/// function's attribute (`#[test]`, `#[tokio::test]`, `#[rstest]`,
+/// `#[test_case(…)]`, `#[wasm_bindgen_test]`, `#[bench]`), from the attribute to
 /// the item's end ([`attributed_end`]), and the rest of the module an inner
 /// `#![cfg(test)]` opens.
 fn test_items(text: &str, kinds: &[Lexeme]) -> Vec<(usize, usize)> {
     let bytes = text.as_bytes();
     let mut items = Vec::new();
-    let Ok(test_attribute) = regex::Regex::new(r"#\[\s*(?:\w+\s*::\s*)*test\s*[\](]") else {
+    let Ok(test_attribute) = regex::Regex::new(
+        r"#\[\s*(?:\w+\s*::\s*)*(?:test|rstest|test_case|wasm_bindgen_test|bench)\s*[\](]",
+    ) else {
         return items;
     };
     for found in test_attribute.find_iter(text) {
@@ -880,7 +935,11 @@ fn test_items(text: &str, kinds: &[Lexeme]) -> Vec<(usize, usize)> {
         let inner = bytes[attribute + 1] == b'!';
         let open = attribute + if inner { 6 } else { 5 };
         let close = matching(bytes, kinds, open);
-        if !test_predicate(&text[open + 1..close.saturating_sub(1).max(open + 1)]) {
+        // An unclosed `#[cfg(` runs to the end of the text, which may end inside a character.
+        let predicate = text
+            .get(open + 1..close.saturating_sub(1).max(open + 1))
+            .unwrap_or_default();
+        if !test_predicate(predicate) {
             continue;
         }
         if inner {
@@ -894,30 +953,28 @@ fn test_items(text: &str, kinds: &[Lexeme]) -> Vec<(usize, usize)> {
 }
 
 /// The words that start an item, whose end is its first `;` or its block's
-/// `}`; anything else an attribute is on (a field, a variant, a match arm,
-/// an argument, a statement) ends at a `,` or `;`, or where the list it is in
-/// closes.
-const ITEM_WORDS: [&str; 16] = [
-    "fn",
-    "struct",
-    "enum",
-    "union",
-    "impl",
-    "trait",
-    "mod",
-    "use",
-    "const",
-    "static",
-    "type",
-    "unsafe",
-    "async",
-    "extern",
-    "macro_rules",
-    "let",
+/// `}`.
+const ITEM_WORDS: [&str; 11] = [
+    "fn", "struct", "enum", "union", "impl", "trait", "mod", "unsafe", "async", "extern", "default",
 ];
 
+/// The words that start a statement, whose end is its `;` outside every
+/// bracket (`let x = if c { a } else { b };`).
+const STATEMENT_WORDS: [&str; 5] = ["let", "const", "static", "use", "type"];
+
+/// The first code byte at or after `at`.
+fn next_code(bytes: &[u8], kinds: &[Lexeme], at: usize) -> Option<usize> {
+    (at..bytes.len()).find(|position| {
+        kinds[*position] == Lexeme::Code && !bytes[*position].is_ascii_whitespace()
+    })
+}
+
 /// The end of what the attribute that ends at `from` is on, past any other
-/// attribute and its visibility (`pub`, `pub(crate)`).
+/// attribute and its visibility (`pub`, `pub(crate)`): an item to its first
+/// `;` or its block, a statement to its `;`, a macro's call to its closing
+/// bracket (and a `;` or `,` right after it), and anything else (a field, a
+/// variant, a match arm, an argument) to its `,` or `;`, the end of its block
+/// when no `,` follows it, or where the list it is in closes.
 fn attributed_end(bytes: &[u8], kinds: &[Lexeme], from: usize) -> usize {
     let mut at = from;
     // The first word of what the attributes are on.
@@ -935,15 +992,59 @@ fn attributed_end(bytes: &[u8], kinds: &[Lexeme], from: usize) -> usize {
         let word = std::str::from_utf8(&bytes[at..end]).unwrap_or_default();
         if word == "pub" {
             at = end;
-            let next = (at..bytes.len()).find(|position| !bytes[*position].is_ascii_whitespace());
-            if let Some(open) = next.filter(|open| bytes[*open] == b'(') {
+            if let Some(open) = next_code(bytes, kinds, at).filter(|open| bytes[*open] == b'(') {
                 at = matching(bytes, kinds, open);
             }
             continue;
         }
         break word;
     };
-    if ITEM_WORDS.contains(&word) || at < bytes.len() && bytes[at] == b'{' {
+    let after_word = next_code(bytes, kinds, at + word.len());
+    // A macro's call: `name! { … }`, `name!(…);`.
+    if !word.is_empty() && after_word.is_some_and(|bang| bytes[bang] == b'!') {
+        let bang = after_word.unwrap_or(at);
+        let open = next_code(bytes, kinds, bang + 1)
+            .filter(|open| matches!(bytes[*open], b'(' | b'[' | b'{'));
+        // `macro_rules! name {`: its name comes first.
+        let open = open.or_else(|| {
+            (bang..bytes.len()).find(|position| {
+                kinds[*position] == Lexeme::Code && matches!(bytes[*position], b'(' | b'[' | b'{')
+            })
+        });
+        let Some(open) = open else {
+            return bytes.len();
+        };
+        let close = matching(bytes, kinds, open);
+        return next_code(bytes, kinds, close)
+            .filter(|next| matches!(bytes[*next], b';' | b','))
+            .map_or(close, |next| next + 1);
+    }
+    // `const fn` and `const unsafe fn` are functions.
+    let second = after_word.map_or("", |start| {
+        let end = (start..bytes.len())
+            .find(|position| !identifier_byte(bytes[*position]))
+            .unwrap_or(bytes.len());
+        std::str::from_utf8(&bytes[start..end]).unwrap_or_default()
+    });
+    if STATEMENT_WORDS.contains(&word) && !ITEM_WORDS.contains(&second) {
+        let mut nesting = 0usize;
+        for position in at..bytes.len() {
+            if kinds[position] != Lexeme::Code {
+                continue;
+            }
+            match bytes[position] {
+                b'(' | b'[' | b'{' => nesting += 1,
+                b')' | b']' | b'}' => nesting = nesting.saturating_sub(1),
+                b';' if nesting == 0 => return position + 1,
+                _ => {}
+            }
+        }
+        return bytes.len();
+    }
+    if ITEM_WORDS.contains(&word)
+        || STATEMENT_WORDS.contains(&word)
+        || at < bytes.len() && bytes[at] == b'{'
+    {
         // To its first `;` or its first `{`'s matching `}`, outside
         // parentheses and brackets.
         let mut nesting = 0usize;
@@ -962,22 +1063,41 @@ fn attributed_end(bytes: &[u8], kinds: &[Lexeme], from: usize) -> usize {
         return bytes.len();
     }
     // A field, a variant, a match arm: to its `,` or `;`, or the bracket that
-    // closes its list; a type's `<…>` holds commas too.
+    // closes its list. A type's `<…>` holds commas too: a `<` written against
+    // a name (`HashMap<A, B>`), not a comparison's (`a < b`).
     let mut nesting = 0usize;
+    let mut angles = 0usize;
     for position in at..bytes.len() {
         if kinds[position] != Lexeme::Code {
             continue;
         }
         let before = bytes[position.saturating_sub(1)];
+        let next = bytes.get(position + 1).copied().unwrap_or(b' ');
         match bytes[position] {
             b'(' | b'[' | b'{' => nesting += 1,
-            b'<' if !matches!(bytes.get(position + 1), Some(b'=' | b'<')) && before != b'<' => {
-                nesting += 1;
+            b'<' if (identifier_byte(before) || before == b':')
+                && !(next.is_ascii_whitespace() || matches!(next, b'=' | b'<')) =>
+            {
+                angles += 1;
             }
-            b'>' if !matches!(before, b'-' | b'=') => nesting = nesting.saturating_sub(1),
+            b'>' if angles > 0 && !matches!(before, b'-' | b'=') => angles -= 1,
             b')' | b']' | b'}' if nesting == 0 => return position,
+            b'}' if nesting == 1 && angles == 0 => {
+                nesting = 0;
+                // A block arm or a struct variant: its `,` if one follows, else
+                // its end (`X => { … }` then the next arm), unless a method
+                // call or a `?` goes on with it.
+                match next_code(bytes, kinds, position + 1).map(|next| bytes[next]) {
+                    Some(b',') => {
+                        return next_code(bytes, kinds, position + 1)
+                            .map_or(position + 1, |c| c + 1)
+                    }
+                    Some(b'.' | b'?') => {}
+                    _ => return position + 1,
+                }
+            }
             b')' | b']' | b'}' => nesting -= 1,
-            b',' | b';' if nesting == 0 => return position + 1,
+            b',' | b';' if nesting == 0 && angles == 0 => return position + 1,
             _ => {}
         }
     }
@@ -1097,9 +1217,11 @@ impl<'a> Cited<'a> {
     }
 
     fn line_end(&self, from: usize) -> usize {
-        self.text[from..]
-            .find('\n')
-            .map_or(self.text.len(), |offset| from + offset)
+        let bytes = self.text.as_bytes();
+        bytes
+            .get(from..)
+            .and_then(|rest| rest.iter().position(|byte| *byte == b'\n'))
+            .map_or(bytes.len(), |offset| from + offset)
     }
 
     fn bracket_bound(
@@ -1196,7 +1318,10 @@ impl<'a> Cited<'a> {
     fn indented_bound(&self, at: usize, length: usize) -> Result<usize, &'static str> {
         let bytes = self.text.as_bytes();
         let kinds = &self.kinds;
-        let line_start = self.text[..at].rfind('\n').map_or(0, |offset| offset + 1);
+        let line_start = bytes[..at.min(bytes.len())]
+            .iter()
+            .rposition(|byte| *byte == b'\n')
+            .map_or(0, |offset| offset + 1);
         let indent = self.indentation(line_start).unwrap_or(0);
         let physical_end = self.line_end(at + length);
         // The logical line: on past the newlines inside brackets.
@@ -1254,7 +1379,7 @@ impl<'a> Cited<'a> {
     /// whitespace, or `None` when it is only whitespace.
     fn trimmed(&self, at: usize, length: usize) -> Option<(usize, usize)> {
         let end = (at + length).min(self.text.len());
-        let quote = &self.text[at..end];
+        let quote = self.text.get(at..end).unwrap_or_default();
         let start = at + (quote.len() - quote.trim_start().len());
         let end = at + quote.trim_end().len();
         (start < end).then_some((start, end))
@@ -1321,7 +1446,17 @@ impl<'a> Cited<'a> {
                     self.kinds[*position] != Lexeme::Code || !identifier_byte(bytes[*position])
                 })
                 .unwrap_or(end);
-            let word = &self.text[at..word_end];
+            let word = self.text.get(at..word_end).unwrap_or_default();
+            // A raw identifier (`r#type`) is a name, whatever word it spells.
+            let raw = syntax == Syntax::Rust
+                && word == "r"
+                && bytes.get(word_end) == Some(&b'#')
+                && bytes
+                    .get(word_end + 1)
+                    .is_some_and(|byte| identifier_byte(*byte));
+            if raw {
+                return true;
+            }
             if !word.bytes().all(|byte| byte.is_ascii_digit()) && !keyword(syntax, word) {
                 return true;
             }
@@ -1407,21 +1542,27 @@ impl<'a> Cited<'a> {
             .rev()
             .find(|position| !identifier_byte(bytes[*position]))
             .map_or(0, |position| position + 1);
-        &self.text[start..end]
+        self.text.get(start..end).unwrap_or_default()
     }
 
     /// The word inside the string literal from `start` to `end`, when the
     /// literal is a serialized value: its whole text is one word, and it is
     ///
-    /// - in SQL, a value of an `IN (…)` list, after `=` or after `DEFAULT`;
-    /// - elsewhere, an attribute's value of [`VALUE_ATTRIBUTES`]
-    ///   (`#[serde(rename = "PAUSED")]`), a match pattern (`"PAUSED" =>`,
-    ///   `Some("PAUSED") =>`, `matches!(s, "PAUSED")`, `case "PAUSED":`), an
-    ///   alternative (`| "PAUSED"`, a TypeScript union's), or a comparison's
-    ///   side (`== "PAUSED"`, `"PAUSED" === s`).
+    /// - in SQL, a value of an `IN (…)`, `AS ENUM (…)` or `ARRAY[…]` list
+    ///   (pg_dump's `ARRAY['A'::text, …]` too), after `=`, `<>` or `!=`, after
+    ///   `DEFAULT`, or after `ADD VALUE`;
+    /// - elsewhere, the value of a [`VALUE_ATTRIBUTES`] name in a serde, strum
+    ///   or sqlx attribute (`#[serde(rename = "PAUSED")]`), a TypeScript enum
+    ///   member's (`FIFTEEN_MINUTES = "15m"`), a Rust `&str` constant's, a
+    ///   match pattern (`"PAUSED" =>`, `Some("PAUSED") =>`,
+    ///   `matches!(s, "PAUSED")`, `case "PAUSED":`), an alternative after
+    ///   another literal, a `(`, a `=` or at the start of its line
+    ///   (`| "PAUSED"`, a TypeScript union's), or a comparison's side
+    ///   (`== "PAUSED"`, `"PAUSED" === s`).
     ///
-    /// Never a plain assignment, a JSX prop, a call's argument or a message
-    /// (`RAISE NOTICE 'PAUSED'`).
+    /// Never a plain assignment, a JSX prop, a call's argument (also when the
+    /// call is compared: `getItem("isDemo") === "true"` names `true` alone), a
+    /// closure's result (`|_| "PAUSED"`) or a message (`RAISE NOTICE 'PAUSED'`).
     fn value_literal(&self, start: usize, end: usize) -> Option<(usize, usize)> {
         let bytes = self.text.as_bytes();
         let quote = bytes[start];
@@ -1441,52 +1582,50 @@ impl<'a> Cited<'a> {
         let previous = self.code_before(start).next();
         let byte_before = |position: usize| bytes[position.saturating_sub(1)];
         if self.syntax == Some(Syntax::Sql) {
-            let previous = previous?;
-            let equals = bytes[previous] == b'='
-                && !matches!(byte_before(previous), b'<' | b'>' | b'!' | b':');
-            let default = self
-                .word_before(previous + 1)
-                .eq_ignore_ascii_case("default");
-            // An `IN (…)` list: back past its other values (string literals,
-            // which are not code) and commas.
-            let listed = self
-                .code_before(start)
-                .find(|position| bytes[*position] != b',')
-                .filter(|open| bytes[*open] == b'(')
-                .and_then(|open| self.code_before(open).next())
-                .is_some_and(|word_end| self.word_before(word_end + 1).eq_ignore_ascii_case("in"));
-            return (equals || default || listed).then_some((from, to));
+            return self.sql_value(start, previous?).then_some((from, to));
         }
         if let Some(previous) = previous {
             match bytes[previous] {
                 // A comparison: `==`, `!=`, `===`, `!==`.
                 b'=' if matches!(byte_before(previous), b'=' | b'!') => return value,
-                b'=' => {
-                    let name_end = self
-                        .code_before(previous)
-                        .next()
-                        .map_or(0, |position| position + 1);
-                    if VALUE_ATTRIBUTES.contains(&self.word_before(name_end)) {
-                        return value;
-                    }
+                b'=' if self.attribute_value(start, previous)
+                    || self.enum_member(previous)
+                    || self.str_constant(previous) =>
+                {
+                    return value
                 }
-                // An alternative of a pattern or a union type.
-                b'|' if byte_before(previous) != b'|' => return value,
+                b'|' if byte_before(previous) != b'|' && self.alternative(previous) => {
+                    return value
+                }
                 _ => {}
             }
             if self.word_before(previous + 1) == "case" {
                 return value;
             }
         }
-        // After it: `=>` (past the brackets of `Some("X")`), `|`, or a comparison.
-        let mut after = self
-            .code_after(end)
-            .skip_while(|position| bytes[*position] == b')');
+        // After it: `=>`, `|` or a comparison; past one `)` only for `Some("X")`,
+        // `Ok("X")` or `Err("X")`, a pattern, never a call's argument.
+        let wrapped = previous.is_some_and(|open| {
+            bytes[open] == b'(' && ["Some", "Ok", "Err"].contains(&self.word_before(open))
+        });
+        let mut after = self.code_after(end).peekable();
+        if wrapped && after.peek().is_some_and(|close| bytes[*close] == b')') {
+            after.next();
+        }
         if let Some(next) = after.next() {
             let following = bytes.get(next + 1).copied();
             match (bytes[next], following) {
                 (b'=', Some(b'>' | b'=')) | (b'!', Some(b'=')) => return value,
-                (b'|', following) if following != Some(b'|') => return value,
+                (b'|', following) if following != Some(b'|') => {
+                    // Another literal alternative follows, or it is a wrapped
+                    // pattern's (`Some("X") | Some("Y")`).
+                    let text_follows = (next + 1..bytes.len())
+                        .find(|position| !bytes[*position].is_ascii_whitespace())
+                        .is_some_and(|first| self.kinds[first] == Lexeme::Text);
+                    if wrapped || text_follows {
+                        return value;
+                    }
+                }
                 _ => {}
             }
         }
@@ -1511,10 +1650,174 @@ impl<'a> Cited<'a> {
         }
         None
     }
+
+    /// Whether the `|` at `bar` separates alternatives: after another literal,
+    /// a `(` or a `=`, or first on its line; not a closure's (`|_| "X"`).
+    fn alternative(&self, bar: usize) -> bool {
+        let bytes = self.text.as_bytes();
+        let Some(before) = (0..bar)
+            .rev()
+            .find(|position| !matches!(bytes[*position], b' ' | b'\t'))
+        else {
+            return true;
+        };
+        match self.kinds[before] {
+            Lexeme::Text => true,
+            Lexeme::Comment => false,
+            Lexeme::Code => matches!(bytes[before], b'(' | b'=' | b'\n'),
+        }
+    }
+
+    /// Whether the name before the `=` at `equals` is one of
+    /// [`VALUE_ATTRIBUTES`] inside a `#[serde(…)]`, `#[strum(…)]` or
+    /// `#[sqlx(…)]` attribute that holds the literal at `literal`.
+    fn attribute_value(&self, literal: usize, equals: usize) -> bool {
+        let bytes = self.text.as_bytes();
+        let name_end = self
+            .code_before(equals)
+            .next()
+            .map_or(0, |position| position + 1);
+        if !VALUE_ATTRIBUTES.contains(&self.word_before(name_end)) {
+            return false;
+        }
+        let Some(attribute) = (0..literal).rev().find(|position| {
+            self.kinds[*position] == Lexeme::Code && bytes[*position..].starts_with(b"#[")
+        }) else {
+            return false;
+        };
+        let Ok(serializer) = regex::Regex::new(r"^#\[\s*(?:serde|strum|sqlx)\s*\(") else {
+            return false;
+        };
+        serializer.is_match(self.text.get(attribute..literal).unwrap_or_default())
+            && matching(bytes, &self.kinds, attribute + 1) > literal
+    }
+
+    /// Whether the `=` at `equals` gives a member its value in a TypeScript
+    /// `enum Name { … }`.
+    fn enum_member(&self, equals: usize) -> bool {
+        if self.syntax != Some(Syntax::Script) {
+            return false;
+        }
+        let bytes = self.text.as_bytes();
+        let mut depth = 0usize;
+        for position in self.code_before(equals) {
+            match bytes[position] {
+                b')' | b']' | b'}' => depth += 1,
+                b'(' | b'[' if depth > 0 => depth -= 1,
+                b'{' if depth > 0 => depth -= 1,
+                b'{' => {
+                    let mut words = self.code_before(position);
+                    let Some(name_end) = words.next() else {
+                        return false;
+                    };
+                    let name = self.word_before(name_end + 1);
+                    let keyword_end = (0..name_end + 1 - name.len()).rev().find(|p| {
+                        self.kinds[*p] == Lexeme::Code && !bytes[*p].is_ascii_whitespace()
+                    });
+                    return !name.is_empty()
+                        && keyword_end.is_some_and(|end| self.word_before(end + 1) == "enum");
+                }
+                b'(' | b'[' | b';' => return false,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// Whether the `=` at `equals` gives a Rust `&str` constant or static its
+    /// value (`pub const OPEN: &str = "open";`).
+    fn str_constant(&self, equals: usize) -> bool {
+        if self.syntax != Some(Syntax::Rust) {
+            return false;
+        }
+        let bytes = self.text.as_bytes();
+        let statement = self
+            .code_before(equals)
+            .find(|position| matches!(bytes[*position], b';' | b'{' | b'}'))
+            .map_or(0, |position| position + 1);
+        let Ok(constant) = regex::Regex::new(
+            r"^(?:pub(?:\s*\([^)]*\))?\s+)?(?:const|static)\s+\w+\s*:\s*&\s*(?:'static\s+)?str$",
+        ) else {
+            return false;
+        };
+        constant.is_match(self.text.get(statement..equals).unwrap_or_default().trim())
+    }
+
+    /// Whether the SQL literal at `start`, after the code byte `previous`, is
+    /// a value: see [`Self::value_literal`].
+    fn sql_value(&self, start: usize, previous: usize) -> bool {
+        let bytes = self.text.as_bytes();
+        let byte_before = |position: usize| bytes[position.saturating_sub(1)];
+        let compared = match bytes[previous] {
+            b'=' => !matches!(byte_before(previous), b'<' | b'>' | b':'),
+            b'>' => byte_before(previous) == b'<',
+            _ => false,
+        };
+        if compared
+            || self
+                .word_before(previous + 1)
+                .eq_ignore_ascii_case("default")
+        {
+            return true;
+        }
+        // `ADD VALUE 'X'` (`ADD VALUE IF NOT EXISTS 'X'`): the words before it.
+        let mut words = Vec::new();
+        let mut position = previous + 1;
+        while words.len() < 6 {
+            let word = self.word_before(position);
+            if word.is_empty() {
+                break;
+            }
+            words.push(word.to_ascii_lowercase());
+            position = match (0..position - word.len())
+                .rev()
+                .find(|p| !bytes[*p].is_ascii_whitespace())
+            {
+                Some(p) => p + 1,
+                None => break,
+            };
+        }
+        if words
+            .windows(2)
+            .any(|pair| pair[0] == "value" && pair[1] == "add")
+        {
+            return true;
+        }
+        // A list's value: back past its other values (string literals, not
+        // code), their casts (`::text`) and commas, to `IN (`, `ENUM (` or
+        // `ARRAY[`.
+        let mut position = start;
+        while position > 0 {
+            position -= 1;
+            let byte = bytes[position];
+            if byte.is_ascii_whitespace() || self.kinds[position] == Lexeme::Text || byte == b',' {
+                continue;
+            }
+            if identifier_byte(byte) {
+                let word = self.word_before(position + 1);
+                let word_start = position + 1 - word.len();
+                if word_start >= 2 && bytes[word_start - 2..word_start] == *b"::" {
+                    position = word_start - 2;
+                    continue;
+                }
+                return false;
+            }
+            let opener = match byte {
+                b'(' => ["in", "enum"].as_slice(),
+                b'[' => ["array"].as_slice(),
+                _ => return false,
+            };
+            return self.code_before(position).next().is_some_and(|word_end| {
+                let word = self.word_before(word_end + 1).to_ascii_lowercase();
+                opener.contains(&word.as_str())
+            });
+        }
+        false
+    }
 }
 
-/// The attribute names whose string value is a serialized value: serde's
-/// and strum's.
+/// The attribute names whose string value is a serialized value: serde's,
+/// strum's and sqlx's, in their own attributes.
 const VALUE_ATTRIBUTES: [&str; 6] = [
     "rename",
     "alias",
@@ -1802,7 +2105,7 @@ mod tests {
         }
         std::fs::write(source.join("tally/fixtures/deep.rs"), "pub fn g() {}\n").unwrap();
         std::fs::write(source.join("tally/fixtures/mod.rs"), "pub mod deep;\n").unwrap();
-        let only = |path: &str| test_only_module(root.path(), path).unwrap();
+        let only = |path: &str| rust_module(root.path(), path).unwrap() == Module::TestOnly;
         assert!(only("packages/core/src/helpers.rs"));
         assert!(only("packages/core/src/support.rs"));
         assert!(only("packages/core/src/tally/fixtures/mod.rs"));
@@ -2037,6 +2340,200 @@ mod tests {
         let at = rust.find("fn hash").unwrap();
         assert!(rust[at..bounded].contains("w();"));
         assert!(!rust[at..bounded].contains("fn g"));
+    }
+
+    /// Review round 9c: an unclosed `#[cfg(` whose text ends inside a wide
+    /// character sliced a `str` off a character boundary and panicked.
+    #[test]
+    fn an_unclosed_cfg_before_a_wide_character_does_not_panic() {
+        for text in [
+            "#[cfg(test é",
+            "#[cfg(not é",
+            "#[cfg(é",
+            "fn a() {}\n#![cfg(é",
+        ] {
+            let cited = Cited::new(text, "rs");
+            let _ = cited.refused(0, 2);
+            let _ = cited.code_view(0, text.len());
+        }
+        assert!(!test_predicate("noté"));
+    }
+
+    /// Review round 9c: a closure's result (`|_| "X"`) passed as an
+    /// alternative, and a call's argument passed when the call was compared or
+    /// matched (`getItem("isDemo") === "true"`, `log("X") == x`).
+    #[test]
+    fn closures_and_compared_calls_name_no_value() {
+        let rust = "let a = v.map(|_| \"PAUSED\");\nlet b = r.unwrap_or_else(|_| \"OPEN\".to_string());\nif log(\"CLOSED\") == x {}\nmatch s { Some(\"ENDED\") | Some(\"DONE\") => 1 }\n";
+        assert!(!view(rust, "rs", "v.map(|_| \"PAUSED\")").contains("PAUSED"));
+        assert!(!view(rust, "rs", "|_| \"OPEN\".to_string()").contains("OPEN"));
+        assert!(!view(rust, "rs", "log(\"CLOSED\") == x").contains("CLOSED"));
+        let arms = view(rust, "rs", "Some(\"ENDED\") | Some(\"DONE\") =>");
+        assert!(arms.contains("ENDED") && arms.contains("DONE"), "{arms}");
+        let ts = "const demo = sessionStorage.getItem(\"isDemo\") === \"true\"\nconst f = (a = \"PAUSED\") => a\ntype S = \"OPEN\" | \"CLOSED\"\n";
+        let compared = view(ts, "ts", "sessionStorage.getItem(\"isDemo\") === \"true\"");
+        assert!(
+            compared.contains("true") && !compared.contains("isDemo"),
+            "{compared}"
+        );
+        assert!(!view(ts, "ts", "(a = \"PAUSED\") => a").contains("PAUSED"));
+        let union = view(ts, "ts", "\"OPEN\" | \"CLOSED\"");
+        assert!(
+            union.contains("OPEN") && union.contains("CLOSED"),
+            "{union}"
+        );
+    }
+
+    /// Review round 9c: `alias =` and the other value attributes counted
+    /// anywhere; they count inside serde, strum and sqlx attributes only.
+    #[test]
+    fn value_attributes_count_inside_serializer_attributes_only() {
+        let rust = "#[serde(alias = \"PAUSED\")]\n#[sqlx(rename = \"OPEN\")]\n#[other(alias = \"CLOSED\")]\nlet x = f(alias = \"ENDED\");\n";
+        assert!(view(rust, "rs", "#[serde(alias = \"PAUSED\")]").contains("PAUSED"));
+        assert!(view(rust, "rs", "#[sqlx(rename = \"OPEN\")]").contains("OPEN"));
+        assert!(!view(rust, "rs", "#[other(alias = \"CLOSED\")]").contains("CLOSED"));
+        assert!(!view(rust, "rs", "f(alias = \"ENDED\")").contains("ENDED"));
+    }
+
+    /// Review round 9c: a TypeScript enum member whose key is not its value,
+    /// a Rust `&str` constant, and SQL's enum types, `ADD VALUE`, `<>` and
+    /// pg_dump's `ARRAY['A'::text, …]` were refused as values.
+    #[test]
+    fn enum_members_constants_and_sql_enum_values_count() {
+        let ts = "export enum Range {\n  FIFTEEN_MINUTES = \"15m\",\n  ONE_HOUR = \"1h\",\n}\nclass A {\n  x = \"PAUSED\"\n}\n";
+        assert!(view(ts, "ts", "FIFTEEN_MINUTES = \"15m\"").contains("15m"));
+        assert!(view(ts, "ts", "ONE_HOUR = \"1h\"").contains("1h"));
+        assert!(!view(ts, "ts", "x = \"PAUSED\"").contains("PAUSED"));
+        let rust = "pub const OPEN: &str = \"open\";\nconst SHUT: &'static str = \"shut\";\nlet s: &str = \"paused\";\n";
+        assert!(view(rust, "rs", "pub const OPEN: &str = \"open\";").contains("open"));
+        assert!(view(rust, "rs", "const SHUT: &'static str = \"shut\";").contains("shut"));
+        assert!(!view(rust, "rs", "let s: &str = \"paused\";").contains("paused"));
+        let sql = "CREATE TYPE s AS ENUM ('a1', 'b1');\nALTER TYPE s ADD VALUE 'c1';\nALTER TYPE s ADD VALUE IF NOT EXISTS 'd1';\nSELECT 1 WHERE x <> 'e1';\nCHECK ((status = ANY (ARRAY['f1'::text, 'g1'::text])));\nRAISE NOTICE 'h1';\n";
+        let listed = view(sql, "sql", "AS ENUM ('a1', 'b1')");
+        assert!(listed.contains("a1") && listed.contains("b1"), "{listed}");
+        assert!(view(sql, "sql", "ADD VALUE 'c1'").contains("c1"));
+        assert!(view(sql, "sql", "ADD VALUE IF NOT EXISTS 'd1'").contains("d1"));
+        assert!(view(sql, "sql", "x <> 'e1'").contains("e1"));
+        let array = view(sql, "sql", "ARRAY['f1'::text, 'g1'::text]");
+        assert!(array.contains("f1") && array.contains("g1"), "{array}");
+        assert!(!view(sql, "sql", "RAISE NOTICE 'h1'").contains("h1"));
+    }
+
+    /// Review round 9c: a test-only macro call, a block arm with no comma
+    /// after it, a test-only guard's `<` and a test-only `let` with blocks ran
+    /// on past their end, or stopped short of it.
+    #[test]
+    fn test_only_macros_arms_guards_and_lets_end_where_they_end() {
+        let rust = "#[cfg(test)]\nsetup_macro! {\n    a => b;\n}\npub fn after_macro() {}\nfn f(x: X) {\n    match x {\n        #[cfg(test)]\n        X::A => {\n            only_test();\n        }\n        X::B => product_b(),\n    }\n    match x {\n        #[cfg(test)]\n        X::C if a < b => guarded_test(),\n        X::D => product_d(),\n    }\n    #[cfg(test)]\n    let y = if c { a } else { test_else() };\n    product_after_let();\n}\n#[cfg(test)]\nconst fn helper() -> u8 {\n    1\n}\npub fn after_const() {}\n";
+        for quote in [
+            "a => b;",
+            "only_test();",
+            "guarded_test()",
+            "test_else()",
+            "fn helper",
+        ] {
+            assert!(
+                place(rust, "rs", quote).is_some_and(|why| why.contains("cfg(test)")),
+                "{quote}: {:?}",
+                place(rust, "rs", quote)
+            );
+        }
+        for quote in [
+            "pub fn after_macro",
+            "X::B => product_b(),",
+            "X::D => product_d(),",
+            "product_after_let();",
+            "pub fn after_const",
+        ] {
+            assert_eq!(place(rust, "rs", quote), None, "{quote}");
+        }
+    }
+
+    /// Review round 9c: SQL's type names were keywords, so a quote whose only
+    /// name is a column called `text` or `date` was refused.
+    #[test]
+    fn a_column_named_like_a_type_names_something() {
+        let sql = "CREATE TABLE t (\n  date DATE,\n  text TEXT,\n  json JSON\n);\n";
+        for quote in ["date DATE,", "text TEXT,", "json JSON"] {
+            assert_eq!(place(sql, "sql", quote), None, "{quote}");
+        }
+    }
+
+    /// Review round 9c: more test attributes and paths, a test feature named
+    /// `test`, and four lexer holes: `'\''`, a JavaScript string continued by
+    /// a backslash, a PostgreSQL `E'…'` string, and `#[cfg_attr(…, doc = …)]`.
+    #[test]
+    fn more_test_attributes_paths_and_lexer_holes() {
+        let rust = "#[rstest]\nfn a() {}\n#[test_case(1)]\nfn b(n: u8) {}\n#[wasm_bindgen_test]\nfn c() {}\n#[bench]\nfn d(b: &mut Bencher) {}\n#[cfg(feature = \"test\")]\npub fn e() {}\nlet q = '\\''; let after_quote = 1;\n#[cfg_attr(feature = \"x\", doc = \"PAUSED never\")]\n#[cfg_attr(feature = \"x\", derive(Clone))]\npub struct S;\n'outer: loop { break 'outer; }\npub r#type: Option<String>,\n";
+        for quote in ["fn a()", "fn b(n: u8)", "fn c()", "fn d(b"] {
+            assert!(
+                place(rust, "rs", quote).is_some_and(|why| why.contains("cfg(test)")),
+                "{quote}"
+            );
+        }
+        assert_eq!(place(rust, "rs", "pub fn e()"), None);
+        assert_eq!(place(rust, "rs", "let after_quote = 1;"), None);
+        assert!(place(
+            rust,
+            "rs",
+            "#[cfg_attr(feature = \"x\", doc = \"PAUSED never\")]"
+        )
+        .unwrap()
+        .contains("comment"));
+        assert_eq!(
+            place(rust, "rs", "#[cfg_attr(feature = \"x\", derive(Clone))]"),
+            None
+        );
+        assert_eq!(place(rust, "rs", "break 'outer;"), None);
+        assert_eq!(place(rust, "rs", "pub r#type"), None);
+        assert_eq!(
+            place(rust, "rs", "r#type"),
+            None,
+            "a raw identifier is a name"
+        );
+        let ts = "const s = \"a\\\nb\"; const after = pick(x)\n";
+        assert_eq!(place(ts, "ts", "const after = pick(x)"), None);
+        let sql = "SELECT E'it\\'s'; SELECT after_column FROM t;\n";
+        assert_eq!(place(sql, "sql", "SELECT after_column FROM t;"), None);
+        for path in [
+            "packages/braid/src/bench.rs",
+            "packages/windmill/src/mock_server.rs",
+            "packages/admin-portal/src/MockProvider.tsx",
+            "packages/windmill/src/mock/provider.rs",
+        ] {
+            assert!(refused_path(path).is_some(), "{path}");
+        }
+    }
+
+    /// Review round 9c: common names alone (`vec![]`, `.clone()`, `Error::new`)
+    /// name nothing of the product.
+    #[test]
+    fn common_names_alone_name_nothing() {
+        let rust = "let a = vec![];\nlet b = x.clone();\nreturn Error::new;\n";
+        for quote in ["vec![]", ".clone()", "Error::new"] {
+            assert!(
+                place(rust, "rs", quote).unwrap().contains("keywords"),
+                "{quote}"
+            );
+        }
+    }
+
+    /// Review round 9c: a Rust file its parent module does not declare is
+    /// compiled by no build, so it is no product code.
+    #[test]
+    fn an_undeclared_rust_file_is_not_the_products() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("packages/core/src");
+        std::fs::create_dir_all(source.join("bin")).unwrap();
+        std::fs::write(source.join("lib.rs"), "pub mod declared;\n").unwrap();
+        for file in ["declared.rs", "orphan.rs", "bin/tool.rs"] {
+            std::fs::write(source.join(file), "pub fn f() {}\n").unwrap();
+        }
+        let module = |path: &str| rust_module(root.path(), path).unwrap();
+        assert_eq!(module("packages/core/src/orphan.rs"), Module::Undeclared);
+        assert_eq!(module("packages/core/src/declared.rs"), Module::Product);
+        assert_eq!(module("packages/core/src/bin/tool.rs"), Module::Product);
+        assert_eq!(module("packages/core/src/lib.rs"), Module::Product);
     }
 
     #[test]
