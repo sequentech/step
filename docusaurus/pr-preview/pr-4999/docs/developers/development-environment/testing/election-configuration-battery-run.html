@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4999/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4999/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.8c31bbe6.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.d1978c4b.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4999/assets/js/main.405d730c.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -299,6 +299,14 @@ for the seat Bo and Cy tie for again rather than applying the set-aside decision
 it to Cy elects Ada and Cy. Every stop checks the session&#x27;s records and their statuses, and
 compares the stored results with the reference count as the other cases do, with the seats
 decided so far.</li>
+<li class="">A revision sets aside every later tie-break record of its contest, decided or waiting, even
+one the latest results would not need: the stored results do not say which decisions a count
+applied, so the tie lineage is not known when the revision is submitted. With the same ballots
+every live record is one the latest results apply, so this only matters for records left from
+before records were set aside. The admin portal lists the earlier seats as revisable while a
+later seat waits and warns how many later records a revision sets aside; each set-aside is in
+the electoral log (<code>TallyTieResolutionsSuperseded</code>). See <code>do_tally</code> in the velvet pipes
+documentation.</li>
 </ul>
 <p>The regression elections <code>seed-527653222699-tie-by-lot.json</code> and
 <code>seed-161-pending-external-tie.json</code> hold a full tie by lot and a full tie left to an external

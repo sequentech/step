@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Pipes | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/velvet/velvet_pipes"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Pipes | Sequent Online Voting"><meta data-rh="true" name="description" content="&lt;!--"><meta data-rh="true" property="og:description" content="&lt;!--"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4999/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/velvet/velvet_pipes"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/velvet/velvet_pipes" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/velvet/velvet_pipes" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Pipes","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4999/docs/developers/velvet/velvet_pipes"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4999/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.8c31bbe6.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4999/assets/js/runtime~main.d1978c4b.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4999/assets/js/main.405d730c.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -168,8 +168,33 @@ submission that also decides one of those later records is refused;</li>
 <li class="">a rerun no longer meets the tie a pending record waits for (it names the
 results event in <code>annotations.superseded</code>).</li>
 </ul>
+<p>&quot;Later&quot; is the order the records were created in; records created at the
+same instant, or without a time, follow the count (a later round after an
+earlier one, the last seats after every round, of one tie the seat with fewer
+tied candidates), then their ids. Every later record is set aside, whether or
+not the latest results still apply the revised decision: the stored results
+do not say which recorded decisions a count applied (an instant-runoff result
+lists the decisions it was given), so the tie lineage is not known when the
+revision is submitted. With the same ballots this costs nothing, since every
+revision sets aside all records after it and every rerun the waiting records
+it no longer meets, so a record still live is one the latest results apply.
+Only a record left from before records were set aside, or a tie the ballots
+no longer produce, can be live yet unused; revising it changes no seat but
+makes the tally ask again for the later seats. It never applies a wrong
+decision. The admin portal lists every resolved record as revisable, also
+while a later seat of its contest waits, and warns, when one is revised, how
+many later records the change sets aside.</p>
+<p>Each set-aside is in the election event&#x27;s electoral log as a
+<code>TallyTieResolutionsSuperseded</code> entry per contest: the records set aside and
+the record whose revision set them aside (the administrator&#x27;s act, logged
+with the revision), or no record when a rerun no longer meets their ties (the
+system&#x27;s).</p>
 <p>A submission without any decision is refused: it would change nothing, yet
 resume or recount the tally.</p>
+<p>The status needs migration <code>1796360000000_tally_session_resolution_superseded</code>
+before the new Windmill and Harvest run; its <code>README.md</code> gives the rollout
+order. A status the running version does not know is read as not applicable:
+the record is skipped, with a warning, rather than failing the session.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="generate_db">generate_db<a href="#generate_db" class="hash-link" aria-label="Direct link to generate_db" title="Direct link to generate_db" translate="no">​</a></h3>
 <p>Creates a SQLite database containing the tally results for efficient querying and reporting.</p>
 <p><strong>Location</strong>: <code>/packages/velvet/src/pipes/generate_db/</code></p>
