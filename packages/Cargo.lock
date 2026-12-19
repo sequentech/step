@@ -10461,6 +10461,7 @@ dependencies = [
  "ring",
  "roxmltree 0.20.0",
  "rusqlite",
+ "rustix 1.1.2",
  "rustls 0.23.35",
  "rustls-pki-types",
  "serde",
