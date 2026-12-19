@@ -10,10 +10,20 @@
 //! sources (step-robot, the Election Test Explorer) are the thing being
 //! checked. [`refused_path`] refuses such files by their path,
 //! [`test_only_module`] a Rust file that only a `#[cfg(test)] mod name;`
-//! declares, and [`refused_place`] a quote that starts inside a comment or a
-//! string literal, holds no code outside them, or lies in a Rust
-//! `#[cfg(test)]` item, found by a small lexer of each cited language
-//! ([`classify`]). [`chain_bound`] bounds where a narrowed quote may be found.
+//! declares, and [`Cited::refused`] a quote that starts inside a comment or a
+//! string literal, holds any comment, holds no identifier but keywords
+//! outside comments and strings, or lies in a Rust `#[cfg(test)]` item, found
+//! by a small lexer of each cited language ([`classify`]).
+//! [`Cited::bound`] bounds where a narrowed quote may be found, by the
+//! syntax of the anchor before it, and refuses an anchor nothing bounds.
+//!
+//! [`Cited::code_view`] is what the enum map's mention check reads: the
+//! quote's code, without its comments and string literals. A string literal
+//! counts there only when its whole text is the value the entry is about and
+//! it is not a call's argument: a SQL literal (`CHECK (status IN ('PAUSED'))`),
+//! a named attribute value (`#[serde(rename = "PAUSED")]`), a match pattern
+//! or a comparison (`"PAUSED" =>`, `=== "PAUSED"`); never `log("PAUSED")`,
+//! `#[doc = "…"]` or a message that holds the name among other words.
 
 use std::path::Path;
 
@@ -28,6 +38,23 @@ const TOOLING_PACKAGES: [&str; 6] = [
     "packages/loadtesting/",
     "packages/voting-load/",
     "packages/workbench/",
+];
+
+/// Directories that hold tests, test helpers, fixtures or mocks.
+const TEST_DIRECTORIES: [&str; 13] = [
+    "tests",
+    "test",
+    "testing",
+    "test_utils",
+    "test-utils",
+    "testutils",
+    "fixtures",
+    "__fixtures__",
+    "__tests__",
+    "__mocks__",
+    "mocks",
+    "__stories__",
+    "e2e",
 ];
 
 /// Why `path` (a repository path under `packages/`) cannot be cited, or `None`.
@@ -59,19 +86,19 @@ pub fn refused_path(path: &str) -> Option<&'static str> {
             return Some("which is one of the battery's own tools, not the product");
         }
     }
-    if directories.iter().any(|part| {
-        [
-            "tests",
-            "test",
-            "__tests__",
-            "__mocks__",
-            "__stories__",
-            "e2e",
-        ]
-        .contains(part)
-    }) || file.ends_with("_test.rs")
+    if directories
+        .iter()
+        .any(|part| ["examples", "benches"].contains(part))
+    {
+        return Some("which is an example or a benchmark, not the product's code");
+    }
+    if directories
+        .iter()
+        .any(|part| TEST_DIRECTORIES.contains(part))
+        || file.ends_with("_test.rs")
         || file.ends_with("_tests.rs")
         || file == "tests.rs"
+        || file == "test_utils.rs"
         || file.starts_with("test_") && file.ends_with(".py")
         || file.ends_with("_test.py")
         || [".test.", ".spec.", ".stories."]
@@ -101,28 +128,28 @@ pub fn refused_path(path: &str) -> Option<&'static str> {
 }
 
 /// Whether the Rust file `path` (a repository path under `root`) is a module
-/// that only a `#[cfg(test)] mod name;` declares, itself or through a parent
-/// module: its code is a test's.
-pub fn test_only_module(root: &Path, path: &str) -> bool {
+/// that only a `#[cfg(test)] mod name;` (or `#[cfg(any(test, …))]`, …)
+/// declares, itself or through a parent module: its code is a test's.
+pub fn test_only_module(root: &Path, path: &str) -> Result<bool, String> {
     test_only_module_at(root, path, 0)
 }
 
-fn test_only_module_at(root: &Path, path: &str, depth: usize) -> bool {
+fn test_only_module_at(root: &Path, path: &str, depth: usize) -> Result<bool, String> {
     if depth > 12 || !path.ends_with(".rs") {
-        return false;
+        return Ok(false);
     }
     let Some((directory, file)) = path.rsplit_once('/') else {
-        return false;
+        return Ok(false);
     };
     let stem = file.trim_end_matches(".rs");
     if ["lib", "main", "build"].contains(&stem) {
-        return false;
+        return Ok(false);
     }
     // The module's name and the directory its declaring file owns.
     let (name, owner) = if stem == "mod" {
         match directory.rsplit_once('/') {
             Some((parent, name)) => (name, parent),
-            None => return false,
+            None => return Ok(false),
         }
     } else {
         (stem, directory)
@@ -136,7 +163,7 @@ fn test_only_module_at(root: &Path, path: &str, depth: usize) -> bool {
         candidates.push(format!("{above}/{last}.rs"));
     }
     let declaration = regex::Regex::new(&format!(r"\bmod\s+{}\s*;", regex::escape(name)))
-        .unwrap_or_else(|_| unreachable!("an escaped module name is a valid pattern"));
+        .map_err(|error| format!("cannot look for the declaration of module {name}: {error}"))?;
     for candidate in candidates {
         let Ok(text) = std::fs::read_to_string(root.join(&candidate)) else {
             continue;
@@ -151,12 +178,12 @@ fn test_only_module_at(root: &Path, path: &str, depth: usize) -> bool {
                 .iter()
                 .any(|(start, end)| (*start..*end).contains(&found.start()))
             {
-                return true;
+                return Ok(true);
             }
             return test_only_module_at(root, &candidate, depth + 1);
         }
     }
-    false
+    Ok(false)
 }
 
 /// What a byte of a source file is part of.
@@ -164,6 +191,7 @@ fn test_only_module_at(root: &Path, path: &str, depth: usize) -> bool {
 pub enum Lexeme {
     Code,
     Comment,
+    /// A string literal, a regular expression literal or JSX text.
     Text,
 }
 
@@ -188,17 +216,62 @@ fn syntax(extension: &str) -> Option<Syntax> {
     }
 }
 
+/// The words of each language that name nothing of the product: a quote of
+/// only these (`} else {`, `return None;`) is found once by chance, not
+/// because it is the code the citation means.
+fn keyword(syntax: Syntax, word: &str) -> bool {
+    const RUST: &str =
+        "as async await break const continue crate dyn else enum extern false fn for \
+        if impl in let loop match mod move mut pub ref return self Self static struct super trait \
+        true type unsafe use where while Some None Ok Err";
+    const SCRIPT: &str = "as async await break case catch class const continue default delete do \
+        else enum export extends false finally for from function if implements import in \
+        instanceof interface let new null of return super switch this throw true try type typeof \
+        undefined var void while yield";
+    const PYTHON: &str = "False None True and as assert async await break class continue def del \
+        elif else except finally for from global if import in is lambda nonlocal not or pass \
+        raise return self try while with yield";
+    const SQL: &str = "add alter and as begin by case check column constraint create default \
+        delete drop else end exists from if in insert into is join key not null on or primary \
+        references select set table then update values when where";
+    const GRAPHQL: &str = "enum extend false fragment input interface mutation null on query \
+        scalar schema subscription true type union";
+    let (words, word) = match syntax {
+        Syntax::Rust => (RUST, word.to_string()),
+        Syntax::Script => (SCRIPT, word.to_string()),
+        Syntax::Python => (PYTHON, word.to_string()),
+        Syntax::Sql => (SQL, word.to_ascii_lowercase()),
+        Syntax::GraphQl => (GRAPHQL, word.to_string()),
+    };
+    words.split_whitespace().any(|keyword| keyword == word)
+}
+
+fn identifier_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$' || byte >= 0x80
+}
+
 /// Each byte of `text` as code, comment or string literal, in the syntax of
 /// `extension` (all code for an unknown one). Close enough for citations:
 /// Rust's nested block comments, raw strings and char literals (not
-/// lifetimes), JavaScript's template literals (as text, `${}` included),
-/// Python's triple quotes, SQL's doubled quotes.
+/// lifetimes); JavaScript's template literals (their `${}` as code),
+/// regular expression literals and JSX (its text as text, its `{}` as
+/// code); Python's triple quotes; SQL's doubled quotes.
 pub fn classify(text: &str, extension: &str) -> Vec<Lexeme> {
     let bytes = text.as_bytes();
     let mut kinds = vec![Lexeme::Code; bytes.len()];
     let Some(syntax) = syntax(extension) else {
         return kinds;
     };
+    if syntax == Syntax::Script {
+        let jsx = ["tsx", "jsx", "js"].contains(&extension);
+        let mut script = Script {
+            bytes,
+            kinds: &mut kinds,
+            jsx,
+        };
+        script.code(0, false);
+        return kinds;
+    }
     let starts = |at: usize, what: &[u8]| bytes[at..].starts_with(what);
     let mut at = 0;
     while at < bytes.len() {
@@ -217,24 +290,7 @@ pub fn classify(text: &str, extension: &str) -> Vec<Lexeme> {
             continue;
         }
         if syntax != Syntax::Python && syntax != Syntax::GraphQl && starts(at, b"/*") {
-            // Rust's block comments nest.
-            let mut depth = 0usize;
-            let mut end = at;
-            while end < bytes.len() {
-                if starts(end, b"/*") {
-                    depth += 1;
-                    end += 2;
-                } else if starts(end, b"*/") {
-                    end += 2;
-                    if syntax != Syntax::Rust || depth <= 1 {
-                        break;
-                    }
-                    depth -= 1;
-                } else {
-                    end += 1;
-                }
-            }
-            let end = end.min(bytes.len());
+            let end = block_comment(bytes, at, syntax == Syntax::Rust);
             kinds[at..end].fill(Lexeme::Comment);
             at = end;
             continue;
@@ -246,13 +302,6 @@ pub fn classify(text: &str, extension: &str) -> Vec<Lexeme> {
             }
             (Syntax::Rust, b'\'') => char_literal(text, at),
             (Syntax::Rust, b'"') => Some(quoted(bytes, at, b'"', true)),
-            // A JavaScript string ends at its line's end: an apostrophe in JSX
-            // text opens no string past it.
-            (Syntax::Script, b'"' | b'\'') => Some(quoted_line(bytes, at, byte)),
-            (Syntax::Script, b'`') => {
-                at = template(bytes, at, &mut kinds);
-                continue;
-            }
             (Syntax::Python | Syntax::GraphQl, b'"' | b'\'') if starts(at, &[byte, byte, byte]) => {
                 let close = [byte, byte, byte];
                 Some(
@@ -268,9 +317,7 @@ pub fn classify(text: &str, extension: &str) -> Vec<Lexeme> {
             _ => None,
         };
         // An identifier ending in `r` or `b` is not a string's prefix.
-        let prefixed = matches!(byte, b'r' | b'b')
-            && at > 0
-            && (bytes[at - 1].is_ascii_alphanumeric() || bytes[at - 1] == b'_');
+        let prefixed = matches!(byte, b'r' | b'b') && at > 0 && identifier_byte(bytes[at - 1]);
         match end {
             Some(end) if !prefixed => {
                 let end = end.min(bytes.len());
@@ -283,6 +330,344 @@ pub fn classify(text: &str, extension: &str) -> Vec<Lexeme> {
     kinds
 }
 
+/// The end of the block comment at `at`; Rust's nest.
+fn block_comment(bytes: &[u8], at: usize, nests: bool) -> usize {
+    let mut depth = 0usize;
+    let mut end = at;
+    while end < bytes.len() {
+        if bytes[end..].starts_with(b"/*") {
+            depth += 1;
+            end += 2;
+        } else if bytes[end..].starts_with(b"*/") {
+            end += 2;
+            if !nests || depth <= 1 {
+                break;
+            }
+            depth -= 1;
+        } else {
+            end += 1;
+        }
+    }
+    end.min(bytes.len())
+}
+
+/// What the last token of JavaScript code was: whether a `/` or a `<` that
+/// follows it starts an operand (a regular expression, a JSX element) or is
+/// an operator.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Last {
+    /// An operator, an opening bracket, a keyword such as `return`, or the
+    /// start of the text: an operand comes next.
+    Operator,
+    /// An identifier, a literal or a closing bracket.
+    Operand,
+}
+
+/// The JavaScript and TypeScript lexer.
+struct Script<'a> {
+    bytes: &'a [u8],
+    kinds: &'a mut [Lexeme],
+    /// Whether the file may hold JSX (`.tsx`, `.jsx`, `.js`).
+    jsx: bool,
+}
+
+/// The words after which an operand comes, not an operator.
+const OPERAND_KEYWORDS: [&str; 14] = [
+    "return",
+    "typeof",
+    "case",
+    "do",
+    "else",
+    "in",
+    "of",
+    "new",
+    "delete",
+    "void",
+    "throw",
+    "yield",
+    "await",
+    "instanceof",
+];
+
+impl Script<'_> {
+    fn fill(&mut self, from: usize, to: usize, kind: Lexeme) {
+        let to = to.min(self.bytes.len());
+        if from < to {
+            self.kinds[from..to].fill(kind);
+        }
+    }
+
+    /// Lexes code from `at`: to the end of the text, or, when `nested`
+    /// (inside `${` or a JSX `{`), to the `}` that closes it, whose position
+    /// it returns.
+    fn code(&mut self, mut at: usize, nested: bool) -> usize {
+        let bytes = self.bytes;
+        let mut depth = 0usize;
+        let mut last = Last::Operator;
+        while at < bytes.len() {
+            let byte = bytes[at];
+            if byte.is_ascii_whitespace() {
+                at += 1;
+                continue;
+            }
+            if bytes[at..].starts_with(b"//") {
+                let end = bytes[at..]
+                    .iter()
+                    .position(|byte| *byte == b'\n')
+                    .map_or(bytes.len(), |offset| at + offset);
+                self.fill(at, end, Lexeme::Comment);
+                at = end;
+                continue;
+            }
+            if bytes[at..].starts_with(b"/*") {
+                let end = block_comment(bytes, at, false);
+                self.fill(at, end, Lexeme::Comment);
+                at = end;
+                continue;
+            }
+            match byte {
+                b'"' | b'\'' => {
+                    let end = quoted_line(bytes, at, byte);
+                    self.fill(at, end, Lexeme::Text);
+                    at = end;
+                    last = Last::Operand;
+                }
+                b'`' => {
+                    at = self.template(at);
+                    last = Last::Operand;
+                }
+                b'/' if last == Last::Operator => match regex_literal(bytes, at) {
+                    Some(end) => {
+                        self.fill(at, end, Lexeme::Text);
+                        at = end;
+                        last = Last::Operand;
+                    }
+                    None => at += 1,
+                },
+                b'<' if self.jsx && last == Last::Operator && jsx_element(bytes, at) => {
+                    at = self.element(at);
+                    last = Last::Operand;
+                }
+                b'{' | b'(' | b'[' => {
+                    if byte == b'{' {
+                        depth += 1;
+                    }
+                    at += 1;
+                    last = Last::Operator;
+                }
+                b'}' => {
+                    if depth == 0 && nested {
+                        return at;
+                    }
+                    depth = depth.saturating_sub(1);
+                    at += 1;
+                    // A block's end: what follows starts a statement.
+                    last = Last::Operator;
+                }
+                b')' | b']' => {
+                    at += 1;
+                    last = Last::Operand;
+                }
+                _ if identifier_byte(byte) => {
+                    let end = bytes[at..]
+                        .iter()
+                        .position(|byte| !identifier_byte(*byte))
+                        .map_or(bytes.len(), |offset| at + offset);
+                    let word = std::str::from_utf8(&bytes[at..end]).unwrap_or_default();
+                    last = if OPERAND_KEYWORDS.contains(&word) {
+                        Last::Operator
+                    } else {
+                        Last::Operand
+                    };
+                    at = end;
+                }
+                _ => {
+                    at += 1;
+                    last = Last::Operator;
+                }
+            }
+        }
+        bytes.len()
+    }
+
+    /// Lexes the template literal at `at`, its `${…}` as code, and returns
+    /// its end.
+    fn template(&mut self, at: usize) -> usize {
+        let bytes = self.bytes;
+        self.kinds[at] = Lexeme::Text;
+        let mut end = at + 1;
+        while end < bytes.len() {
+            match bytes[end] {
+                b'\\' => {
+                    self.fill(end, end + 2, Lexeme::Text);
+                    end += 2;
+                }
+                b'`' => {
+                    self.kinds[end] = Lexeme::Text;
+                    return end + 1;
+                }
+                b'$' if bytes.get(end + 1) == Some(&b'{') => {
+                    self.fill(end, end + 2, Lexeme::Text);
+                    let close = self.code(end + 2, true);
+                    self.fill(close, close + 1, Lexeme::Text);
+                    end = close + 1;
+                }
+                _ => {
+                    self.kinds[end] = Lexeme::Text;
+                    end += 1;
+                }
+            }
+        }
+        bytes.len()
+    }
+
+    /// Lexes the JSX element whose `<` is at `at` and returns its end: its
+    /// tags and their `{}` as code, its attributes' strings and its text as
+    /// text.
+    fn element(&mut self, at: usize) -> usize {
+        let bytes = self.bytes;
+        let (mut end, closed) = self.tag(at);
+        if closed {
+            return end;
+        }
+        while end < bytes.len() {
+            match bytes[end] {
+                b'<' if bytes.get(end + 1) == Some(&b'/') => {
+                    // The closing tag.
+                    return bytes[end..]
+                        .iter()
+                        .position(|byte| *byte == b'>')
+                        .map_or(bytes.len(), |offset| end + offset + 1);
+                }
+                b'<' => end = self.element(end),
+                b'{' => end = self.code(end + 1, true) + 1,
+                _ => {
+                    self.kinds[end] = Lexeme::Text;
+                    end += 1;
+                }
+            }
+        }
+        bytes.len()
+    }
+
+    /// Lexes the opening tag at `at`: its end, and whether it closes itself
+    /// (`<br />`).
+    fn tag(&mut self, at: usize) -> (usize, bool) {
+        let bytes = self.bytes;
+        let mut end = tag_name_end(bytes, at);
+        // A generic component's type arguments (`<FunctionField<IUser>`).
+        if bytes.get(end) == Some(&b'<') {
+            let mut depth = 0usize;
+            while end < bytes.len() {
+                match bytes[end] {
+                    b'<' => depth += 1,
+                    b'>' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end += 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                end += 1;
+            }
+        }
+        while end < bytes.len() {
+            // A comment between attributes.
+            if bytes[end..].starts_with(b"//") {
+                let close = bytes[end..]
+                    .iter()
+                    .position(|byte| *byte == b'\n')
+                    .map_or(bytes.len(), |offset| end + offset);
+                self.fill(end, close, Lexeme::Comment);
+                end = close;
+                continue;
+            }
+            if bytes[end..].starts_with(b"/*") {
+                let close = block_comment(bytes, end, false);
+                self.fill(end, close, Lexeme::Comment);
+                end = close;
+                continue;
+            }
+            match bytes[end] {
+                quote @ (b'"' | b'\'') => {
+                    let close = bytes[end + 1..]
+                        .iter()
+                        .position(|byte| *byte == quote)
+                        .map_or(bytes.len(), |offset| end + 1 + offset + 1);
+                    self.fill(end, close, Lexeme::Text);
+                    end = close;
+                }
+                b'{' => end = self.code(end + 1, true) + 1,
+                b'/' if bytes.get(end + 1) == Some(&b'>') => return (end + 2, true),
+                b'>' => return (end + 1, false),
+                _ => end += 1,
+            }
+        }
+        (bytes.len(), true)
+    }
+}
+
+/// The end of the name of the tag whose `<` is at `at`.
+fn tag_name_end(bytes: &[u8], at: usize) -> usize {
+    bytes[at + 1..]
+        .iter()
+        .position(|byte| !(identifier_byte(*byte) || matches!(byte, b'.' | b':' | b'-')))
+        .map_or(bytes.len(), |offset| at + 1 + offset)
+}
+
+/// Whether the `<` at `at`, where an operand may start, opens a JSX element
+/// (`<Field`, `<>`) and not a generic function's type parameters
+/// (`<T,>(…)`, `<T extends U>(…)`, `<T>(…) => T` in a type).
+fn jsx_element(bytes: &[u8], at: usize) -> bool {
+    match bytes.get(at + 1) {
+        Some(b'>') => true,
+        Some(byte) if byte.is_ascii_alphabetic() => {
+            let rest = &bytes[tag_name_end(bytes, at)..];
+            let after = rest
+                .iter()
+                .position(|byte| !byte.is_ascii_whitespace())
+                .map_or(&[][..], |offset| &rest[offset..]);
+            !(after.starts_with(b",") || after.starts_with(b"extends ") || after.starts_with(b">("))
+        }
+        _ => false,
+    }
+}
+
+/// The end of the regular expression literal at `at` (`/[`]+/g`), or `None`
+/// when the `/` opens none on its line.
+fn regex_literal(bytes: &[u8], at: usize) -> Option<usize> {
+    let mut end = at + 1;
+    let mut class = false;
+    if matches!(bytes.get(end), Some(b'/' | b'*')) {
+        return None;
+    }
+    while end < bytes.len() {
+        match bytes[end] {
+            b'\n' => return None,
+            b'\\' => end += 2,
+            b'[' => {
+                class = true;
+                end += 1;
+            }
+            b']' => {
+                class = false;
+                end += 1;
+            }
+            b'/' if !class => {
+                end += 1;
+                while end < bytes.len() && bytes[end].is_ascii_alphabetic() {
+                    end += 1;
+                }
+                return Some(end);
+            }
+            _ => end += 1,
+        }
+    }
+    None
+}
+
 /// The end of a JavaScript `'` or `"` string at `at`: after its closing quote,
 /// or at the end of its line, which an unclosed one never passes.
 fn quoted_line(bytes: &[u8], at: usize, quote: u8) -> usize {
@@ -293,57 +678,6 @@ fn quoted_line(bytes: &[u8], at: usize, quote: u8) -> usize {
             b'\n' => return end,
             byte if byte == quote => return end + 1,
             _ => end += 1,
-        }
-    }
-    bytes.len()
-}
-
-/// Classifies the JavaScript template literal opened at `at`, its `${…}`
-/// expressions as code (strings and templates nested in them included), and
-/// returns its end.
-fn template(bytes: &[u8], at: usize, kinds: &mut [Lexeme]) -> usize {
-    let mut end = at + 1;
-    kinds[at] = Lexeme::Text;
-    while end < bytes.len() {
-        match bytes[end] {
-            b'\\' => {
-                let stop = (end + 2).min(bytes.len());
-                kinds[end..stop].fill(Lexeme::Text);
-                end = stop;
-            }
-            b'`' => {
-                kinds[end] = Lexeme::Text;
-                return end + 1;
-            }
-            b'$' if bytes.get(end + 1) == Some(&b'{') => {
-                // Code up to the matching brace.
-                end += 2;
-                let mut depth = 0usize;
-                while end < bytes.len() {
-                    match bytes[end] {
-                        b'{' => depth += 1,
-                        b'}' if depth == 0 => break,
-                        b'}' => depth -= 1,
-                        b'`' => {
-                            end = template(bytes, end, kinds);
-                            continue;
-                        }
-                        quote @ (b'"' | b'\'') => {
-                            let stop = quoted_line(bytes, end, quote).min(bytes.len());
-                            kinds[end..stop].fill(Lexeme::Text);
-                            end = stop;
-                            continue;
-                        }
-                        _ => {}
-                    }
-                    end += 1;
-                }
-                end += 1;
-            }
-            _ => {
-                kinds[end] = Lexeme::Text;
-                end += 1;
-            }
         }
     }
     bytes.len()
@@ -403,23 +737,75 @@ fn char_literal(text: &str, at: usize) -> Option<usize> {
     (bytes.get(at + 1 + width) == Some(&b'\'')).then_some(at + 2 + width)
 }
 
-/// The byte ranges of Rust's `#[cfg(test)]` (and `#[cfg(all(test, …))]`)
-/// items in `text`: a module, a function, an impl, a `use` or a `mod name;`,
-/// from the attribute to the item's closing brace or semicolon.
+/// Whether a `cfg` predicate (`test`, `all(test, unix)`, `any(test, feature
+/// = "x")`, `not(test)`) can hold only in a test build or a test feature's:
+/// `test` appears in it outside any `not(…)`.
+fn test_predicate(predicate: &str) -> bool {
+    let bytes = predicate.as_bytes();
+    let mut outside = String::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        let word_start = at == 0 || !identifier_byte(bytes[at - 1]);
+        if word_start && predicate[at..].starts_with("not") {
+            let open = predicate[at + 3..]
+                .find(|c: char| !c.is_whitespace())
+                .map(|offset| at + 3 + offset);
+            if let Some(open) = open.filter(|open| bytes[*open] == b'(') {
+                let mut depth = 0usize;
+                let mut end = bytes.len();
+                for (position, byte) in bytes.iter().enumerate().skip(open) {
+                    match byte {
+                        b'(' => depth += 1,
+                        b')' => {
+                            depth -= 1;
+                            if depth == 0 {
+                                end = position + 1;
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                at = end;
+                outside.push(' ');
+                continue;
+            }
+        }
+        outside.push(char::from(bytes[at]));
+        at += 1;
+    }
+    outside
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .any(|word| word == "test")
+}
+
+/// The byte ranges of Rust's test-only items in `text`: an item under
+/// `#[cfg(test)]` (or `cfg(all(test, …))`, `cfg(any(test, …))`), from the
+/// attribute to the item's closing brace or semicolon, and the rest of the
+/// module an inner `#![cfg(test)]` opens.
 fn test_items(text: &str, kinds: &[Lexeme]) -> Vec<(usize, usize)> {
-    static ATTRIBUTE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"#\[cfg\((?:test|all\([^\]]*\btest\b[^\]]*\))\)\]")
-            .unwrap_or_else(|_| unreachable!("a valid pattern"))
-    });
     let bytes = text.as_bytes();
     let mut items = Vec::new();
-    for attribute in ATTRIBUTE.find_iter(text) {
-        if kinds[attribute.start()] != Lexeme::Code {
+    for (attribute, _) in text
+        .match_indices("#[cfg(")
+        .chain(text.match_indices("#![cfg("))
+    {
+        if kinds[attribute] != Lexeme::Code {
+            continue;
+        }
+        let inner = bytes[attribute + 1] == b'!';
+        let open = attribute + if inner { 6 } else { 5 };
+        let close = matching(bytes, kinds, open);
+        if !test_predicate(&text[open + 1..close.saturating_sub(1).max(open + 1)]) {
+            continue;
+        }
+        if inner {
+            items.push((attribute, enclosing_end(bytes, kinds, attribute)));
             continue;
         }
         // The item past this and any other attributes: to its first `;` or
         // its first `{`'s matching `}`, outside parentheses and brackets.
-        let mut at = attribute.end();
+        let mut at = close;
         let mut nesting = 0usize;
         let mut end = bytes.len();
         while at < bytes.len() {
@@ -435,29 +821,29 @@ fn test_items(text: &str, kinds: &[Lexeme]) -> Vec<(usize, usize)> {
                     break;
                 }
                 b'{' if nesting == 0 => {
-                    end = matching_brace(bytes, kinds, at);
+                    end = matching(bytes, kinds, at);
                     break;
                 }
                 _ => {}
             }
             at += 1;
         }
-        items.push((attribute.start(), end));
+        items.push((attribute, end));
     }
     items
 }
 
-/// The end (after it) of the brace that closes the one at `open`, counting
+/// The end (after it) of the bracket that closes the one at `open`, counting
 /// only code bytes.
-fn matching_brace(bytes: &[u8], kinds: &[Lexeme], open: usize) -> usize {
+fn matching(bytes: &[u8], kinds: &[Lexeme], open: usize) -> usize {
     let mut depth = 0usize;
     for (at, byte) in bytes.iter().enumerate().skip(open) {
         if kinds[at] != Lexeme::Code {
             continue;
         }
         match byte {
-            b'{' => depth += 1,
-            b'}' => {
+            b'{' | b'(' | b'[' => depth += 1,
+            b'}' | b')' | b']' => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
                     return at + 1;
@@ -469,51 +855,20 @@ fn matching_brace(bytes: &[u8], kinds: &[Lexeme], open: usize) -> usize {
     bytes.len()
 }
 
-/// How far a quote narrowed by an anchor may be from it in a language without
-/// braces (Python, SQL): at most this many lines.
-pub const CHAIN_LINES: usize = 80;
-
-/// Where the text an anchor at `at` (of `length` bytes) narrows ends: the
-/// bracket the anchor's line leaves open (`impl Status {` … `}`,
-/// `let outcome = gate(` … `)`), else the block the anchor is in (to the end
-/// of the file at the top level). Brackets a line both opens and closes
-/// (JSX's `label={…}`, a call on one line) open nothing. A language without
-/// braces (Python, SQL) has the next [`CHAIN_LINES`] lines.
-pub fn chain_bound(text: &str, extension: &str, at: usize, length: usize) -> usize {
-    let bytes = text.as_bytes();
-    if !matches!(
-        syntax(extension),
-        Some(Syntax::Rust | Syntax::Script | Syntax::GraphQl)
-    ) {
-        return text[at..]
-            .match_indices('\n')
-            .nth(CHAIN_LINES)
-            .map_or(bytes.len(), |(offset, _)| at + offset);
-    }
-    let kinds = classify(text, extension);
-    let line_end = text[at + length..]
-        .find('\n')
-        .map_or(bytes.len(), |offset| at + length + offset);
-    // Depth relative to the anchor: above 0 inside a bracket its line opened,
-    // below 0 once the block it is in has closed.
+/// Where the block `at` is in ends: its closing bracket, or the end of the
+/// text at the top level.
+fn enclosing_end(bytes: &[u8], kinds: &[Lexeme], at: usize) -> usize {
     let mut depth = 0isize;
-    let mut opened = false;
-    for position in at..bytes.len() {
-        if position == line_end {
-            opened = depth > 0;
-        }
+    for (position, byte) in bytes.iter().enumerate().skip(at) {
         if kinds[position] != Lexeme::Code {
             continue;
         }
-        match bytes[position] {
+        match byte {
             b'{' | b'(' | b'[' => depth += 1,
             b'}' | b')' | b']' => {
                 depth -= 1;
                 if depth < 0 {
                     return position;
-                }
-                if opened && depth == 0 {
-                    return body_after(bytes, &kinds, position);
                 }
             }
             _ => {}
@@ -522,76 +877,379 @@ pub fn chain_bound(text: &str, extension: &str, at: usize, length: usize) -> usi
     bytes.len()
 }
 
-/// The end of what the bracket closing at `close` ends: past it, or, when it
-/// closes a signature or a condition (`fn f(` … `) -> T {`, `if a(` … `) {`),
-/// past the body that follows.
-fn body_after(bytes: &[u8], kinds: &[Lexeme], close: usize) -> usize {
-    if bytes[close] == b'}' {
-        return close + 1;
-    }
-    // Up to a `;` or the end of the enclosing bracket; a return type's own
-    // brackets (`-> Result<()>`) are skipped.
-    let mut depth = 0usize;
-    for position in close + 1..bytes.len() {
-        if kinds[position] != Lexeme::Code {
-            continue;
-        }
-        match bytes[position] {
-            b'{' if depth == 0 => return matching_brace(bytes, kinds, position),
-            b'(' | b'[' => depth += 1,
-            b')' | b']' if depth > 0 => depth -= 1,
-            b';' | b')' | b']' | b'}' => break,
-            _ => {}
-        }
-    }
-    close + 1
+/// Why a chain cannot narrow from an anchor.
+pub const UNBOUNDED: &str =
+    "opens no block and is in none, so nothing bounds the text after it; narrow from the line that opens the block (`impl Name {`, `fn name(`, `def name(`)";
+
+/// A source file a citation quotes, lexed once.
+pub struct Cited<'a> {
+    text: &'a str,
+    syntax: Option<Syntax>,
+    kinds: Vec<Lexeme>,
+    tests: Vec<(usize, usize)>,
 }
 
-/// Why the quote of `length` bytes at byte `at` of `text` (a file of
-/// `extension`) cannot be cited, or `None`. Past its leading whitespace the
-/// quote must start in code (not in a comment, nor inside a string literal: it
-/// may start at a literal's opening quote), hold code that is not only
-/// punctuation outside comments and strings (so a string's text alone is no
-/// citation), and lie outside a Rust `#[cfg(test)]` item.
-pub fn refused_place(
-    text: &str,
-    extension: &str,
-    at: usize,
-    length: usize,
-) -> Option<&'static str> {
-    let kinds = classify(text, extension);
-    let bytes = text.as_bytes();
-    let end = (at + length).min(bytes.len());
-    let quote = &text[at..end];
-    let start = at + (quote.len() - quote.trim_start().len());
-    let end = at + quote.trim_end().len();
-    if start >= end {
-        return Some("which quotes only whitespace");
-    }
-    match kinds[start] {
-        Lexeme::Comment => return Some("which is a comment, not code"),
-        Lexeme::Text if start == 0 || kinds[start - 1] == Lexeme::Text => {
-            return Some("which is inside a string literal, not code")
+impl<'a> Cited<'a> {
+    /// `text`, a file of `extension`.
+    pub fn new(text: &'a str, extension: &str) -> Self {
+        let kinds = classify(text, extension);
+        let syntax = syntax(extension);
+        let tests = if syntax == Some(Syntax::Rust) {
+            test_items(text, &kinds)
+        } else {
+            Vec::new()
+        };
+        Self {
+            text,
+            syntax,
+            kinds,
+            tests,
         }
-        _ => {}
     }
-    let code = (start..end).any(|position| {
-        kinds[position] == Lexeme::Code
-            && (bytes[position].is_ascii_alphanumeric()
-                || bytes[position] == b'_'
-                || bytes[position] >= 0x80)
-    });
-    if !code {
-        return Some("which holds no code outside comments and string literals");
+
+    /// Where the text an anchor at `at` (of `length` bytes) narrows ends, by
+    /// the anchor's syntax:
+    ///
+    /// - with brackets (Rust, JavaScript, GraphQL): the bracket the anchor's
+    ///   line leaves open (`impl Status {` … `}`, `let outcome = gate(` …
+    ///   `)`, and the body after a signature or a condition it closes on the
+    ///   same line: `) -> T {`, `) {`), else the block the anchor is in.
+    ///   Brackets a line both opens and closes (JSX's `label={…}`, a call on
+    ///   one line) open nothing. An anchor at the top level that opens
+    ///   nothing is refused ([`UNBOUNDED`]): its block is the whole file.
+    /// - Python: the block its logical line opens with `:` (lines indented
+    ///   deeper), the bracket it leaves open, else the block it is in (to
+    ///   the first line indented less); at the top level it is refused.
+    /// - SQL: the bracket its line leaves open, else its statement (to its
+    ///   `;`).
+    pub fn bound(&self, at: usize, length: usize) -> Result<usize, &'static str> {
+        match self.syntax {
+            Some(Syntax::Python) => self.indented_bound(at, length),
+            Some(syntax) => self.bracket_bound(at, length, syntax),
+            None => Err(UNBOUNDED),
+        }
     }
-    if extension == "rs"
-        && test_items(text, &kinds)
+
+    fn line_end(&self, from: usize) -> usize {
+        self.text[from..]
+            .find('\n')
+            .map_or(self.text.len(), |offset| from + offset)
+    }
+
+    fn bracket_bound(
+        &self,
+        at: usize,
+        length: usize,
+        syntax: Syntax,
+    ) -> Result<usize, &'static str> {
+        let bytes = self.text.as_bytes();
+        let kinds = &self.kinds;
+        let line_end = self.line_end(at + length);
+        // Depth relative to the anchor: above 0 inside a bracket its line
+        // opened, below 0 once the block it is in has closed.
+        let mut depth = 0isize;
+        let mut opened = false;
+        for position in at..bytes.len() {
+            if position == line_end {
+                opened = depth > 0;
+            }
+            if kinds[position] != Lexeme::Code {
+                continue;
+            }
+            match bytes[position] {
+                b'{' | b'(' | b'[' => depth += 1,
+                b'}' | b')' | b']' => {
+                    depth -= 1;
+                    if depth < 0 {
+                        return Ok(position);
+                    }
+                    if opened && depth == 0 {
+                        return Ok(self.body_after(position, syntax));
+                    }
+                }
+                b';' if syntax == Syntax::Sql && depth == 0 => return Ok(position + 1),
+                _ => {}
+            }
+        }
+        if syntax == Syntax::Sql {
+            // The last statement, without its `;`.
+            return Ok(bytes.len());
+        }
+        Err(UNBOUNDED)
+    }
+
+    /// The end of what the bracket closing at `close` ends: past it, or, when
+    /// it closes a signature or a condition (`fn f(` … `) -> T {`, `if a(` …
+    /// `) {`), past the body that follows. In JavaScript, whose statements
+    /// need no `;`, that body starts on the closing bracket's line.
+    fn body_after(&self, close: usize, syntax: Syntax) -> usize {
+        let bytes = self.text.as_bytes();
+        let kinds = &self.kinds;
+        if bytes[close] == b'}' || syntax == Syntax::Sql {
+            return close + 1;
+        }
+        // Up to a `;` or the end of the enclosing bracket; a return type's own
+        // brackets (`-> Result<()>`) are skipped.
+        let mut depth = 0usize;
+        for position in close + 1..bytes.len() {
+            if bytes[position] == b'\n' && depth == 0 && syntax == Syntax::Script {
+                break;
+            }
+            if kinds[position] != Lexeme::Code {
+                continue;
+            }
+            match bytes[position] {
+                b'{' if depth == 0 => return matching(bytes, kinds, position),
+                b'(' | b'[' => depth += 1,
+                b')' | b']' if depth > 0 => depth -= 1,
+                b';' | b')' | b']' | b'}' => break,
+                _ => {}
+            }
+        }
+        close + 1
+    }
+
+    /// The indentation of the line that starts at `start`, or `None` for a
+    /// line of only space, a comment or a string's continuation.
+    fn indentation(&self, start: usize) -> Option<usize> {
+        let bytes = self.text.as_bytes();
+        let width = bytes[start..]
+            .iter()
+            .position(|byte| *byte != b' ' && *byte != b'\t')
+            .unwrap_or(bytes.len() - start);
+        let first = start + width;
+        (first < bytes.len() && bytes[first] != b'\n' && self.kinds[first] == Lexeme::Code)
+            .then_some(width)
+    }
+
+    fn indented_bound(&self, at: usize, length: usize) -> Result<usize, &'static str> {
+        let bytes = self.text.as_bytes();
+        let kinds = &self.kinds;
+        let line_start = self.text[..at].rfind('\n').map_or(0, |offset| offset + 1);
+        let indent = self.indentation(line_start).unwrap_or(0);
+        let physical_end = self.line_end(at + length);
+        // The logical line: on past the newlines inside brackets.
+        let mut depth = 0isize;
+        let mut open_at_physical_end = false;
+        let mut end = bytes.len();
+        for position in line_start..bytes.len() {
+            if position == physical_end {
+                open_at_physical_end = depth > 0;
+            }
+            if kinds[position] != Lexeme::Code {
+                continue;
+            }
+            match bytes[position] {
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => depth -= 1,
+                b'\n' if depth <= 0 && position >= physical_end => {
+                    end = position;
+                    break;
+                }
+                _ => {}
+            }
+        }
+        let opens_block = (line_start..end)
+            .rev()
+            .find(|position| {
+                kinds[*position] == Lexeme::Code && !bytes[*position].is_ascii_whitespace()
+            })
+            .is_some_and(|position| bytes[position] == b':');
+        // The start of the first line after the logical line, that holds
+        // code, and that `stop` accepts.
+        let first_line = |stop: &dyn Fn(usize) -> bool| -> usize {
+            let mut start = end + 1;
+            while start < bytes.len() {
+                if self.indentation(start).is_some_and(stop) {
+                    return start;
+                }
+                start = self.line_end(start) + 1;
+            }
+            bytes.len()
+        };
+        if opens_block {
+            return Ok(first_line(&|width| width <= indent));
+        }
+        if open_at_physical_end {
+            return Ok(end.min(bytes.len()));
+        }
+        if indent == 0 {
+            return Err(UNBOUNDED);
+        }
+        Ok(first_line(&|width| width < indent))
+    }
+
+    /// The quote of `length` bytes at `at`, without its leading and trailing
+    /// whitespace, or `None` when it is only whitespace.
+    fn trimmed(&self, at: usize, length: usize) -> Option<(usize, usize)> {
+        let end = (at + length).min(self.text.len());
+        let quote = &self.text[at..end];
+        let start = at + (quote.len() - quote.trim_start().len());
+        let end = at + quote.trim_end().len();
+        (start < end).then_some((start, end))
+    }
+
+    /// Why the quote of `length` bytes at byte `at` cannot be cited, or
+    /// `None`. Past its leading whitespace the quote must start in code (not
+    /// in a comment, nor inside a string literal or JSX text: it may start at
+    /// a literal's opening quote), hold no comment at all, hold an
+    /// identifier that is not a keyword outside comments and strings, and lie
+    /// outside a Rust test-only item.
+    pub fn refused(&self, at: usize, length: usize) -> Option<&'static str> {
+        let bytes = self.text.as_bytes();
+        let kinds = &self.kinds;
+        let Some((start, end)) = self.trimmed(at, length) else {
+            return Some("which quotes only whitespace");
+        };
+        match kinds[start] {
+            Lexeme::Comment => return Some("which is a comment, not code"),
+            Lexeme::Text if !matches!(bytes[start], b'"' | b'\'' | b'`') => {
+                return Some("which is inside a string literal, not code")
+            }
+            Lexeme::Text if start > 0 && kinds[start - 1] == Lexeme::Text => {
+                return Some("which is inside a string literal, not code")
+            }
+            _ => {}
+        }
+        if kinds[start..end].contains(&Lexeme::Comment) {
+            return Some("which holds a comment: quote the code alone");
+        }
+        if !self.names_something(start, end) {
+            return Some(
+                "which holds no identifier but keywords outside comments and string literals",
+            );
+        }
+        if self
+            .tests
             .iter()
             .any(|(item_start, item_end)| (*item_start..*item_end).contains(&start))
-    {
-        return Some("which is in a #[cfg(test)] item, not the product's code");
+        {
+            return Some("which is in a #[cfg(test)] item, not the product's code");
+        }
+        None
     }
-    None
+
+    /// Whether code between `start` and `end` holds a word that is not a
+    /// keyword (nor only digits).
+    fn names_something(&self, start: usize, end: usize) -> bool {
+        let bytes = self.text.as_bytes();
+        let syntax = self.syntax.unwrap_or(Syntax::Rust);
+        let mut at = start;
+        while at < end {
+            if self.kinds[at] != Lexeme::Code || !identifier_byte(bytes[at]) {
+                at += 1;
+                continue;
+            }
+            let word_end = (at..end)
+                .find(|position| {
+                    self.kinds[*position] != Lexeme::Code || !identifier_byte(bytes[*position])
+                })
+                .unwrap_or(end);
+            let word = &self.text[at..word_end];
+            if !word.bytes().all(|byte| byte.is_ascii_digit()) && !keyword(syntax, word) {
+                return true;
+            }
+            at = word_end;
+        }
+        false
+    }
+
+    /// The quote of `length` bytes at `at` as the mention check reads it: its
+    /// code, with each comment and string literal blanked, but for a string
+    /// literal whose whole text is one word and that is not a call's
+    /// argument (see the module's documentation): that word is kept.
+    pub fn code_view(&self, at: usize, length: usize) -> String {
+        let bytes = self.text.as_bytes();
+        let end = (at + length).min(bytes.len());
+        let mut view: Vec<u8> = (at..end)
+            .map(|position| {
+                if self.kinds[position] == Lexeme::Code {
+                    bytes[position]
+                } else {
+                    b' '
+                }
+            })
+            .collect();
+        let mut position = at;
+        while position < end {
+            if self.kinds[position] != Lexeme::Text
+                || (position > 0 && self.kinds[position - 1] == Lexeme::Text)
+            {
+                position += 1;
+                continue;
+            }
+            let literal_end = (position..bytes.len())
+                .find(|next| self.kinds[*next] != Lexeme::Text)
+                .unwrap_or(bytes.len());
+            if literal_end <= end {
+                if let Some((from, to)) = self.value_literal(position, literal_end) {
+                    view[from - at..to - at].copy_from_slice(&bytes[from..to]);
+                }
+            }
+            position = literal_end;
+        }
+        String::from_utf8_lossy(&view).into_owned()
+    }
+
+    /// The word inside the string literal from `start` to `end`, when the
+    /// literal can name a serialized value: its whole text is one word, and
+    /// it is SQL's, or it is not inside parentheses but as a named value
+    /// (`rename = "…"`, never `doc = "…"`).
+    fn value_literal(&self, start: usize, end: usize) -> Option<(usize, usize)> {
+        let bytes = self.text.as_bytes();
+        let quote = bytes[start];
+        if !matches!(quote, b'"' | b'\'') || end < start + 2 || bytes[end - 1] != quote {
+            return None;
+        }
+        let (from, to) = (start + 1, end - 1);
+        let word = &bytes[from..to];
+        if word.is_empty()
+            || !word
+                .iter()
+                .all(|byte| identifier_byte(*byte) || matches!(byte, b'-' | b'.'))
+        {
+            return None;
+        }
+        if self.syntax == Some(Syntax::Sql) {
+            return Some((from, to));
+        }
+        // The code before it: a named value, or the bracket it is in.
+        let before: Vec<usize> = (0..start)
+            .rev()
+            .filter(|position| {
+                self.kinds[*position] == Lexeme::Code && !bytes[*position].is_ascii_whitespace()
+            })
+            .take(1)
+            .collect();
+        if let Some(&equals) = before.first().filter(|position| bytes[**position] == b'=') {
+            let name_end = (0..equals)
+                .rev()
+                .find(|position| !bytes[*position].is_ascii_whitespace())
+                .map_or(0, |position| position + 1);
+            let name_start = (0..name_end)
+                .rev()
+                .find(|position| !identifier_byte(bytes[*position]))
+                .map_or(0, |position| position + 1);
+            let name = &self.text[name_start..name_end];
+            let comparison = equals > 0 && matches!(bytes[equals - 1], b'=' | b'!');
+            return (comparison || (!name.is_empty() && name != "doc")).then_some((from, to));
+        }
+        // Inside parentheses, it is an argument (`log("PAUSED")`).
+        let mut depth = 0usize;
+        for position in (0..start).rev() {
+            if self.kinds[position] != Lexeme::Code {
+                continue;
+            }
+            match bytes[position] {
+                b')' | b']' | b'}' => depth += 1,
+                b'[' | b'{' if depth == 0 => return Some((from, to)),
+                b'(' if depth == 0 => return None,
+                b'(' | b'[' | b'{' => depth -= 1,
+                _ => {}
+            }
+        }
+        Some((from, to))
+    }
 }
 
 #[cfg(test)]
@@ -600,7 +1258,12 @@ mod tests {
 
     fn place(text: &str, extension: &str, quote: &str) -> Option<&'static str> {
         let at = text.find(quote).expect("the quote is in the text");
-        refused_place(text, extension, at, quote.len())
+        Cited::new(text, extension).refused(at, quote.len())
+    }
+
+    fn bound(text: &str, extension: &str, anchor: &str) -> Result<usize, &'static str> {
+        let at = text.find(anchor).expect("the anchor is in the text");
+        Cited::new(text, extension).bound(at, anchor.len())
     }
 
     #[test]
@@ -624,7 +1287,7 @@ mod tests {
         assert_eq!(place(rust, "rs", "call()"), None);
         let doc = "/// The policy\npub enum Policy {}\n";
         assert!(place(doc, "rs", "The policy").unwrap().contains("comment"));
-        assert_eq!(place(doc, "rs", "pub enum"), None);
+        assert_eq!(place(doc, "rs", "pub enum Policy"), None);
         let raw = "let s = r#\"in \"raw\" text\"#; let after = 1;\nlet c = '\"'; let d = 2;\nfn f<'a>(x: &'a str) {}\n";
         assert!(place(raw, "rs", "in \"raw").unwrap().contains("string"));
         assert_eq!(place(raw, "rs", "let after"), None);
@@ -674,6 +1337,29 @@ mod tests {
         assert_eq!(place(rust, "rs", "pub fn after"), None);
     }
 
+    /// Review round 8: `cfg(any(test, …))` items, an `all(test …)` whose
+    /// other predicates hold a bracket, and a file an inner `#![cfg(test)]`
+    /// makes a test's were product code; `all(not(test), …)` is product code.
+    #[test]
+    fn every_test_only_cfg_is_refused() {
+        let items = "#[cfg(any(test, feature = \"testing\"))]\npub fn fixture() {}\n#[cfg(all(test, target_os = \"linux\"))]\npub fn linux_only() {}\n#[cfg(all(not(test), unix))]\npub fn product() {}\n#[cfg(any(not(test), doc))]\npub fn documented() {}\n";
+        assert!(place(items, "rs", "pub fn fixture")
+            .unwrap()
+            .contains("cfg(test)"));
+        assert!(place(items, "rs", "pub fn linux_only")
+            .unwrap()
+            .contains("cfg(test)"));
+        assert_eq!(place(items, "rs", "pub fn product"), None);
+        assert_eq!(place(items, "rs", "pub fn documented"), None);
+        let inner = "#![cfg(test)]\nuse super::*;\npub fn helper() {}\n";
+        assert!(place(inner, "rs", "pub fn helper")
+            .unwrap()
+            .contains("cfg(test)"));
+        assert!(test_predicate("all(test, feature = \"a[b]\")"));
+        assert!(!test_predicate("not(test)"));
+        assert!(!test_predicate("feature = \"attest\""));
+    }
+
     /// Review round 7: only the quote's first byte was classified, so a
     /// leading space put a comment or a string's text in code, and a quote
     /// from a string's opening quote cited any message.
@@ -694,6 +1380,51 @@ mod tests {
         assert!(place(rust, "rs", "   ").is_some());
     }
 
+    /// Review round 8: one identifier byte outside a comment made a quote
+    /// code, so code with a trailing comment cited the comment's words.
+    #[test]
+    fn a_quote_holds_no_comment() {
+        let rust =
+            "fn a() {\n    x; // PAUSED is never set\n    y /* PAUSED */ = 1;\n    z = 2;\n}\n";
+        for quote in ["x; // PAUSED is never set", "y /* PAUSED */ = 1;"] {
+            assert!(
+                place(rust, "rs", quote)
+                    .unwrap()
+                    .contains("holds a comment"),
+                "{quote:?}"
+            );
+        }
+        assert_eq!(place(rust, "rs", "z = 2;"), None);
+        let ts = "const a = 1 // PAUSED\nconst b = 2\n";
+        assert!(place(ts, "ts", "const a = 1 // PAUSED")
+            .unwrap()
+            .contains("holds a comment"));
+        assert_eq!(place(ts, "ts", "const b = 2"), None);
+    }
+
+    /// Review round 8: a quote of keywords alone (`} else {`) passed when it
+    /// was unique.
+    #[test]
+    fn a_quote_names_something_but_keywords() {
+        let rust =
+            "fn a() {\n    if x {\n    } else {\n        return None;\n    }\n    Ok(())\n}\n";
+        for quote in ["} else {", "return None;", "Ok(())"] {
+            assert!(
+                place(rust, "rs", quote).unwrap().contains("keywords"),
+                "{quote:?}"
+            );
+        }
+        assert_eq!(place(rust, "rs", "if x {"), None);
+        let ts = "} else {\n  return null\n}\nconst value = 1\n";
+        assert!(place(ts, "ts", "return null").unwrap().contains("keywords"));
+        assert_eq!(place(ts, "ts", "const value = 1"), None);
+        let sql = "SELECT * FROM ballots WHERE x IS NOT NULL;\n";
+        assert!(place(sql, "sql", "IS NOT NULL")
+            .unwrap()
+            .contains("keywords"));
+        assert_eq!(place(sql, "sql", "FROM ballots"), None);
+    }
+
     /// Review round 7: an apostrophe in JSX text opened a string to the end
     /// of the file, and a template literal's `${}` was text.
     #[test]
@@ -707,6 +1438,72 @@ mod tests {
         assert_eq!(place(tsx, "tsx", "const u"), None);
     }
 
+    /// Review round 8: JSX text was code, an apostrophe in it hid the
+    /// brackets after it on its line, and a backtick in a regular
+    /// expression opened a template to the end of the file.
+    #[test]
+    fn jsx_text_and_regular_expressions_are_literals() {
+        let tsx = "const A = () => (\n  <Box label={pick(a)}>\n    PAUSED is never set\n    <p>Don't {show(b)}</p>\n  </Box>\n)\nconst quote = /[`']+/g\nconst after = choose(c)\nconst less = a < b\nconst gen = <T,>(x: T) => x\ninterface I {\n  run: <T>(id: string) => Promise<T>\n  name: string\n}\nconst B = () => (\n  <Field<IUser>\n    // a note\n    render={(record) => show(record)}\n  />\n)\nconst last = done(d)\n";
+        assert!(place(tsx, "tsx", "PAUSED is never set")
+            .unwrap()
+            .contains("string"));
+        assert_eq!(place(tsx, "tsx", "show(b)"), None, "JSX's {{}} is code");
+        assert_eq!(place(tsx, "tsx", "pick(a)"), None);
+        assert_eq!(place(tsx, "tsx", "<Box label"), None, "a tag is code");
+        assert_eq!(place(tsx, "tsx", "const after = choose(c)"), None);
+        assert_eq!(place(tsx, "tsx", "const less = a < b"), None);
+        assert_eq!(place(tsx, "tsx", "const gen"), None);
+        assert_eq!(
+            place(tsx, "tsx", "name: string"),
+            None,
+            "after a generic type"
+        );
+        assert_eq!(
+            place(tsx, "tsx", "render={(record)"),
+            None,
+            "a generic component"
+        );
+        assert!(place(tsx, "tsx", "a note").unwrap().contains("comment"));
+        assert_eq!(place(tsx, "tsx", "const last = done(d)"), None);
+        let kinds = classify(tsx, "tsx");
+        let text = |what: &str| {
+            let at = tsx.find(what).unwrap();
+            kinds[at..at + what.len()].to_vec()
+        };
+        assert!(text("[`']+").iter().all(|kind| *kind == Lexeme::Text));
+        assert!(text("Don't ").iter().all(|kind| *kind == Lexeme::Text));
+        // The brackets after an apostrophe still count.
+        let component = "function A() {\n  return (\n    <div>\n      {list.map((item) => <p key={item}>Don't</p>)}\n    </div>\n  )\n}\nfunction B() {\n  return <p>x</p>\n}\n";
+        let bounded = bound(component, "tsx", "function A() {").unwrap();
+        assert!(!component[..bounded].contains("function B"));
+        // Division is no regular expression.
+        let ts = "const r = a / b / c\nconst s = `x`\n";
+        assert_eq!(place(ts, "ts", "const s"), None);
+    }
+
+    /// Review round 8: what the mention check reads is the quote's code: a
+    /// comment, a message or a call's string argument names nothing, a
+    /// literal that is the value itself does.
+    #[test]
+    fn the_code_view_keeps_only_code_and_value_literals() {
+        let view = |text: &str, extension: &str, quote: &str| {
+            let at = text.find(quote).unwrap();
+            Cited::new(text, extension).code_view(at, quote.len())
+        };
+        let rust = "log(\"PAUSED\");\n#[doc = \"PAUSED\"]\n#[serde(rename = \"PAUSED\")]\nmatch s { \"PAUSED\" => 1 }\nbail!(\"PAUSED never set\");\nif s == \"PAUSED\" {}\n";
+        assert!(!view(rust, "rs", "log(\"PAUSED\");").contains("PAUSED"));
+        assert!(!view(rust, "rs", "#[doc = \"PAUSED\"]").contains("PAUSED"));
+        assert!(!view(rust, "rs", "bail!(\"PAUSED never set\");").contains("PAUSED"));
+        assert!(view(rust, "rs", "#[serde(rename = \"PAUSED\")]").contains("PAUSED"));
+        assert!(view(rust, "rs", "match s { \"PAUSED\" => 1 }").contains("PAUSED"));
+        assert!(view(rust, "rs", "if s == \"PAUSED\" {}").contains("PAUSED"));
+        let sql = "status TEXT CHECK (status IN ('PAUSED', 'OPEN'))\n";
+        assert!(view(sql, "sql", "CHECK (status IN ('PAUSED', 'OPEN'))").contains("PAUSED"));
+        let tsx = "const A = () => <p>PAUSED</p>\nconst b = t('PAUSED')\n";
+        assert!(!view(tsx, "tsx", "<p>PAUSED</p>").contains("PAUSED"));
+        assert!(!view(tsx, "tsx", "t('PAUSED')").contains("PAUSED"));
+    }
+
     /// Review round 7: a file only a `#[cfg(test)] mod name;` declares is a test's.
     #[test]
     fn a_module_only_tests_declare_is_refused() {
@@ -715,7 +1512,7 @@ mod tests {
         std::fs::create_dir_all(source.join("tally/fixtures")).unwrap();
         std::fs::write(
             source.join("lib.rs"),
-            "pub mod tally;\n#[cfg(test)]\nmod helpers;\n",
+            "pub mod tally;\n#[cfg(test)]\nmod helpers;\n#[cfg(any(test, feature = \"testing\"))]\npub mod support;\n",
         )
         .unwrap();
         std::fs::write(
@@ -723,13 +1520,19 @@ mod tests {
             "pub mod count;\n#[cfg(test)]\n#[allow(unused)]\nmod fixtures;\n",
         )
         .unwrap();
-        for file in ["helpers.rs", "tally/count.rs", "tally/fixtures/mod.rs"] {
+        for file in [
+            "helpers.rs",
+            "support.rs",
+            "tally/count.rs",
+            "tally/fixtures/mod.rs",
+        ] {
             std::fs::write(source.join(file), "pub fn f() {}\n").unwrap();
         }
         std::fs::write(source.join("tally/fixtures/deep.rs"), "pub fn g() {}\n").unwrap();
         std::fs::write(source.join("tally/fixtures/mod.rs"), "pub mod deep;\n").unwrap();
-        let only = |path: &str| test_only_module(root.path(), path);
+        let only = |path: &str| test_only_module(root.path(), path).unwrap();
         assert!(only("packages/core/src/helpers.rs"));
+        assert!(only("packages/core/src/support.rs"));
         assert!(only("packages/core/src/tally/fixtures/mod.rs"));
         assert!(
             only("packages/core/src/tally/fixtures/deep.rs"),
@@ -745,29 +1548,81 @@ mod tests {
     fn a_chain_is_bounded_by_its_anchors_block() {
         let rust = "impl A {\n    fn f() { x = 1; }\n}\nimpl B {\n    fn f() { x = 1; }\n}\n";
         let a = rust.find("impl A").unwrap();
-        let bound = chain_bound(rust, "rs", a, "impl A {".len());
-        assert_eq!(&rust[bound - 1..bound], "}");
-        assert!(!rust[a..bound].contains("impl B"));
+        let bounded = bound(rust, "rs", "impl A {").unwrap();
+        assert_eq!(&rust[bounded - 1..bounded], "}");
+        assert!(!rust[a..bounded].contains("impl B"));
         // An anchor that opens no block: the block it is in.
         let inner = rust.find("fn f()").unwrap();
-        let bound = chain_bound(rust, "rs", inner, "fn f()".len());
-        assert!(rust[inner..bound].contains("x = 1"));
-        assert!(!rust[inner..bound].contains("impl B"));
+        let bounded = bound(rust, "rs", "fn f()").unwrap();
+        assert!(rust[inner..bounded].contains("x = 1"));
+        assert!(!rust[inner..bounded].contains("impl B"));
         // A call the anchor's line opens.
         let call = "fn g() {\n    let x = gate(\n        &a,\n    );\n    other(\n        &a,\n    );\n}\n";
         let at = call.find("let x").unwrap();
-        let bound = chain_bound(call, "rs", at, "let x = gate(".len());
-        assert_eq!(call[at..bound].matches("&a,").count(), 1);
+        let bounded = bound(call, "rs", "let x = gate(").unwrap();
+        assert_eq!(call[at..bounded].matches("&a,").count(), 1);
         // A signature the anchor's line opens: its body.
         let signature =
             "pub fn f(\n    a: u8,\n) -> Result<()> {\n    x = 1;\n}\nfn g() { x = 1; }\n";
-        let bound = chain_bound(signature, "rs", 0, "pub fn f(".len());
-        assert!(signature[..bound].contains("x = 1"));
-        assert!(!signature[..bound].contains("fn g"));
-        // Without braces, the lines.
-        let py = "a = 1\n".repeat(200);
-        let bound = chain_bound(&py, "py", 0, 1);
-        assert_eq!(py[..bound].matches('\n').count(), CHAIN_LINES);
+        let bounded = bound(signature, "rs", "pub fn f(").unwrap();
+        assert!(signature[..bounded].contains("x = 1"));
+        assert!(!signature[..bounded].contains("fn g"));
+    }
+
+    /// Review round 8: in JavaScript without semicolons a call's anchor ran
+    /// on into the next statement's block; a top-level anchor that opens
+    /// nothing was bounded by the end of the file; Python and SQL had a flat
+    /// 80 lines.
+    #[test]
+    fn a_chain_is_bounded_by_real_syntax_or_refused() {
+        let ts = "function f() {\n  const x = gate(\n    a,\n  )\n  if (ready) {\n    a,\n  }\n}\n";
+        let at = ts.find("const x").unwrap();
+        let bounded = bound(ts, "ts", "const x = gate(").unwrap();
+        assert_eq!(ts[at..bounded].matches("a,").count(), 1);
+        assert!(!ts[at..bounded].contains("ready"));
+        // A signature's body on the closing line still counts.
+        let signature =
+            "export function f(\n  a: A,\n): Promise<B> {\n  return a\n}\nconst a = 1\n";
+        let bounded = bound(signature, "ts", "export function f(").unwrap();
+        assert!(signature[..bounded].contains("return a"));
+        assert!(!signature[..bounded].contains("const a"));
+        // Top-level anchors that open nothing.
+        assert_eq!(
+            bound("use a::b;\nfn f() { x(); }\n", "rs", "use a::b;"),
+            Err(UNBOUNDED)
+        );
+        assert_eq!(
+            bound("import a from 'a'\nconst x = 1\n", "ts", "import a"),
+            Err(UNBOUNDED)
+        );
+        // Python: the block a line opens, the block it is in, else refused.
+        let py = "def f(a):\n    if a:\n        x = 1\n\n        y = 2\n    z = 3\n\ndef g():\n    x = 1\n";
+        let bounded = bound(py, "py", "def f(a):").unwrap();
+        assert!(py[..bounded].contains("z = 3"));
+        assert!(!py[..bounded].contains("def g"));
+        let at = py.find("if a:").unwrap();
+        let bounded = bound(py, "py", "if a:").unwrap();
+        assert!(py[at..bounded].contains("y = 2"));
+        assert!(!py[at..bounded].contains("z = 3"));
+        let at = py.find("x = 1").unwrap();
+        let bounded = bound(py, "py", "x = 1").unwrap();
+        assert!(py[at..bounded].contains("y = 2"));
+        assert!(!py[at..bounded].contains("z = 3"));
+        let signature = "def h(\n    a,\n) -> int:\n    return a\nx = 2\n";
+        let bounded = bound(signature, "py", "def h(").unwrap();
+        assert!(signature[..bounded].contains("return a"));
+        assert!(!signature[..bounded].contains("x = 2"));
+        assert_eq!(bound("a = 1\nb = 2\n", "py", "a = 1"), Err(UNBOUNDED));
+        // SQL: the bracket the line opens, else its statement.
+        let sql =
+            "CREATE TABLE a (\n  status TEXT,\n  kind TEXT\n);\nCREATE TABLE b (status TEXT);\n";
+        let bounded = bound(sql, "sql", "CREATE TABLE a (").unwrap();
+        assert!(sql[..bounded].contains("kind"));
+        assert!(!sql[..bounded].contains("TABLE b"));
+        let statement = "UPDATE a SET\n  status = 1\nWHERE id = 2;\nUPDATE b SET status = 3;\n";
+        let bounded = bound(statement, "sql", "UPDATE a SET").unwrap();
+        assert!(statement[..bounded].contains("WHERE id"));
+        assert!(!statement[..bounded].contains("UPDATE b"));
     }
 
     #[test]
@@ -795,6 +1650,13 @@ mod tests {
             "packages/admin-portal/src/services/generated/api.ts",
             "packages/admin-portal/src/translations/en.ts",
             "packages/voting-portal/src/locales/es.ts",
+            // Review round 8.
+            "packages/sequent-core/src/testing/mod.rs",
+            "packages/sequent-core/src/fixtures/ballots.rs",
+            "packages/sequent-core/benches/tally.rs",
+            "packages/sequent-core/examples/demo.rs",
+            "packages/windmill/src/test_utils.rs",
+            "packages/admin-portal/src/mocks/handlers.ts",
         ] {
             assert!(refused_path(path).is_some(), "{path}");
         }
@@ -802,7 +1664,7 @@ mod tests {
             "packages/windmill/src/services/import/import_election_event.rs",
             "packages/admin-portal/src/resources/Election/ElectionDataForm.tsx",
             "packages/sequent-core/src/ballot.rs",
-            "packages/sequent-core/examples/demo.rs",
+            "packages/sequent-core/src/services/attestation.rs",
         ] {
             assert_eq!(refused_path(path), None, "{path}");
         }

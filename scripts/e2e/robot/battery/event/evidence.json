@@ -2044,7 +2044,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/event/event-settings-from-newer-versions.robot",
     "case": "The published ballot keeps an unlisted invalid vote position as free text",
-    "rationale": "OVCS declares it as free text (packages/sequent-core/src/ballot.rs `pub invalid_vote_position: Option<String>, // top|bottom`); read back from the stored candidate and the published style."
+    "rationale": "OVCS declares it as free text (packages/sequent-core/src/ballot.rs `pub invalid_vote_position: Option<String>,`); read back from the stored candidate and the published style."
   },
   {
     "scope": "event.presentation",

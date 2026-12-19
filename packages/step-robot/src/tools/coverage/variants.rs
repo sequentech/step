@@ -641,8 +641,11 @@ fn spellings(name: &str) -> Vec<String> {
 
 /// An entry whose cited lines do not mention what it justifies: the
 /// variant of an unreachable entry, the field of a no_enum or unindexed
-/// entry, or the enum of an unindexed type. The name must appear on the
-/// quoted line itself (the line of a citation's last quote), as a whole word
+/// entry, or the enum of an unindexed type. The name must appear in the code
+/// of a citation's last quote, not in a comment or a message
+/// ([`super::cited_code::Cited::code_view`]: a string literal counts only
+/// when it is the serialized value itself, such as a serde `rename` or a SQL
+/// `CHECK`'s value, never a call's argument), as a whole word
 /// (`voting_status` is not mentioned by `kiosk_voting_status`) and with its
 /// case, in one of its [`spellings`].
 fn unmentioned(entry: &MapEntry, cited: &[(String, String)]) -> Vec<String> {
@@ -658,7 +661,7 @@ fn unmentioned(entry: &MapEntry, cited: &[(String, String)]) -> Vec<String> {
     }
     let places: Vec<&str> = cited.iter().map(|(place, _)| place.as_str()).collect();
     vec![format!(
-        "{}: the quoted lines ({}) never mention {term} as a whole word with its case ({}); quote the line that shows why",
+        "{}: the quoted code ({}) never names {term} as a whole word with its case ({}) outside comments, messages and call arguments; quote the code that shows why",
         entry.place,
         places.join(", "),
         spellings(&term).join(", ")
