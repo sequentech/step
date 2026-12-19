@@ -173,7 +173,8 @@ STEP_ROBOT_ELECTORATE=1000 scripts/e2e/run-battery.sh --lanes plurality
 ```
 
 `--lanes` takes lane names separated by commas, without spaces (`--lanes core,stack`): a name with a
-space is refused rather than dropped. `--paths event,tally` limits the core, stack and browser lanes
+space, a newline or a capital is refused rather than dropped (only lowercase letters, digits,
+dashes and commas pass). `--paths event,tally` limits the core, stack and browser lanes
 to those battery directories; an entry may also name one suite file, such as
 `portal/ballot-layout.robot`. `--include TAG`,
 `--exclude TAG` and `--test NAME` narrow every lane. A selection that picks no case fails, in the
@@ -183,7 +184,9 @@ dry run and after the run. `--skip-images` and `--skip-build` reuse what an earl
 
 `STEP_E2E_LANE_MINUTES` gives each lane a budget: past it the lane's step-robot is interrupted
 (it stops after the running case and fails the cases left), and the lane fails even when every case
-it ran passed.
+it ran passed. A lane that ended on its own as the budget ran out (the interrupt found no container)
+does not fail for it. The lane's `explorer.json` then says `"interrupted": true`, so the Explorer's
+diff never reads that shard as whole.
 
 `STEP_E2E_IMAGE_TAG` tags the two portal images: `local` by default, any name, or `tree` for the
 HEAD commit plus a digest of uncommitted changes, so two worktrees never share a portal image.
@@ -591,7 +594,8 @@ STEP_ROBOT_BENCHMARK_HISTORY=.cache/benchmarks/history.json scripts/e2e/run-batt
 
 #### Measured
 
-The latest run, with the rules and limits above (calibrations on the idle stack, half the drift,
+A run with the limits above and the rules before the idle check counted the whole stack, failed a
+case that did not go idle or let only judged values fail on drift (calibrations on the idle stack, half the drift,
 the 10% bound, Windmill judged against its limit, `postgres` and `keycloak` at 3 GiB with a
 1,536 MiB heap), judged against the three runs further below, on the same 16-CPU development
 host while other agents' builds and stacks shared it (debug binaries):
@@ -600,7 +604,7 @@ host while other agents' builds and stacks shared it (debug binaries):
 | --- | ---: | ---: | --- |
 | Load | 0 s (0.56 cores) / 3 s (0.27) | – / 5.3% | passed |
 | 10,000 ballots | 0 s (0.14) / 0 s (0.55) | 7.8% / – | passed |
-| 100,000 ballots | 0 s (0.44) / 2 s (0.69), again 9 s (0.69) | 6.7% / 24.8%, again 60.7% | failed: too noisy to judge, and three values |
+| 100,000 ballots | 0 s (0.44) / 2 s (0.69), again 9 s (0.69) | 6.7% / 24.8%, again 60.7% | failed: too noisy to judge, and three values (two now) |
 
 | Metric | Value | Allowed | Verdict |
 | --- | ---: | ---: | --- |
@@ -609,7 +613,7 @@ host while other agents' builds and stacks shared it (debug binaries):
 | `6000x2-8voters-60s/login_p50_ms` | 100 | – | report-only |
 | `6000x2-8voters-60s/ballot_box_bytes_per_ballot`, `electoral_log_bytes_per_ballot` | 2,499, 6,150 | – | report-only |
 | `10000x10/tally_seconds` | 59.4 | – | no-baseline (two recorded values) |
-| `100000x10/voter_import_seconds`, `ballot_box_fill_seconds` | 22.4, 144 | – | unjudged (all cores) |
+| `100000x10/voter_import_seconds`, `ballot_box_fill_seconds` | 22.4, 144 | – | unjudged (all cores; report-only now, and not recorded) |
 | `100000x10/key_ceremony_seconds` | 16.3 | 40.1 | within |
 | `100000x10/tally_seconds` | 284 | 274 | slower (widened by 3.3 points) |
 | `100000x10/tally_marginal_ms_per_ballot` | 2.50 | – | no-baseline |
@@ -619,20 +623,23 @@ host while other agents' builds and stacks shared it (debug binaries):
 | `100000x10/ballot_box_bytes_per_ballot`, `bulletin_board_bytes_per_ballot` | 2,145, 769 | 2,198, 784 | within |
 | `100000x10/peak_memory_windmill` | 1,054 MiB | 2,048 (80% of 2.5 GiB) | within |
 | `100000x10/peak_memory_trustee1`, `trustee2` | 214, 203 MiB | 297, 280 | within |
-| `100000x10/peak_memory_harvest` | 201 MiB | 197 | slower |
+| `100000x10/peak_memory_harvest` | 201 MiB | 197 | slower (within now: judged against its limit only, 410, 80% of 512 MiB) |
 | `100000x10/peak_memory_postgres` | 932 MiB | 2,458 (80% of 3 GiB) | within |
 | `100000x10/peak_memory_postgres_b4v6` | 49 MiB | 410 | within |
 | `100000x10/peak_memory_keycloak` | 1,416 MiB | 2,458 (80% of 3 GiB) | within |
 
-The stack went idle within seconds of every case (its own background work took 0.14 to 0.69 of a
-core). Other work held the host's cores when the 100,000-ballot case calibrated before its work
+The stack went idle within seconds of every case (the seven limited services' background work
+took 0.14 to 0.69 of a core; the idle check now counts every container of the stack). Other work held the host's cores when the 100,000-ballot case calibrated before its work
 (54,773 signatures per second on all cores against 85,000 to 88,000 otherwise): the all-core rate
 was 24.8% faster after the work and 60.7% faster when calibrated again, so the case failed as too
-noisy to judge, its import and fill unjudged and none of its values recorded. Its one-core rate
+noisy to judge, its import and fill unjudged and none of its values recorded. Under the rules above
+that drift fails nothing: the import and the fill, the only values the all-core rate scales in this
+case, are report-only, shown but not recorded, and the marginal cost is judged. Its one-core rate
 held (6.7%), so its one-core times were judged: the tally 284 s against 274 allowed and the mixing
 slower by 2%, which the same host contention explains (the capped services wait for cores the
 one-core rate does not miss). Harvest's peak, 201 MiB against peaks of 115 to 156 MiB recorded, was 4 MiB over their median
-plus the 64 MiB slack. The lane took 20 minutes with the stack start.
+plus the 64 MiB slack; harvest is now judged against its limit only, so the case would fail on the
+tally and the mixing alone. The lane took 20 minutes with the stack start.
 
 Before these rules:
 

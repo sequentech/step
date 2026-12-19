@@ -808,6 +808,14 @@ elif args[0] == "kill" and mode == "ended":
     sys.exit(1)
 elif args[0] in ("ps", "network", "volume") and mode == "collision":
     print("owned-by-another-run")
+elif args[0] == "compose" and "ps" in args and mode == "sampled" and "--quiet" in args:
+    # The stack's running containers: harvest has none.
+    service = args[-1]
+    if service != "harvest":
+        print("id-" + service)
+elif args[0] == "compose" and "ps" in args and mode == "sampled" and "{{.Service}} {{.ID}}" in args:
+    for service in ("windmill", "graphql-engine", "beat"):
+        print(service, "id-" + service)
 elif args[0] == "compose" and "config" in args:
     tag = os.environ.get("STEP_E2E_IMAGE_TAG", "local")
     runtime = {"image": "runtime:local"}
@@ -1386,6 +1394,32 @@ class BatteryRunSafety(unittest.TestCase):
         self.assertIn("ELECTORATE:1000", lane)
         self.assertIn("Electorate:1000", lane)
         self.assertEqual(lane[-1], "scripts/e2e/robot/plurality.robot")
+
+    # Review round 6: the sampler covers every container of the stack, names a required service
+    # that has none, and an OOM kill it counted fails the run even after the last case.
+    def test_the_plurality_lane_samples_the_whole_stack_and_fails_on_its_oom_kills(self):
+        sampler = self.root / "scripts/e2e/sample-memory.sh"
+        sampler.write_text('#!/bin/sh\necho "$@" > "$FAKE_DOCKER_ROOT/sampler-args"\n'
+                           'mkdir -p "$(dirname "$1")"\nprintf "%b" "$FAKE_SAMPLES" > "$1"\n')
+        sampler.chmod(0o755)
+        samples = "#\tinterval\t1\n1000\twindmill\t100\t200\t0\t5\n1000\tbeat\tcpu\t7\n"
+        for kills, code in (("0", 0), ("1", 1)):
+            with self.subTest(kills=kills):
+                output = self.root / ("out-" + kills)
+                result = self.run_battery("--lanes", "plurality", "--skip-images", "--skip-build",
+                                          STEP_E2E_PROJECT=self.project("battery-sampled-" + kills),
+                                          STEP_E2E_OUTPUT_DIR=str(output), FAKE_DOCKER_MODE="sampled",
+                                          FAKE_SAMPLES=samples + f"2000\twindmill\t100\t200\t{kills}\t9\n")  # fmt: skip
+                self.assertEqual(result.returncode, code, result.stderr)
+                arguments = (self.root / "sampler-args").read_text().split()
+                self.assertEqual(arguments[0], str(output / "benchmarks/memory.tsv"))
+                self.assertIn("harvest=", arguments)
+                self.assertIn("windmill=id-windmill", arguments)
+                others = arguments[arguments.index("--") + 1:]
+                self.assertEqual(others, ["graphql-engine=id-graphql-engine", "beat=id-beat"])
+                if code:
+                    self.assertIn("for lack of memory since their containers started: windmill", result.stderr)
+                    self.assertIn("plurality-oom", result.stderr)
 
     def test_strict_coverage_and_filters_reach_the_report(self):
         result = self.run_battery("--lanes", "core", "--skip-images", "--include", "family:ballot",

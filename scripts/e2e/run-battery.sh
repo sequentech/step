@@ -589,15 +589,15 @@ stop_memory_sampler() {
         memory_sampler=''
     fi
 }
-# Any OOM kill the sampler saw during the plurality lane fails the run, wherever it fell: the
-# benchmark cases answer for those from the lane's start to their last calibration, this for
-# those after the last case.
+# Any OOM kill the sampler counted fails the run, wherever it fell: the benchmark cases answer
+# for those from the lane's start to their last calibration, this for those after the last case
+# (and, since a container's count starts with the container, for any during the stack's start).
 memory_oom_kills() {
     local samples="$OUTPUT/benchmarks/memory.tsv" killed
     [[ -f $samples ]] || return 0
     killed=$(awk -F '\t' '$1 !~ /^#/ && NF >= 5 && $3 != "cpu" && $5 + 0 > 0 { print $2 }' "$samples" | sort -u)
     [[ -z $killed ]] && return 0
-    echo "The kernel killed processes for lack of memory during the plurality lane: ${killed//$'\n'/ }" >&2
+    echo "The kernel killed processes of these services for lack of memory since their containers started: ${killed//$'\n'/ }" >&2
     return 1
 }
 report() {

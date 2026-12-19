@@ -165,6 +165,9 @@ jobs:
           EXCLUDE: ${{ inputs.exclude }}
           TEST: ${{ inputs.test }}
           RESET_HISTORY: ${{ inputs.reset_benchmark_history && 'true' || 'false' }}
+          # The workflow provides every tool: a benchmark case whose stack has no CPU samples to
+          # say whether it went idle fails instead of calibrating anyway.
+          STEP_E2E_REQUIRE_TOOLS: "1"
         run: |
           robot="$RUNNER_TEMP/step-robot/step-robot"
           chmod +x "$robot"
@@ -352,9 +355,6 @@ jobs:
       # dispatch on it that resets the history. Every run fails on a value it could not judge
       # (the runner too noisy), so a history never stops silently.
       STEP_ROBOT_BENCHMARK_RECORD: ${{ (github.event_name == 'push' || (inputs.reset_benchmark_history && github.ref == 'refs/heads/ovcs')) && 'true' || 'false' }}
-      # The workflow provides every tool: a benchmark case whose stack has no CPU samples to say
-      # whether it went idle fails instead of calibrating anyway.
-      STEP_E2E_REQUIRE_TOOLS: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
