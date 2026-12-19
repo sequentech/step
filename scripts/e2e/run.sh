@@ -24,6 +24,8 @@
 #                          host step-robot holds and checks the project lock (step-robot
 #                          project-lock, the lock project_lock.py takes) and the driver's
 #                          step-robot bootstraps the stack (step-robot bootstrap)
+#   STEP_E2E_BATTERY_LOCK  flock when run-battery.sh --down found no such step-robot and
+#                          claimed the project with flock(1) (scripts/e2e/flock-claim.sh)
 #   DOCKER                 docker command (default "docker", e.g. "sudo docker")
 #   STEP_E2E_PROJECT       compose project name (default unique per invocation)
 #   STEP_E2E_OUTPUT_DIR    logs/results (default .cache/backend-e2e/<project>)
@@ -146,10 +148,16 @@ PROJECT=${STEP_E2E_PROJECT:-step-e2e-$(id -u)-$$-$RANDOM}
 export STEP_E2E_PROJECT=$PROJECT
 if [[ -n ${STEP_E2E_BATTERY_STEP_ROBOT:-} ]]; then
     project_lock=("$STEP_E2E_BATTERY_STEP_ROBOT" project-lock)
+elif [[ ${STEP_E2E_BATTERY_LOCK:-} == flock ]]; then
+    # run-battery.sh --down on a host without a step-robot that has project-lock: it claimed
+    # the project with flock(1), and this process must have inherited that claim.
+    . "$ROOT/scripts/e2e/flock-claim.sh"
+    flock_check "$PROJECT" || { echo "run-battery.sh's claim of $PROJECT is not inherited" >&2; exit 1; }
+    project_lock=()
 else
     project_lock=(python3 "$ROOT/scripts/e2e/project_lock.py")
 fi
-if ! "${project_lock[@]}" --check "$PROJECT"; then
+if ((${#project_lock[@]})) && ! "${project_lock[@]}" --check "$PROJECT"; then
     exec "${project_lock[@]}" "$PROJECT" "$ROOT/scripts/e2e/run.sh" ${original_args[@]+"${original_args[@]}"}
 fi
 OUTPUT=${STEP_E2E_OUTPUT_DIR:-$ROOT/.cache/backend-e2e/$PROJECT}

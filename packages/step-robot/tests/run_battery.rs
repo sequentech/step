@@ -202,9 +202,6 @@ exec "$FAKE_REAL_STEP_ROBOT" "$@"
 
 /// One Docker call the fake logged.
 struct Call {
-    /// AWS_S3_JWKS_CACHE_POLICY as the call saw it; logged as the Python fake logged it.
-    #[allow(dead_code)]
-    jwks: Option<String>,
     /// STEP_E2E_IMAGE_TAG as the call saw it.
     tag: Option<String>,
     args: Vec<String>,
@@ -477,7 +474,13 @@ impl Battery {
             .tempdir()
             .unwrap();
         let root = temporary.path().to_path_buf();
-        for name in ["run.sh", "run-battery.sh", "build.sh", "free_space.sh"] {
+        for name in [
+            "run.sh",
+            "run-battery.sh",
+            "build.sh",
+            "free_space.sh",
+            "flock-claim.sh",
+        ] {
             support::copy_from_checkout(&format!("scripts/e2e/{name}"), &root);
         }
         let step_robot = root.join("fake-step-robot");
@@ -642,10 +645,10 @@ impl Battery {
             .map(|record| {
                 let mut fields = record.split('\u{1f}');
                 let mut value = || fields.next().unwrap().strip_prefix('=').map(str::to_string);
-                let jwks = value();
+                // AWS_S3_JWKS_CACHE_POLICY, which no test reads back.
+                let _ = value();
                 let tag = value();
                 Call {
-                    jwks,
                     tag,
                     args: fields.map(str::to_string).collect(),
                 }
@@ -1865,6 +1868,7 @@ fn a_kept_run_with_the_issuer_is_removed_with_its_overlays() {
         [
             format!("STEP_E2E_PROJECT={project}"),
             format!("STEP_E2E_OUTPUT_DIR={output}"),
+            format!("STEP_E2E_STEP_ROBOT={}", t.step_robot.display()),
             "scripts/e2e/run-battery.sh".to_string(),
             "--down".to_string(),
         ]
@@ -2093,4 +2097,180 @@ fn a_missing_tool_skips_locally_and_fails_under_ci() {
     );
     assert!(support::lacking_under(None, "zstd"));
     assert!(support::lacking_under(Some(""), "zstd"));
+}
+
+/// A step-robot built before `project-lock`: it runs, answers `--version`, and takes any other
+/// word for a suite path that does not exist.
+const OLD_STEP_ROBOT: &str = "#!/bin/sh\n[ \"$1\" = --version ] && exit 0\nexit 252\n";
+
+impl Battery {
+    /// A `cargo` that fails, each call logged: `--down` must not need a build.
+    fn failing_cargo(&self) -> PathBuf {
+        let log = self.root.join("cargo.log");
+        support::executable(
+            &self.root.join("fakebin/cargo"),
+            &format!("#!/bin/sh\necho \"$*\" >> '{}'\nexit 1\n", log.display()),
+        );
+        log
+    }
+
+    /// The environment without STEP_E2E_STEP_ROBOT, as the "To remove:" line's reader has it
+    /// when they leave the variable out.
+    fn unnamed(&self) -> Environment {
+        let mut env = self.env.clone();
+        env.remove(&OsString::from("STEP_E2E_STEP_ROBOT"));
+        env
+    }
+
+    /// Keeps a stack lane's stack of `project` and returns the printed "Remove it with:" line.
+    fn keep(&self, project: &str) -> String {
+        let result = self.run_battery(
+            &[
+                "--lanes",
+                "stack",
+                "--keep",
+                "--skip-images",
+                "--skip-build",
+            ],
+            &[("STEP_E2E_PROJECT", project)],
+        );
+        passed(&result);
+        stdout(&result)
+            .lines()
+            .find(|line| line.starts_with("Retained "))
+            .unwrap_or_else(|| panic!("no Retained line: {}", stdout(&result)))
+            .to_string()
+    }
+}
+
+/// Review round 7: a kept run names its step-robot in the "Remove it with:" line and records
+/// it beside .battery-run, so --down finds a step-robot with project-lock without
+/// STEP_E2E_BIN_DIR, the image tag or a cargo build; one that predates project-lock is not
+/// taken for one.
+#[test]
+fn a_kept_run_records_the_step_robot_its_down_uses() {
+    let Some(t) = Battery::new() else { return };
+    let cargo = t.failing_cargo();
+    let project = t.project("battery-kept-tool");
+    let line = t.keep(&project);
+    let named = format!("STEP_E2E_STEP_ROBOT={}", t.step_robot.display());
+    assert!(line.contains(&named), "{line}");
+    let output = t.root.join(".cache/backend-e2e").join(&project);
+    assert_eq!(
+        std::fs::read_to_string(output.join(".battery-step-robot")).unwrap(),
+        format!("{}\n", t.step_robot.display())
+    );
+    // The reused binaries hold a step-robot from before project-lock.
+    support::executable(&t.bin().join("step-robot"), OLD_STEP_ROBOT);
+    let _ = std::fs::remove_file(&t.step_robot_log);
+    let result = t.run_in(
+        &t.unnamed(),
+        "run-battery.sh",
+        &["--down"],
+        &[("STEP_E2E_PROJECT", &project)],
+    );
+    passed(&result);
+    assert_eq!(t.compose("down").len(), 1);
+    let logged = t.step_robot_logged();
+    assert!(
+        logged.contains(&format!("project-lock --check {project}")),
+        "the recorded step-robot holds the lock: {logged}"
+    );
+    assert!(!cargo.exists(), "--down built step-robot");
+    assert!(!output.join(".battery-step-robot").exists());
+    assert!(!output.join(".battery-run").exists());
+    t.assert_no_python();
+}
+
+/// Review round 7: with no step-robot that has project-lock (the recorded one gone, the
+/// reused one too old) and no cargo, --down still removes the stack, under the same claim
+/// taken with flock(1): run.sh and build.sh inherit it, and no other run can take it meanwhile.
+#[test]
+fn down_without_a_step_robot_claims_the_project_with_flock_and_removes_the_stack() {
+    let Some(t) = Battery::new() else { return };
+    let cargo = t.failing_cargo();
+    let project = t.project("battery-kept-flock");
+    t.keep(&project);
+    let output = t.root.join(".cache/backend-e2e").join(&project);
+    std::fs::remove_file(output.join(".battery-step-robot")).unwrap();
+    support::executable(&t.bin().join("step-robot"), OLD_STEP_ROBOT);
+    let lock = support::project_lock_path(&project);
+    let result = t.run_in(
+        &t.unnamed(),
+        "run-battery.sh",
+        &["--down"],
+        &[
+            ("STEP_E2E_PROJECT", &project),
+            ("FAKE_DOCKER_MODE", "lock-check"),
+            ("FAKE_PROJECT_LOCK", lock.to_str().unwrap()),
+        ],
+    );
+    passed(&result);
+    assert!(
+        stderr(&result).contains("with flock(1)"),
+        "{}",
+        stderr(&result)
+    );
+    assert_eq!(t.compose("down").len(), 1);
+    assert!(!cargo.exists(), "--down built step-robot");
+    assert!(!output.join(".battery-run").exists());
+    t.assert_no_python();
+}
+
+/// Review round 7: the flock(1) claim excludes a run that holds the project, as step-robot's.
+#[test]
+fn down_without_a_step_robot_refuses_a_project_another_run_holds() {
+    let Some(t) = Battery::new() else { return };
+    let cargo = t.failing_cargo();
+    let project = t.project("battery-kept-held");
+    t.keep(&project);
+    std::fs::remove_file(
+        t.root
+            .join(".cache/backend-e2e")
+            .join(&project)
+            .join(".battery-step-robot"),
+    )
+    .unwrap();
+    std::fs::remove_file(&t.log).unwrap();
+    let holder = support::hold_project_lock(&project);
+    let result = t.run_in(
+        &t.unnamed(),
+        "run-battery.sh",
+        &["--down"],
+        &[("STEP_E2E_PROJECT", &project)],
+    );
+    drop(holder);
+    assert_eq!(code(&result), 1, "{}", stderr(&result));
+    assert!(
+        stderr(&result).contains("already claimed"),
+        "{}",
+        stderr(&result)
+    );
+    assert!(t.calls().is_empty());
+    assert!(!cargo.exists());
+    t.assert_no_python();
+}
+
+/// Review round 7: a named step-robot that predates project-lock passes a `--version` probe
+/// but cannot hold the lock: the run refuses it before Docker.
+#[test]
+fn a_step_robot_without_project_lock_is_refused() {
+    let Some(t) = Battery::new() else { return };
+    let old = t.root.join("old-step-robot");
+    support::executable(&old, OLD_STEP_ROBOT);
+    let result = t.run_battery(
+        &["--lanes", "core", "--skip-build"],
+        &[
+            ("STEP_E2E_STEP_ROBOT", old.to_str().unwrap()),
+            ("STEP_E2E_PROJECT", &t.project("battery-old-tool")),
+        ],
+    );
+    assert_eq!(code(&result), 2, "{}", stderr(&result));
+    assert!(
+        stderr(&result).contains("has no project-lock"),
+        "{}",
+        stderr(&result)
+    );
+    assert!(t.calls().is_empty());
+    t.assert_no_python();
 }

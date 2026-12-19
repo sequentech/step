@@ -185,11 +185,15 @@ jobs:
         with:
           persist-credentials: false
 
-      # step-robot's tests include the harness tools' (the battery examples' format check needs rustfmt).
+      # step-robot's tests include the harness tools' (the battery examples' format check needs
+      # rustfmt) and those of run-battery.sh, its project lock and the memory sampler, with a
+      # shell fake for Docker. With STEP_E2E_REQUIRE_TOOLS=1 a host tool they need (bash, flock,
+      # zstd...) fails them instead of skipping them.
       - name: Test step-robot, the Rust runner of the .robot suites and its harness tools, and the PC-08 importer
         working-directory: packages
         env:
           STEP_E2E_REQUIRE_RUSTFMT: "1"
+          STEP_E2E_REQUIRE_TOOLS: "1"
         run: |
           rustup component add rustfmt
           cargo test --locked -p step-robot
@@ -220,15 +224,6 @@ jobs:
             sudo apt-get update && sudo apt-get install --yes zip unzip
           fi
           node --test packages/election-test-explorer/*.test.mjs
-
-      # run-battery.sh, its project lock and the memory sampler, as Rust tests with a shell fake
-      # for Docker. With STEP_E2E_REQUIRE_TOOLS=1 a host tool they need (bash,
-      # flock, zstd...) fails them instead of skipping them.
-      - name: Check the runner's safety around its project and ownership
-        working-directory: packages
-        env:
-          STEP_E2E_REQUIRE_TOOLS: "1"
-        run: cargo test --locked -p step-robot --test run_battery --test project_lock --test sample_memory
 
       - name: Dry-run every lane, check the harness and the shard partition, and report coverage
         env:
