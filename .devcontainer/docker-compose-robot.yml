@@ -182,8 +182,6 @@ services:
       - ${STEP_E2E_OUTPUT_DIR:?}:/out
     environment:
       HOME: /tmp
-      PYTHONDONTWRITEBYTECODE: "1"
-      PYTHONUNBUFFERED: "1"
       STEP_E2E_OUTPUT_DIR: /out
       STEP_E2E_BIN_DIR: /opt/step-e2e/bin
       SUPER_ADMIN_TENANT_ID: ${SUPER_ADMIN_TENANT_ID}
@@ -199,4 +197,4 @@ services:
       AWS_S3_PUBLIC_BUCKET: ${AWS_S3_PUBLIC_BUCKET}
       AWS_S3_JWKS_CERTS_PATH: ${AWS_S3_JWKS_CERTS_PATH:?}
       VOTING_PORTAL_URL: ${VOTING_PORTAL_URL}
-    entrypoint: ["python3"]
+    entrypoint: ["/opt/step-e2e/bin/step-robot"]

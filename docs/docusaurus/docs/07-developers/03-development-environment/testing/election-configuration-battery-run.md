@@ -208,8 +208,10 @@ with `STEP_E2E_PROJECT=<name> scripts/e2e/run.sh --down`.
 
 `run.sh` and `build.sh` need Bash 3.2 or newer, so the Bash that ships with macOS works. CI rejects
 Bash 4 syntax in either script with `step-robot check-harness`. The scripts also need Docker with
-Compose v2, git, and Python 3 for the project lock (`scripts/e2e/project_lock.py`); the stack's
-bootstrap runs in the driver image.
+Compose v2 and git; no Python. step-robot holds the run's project lock (`step-robot project-lock`,
+a private lock file per Compose project that `build.sh` and every process of the run inherit), and
+the driver's step-robot bootstraps the stack (`step-robot bootstrap`: the super tenant, the
+administrator's password and enrolment, the Braid trustees), writing `bootstrap.json`.
 
 Images and staged binaries are tagged with the HEAD commit. With uncommitted changes the tag also
 carries a digest of them (`<commit>-dirty-<digest>`), so two worktrees with different edits never
@@ -798,10 +800,11 @@ The `checks` job runs step-robot's tests (`cargo test --locked -p step-robot`): 
 harness tools, the planning model and what `run.sh`, the Compose overlays and this workflow promise
 (`packages/step-robot/tests/`). No Python or Robot Framework is installed, and
 `step-robot check-harness` fails when a Python file or a pip requirements file appears under
-`scripts/e2e/robot`. After building step-robot, the job also runs `scripts/e2e/test_run_robot.py`,
-which checks with a fake Docker that every selected lane of `run.sh` runs and that a selection of no
-case fails (locally: `STEP_E2E_STEP_ROBOT=<a built step-robot> python3 -m unittest
-scripts.e2e.test_run_robot`).
+`scripts/e2e/robot`. The job then runs `run.sh`'s, the project lock's and the memory sampler's
+tests again with `STEP_E2E_REQUIRE_TOOLS=1`, so a host tool they need fails them instead of
+skipping them: with a shell fake for Docker they check that every selected lane of `run.sh` runs,
+that a selection of no case fails and that no Python runs (locally, from `packages`:
+`cargo test -p step-robot --test run_robot --test project_lock --test sample_memory`).
 
 The coverage job adds every run with every browser combination to the Explorer's history of full
 runs, one entry per attempt, so a test that fails and then passes on a re-run shows as flaky. Pull

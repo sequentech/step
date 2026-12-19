@@ -145,10 +145,6 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      # The driver bootstraps the stack with these modules before step-robot runs the lanes.
-      - name: Test the stack bootstrap's runtime client
-        run: python3 -m unittest scripts.e2e.journeys.test_runtime_client -v
-
       # step-robot's tests include the harness tools' and the checks of run.sh, the Compose
       # overlays and this workflow (the battery examples' format check needs rustfmt).
       - name: Test step-robot, the Rust runner of the .robot suites and its harness tools, and the PC-08 importer
@@ -187,12 +183,15 @@ jobs:
           fi
           node --test packages/election-test-explorer/*.test.mjs
 
-      # run.sh with a fake Docker: every selected lane runs, and a selection of no case fails.
+      # run.sh over a fake Docker, its project lock and the memory sampler, as Rust tests with shell
+      # fakes: every selected lane runs, a selection of no case fails, and only step-robot and the
+      # shell run. With STEP_E2E_REQUIRE_TOOLS=1 a host tool they need (bash, flock, zstd...) fails them instead of
+      # skipping them. step-robot's own tests (the step above) include its stack bootstrap's.
       - name: Check that run.sh runs every selected lane and fails a selection of no case
+        working-directory: packages
         env:
-          STEP_E2E_STEP_ROBOT: ${{ github.workspace }}/packages/target/debug/step-robot
           STEP_E2E_REQUIRE_TOOLS: "1"
-        run: python3 -m unittest scripts.e2e.test_run_robot scripts.e2e.test_sample_memory -v
+        run: cargo test --locked -p step-robot --test run_robot --test project_lock --test sample_memory
 
       - name: Dry-run every lane, check the harness and the shard partition, and report coverage
         env:

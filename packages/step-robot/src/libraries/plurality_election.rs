@@ -22,7 +22,7 @@ use crate::exec::Ctx;
 use crate::library::{Args, Failure, KeywordDef, KwResult, Library, LibraryDef, Scope};
 use crate::value::Value;
 
-/// The trustees the stack bootstraps (`journeys/bootstrap.py` `TRUSTEES`).
+/// The trustees the stack bootstraps (`step-robot bootstrap`, `tools::bootstrap::TRUSTEES`).
 const TRUSTEES: [&str; 2] = ["trustee1", "trustee2"];
 
 #[derive(Default)]
