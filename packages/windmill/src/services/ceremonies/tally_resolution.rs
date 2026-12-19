@@ -470,6 +470,31 @@ pub async fn handle_pending_irv_resolutions(
             }),
         )
         .await?;
+        // In the electoral log, per contest: set aside by no revision, since
+        // the rerun no longer comes to their ties.
+        let electoral_log = ElectoralLog::new(
+            hasura_transaction,
+            tenant_id,
+            Some(election_event_id),
+            get_election_event_board(bulletin_board_reference.clone())
+                .with_context(|| "missing bulletin board")?
+                .as_str(),
+        )
+        .await?;
+        for (contest_id, ids) in by_contest(&existing_pending_resolutions, &plan.superseded) {
+            electoral_log
+                .post_tally_tie_resolutions_superseded(
+                    election_event_id.to_string(),
+                    tally_session_election_ids.clone(),
+                    contest_id,
+                    ids,
+                    vec![],
+                    None,
+                    None,
+                )
+                .await
+                .with_context(|| "error posting superseded tie-break records to electoral log")?;
+        }
     }
 
     if tie_resolutions.pending.is_empty() {
@@ -740,6 +765,24 @@ pub async fn submit_tally_resolution(
             }),
         )
         .await?;
+        // Logged as the revision itself is: the administrator's act.
+        let contest_id = all_resolutions
+            .iter()
+            .find(|r| r.id == *revised)
+            .and_then(|r| r.contest_id.clone())
+            .unwrap_or_default();
+        electoral_log
+            .post_tally_tie_resolutions_superseded(
+                election_event_id.to_string(),
+                tally_session.election_ids.clone(),
+                contest_id,
+                later.clone(),
+                vec![revised.clone()],
+                Some(user_id.to_string()),
+                username.clone(),
+            )
+            .await
+            .with_context(|| "error posting superseded tie-break records to electoral log")?;
     }
 
     // Resume the tally so it re-runs and produces intermediate results.
@@ -863,12 +906,23 @@ pub fn require_decisions(resolutions: &[TallyResolution]) -> Result<(), (Status,
 
 /// The records a decision on `target` choosing `selected` sets aside: when
 /// it changes `target`'s recorded decision, every other pending or resolved
-/// tie-break record of the contest created after `target` (the later seats
-/// of a tie for several seats, the later rounds of a runoff), which that
-/// decision shaped. The rerun waits for those seats or rounds again, in new
-/// records; a set-aside decision is never applied, even when an earlier
-/// decision changes back. A first decision, or one that keeps the recorded
-/// candidate, sets nothing aside.
+/// tie-break record of the contest that comes after `target`
+/// ([`created_after`]: the later seats of a tie for several seats, the later
+/// rounds of a runoff), which that decision shaped. The rerun waits for those
+/// seats or rounds again, in new records; a set-aside decision is never
+/// applied, even when an earlier decision changes back. A first decision, or
+/// one that keeps the recorded candidate, sets nothing aside.
+///
+/// Every later record goes, whether or not the latest results still apply
+/// `target`: the stored results do not say which recorded decisions a count
+/// applied (an instant-runoff result lists the decisions it was given), so
+/// the tie lineage is not known here. Each revision sets aside every record
+/// after it and each rerun the waiting records it no longer comes to, so with
+/// the same ballots a record that is not set aside is one the latest results
+/// apply; only a record left from before superseding existed, or a tie the
+/// ballots no longer produce, can be one they do not. Revising such a record
+/// changes no seat yet makes the tally ask again for the later ones: it
+/// costs decisions, never a wrong result.
 pub fn superseded_by_revision<'a>(
     all_resolutions: &'a [TallySessionResolution],
     target: &TallySessionResolution,
@@ -892,10 +946,59 @@ pub fn superseded_by_revision<'a>(
                     r.status,
                     TallySessionResolutionStatus::Pending | TallySessionResolutionStatus::Resolved
                 )
-                && matches!((r.created_at, target.created_at), (Some(at), Some(revised)) if at > revised)
+                && created_after(r, target)
         })
         .collect()
 }
+
+/// Whether tie-break record `record` comes after `earlier` in its contest:
+/// created later. When the two were created at the same instant or either
+/// time is missing, the ties' order in the count decides: a later round
+/// after an earlier one, the last seats of a count (no round) after every
+/// round, and for the seats of one tie the later seat, which ties fewer
+/// candidates (those the earlier seats left); then the ids, so that the
+/// order is total and the same in every run.
+pub fn created_after(record: &TallySessionResolution, earlier: &TallySessionResolution) -> bool {
+    match (record.created_at, earlier.created_at) {
+        (Some(at), Some(before)) if at != before => at > before,
+        _ => count_order(record) > count_order(earlier),
+    }
+}
+
+/// The place of a record's tie in the count ([`created_after`]).
+fn count_order(record: &TallySessionResolution) -> (u64, u64, std::cmp::Reverse<usize>, &str) {
+    let data = record.resolution_data.as_ref();
+    let (stage, round) = match data.and_then(|data| data.round_number) {
+        Some(round) => (0, round),
+        None => (1, 0),
+    };
+    let tied = data.map_or(0, |data| data.tied_candidate_ids.len());
+    (stage, round, std::cmp::Reverse(tied), record.id.as_str())
+}
+
+/// The records `ids`, among `records`, grouped by contest in the order of
+/// their first appearance in `ids`: one electoral-log statement per contest.
+pub fn by_contest(
+    records: &[TallySessionResolution],
+    ids: &[String],
+) -> Vec<(String, Vec<String>)> {
+    let mut grouped: Vec<(String, Vec<String>)> = Vec::new();
+    for id in ids {
+        let contest = records
+            .iter()
+            .find(|r| r.id == *id)
+            .and_then(|r| r.contest_id.clone())
+            .unwrap_or_default();
+        match grouped.iter_mut().find(|(c, _)| *c == contest) {
+            Some((_, group)) => group.push(id.clone()),
+            None => grouped.push((contest, vec![id.clone()])),
+        }
+    }
+    grouped
+}
+
+/// A revised record's id and the ids of the records its revision sets aside.
+pub type Supersession = (String, Vec<String>);
 
 /// For each decision of a submission (`resolutions`, deciding `targets`)
 /// that changes a recorded decision, the revised record's id and the records
@@ -906,7 +1009,7 @@ pub fn superseded_by_decisions(
     all_resolutions: &[TallySessionResolution],
     resolutions: &[TallyResolution],
     targets: &[&TallySessionResolution],
-) -> Result<Vec<(String, Vec<String>)>, (Status, String)> {
+) -> Result<Vec<Supersession>, (Status, String)> {
     let mut superseded = Vec::new();
     for (tie_resolution, target) in resolutions.iter().zip(targets) {
         let later: Vec<String> = superseded_by_revision(
@@ -1018,11 +1121,11 @@ pub fn is_resubmission(resolution: &TallySessionResolution) -> bool {
 #[cfg(test)]
 mod tally_resolution_tests {
     use super::{
-        build_tie_resolutions_map, classify_resolution_submission, extract_tied_candidate_ids,
-        is_resubmission, lot_ties_of, pending_resolution_exists, pending_tie_of,
-        plan_pending_records, require_decisions, superseded_by_decisions, superseded_by_revision,
-        target_resolution, validate_named_resolution_allowed, PendingRecordPlan,
-        ResolutionSubmission,
+        build_tie_resolutions_map, by_contest, classify_resolution_submission, created_after,
+        extract_tied_candidate_ids, is_resubmission, lot_ties_of, pending_resolution_exists,
+        pending_tie_of, plan_pending_records, require_decisions, superseded_by_decisions,
+        superseded_by_revision, target_resolution, validate_named_resolution_allowed,
+        PendingRecordPlan, ResolutionSubmission,
     };
     use crate::services::ceremonies::tally_validation::TallyValidationError;
     use rocket::http::Status;
@@ -1256,6 +1359,71 @@ mod tally_resolution_tests {
         let unnamed = target_resolution(&records, "4", &decision("contest-1", "bo", None))
             .expect("the latest live record");
         assert_eq!(unnamed.id, "seat-1");
+    }
+
+    /// Review round 7, item 2: records created at the same instant, or
+    /// without a time, are ordered as their ties come in the count, so a
+    /// revision still sets the later seat aside; and the order is total.
+    #[test]
+    fn records_of_the_same_instant_follow_the_count() {
+        for created_at in [chrono::DateTime::from_timestamp(60, 0), None] {
+            let mut records = two_resolved_seats();
+            // The second seat's id sorts first: the ids do not decide here.
+            records[1].id = "a-seat-2".to_string();
+            for record in records.iter_mut() {
+                record.created_at = created_at;
+            }
+            let (first, second) = (&records[0], &records[1]);
+            assert!(created_after(second, first), "{created_at:?}");
+            assert!(!created_after(first, second), "{created_at:?}");
+            let later: Vec<&str> = superseded_by_revision(&records, first, "cy")
+                .into_iter()
+                .map(|r| r.id.as_str())
+                .collect();
+            assert_eq!(later, ["a-seat-2"], "{created_at:?}");
+            assert!(superseded_by_revision(&records, second, "cy").is_empty());
+        }
+        // Rounds: a later round after an earlier one, the last seats after
+        // every round; the ids break what the count leaves equal.
+        let mut round_2 = seat_record("r2", "4", "contest-1", 1, &["ada", "bo"], Some("ada"));
+        let mut round_3 = seat_record("r3", "4", "contest-1", 1, &["bo", "cy"], Some("bo"));
+        let seats = seat_record("s", "4", "contest-1", 1, &["ada", "bo", "cy"], Some("cy"));
+        for (record, round) in [(&mut round_2, 2), (&mut round_3, 3)] {
+            if let Some(data) = record.resolution_data.as_mut() {
+                data.round_number = Some(round);
+            }
+        }
+        assert!(created_after(&round_3, &round_2));
+        assert!(created_after(&seats, &round_3));
+        assert!(!created_after(&round_2, &seats));
+        let twin = seat_record("t", "4", "contest-1", 1, &["ada", "bo", "cy"], Some("cy"));
+        assert!(created_after(&twin, &seats) != created_after(&seats, &twin));
+        // A time, when both have one and they differ, decides first.
+        let earlier = seat_record("x", "4", "contest-1", 0, &["bo", "cy"], Some("bo"));
+        assert!(created_after(&seats, &earlier));
+    }
+
+    /// Review round 7, item 3: the electoral log gets one statement per
+    /// contest, naming its records in the order they were set aside.
+    #[test]
+    fn set_aside_records_are_logged_per_contest() {
+        let records = [
+            seat_record("a", "4", "contest-1", 1, &["ada", "bo"], None),
+            seat_record("b", "4", "contest-2", 1, &["ada", "bo"], None),
+            seat_record("c", "4", "contest-1", 2, &["bo", "cy"], None),
+        ];
+        let ids = ["a", "b", "c"].map(str::to_string);
+        assert_eq!(
+            by_contest(&records, &ids),
+            vec![
+                (
+                    "contest-1".to_string(),
+                    vec!["a".to_string(), "c".to_string()]
+                ),
+                ("contest-2".to_string(), vec!["b".to_string()]),
+            ]
+        );
+        assert!(by_contest(&records, &[]).is_empty());
     }
 
     /// A waiting later seat is set aside as well, and a submission may not

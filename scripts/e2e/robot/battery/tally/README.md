@@ -227,3 +227,11 @@ rules. See "Random elections" in the battery run guide
   candidate given and its status) and compares the stored results with the reference count as
   the other cases do (`check::differences`, one stored row per area, the run's lot record), the
   tie filled by the seats decided so far and still waiting while a seat is left.
+- A revision sets aside every later tie-break record of its contest, decided or waiting, even
+  one the latest results would not need: the stored results do not say which decisions a count
+  applied, so the tie lineage is not known when the revision is submitted. With the same ballots
+  every live record is one the latest results apply, so this only matters for records left from
+  before records were set aside. The admin portal lists the earlier seats as revisable while a
+  later seat waits and warns how many later records a revision sets aside; each set-aside is in
+  the electoral log (`TallyTieResolutionsSuperseded`). See `do_tally` in the velvet pipes
+  documentation.
