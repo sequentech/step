@@ -1384,11 +1384,21 @@ fn no_battery_file_sends_its_reader_to_robot_framework_or_python() {
 
 /// Review round 7: the driver's runtime image (packages/Dockerfile.cargo-packages) installs no
 /// Python: software-properties-common, which nothing in the image uses, brought python3 in.
+/// Review round 8: the image says why OVCS's keeps it, so nobody aligns the two.
 #[test]
 fn the_runtime_image_installs_no_python() {
     let dockerfile = read("packages/Dockerfile.cargo-packages");
-    assert!(!dockerfile.contains("software-properties-common"));
-    assert!(!dockerfile.to_lowercase().contains("python"));
+    let (comments, instructions): (Vec<&str>, Vec<&str>) = dockerfile
+        .lines()
+        .partition(|line| line.trim_start().starts_with('#'));
+    let instructions = instructions.join("\n");
+    assert!(!instructions.contains("software-properties-common"));
+    assert!(!instructions.to_lowercase().contains("python"));
+    let comments = comments.join("\n");
+    assert!(
+        comments.contains("OVCS's image keeps it on purpose"),
+        "{comments}"
+    );
     let compose = read(".devcontainer/docker-compose-robot.yml");
     assert!(compose
         .contains("x-runtime: &runtime ${STEP_E2E_RUNTIME_IMAGE:-step-robot-10-1-cargo:local}"));
