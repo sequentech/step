@@ -2,9 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! `step-robot project-lock`, the claim a run script holds on its Compose
-//! project: the Rust port of `scripts/e2e/project_lock.py`, taking the same
-//! lock file, so the battery and the launchers still on the Python lock
-//! exclude each other.
+//! project: the same lock file as `scripts/e2e/flock-claim.sh` and every
+//! other launcher that claims a project, so they all exclude each other.
 
 #![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 

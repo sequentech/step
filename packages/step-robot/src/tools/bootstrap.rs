@@ -3,17 +3,22 @@
 
 //! `step-robot bootstrap`: waits for a fresh stack's super tenant, then
 //! prepares its administrator and trustees, from inside the Compose network
-//! (the driver service). Ported from `scripts/e2e/journeys/bootstrap.py`.
+//! (the driver service), as each product line's journeys bootstrap did.
 //!
 //! Exit status 0 means ready; 3 means the tenant realm's keys are published
 //! but Hasura still rejects tenant tokens, and the run script restarts
 //! graphql-engine once and bootstraps again; any other failure exits 1.
 //!
 //! Both product lines give the generated `api-key-client` the stack's
-//! synthetic secret, give the administrator its password and, unless it has a
-//! `message-otp` credential, its email-code enrolment (through the
-//! authenticator's own test mode, switched back afterwards even when SIGINT or
-//! SIGTERM arrives meanwhile), and point a step-cli session at the stack. They differ in the trustees:
+//! synthetic secret, give the administrator its password, enrol its email
+//! code when its line's bootstrap did ([`admin_needs_enrolment`]), through the
+//! authenticator's own test mode, and point a step-cli session at the stack.
+//! The test mode is switched on only once the administrator's password is
+//! known to be right, and back at once when the login ends or SIGINT or
+//! SIGTERM arrives. They differ in the enrolment's decision and the trustees:
+//! - OVCS enrols the administrator unless it has a `message-otp` credential;
+//!   release 10.1 tries its password grant first and enrols it only when
+//!   Keycloak answers "Account is not fully set up";
 //! - OVCS registers the two native trustee daemons by the keys
 //!   `trustee public-keys` reads from `packages/trustee/dev/<name>.toml`,
 //!   enrols their accounts as the administrator's, and gives the sealed
@@ -76,7 +81,7 @@ impl Default for Timeouts {
     }
 }
 
-/// `Some(value)` when `value` is not empty, as Python's truthiness reads a set.
+/// `Some(value)` when `value` is not empty: an empty set of keys is none yet.
 fn some_if_any(value: BTreeSet<String>) -> Option<BTreeSet<String>> {
     (!value.is_empty()).then_some(value)
 }
@@ -326,6 +331,17 @@ pub mod interruption {
         (result, signal)
     }
 
+    /// The signal that arrived since [`deferred`] began holding them off, if any: work that may
+    /// block (a browser login) stops waiting when one did.
+    pub fn received() -> Option<i32> {
+        FLAGS
+            .get()?
+            .received
+            .iter()
+            .find(|(_, flag)| flag.load(Ordering::SeqCst))
+            .map(|(signal, _)| *signal)
+    }
+
     /// The signal [`deferred`] held off, if any.
     pub fn held_off() -> Option<i32> {
         let signal = FLAGS.get()?.held_off.load(Ordering::SeqCst);
@@ -339,12 +355,55 @@ pub mod interruption {
     }
 }
 
+/// The browser login of `username`, run aside so that a SIGINT or SIGTERM ends the wait for it
+/// at once: `None` when one arrived first, the login abandoned.
+fn login_unless_interrupted(
+    realm: &str,
+    username: &str,
+    password: &str,
+    code: &str,
+) -> Option<Result<Json, Error>> {
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    let (sender, receiver) = channel();
+    let (realm, user, password, code) = (
+        realm.to_string(),
+        username.to_string(),
+        password.to_string(),
+        code.to_string(),
+    );
+    std::thread::spawn(move || {
+        let _ = sender.send(Keycloak::browser_login(
+            &realm,
+            "admin-portal",
+            "http://127.0.0.1:3002/",
+            &user,
+            &password,
+            Some(&code),
+        ));
+    });
+    loop {
+        if interruption::received().is_some() {
+            return None;
+        }
+        match receiver.recv_timeout(std::time::Duration::from_millis(50)) {
+            Ok(login) => return Some(login),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                return Some(Err(Error::Fail(Failure::fail(format!(
+                    "The browser login of {username} ended without an answer"
+                )))))
+            }
+        }
+    }
+}
+
 /// Completes a seeded platform account's first login, as an operator would, unless it has a
 /// message-otp credential: tenants require two-factor enrolment, and a password grant fails
 /// with "Account is not fully set up" until it is done. One browser login passes the email
 /// code step through the authenticator's own test mode, which records the message-otp
-/// credential; the mode is switched back afterwards, a SIGINT or SIGTERM held off until it
-/// is. False when the account was already enrolled.
+/// credential. The mode is switched back as soon as the login ends, or at once when SIGINT or
+/// SIGTERM arrives (the login is abandoned), the signal held off until it is; the failure then
+/// says whether switching it back succeeded. False when the account was already enrolled.
 fn enroll_mfa(keycloak: &mut Keycloak, username: &str, password: &str) -> Result<bool, Failure> {
     let (account, path) = user(keycloak, username)?;
     if has_credential(&credentials(keycloak, &path)?, "message-otp") {
@@ -366,27 +425,49 @@ fn enroll_mfa(keycloak: &mut Keycloak, username: &str, password: &str) -> Result
     let realm = tenant_realm()?;
     let (outcome, signal) = interruption::deferred(|| {
         put_config(keycloak, &config)?;
-        let login = Keycloak::browser_login(
-            &realm,
-            "admin-portal",
-            "http://127.0.0.1:3002/",
-            username,
-            password,
-            Some(&code),
-        );
+        let login = if interruption::received().is_some() {
+            None
+        } else {
+            login_unless_interrupted(&realm, username, password, &code)
+        };
         if let Some(settings) = config.get_mut("config").and_then(Json::as_object_mut) {
-            settings.insert("test-mode".into(), original);
+            settings.insert("test-mode".into(), original.clone());
         }
         let restored = put_config(keycloak, &config);
-        login?;
-        restored
+        Ok::<_, Failure>((login, restored))
+    });
+    let (login, restored) = outcome?;
+    let restored = restored.map_err(|failure| {
+        format!(
+            "switching the authenticator's test mode back failed ({}): set its test-mode to {} in the tenant realm by hand",
+            failure.message,
+            py::str(&original)
+        )
     });
     if let Some(signal) = signal {
         return Err(Failure::fail(format!(
-            "Interrupted by signal {signal} while enrolling {username}; the authenticator's test mode was switched back"
+            "Interrupted by signal {signal} while enrolling {username}; {}",
+            restored
+                .err()
+                .unwrap_or_else(|| "the authenticator's test mode was switched back".into())
         )));
     }
-    outcome?;
+    match (login, restored) {
+        (Some(Ok(_)), Ok(())) => {}
+        (Some(Err(error)), Ok(())) => return Err(error.into()),
+        (Some(Err(error)), Err(restore)) => {
+            return Err(Failure::fail(format!(
+                "{}; {restore}",
+                Failure::from(error).message
+            )))
+        }
+        (_, Err(restore)) => return Err(Failure::fail(format!("Enrolling {username}: {restore}"))),
+        (None, Ok(())) => {
+            return Err(Failure::fail(format!(
+                "Enrolling {username} was interrupted"
+            )))
+        }
+    }
     let credentials = credentials(keycloak, &path)?;
     if !has_credential(&credentials, "message-otp") {
         return Err(py::assertion(format!(
@@ -395,6 +476,41 @@ fn enroll_mfa(keycloak: &mut Keycloak, username: &str, password: &str) -> Result
         )));
     }
     Ok(true)
+}
+
+/// Whether the administrator's email-code enrolment is due, as its product line's journeys
+/// bootstrap decided, and only once its password is known to be right, so that wrong
+/// credentials fail here and never switch the authenticator's test mode on.
+///
+/// Both lines ask for the administrator's password grant through the API key client:
+/// - release 10.1's bootstrap enrolled only when that grant failed with "Account is not fully
+///   set up"; a grant that succeeds needs no enrolment, and any other refusal fails;
+/// - OVCS's bootstrap enrolled unless the account has a message-otp credential, whatever the
+///   grant answers ([`enroll_mfa`] decides); a refusal for any other reason than "Account is
+///   not fully set up" (wrong credentials, a disabled account) fails before the enrolment.
+fn admin_needs_enrolment(ovcs: bool) -> Result<bool, Failure> {
+    let grant = Keycloak::password_grant(
+        &tenant_realm()?,
+        "api-key-client",
+        &env("ADMIN_USERNAME")?,
+        &env("ADMIN_PASSWORD")?,
+        Some(&env("API_KEY_CLIENT_SECRET")?),
+    );
+    match grant {
+        Ok(_) => Ok(ovcs),
+        Err(Ok(refused))
+            if refused.code == json!("invalid_grant")
+                && refused.description == json!("Account is not fully set up") =>
+        {
+            Ok(true)
+        }
+        Err(Ok(refused)) if ovcs && refused.code != json!("invalid_grant") => Ok(true),
+        Err(Ok(refused)) => Err(Failure::fail(format!(
+            "{}; the administrator was not enrolled and the authenticator's test mode was left as it was",
+            refused.message
+        ))),
+        Err(Err(error)) => Err(error.into()),
+    }
 }
 
 /// The administrator's token through the API key client, the one step-cli uses; a transport
@@ -672,15 +788,16 @@ pub fn bootstrap(root: &Path, timeouts: &Timeouts) -> Result<u8, Failure> {
         &env("ADMIN_USERNAME")?,
         &env("ADMIN_PASSWORD")?,
     )?;
-    let enrolled = enroll_mfa(
-        &mut keycloak,
-        &env("ADMIN_USERNAME")?,
-        &env("ADMIN_PASSWORD")?,
-    )?;
-    marks.mark(if enrolled {
-        "administrator enrolled"
-    } else {
-        "administrator already enrolled"
+    let enrolled = admin_needs_enrolment(ovcs)?
+        && enroll_mfa(
+            &mut keycloak,
+            &env("ADMIN_USERNAME")?,
+            &env("ADMIN_PASSWORD")?,
+        )?;
+    marks.mark(match (enrolled, ovcs) {
+        (true, _) => "administrator enrolled",
+        (false, true) => "administrator already enrolled",
+        (false, false) => "administrator already able to sign in",
     });
     if let HasuraTokens::StillRejected(message) = wait_for_hasura(timeouts)? {
         println!("bootstrap: {message}");
@@ -747,8 +864,7 @@ mod tests {
         assert_eq!(braid_signing_key("signing_key_pk = unquoted\n"), None);
     }
 
-    /// From `test_unpublished_or_unreadable_keys_are_not_yet_published` in
-    /// scripts/e2e/journeys/test_runtime_client.py.
+    /// The keys a realm has not published yet, or that cannot be read, are not published.
     #[test]
     fn unpublished_or_unreadable_keys_are_not_yet_published() {
         if !in_child(
@@ -817,12 +933,29 @@ mod tests {
     }
 
     /// The stack's answers up to Hasura, which rejects every tenant token; the administrator
-    /// has the `credentials` given.
+    /// has the `credentials` given, and every password grant succeeds.
     fn stack_that_rejects_tenant_tokens(
         credentials: Json,
     ) -> impl Fn(&Request) -> (u16, String) + Send + Sync + 'static {
+        stack_answering_the_admin_grant(
+            credentials,
+            200,
+            json!({"access_token": "token", "expires_in": 300}),
+        )
+    }
+
+    /// As [`stack_that_rejects_tenant_tokens`], the tenant realm's password grants answered
+    /// with `status` and `grant`.
+    fn stack_answering_the_admin_grant(
+        credentials: Json,
+        status: u16,
+        grant: Json,
+    ) -> impl Fn(&Request) -> (u16, String) + Send + Sync + 'static {
         move |request: &Request| {
             let path = request.path.as_str();
+            if path == "/realms/tenant-tenant/protocol/openid-connect/token" {
+                return (status, grant.to_string());
+            }
             let body = if path == "/v1/graphql" && request.header("Authorization").is_some() {
                 json!({"errors": [{"message": "Could not verify JWT"}]})
             } else if path == "/v1/graphql" {
@@ -893,37 +1026,123 @@ mod tests {
         }
     }
 
-    /// Review round 7, as `enroll_admin_mfa` in the journeys' bootstrap.py: the administrator
-    /// is enrolled unless it has a message-otp credential, even when its password grant
-    /// already succeeds.
+    /// The paths a bootstrap against `stack` asked for, and its outcome.
+    fn bootstrap_paths(
+        stack: impl Fn(&Request) -> (u16, String) + Send + Sync + 'static,
+    ) -> (Vec<String>, Result<u8, Failure>) {
+        let http = FakeHttp::serve(stack);
+        http.point_the_stack_here();
+        let root = crate::libraries::fixtures::repository_root();
+        let outcome = bootstrap(&root, &quick());
+        let paths = http
+            .requests()
+            .iter()
+            .map(|request| request.path.clone())
+            .collect();
+        (paths, outcome)
+    }
+
+    /// The administrator's profile, which only the enrolment's PUT asks for by this path.
+    const PROFILE: &str = "/admin/realms/tenant-tenant/users/user";
+
+    /// Review round 8, as OVCS's journeys bootstrap (`enroll_admin_mfa` called `enroll_mfa`):
+    /// the administrator is enrolled unless it has a message-otp credential, even when its
+    /// password grant already succeeds.
     #[test]
-    fn the_administrator_is_enrolled_unless_it_has_an_email_code_credential() {
+    fn ovcs_enrols_the_administrator_unless_it_has_an_email_code_credential() {
         let output = tempfile::tempdir().unwrap();
         if !in_stack_child(
-            "the_administrator_is_enrolled_unless_it_has_an_email_code_credential",
+            "ovcs_enrols_the_administrator_unless_it_has_an_email_code_credential",
+            output.path(),
+            &[("STEP_E2E_PRODUCT", "ovcs".as_ref())],
+        ) {
+            return;
+        }
+        // The fake has no authentication flow: the enrolment it starts cannot finish.
+        let (paths, outcome) = bootstrap_paths(stack_that_rejects_tenant_tokens(
+            json!([{"type": "password"}]),
+        ));
+        assert!(
+            paths.iter().any(|path| path == PROFILE),
+            "the enrolment completes the profile first: {paths:?} ({:?})",
+            outcome.map_err(|failure| failure.message)
+        );
+    }
+
+    /// Review round 8, as release 10.1's journeys bootstrap (`enroll_admin_mfa` tried the
+    /// administrator's grant first): a grant that succeeds needs no enrolment, even without a
+    /// message-otp credential; one refused with "Account is not fully set up" starts it.
+    #[test]
+    fn release_10_1_enrols_the_administrator_only_when_its_grant_asks_for_it() {
+        let output = tempfile::tempdir().unwrap();
+        if !in_stack_child(
+            "release_10_1_enrols_the_administrator_only_when_its_grant_asks_for_it",
             output.path(),
             &[("STEP_E2E_PRODUCT", "release-10.1".as_ref())],
         ) {
             return;
         }
-        let http = FakeHttp::serve(stack_that_rejects_tenant_tokens(
+        let (paths, outcome) = bootstrap_paths(stack_that_rejects_tenant_tokens(
             json!([{"type": "password"}]),
         ));
-        http.point_the_stack_here();
-        let root = crate::libraries::fixtures::repository_root();
-        // The fake has no authentication flow: the enrolment it starts cannot finish.
-        let failure = bootstrap(&root, &quick()).unwrap_err();
-        let paths: Vec<String> = http.requests().iter().map(|r| r.path.clone()).collect();
+        assert_eq!(
+            outcome.map_err(|failure| failure.message),
+            Ok(HASURA_RESTART_NEEDED)
+        );
         assert!(
-            paths
+            !paths
                 .iter()
-                .any(|path| path == "/admin/realms/tenant-tenant/users/user"),
-            "the enrolment completes the profile first: {paths:?} ({})",
-            failure.message
+                .any(|path| path == PROFILE || path.contains("/authentication/")),
+            "an administrator who can sign in is not enrolled: {paths:?}"
+        );
+        let (paths, outcome) = bootstrap_paths(stack_answering_the_admin_grant(
+            json!([{"type": "password"}]),
+            400,
+            json!({"error": "invalid_grant", "error_description": "Account is not fully set up"}),
+        ));
+        assert!(
+            paths.iter().any(|path| path == PROFILE),
+            "the enrolment completes the profile first: {paths:?} ({:?})",
+            outcome.map_err(|failure| failure.message)
         );
     }
 
-    /// Review round 7: Python's wait kept polling through an OSError from the administrator's
+    /// Review round 8: with wrong administrator credentials, neither line switches the
+    /// authenticator's test mode on: the bootstrap fails on the grant first.
+    #[test]
+    fn wrong_admin_credentials_never_switch_the_test_mode_on() {
+        for named in product::PRODUCTS {
+            let output = tempfile::tempdir().unwrap();
+            if !in_stack_child(
+                "wrong_admin_credentials_never_switch_the_test_mode_on",
+                output.path(),
+                &[("STEP_E2E_PRODUCT", named.as_ref())],
+            ) {
+                continue;
+            }
+            let (paths, outcome) = bootstrap_paths(stack_answering_the_admin_grant(
+                json!([{"type": "password"}]),
+                401,
+                json!({"error": "invalid_grant", "error_description": "Invalid user credentials"}),
+            ));
+            let failure = outcome.unwrap_err();
+            assert!(
+                failure.message.contains("Invalid user credentials")
+                    && failure.message.contains("test mode was left as it was"),
+                "{}",
+                failure.message
+            );
+            assert!(
+                !paths
+                    .iter()
+                    .any(|path| path == PROFILE || path.contains("/authentication/")),
+                "{paths:?}"
+            );
+            return;
+        }
+    }
+
+    /// Review round 7: the journeys' wait kept polling through a transport error from the administrator's
     /// grant; so does this one, until the wait times out and asks for a restart.
     #[test]
     fn an_unreachable_token_grant_is_retried_until_the_wait_times_out() {
@@ -961,9 +1180,11 @@ mod tests {
     }
 
     /// The tenant realm's email-code authenticator in a fake Keycloak that answers the
-    /// browser login with `login` and records every configuration it is given.
+    /// browser login with `login`, records every configuration it is given and answers the
+    /// one that switches the test mode back with `restore`.
     fn keycloak_with_email_codes(
         login: impl Fn() -> (u16, String) + Send + Sync + 'static,
+        restore: u16,
     ) -> FakeHttp {
         FakeHttp::serve(move |request: &Request| {
             let path = request.path.as_str();
@@ -984,6 +1205,9 @@ mod tests {
                     {"providerId": "message-otp-authenticator", "authenticationConfig": "cfg"}
                 ])
             } else if path.ends_with("/authentication/config/cfg") && !request.json().is_null() {
+                if request.json()["config"]["test-mode"] == json!("false") {
+                    return (restore, String::new());
+                }
                 return (204, String::new());
             } else if path.ends_with("/authentication/config/cfg") {
                 json!({"id": "cfg", "config": {"test-mode": "false", "test-mode-code": "654321"}})
@@ -994,9 +1218,21 @@ mod tests {
         })
     }
 
-    /// Review round 7: a SIGINT while the authenticator is in test mode waits until the mode
-    /// is switched back, then the enrolment fails as interrupted (and `run` ends the process
-    /// as the signal would have).
+    /// The test modes the email-code authenticator was given, in order.
+    fn test_modes(http: &FakeHttp) -> Vec<Json> {
+        http.requests()
+            .iter()
+            .filter(|request| request.path.ends_with("/authentication/config/cfg"))
+            .map(Request::json)
+            .filter(|config| !config.is_null())
+            .map(|config| config["config"]["test-mode"].clone())
+            .collect()
+    }
+
+    /// Review round 7: a SIGINT while the authenticator is in test mode still switches the mode
+    /// back, then the enrolment fails as interrupted (and `run` ends the process as the signal
+    /// would have). Review round 8: the login no longer holds the signal until it answers: the
+    /// mode is switched back at once, the login abandoned.
     #[test]
     fn an_interrupted_enrolment_still_switches_the_test_mode_back() {
         let output = tempfile::tempdir().unwrap();
@@ -1008,28 +1244,67 @@ mod tests {
             return;
         }
         interruption::install().unwrap();
-        let http = keycloak_with_email_codes(|| {
-            signal_hook::low_level::raise(signal_hook::consts::SIGINT).unwrap();
-            (500, "interrupted".into())
-        });
+        let http = keycloak_with_email_codes(
+            || {
+                signal_hook::low_level::raise(signal_hook::consts::SIGINT).unwrap();
+                std::thread::sleep(std::time::Duration::from_secs(20));
+                (500, "interrupted".into())
+            },
+            204,
+        );
+        http.point_the_stack_here();
+        let mut keycloak = Keycloak::new();
+        let started = Instant::now();
+        let failure = enroll_mfa(&mut keycloak, "admin", "synthetic-admin-password").unwrap_err();
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(10),
+            "the enrolment waited for the login: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(
+            failure.message,
+            "Interrupted by signal 2 while enrolling admin; the authenticator's test mode was switched back"
+        );
+        assert_eq!(interruption::held_off(), Some(signal_hook::consts::SIGINT));
+        assert_eq!(test_modes(&http), [json!("true"), json!("false")]);
+    }
+
+    /// Review round 8: an interrupted enrolment whose switch back fails says so, and how to
+    /// switch it back by hand.
+    #[test]
+    fn an_interrupted_enrolment_says_when_the_test_mode_could_not_be_switched_back() {
+        let output = tempfile::tempdir().unwrap();
+        if !in_stack_child(
+            "an_interrupted_enrolment_says_when_the_test_mode_could_not_be_switched_back",
+            output.path(),
+            &[],
+        ) {
+            return;
+        }
+        interruption::install().unwrap();
+        let http = keycloak_with_email_codes(
+            || {
+                signal_hook::low_level::raise(signal_hook::consts::SIGTERM).unwrap();
+                (500, "interrupted".into())
+            },
+            500,
+        );
         http.point_the_stack_here();
         let mut keycloak = Keycloak::new();
         let failure = enroll_mfa(&mut keycloak, "admin", "synthetic-admin-password").unwrap_err();
         assert!(
-            failure.message.starts_with("Interrupted by signal 2"),
+            failure
+                .message
+                .starts_with("Interrupted by signal 15 while enrolling admin; switching the authenticator's test mode back failed"),
             "{}",
             failure.message
         );
-        assert_eq!(interruption::held_off(), Some(signal_hook::consts::SIGINT));
-        let modes: Vec<Json> = http
-            .requests()
-            .iter()
-            .filter(|request| request.path.ends_with("/authentication/config/cfg"))
-            .map(Request::json)
-            .filter(|config| !config.is_null())
-            .map(|config| config["config"]["test-mode"].clone())
-            .collect();
-        assert_eq!(modes, [json!("true"), json!("false")]);
+        assert!(
+            failure.message.contains("set its test-mode to false"),
+            "{}",
+            failure.message
+        );
+        assert_eq!(test_modes(&http), [json!("true"), json!("false")]);
     }
 
     /// Review round 7: the key is read as TOML, so a comment, a literal string or a nested
