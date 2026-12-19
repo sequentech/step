@@ -68,7 +68,15 @@ starts.
 lanes need and runs them in order. The core lane needs no services. The other lanes share one stack
 that `scripts/e2e/run.sh --keep --bootstrap-only` starts in a Compose project of the run's own, under
 its project lock, and that `scripts/e2e/run.sh --down` removes. A run never touches a developer stack
-or another run's project.
+or another run's project. No Python runs on the way: `step-robot project-lock` holds the project
+lock (the lock `scripts/e2e/project_lock.py` takes for the Python journeys, so the two exclude each
+other), and the driver's `step-robot bootstrap` waits for the super tenant, enrols the
+administrator and registers and enrols the trustees.
+
+The runner's own tests are step-robot's Rust tests, with shell fakes for Docker:
+`cargo test -p step-robot --test run_battery --test project_lock --test sample_memory` from
+`packages` (`STEP_E2E_REQUIRE_TOOLS=1` fails them when a host tool they need is missing instead of
+skipping them).
 
 ## First start
 
@@ -317,9 +325,22 @@ reference count to a product result. Each rule in it cites the product code it r
 - The two-seat case runs `tally/random-elections/stack-external-tie-two-seats.json`: Board ties
   Ada, Bo and Cy for two seats under an external procedure, one tie-break record per seat. The
   case gives the first seat to Ada and the second to Bo, then revises the first seat for Cy with
-  `step-cli step submit-tally-resolution --resolution-id`, naming the first seat's record. Only
-  that record may change; the rerun waits for the seat Ada and Bo now tie for, and giving it to
-  Ada elects Cy and Ada.
+  `step-cli step submit-tally-resolution --resolution-id`, naming the first seat's record. The
+  changed decision sets the second seat's record aside (`superseded`, never applied) and the
+  rerun waits for the seat Ada and Bo now tie for in a new record. While it waits, the case
+  revises the first seat back for Ada: that waiting record is set aside too, and the rerun waits
+  for the seat Bo and Cy tie for again rather than applying the set-aside decision for Bo; giving
+  it to Cy elects Ada and Cy. Every stop checks the session's records and their statuses, and
+  compares the stored results with the reference count as the other cases do, with the seats
+  decided so far.
+- A revision sets aside every later tie-break record of its contest, decided or waiting, even
+  one the latest results would not need: the stored results do not say which decisions a count
+  applied, so the tie lineage is not known when the revision is submitted. With the same ballots
+  every live record is one the latest results apply, so this only matters for records left from
+  before records were set aside. The admin portal lists the earlier seats as revisable while a
+  later seat waits and warns how many later records a revision sets aside; each set-aside is in
+  the electoral log (`TallyTieResolutionsSuperseded`). See `do_tally` in the velvet pipes
+  documentation.
 
 The regression elections `seed-527653222699-tie-by-lot.json` and
 `seed-161-pending-external-tie.json` hold a full tie by lot and a full tie left to an external

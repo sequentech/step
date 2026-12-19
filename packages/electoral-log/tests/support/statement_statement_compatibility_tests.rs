@@ -320,7 +320,11 @@ fn statement_type_borsh_discriminants_are_append_only() {
         borsh::to_vec(&StatementType::BallotDatabaseSealed).unwrap(),
         vec![77]
     );
-    assert!(borsh::from_slice::<StatementType>(&[78]).is_err());
+    assert_eq!(
+        borsh::to_vec(&StatementType::TallyTieResolutionsSuperseded).unwrap(),
+        vec![78]
+    );
+    assert!(borsh::from_slice::<StatementType>(&[79]).is_err());
 }
 
 fn report_generated(document_id: Option<&str>) -> StatementBody {

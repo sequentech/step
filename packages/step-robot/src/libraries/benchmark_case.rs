@@ -1669,6 +1669,9 @@ mod tests {
                 ("STEP_ROBOT_BENCHMARK_HISTORY", history.as_os_str()),
                 ("GITHUB_SHA", std::ffi::OsStr::new("abc123")),
                 ("STEP_ROBOT_TEST_DIRECTORY", directory.as_os_str()),
+                // Unset whatever the suite runs under (CI sets it): a test that needs it
+                // says so (ci_requires_the_cpu_samples).
+                ("STEP_E2E_REQUIRE_TOOLS", std::ffi::OsStr::new("")),
             ],
         )
     }

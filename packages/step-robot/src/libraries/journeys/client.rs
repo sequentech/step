@@ -21,8 +21,7 @@ use serde_json::{json, Value as Json};
 use sha2::Digest;
 
 use super::diagnostics;
-use crate::exec::Ctx;
-use crate::libraries::process::{self, NotFinished};
+use crate::libraries::process::{self, Deadline, NotFinished};
 use crate::libraries::{py, scratch};
 use crate::library::Failure;
 
@@ -144,10 +143,10 @@ impl From<Failure> for Error {
 ///
 /// # Errors
 /// The timeout, the test's own timeout, or a probe failure that is not retried.
-pub fn wait_until<T>(
-    ctx: &mut Ctx<'_>,
+pub fn wait_until<T, D: Deadline + ?Sized>(
+    ctx: &mut D,
     description: &str,
-    mut probe: impl FnMut(&mut Ctx<'_>) -> Result<Option<T>, Error>,
+    mut probe: impl FnMut(&mut D) -> Result<Option<T>, Error>,
     timeout: u64,
     interval: f64,
 ) -> Result<T, Failure> {
@@ -1043,9 +1042,9 @@ impl StepCli {
     ///
     /// # Errors
     /// A failed command when `check`, a timeout, or a full disk.
-    pub fn run(
+    pub fn run<D: Deadline + ?Sized>(
         &self,
-        ctx: &mut Ctx<'_>,
+        ctx: &mut D,
         args: &[String],
         check: bool,
     ) -> Result<(i32, String), Failure> {
@@ -1056,9 +1055,9 @@ impl StepCli {
     ///
     /// # Errors
     /// See [`StepCli::run`].
-    pub fn run_within(
+    pub fn run_within<D: Deadline + ?Sized>(
         &self,
-        ctx: &mut Ctx<'_>,
+        ctx: &mut D,
         args: &[String],
         check: bool,
         timeout: Duration,
@@ -1071,7 +1070,11 @@ impl StepCli {
     ///
     /// # Errors
     /// See [`StepCli::run`].
-    pub fn step(&self, ctx: &mut Ctx<'_>, args: &[&str]) -> Result<String, Failure> {
+    pub fn step<D: Deadline + ?Sized>(
+        &self,
+        ctx: &mut D,
+        args: &[&str],
+    ) -> Result<String, Failure> {
         let mut all = vec!["step".to_string()];
         all.extend(args.iter().map(|arg| (*arg).to_string()));
         Ok(self.run(ctx, &all, true)?.1)
@@ -1081,9 +1084,9 @@ impl StepCli {
     ///
     /// # Errors
     /// See [`StepCli::run`].
-    pub fn trustee_matches(
+    pub fn trustee_matches<D: Deadline + ?Sized>(
         &self,
-        ctx: &mut Ctx<'_>,
+        ctx: &mut D,
         expected: &[(String, String)],
     ) -> Result<Vec<(String, bool)>, Failure> {
         let args = vec!["step".to_string(), "list-trustees".to_string()];
@@ -1092,9 +1095,9 @@ impl StepCli {
             .2)
     }
 
-    fn run_inner(
+    fn run_inner<D: Deadline + ?Sized>(
         &self,
-        ctx: &mut Ctx<'_>,
+        ctx: &mut D,
         args: &[String],
         check: bool,
         expected_trustees: Option<&[(String, String)]>,
@@ -1111,7 +1114,7 @@ impl StepCli {
         let started = Instant::now();
         let home = self.directory.to_string_lossy().into_owned();
         let finished = process::run_merged(
-            ctx,
+            &*ctx,
             &self.binary,
             args,
             timeout,
@@ -1273,6 +1276,7 @@ mod tests {
     // Ported from ScratchTests in scripts/e2e/test_robot.py: step-cli sessions. Each
     // runs in a child process with a lane's environment (see step_cli_lane).
 
+    use crate::exec::Ctx;
     use crate::library::{Args, KwResult};
     use crate::output::Status;
     use crate::test_support::{fragments_left, run_keyword, step_cli_lane, SYNTHETIC_JWT};

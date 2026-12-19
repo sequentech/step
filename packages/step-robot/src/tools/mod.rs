@@ -14,6 +14,7 @@
 use std::path::{Path, PathBuf};
 
 pub mod background_seed;
+pub mod bootstrap;
 pub mod check_harness;
 pub mod coverage;
 pub mod credential_issuer;
@@ -21,6 +22,7 @@ pub mod difflib;
 pub mod image_plan;
 pub mod plan_configurations;
 pub mod product;
+pub mod project_lock;
 pub mod random_elections;
 pub mod retry;
 pub mod robot_data;
@@ -36,12 +38,14 @@ type Tool = fn(&[String]) -> anyhow::Result<u8>;
 /// Every tool, by subcommand name.
 const TOOLS: &[(&str, Tool)] = &[
     ("background-seed", background_seed::run),
+    ("bootstrap", bootstrap::run),
     ("check-harness", check_harness::run),
     ("coverage", coverage::run),
     ("credential-issuer", credential_issuer::run),
     ("image-plan", image_plan::run),
     ("plan-configurations", plan_configurations::run),
     ("product", product::run),
+    ("project-lock", project_lock::run),
     ("random-elections", random_elections::run),
     ("retry", retry::run),
     ("scan-artifacts", scan_artifacts::run),

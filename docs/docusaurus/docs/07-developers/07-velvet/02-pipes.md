@@ -146,6 +146,15 @@ Only what was published is carried:
   draws, so a second tally session of the same election draws every tie from
   its own seed.
 
+Windmill reads the lots of every results event of the session on each run,
+and fails the run if one is missing. Nothing deletes a single results event:
+the stored results reference it (`ON DELETE RESTRICT`), no Hasura role may
+delete it, and the only code that deletes results events is the deletion of
+the whole election event, which deletes its tally sessions with them. A
+results event of a live tally session is therefore assumed to stay; one
+removed by hand from the database fails every later run of its session
+rather than letting it draw those ties again.
+
 The record is part of the output:
 
 - `velvet-do-tally/lot.json`: the seed of the run and where it came from
@@ -198,6 +207,53 @@ Windmill records the tie of a paused tally as a `tally_session_resolution` of
 type `irv_tie_break` for any counting algorithm: the stored value predates
 plurality ties and stays, as the database constraint and the admin portal
 know it (the Rust variant is `TallySessionResolutionType::TieBreak`).
+
+A tie for several seats left to an external procedure has one record per
+seat, each for the candidates the earlier seats left; velvet applies a
+decision only to the same tied candidates (round none). A rerun keeps a
+pending record only for the same tie (round, sorted tied candidates and
+votes) and creates one otherwise. A record becomes `superseded`, kept for
+the audit trail but never applied nor decided again, when:
+
+- the administrator changes the decision of an earlier seat or round of the
+  contest: every later record of the contest, resolved or pending, is set
+  aside (its `annotations.superseded` names the revised record), and the
+  rerun waits for those seats again in new records, so changing the earlier
+  decision back never brings a set-aside decision back without a pause; a
+  submission that also decides one of those later records is refused;
+- a rerun no longer meets the tie a pending record waits for (it names the
+  results event in `annotations.superseded`).
+
+"Later" is the order the records were created in; records created at the
+same instant, or without a time, follow the count (a later round after an
+earlier one, the last seats after every round, of one tie the seat with fewer
+tied candidates), then their ids. Every later record is set aside, whether or
+not the latest results still apply the revised decision: the stored results
+do not say which recorded decisions a count applied (an instant-runoff result
+lists the decisions it was given), so the tie lineage is not known when the
+revision is submitted. With the same ballots this costs nothing, since every
+revision sets aside all records after it and every rerun the waiting records
+it no longer meets, so a record still live is one the latest results apply.
+Only a record left from before records were set aside, or a tie the ballots
+no longer produce, can be live yet unused; revising it changes no seat but
+makes the tally ask again for the later seats. It never applies a wrong
+decision. The admin portal lists every resolved record as revisable, also
+while a later seat of its contest waits, and warns, when one is revised, how
+many later records the change sets aside.
+
+Each set-aside is in the election event's electoral log as a
+`TallyTieResolutionsSuperseded` entry per contest: the records set aside and
+the record whose revision set them aside (the administrator's act, logged
+with the revision), or no record when a rerun no longer meets their ties (the
+system's).
+
+A submission without any decision is refused: it would change nothing, yet
+resume or recount the tally.
+
+The status needs migration `1796360000000_tally_session_resolution_superseded`
+before the new Windmill and Harvest run; its `README.md` gives the rollout
+order. A status the running version does not know is read as not applicable:
+the record is skipped, with a warning, rather than failing the session.
 
 ### generate_db
 

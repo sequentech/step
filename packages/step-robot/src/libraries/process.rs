@@ -13,6 +13,42 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::exec::Ctx;
+use crate::library::Failure;
+
+/// The time a call may still take: a running keyword's, bounded by its test's
+/// timeout, or none for a harness tool outside a Robot run.
+pub trait Deadline {
+    /// What is left, if anything bounds it.
+    fn remaining(&self) -> Option<Duration>;
+    /// Fails once the time is up.
+    ///
+    /// # Errors
+    /// When the time is up.
+    fn check_timeout(&self) -> Result<(), Failure>;
+}
+
+impl Deadline for Ctx<'_> {
+    fn remaining(&self) -> Option<Duration> {
+        Ctx::remaining(self)
+    }
+
+    fn check_timeout(&self) -> Result<(), Failure> {
+        Ctx::check_timeout(self)
+    }
+}
+
+/// No bound: `step-robot bootstrap` runs outside any test.
+pub struct Unbounded;
+
+impl Deadline for Unbounded {
+    fn remaining(&self) -> Option<Duration> {
+        None
+    }
+
+    fn check_timeout(&self) -> Result<(), Failure> {
+        Ok(())
+    }
+}
 
 /// How long the readers may still drain the pipes once the program was
 /// killed; a grandchild that keeps a pipe open is then left behind.
@@ -157,8 +193,8 @@ pub fn run(
 ///
 /// # Errors
 /// When the program cannot start or runs out of time.
-pub fn run_merged(
-    ctx: &Ctx<'_>,
+pub fn run_merged<D: Deadline + ?Sized>(
+    ctx: &D,
     program: &Path,
     args: &[String],
     timeout: Duration,

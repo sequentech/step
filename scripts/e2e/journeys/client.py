@@ -21,8 +21,6 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import diagnostics
-
 ROOT = Path(__file__).resolve().parents[3]
 ENV = os.environ
 TENANT_ID = ENV["SUPER_ADMIN_TENANT_ID"]
@@ -30,8 +28,7 @@ TENANT_REALM = f"tenant-{TENANT_ID}"
 HASURA_URL = ENV["HASURA_ENDPOINT"]
 KEYCLOAK_URL = ENV["KEYCLOAK_URL"].rstrip("/")
 S3_URL = ENV["AWS_S3_PRIVATE_URI"].rstrip("/")
-# Only the journeys read the B4 board; the battery and plurality lanes never need it.
-B4_URL = ENV.get("B4_URL", "").rstrip("/")
+B4_URL = ENV["B4_URL"].rstrip("/")
 OUTPUT = Path(ENV.get("STEP_E2E_OUTPUT_DIR", "/tmp/step-e2e"))
 
 
@@ -210,15 +207,6 @@ class LoginError(AssertionError):
     pass
 
 
-class PasswordGrantError(LoginError):
-    def __init__(self, client_id, username, body):
-        self.code = body.get("error")
-        self.description = body.get("error_description")
-        super().__init__(
-            f"{client_id} password grant for {username}: {self.code} ({self.description})"
-        )
-
-
 class Keycloak:
     """Keycloak's OIDC endpoints and its admin REST API (master realm admin)."""
 
@@ -242,7 +230,7 @@ class Keycloak:
         response = Http().post(self.token_url(realm), form=form)
         body = response.json()
         if response.status != 200:
-            raise PasswordGrantError(client_id, username, body)
+            raise LoginError(f"{client_id} password grant for {username}: {body}")
         return body
 
     def admin_token(self):
@@ -393,24 +381,8 @@ class StepCli:
         shutil.copy2(source, self.binary)
         self.log = OUTPUT / "step-cli.log"
 
-    def close(self):
-        shutil.rmtree(self.directory, ignore_errors=True)
-
     def run(self, *args, check=True, timeout=900):
-        """Run a command. Legacy commands report failures only as `Error!` lines.
-
-        The output is redacted once, before step-cli.log is written; the log, the failure
-        messages and the returned output all use that redacted form.
-        """
-        status, output, _ = self._run(*args, check=check, timeout=timeout)
-        return status, output
-
-    def trustee_matches(self, expected):
-        """List trustees and match the expected name/key pairs without exposing raw CLI output."""
-        _, _, matches = self._run("step", "list-trustees", expected_trustees=expected)
-        return matches
-
-    def _run(self, *args, check=True, timeout=900, expected_trustees=None):
+        """Run a command. Legacy commands report failures only as `Error!` lines."""
         started = time.monotonic()
         process = subprocess.run(
             [str(self.binary), *args],
@@ -421,14 +393,11 @@ class StepCli:
             timeout=timeout,
             check=False,
         )
-        plain = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", process.stdout)
-        output = diagnostics.redact(plain)
+        output = re.sub(r"\x1b\[[0-9;]*[a-zA-Z]", "", process.stdout)
         with self.log.open("a") as log:
             secret_flags = {"--keycloak-password", "--keycloak-client-secret"}
             printable = [
-                "<redacted>"
-                if index and args[index - 1] in secret_flags
-                else diagnostics.redact(arg)[:200]
+                "<redacted>" if index and args[index - 1] in secret_flags else arg[:200]
                 for index, arg in enumerate(args)
             ]
             log.write(
@@ -437,19 +406,9 @@ class StepCli:
         failed = process.returncode != 0 or re.search(r"^Error!", output, re.MULTILINE)
         if check and failed:
             raise StepCliError(
-                f"step-cli {args[:2]} failed (exit {process.returncode}):\n{diagnostics.summary(output)}"
+                f"step-cli {args[:2]} failed (exit {process.returncode}):\n{output[-2000:]}"
             )
-        matches = {}
-        if expected_trustees is not None:
-            # In local Compose the two names can equal their respective passwords.
-            # Compare the pairs before masking collapses both names to <redacted>.
-            # Only return the caller's own names with a match verdict for each one found.
-            for name, key in re.findall(r"^Trustee: name=(.+?) public_key=(\S+)\s*$", plain, re.MULTILINE):
-                if name in expected_trustees:
-                    if name in matches:
-                        raise StepCliError("The trustee list contains a duplicate name")
-                    matches[name] = key == expected_trustees[name]
-        return process.returncode, output, matches
+        return process.returncode, output
 
     def step(self, *args, **kwargs):
         return self.run("step", *args, **kwargs)[1]
@@ -461,7 +420,5 @@ class StepCli:
             r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", output
         )
         if not ids:
-            raise StepCliError(
-                f"No ID in step-cli output:\n{diagnostics.summary(output)}"
-            )
+            raise StepCliError(f"No ID in step-cli output:\n{output[-1000:]}")
         return ids[-1]
