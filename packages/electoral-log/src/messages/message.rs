@@ -553,6 +553,31 @@ impl Message {
         Self::from_body(event, body, sd, user_id, username, election.0, None, None)
     }
 
+    /// Tie-break records `superseded` of `contest` set aside: by the revision
+    /// of the records `by` (an administrator's, with `user_id` and
+    /// `username`), or, with `by` empty, because the tally's rerun no longer
+    /// came to their ties.
+    // The statement's fields and the actor, as the other tie-break statements take them.
+    #[allow(clippy::too_many_arguments)]
+    pub fn tally_tie_resolutions_superseded(
+        event: EventIdString,
+        election: ElectionIdString,
+        contest: ContestIdString,
+        superseded: Vec<String>,
+        by: Vec<String>,
+        sd: &SigningData,
+        user_id: Option<String>,
+        username: Option<String>,
+    ) -> Result<Self> {
+        let body = StatementBody::TallyTieResolutionsSuperseded(
+            election.clone(),
+            contest,
+            ResolutionIdsString(superseded),
+            ResolutionIdsString(by),
+        );
+        Self::from_body(event, body, sd, user_id, username, election.0, None, None)
+    }
+
     pub fn tally_tie_resolution_updated(
         event: EventIdString,
         election: ElectionIdString,

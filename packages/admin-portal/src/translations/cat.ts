@@ -2482,10 +2482,18 @@ const catalanTranslation: TranslationType = {
                 tiedAmong: "Empatats: {{candidates}}",
                 tieResolutionRequired: "Cal resolució d'empat",
                 tieResolved: "Empat resolt",
+                tieSuperseded: "Decisió d'empat substituïda",
                 globalArea: "Global",
                 pendingResolutionsHeader: "Resolucions pendents",
                 pendingResolutionStatus: "Resolució pendent",
                 resolvedStatus: "Resolta",
+                supersededStatus: "Substituïda",
+                supersededTitle: "Decisió substituïda",
+                supersededBody:
+                    "Ha canviat una decisió anterior d'aquesta contesa, així que aquesta decisió entre {{candidates}} ha quedat sense efecte. Es conserva com a registre i ja no s'aplica; el recompte torna a demanar aquest lloc.",
+                revisionSetsAsideTitle: "Revisar aquesta decisió deixa de banda les posteriors",
+                revisionSetsAsideBody:
+                    "Aquest concurs té {{count}} decisió(ns) o lloc(s) en espera posteriors que depenen d'aquesta decisió. En canviar-la es deixen tots de banda, encara que els darrers resultats ja no facin servir aquesta decisió, i el recompte torna a demanar aquests llocs.",
                 resolutionTitle: "Resolució",
                 selectContest: "Seleccioneu un element a l'esquerra per veure els detalls",
                 selectCandidateToAdvance: "Seleccioneu el candidat a avançar",

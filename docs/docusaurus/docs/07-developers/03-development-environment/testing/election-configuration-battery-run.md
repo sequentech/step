@@ -209,8 +209,10 @@ with `STEP_E2E_PROJECT=<name> scripts/e2e/run.sh --down`.
 
 `run.sh` and `build.sh` need Bash 3.2 or newer, so the Bash that ships with macOS works. CI rejects
 Bash 4 syntax in either script with `step-robot check-harness`. The scripts also need Docker with
-Compose v2, git, and Python 3 for the project lock (`scripts/e2e/project_lock.py`); the stack's
-bootstrap runs in the driver image.
+Compose v2 and git; no Python. step-robot holds the run's project lock (`step-robot project-lock`,
+a private lock file per Compose project that `build.sh` and every process of the run inherit), and
+the driver's step-robot bootstraps the stack (`step-robot bootstrap`: the super tenant, the
+administrator's password and enrolment, the Braid trustees), writing `bootstrap.json`.
 
 Images and staged binaries are tagged with the HEAD commit. With uncommitted changes the tag also
 carries a digest of them (`<commit>-dirty-<digest>`), so two worktrees with different edits never
@@ -382,9 +384,22 @@ reference count to a product result. Each rule in it cites the product code it r
 - The two-seat case runs `tally/random-elections/stack-external-tie-two-seats.json`: Board ties
   Ada, Bo and Cy for two seats under an external procedure, one tie-break record per seat. The
   case gives the first seat to Ada and the second to Bo, then revises the first seat for Cy with
-  `step-cli step submit-tally-resolution --resolution-id`, naming the first seat's record. Only
-  that record may change; the rerun waits for the seat Ada and Bo now tie for, and giving it to
-  Ada elects Cy and Ada.
+  `step-cli step submit-tally-resolution --resolution-id`, naming the first seat's record. The
+  changed decision sets the second seat's record aside (`superseded`, never applied) and the
+  rerun waits for the seat Ada and Bo now tie for in a new record. While it waits, the case
+  revises the first seat back for Ada: that waiting record is set aside too, and the rerun waits
+  for the seat Bo and Cy tie for again rather than applying the set-aside decision for Bo; giving
+  it to Cy elects Ada and Cy. Every stop checks the session's records and their statuses, and
+  compares the stored results with the reference count as the other cases do, with the seats
+  decided so far.
+- A revision sets aside every later tie-break record of its contest, decided or waiting, even
+  one the latest results would not need: the stored results do not say which decisions a count
+  applied, so the tie lineage is not known when the revision is submitted. With the same ballots
+  every live record is one the latest results apply, so this only matters for records left from
+  before records were set aside. The admin portal lists the earlier seats as revisable while a
+  later seat waits and warns how many later records a revision sets aside; each set-aside is in
+  the electoral log (`TallyTieResolutionsSuperseded`). See `do_tally` in the velvet pipes
+  documentation.
 
 The regression elections `seed-527653222699-tie-by-lot.json` and
 `seed-161-pending-external-tie.json` hold a full tie by lot and a full tie left to an external
@@ -856,10 +871,11 @@ The `checks` job runs step-robot's tests (`cargo test --locked -p step-robot`): 
 harness tools, the planning model and what `run.sh`, the Compose overlays and this workflow promise
 (`packages/step-robot/tests/`). No Python or Robot Framework is installed, and
 `step-robot check-harness` fails when a Python file or a pip requirements file appears under
-`scripts/e2e/robot`. After building step-robot, the job also runs `scripts/e2e/test_run_robot.py`,
-which checks with a fake Docker that every selected lane of `run.sh` runs and that a selection of no
-case fails (locally: `STEP_E2E_STEP_ROBOT=<a built step-robot> python3 -m unittest
-scripts.e2e.test_run_robot`).
+`scripts/e2e/robot`. The job then runs `run.sh`'s, the project lock's and the memory sampler's
+tests again with `STEP_E2E_REQUIRE_TOOLS=1`, so a host tool they need fails them instead of
+skipping them: with a shell fake for Docker they check that every selected lane of `run.sh` runs,
+that a selection of no case fails and that no Python runs (locally, from `packages`:
+`cargo test -p step-robot --test run_robot --test project_lock --test sample_memory`).
 
 The coverage job adds every run with every browser combination to the Explorer's history of full
 runs, one entry per attempt, so a test that fails and then passes on a re-run shows as flaky. Pull

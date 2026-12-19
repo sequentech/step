@@ -2465,10 +2465,18 @@ const dutchTranslation: TranslationType = {
                 tiedAmong: "Gelijke stemmen: {{candidates}}",
                 tieResolutionRequired: "Stemgelijkheid vereist oplossing",
                 tieResolved: "Stemgelijkheid opgelost",
+                tieSuperseded: "Beslissing bij gelijke stand vervangen",
                 globalArea: "Globaal",
                 pendingResolutionsHeader: "Openstaande resoluties",
                 pendingResolutionStatus: "Resolutie in behandeling",
                 resolvedStatus: "Opgelost",
+                supersededStatus: "Vervangen",
+                supersededTitle: "Beslissing vervangen",
+                supersededBody:
+                    "Een eerdere beslissing in deze verkiezing is gewijzigd, daarom is deze beslissing tussen {{candidates}} terzijde gelegd. Ze blijft bewaard ter registratie en geldt niet meer; de telling vraagt opnieuw om deze zetel.",
+                revisionSetsAsideTitle: "Deze beslissing herzien zet latere beslissingen opzij",
+                revisionSetsAsideBody:
+                    "Deze wedstrijd heeft {{count}} latere beslissing(en) of wachtende zetel(s) die van deze beslissing afhangen. Wijzigen zet ze allemaal opzij, ook als de laatste resultaten deze beslissing niet meer gebruiken, en de telling vraagt opnieuw om die zetels.",
                 resolutionTitle: "Beslissing",
                 selectContest: "Selecteer een item aan de linkerkant om de details te bekijken",
                 selectCandidateToAdvance: "Selecteer kandidaat om door te laten gaan",

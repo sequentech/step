@@ -9,9 +9,10 @@
 # Environment, besides scripts/e2e/build.sh's:
 #   STEP_E2E_PRODUCT        ovcs or release-10.1 (default: scripts/e2e/product); every lane
 #                           excludes the cases tagged product:<the other product>
-#   STEP_E2E_STEP_ROBOT     the host's step-robot, which runs the harness tools. Default: with
-#                           --skip-build, STEP_E2E_BIN_DIR/step-robot if it runs on this host;
-#                           else this checkout's, built with cargo
+#   STEP_E2E_STEP_ROBOT     the host's step-robot, which runs the harness tools and holds the
+#                           project lock. Default: with --skip-build or --down,
+#                           STEP_E2E_BIN_DIR/step-robot if it runs on this host; else this
+#                           checkout's, built with cargo
 #   STEP_ROBOT_RANDOM_EXTRA_SEEDS  random elections the core lane adds, derived from the
 #                           seed (default 0)
 #   STEP_ROBOT_RANDOM_STACK_SEEDS  random elections the stack case runs, the seed's first
@@ -93,18 +94,19 @@ done
 # --lanes , names no lane: nothing would run, and a run that runs nothing must not pass.
 [[ -n ${lanes//,/} ]] || { echo "--lanes $lanes names no lane" >&2; exit 2; }
 battery=scripts/e2e/robot/battery
-# The host's step-robot runs the harness tools: STEP_E2E_STEP_ROBOT; with --skip-build, the one
-# in STEP_E2E_BIN_DIR (or the image tag's binaries) when it runs on this host; else this
-# checkout's, built here with cargo.
+# The host's step-robot runs the harness tools and holds the project lock: STEP_E2E_STEP_ROBOT;
+# with --skip-build or --down, the one in STEP_E2E_BIN_DIR (or the image tag's binaries, the
+# local tag's for --down) when it runs on this host; else this checkout's, built here with cargo.
 step_robot_tools() {
-    local bin_dir=${STEP_E2E_BIN_DIR:-} reused='' target
-    if [[ -z $bin_dir && -n ${STEP_E2E_IMAGE_TAG:-} ]]; then
-        bin_dir=$root/.cache/robot-election/bin/$STEP_E2E_IMAGE_TAG
+    local bin_dir=${STEP_E2E_BIN_DIR:-} reused='' target tag=${STEP_E2E_IMAGE_TAG:-}
+    if $down; then tag=${tag:-local}; fi
+    if [[ -z $bin_dir && -n $tag ]]; then
+        bin_dir=$root/.cache/robot-election/bin/$tag
     fi
     [[ -n $bin_dir ]] && reused=$bin_dir/step-robot
     if [[ -n ${STEP_E2E_STEP_ROBOT:-} ]]; then
         STEP_ROBOT=$STEP_E2E_STEP_ROBOT
-    elif ! $build && [[ -n $reused && -x $reused ]] && "$reused" --version > /dev/null 2>&1; then
+    elif { ! $build || $down; } && [[ -n $reused && -x $reused ]] && "$reused" --version > /dev/null 2>&1; then
         STEP_ROBOT=$reused
     else
         echo 'Building step-robot for the harness tools (STEP_E2E_STEP_ROBOT names a built one)' >&2
@@ -116,8 +118,8 @@ step_robot_tools() {
     fi
     [[ -x $STEP_ROBOT ]] || { echo "No step-robot at $STEP_ROBOT" >&2; exit 2; }
 }
-# --down needs no tool: it only removes a retained run's project.
-if ! $down; then step_robot_tools; fi
+# --down needs it too: it holds the project lock.
+step_robot_tools
 # The product line this branch tests: scripts/e2e/product (release-10.1), unless STEP_E2E_PRODUCT
 # names another. The battery's stories are shared with the OVCS branch: every lane (dry runs
 # included) leaves out the cases only the other product supports (tag product:<other>), and the
@@ -212,8 +214,10 @@ if $down && [[ -z ${STEP_E2E_PROJECT:-} ]]; then
     exit 2
 fi
 export STEP_E2E_PROJECT=${STEP_E2E_PROJECT:-step-robot-10-1-$(id -u)-$$-$RANDOM}
-if ! python3 scripts/e2e/project_lock.py --check "$STEP_E2E_PROJECT"; then
-    exec python3 scripts/e2e/project_lock.py "$STEP_E2E_PROJECT" "$root/scripts/e2e/run.sh" ${original[@]+"${original[@]}"}
+# Hold the claim through the stack start, every lane and the cleanup (step-robot project-lock:
+# a private lock file per project, inherited by build.sh and every process the run starts).
+if ! "$STEP_ROBOT" project-lock --check "$STEP_E2E_PROJECT"; then
+    exec "$STEP_ROBOT" project-lock "$STEP_E2E_PROJECT" -- "$root/scripts/e2e/run.sh" ${original[@]+"${original[@]}"}
 fi
 
 # Uncommitted changes get their own images: the tag adds a digest of them.
@@ -607,7 +611,9 @@ while IFS= read -r service; do pulled+=("$service"); done < <(image_plan pulled 
 if ((${#pulled[@]})); then pulling --quiet "${pulled[@]}"; fi
 compose up --detach --wait --wait-timeout 900 --no-build --pull never "${services[@]}" \
     ${extra_services[@]+"${extra_services[@]}"}
-bootstrap() { compose run --rm --no-deps driver -m scripts.e2e.journeys.bootstrap; }
+# The driver's step-robot waits for the super tenant and prepares the administrator and the Braid
+# trustees; exit status 3: the tenant's keys are published but Hasura still rejects its tokens.
+bootstrap() { compose run --rm --no-deps --entrypoint /opt/step-e2e/bin/step-robot driver bootstrap; }
 if bootstrap; then
     :
 else

@@ -957,7 +957,7 @@ impl TelephoneVoting {
         .collect();
         let log_path = out.join("logs").join(format!("call-{voter_id}.log"));
         let (code, log) = match process::run_merged(
-            ctx,
+            &*ctx,
             Path::new(&ivr_cli),
             &args,
             Duration::from_secs(CALL_TIMEOUT_SECS),

@@ -1181,28 +1181,30 @@ fn every_lane_runs_step_robot_and_leaves_out_the_other_products_cases() {
             .unwrap()
             < script.find("$build_only && exit 0").unwrap()
     );
-    // No Robot Framework, pip or Python tool is left: only the base project lock runs python3.
+    // No Robot Framework, pip or Python is left: step-robot holds the project lock and
+    // bootstraps the stack.
     for gone in [
         "-m robot",
         "pip install",
         "rebot",
         "STEP_E2E_ROBOT_LIBRARIES",
         "requirements",
-        ".py\"",
+        ".py",
+        "python",
     ] {
         assert!(!script.contains(gone), "{gone}");
     }
-    assert_eq!(
-        script
-            .lines()
-            .filter(|line| line.contains("python3"))
-            .map(str::trim)
-            .collect::<Vec<_>>(),
-        [
-            "if ! python3 scripts/e2e/project_lock.py --check \"$STEP_E2E_PROJECT\"; then",
-            "exec python3 scripts/e2e/project_lock.py \"$STEP_E2E_PROJECT\" \"$root/scripts/e2e/run.sh\" ${original[@]+\"${original[@]}\"}"
-        ]
-    );
+    assert!(script.contains(
+        "if ! \"$STEP_ROBOT\" project-lock --check \"$STEP_E2E_PROJECT\"; then\n    exec \"$STEP_ROBOT\" project-lock \"$STEP_E2E_PROJECT\" -- \"$root/scripts/e2e/run.sh\""
+    ));
+    assert!(script.contains(
+        "bootstrap() { compose run --rm --no-deps --entrypoint /opt/step-e2e/bin/step-robot driver bootstrap; }"
+    ));
+    // The driver itself runs step-robot, without Python's settings.
+    let compose = read(".devcontainer/docker-compose-robot.yml");
+    let driver = &compose[compose.find("\n  driver:\n").unwrap()..];
+    assert!(driver.contains("entrypoint: [\"/opt/step-e2e/bin/step-robot\"]"));
+    assert!(!compose.to_lowercase().contains("python"));
 }
 
 #[test]
@@ -1221,100 +1223,17 @@ fn ci_tests_step_robot_and_dry_runs_every_lane_with_it() {
     for gone in ["pip ", "robotframework", "PIP_", "wheel"] {
         assert!(!workflow.contains(gone), "{gone}");
     }
-    // Python runs only the unit tests of the stack bootstrap the driver uses,
-    // and those of run.sh, which drive the step-robot the job built.
-    if let Err(problem) = python_runs_only_unit_tests(&workflow) {
-        panic!("{problem}");
-    }
-}
-
-const RUNTIME_CLIENT_TESTS: &str =
-    "run: python3 -m unittest scripts.e2e.journeys.test_runtime_client -v";
-/// run.sh's tests and the memory sampler's (scripts/e2e/sample-memory.sh).
-const RUN_SCRIPT_TESTS: &str =
-    "run: python3 -m unittest scripts.e2e.test_run_robot scripts.e2e.test_sample_memory -v";
-
-/// Whether `line` opens a job: `  name:`, indented two spaces.
-fn opens_job(line: &str) -> bool {
-    line.starts_with("  ") && !line.starts_with("   ") && line.trim_end().ends_with(':')
-}
-
-/// Byte offsets of the lines of `text`, with the lines.
-fn lines_at(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    text.split_inclusive('\n').scan(0, |offset, line| {
-        let at = *offset;
-        *offset += line.len();
-        Some((at, line.trim_end_matches('\n')))
-    })
-}
-
-/// The workflow step holding byte `at`: from its `      - ` line to the next
-/// step or job.
-fn step_around(workflow: &str, at: usize) -> &str {
-    let start = lines_at(workflow)
-        .filter(|(offset, line)| *offset <= at && line.starts_with("      - "))
-        .map(|(offset, _)| offset)
-        .last()
-        .unwrap_or(0);
-    let end = lines_at(workflow)
-        .find(|(offset, line)| *offset > at && (line.starts_with("      - ") || opens_job(line)))
-        .map_or(workflow.len(), |(offset, _)| offset);
-    &workflow[start..end]
-}
-
-/// Python in the workflow runs only the stack bootstrap's unit tests and,
-/// optionally, run.sh's (`scripts/e2e/test_run_robot.py`): the latter with
-/// `STEP_E2E_STEP_ROBOT` set, after its job has built step-robot.
-fn python_runs_only_unit_tests(workflow: &str) -> Result<(), String> {
-    let lines: Vec<&str> = workflow
-        .lines()
-        .filter(|line| line.contains("python3"))
-        .map(str::trim)
-        .collect();
-    if lines != [RUNTIME_CLIENT_TESTS] && lines != [RUNTIME_CLIENT_TESTS, RUN_SCRIPT_TESTS] {
-        return Err(format!("the workflow runs other Python: {lines:?}"));
-    }
-    let Some(at) = workflow.find(RUN_SCRIPT_TESTS) else {
-        return Ok(());
-    };
-    let step = step_around(workflow, at);
-    if !step.contains("STEP_E2E_STEP_ROBOT:") {
-        return Err(format!(
-            "run.sh's tests run without STEP_E2E_STEP_ROBOT:\n{step}"
-        ));
-    }
-    let job = lines_at(workflow)
-        .filter(|(offset, line)| *offset <= at && opens_job(line))
-        .map(|(offset, _)| offset)
-        .last()
-        .unwrap_or(0);
-    if !workflow[job..at].contains("cargo build --locked -p step-robot") {
-        return Err("run.sh's tests run before their job builds step-robot".to_string());
-    }
-    Ok(())
-}
-
-#[test]
-fn python_may_also_run_the_run_script_tests_with_the_built_step_robot() {
-    let job =
-        |steps: &str| format!("jobs:\n  checks:\n    steps:\n{steps}\n  build:\n    steps:\n");
-    let client = format!("      - name: Client\n        {RUNTIME_CLIENT_TESTS}\n");
-    let build = "      - name: Build\n        run: |\n          (cd packages && cargo build --locked -p step-robot)\n";
-    let tests = |env: &str| format!("      - name: run.sh\n{env}        {RUN_SCRIPT_TESTS}\n");
-    let with_env =
-        "        env:\n          STEP_E2E_STEP_ROBOT: packages/target/debug/step-robot\n";
-    assert!(python_runs_only_unit_tests(&job(&client)).is_ok());
-    assert!(
-        python_runs_only_unit_tests(&job(&format!("{client}{build}{}", tests(with_env)))).is_ok()
-    );
-    let unset = python_runs_only_unit_tests(&job(&format!("{client}{build}{}", tests(""))));
-    assert!(unset.unwrap_err().contains("without STEP_E2E_STEP_ROBOT"));
-    let early = python_runs_only_unit_tests(&job(&format!("{client}{}{build}", tests(with_env))));
-    assert!(early
-        .unwrap_err()
-        .contains("before their job builds step-robot"));
-    let other = format!("{client}      - name: Other\n        run: python3 scripts/other.py\n");
-    assert!(python_runs_only_unit_tests(&job(&other)).is_err());
+    // No Python: the run script's, the project lock's and the memory sampler's tests are
+    // step-robot's, and missing host tools fail them.
+    assert!(!workflow.to_lowercase().contains("python"));
+    let step = &checks[checks
+        .find("name: Check that run.sh runs every selected lane")
+        .unwrap()..];
+    let step = &step[..step.find("\n      - ").unwrap()];
+    assert!(step.contains("STEP_E2E_REQUIRE_TOOLS: \"1\""), "{step}");
+    assert!(step.contains(
+        "run: cargo test --locked -p step-robot --test run_robot --test project_lock --test sample_memory"
+    ));
 }
 
 /// Review round 4: the benchmark overlay's memory limits added up to 26 GiB

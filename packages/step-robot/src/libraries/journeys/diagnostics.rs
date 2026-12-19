@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! Failure messages from command output: the first reason first, a bounded
-//! tail, no secrets. Ported from `scripts/e2e/journeys/diagnostics.py`.
+//! tail, no secrets. Ported from the journeys' former `diagnostics.py`.
 
 use std::sync::LazyLock;
 
