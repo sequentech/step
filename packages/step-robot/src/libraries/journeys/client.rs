@@ -138,6 +138,65 @@ impl From<Failure> for Error {
     }
 }
 
+/// Why a wait ended without its value.
+#[derive(Debug)]
+pub enum WaitFailure {
+    /// `timeout` passed while the probe kept answering "not yet" or a retried error (Python's
+    /// `TimeoutError`, as its message says).
+    TimedOut(Failure),
+    /// A probe failure that is not retried, or the test's own timeout.
+    Failed(Failure),
+}
+
+impl From<WaitFailure> for Failure {
+    fn from(failure: WaitFailure) -> Self {
+        match failure {
+            WaitFailure::TimedOut(failure) | WaitFailure::Failed(failure) => failure,
+        }
+    }
+}
+
+/// Polls `probe` until it returns a value, retrying transport and GraphQL
+/// errors, and says whether it ended by timing out after `timeout` seconds.
+///
+/// # Errors
+/// [`WaitFailure::TimedOut`], or [`WaitFailure::Failed`] for the test's own
+/// timeout or a probe failure that is not retried.
+pub fn poll_until<T, D: Deadline + ?Sized>(
+    ctx: &mut D,
+    description: &str,
+    mut probe: impl FnMut(&mut D) -> Result<Option<T>, Error>,
+    timeout: u64,
+    interval: f64,
+) -> Result<T, WaitFailure> {
+    let deadline = Instant::now() + Duration::from_secs(timeout);
+    let mut last_error: Option<Error> = None;
+    loop {
+        match probe(ctx) {
+            Ok(Some(value)) => return Ok(value),
+            Ok(None) => {}
+            Err(Error::Fail(failure)) => return Err(WaitFailure::Failed(failure)),
+            Err(error) => last_error = Some(error),
+        }
+        if Instant::now() >= deadline {
+            let detail = last_error.as_ref().map_or_else(String::new, |error| {
+                format!(" (last error: {})", error.describe())
+            });
+            return Err(WaitFailure::TimedOut(named(
+                "TimeoutError",
+                format!("Timed out after {timeout}s waiting for {description}{detail}"),
+            )));
+        }
+        ctx.check_timeout().map_err(WaitFailure::Failed)?;
+        let mut pause = Duration::from_secs_f64(interval);
+        if let Some(remaining) = ctx.remaining() {
+            pause = pause.min(remaining);
+        }
+        std::thread::sleep(pause);
+        ctx.check_timeout().map_err(WaitFailure::Failed)?;
+    }
+}
+
 /// Polls `probe` until it returns a value, retrying transport and GraphQL
 /// errors, or fails with `TimeoutError` after `timeout` seconds.
 ///
@@ -146,36 +205,11 @@ impl From<Failure> for Error {
 pub fn wait_until<T, D: Deadline + ?Sized>(
     ctx: &mut D,
     description: &str,
-    mut probe: impl FnMut(&mut D) -> Result<Option<T>, Error>,
+    probe: impl FnMut(&mut D) -> Result<Option<T>, Error>,
     timeout: u64,
     interval: f64,
 ) -> Result<T, Failure> {
-    let deadline = Instant::now() + Duration::from_secs(timeout);
-    let mut last_error: Option<Error> = None;
-    loop {
-        match probe(ctx) {
-            Ok(Some(value)) => return Ok(value),
-            Ok(None) => {}
-            Err(Error::Fail(failure)) => return Err(failure),
-            Err(error) => last_error = Some(error),
-        }
-        if Instant::now() >= deadline {
-            let detail = last_error.as_ref().map_or_else(String::new, |error| {
-                format!(" (last error: {})", error.describe())
-            });
-            return Err(named(
-                "TimeoutError",
-                format!("Timed out after {timeout}s waiting for {description}{detail}"),
-            ));
-        }
-        ctx.check_timeout()?;
-        let mut pause = Duration::from_secs_f64(interval);
-        if let Some(remaining) = ctx.remaining() {
-            pause = pause.min(remaining);
-        }
-        std::thread::sleep(pause);
-        ctx.check_timeout()?;
-    }
+    poll_until(ctx, description, probe, timeout, interval).map_err(Failure::from)
 }
 
 // ----- HTTP -------------------------------------------------------------------------------------
@@ -1242,6 +1276,34 @@ fn space_or(error: &std::io::Error, message: String) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Review round 7: only a wait that ran out of time says so; a probe failure that merely
+    /// reads like one is no timeout.
+    #[test]
+    fn only_running_out_of_time_is_a_timeout() {
+        use crate::libraries::process::Unbounded;
+        let transport = || Err::<Option<()>, Error>(Error::Transport("OSError: refused".into()));
+        let waited = poll_until(&mut Unbounded, "a service", |_| transport(), 0, 0.0);
+        let Err(WaitFailure::TimedOut(failure)) = waited else {
+            panic!("a retried error until the timeout is a timeout: {waited:?}");
+        };
+        assert_eq!(
+            failure.message,
+            "TimeoutError: Timed out after 0s waiting for a service (last error: OSError: refused)"
+        );
+        let lookalike = named("TimeoutError", "a socket read timed out");
+        let waited = poll_until(
+            &mut Unbounded,
+            "a service",
+            |_| Err::<Option<()>, Error>(Error::Fail(lookalike.clone())),
+            5,
+            0.0,
+        );
+        assert!(
+            matches!(&waited, Err(WaitFailure::Failed(failure)) if failure.message == lookalike.message),
+            "{waited:?}"
+        );
+    }
 
     #[test]
     fn forms_keep_what_a_browser_submits() {
