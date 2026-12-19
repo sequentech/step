@@ -194,10 +194,6 @@ recorded_step_robot() {
 step_robot_tools() {
     local recorded='' candidate target bin=${STEP_E2E_BIN_DIR:-$ROOT/.cache/backend-e2e/bin}
     STEP_ROBOT=''
-    if $down; then
-        recorded=$(recorded_step_robot \
-            "${STEP_E2E_OUTPUT_DIR:-$ROOT/.cache/backend-e2e/$STEP_E2E_PROJECT}/.battery-step-robot")
-    fi
     if [[ -n ${STEP_E2E_STEP_ROBOT:-} ]]; then
         if has_project_lock "$STEP_E2E_STEP_ROBOT"; then
             STEP_ROBOT=$STEP_E2E_STEP_ROBOT
@@ -207,6 +203,10 @@ step_robot_tools() {
             echo "STEP_E2E_STEP_ROBOT=$STEP_E2E_STEP_ROBOT does not run here or has no project-lock; rebuild it" >&2
             exit 2
         fi
+    fi
+    if [[ -z $STEP_ROBOT ]] && $down; then
+        recorded=$(recorded_step_robot \
+            "${STEP_E2E_OUTPUT_DIR:-$ROOT/.cache/backend-e2e/$STEP_E2E_PROJECT}/.battery-step-robot")
     fi
     if [[ -z $STEP_ROBOT ]] && { ! $build || $down; }; then
         for candidate in "$recorded" "$bin/step-robot"; do

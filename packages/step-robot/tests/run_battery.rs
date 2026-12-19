@@ -2239,6 +2239,52 @@ fn a_kept_run_records_the_step_robot_its_down_uses() {
     t.assert_no_python();
 }
 
+/// Review round 8: a --down given a step-robot with project-lock uses it and leaves the kept
+/// run's record alone: it neither runs nor reports it.
+#[test]
+fn down_with_a_named_step_robot_ignores_the_record() {
+    let Some(t) = Battery::new() else { return };
+    let cargo = t.failing_cargo();
+    let project = t.project("battery-kept-named");
+    t.keep(&project);
+    let output = t.root.join(".cache/backend-e2e").join(&project);
+    let ran = t.root.join("planted-ran");
+    let planted = output.join("planted");
+    support::executable(
+        &planted,
+        &format!("#!/bin/sh\ntouch '{}'\nexit 2\n", ran.display()),
+    );
+    std::fs::write(
+        output.join(".battery-step-robot"),
+        format!("{}\n", planted.display()),
+    )
+    .unwrap();
+    let built = t.root.join("packages/target/debug/step-robot");
+    support::executable(&built, FAKE_STEP_ROBOT);
+    let _ = std::fs::remove_file(&t.step_robot_log);
+    let result = t.run_in(
+        &t.unnamed(),
+        "run-battery.sh",
+        &["--down"],
+        &[
+            ("STEP_E2E_PROJECT", &project),
+            ("STEP_E2E_STEP_ROBOT", built.to_str().unwrap()),
+        ],
+    );
+    passed(&result);
+    assert!(!ran.exists(), "the planted step-robot ran");
+    assert!(
+        !stderr(&result).contains("recorded in"),
+        "{}",
+        stderr(&result)
+    );
+    assert!(t
+        .step_robot_logged()
+        .contains(&format!("project-lock --check {project}")));
+    assert_eq!(t.compose("down").len(), 1);
+    assert!(!cargo.exists(), "--down built step-robot");
+}
+
 /// Review round 7: with no step-robot that has project-lock (the recorded one gone, the
 /// reused one too old) and no cargo, --down still removes the stack, under the same claim
 /// taken with flock(1): run.sh and build.sh inherit it, and no other run can take it meanwhile.
