@@ -142,3 +142,26 @@ pub fn hold_project_lock(project: &str) -> std::fs::File {
     rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive).unwrap();
     file
 }
+
+/// A `PATH` of `first`, then the host's tools but `missing`: each host directory's
+/// executables are linked into `directory`, all but `missing`.
+#[allow(
+    dead_code,
+    reason = "shared by the test crates, and not every one uses it"
+)]
+pub fn path_without(missing: &str, first: &Path, directory: &Path) -> std::ffi::OsString {
+    std::fs::create_dir_all(directory).unwrap();
+    let host = std::env::var_os("PATH").unwrap_or_default();
+    for entry in std::env::split_paths(&host)
+        .filter_map(|host| std::fs::read_dir(host).ok())
+        .flatten()
+        .flatten()
+    {
+        let name = entry.file_name();
+        let link = directory.join(&name);
+        if name != missing && !link.exists() {
+            let _ = std::os::unix::fs::symlink(entry.path(), link);
+        }
+    }
+    std::env::join_paths([first, directory]).unwrap()
+}

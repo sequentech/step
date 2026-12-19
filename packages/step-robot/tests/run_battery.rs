@@ -2187,19 +2187,35 @@ impl Battery {
 /// Review round 7: a kept run names its step-robot in the "Remove it with:" line and records
 /// it beside .battery-run, so --down finds a step-robot with project-lock without
 /// STEP_E2E_BIN_DIR, the image tag or a cargo build; one that predates project-lock is not
-/// taken for one.
+/// taken for one. Review round 8: the record is run only from this checkout's cargo target
+/// or bin directory.
 #[test]
 fn a_kept_run_records_the_step_robot_its_down_uses() {
     let Some(t) = Battery::new() else { return };
     let cargo = t.failing_cargo();
     let project = t.project("battery-kept-tool");
-    let line = t.keep(&project);
-    let named = format!("STEP_E2E_STEP_ROBOT={}", t.step_robot.display());
-    assert!(line.contains(&named), "{line}");
+    let built = t.root.join("packages/target/debug/step-robot");
+    support::executable(&built, FAKE_STEP_ROBOT);
+    let result = t.run_battery(
+        &[
+            "--lanes",
+            "stack",
+            "--keep",
+            "--skip-images",
+            "--skip-build",
+        ],
+        &[
+            ("STEP_E2E_PROJECT", &project),
+            ("STEP_E2E_STEP_ROBOT", built.to_str().unwrap()),
+        ],
+    );
+    passed(&result);
+    let named = format!("STEP_E2E_STEP_ROBOT={}", built.display());
+    assert!(stdout(&result).contains(&named), "{}", stdout(&result));
     let output = t.root.join(".cache/backend-e2e").join(&project);
     assert_eq!(
         std::fs::read_to_string(output.join(".battery-step-robot")).unwrap(),
-        format!("{}\n", t.step_robot.display())
+        format!("{}\n", built.display())
     );
     // The reused binaries hold a step-robot from before project-lock.
     support::executable(&t.bin().join("step-robot"), OLD_STEP_ROBOT);
@@ -2314,4 +2330,167 @@ fn a_step_robot_without_project_lock_is_refused() {
     );
     assert!(t.calls().is_empty());
     t.assert_no_python();
+}
+
+/// Review round 8: --down ran the path recorded in the output directory, which another process
+/// may write, before it even checked the project's name. Now the name is checked first, and a
+/// record is run only when it and the file it names are the user's own and the file lies in
+/// this checkout's bin or cargo target directory.
+#[test]
+fn down_checks_the_project_first_and_runs_no_planted_step_robot() {
+    let Some(t) = Battery::new() else { return };
+    let cargo = t.failing_cargo();
+    let project = t.project("battery-kept-planted");
+    t.keep(&project);
+    let output = t.root.join(".cache/backend-e2e").join(&project);
+    let ran = t.root.join("planted-ran");
+    let planted = output.join("planted");
+    support::executable(
+        &planted,
+        &format!("#!/bin/sh\ntouch '{}'\nexit 2\n", ran.display()),
+    );
+    std::fs::write(
+        output.join(".battery-step-robot"),
+        format!("{}\n", planted.display()),
+    )
+    .unwrap();
+    support::executable(&t.bin().join("step-robot"), OLD_STEP_ROBOT);
+    for (name, why) in [
+        ("", "requires an explicit STEP_E2E_PROJECT"),
+        ("Not A Project", "Invalid Compose project"),
+    ] {
+        let mut env = t.unnamed();
+        env.insert("STEP_E2E_OUTPUT_DIR".into(), output.clone().into());
+        if !name.is_empty() {
+            env.insert("STEP_E2E_PROJECT".into(), name.into());
+        }
+        let _ = std::fs::remove_file(&t.step_robot_log);
+        let result = t.run_in(&env, "run-battery.sh", &["--down"], &[]);
+        assert_eq!(code(&result), 2, "{}", stderr(&result));
+        assert!(stderr(&result).contains(why), "{}", stderr(&result));
+        assert!(
+            !t.step_robot_log.exists(),
+            "a step-robot ran before the check"
+        );
+        assert!(!ran.exists(), "the planted step-robot ran");
+    }
+    let result = t.run_in(
+        &t.unnamed(),
+        "run-battery.sh",
+        &["--down"],
+        &[("STEP_E2E_PROJECT", &project)],
+    );
+    passed(&result);
+    assert!(!ran.exists(), "the planted step-robot ran");
+    assert!(
+        stderr(&result).contains("Not using the step-robot recorded in"),
+        "{}",
+        stderr(&result)
+    );
+    assert!(
+        stderr(&result).contains("with flock(1)"),
+        "{}",
+        stderr(&result)
+    );
+    assert_eq!(t.compose("down").len(), 1);
+    assert!(!cargo.exists(), "--down built step-robot");
+    // The record of a step-robot outside this checkout's directories is not run either.
+    t.keep(&project);
+    let _ = std::fs::remove_file(&t.step_robot_log);
+    support::executable(&t.bin().join("step-robot"), OLD_STEP_ROBOT);
+    let result = t.run_in(
+        &t.unnamed(),
+        "run-battery.sh",
+        &["--down"],
+        &[("STEP_E2E_PROJECT", &project)],
+    );
+    passed(&result);
+    assert!(
+        stderr(&result).contains("is not in this checkout's bin or cargo target directory"),
+        "{}",
+        stderr(&result)
+    );
+    let logged = std::fs::read_to_string(&t.step_robot_log).unwrap_or_default();
+    assert!(!logged.contains("project-lock --check"), "{logged}");
+    t.assert_no_python();
+}
+
+/// Review round 8: without flock(1) and a usable step-robot, --down ran `cargo build`. It
+/// builds nothing: it says what is missing and how to remove the stack by hand.
+#[test]
+fn down_without_a_step_robot_or_flock_builds_nothing_and_says_how_to_remove_the_stack() {
+    let Some(t) = Battery::new() else { return };
+    let cargo = t.failing_cargo();
+    let project = t.project("battery-kept-bare");
+    t.keep(&project);
+    std::fs::remove_file(
+        t.root
+            .join(".cache/backend-e2e")
+            .join(&project)
+            .join(".battery-step-robot"),
+    )
+    .unwrap();
+    support::executable(&t.bin().join("step-robot"), OLD_STEP_ROBOT);
+    std::fs::remove_file(&t.log).unwrap();
+    let mut env = t.unnamed();
+    let path = support::path_without("flock", &t.root.join("fakebin"), &t.root.join("host"));
+    env.insert("PATH".into(), path);
+    let result = t.run_in(
+        &env,
+        "run-battery.sh",
+        &["--down"],
+        &[("STEP_E2E_PROJECT", &project)],
+    );
+    assert_eq!(code(&result), 2, "{}", stderr(&result));
+    for wanted in [
+        "--down builds nothing",
+        "no flock(1)",
+        &format!("docker compose --project-name {project} down --volumes --remove-orphans"),
+    ] {
+        assert!(
+            stderr(&result).contains(wanted),
+            "{wanted}: {}",
+            stderr(&result)
+        );
+    }
+    assert!(!cargo.exists(), "--down built step-robot");
+    assert!(t.calls().is_empty());
+    t.assert_no_python();
+}
+
+/// Review round 8: the project-lock probe read the caller's input: a step-robot that reads its
+/// standard input when probed took the line the operator typed next.
+#[test]
+fn the_project_lock_probe_reads_nothing_from_the_callers_input() {
+    let Some(t) = Battery::new() else { return };
+    let read = t.root.join("probe-read");
+    let probe = t.root.join("reading-step-robot");
+    support::executable(
+        &probe,
+        &format!(
+            "#!/bin/sh\nif [ \"$#\" = 1 ] && [ \"$1\" = project-lock ]; then\n  if read -r line; then echo \"$line\" >> '{}'; fi\n  exit 2\nfi\nexit 3\n",
+            read.display()
+        ),
+    );
+    let input = t.root.join("typed");
+    std::fs::write(&input, "the operator's next line\n").unwrap();
+    let output = t
+        .command(
+            &t.env,
+            "run-battery.sh",
+            &["--down"],
+            &[
+                ("STEP_E2E_PROJECT", &t.project("battery-probe")),
+                ("STEP_E2E_STEP_ROBOT", probe.to_str().unwrap()),
+            ],
+        )
+        .stdin(std::fs::File::open(&input).unwrap())
+        .output()
+        .unwrap();
+    assert_ne!(code(&output), 0);
+    assert!(
+        !read.exists(),
+        "the probe read {:?}",
+        std::fs::read_to_string(&read)
+    );
 }

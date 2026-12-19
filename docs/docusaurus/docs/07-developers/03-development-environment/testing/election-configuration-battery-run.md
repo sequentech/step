@@ -190,10 +190,14 @@ to those battery directories; an entry may also name one suite file, such as
 dry run and after the run. `--skip-images` and `--skip-build` reuse what an earlier run built.
 `--build-only` builds and stops. `--keep` leaves the stack running and prints the command that
 removes it, `STEP_E2E_PROJECT=<name> STEP_E2E_OUTPUT_DIR=<results> STEP_E2E_STEP_ROBOT=<its
-step-robot> scripts/e2e/run-battery.sh --down`. `--down` uses that step-robot, or the one the kept
-run recorded in its results, or `STEP_E2E_BIN_DIR`'s, provided it has `project-lock`; with none of
-them it takes the same project lock with `flock(1)` (`scripts/e2e/flock-claim.sh`) and removes
-the stack all the same, without building anything.
+step-robot> scripts/e2e/run-battery.sh --down`. `--down` checks the project's name first, then
+uses that step-robot, or the one the kept run recorded in its results, or `STEP_E2E_BIN_DIR`'s,
+provided it has `project-lock`. It runs the recorded one only when the record and the file it
+names are the user's own and the file lies in this checkout's bin or cargo target directory: the
+results directory is written by other processes too. With none of them it takes the same project
+lock with `flock(1)` (`scripts/e2e/flock-claim.sh`) and removes the stack all the same. It never
+builds anything: without `flock(1)` either it prints what is missing and the commands that remove
+the stack by hand (`docker compose --project-name <name> down --volumes --remove-orphans`).
 
 `STEP_E2E_LANE_MINUTES` gives each lane a budget: past it the lane's step-robot is interrupted
 (it stops after the running case and fails the cases left), and the lane fails even when every case
