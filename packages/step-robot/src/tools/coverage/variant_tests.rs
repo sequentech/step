@@ -459,6 +459,10 @@ fn a_chain_is_joined_by_space_greater_than_space() {
         "No writer (packages/sequent-core/src/chain.rs `impl Order {` >`fn alphabetical()`).",
         "No writer (packages/sequent-core/src/chain.rs `impl Order {` → `fn alphabetical()`).",
         "No writer (packages/sequent-core/src/chain.rs `impl Order {`  >  `fn alphabetical()`).",
+        // Review round 9c: other arrows.
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` -> `fn alphabetical()`).",
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` => `fn alphabetical()`).",
+        "No writer (packages/sequent-core/src/chain.rs `impl Order {` >> `fn alphabetical()`).",
     ] {
         let quoted = super::quoted_citations("place", rationale, repo.path());
         assert!(
@@ -470,12 +474,76 @@ fn a_chain_is_joined_by_space_greater_than_space() {
             quoted.errors
         );
     }
+    // Review round 9c: a colon between the path and its quote makes no citation.
+    let quoted = super::quoted_citations(
+        "place",
+        "No writer (packages/sequent-core/src/chain.rs: `fn alphabetical()`).",
+        repo.path(),
+    );
+    assert!(
+        quoted
+            .errors
+            .iter()
+            .any(|error| error.contains("followed by a colon")),
+        "{:?}",
+        quoted.errors
+    );
     let quoted = super::quoted_citations(
         "place",
         "No writer (packages/sequent-core/src/chain.rs `impl Order {` > `fn alphabetical()`).",
         repo.path(),
     );
     assert!(quoted.errors.is_empty(), "{:?}", quoted.errors);
+}
+
+/// Review round 9c: what bounds a mention, deliberately. A word's bytes are
+/// letters, digits, `_` and `-`, so `PAUSED` is named by `(PAUSED)`,
+/// `"PAUSED"` or `Status::PAUSED`, not by `NOT_PAUSED`, `a-PAUSED` (another
+/// kebab-case value) or `PAUSED-x`.
+#[test]
+fn a_mention_is_bounded_by_anything_but_a_word_byte_or_a_hyphen() {
+    for named in [
+        "(PAUSED)",
+        "\"PAUSED\"",
+        "Status::PAUSED",
+        "x = PAUSED;",
+        "PAUSED",
+    ] {
+        assert!(variants::mentions("PAUSED", [named]), "{named}");
+    }
+    for other in ["NOT_PAUSED", "a-PAUSED", "PAUSED-x", "PAUSEDLY"] {
+        assert!(!variants::mentions("PAUSED", [other]), "{other}");
+    }
+}
+
+/// Review round 9c: an evidence rationale could cite `log("PAUSED")` for the
+/// value PAUSED: a quote that names the entry's value names it in its code.
+#[test]
+fn an_evidence_quote_names_its_value_in_code() {
+    let repo = repository();
+    let source = repo.path().join("packages/sequent-core/src/evidence.rs");
+    std::fs::write(
+        &source,
+        "fn f() {\n    log(\"PAUSED\");\n    // PAUSED is handled here\n    handle(status);\n    if status == \"PAUSED\" {}\n}\n",
+    )
+    .unwrap();
+    let cite = |quote: &str| {
+        super::evidence_citations(
+            "place",
+            &format!("Handled at packages/sequent-core/src/evidence.rs `{quote}`."),
+            "PAUSED",
+            repo.path(),
+        )
+    };
+    let logged = cite("log(\"PAUSED\");");
+    assert!(
+        logged
+            .iter()
+            .any(|error| error.contains("names PAUSED only outside its code")),
+        "{logged:?}"
+    );
+    assert!(cite("handle(status);").is_empty());
+    assert!(cite("if status == \"PAUSED\" {}").is_empty());
 }
 
 /// Review round 5: a rationale could cite documentation, a README or the
