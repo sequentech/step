@@ -95,6 +95,36 @@ fn the_harness_check_refuses_unknown_options() {
     assert_eq!(run(&["--temp-sites".to_string()]).unwrap(), 2);
 }
 
+/// Review round 6: the OVCS branch kept release 10.1's enum schema, which
+/// nothing read or regenerated there. Each line holds its own file alone.
+#[test]
+fn the_enum_schemas_hold_this_products_file_alone() {
+    let checkout = checkout();
+    let product = crate::libraries::product::product_of(&checkout.root).unwrap();
+    assert_eq!(
+        enum_schema_problems(&checkout.battery(), &product),
+        Vec::<String>::new()
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let schemas = directory.path().join("coverage/rust-enums");
+    std::fs::create_dir_all(&schemas).unwrap();
+    for name in ["ovcs.json", "ovcs.json.license", "release-10.1.json"] {
+        std::fs::write(schemas.join(name), "{}").unwrap();
+    }
+    let found = enum_schema_problems(directory.path(), "ovcs");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(
+        found[0].starts_with("coverage/rust-enums/release-10.1.json: only ovcs.json belongs here")
+    );
+    let missing = enum_schema_problems(directory.path(), "release-10.1");
+    assert!(
+        missing
+            .iter()
+            .any(|p| p.contains("ovcs.json: only release-10.1.json")),
+        "{missing:?}"
+    );
+}
+
 #[test]
 fn no_standalone_cargo_workspace_under_the_harness() {
     let checkout = checkout();

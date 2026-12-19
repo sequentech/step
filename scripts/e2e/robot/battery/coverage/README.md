@@ -10,7 +10,8 @@
    pinned at 225 rows in 34 scopes, 97 finite domains and 235 release levels. A different count
    fails every mode;
 2. every `battery/*/evidence.json` (schema in `COORDINATION.md`; `suite` is
-   repo-relative, an `unreachable` entry gives a `reason` and cites `file:line`, value `*`
+   repo-relative, an `unreachable` entry gives a `reason` and quotes the code it cites (below), as any
+   rationale that cites code must; value `*`
    marks a whole field unreachable);
 3. Robot `output.xml` files, read with `robot.api.ExecutionResult`.
 
@@ -40,7 +41,8 @@ the scope are reported as "outside run scope" and never fail.
 The field index lists levels by hand; the variant check compares them with the Rust types, so a
 variant added in Rust is noticed even when nobody edits the index.
 
-- `coverage/rust-enums/<product>.json` (`ovcs.json`, `release-10.1.json`) is the JSON Schema that
+- `coverage/rust-enums/<product>.json` (this branch's own product only: `step-robot check-harness`
+  fails on another product's file, which nothing here would read or regenerate) is the JSON Schema that
   sequent-core's `battery_enum_schema` example writes from `schemars::JsonSchema`: under `roots`,
   the presentation and status structs by the field-index scope they are stored at (for example
   `event.presentation` is `ElectionEventPresentation`); under `types`, enums whose field is stored
@@ -82,9 +84,15 @@ variant added in Rust is noticed even when nobody edits the index.
   field of a struct flattened in (at the struct's own path) and a field of an enum's struct or
   newtype variant (`field.<variant>.<inner>`, as serde's external tag lays it out; an internal
   tag is the variant's name, not a field).
-- An `enum-map.json` rationale cites source code under `packages/` (`.rs`, `.ts`, `.tsx`, `.js`,
-  `.jsx`, `.mjs`, `.cjs`, `.py`, `.sql`, `.graphql`) by its repository path; documentation, a
-  README or the coverage files themselves are refused, since they say whatever their author wrote.
+- An `enum-map.json` rationale, and any evidence rationale that cites code, cites source code under
+  `packages/` (`.rs`, `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.py`, `.sql`, `.graphql`) by its
+  repository path; documentation, a README or the coverage files themselves are refused, since they
+  say whatever their author wrote, and so are the harness's own sources (`packages/step-robot`,
+  `packages/election-test-explorer`), tests and stories (a `tests`, `test`, `__tests__`,
+  `__mocks__` or `e2e` directory, `*_test.rs`, `*_tests.rs`, `tests.rs`, `test_*.py`, `*_test.py`,
+  `*.test.*`, `*.spec.*`, `*.stories.*`) and generated code (a `gql` directory, `*.generated.*`).
+  The quoted line (a citation's last quote) must start in code: not in a comment, in a string
+  literal (a quote may start at a literal's opening quote) or in a Rust `#[cfg(test)]` module.
   It cites the code by quoting it, not by line number, so an edit elsewhere in
   the file (a base branch adding lines above) cannot break it: `` packages/sequent-core/src/ballot.rs
   `pub collapsible_lists: Option<String>` `` names a file and text of one of its lines. The text
@@ -164,10 +172,10 @@ read-back. The report gives the raw totals first, `rows_with_integration` out of
 the markdown report puts native (all lanes) and integration level counts side by side.
 
 The only way out is an `unreachable` entry with a `reason`: `no-release-reader`,
-`no-release-writer`, `not-exposed-on-service-or-portal` (with a `file:line` rationale) or
+`no-release-writer`, `not-exposed-on-service-or-portal` (with a rationale quoting the code) or
 `external-system-not-in-stack` (with a `system` from the fixed list: `telephony provider`,
-`SMS provider`, `email provider`, and a rationale in words). Each `file:line` (or `file:first-last`)
-must name a file of the repository, from its root or from `packages/`, and lines within it. An
+`SMS provider`, `email provider`, and a rationale in words). Each citation quotes the code as above;
+a `file:line` citation fails in any evidence rationale. An
 unreachable entry without one of these is a structural problem, and so is an unreachable entry for a
 row, or for one value, that also has observed or read-back evidence. With `--require-integration` (on in the CI coverage job) strict also fails
 for every other row or level without a passing stack or browser case.

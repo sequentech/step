@@ -37,6 +37,7 @@
 //! family files, missing or empty lane outputs, and any in-scope case, row or
 //! value that did not PASS.
 
+mod cited_code;
 mod family;
 mod index;
 mod markdown;
@@ -787,8 +788,12 @@ impl Gate {
                     ));
                 }
             } else {
-                errors.extend(citation_errors(&place, rationale, &self.root));
+                errors.extend(quoted_citations(&place, rationale, &self.root).errors);
             }
+        } else {
+            // Any rationale's citations quote the code they point at, as an
+            // unreachable entry's must.
+            errors.extend(cited_where_present(&place, rationale, &self.root));
         }
         if state != "unreachable"
             && !(entry.get("suite").is_some_and(truthy) && entry.get("case").is_some_and(truthy))
@@ -799,47 +804,14 @@ impl Gate {
     }
 }
 
-/// Every file:line in an unreachable rationale names a file of the repository and a line in it.
-pub fn citation_errors(place: &str, rationale: &str, root: &Path) -> Vec<String> {
-    let citations: Vec<(String, String, Option<String>)> = SOURCE_LINE
-        .captures_iter(rationale)
-        .map(|found| {
-            (
-                found[1].to_string(),
-                found[2].to_string(),
-                found.get(3).map(|m| m.as_str().to_string()),
-            )
-        })
-        .collect();
-    if citations.is_empty() {
-        return vec![format!(
-            "{place}: an unreachable entry needs a file:line rationale"
-        )];
+/// The problems of the citations a rationale that needs none holds: a
+/// `file:line` citation, or a quoted one that does not hold
+/// ([`quoted_citations`]).
+pub fn cited_where_present(place: &str, rationale: &str, root: &Path) -> Vec<String> {
+    if !SOURCE_LINE.is_match(rationale) && !QUOTED_CITATION.is_match(rationale) {
+        return Vec::new();
     }
-    let mut errors = Vec::new();
-    for (path, first, last) in citations {
-        let found = [root.join(&path), root.join("packages").join(&path)]
-            .into_iter()
-            .find(|candidate| candidate.is_file());
-        let Some(found) = found else {
-            errors.push(format!(
-                "{place}: cites {path}, which is not a file of the repository"
-            ));
-            continue;
-        };
-        let text = String::from_utf8_lossy(&std::fs::read(&found).unwrap_or_default()).into_owned();
-        let length = py::splitlines(&text).len() as u128;
-        let number = |text: &str| text.parse::<u128>().unwrap_or(u128::MAX);
-        let start = number(&first);
-        let end = number(last.as_deref().unwrap_or(&first));
-        if !(1 <= start && start <= end && end <= length) {
-            errors.push(format!(
-                "{place}: cites {path}:{first}{}, beyond its {length} lines",
-                last.map(|last| format!("-{last}")).unwrap_or_default()
-            ));
-        }
-    }
-    errors
+    quoted_citations(place, rationale, root).errors
 }
 
 /// The extensions of the source files a quoted citation may cite: code, not
@@ -900,7 +872,8 @@ fn locate(text: &str, quotes: &[&str]) -> std::result::Result<usize, String> {
 
 /// Why `path` cannot be cited, or `None`: a citation names a source file under
 /// `packages/` by its repository path (code, of [`CITED_SOURCES`]), never
-/// documentation, a README or the coverage files.
+/// documentation, a README or the coverage files, nor the harness's own
+/// sources, a test, a story or generated code ([`cited_code::refused_path`]).
 fn uncitable(path: &str) -> Option<&'static str> {
     let parts: Vec<&str> = path.split('/').collect();
     if parts.first() != Some(&"packages") || parts.iter().any(|part| [".", ".."].contains(part)) {
@@ -910,7 +883,7 @@ fn uncitable(path: &str) -> Option<&'static str> {
     if !extension.is_some_and(|extension| CITED_SOURCES.contains(&extension)) {
         return Some("which is not source code (cite the code, not documentation)");
     }
-    None
+    cited_code::refused_path(path)
 }
 
 /// Reads the quoted citations of an `enum-map.json` rationale.
@@ -919,7 +892,9 @@ fn uncitable(path: &str) -> Option<&'static str> {
 /// quotes the text it points at instead of giving a line number,
 /// so an edit elsewhere in the file cannot break it, and a change of the
 /// line itself can: the quoted text must still be in the file, exactly once
-/// (or once after the text that narrows it). A `file:line` citation is an
+/// (or once after the text that narrows it), and the last quote must start
+/// in code: not in a comment, a string literal or a Rust `#[cfg(test)]`
+/// module ([`cited_code::refused_place`]). A `file:line` citation is an
 /// error, and so is a rationale without a quote.
 pub fn quoted_citations(place: &str, rationale: &str, root: &Path) -> Quoted {
     let mut quoted = Quoted::default();
@@ -951,7 +926,15 @@ pub fn quoted_citations(place: &str, rationale: &str, root: &Path) -> Quoted {
             continue;
         }
         let text = String::from_utf8_lossy(&std::fs::read(&file).unwrap_or_default()).into_owned();
+        let extension = path.rsplit_once('.').map_or("", |(_, extension)| extension);
         match locate(&text, &quotes) {
+            Ok(at) if cited_code::refused_place(&text, extension, at).is_some() => {
+                let why = cited_code::refused_place(&text, extension, at).unwrap_or_default();
+                let quote = quotes.last().copied().unwrap_or_default();
+                quoted
+                    .errors
+                    .push(format!("{place}: {path} `{quote}` is cited, {why}"));
+            }
             Ok(at) => {
                 let lines = py::splitlines(&text);
                 let index = text[..at].matches('\n').count();

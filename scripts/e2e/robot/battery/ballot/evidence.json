@@ -107,7 +107,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-meaning.robot",
     "case": "Control base: Ed leaves both contests empty",
-    "rationale": "Read back from the ballot style published by OVCS sequent-core. Lane-core shows no output difference for an identical voter selection: the whole-ballot blank mark exists only where the voting portal offers it, so this lane uses it only there. The OVCS packed codec does react (multi_ballot.rs:639-640 includes the bit only when enabled), and packed-codec.robot observes that codec difference. Observed only by a portal case (the voting screen sets or omits the whole-ballot blank mark, VotingScreen.tsx:389-451), none yet."
+    "rationale": "Read back from the ballot style published by OVCS sequent-core. Lane-core shows no output difference for an identical voter selection: the whole-ballot blank mark exists only where the voting portal offers it, so this lane uses it only there. The OVCS packed codec does react (packages/sequent-core/src/ballot_codec/multi_ballot.rs `let include_decline_to_vote = config.decline_to_vote_enabled();` includes the bit only when enabled), and packed-codec.robot observes that codec difference. Observed only by a portal case (the voting screen sets or omits the whole-ballot blank mark, packages/voting-portal/src/routes/VotingScreen.tsx `const isBlankBallotsPolicyEnabled = (): boolean => {`), none yet."
   },
   {
     "scope": "election.presentation",
@@ -118,7 +118,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-meaning.robot",
     "case": "Control no whole blank: Ed leaves both contests empty",
-    "rationale": "Read back from the ballot style published by OVCS sequent-core. Lane-core shows no output difference for an identical voter selection: the whole-ballot blank mark exists only where the voting portal offers it, so this lane uses it only there. The OVCS packed codec does react (multi_ballot.rs:639-640 includes the bit only when enabled), and packed-codec.robot observes that codec difference. Observed only by a portal case (the voting screen sets or omits the whole-ballot blank mark, VotingScreen.tsx:389-451), none yet."
+    "rationale": "Read back from the ballot style published by OVCS sequent-core. Lane-core shows no output difference for an identical voter selection: the whole-ballot blank mark exists only where the voting portal offers it, so this lane uses it only there. The OVCS packed codec does react (packages/sequent-core/src/ballot_codec/multi_ballot.rs `let include_decline_to_vote = config.decline_to_vote_enabled();` includes the bit only when enabled), and packed-codec.robot observes that codec difference. Observed only by a portal case (the voting screen sets or omits the whole-ballot blank mark, packages/voting-portal/src/routes/VotingScreen.tsx `const isBlankBallotsPolicyEnabled = (): boolean => {`), none yet."
   },
   {
     "scope": "election.presentation",
@@ -129,7 +129,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-meaning.robot",
     "case": "Control base: Di declines the whole election",
-    "rationale": "Read back from the ballot style published by OVCS sequent-core. Lane-core shows no output difference for an identical voter selection: the decline mark exists only where the voting portal offers it, so this lane uses it only there. The OVCS packed codec does react (multi_ballot.rs:639-640 includes the bit only when enabled), and packed-codec.robot observes that codec difference. Observed only by a portal case (start screen offers or omits the decline control, StartScreen.tsx:83-100), none yet."
+    "rationale": "Read back from the ballot style published by OVCS sequent-core. Lane-core shows no output difference for an identical voter selection: the decline mark exists only where the voting portal offers it, so this lane uses it only there. The OVCS packed codec does react (packages/sequent-core/src/ballot_codec/multi_ballot.rs `let include_decline_to_vote = config.decline_to_vote_enabled();` includes the bit only when enabled), and packed-codec.robot observes that codec difference. Observed only by a portal case (start screen offers or omits the decline control, packages/voting-portal/src/routes/StartScreen.tsx `const declineToVotePolicy = election?.presentation?.decline_to_vote_policy`), none yet."
   },
   {
     "scope": "election.presentation",
@@ -140,7 +140,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-meaning.robot",
     "case": "Control no decline: Ed leaves both contests empty",
-    "rationale": "Read back from the ballot style published by OVCS sequent-core. Lane-core shows no output difference for an identical voter selection: the decline mark exists only where the voting portal offers it, so this lane uses it only there. The OVCS packed codec does react (multi_ballot.rs:639-640 includes the bit only when enabled), and packed-codec.robot observes that codec difference. Observed only by a portal case (start screen offers or omits the decline control, StartScreen.tsx:83-100), none yet."
+    "rationale": "Read back from the ballot style published by OVCS sequent-core. Lane-core shows no output difference for an identical voter selection: the decline mark exists only where the voting portal offers it, so this lane uses it only there. The OVCS packed codec does react (packages/sequent-core/src/ballot_codec/multi_ballot.rs `let include_decline_to_vote = config.decline_to_vote_enabled();` includes the bit only when enabled), and packed-codec.robot observes that codec difference. Observed only by a portal case (start screen offers or omits the decline control, packages/voting-portal/src/routes/StartScreen.tsx `const declineToVotePolicy = election?.presentation?.decline_to_vote_policy`), none yet."
   },
   {
     "scope": "event.presentation",
@@ -393,7 +393,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/packed-codec.robot",
     "case": "Decline enabled or disabled changes the packed plaintext of Ada's same selection",
-    "rationale": "Matched pair, codec level only: Ada's identical ordinary selection, encoded by the OVCS packed encoder (encrypt.rs:405) under two publications differing only in this setting, gives different plaintexts (multi_ballot.rs:639-640 carries the decline bit only when enabled). OVCS packed codec output differs; this is not a voter-visible effect, which still needs a portal case."
+    "rationale": "Matched pair, codec level only: Ada's identical ordinary selection, encoded by the OVCS packed encoder (packages/sequent-core/src/encrypt.rs `pub fn encode_to_plaintext_decoded_multi_contest(`) under two publications differing only in this setting, gives different plaintexts (packages/sequent-core/src/ballot_codec/multi_ballot.rs `let include_decline_to_vote = config.decline_to_vote_enabled();` carries the decline bit only when enabled). OVCS packed codec output differs; this is not a voter-visible effect, which still needs a portal case."
   },
   {
     "scope": "election.presentation",
@@ -404,7 +404,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/packed-codec.robot",
     "case": "Decline enabled or disabled changes the packed plaintext of Ada's same selection",
-    "rationale": "Matched pair, codec level only: Ada's identical ordinary selection, encoded by the OVCS packed encoder (encrypt.rs:405) under two publications differing only in this setting, gives different plaintexts (multi_ballot.rs:639-640 carries the decline bit only when enabled). OVCS packed codec output differs; this is not a voter-visible effect, which still needs a portal case."
+    "rationale": "Matched pair, codec level only: Ada's identical ordinary selection, encoded by the OVCS packed encoder (packages/sequent-core/src/encrypt.rs `pub fn encode_to_plaintext_decoded_multi_contest(`) under two publications differing only in this setting, gives different plaintexts (packages/sequent-core/src/ballot_codec/multi_ballot.rs `let include_decline_to_vote = config.decline_to_vote_enabled();` carries the decline bit only when enabled). OVCS packed codec output differs; this is not a voter-visible effect, which still needs a portal case."
   },
   {
     "scope": "election.presentation",
@@ -415,7 +415,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/packed-codec.robot",
     "case": "Whole blank ballots enabled or disabled changes the packed plaintext of Ada's same selection",
-    "rationale": "Matched pair, codec level only: Ada's identical ordinary selection, encoded by the OVCS packed encoder (encrypt.rs:405) under two publications differing only in this setting, gives different plaintexts (multi_ballot.rs:639-640 carries the whole-ballot blank bit only when enabled). OVCS packed codec output differs; this is not a voter-visible effect, which still needs a portal case."
+    "rationale": "Matched pair, codec level only: Ada's identical ordinary selection, encoded by the OVCS packed encoder (packages/sequent-core/src/encrypt.rs `pub fn encode_to_plaintext_decoded_multi_contest(`) under two publications differing only in this setting, gives different plaintexts (packages/sequent-core/src/ballot_codec/multi_ballot.rs `let include_decline_to_vote = config.decline_to_vote_enabled();` carries the whole-ballot blank bit only when enabled). OVCS packed codec output differs; this is not a voter-visible effect, which still needs a portal case."
   },
   {
     "scope": "election.presentation",
@@ -426,7 +426,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/packed-codec.robot",
     "case": "Whole blank ballots enabled or disabled changes the packed plaintext of Ada's same selection",
-    "rationale": "Matched pair, codec level only: Ada's identical ordinary selection, encoded by the OVCS packed encoder (encrypt.rs:405) under two publications differing only in this setting, gives different plaintexts (multi_ballot.rs:639-640 carries the whole-ballot blank bit only when enabled). OVCS packed codec output differs; this is not a voter-visible effect, which still needs a portal case."
+    "rationale": "Matched pair, codec level only: Ada's identical ordinary selection, encoded by the OVCS packed encoder (packages/sequent-core/src/encrypt.rs `pub fn encode_to_plaintext_decoded_multi_contest(`) under two publications differing only in this setting, gives different plaintexts (packages/sequent-core/src/ballot_codec/multi_ballot.rs `let include_decline_to_vote = config.decline_to_vote_enabled();` carries the whole-ballot blank bit only when enabled). OVCS packed codec output differs; this is not a voter-visible effect, which still needs a portal case."
   },
   {
     "scope": "election.presentation",
@@ -437,7 +437,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
     "case": "Packed Row 08: the published ballot carries blank votes warn, invalid votes warn-invalid-implicit-and-explicit, whole blank ballots enabled and decline enabled, and the tally counts its voters",
-    "rationale": "Service: with whole blank ballots enabled and contests packed, the persisted election result reports 1 whole blank ballot (Ed's, carrying the portal's mark); asserted by `${row} records ${declined} declined and ${blank_ballots} whole blank ballots` (generate_reports.rs:743-759). Row 08 is the only service row credited for this value: Packed Rows 16 and 20 have the same setting but no voter there casts a wholly blank ballot, so their 0 is not credited as the setting's effect."
+    "rationale": "Service: with whole blank ballots enabled and contests packed, the persisted election result reports 1 whole blank ballot (Ed's, carrying the portal's mark); asserted by `${row} records ${declined} declined and ${blank_ballots} whole blank ballots` (packages/velvet/src/pipes/generate_reports/generate_reports.rs `let mut reports = vec![];` > `let is_blank_ballots_enabled = multi_contest_encrypt`). Row 08 is the only service row credited for this value: Packed Rows 16 and 20 have the same setting but no voter there casts a wholly blank ballot, so their 0 is not credited as the setting's effect."
   },
   {
     "scope": "election.presentation",
@@ -448,7 +448,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
     "case": "Packed Row 12: the published ballot carries blank votes warn-only-in-review, invalid votes warn, whole blank ballots disabled and decline disabled, and the tally counts its voters",
-    "rationale": "Service: with whole blank ballots disabled the persisted election result reports no whole blank ballot count at all (results_election.blank_ballots null, generate_reports.rs:743-759), whatever the ballots; asserted by `${row} records ${declined} declined and ${blank_ballots} whole blank ballots`."
+    "rationale": "Service: with whole blank ballots disabled the persisted election result reports no whole blank ballot count at all (results_election.blank_ballots null, packages/velvet/src/pipes/generate_reports/generate_reports.rs `let mut reports = vec![];` > `let is_blank_ballots_enabled = multi_contest_encrypt`), whatever the ballots; asserted by `${row} records ${declined} declined and ${blank_ballots} whole blank ballots`."
   },
   {
     "scope": "contest.presentation",
@@ -459,7 +459,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
     "case": "Packed Row 01: the published ballot carries blank votes allowed, invalid votes allowed, whole blank ballots disabled and decline enabled, and the tally counts its voters",
-    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally of the cast ballots does not depend on this value: the warning and refusal are voting-portal behaviour (voting_screen.rs:19,142; requests/ballot-portal-1.md); Ed's empty contest is counted as an implicit blank vote."
+    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally of the cast ballots does not depend on this value: the warning and refusal are voting-portal behaviour (packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_not_allowed_next_util(`, packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_error_dialog_util(`; requests/ballot-portal-1.md); Ed's empty contest is counted as an implicit blank vote."
   },
   {
     "scope": "contest.presentation",
@@ -470,7 +470,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-service-per-contest.robot",
     "case": "Per-contest Row 06: the published ballot carries blank votes warn, invalid votes allowed, whole blank ballots disabled and decline enabled, and the tally counts its voters",
-    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally of the cast ballots does not depend on this value: the warning and refusal are voting-portal behaviour (voting_screen.rs:19,142; requests/ballot-portal-1.md); Ed's empty contest is counted as an implicit blank vote."
+    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally of the cast ballots does not depend on this value: the warning and refusal are voting-portal behaviour (packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_not_allowed_next_util(`, packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_error_dialog_util(`; requests/ballot-portal-1.md); Ed's empty contest is counted as an implicit blank vote."
   },
   {
     "scope": "contest.presentation",
@@ -481,7 +481,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
     "case": "Packed Row 11: the published ballot carries blank votes warn-only-in-review, invalid votes allowed, whole blank ballots disabled and decline enabled, and the tally counts its voters",
-    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally of the cast ballots does not depend on this value: the warning and refusal are voting-portal behaviour (voting_screen.rs:19,142; requests/ballot-portal-1.md); Ed's empty contest is counted as an implicit blank vote."
+    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally of the cast ballots does not depend on this value: the warning and refusal are voting-portal behaviour (packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_not_allowed_next_util(`, packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_error_dialog_util(`; requests/ballot-portal-1.md); Ed's empty contest is counted as an implicit blank vote."
   },
   {
     "scope": "contest.presentation",
@@ -492,7 +492,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
     "case": "Packed Row 19: the published ballot carries blank votes not-allowed, invalid votes not-allowed, whole blank ballots disabled and decline disabled, and the tally counts its voters",
-    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally of the cast ballots does not depend on this value: the warning and refusal are voting-portal behaviour (voting_screen.rs:19,142; requests/ballot-portal-1.md), and Ed casts nothing because the portal stops an empty contest."
+    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally of the cast ballots does not depend on this value: the warning and refusal are voting-portal behaviour (packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_not_allowed_next_util(`, packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_error_dialog_util(`; requests/ballot-portal-1.md), and Ed casts nothing because the portal stops an empty contest."
   },
   {
     "scope": "contest.presentation",
@@ -503,7 +503,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
     "case": "Packed Row 01: the published ballot carries blank votes allowed, invalid votes allowed, whole blank ballots disabled and decline enabled, and the tally counts its voters",
-    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally counts Bo's invalid mark as one explicit invalid vote under every value that lets him cast; the warning and refusal are voting-portal behaviour (voting_screen.rs:19,142; requests/ballot-portal-1.md)."
+    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally counts Bo's invalid mark as one explicit invalid vote under every value that lets him cast; the warning and refusal are voting-portal behaviour (packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_not_allowed_next_util(`, packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_error_dialog_util(`; requests/ballot-portal-1.md)."
   },
   {
     "scope": "contest.presentation",
@@ -514,7 +514,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-service-per-contest.robot",
     "case": "Per-contest Row 02: the published ballot carries blank votes allowed, invalid votes warn, whole blank ballots disabled and decline disabled, and the tally counts its voters",
-    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally counts Bo's invalid mark as one explicit invalid vote under every value that lets him cast; the warning and refusal are voting-portal behaviour (voting_screen.rs:19,142; requests/ballot-portal-1.md)."
+    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally counts Bo's invalid mark as one explicit invalid vote under every value that lets him cast; the warning and refusal are voting-portal behaviour (packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_not_allowed_next_util(`, packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_error_dialog_util(`; requests/ballot-portal-1.md)."
   },
   {
     "scope": "contest.presentation",
@@ -525,7 +525,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
     "case": "Packed Row 03: the published ballot carries blank votes allowed, invalid votes warn-invalid-implicit-and-explicit, whole blank ballots enabled and decline enabled, and the tally counts its voters",
-    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally counts Bo's invalid mark as one explicit invalid vote under every value that lets him cast; the warning and refusal are voting-portal behaviour (voting_screen.rs:19,142; requests/ballot-portal-1.md)."
+    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally counts Bo's invalid mark as one explicit invalid vote under every value that lets him cast; the warning and refusal are voting-portal behaviour (packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_not_allowed_next_util(`, packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_error_dialog_util(`; requests/ballot-portal-1.md)."
   },
   {
     "scope": "contest.presentation",
@@ -536,7 +536,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
     "case": "Packed Row 04: the published ballot carries blank votes allowed, invalid votes not-allowed, whole blank ballots disabled and decline enabled, and the tally counts its voters",
-    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally counts Bo's invalid mark as one explicit invalid vote under every value that lets him cast; the warning and refusal are voting-portal behaviour (voting_screen.rs:19,142; requests/ballot-portal-1.md), and here Bo casts nothing because the portal stops the invalid mark."
+    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally counts Bo's invalid mark as one explicit invalid vote under every value that lets him cast; the warning and refusal are voting-portal behaviour (packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_not_allowed_next_util(`, packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_error_dialog_util(`; requests/ballot-portal-1.md), and here Bo casts nothing because the portal stops the invalid mark."
   },
   {
     "scope": "contest.presentation",
@@ -547,7 +547,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-service-per-contest.robot",
     "case": "Per-contest Row 05: the published ballot carries blank votes allowed, invalid votes allowed-with-exclusive-explicit, whole blank ballots disabled and decline enabled, and the tally counts its voters",
-    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally counts Bo's invalid mark as one explicit invalid vote under every value that lets him cast; the warning and refusal are voting-portal behaviour (voting_screen.rs:19,142; requests/ballot-portal-1.md)."
+    "rationale": "The case asserts it with `${row} publishes the ballot it was configured with`, reading the election's ballot style published on the stack. The tally counts Bo's invalid mark as one explicit invalid vote under every value that lets him cast; the warning and refusal are voting-portal behaviour (packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_not_allowed_next_util(`, packages/sequent-core/src/util/voting_screen.rs `pub fn check_voting_error_dialog_util(`; requests/ballot-portal-1.md)."
   },
   {
     "scope": "contest.presentation",
@@ -558,7 +558,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-published-contests.robot",
     "case": "The published ballot carries write-ins allowed",
-    "rationale": "The case asserts the stored contest row and the published ballot style with `the published ballot of ${row} carries the Mayor contest setting \"${path}\" as ${value}`. Write-in text is encoded only when allowed (raw_ballot.rs:148) but no result table stores decoded write-in text, so the service effect is not observable here; the write-in field is portal behaviour."
+    "rationale": "The case asserts the stored contest row and the published ballot style with `the published ballot of ${row} carries the Mayor contest setting \"${path}\" as ${value}`. Write-in text is encoded only when allowed (packages/sequent-core/src/ballot_codec/raw_ballot.rs `if self.allow_writeins() {`) but no result table stores decoded write-in text, so the service effect is not observable here; the write-in field is portal behaviour."
   },
   {
     "scope": "contest.presentation",
@@ -580,7 +580,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-published-contests.robot",
     "case": "The published ballot carries base32 write-in text",
-    "rationale": "The case asserts the stored contest row and the published ballot style with `the published ballot of ${row} carries the Mayor contest setting \"${path}\" as ${value}`. Selects the write-in character map (character_map.rs:10); the decoded text is not stored in any result table."
+    "rationale": "The case asserts the stored contest row and the published ballot style with `the published ballot of ${row} carries the Mayor contest setting \"${path}\" as ${value}`. Selects the write-in character map (packages/sequent-core/src/ballot_codec/character_map.rs `if self.base32_writeins() {`); the decoded text is not stored in any result table."
   },
   {
     "scope": "contest.presentation",
@@ -602,7 +602,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-published-contests.robot",
     "case": "The published ballot carries three cumulative checkboxes",
-    "rationale": "The case asserts the stored contest row and the published ballot style with `the published ballot of ${row} carries the Mayor contest setting \"${path}\" as ${value}`. Bounds marks only under a cumulative counting algorithm (services/tally_sheet_import/validation.rs:25-36), not the plurality count; checkbox UI is portal behaviour."
+    "rationale": "The case asserts the stored contest row and the published ballot style with `the published ballot of ${row} carries the Mayor contest setting \"${path}\" as ${value}`. Bounds marks only under a cumulative counting algorithm (packages/windmill/src/services/tally_sheet_import/validation.rs `pub fn contest_max_marks_per_ballot(contest:`), not the plurality count; checkbox UI is portal behaviour."
   },
   {
     "scope": "contest.presentation",
@@ -624,7 +624,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-published-contests.robot",
     "case": "The published ballot carries duplicated ranks allowed with a warning",
-    "rationale": "The case asserts the stored contest row and the published ballot style with `the published ballot of ${row} carries the Mayor contest setting \"${path}\" as ${value}`. Both values make the decoder record the same error (checker.rs:285-306); only the portal's warning or prevention differs, and ranked counting is kept out of expectations while its open rule questions stand."
+    "rationale": "The case asserts the stored contest row and the published ballot style with `the published ballot of ${row} carries the Mayor contest setting \"${path}\" as ${value}`. Both values make the decoder record the same error (packages/sequent-core/src/ballot_codec/checker.rs `pub fn check_duplicated_rank_policy(`); only the portal's warning or prevention differs, and ranked counting is kept out of expectations while its open rule questions stand."
   },
   {
     "scope": "contest.presentation",
@@ -646,7 +646,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-published-contests.robot",
     "case": "The published ballot carries preference gaps allowed with a warning",
-    "rationale": "The case asserts the stored contest row and the published ballot style with `the published ballot of ${row} carries the Mayor contest setting \"${path}\" as ${value}`. Both values make the decoder record the same error (checker.rs:308-329); only the portal's warning or prevention differs."
+    "rationale": "The case asserts the stored contest row and the published ballot style with `the published ballot of ${row} carries the Mayor contest setting \"${path}\" as ${value}`. Both values make the decoder record the same error (packages/sequent-core/src/ballot_codec/checker.rs `.preference_gaps_policy`); only the portal's warning or prevention differs."
   },
   {
     "scope": "contest.presentation",
@@ -668,7 +668,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
     "case": "Packed Row 16: the published ballot carries blank votes not-allowed, invalid votes allowed, whole blank ballots enabled and decline disabled, and the tally counts its voters",
-    "rationale": "Matched pair on the stack: Packed Row 16 and Per-contest Row 17 cast the same ballots (Ada votes A, Bo marks Mayor invalid, Cy chooses the blank option; Di and Ed cast nothing) with whole blank ballots enabled. The persisted election result reports 0 whole blank ballots when contests are packed and no count at all (results_election.blank_ballots null) per contest: velvet generate_reports.rs:743-759 reports the count only for multiple-contests. The rows also differ in the invalid vote policy (allowed / warn), which changes neither who casts nor any count."
+    "rationale": "Matched pair on the stack: Packed Row 16 and Per-contest Row 17 cast the same ballots (Ada votes A, Bo marks Mayor invalid, Cy chooses the blank option; Di and Ed cast nothing) with whole blank ballots enabled. The persisted election result reports 0 whole blank ballots when contests are packed and no count at all (results_election.blank_ballots null) per contest: packages/velvet/src/pipes/generate_reports/generate_reports.rs `let mut reports = vec![];` > `let is_blank_ballots_enabled = multi_contest_encrypt` reports the count only for multiple-contests. The rows also differ in the invalid vote policy (allowed / warn), which changes neither who casts nor any count."
   },
   {
     "scope": "event.presentation",
@@ -679,7 +679,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-service-per-contest.robot",
     "case": "Per-contest Row 17: the published ballot carries blank votes not-allowed, invalid votes warn, whole blank ballots enabled and decline disabled, and the tally counts its voters",
-    "rationale": "Matched pair on the stack: Packed Row 16 and Per-contest Row 17 cast the same ballots (Ada votes A, Bo marks Mayor invalid, Cy chooses the blank option; Di and Ed cast nothing) with whole blank ballots enabled. The persisted election result reports 0 whole blank ballots when contests are packed and no count at all (results_election.blank_ballots null) per contest: velvet generate_reports.rs:743-759 reports the count only for multiple-contests. The rows also differ in the invalid vote policy (allowed / warn), which changes neither who casts nor any count."
+    "rationale": "Matched pair on the stack: Packed Row 16 and Per-contest Row 17 cast the same ballots (Ada votes A, Bo marks Mayor invalid, Cy chooses the blank option; Di and Ed cast nothing) with whole blank ballots enabled. The persisted election result reports 0 whole blank ballots when contests are packed and no count at all (results_election.blank_ballots null) per contest: packages/velvet/src/pipes/generate_reports/generate_reports.rs `let mut reports = vec![];` > `let is_blank_ballots_enabled = multi_contest_encrypt` reports the count only for multiple-contests. The rows also differ in the invalid vote policy (allowed / warn), which changes neither who casts nor any count."
   },
   {
     "scope": "candidate.presentation",
@@ -690,7 +690,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
     "case": "Packed Row 13: the published ballot carries blank votes warn-only-in-review, invalid votes warn-invalid-implicit-and-explicit, whole blank ballots disabled and decline enabled, and the tally counts its voters",
-    "rationale": "Cy makes one selection, the option authored is_explicit_blank true: the persisted tally counts it as an explicit blank vote (explicit blank=1, Blank vote option=1) and not as a candidate vote (velvet counting_algorithm/utils.rs:81-116, tally.rs:175-219)."
+    "rationale": "Cy makes one selection, the option authored is_explicit_blank true: the persisted tally counts it as an explicit blank vote (explicit blank=1, Blank vote option=1) and not as a candidate vote (packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs `pub fn classify_ballot(`, packages/velvet/src/pipes/do_tally/tally.rs `let candidate_result: Vec<CandidateResult> = contest`)."
   },
   {
     "scope": "candidate.presentation",
@@ -712,7 +712,7 @@
     "kind": "configurable",
     "suite": "scripts/e2e/robot/battery/ballot/ballot-service-packed.robot",
     "case": "Packed Row 13: the published ballot carries blank votes warn-only-in-review, invalid votes warn-invalid-implicit-and-explicit, whole blank ballots disabled and decline enabled, and the tally counts its voters",
-    "rationale": "Bo marks the option authored is_explicit_invalid true: the persisted tally counts one explicit invalid vote (explicit invalid=1, Invalid vote option=1) outside the valid votes (velvet utils.rs:81-116, plaintext.rs:96 is_invalid)."
+    "rationale": "Bo marks the option authored is_explicit_invalid true: the persisted tally counts one explicit invalid vote (explicit invalid=1, Invalid vote option=1) outside the valid votes (packages/velvet/src/pipes/do_tally/counting_algorithm/utils.rs `if vote.is_explicit_invalid {`, packages/sequent-core/src/plaintext.rs `pub fn is_invalid(&self) -> bool {` is_invalid)."
   },
   {
     "scope": "candidate.presentation",
