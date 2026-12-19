@@ -14,7 +14,14 @@
 //! cargo run --release --example ballot_box_load -- sequence --event <id>
 //! cargo run --release --example ballot_box_load -- settle --event <id>
 //! cargo run --release --example ballot_box_load -- reads --event <id>
+//! cargo run --release --example ballot_box_load -- trellis-accept --clients 2000
 //! ```
+//!
+//! `trellis-accept` is a prototype (meta#15967): a vote is accepted only once its
+//! signed cast-vote record, whose artifact is the ballot itself, is appended to the
+//! event's Trellis board. No ballot is stored anywhere else; `ballot_box_voter` keeps
+//! only each voter's count for the revote and area rules. One appender per board
+//! appends the votes that arrived meanwhile in one transaction.
 //!
 //! Voters are named `voter-<n>`, and each votes in one area, chosen from its number.
 
@@ -27,12 +34,13 @@ use electoral_log::adapters::ballot_box_reads::{
     tally_ballots_query, BallotIdMatch, BucketRange, IpBallotsFilter,
 };
 use electoral_log::adapters::console::{ConsoleFilters, ConsoleTable, PageOrder, PageRequest};
-use electoral_log::adapters::postgres::{PostgresConnection, PostgresStore};
+use electoral_log::adapters::postgres::{append_in, PostgresConnection, PostgresStore};
 use electoral_log::messages::message::{Message, SigningData};
 use electoral_log::messages::newtypes::{
     CastVoteHash, ElectionIdString, EventIdString, PseudonymHash, VoterCountryString,
     VoterIpString, VotingChannelString,
 };
+use electoral_log::messages::statement::{Statement, StatementBody, StatementHead};
 use electoral_log::ports::ElectoralLogStore;
 use electoral_log::LogEntry;
 use sha2::{Digest, Sha512};
@@ -40,6 +48,7 @@ use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinSet;
 use uuid::Uuid;
 use voting_crypto::signing::SigningKey;
@@ -86,6 +95,28 @@ enum Command {
     },
     /// Time the reads of an event's ballot box.
     Reads(ReadsArgs),
+    /// Prototype: accept votes by appending each one's signed record, with the
+    /// ballot as its artifact, to the event's Trellis board, and nowhere else.
+    TrellisAccept(TrellisArgs),
+}
+
+#[derive(Args)]
+struct TrellisArgs {
+    #[command(flatten)]
+    accept: AcceptArgs,
+    /// Most votes one append takes.
+    #[arg(long, default_value_t = 2_000)]
+    batch: usize,
+    /// How long an appender waits for more votes once it has one, in milliseconds.
+    #[arg(long, default_value_t = 5)]
+    wait_ms: u64,
+    /// Appenders taking batches at once from each board's votes; their appends to
+    /// one board take turns.
+    #[arg(long, default_value_t = 1)]
+    appenders: usize,
+    /// Boards the event's votes are spread over, each voter's always to the same one.
+    #[arg(long, default_value_t = 1)]
+    boards: usize,
 }
 
 #[derive(Args)]
@@ -794,12 +825,14 @@ async fn main() -> Result<()> {
         .unwrap_or_else(|| connection.database().to_string());
     let pool = match &cli.command {
         Command::Accept(args) => args.clients + 4,
+        Command::TrellisAccept(args) => args.appenders * args.boards.max(1) + 4,
         _ => 8,
     };
     let store = connection.store_of(&database, pool)?;
     store.initialize().await?;
     match cli.command {
         Command::Accept(args) => accept(store, args).await,
+        Command::TrellisAccept(args) => trellis_accept(store, args).await,
         Command::Sequence {
             event,
             board,
@@ -821,4 +854,437 @@ async fn main() -> Result<()> {
         }
         Command::Reads(args) => reads(store, args).await,
     }
+}
+
+/// A vote on its way to the board: its signed record and the client waiting for it.
+struct TrellisVote {
+    election: String,
+    voter: String,
+    area: String,
+    ballot_id: String,
+    entry: LogEntry,
+    accepted: oneshot::Sender<bool>,
+}
+
+/// Where an appender's time went, in total over its batches.
+#[derive(Default)]
+struct AppendTimes {
+    batches: u64,
+    votes: u64,
+    voters: Duration,
+    append: Duration,
+    commit: Duration,
+}
+
+/// The voters' counts for a batch's votes, under the rules of `ACCEPT`: the votes
+/// that may be cast come back by Ballot ID. One statement may update a voter once,
+/// so a batch holds at most one vote per voter and election.
+const TRELLIS_VOTERS: &str = r#"
+INSERT INTO ballot_box_voter AS v
+    (election_event_id, election_id, voter_id, area_id, votes, last_ballot_id, updated_at)
+SELECT $1::text::uuid, e::uuid, voter, a::uuid, 1, b, now()
+FROM UNNEST($2::text[], $3::text[], $4::text[], $5::text[]) AS u(e, voter, a, b)
+ON CONFLICT (election_event_id, election_id, voter_id) DO UPDATE
+    SET votes = v.votes + 1,
+        area_id = EXCLUDED.area_id,
+        last_ballot_id = EXCLUDED.last_ballot_id,
+        updated_at = EXCLUDED.updated_at
+    WHERE (v.votes = 0 OR v.area_id = EXCLUDED.area_id)
+      AND ($6::integer = 0 OR v.votes < $6::integer)
+RETURNING last_ballot_id
+"#;
+
+/// The signed cast-vote record of a ballot, carrying the ballot as its artifact:
+/// the statement commits to the ballot's hash, and the record's leaf to its bytes.
+#[allow(clippy::too_many_arguments)]
+fn trellis_record(
+    event: &str,
+    election: &str,
+    area: &str,
+    voter: &str,
+    content: &str,
+    ip: &str,
+    sender: &SigningKey,
+    system: &SigningKey,
+) -> Result<(String, LogEntry)> {
+    let hash: [u8; 64] = Sha512::digest(content.as_bytes()).into();
+    let pseudonym: [u8; 64] = Sha512::digest(voter.as_bytes()).into();
+    let ballot_id = hex::encode(&hash[..32]);
+    let body = StatementBody::CastVoteWithChannel(
+        ElectionIdString(Some(election.to_string())),
+        PseudonymHash::new(pseudonym),
+        CastVoteHash::new(hash),
+        VoterIpString(format!("ip: {ip}")),
+        VoterCountryString("country: ES".to_string()),
+        VotingChannelString("ONLINE".to_string()),
+    );
+    let head = StatementHead::from_body(EventIdString(event.to_string()), &body);
+    let message = Message::sign(
+        Statement::new(head, body),
+        Some(content.as_bytes().to_vec()),
+        sender,
+        voter,
+        system,
+        Some(voter.to_string()),
+        Some(voter.to_string()),
+        Some(election.to_string()),
+        Some(area.to_string()),
+        Some(ballot_id.clone()),
+    )?;
+    let entry = LogEntry {
+        delivery_id: format!("ballot:{event}:{ballot_id}"),
+        message: (&message).try_into()?,
+    };
+    Ok((ballot_id, entry))
+}
+
+async fn trellis_client(
+    plan: Arc<Plan>,
+    counters: Arc<Counters>,
+    keys: Arc<(SigningKey, SigningKey)>,
+    boards: Vec<mpsc::Sender<TrellisVote>>,
+    number: u64,
+) -> ClientReport {
+    let seed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_nanos() as u64)
+        .unwrap_or_default();
+    let mut rng = Rng::new(number.wrapping_mul(7919) ^ seed);
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut content: Vec<u8> = (0..plan.bytes)
+        .map(|_| alphabet[rng.below(alphabet.len() as u64) as usize])
+        .collect();
+    let mut report = ClientReport::default();
+    let mut next = Instant::now();
+    while Instant::now() < plan.deadline {
+        if let Some(interval) = plan.interval {
+            let now = Instant::now();
+            if next > now {
+                tokio::time::sleep(next - now).await;
+            }
+            next += interval;
+        }
+        let n = rng.below(plan.voters);
+        let voter = voter_id(n);
+        let election = plan.elections[rng.below(plan.elections.len() as u64) as usize].clone();
+        let area = plan.areas[(n % plan.areas.len() as u64) as usize].clone();
+        // Each ballot differs, as encrypted ballots do, so each has its own hash.
+        for byte in content.iter_mut().take(16) {
+            *byte = alphabet[rng.below(alphabet.len() as u64) as usize];
+        }
+        let text = std::str::from_utf8(&content).unwrap_or_default();
+        let ip = format!("192.0.2.{}", n % 250);
+        let started = Instant::now();
+        let record = trellis_record(
+            &plan.event,
+            &election,
+            &area,
+            &voter,
+            text,
+            &ip,
+            &keys.0,
+            &keys.1,
+        );
+        let (ballot_id, entry) = match record {
+            Ok(record) => record,
+            Err(error) => {
+                if counters.errors.fetch_add(1, Ordering::Relaxed) < PRINTED_ERRORS {
+                    eprintln!("signing failed: {error:#}");
+                }
+                continue;
+            }
+        };
+        let (accepted, outcome) = oneshot::channel();
+        let vote = TrellisVote {
+            election,
+            voter,
+            area,
+            ballot_id,
+            entry,
+            accepted,
+        };
+        if boards[(n % boards.len() as u64) as usize]
+            .send(vote)
+            .await
+            .is_err()
+        {
+            break;
+        }
+        match outcome.await {
+            Ok(true) => {
+                report
+                    .latencies
+                    .push(started.elapsed().as_micros().min(u32::MAX as u128) as u32);
+                counters.accepted.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(false) => {
+                report.too_many += 1;
+                counters.refused.fetch_add(1, Ordering::Relaxed);
+            }
+            Err(_) => {
+                counters.errors.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+    report
+}
+
+/// Take the votes that arrived, at most `batch`, waiting up to `wait` for more once
+/// one is there. A vote of a voter already in the batch waits for the next one.
+async fn next_batch(
+    votes: &tokio::sync::Mutex<mpsc::Receiver<TrellisVote>>,
+    held: &mut Vec<TrellisVote>,
+    batch: usize,
+    wait: Duration,
+) -> Option<Vec<TrellisVote>> {
+    let mut taken: Vec<TrellisVote> = Vec::with_capacity(batch);
+    let mut keys = std::collections::HashSet::new();
+    let mut later = Vec::new();
+    for vote in held.drain(..) {
+        if taken.len() < batch && keys.insert((vote.election.clone(), vote.voter.clone())) {
+            taken.push(vote);
+        } else {
+            later.push(vote);
+        }
+    }
+    *held = later;
+    let mut receiver = votes.lock().await;
+    if taken.is_empty() {
+        taken.push(receiver.recv().await?);
+        keys.insert((taken[0].election.clone(), taken[0].voter.clone()));
+    }
+    let deadline = tokio::time::Instant::now() + wait;
+    while taken.len() < batch {
+        let vote = match receiver.try_recv() {
+            Ok(vote) => vote,
+            Err(_) => match tokio::time::timeout_at(deadline, receiver.recv()).await {
+                Ok(Some(vote)) => vote,
+                _ => break,
+            },
+        };
+        if keys.insert((vote.election.clone(), vote.voter.clone())) {
+            taken.push(vote);
+        } else {
+            held.push(vote);
+        }
+    }
+    Some(taken)
+}
+
+async fn trellis_appender(
+    store: PostgresStore,
+    board: String,
+    event: String,
+    allowed_votes: i32,
+    votes: Arc<tokio::sync::Mutex<mpsc::Receiver<TrellisVote>>>,
+    batch: usize,
+    wait: Duration,
+) -> Result<AppendTimes> {
+    let mut times = AppendTimes::default();
+    let mut held = Vec::new();
+    let mut client = store.client().await?;
+    let voters_statement = client.prepare(TRELLIS_VOTERS).await?;
+    while let Some(taken) = next_batch(&votes, &mut held, batch, wait).await {
+        let tx = client.transaction().await?;
+        let phase = Instant::now();
+        let column = |field: fn(&TrellisVote) -> &String| -> Vec<&str> {
+            taken.iter().map(|vote| field(vote).as_str()).collect()
+        };
+        let rows = tx
+            .query(
+                &voters_statement,
+                &[
+                    &event,
+                    &column(|vote| &vote.election),
+                    &column(|vote| &vote.voter),
+                    &column(|vote| &vote.area),
+                    &column(|vote| &vote.ballot_id),
+                    &allowed_votes,
+                ],
+            )
+            .await?;
+        let allowed: std::collections::HashSet<String> = rows
+            .iter()
+            .map(|row| row.try_get::<_, String>(0))
+            .collect::<Result<_, _>>()?;
+        times.voters += phase.elapsed();
+        let (cast, refused): (Vec<_>, Vec<_>) = taken
+            .into_iter()
+            .partition(|vote| allowed.contains(&vote.ballot_id));
+        let entries: Vec<LogEntry> = cast.iter().map(|vote| vote.entry.clone()).collect();
+        let phase = Instant::now();
+        append_in(&tx, &board, &entries).await?;
+        times.append += phase.elapsed();
+        let phase = Instant::now();
+        tx.commit().await?;
+        times.commit += phase.elapsed();
+        times.batches += 1;
+        times.votes += cast.len() as u64;
+        for vote in cast {
+            let _ = vote.accepted.send(true);
+        }
+        for vote in refused {
+            let _ = vote.accepted.send(false);
+        }
+    }
+    Ok(times)
+}
+
+async fn trellis_accept(store: PostgresStore, args: TrellisArgs) -> Result<()> {
+    let accept = args.accept;
+    let event = Uuid::new_v4().to_string();
+    store.create_ballot_box(&event).await?;
+    let boards: Vec<String> = (0..args.boards.max(1))
+        .map(|n| format!("loadtest{}b{n}", event.replace('-', "")))
+        .collect();
+    for board in &boards {
+        store.create_board(board).await?;
+    }
+    let board = boards.join(",");
+    let elections: Vec<String> = (0..accept.election_count)
+        .map(|n| derived_uuid(&format!("{event}:election"), n))
+        .collect();
+    let areas: Vec<String> = (0..accept.area_count)
+        .map(|n| derived_uuid(&format!("{event}:area"), n))
+        .collect();
+    println!(
+        "trellis-accept, event {event}, board {board}: {} elections, {} areas, {} voters, \
+         {} clients, {} bytes, {} s, batches of up to {} waiting {} ms, {} appenders",
+        elections.len(),
+        areas.len(),
+        accept.voters,
+        accept.clients,
+        accept.bytes,
+        accept.seconds,
+        args.batch,
+        args.wait_ms,
+        args.appenders
+    );
+    let size_query = "SELECT pg_total_relation_size('electoral_log_messages') \
+         + pg_total_relation_size('trellis_leaves') + pg_total_relation_size('trellis_nodes')";
+    let size_before: i64 = store
+        .client()
+        .await?
+        .query_one(size_query, &[])
+        .await?
+        .try_get(0)?;
+    let started = Instant::now();
+    let plan = Arc::new(Plan {
+        event: event.clone(),
+        elections,
+        areas,
+        voters: accept.voters,
+        allowed_votes: accept.allowed_votes,
+        bytes: accept.bytes,
+        deadline: started + Duration::from_secs(accept.seconds),
+        interval: accept
+            .rate
+            .map(|rate| Duration::from_secs_f64(accept.clients as f64 / rate)),
+    });
+    let counters = Arc::new(Counters::default());
+    let keys = Arc::new((SigningKey::generate()?, SigningKey::generate()?));
+    let mut senders = Vec::new();
+    let mut appenders = JoinSet::new();
+    for name in &boards {
+        let (sender, receiver) = mpsc::channel(accept.clients.max(args.batch) * 2);
+        senders.push(sender);
+        let receiver = Arc::new(tokio::sync::Mutex::new(receiver));
+        for _ in 0..args.appenders {
+            appenders.spawn(trellis_appender(
+                store.clone(),
+                name.clone(),
+                event.clone(),
+                accept.allowed_votes,
+                receiver.clone(),
+                args.batch,
+                Duration::from_millis(args.wait_ms),
+            ));
+        }
+    }
+    let mut clients = JoinSet::new();
+    for number in 0..accept.clients {
+        clients.spawn(trellis_client(
+            plan.clone(),
+            counters.clone(),
+            keys.clone(),
+            senders.clone(),
+            number as u64,
+        ));
+    }
+    drop(senders);
+
+    let mut last = (started, 0u64);
+    while Instant::now() < plan.deadline {
+        let wake = (last.0 + Duration::from_secs(accept.report_every)).min(plan.deadline);
+        tokio::time::sleep_until(wake.into()).await;
+        let accepted = counters.accepted.load(Ordering::Relaxed);
+        let now = Instant::now();
+        println!(
+            "{:>5.0} s: {:>8.0} votes/s, {:>9} accepted, {:>7} refused, {:>4} errors",
+            (now - started).as_secs_f64(),
+            (accepted - last.1) as f64 / (now - last.0).as_secs_f64(),
+            accepted,
+            counters.refused.load(Ordering::Relaxed),
+            counters.errors.load(Ordering::Relaxed),
+        );
+        last = (now, accepted);
+    }
+    let mut latencies = Vec::new();
+    let mut refused = 0;
+    while let Some(report) = clients.join_next().await {
+        let report = report?;
+        latencies.extend(report.latencies);
+        refused += report.too_many;
+    }
+    let elapsed = started.elapsed().as_secs_f64();
+    let mut times = AppendTimes::default();
+    while let Some(result) = appenders.join_next().await {
+        let part = result??;
+        times.batches += part.batches;
+        times.votes += part.votes;
+        times.voters += part.voters;
+        times.append += part.append;
+        times.commit += part.commit;
+    }
+    latencies.sort_unstable();
+    let busy = (times.voters + times.append + times.commit)
+        .as_secs_f64()
+        .max(1e-9);
+    let size_after: i64 = store
+        .client()
+        .await?
+        .query_one(size_query, &[])
+        .await?
+        .try_get(0)?;
+    let board_size: i64 = store
+        .client()
+        .await?
+        .query_one(
+            "SELECT COALESCE(sum(size), 0)::bigint FROM trellis_logs WHERE name = ANY($1)",
+            &[&boards],
+        )
+        .await?
+        .try_get(0)?;
+    println!(
+        "summary: {} accepted in {:.1} s = {:.0} votes/s; latency ms p50 {:.2} p95 {:.2} p99 {:.2} max {:.2}; \
+         {} refused; {} errors; {} batches of {:.0} votes on average; appender time: voters {:.0} %, \
+         append {:.0} %, commit {:.0} %; board holds {} records; log tables grew {:.0} bytes per vote",
+        latencies.len(),
+        elapsed,
+        latencies.len() as f64 / elapsed,
+        percentile(&latencies, 0.50),
+        percentile(&latencies, 0.95),
+        percentile(&latencies, 0.99),
+        percentile(&latencies, 1.0),
+        refused,
+        counters.errors.load(Ordering::Relaxed),
+        times.batches,
+        times.votes as f64 / times.batches.max(1) as f64,
+        100.0 * times.voters.as_secs_f64() / busy,
+        100.0 * times.append.as_secs_f64() / busy,
+        100.0 * times.commit.as_secs_f64() / busy,
+        board_size,
+        (size_after - size_before) as f64 / (times.votes.max(1)) as f64,
+    );
+    Ok(())
 }
