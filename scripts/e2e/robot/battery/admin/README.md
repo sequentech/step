@@ -60,7 +60,7 @@ and MUI is `@mui/material` 7.3.2 (versions from `packages/yarn.lock`).
 |---|---|---|
 | Sign-in page | `#kc-login`, `input[name=username]`, `input[name=password]` | step-robot's browser session, `keycloak_login` |
 | Email code step | `#kc-message-code-login-form`, first `.otp-input`, `#kc-form-submit` | `packages/keycloak-extensions/message-otp-authenticator/src/main/resources/theme-resources/templates/message-otp.login.ftl:17`, `:35`, `:47` |
-| Code value | the authenticator's test mode, switched on for the sign-in only and restored | as the stack bootstrap enrolls the administrator: `scripts/e2e/journeys/bootstrap.py:109-163` |
+| Code value | the authenticator's test mode, switched on for the sign-in only and restored | as the stack bootstrap enrolls the administrator: `enroll_mfa` in step-robot's `src/tools/bootstrap.rs` (`step-robot bootstrap`) |
 | Portal loaded | `#root .layout` | `public/index.html:142`; `ra-ui-materialui/src/layout/Layout.tsx:50` |
 | Sidebar | `.RaSidebar-paper` | `components/menu/CustomSidebar.tsx:42-46` |
 | Event search | the sidebar text field labelled `Search`, filled with the event's English name; the tree keeps an event whose name matches, with its whole subtree | `components/menu/items/ElectionEvents.tsx:705-711`, filter `:192-213`, names `:466-508`; label `translations/en.ts:1796` |
