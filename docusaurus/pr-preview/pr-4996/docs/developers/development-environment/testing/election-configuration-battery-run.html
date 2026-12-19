@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.9.2">
 <title data-rh="true">Running the election configuration battery | Sequent Online Voting</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Running the election configuration battery | Sequent Online Voting"><meta data-rh="true" name="description" content="--&gt;"><meta data-rh="true" property="og:description" content="--&gt;"><link data-rh="true" rel="icon" href="/docusaurus/pr-preview/pr-4996/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="en"><link data-rh="true" rel="alternate" href="https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Running the election configuration battery","item":"https://sequentech.github.io/docusaurus/pr-preview/pr-4996/docs/developers/development-environment/testing/election-configuration-battery-run"}]}</script><link rel="stylesheet" href="/docusaurus/pr-preview/pr-4996/assets/css/styles.871bebf1.css">
-<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.f4dad4aa.js" defer="defer"></script>
+<script src="/docusaurus/pr-preview/pr-4996/assets/js/runtime~main.46c29f01.js" defer="defer"></script>
 <script src="/docusaurus/pr-preview/pr-4996/assets/js/main.ce7f8661.js" defer="defer"></script>
 </head>
 <body class="navigation-with-keyboard">
@@ -139,10 +139,14 @@ to those battery directories; an entry may also name one suite file, such as
 <code>--exclude TAG</code> and <code>--test NAME</code> narrow every lane. A selection that picks no case fails, in the
 dry run and after the run. <code>--skip-images</code> and <code>--skip-build</code> reuse what an earlier run built.
 <code>--build-only</code> builds and stops. <code>--keep</code> leaves the stack running and prints the command that
-removes it, <code>STEP_E2E_PROJECT=&lt;name&gt; STEP_E2E_OUTPUT_DIR=&lt;results&gt; STEP_E2E_STEP_ROBOT=&lt;its step-robot&gt; scripts/e2e/run-battery.sh --down</code>. <code>--down</code> uses that step-robot, or the one the kept
-run recorded in its results, or <code>STEP_E2E_BIN_DIR</code>&#x27;s, provided it has <code>project-lock</code>; with none of
-them it takes the same project lock with <code>flock(1)</code> (<code>scripts/e2e/flock-claim.sh</code>) and removes
-the stack all the same, without building anything.</p>
+removes it, <code>STEP_E2E_PROJECT=&lt;name&gt; STEP_E2E_OUTPUT_DIR=&lt;results&gt; STEP_E2E_STEP_ROBOT=&lt;its step-robot&gt; scripts/e2e/run-battery.sh --down</code>. <code>--down</code> checks the project&#x27;s name first, then
+uses that step-robot, or the one the kept run recorded in its results, or <code>STEP_E2E_BIN_DIR</code>&#x27;s,
+provided it has <code>project-lock</code>. It runs the recorded one only when the record and the file it
+names are the user&#x27;s own and the file lies in this checkout&#x27;s bin or cargo target directory: the
+results directory is written by other processes too. With none of them it takes the same project
+lock with <code>flock(1)</code> (<code>scripts/e2e/flock-claim.sh</code>) and removes the stack all the same. It never
+builds anything: without <code>flock(1)</code> either it prints what is missing and the commands that remove
+the stack by hand (<code>docker compose --project-name &lt;name&gt; down --volumes --remove-orphans</code>).</p>
 <p><code>STEP_E2E_LANE_MINUTES</code> gives each lane a budget: past it the lane&#x27;s step-robot is interrupted
 (it stops after the running case and fails the cases left), and the lane fails even when every case
 it ran passed. A lane that ended on its own as the budget ran out (the interrupt found no container)
