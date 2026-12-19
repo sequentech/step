@@ -20,6 +20,27 @@ use windmill::services::electoral_log_queue::DispatcherSettings;
 use windmill::services::probe::{setup_probe, AppName};
 use windmill::services::tasks_semaphore::init_semaphore;
 
+// jemalloc returns freed memory to the operating system after its decay time
+// (about 10 s by default). With glibc malloc the worker's resident memory only
+// grew after each large task (tally, imports): the memory had been freed, but it
+// stayed in the many per-thread arenas created by the tokio and rayon threads.
+// The defaults are kept on purpose; jemalloc can still be tuned at run time with
+// `_RJEM_MALLOC_CONF` (the crate builds jemalloc with the `_rjem_` prefix).
+#[cfg(all(feature = "jemalloc", target_os = "linux", target_env = "gnu"))]
+#[global_allocator]
+static GLOBAL_ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
+/// Name of the global allocator compiled into this binary, logged at start.
+const ALLOCATOR_NAME: &str = if cfg!(all(
+    feature = "jemalloc",
+    target_os = "linux",
+    target_env = "gnu"
+)) {
+    "jemalloc"
+} else {
+    "system"
+};
+
 fn get_queue_name(queue: Queue) -> String {
     let slug = std::env::var("ENV_SLUG")
         .with_context(|| "missing env var ENV_SLUG")
@@ -43,7 +64,8 @@ enum CeleryOpt {
         task_max_retries: u32,
         #[arg(short, long, default_value = "5")]
         broker_connection_max_retries: u32,
-        #[arg(short = 'H', long, default_value = "10")]
+        /// AMQP heartbeat in seconds (the broker may negotiate it down).
+        #[arg(short = 'H', long, default_value_t = celery_cfg::DEFAULT_HEARTBEAT_SECS)]
         heartbeat: u16,
         #[arg(short, long)]
         worker_threads: Option<usize>,
@@ -97,6 +119,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 async fn async_main(opt: CeleryOpt) -> Result<()> {
     init_log(true);
+    event!(Level::INFO, "Memory allocator: {ALLOCATOR_NAME}");
     setup_probe(AppName::WINDMILL).await;
 
     let cpus = celery_cfg::get_worker_threads();
@@ -157,4 +180,26 @@ async fn async_main(opt: CeleryOpt) -> Result<()> {
         }
     };
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allocator_name_matches_the_compiled_allocator() {
+        let expected = if cfg!(all(
+            feature = "jemalloc",
+            target_os = "linux",
+            target_env = "gnu"
+        )) {
+            "jemalloc"
+        } else {
+            "system"
+        };
+        assert_eq!(ALLOCATOR_NAME, expected);
+        // Allocate and free through the global allocator.
+        let buffer = vec![7u8; 1 << 20];
+        assert_eq!(buffer.iter().map(|b| *b as usize).sum::<usize>(), 7 << 20);
+    }
 }

@@ -165,6 +165,24 @@ Configure advanced system behaviors for this Election Event.
   - **Single Contests**: Encrypt contests individually.
   - **Multiple Contests**: Encrypt multiple contests together to enable ballot-level audit.
 - **Lockdown Status**: When enabled, no changes can be made to this Election Event. This action is irreversible.
+- **Convert tally reports to PDF**: **Convert** (the default) or **Don't
+  convert**. After each tally, every results report is also converted to PDF
+  and the tally archive is exported with them. The tally writes one report per
+  area and contest, so in an event with many areas this conversion can take
+  longer than the tally itself. With **Don't convert** the reports stay in HTML:
+  results, the results database and the exported archive are otherwise the
+  same, and the archive simply has no PDFs. Each tally uses the value set when
+  it was started.
+- **Tally reports**: **All reports** (the default) or **Without area
+  reports**. Each tally renders one report per contest and one per election,
+  and also one per area and contest, one per area and, when the election
+  generates it, a consolidated report of all areas. In an event with many
+  areas, rendering and storing the reports of each area can take longer than
+  the tally itself. With **Without area reports** the tally renders only the
+  per-contest and per-election reports, which are the same as with **All
+  reports**. Results are still computed and stored for every area, and the
+  results database is complete; areas simply have no report to download.
+  Each tally uses the value set when it was started.
 - **Voting Portal Countdown Policy**:
   - Define the session timeout duration in seconds.
   - Configure the countdown warning and logout alert thresholds.
@@ -320,3 +338,18 @@ Configure advanced system behaviors for this Election Event.
   - **Disabled Weighted Voting**: Disable weighted voting.
 - **Delegate Voting Policy**:
   - Allows for voters to delegate their vote to another voter. An additional column needs to be included in the voters imported csv with the name `delegate-vote-to` with the username of the voter to delgate the vote to.
+- **Tally Partial Results Policy**: when a tally recomputes its results while
+  the trustees are still decrypting.
+  - **Update on each run** (the default): every time the trustees post more
+    decrypted batches, the tally recomputes the results, the results tables and
+    the result reports from what has been decrypted so far, so the tally screen
+    shows partial results as they come in. This suits most events.
+  - **Only when complete**: while batches are still being decrypted, the tally
+    only updates its progress and logs; the results, results tables and
+    reports are computed once, when every batch is in. Use it for events with
+    many areas and contests, where computing the results takes long enough
+    that redoing it for each new set of batches delays the final result.
+    Recounts and tie-break re-runs always recompute the results.
+
+  Each tally uses the value set when it was created; changing the policy
+  doesn't affect a tally already under way.

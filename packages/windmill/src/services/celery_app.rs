@@ -122,6 +122,13 @@ impl Queue {
     }
 }
 
+/// AMQP heartbeat proposed to the broker, in seconds. The broker drops a
+/// connection after two missed heartbeats, so this bounds how long the process
+/// may go without answering one. Long CPU-bound task sections run off the
+/// async workers, but a short scheduling hiccup must not cost the connection
+/// (and with it every task received and not yet finished).
+pub const DEFAULT_HEARTBEAT_SECS: u16 = 60;
+
 /// The main struct for global Celery configuration.
 /// Set at-most once; either by command line options during startup or falls back to defaults.
 pub struct CeleryConfig {
@@ -140,7 +147,7 @@ static CELERY_CONFIG: LazyLock<RwLock<CeleryConfig>> = LazyLock::new(|| {
         acks_late: true,
         task_max_retries: 4,
         broker_connection_max_retries: 5,
-        heartbeat_secs: 10,
+        heartbeat_secs: DEFAULT_HEARTBEAT_SECS,
     })
 });
 

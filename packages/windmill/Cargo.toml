@@ -16,7 +16,12 @@ name = "generate-logs"
 path = "external-bin/generate_logs.rs"
 
 [features]
-default = ["fips_full"]
+default = ["fips_full", "jemalloc"]
+# Use jemalloc as the global allocator of the worker binary (`main`). It only
+# takes effect on Linux with glibc; on other targets (macOS, musl, Windows) the
+# worker keeps the system allocator. Build with `--no-default-features
+# --features fips_full` to use the system allocator on Linux too.
+jemalloc = ["dep:tikv-jemallocator"]
 fips_core = ["dep:postgres-openssl", "dep:openssl", "dep:ecies"]
 fips_full = ["dep:postgres-openssl", "dep:openssl", "dep:ecies"]
 
@@ -31,6 +36,7 @@ anyhow = "1.0"
 tempfile = "3.15"
 fs_extra = "1.3"
 flate2 = "1.0"
+crc32fast = "1.4"
 tar = "0.4"
 graphql_client = "0.14"
 rust-s3 = "0.35"
@@ -114,6 +120,10 @@ regex = { version = "1.10" }
 futures = "0.3"
 # for hashing passwords in import users
 sha2 = "0.10"
+# for encrypting result documents in the format of `openssl enc -aes-256-cbc -md md5`
+aes = "0.8"
+cbc = "0.1"
+md-5 = "0.10"
 ring = "0.17"
 # serializing
 hex = "0.4"
@@ -135,6 +145,11 @@ rust_xlsxwriter = "0.90.0"
 # Google Calendar API
 google-calendar3 = { version = "6.0.0", features = ["yup-oauth2"] }
 rustls = { version = "0.23.32", features = ["ring"] }
+
+# Global allocator of the worker binary (feature `jemalloc`). Same version as
+# braid. Linux with glibc only; see `src/bin/main.rs`.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+tikv-jemallocator = { version = "0.6", optional = true }
 
 [dev-dependencies]
 dhat = "0.3"

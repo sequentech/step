@@ -11659,6 +11659,7 @@ dependencies = [
 name = "windmill"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "anyhow",
  "async-trait",
  "aws-config",
@@ -11669,11 +11670,13 @@ dependencies = [
  "aws-smithy-types",
  "b3",
  "base64 0.22.1",
+ "cbc",
  "celery",
  "cfg-if",
  "chrono",
  "clap",
  "config 0.15.19",
+ "crc32fast",
  "croner",
  "csv",
  "dashmap",
@@ -11697,6 +11700,7 @@ dependencies = [
  "lapin",
  "lettre",
  "lopdf 0.38.0",
+ "md-5 0.10.6",
  "num_cpus",
  "once_cell",
  "openssl",
@@ -11728,6 +11732,7 @@ dependencies = [
  "tar",
  "tempfile",
  "thiserror 2.0.17",
+ "tikv-jemallocator",
  "time",
  "tokio",
  "tokio-postgres",

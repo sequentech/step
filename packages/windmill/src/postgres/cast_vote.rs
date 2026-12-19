@@ -512,6 +512,134 @@ pub async fn count_unresolved_cast_votes(
     Ok(row.get("count"))
 }
 
+/// The number of `in-progress` votes of each (election, area) of an event
+/// that has any, as [`count_unresolved_cast_votes`] counts them for one area.
+/// An absent key means zero. One query instead of one per area: an event can
+/// have tens of thousands of areas, and the tally checks them on every run.
+#[instrument(skip(hasura_transaction), err)]
+pub async fn count_unresolved_cast_votes_by_area(
+    hasura_transaction: &Transaction<'_>,
+    tenant_id: &Uuid,
+    election_event_id: &Uuid,
+) -> Result<HashMap<(Uuid, Uuid), i64>> {
+    let unresolved_status = CastVoteStatus::InProgress.to_string();
+    let statement = hasura_transaction
+        .prepare(
+            r#"
+                SELECT election_id, area_id, COUNT(*) AS count
+                FROM sequent_backend.cast_vote
+                WHERE
+                    tenant_id = $1 AND
+                    election_event_id = $2 AND
+                    status = $3 AND
+                    election_id IS NOT NULL AND
+                    area_id IS NOT NULL
+                GROUP BY election_id, area_id
+            "#,
+        )
+        .await?;
+
+    let rows = hasura_transaction
+        .query(
+            &statement,
+            &[tenant_id, election_event_id, &unresolved_status],
+        )
+        .await
+        .map_err(|err| anyhow!("Error counting cast votes by status and area: {}", err))?;
+
+    rows.into_iter()
+        .map(|row| {
+            Ok((
+                (row.try_get("election_id")?, row.try_get("area_id")?),
+                row.try_get("count")?,
+            ))
+        })
+        .collect()
+}
+
+/// These run against the PostgreSQL server named by `HASURA_DB__*`, with the
+/// Hasura migrations applied, inside a transaction that is rolled back.
+#[cfg(test)]
+mod unresolved_database_tests {
+    use super::*;
+    use crate::services::database::hasura_test_pool;
+
+    #[tokio::test]
+    #[ignore = "requires the PostgreSQL server named by HASURA_DB__*"]
+    async fn grouped_unresolved_counts_match_the_per_area_counts() {
+        let pool = hasura_test_pool();
+        let mut client = pool.get().await.unwrap();
+        let transaction = client.transaction().await.unwrap();
+        transaction
+            .batch_execute("ALTER TABLE sequent_backend.cast_vote DISABLE TRIGGER ALL;")
+            .await
+            .unwrap();
+
+        let (tenant, event) = (Uuid::new_v4(), Uuid::new_v4());
+        let elections: Vec<Uuid> = (0..2).map(|_| Uuid::new_v4()).collect();
+        let areas: Vec<Uuid> = (0..4).map(|_| Uuid::new_v4()).collect();
+        let statuses = [
+            CastVoteStatus::InProgress,
+            CastVoteStatus::Valid,
+            CastVoteStatus::Discarded,
+        ];
+        let mut index = 0;
+        for election in &elections {
+            for (area_index, area) in areas.iter().enumerate() {
+                // Area i of each election gets i in-progress votes, plus one
+                // vote of every other status.
+                let in_progress = (0..area_index).map(|_| &statuses[0]);
+                for status in in_progress.chain(&statuses[1..]) {
+                    index += 1;
+                    transaction
+                        .execute(
+                            "INSERT INTO sequent_backend.cast_vote
+                                (tenant_id, election_event_id, election_id, area_id, status, voter_id_string)
+                             VALUES ($1, $2, $3, $4, $5, $6)",
+                            &[&tenant, &event, election, area, &status.to_string(), &format!("voter-{index}")],
+                        )
+                        .await
+                        .unwrap();
+                }
+            }
+        }
+        // Another event's in-progress vote in the same election and area.
+        transaction
+            .execute(
+                "INSERT INTO sequent_backend.cast_vote
+                    (tenant_id, election_event_id, election_id, area_id, status, voter_id_string)
+                 VALUES ($1, $2, $3, $4, $5, 'other')",
+                &[
+                    &tenant,
+                    &Uuid::new_v4(),
+                    &elections[0],
+                    &areas[3],
+                    &statuses[0].to_string(),
+                ],
+            )
+            .await
+            .unwrap();
+
+        let grouped = count_unresolved_cast_votes_by_area(&transaction, &tenant, &event)
+            .await
+            .unwrap();
+        for election in &elections {
+            for area in areas.iter().chain([&Uuid::new_v4()]) {
+                let per_area =
+                    count_unresolved_cast_votes(&transaction, &tenant, &event, election, area)
+                        .await
+                        .unwrap();
+                assert_eq!(
+                    grouped.get(&(*election, *area)).copied().unwrap_or(0),
+                    per_area
+                );
+            }
+        }
+        assert_eq!(grouped.len(), elections.len() * (areas.len() - 1));
+        transaction.rollback().await.unwrap();
+    }
+}
+
 /// Discards every `valid` or `in-progress` ballot of the voter for the event.
 /// Used when an admin disables a Datafix voter: the ballots are discarded
 /// unconditionally as part of the disable, regardless of whether the

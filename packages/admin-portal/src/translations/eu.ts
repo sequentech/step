@@ -615,6 +615,17 @@ const basqueTranslation: TranslationType = {
                         "not-locked-down": "Blokeatu gabe",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Zenbaketaren txostenak PDF bihurtu",
+                    options: {enabled: "Bihurtu", disabled: "Ez bihurtu"},
+                },
+                tallyReportsPolicy: {
+                    policyLabel: "Zenbaketaren txostenak",
+                    options: {
+                        all: "Txosten guztiak",
+                        "no-area-reports": "Eremuko txostenik gabe",
+                    },
+                },
                 decodedBallots: {
                     policyLabel: "Deskodetutako boto-paperak emaitzen datu-basean sartu",
                     options: {"included": "Sartu", "not-included": "Ez sartu"},
@@ -706,6 +717,13 @@ const basqueTranslation: TranslationType = {
                         "Bozkatzaileen araberako Bozketa Ponderatua ezin da Boto Delegatuarekin konbinatu",
                     noDecodedBallots:
                         "Bozkatzaileen araberako Bozketa Ponderatua ezin da emaitzetan deszifratutako botoak sartzearekin konbinatu",
+                },
+                tallyPartialResultsPolicy: {
+                    policyLabel: "Zenbaketaren emaitza partzialen politika",
+                    options: {
+                        "each-run": "Exekuzio bakoitzean eguneratu",
+                        "when-complete": "Osatzean bakarrik",
+                    },
                 },
                 delegatedVotingPolicy: {
                     policyLabel: "Botoa Eskualdatzeko Politika",

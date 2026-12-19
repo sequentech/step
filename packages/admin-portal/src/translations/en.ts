@@ -611,6 +611,17 @@ const englishTranslation = {
                         "not-locked-down": "Not Locked Down",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Convert tally reports to PDF",
+                    options: {enabled: "Convert", disabled: "Don't convert"},
+                },
+                tallyReportsPolicy: {
+                    policyLabel: "Tally reports",
+                    options: {
+                        all: "All reports",
+                        "no-area-reports": "Without area reports",
+                    },
+                },
                 decodedBallots: {
                     policyLabel: "Include decoded ballots to results database",
                     options: {
@@ -703,6 +714,13 @@ const englishTranslation = {
                         "Weighted Voting for Voters cannot be combined with Delegated Voting",
                     noDecodedBallots:
                         "Weighted Voting for Voters cannot be combined with including decoded ballots in the results",
+                },
+                tallyPartialResultsPolicy: {
+                    policyLabel: "Tally Partial Results Policy",
+                    options: {
+                        "each-run": "Update on each run",
+                        "when-complete": "Only when complete",
+                    },
                 },
                 delegatedVotingPolicy: {
                     policyLabel: "Delegated Voting Policy",

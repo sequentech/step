@@ -1238,6 +1238,26 @@ pub struct ElectionEventPresentation {
         deserialize_with = "deserialize_lenient_public_ballot_lookup_policy"
     )]
     pub public_ballot_lookup_policy: Option<PublicBallotLookupPolicy>,
+    /// Absent in events created before it existed, which then tally on
+    /// each run. Left out of Borsh for the same reason as the number format.
+    #[borsh(skip)]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_lenient_tally_partial_results_policy"
+    )]
+    pub tally_partial_results_policy: Option<TallyPartialResultsPolicy>,
+    #[borsh(skip)]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_lenient_tally_pdf_policy"
+    )]
+    pub tally_pdf_policy: Option<TallyPdfPolicy>,
+    #[borsh(skip)]
+    #[serde(
+        default,
+        deserialize_with = "deserialize_lenient_tally_reports_policy"
+    )]
+    pub tally_reports_policy: Option<TallyReportsPolicy>,
 }
 
 impl ElectionEvent {
@@ -1977,6 +1997,88 @@ pub enum Otp {
     #[strum(serialize = "disabled")]
     #[serde(rename = "disabled")]
     DISABLED,
+}
+
+/// Whether the tally converts its HTML reports to PDF once it finishes.
+/// Events with many areas produce one report per area and contest, and
+/// rendering each one in a browser can take longer than the tally itself.
+#[allow(non_camel_case_types)]
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Default,
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    EnumString,
+    JsonSchema,
+)]
+pub enum TallyPdfPolicy {
+    #[default]
+    #[strum(serialize = "enabled")]
+    #[serde(rename = "enabled")]
+    ENABLED,
+    #[strum(serialize = "disabled")]
+    #[serde(rename = "disabled")]
+    DISABLED,
+}
+
+/// Reads the policy without failing the whole presentation: a value this
+/// version doesn't know uses the default.
+pub fn deserialize_lenient_tally_pdf_policy<'de, D>(
+    deserializer: D,
+) -> Result<Option<TallyPdfPolicy>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+}
+
+/// Which reports the tally renders. Events with many areas produce one
+/// report per area and contest, plus one per area, and rendering and
+/// storing them all can take longer than the tally itself.
+#[allow(non_camel_case_types)]
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Default,
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    EnumString,
+    JsonSchema,
+)]
+pub enum TallyReportsPolicy {
+    #[default]
+    #[strum(serialize = "all")]
+    #[serde(rename = "all")]
+    ALL,
+    /// Only the per-contest and per-election reports; no report for any
+    /// area, contest within an area, or all areas together.
+    #[strum(serialize = "no-area-reports")]
+    #[serde(rename = "no-area-reports")]
+    NO_AREA_REPORTS,
+}
+
+/// Reads the policy without failing the whole presentation: a value this
+/// version doesn't know uses the default.
+pub fn deserialize_lenient_tally_reports_policy<'de, D>(
+    deserializer: D,
+) -> Result<Option<TallyReportsPolicy>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
 }
 
 #[allow(non_camel_case_types)]
@@ -2907,6 +3009,51 @@ pub enum WeightedVotingPolicy {
     VOTERS_WEIGHTED_VOTING,
 }
 
+/// When a tally computes its results (the tally itself, the results tables
+/// and the result documents) while the trustees are still posting decrypted
+/// batches. Progress and logs are updated on every run either way.
+#[allow(non_camel_case_types)]
+#[derive(
+    BorshSerialize,
+    BorshDeserialize,
+    Display,
+    Serialize,
+    Deserialize,
+    Debug,
+    PartialEq,
+    Eq,
+    Clone,
+    EnumString,
+    Default,
+    JsonSchema,
+)]
+pub enum TallyPartialResultsPolicy {
+    /// Recompute the results from whatever has been decrypted so far each
+    /// time new batches arrive, so partial results show the tally's progress.
+    #[default]
+    #[strum(serialize = "each-run")]
+    #[serde(rename = "each-run")]
+    EACH_RUN,
+    /// Compute the results once, when every batch has been decrypted. Events
+    /// with many areas and contests avoid redoing a long computation for each
+    /// new set of batches.
+    #[strum(serialize = "when-complete")]
+    #[serde(rename = "when-complete")]
+    WHEN_COMPLETE,
+}
+
+/// Reads the policy without failing the whole presentation or tally
+/// configuration: a value this version doesn't know uses the default.
+pub fn deserialize_lenient_tally_partial_results_policy<'de, D>(
+    deserializer: D,
+) -> Result<Option<TallyPartialResultsPolicy>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.and_then(|value| serde_json::from_value(value).ok()))
+}
+
 #[derive(
     BorshSerialize,
     BorshDeserialize,
@@ -3338,6 +3485,117 @@ mod public_ballot_lookup_tests {
 }
 
 #[cfg(test)]
+mod tally_pdf_policy_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_presentation_reads_its_tally_pdf_policy() {
+        for (code, policy) in [
+            ("enabled", TallyPdfPolicy::ENABLED),
+            ("disabled", TallyPdfPolicy::DISABLED),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(json!({ "tally_pdf_policy": code }))
+                    .unwrap();
+            assert_eq!(presentation.tally_pdf_policy, Some(policy));
+        }
+    }
+
+    #[test]
+    fn an_older_or_unknown_tally_pdf_policy_reads_as_none() {
+        for presentation in [
+            json!({"logo_url": null}),
+            json!({"tally_pdf_policy": null}),
+            json!({"tally_pdf_policy": "a-newer-policy"}),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(presentation).unwrap();
+            assert_eq!(presentation.tally_pdf_policy, None);
+        }
+    }
+
+    #[test]
+    fn pdfs_are_converted_by_default() {
+        assert_eq!(TallyPdfPolicy::default(), TallyPdfPolicy::ENABLED);
+    }
+
+    #[test]
+    fn the_policy_does_not_change_the_signed_presentation_bytes() {
+        let without = ElectionEventPresentation::default();
+        let with = ElectionEventPresentation {
+            tally_pdf_policy: Some(TallyPdfPolicy::DISABLED),
+            ..Default::default()
+        };
+        assert_eq!(
+            borsh::to_vec(&without).unwrap(),
+            borsh::to_vec(&with).unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
+mod tally_reports_policy_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_presentation_reads_its_tally_reports_policy() {
+        for (code, policy) in [
+            ("all", TallyReportsPolicy::ALL),
+            ("no-area-reports", TallyReportsPolicy::NO_AREA_REPORTS),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(json!({ "tally_reports_policy": code }))
+                    .unwrap();
+            assert_eq!(presentation.tally_reports_policy, Some(policy));
+        }
+    }
+
+    #[test]
+    fn an_older_or_unknown_tally_reports_policy_reads_as_none() {
+        for presentation in [
+            json!({"logo_url": null}),
+            json!({"tally_reports_policy": null}),
+            json!({"tally_reports_policy": "a-newer-policy"}),
+            json!({"tally_reports_policy": 1}),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(presentation).unwrap();
+            assert_eq!(presentation.tally_reports_policy, None);
+        }
+    }
+
+    #[test]
+    fn all_reports_are_rendered_by_default() {
+        assert_eq!(TallyReportsPolicy::default(), TallyReportsPolicy::ALL);
+    }
+
+    #[test]
+    fn the_policy_reads_from_its_code() {
+        assert_eq!(
+            "no-area-reports".parse::<TallyReportsPolicy>().unwrap(),
+            TallyReportsPolicy::NO_AREA_REPORTS
+        );
+        assert_eq!(TallyReportsPolicy::ALL.to_string(), "all");
+        assert!("none".parse::<TallyReportsPolicy>().is_err());
+    }
+
+    #[test]
+    fn the_policy_does_not_change_the_signed_presentation_bytes() {
+        let without = ElectionEventPresentation::default();
+        let with = ElectionEventPresentation {
+            tally_reports_policy: Some(TallyReportsPolicy::NO_AREA_REPORTS),
+            ..Default::default()
+        };
+        assert_eq!(
+            borsh::to_vec(&without).unwrap(),
+            borsh::to_vec(&with).unwrap()
+        );
+    }
+}
+
+#[cfg(test)]
 mod support_materials_policy_tests {
     use super::*;
 
@@ -3384,6 +3642,120 @@ mod support_materials_policy_tests {
         assert_eq!(
             materials.effective_policy(),
             SupportMaterialsPolicy::MandatoryForVoting
+        );
+    }
+}
+
+#[cfg(test)]
+mod tally_partial_results_policy_tests {
+    use super::*;
+    use serde_json::json;
+    use std::str::FromStr;
+
+    #[test]
+    fn a_presentation_reads_its_tally_partial_results_policy() {
+        for (code, policy) in [
+            ("each-run", TallyPartialResultsPolicy::EACH_RUN),
+            ("when-complete", TallyPartialResultsPolicy::WHEN_COMPLETE),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(
+                    json!({ "tally_partial_results_policy": code }),
+                )
+                .unwrap();
+            assert_eq!(presentation.tally_partial_results_policy, Some(policy));
+        }
+    }
+
+    #[test]
+    fn an_older_or_unknown_tally_partial_results_policy_reads_as_none() {
+        for presentation in [
+            json!({"logo_url": null}),
+            json!({"tally_partial_results_policy": null}),
+            json!({"tally_partial_results_policy": "a-newer-policy"}),
+            json!({"tally_partial_results_policy": 3}),
+        ] {
+            let presentation: ElectionEventPresentation =
+                serde_json::from_value(presentation).unwrap();
+            assert_eq!(presentation.tally_partial_results_policy, None);
+        }
+    }
+
+    #[test]
+    fn partial_results_are_tallied_on_each_run_by_default() {
+        assert_eq!(
+            TallyPartialResultsPolicy::default(),
+            TallyPartialResultsPolicy::EACH_RUN
+        );
+    }
+
+    #[test]
+    fn the_policy_names_round_trip() {
+        for policy in [
+            TallyPartialResultsPolicy::EACH_RUN,
+            TallyPartialResultsPolicy::WHEN_COMPLETE,
+        ] {
+            let code = serde_json::to_value(&policy).unwrap();
+            assert_eq!(code.as_str().unwrap(), policy.to_string());
+            assert_eq!(
+                TallyPartialResultsPolicy::from_str(&policy.to_string())
+                    .unwrap(),
+                policy
+            );
+        }
+    }
+
+    #[test]
+    fn the_policy_does_not_change_the_signed_presentation_bytes() {
+        let without = ElectionEventPresentation::default();
+        let with = ElectionEventPresentation {
+            tally_partial_results_policy: Some(
+                TallyPartialResultsPolicy::WHEN_COMPLETE,
+            ),
+            ..Default::default()
+        };
+        assert_eq!(
+            borsh::to_vec(&without).unwrap(),
+            borsh::to_vec(&with).unwrap()
+        );
+    }
+
+    #[test]
+    fn an_election_event_reads_the_policy_from_its_presentation() {
+        let event = |presentation: serde_json::Value| {
+            serde_json::from_value::<crate::types::hasura::core::ElectionEvent>(
+                json!({
+                    "id": "event",
+                    "created_at": null,
+                    "updated_at": null,
+                    "labels": null,
+                    "annotations": null,
+                    "tenant_id": "tenant",
+                    "description": null,
+                    "presentation": presentation,
+                    "bulletin_board_reference": null,
+                    "is_archived": false,
+                    "voting_channels": null,
+                    "status": null,
+                    "user_boards": null,
+                    "encryption_protocol": "RSA256",
+                    "is_audit": null,
+                    "audit_election_event_id": null,
+                    "public_key": null,
+                    "statistics": null,
+                    "external_id": null,
+                }),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            event(serde_json::Value::Null).get_tally_partial_results_policy(),
+            TallyPartialResultsPolicy::EACH_RUN
+        );
+        assert_eq!(
+            event(json!({"tally_partial_results_policy": "when-complete"}))
+                .get_tally_partial_results_policy(),
+            TallyPartialResultsPolicy::WHEN_COMPLETE
         );
     }
 }

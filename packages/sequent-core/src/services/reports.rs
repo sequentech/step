@@ -125,7 +125,7 @@ fn get_registry<'reg>(policy: NumberFormatPolicy) -> Handlebars<'reg> {
 
 /// The number format `variables_map` asks for under
 /// [`NUMBER_FORMAT_POLICY_VARIABLE`], or the default when it names none.
-fn number_format_policy(
+pub fn number_format_policy(
     variables_map: &Map<String, Value>,
 ) -> NumberFormatPolicy {
     match variables_map.get(NUMBER_FORMAT_POLICY_VARIABLE) {
@@ -166,6 +166,65 @@ pub fn render_template(
 
     // render handlebars template
     reg.render(template_name, &json!(variables_map))
+}
+
+/// Templates compiled once into a registry for one number format, for callers
+/// that render the same templates many times. Rendering gives the same text
+/// as [`render_template`] and [`render_template_text`] with variables that
+/// ask for that number format, without rebuilding the registry and
+/// recompiling the templates on every call.
+pub struct CompiledTemplates {
+    registry: Handlebars<'static>,
+}
+
+impl CompiledTemplates {
+    pub fn new<'a>(
+        templates: impl IntoIterator<Item = (&'a str, &'a str)>,
+        policy: NumberFormatPolicy,
+    ) -> Result<Self, RenderError> {
+        let mut registry = get_registry(policy);
+        for (name, template) in templates {
+            registry.register_template_string(name, template)?;
+        }
+        Ok(Self { registry })
+    }
+
+    #[instrument(skip_all, err)]
+    pub fn render(
+        &self,
+        template_name: &str,
+        variables_map: &Map<String, Value>,
+    ) -> Result<String, RenderError> {
+        self.registry.render(template_name, variables_map)
+    }
+
+    /// Renders like [`CompiledTemplates::render`], from variables that are
+    /// already a template context, so that they are not copied again.
+    #[instrument(skip_all, err)]
+    pub fn render_variables(
+        &self,
+        template_name: &str,
+        variables: &TemplateVariables,
+    ) -> Result<String, RenderError> {
+        self.registry
+            .render_with_context(template_name, &variables.context)
+    }
+}
+
+/// Template variables taken as a template context without copying them.
+/// [`CompiledTemplates::render`] copies its variables into a new context on
+/// every call, which for a report over thousands of contests is hundreds of
+/// megabytes.
+pub struct TemplateVariables {
+    context: Context,
+}
+
+impl TemplateVariables {
+    pub fn new(variables: Map<String, Value>) -> Self {
+        Self {
+            context: Context::from(Value::Object(variables)),
+        }
+    }
 }
 
 /// Fills each `placeholder` in `pattern` with the next character of `value`
@@ -1007,6 +1066,52 @@ mod tests {
             "8\u{2019}589\u{2019}934\u{2019}591 1\u{2019}234.57 1\u{2019}234.6 \
              12.35 1\u{2019}000 12\u{2019}000\u{2019}000"
         );
+    }
+
+    #[test]
+    fn compiled_templates_render_like_the_one_shot_functions() {
+        use super::{number_format_policy, render_template, CompiledTemplates};
+        use std::collections::HashMap;
+
+        let page = "<p>{{> body}}</p>{{#if missing}}x{{else}}-{{/if}}";
+        let body = "{{sanitize_html title}} {{format_u64 votes}} \
+            {{#each rows}}{{inc @index}}:{{format_percentage this}} {{/each}}";
+        for policy in [None, Some(json!("period-comma")), Some(json!("bogus"))]
+        {
+            let mut variables = Map::new();
+            variables.insert("title".to_string(), json!("<b>A</b> & B"));
+            variables.insert("votes".to_string(), json!(1_234_567));
+            variables.insert("rows".to_string(), json!([12.5, 0.333]));
+            if let Some(policy) = policy {
+                variables
+                    .insert(NUMBER_FORMAT_POLICY_VARIABLE.to_string(), policy);
+            }
+            let compiled = CompiledTemplates::new(
+                [("page", page), ("body", body)],
+                number_format_policy(&variables),
+            )
+            .expect("templates compile");
+            let templates = HashMap::from([
+                ("page".to_string(), page.to_string()),
+                ("body".to_string(), body.to_string()),
+            ]);
+
+            for _ in 0..2 {
+                assert_eq!(
+                    compiled.render("page", &variables).unwrap(),
+                    render_template(
+                        "page",
+                        templates.clone(),
+                        variables.clone()
+                    )
+                    .unwrap()
+                );
+                assert_eq!(
+                    compiled.render("body", &variables).unwrap(),
+                    render_template_text(body, variables.clone()).unwrap()
+                );
+            }
+        }
     }
 
     #[test]

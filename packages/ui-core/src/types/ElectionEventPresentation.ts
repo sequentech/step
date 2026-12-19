@@ -63,6 +63,16 @@ export enum EElectionEventDecodedBallots {
     NOT_INCLUDED = "not-included",
 }
 
+export enum EElectionEventTallyPdfPolicy {
+    ENABLED = "enabled",
+    DISABLED = "disabled",
+}
+
+export enum EElectionEventTallyReportsPolicy {
+    ALL = "all",
+    NO_AREA_REPORTS = "no-area-reports",
+}
+
 export enum EElectionEventContestEncryptionPolicy {
     MULTIPLE_CONTESTS = "multiple-contests",
     SINGLE_CONTEST = "single-contest",
@@ -102,6 +112,15 @@ export enum EElectionEventWeightedVotingPolicy {
 export enum EElectionEventDelegatedVotingPolicy {
     ENABLED = "enabled",
     DISABLED = "disabled",
+}
+
+/**
+ * Whether a tally recomputes its results, results tables and reports each
+ * time trustees post more decrypted batches, or only once every batch is in.
+ */
+export enum EElectionEventTallyPartialResultsPolicy {
+    EACH_RUN = "each-run",
+    WHEN_COMPLETE = "when-complete",
 }
 
 export enum EVoterCertificatePolicy {
@@ -259,6 +278,8 @@ export interface IElectionEventPresentation {
     locked_down?: EElectionEventLockedDown
     contest_encryption_policy?: EElectionEventContestEncryptionPolicy
     decoded_ballot_inclusion_policy?: EElectionEventDecodedBallots
+    tally_pdf_policy?: EElectionEventTallyPdfPolicy
+    tally_reports_policy?: EElectionEventTallyReportsPolicy
     publish_policy?: EElectionEventPublishPolicy
     enrollment?: EElectionEventEnrollment
     otp?: EElectionEventOTP
@@ -269,6 +290,7 @@ export interface IElectionEventPresentation {
     voter_certificate_policy?: EVoterCertificatePolicy
     results_website?: string
     delegated_voting_policy: EElectionEventDelegatedVotingPolicy
+    tally_partial_results_policy?: EElectionEventTallyPartialResultsPolicy
     voting_portal_datetime_format?: VotingPortalDateTimeFormat
     /**
      * An `ENumberFormatPolicy` code. Events saved before the policy existed

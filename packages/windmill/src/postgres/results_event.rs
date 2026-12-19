@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2025 Sequent Tech Inc <legal@sequentech.io>
 //
 // SPDX-License-Identifier: AGPL-3.0-only
+use crate::postgres::batch_insert::insert_jsonb_in_chunks;
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Local};
 use deadpool_postgres::Transaction;
@@ -248,34 +249,26 @@ struct InsertableResultsEvent {
 pub async fn insert_many_results_events(
     hasura_transaction: &Transaction<'_>,
     results_events: Vec<ResultsEvent>,
-) -> Result<Vec<ResultsEvent>> {
-    if results_events.is_empty() {
-        return Ok(vec![]);
-    }
+) -> Result<u64> {
+    let to_insert = |results_event: &ResultsEvent| {
+        let documents_json = results_event
+            .documents
+            .as_ref()
+            .map(serde_json::to_value)
+            .transpose()?;
 
-    let insertable: Vec<InsertableResultsEvent> = results_events
-        .into_iter()
-        .map(|results_event| {
-            let documents_json = results_event
-                .documents
-                .map(|v| serde_json::to_value(&v))
-                .transpose()?;
-
-            Ok(InsertableResultsEvent {
-                id: parse_uuid_v4(&results_event.id)?,
-                tenant_id: parse_uuid_v4(&results_event.tenant_id)?,
-                election_event_id: parse_uuid_v4(&results_event.election_event_id)?,
-                name: results_event.name.clone(),
-                created_at: results_event.created_at,
-                last_updated_at: results_event.last_updated_at,
-                annotations: results_event.annotations.clone(),
-                labels: results_event.labels.clone(),
-                documents: documents_json,
-            })
+        Ok(InsertableResultsEvent {
+            id: parse_uuid_v4(&results_event.id)?,
+            tenant_id: parse_uuid_v4(&results_event.tenant_id)?,
+            election_event_id: parse_uuid_v4(&results_event.election_event_id)?,
+            name: results_event.name.clone(),
+            created_at: results_event.created_at,
+            last_updated_at: results_event.last_updated_at,
+            annotations: results_event.annotations.clone(),
+            labels: results_event.labels.clone(),
+            documents: documents_json,
         })
-        .collect::<Result<_>>()?;
-
-    let json_data = serde_json::to_value(&insertable)?;
+    };
 
     let sql = r#"
         WITH data AS (
@@ -298,20 +291,15 @@ pub async fn insert_many_results_events(
         SELECT
             id, tenant_id, election_event_id, name,
             created_at, last_updated_at, annotations, labels, documents
-        FROM data
-        RETURNING *;
+        FROM data;
     "#;
 
-    let statement = hasura_transaction.prepare(sql).await?;
-    let rows = hasura_transaction.query(&statement, &[&json_data]).await?;
-
-    let values: Vec<ResultsEvent> = rows
-        .into_iter()
-        .map(|row| {
-            let wrapper: ResultsEventWrapper = row.try_into()?;
-            Ok(wrapper.0)
-        })
-        .collect::<Result<_>>()?;
-
-    Ok(values)
+    insert_jsonb_in_chunks(
+        hasura_transaction,
+        "results_event",
+        sql,
+        &results_events,
+        to_insert,
+    )
+    .await
 }

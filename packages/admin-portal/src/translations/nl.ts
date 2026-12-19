@@ -622,6 +622,17 @@ const dutchTranslation: TranslationType = {
                         "not-locked-down": "Niet vergrendeld",
                     },
                 },
+                tallyPdfPolicy: {
+                    policyLabel: "Telrapporten naar PDF omzetten",
+                    options: {enabled: "Omzetten", disabled: "Niet omzetten"},
+                },
+                tallyReportsPolicy: {
+                    policyLabel: "Telrapporten",
+                    options: {
+                        all: "Alle rapporten",
+                        "no-area-reports": "Zonder rapporten per gebied",
+                    },
+                },
                 decodedBallots: {
                     policyLabel: "Gedecodeerde stembiljetten opnemen in de resultaten database",
                     options: {"included": "Opnemen", "not-included": "Niet opnemen"},
@@ -712,6 +723,13 @@ const dutchTranslation: TranslationType = {
                         "Gewogen Stemmen per Kiezer kan niet worden gecombineerd met Gedelegeerd Stemmen",
                     noDecodedBallots:
                         "Gewogen Stemmen per Kiezer kan niet worden gecombineerd met het opnemen van ontsleutelde stembiljetten in de resultaten",
+                },
+                tallyPartialResultsPolicy: {
+                    policyLabel: "Beleid voor gedeeltelijke telresultaten",
+                    options: {
+                        "each-run": "Bij elke uitvoering bijwerken",
+                        "when-complete": "Alleen wanneer voltooid",
+                    },
                 },
                 delegatedVotingPolicy: {
                     policyLabel: "Gedelegeerd stembeleid",
